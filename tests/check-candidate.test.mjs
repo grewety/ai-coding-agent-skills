@@ -1400,6 +1400,37 @@ test("spec byte headroom includes its threshold and admits the exact cap", async
   assert.match(result.warnings.join("\n"), /fixture-38250/);
 });
 
+test("packaged skill script caps admit exact byte limits without warnings", async t => {
+  const baseline = report();
+  checkByteCaps(root, baseline);
+  assert.deepEqual(baseline.failures, []);
+  assert.deepEqual(baseline.warnings, []);
+
+  const { repo, put } = await fixture(t);
+  await put("scripts/root.mjs", "");
+  await put("openspec/specs/example/spec.md", "");
+  const limits = [
+    ["skills/software-development/openspec-delivery/scripts/delivery-cli.mjs", 42_000],
+    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs", 41_500],
+    ["skills/delivery-operations/wiki-delivery-sync/scripts/wiki.mjs", 37_500],
+    ["skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs", 38_500],
+  ];
+  for (const [file, cap] of limits) await put(file, "é".repeat(cap / 2));
+  const exact = report();
+  checkByteCaps(repo, exact);
+  assert.deepEqual(exact.failures, []);
+  assert.deepEqual(exact.warnings, []);
+
+  for (const [file, cap] of limits) {
+    await put(file, "é".repeat(cap / 2) + " ");
+    const over = report();
+    checkByteCaps(repo, over);
+    assert.deepEqual(over.failures, [`${file}: ${cap + 1}/${cap} bytes`]);
+    assert.deepEqual(over.warnings, []);
+    await put(file, "é".repeat(cap / 2));
+  }
+});
+
 test("version checks compare canonical skills, catalog, test assertions, and guides", async t => {
   const { repo, put } = await fixture(t);
   for (const file of [".claude-plugin/marketplace.json", "README.md", "docs", "tests/claude-packaging.test.mjs",
@@ -1473,7 +1504,17 @@ test("the static gate catches skill phrase and documentation contract regression
   checkStaticContracts(repo, good.fail);
   assert.deepEqual(good.failures, []);
   const read = file => readFile(path.join(repo, file), "utf8");
-  await put(reviewer, (await read(reviewer)).replace("Iteration budget exhausted", "Continue indefinitely"));
+  const original = await read(reviewer);
+  for (const pattern of [
+    /A planning-only request stops after proposal\/spec\/design\/tasks/,
+    /without Hermes or Herdr/, /qualified terminal adapter/,
+  ]) {
+    await put(reviewer, original.replace(pattern, ""));
+    const missing = report();
+    checkStaticContracts(repo, missing.fail);
+    assert.deepEqual(missing.failures, [reviewer + " is missing the contract " + pattern]);
+  }
+  await put(reviewer, original.replace("Iteration budget exhausted", "Continue indefinitely"));
   await put(integration, (await read(integration)).replace("### Review before push", "### Publish"));
   const broken = report();
   checkStaticContracts(repo, broken.fail);

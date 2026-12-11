@@ -47,6 +47,8 @@ export function checkStaticContracts(repo, fail, read) {
   check(reviewerRoot + "/SKILL.md", [
     /Iteration budget exhausted/, /never self-continues or\s+switches role/is, /Stop discovery once/,
     /Reuse.*evidence/, /installed.*version.*source/s, reviewCommand,
+    /A planning-only request stops after proposal\/spec\/design\/tasks/,
+    /without Hermes or Herdr/, /qualified terminal adapter/,
   ]);
   check(reviewerRoot + "/references/terminal-adapters.md", [
     /Before reservation or any mutating pane command/, /timed.out.*cancelled.*unanswered/is,
@@ -81,11 +83,18 @@ export function checkStaticContracts(repo, fail, read) {
 }
 
 export function checkByteCaps(repo, { fail, warn }) {
-  for (const [directory, matches, maximum, headroom] of [
-    ["scripts", file => /^[^/]+\.mjs$/.test(file), Infinity, 49500],
-    ["openspec/specs", file => /\/spec\.md$/.test(file), 45000, 38250],
+  const directScript = /^[^/]+\.mjs$/;
+  for (const [directory, pattern, maximum, headroom] of [
+    ["scripts", directScript, Infinity, 49500],
+    ["openspec/specs", /\/spec\.md$/, 45000, 38250],
+    ["skills/software-development/openspec-delivery/scripts", directScript, 42_000, Infinity],
+    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts", directScript, 41_500, Infinity],
+    ["skills/delivery-operations/wiki-delivery-sync/scripts", /^wiki\.mjs$/, 37_500, Infinity],
+    ["skills/delivery-operations/wiki-delivery-sync/scripts", /^(?!wiki\.mjs$)[^/]+\.mjs$/, 38_500, Infinity],
   ]) {
-    for (const file of filesBelow(path.join(repo, directory)).filter(matches)) {
+    const root = path.join(repo, directory);
+    if (directory.startsWith("skills/") && !lstatSync(root, { throwIfNoEntry: false })) continue;
+    for (const file of filesBelow(root).filter(file => pattern.test(file))) {
       const name = `${directory}/${file}`;
       const size = lstatSync(path.join(repo, name)).size;
       if (size > maximum) fail(`${name}: ${size}/${maximum} bytes`);
