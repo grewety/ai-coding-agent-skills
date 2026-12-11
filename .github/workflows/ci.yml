@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       fast_path: ${{ steps.paths.outputs.fast_path }}
+      use_blacksmith: ${{ steps.paths.outputs.use_blacksmith }}
+      matrix: ${{ steps.paths.outputs.matrix }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         id: checkout
@@ -31,6 +33,8 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -38,6 +42,27 @@ jobs:
           PUSH_REF: ${{ github.ref }}
           BEFORE_SHA: ${{ github.event.before }}
           PUSH_FORCED: ${{ github.event.forced }}
+          GITHUB_HOSTED_MATRIX: |
+            - { os: ubuntu-latest, shard: 1, total_shards: 1, label: "ubuntu-latest" }
+            - { os: macos-latest, shard: 1, total_shards: 1, label: "macos-latest" }
+            - { os: windows-latest, shard: 1, total_shards: 8, label: "windows-latest (1/8)" }
+            - { os: windows-latest, shard: 2, total_shards: 8, label: "windows-latest (2/8)" }
+            - { os: windows-latest, shard: 3, total_shards: 8, label: "windows-latest (3/8)" }
+            - { os: windows-latest, shard: 4, total_shards: 8, label: "windows-latest (4/8)" }
+            - { os: windows-latest, shard: 5, total_shards: 8, label: "windows-latest (5/8)" }
+            - { os: windows-latest, shard: 6, total_shards: 8, label: "windows-latest (6/8)" }
+            - { os: windows-latest, shard: 7, total_shards: 8, label: "windows-latest (7/8)" }
+            - { os: windows-latest, shard: 8, total_shards: 8, label: "windows-latest (8/8)" }
+          BLACKSMITH_MATRIX: |
+            - { os: blacksmith-4vcpu-ubuntu-2404, shard: 1, total_shards: 1, label: "blacksmith-4vcpu-ubuntu-2404" }
+            - { os: blacksmith-6vcpu-macos-latest, shard: 1, total_shards: 2, label: "blacksmith-6vcpu-macos-latest (1/2)" }
+            - { os: blacksmith-6vcpu-macos-latest, shard: 2, total_shards: 2, label: "blacksmith-6vcpu-macos-latest (2/2)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 1, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (1/6)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 2, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (2/6)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 3, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (3/6)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 4, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (4/6)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 5, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (5/6)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 6, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (6/6)" }
         shell: bash
         run: |
           node <<'NODE'
@@ -45,6 +70,7 @@ jobs:
           const { appendFileSync } = require('node:fs');
           const { EVENT_NAME, CHECKOUT_OUTCOME, BASE_SHA, HEAD_SHA, MERGE_SHA, GITHUB_OUTPUT } = process.env;
           const { PUSH_REF, BEFORE_SHA, PUSH_FORCED } = process.env;
+          const { REPOSITORY, HEAD_REPOSITORY, GITHUB_HOSTED_MATRIX, BLACKSMITH_MATRIX } = process.env;
           function fullSha(value) {
             return value?.length === 40 && /^[0-9a-f]{40}$/.test(value) && value !== '0'.repeat(40);
           }
@@ -83,27 +109,40 @@ jobs:
           }
 
           function useFastPath() {
-            if (CHECKOUT_OUTCOME !== 'success') return false;
-            if (EVENT_NAME !== 'pull_request' && EVENT_NAME !== 'push') return false;
-            if (git('rev-parse', '--is-shallow-repository').toString('latin1') !== 'false\n') return false;
+            if (CHECKOUT_OUTCOME !== 'success') return null;
+            if (EVENT_NAME !== 'pull_request' && EVENT_NAME !== 'push') return null;
+            if (git('rev-parse', '--is-shallow-repository').toString('latin1') !== 'false\n') return null;
             const range = EVENT_NAME === 'pull_request' ? pullRequestRange() : mainPushRange();
-            if (!range) return false;
+            if (!range) return null;
 
             const paths = git('diff', '--no-ext-diff', '--no-renames', '--ignore-submodules=none',
               '--name-only', '-z', ...range, '--');
-            if (paths.length === 0 || paths[paths.length - 1] !== 0) return false;
+            if (paths.length === 0) return false;
+            if (paths[paths.length - 1] !== 0) return null;
 
             // Latin-1 maps each byte to a distinct code unit for exact delimiter and prefix checks.
             return paths.subarray(0, -1).toString('latin1').split('\0').every(allowedPath);
           }
 
-          let fastPath = false;
+          let fastPath = null;
           try {
             fastPath = useFastPath();
           } catch (error) {
             console.error(`Path classification failed (${error.code ?? 'unknown error'})`);
           }
-          appendFileSync(GITHUB_OUTPUT, `fast_path=${fastPath}\n`);
+          const useBlacksmith = fastPath !== null && REPOSITORY === 'grewety/ai-coding-agent-skills' && (
+            (EVENT_NAME === 'push' && PUSH_REF === 'refs/heads/main') ||
+            (EVENT_NAME === 'pull_request' && HEAD_REPOSITORY === REPOSITORY)
+          );
+          // Decode only the fixed table above. No event data becomes a matrix entry.
+          const table = useBlacksmith ? BLACKSMITH_MATRIX : GITHUB_HOSTED_MATRIX;
+          const include = table.trim().split('\n').map(line => {
+            const row = /^- \{ os: ([\w-]+), shard: (\d+), total_shards: (\d+), label: "([^"\r\n]+)" \}$/.exec(line);
+            if (!row) throw new Error('Invalid fixed native matrix row');
+            const [, os, shard, total, label] = row;
+            return { os, shard: Number(shard), total_shards: Number(total), label };
+          });
+          appendFileSync(GITHUB_OUTPUT, `fast_path=${fastPath === true}\nuse_blacksmith=${useBlacksmith}\nmatrix=${JSON.stringify({ include })}\n`);
           NODE
   verify-fast:
     name: Verify documentation and OpenSpec
@@ -132,25 +171,14 @@ jobs:
   verify-native:
     name: Verify skills (${{ matrix.label }})
     needs: classify
-    if: ${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}
+    if: ${{ !cancelled() && needs.classify.outputs.matrix != '' && (needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}
     runs-on: ${{ matrix.os }}
     env:
-      TEST_SHARD_TIMINGS: ${{ matrix.os == 'macos-latest' && '1' || '' }}
+      TEST_SHARD_TIMINGS: ${{ (matrix.os == 'macos-latest' || matrix.os == 'blacksmith-6vcpu-macos-latest') && '1' || '' }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, shard: 1, total_shards: 1, label: "ubuntu-latest" }
-          - { os: macos-latest, shard: 1, total_shards: 1, label: "macos-latest" }
-          - { os: windows-latest, shard: 1, total_shards: 8, label: "windows-latest (1/8)" }
-          - { os: windows-latest, shard: 2, total_shards: 8, label: "windows-latest (2/8)" }
-          - { os: windows-latest, shard: 3, total_shards: 8, label: "windows-latest (3/8)" }
-          - { os: windows-latest, shard: 4, total_shards: 8, label: "windows-latest (4/8)" }
-          - { os: windows-latest, shard: 5, total_shards: 8, label: "windows-latest (5/8)" }
-          - { os: windows-latest, shard: 6, total_shards: 8, label: "windows-latest (6/8)" }
-          - { os: windows-latest, shard: 7, total_shards: 8, label: "windows-latest (7/8)" }
-          - { os: windows-latest, shard: 8, total_shards: 8, label: "windows-latest (8/8)" }
+      matrix: ${{ fromJSON(needs.classify.outputs.matrix) }}
     steps:
       - run: |
           git config --global core.autocrlf false

@@ -155,7 +155,7 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadro
     `Estimated ${platform} peak of ${peak} ms leaves less than ${minHeadroom * 100}% headroom under ${wallLimit} ms`);
 }
 
-test("the two-shard macOS replay covers the full inventory and keeps hotspot cohorts apart", () => {
+test("the two-shard Blacksmith macOS layout covers the full inventory and keeps hotspot cohorts apart", () => {
   const shards = partitionTestFiles(allTestFiles, 2, "darwin");
   assert.equal(shards.length, 2);
   assert.deepEqual(shards.flat().sort(), allTestFiles);
@@ -170,6 +170,14 @@ test("the two-shard macOS replay covers the full inventory and keeps hotspot coh
     assert.ok(lineageCohort.includes(name), name);
   }
   assertShardBalance(shards, "darwin", 1.005, 315_000, 0.08);
+});
+
+test("six Blacksmith Windows shards provide deterministic, disjoint inventory coverage", () => {
+  const shards = partitionTestFiles(allTestFiles, 6, "win32");
+  assert.equal(shards.length, 6);
+  assert.ok(shards.every(files => files.length > 0));
+  assert.deepEqual(shards.flat().sort(), allTestFiles);
+  assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), 6, "win32"), shards);
 });
 
 for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [

@@ -76,12 +76,21 @@ test("the release workflow preserves least privilege across verification and pub
   assert.match(release.jobs.verify.steps[0].run, /GITHUB_REF_TYPE.*GITHUB_REF_NAME/);
   for (const workflow of [ci, pages, release]) assert.deepEqual(workflow.permissions, { contents: "read" });
   const native = ci.jobs["verify-native"];
-  assert.deepEqual([...new Set(native.strategy.matrix.include.map(({ os }) => os))], ["ubuntu-latest", "macos-latest", "windows-latest"]);
-  const macosShards = native.strategy.matrix.include.filter(({ os }) => os === "macos-latest");
+  const { GITHUB_HOSTED_MATRIX, BLACKSMITH_MATRIX } = ci.jobs.classify.steps.find(step => step.id === "paths").env;
+  const include = parse(GITHUB_HOSTED_MATRIX);
+  assert.deepEqual([...new Set(include.map(({ os }) => os))], ["ubuntu-latest", "macos-latest", "windows-latest"]);
+  const macosShards = include.filter(({ os }) => os === "macos-latest");
   assert.deepEqual(macosShards.map(({ shard, total_shards }) => [shard, total_shards]), [[1, 1]]);
-  const windowsShards = native.strategy.matrix.include.filter(({ os }) => os === "windows-latest");
+  const windowsShards = include.filter(({ os }) => os === "windows-latest");
   assert.deepEqual(windowsShards.map(({ shard, total_shards }) => [shard, total_shards]),
     [[1, 8], [2, 8], [3, 8], [4, 8], [5, 8], [6, 8], [7, 8], [8, 8]]);
+  assert.deepEqual(parse(BLACKSMITH_MATRIX).map(({ os, shard, total_shards }) => [os, shard, total_shards]), [
+    ["blacksmith-4vcpu-ubuntu-2404", 1, 1],
+    ["blacksmith-6vcpu-macos-latest", 1, 2],
+    ["blacksmith-6vcpu-macos-latest", 2, 2],
+    ...Array.from({ length: 6 }, (_, index) => ["blacksmith-4vcpu-windows-2025", index + 1, 6]),
+  ]);
+  assert.equal(native.strategy.matrix, "${{ fromJSON(needs.classify.outputs.matrix) }}");
   assert.equal(native["runs-on"], "${{ matrix.os }}");
   assert.match(native.steps[0].run, /core\.autocrlf false[\s\S]*core\.longpaths true/);
   for (const command of ["npm ci", "npm test", "npm run test:shard -- --shard ${{ matrix.shard }}/${{ matrix.total_shards }}", "npm run build"]) {
