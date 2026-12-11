@@ -8,26 +8,51 @@ import { discoverTestFiles } from "./test-shards.mjs";
 
 const read = relative => readFile(new URL(`../skills/${relative}`, import.meta.url), "utf8");
 
-// Match quoted strings as whole tokens so their contents cannot satisfy the guard.
+// Consume quoted strings and result references whole to keep their punctuation out of the scan.
 const conditionTokens = new RegExp([
-  /(?<![\w.-])(?<negation>![\s!(]*)?(?<status>always|success|failure|cancelled)\s*\(\s*\)/.source,
+  /(?<![\w.-])(?<status>always|success|failure|cancelled)\s*\(\s*\)/.source,
   /(?<![\w.-])needs\s*(?:\.\s*(?<property>[\w-]+)|\[\s*'(?<index>[\w-]+)'\s*\])/.source +
     /\s*(?:\.\s*result(?![\w-])|\[\s*'result'\s*\])/.source,
   /'(?:[^']|'')*'/.source,
+  /!=|\S/.source,
 ].join("|"), "gi");
 
 function jobCondition(value) {
   const expression = String(value ?? "").trim().replace(/^\$\{\{([\s\S]*)\}\}$/, "$1").trim();
-  const matches = [...expression.matchAll(conditionTokens)].map(match => match.groups);
-  const statuses = matches.filter(match => match.status);
-  const hasBypassStatus = !statuses.some(({ status }) => /^success$/i.test(status)) &&
-    statuses.some(({ status, negation }) => negation
-      ? /^![\s(]*$/.test(negation) && /^(?:cancelled|failure)$/i.test(status)
-      : /^(?:always|failure)$/i.test(status));
+  const results = new Set();
+  const groupNegations = [];
+  let groupNegated = false;
+  let pendingNegation = false;
+  let hasExplicitStatus = false;
+  let hasSuccess = false;
+  let hasSkipSafeStatus = false;
+
+  for (const { 0: token, groups: { status, property, index } } of expression.matchAll(conditionTokens)) {
+    if (token === "!") {
+      pendingNegation = !pendingNegation;
+      continue;
+    }
+    if (token === "(") {
+      groupNegations.push(groupNegated);
+      groupNegated = groupNegated !== pendingNegation;
+    } else if (token === ")") {
+      groupNegated = groupNegations.pop() ?? false;
+    } else if (status) {
+      const name = status.toLowerCase();
+      const negated = groupNegated !== pendingNegation;
+      hasExplicitStatus = true;
+      hasSuccess ||= name === "success";
+      hasSkipSafeStatus ||= negated ? name === "cancelled" : name === "always" || name === "failure";
+    } else if (property || index) {
+      results.add(property ?? index);
+    }
+    pendingNegation = false;
+  }
+
   return {
-    hasExplicitStatus: statuses.length > 0,
-    hasBypassStatus,
-    results: new Set(matches.map(match => match.property ?? match.index).filter(Boolean)),
+    hasExplicitStatus,
+    hasBypassStatus: hasSkipSafeStatus && !hasSuccess,
+    results,
     usesStatusOnlyOptIn: /^(?:always|failure)\s*\(\s*\)$/i.test(expression),
   };
 }
@@ -136,16 +161,34 @@ jobs:
     "! ( ALWAYS() ) && needs.package-site.result == 'success'",
     "!success() && needs.package-site.result == 'success'",
     "!!cancelled() && needs.package-site.result == 'success'",
+    "!(github.event_name == 'push' || failure()) && needs.package-site.result == 'success'",
+    "!failure() && needs.package-site.result == 'success'",
+    "!(failure()) && needs.package-site.result == 'success'",
+    "!(github.event_name == 'push' || always()) && needs.package-site.result == 'success'",
+    "!(success() || cancelled()) && needs.package-site.result == 'success'",
+    "!(!cancelled() || github.event_name == 'push') && needs.package-site.result == 'success'",
     "always() && needs.build.result == 'success'",
     "!cancelled() && needs.package-site.outputs.result == 'success'",
     "!cancelled() && contains('needs.package-site.result', 'result')",
+    "needs.build.outputs.msg == 'always()' && needs.package-site.result == 'success'",
+    "needs.build.outputs.msg == 'failure()' && needs.package-site.result == 'success'",
     "contains('it''s always()', 'always') && needs.package-site.result == 'success'",
   ]) {
     jobs.deploy.if = condition;
     assert.deepEqual(violations(), [deployViolation], condition);
   }
 
-  for (const status of ["!cancelled()", "ALWAYS ()", "failure()", "!failure() && !cancelled()", "!(failure())"]) {
+  for (const status of [
+    "!cancelled()",
+    "ALWAYS ()",
+    "failure()",
+    "!failure() && !cancelled()",
+    "!(x && cancelled())",
+    "!(cancelled() || failure())",
+    "!(!(x || failure()))",
+    "!(x || cancelled()) && needs.build.outputs.msg == 'it''s success() ) !('",
+    "!(x || y) && failure()",
+  ]) {
     jobs.deploy.if = `${status} && needs['package-site']['result'] != 'skipped'`;
     assert.deepEqual(violations(), [], status);
   }
@@ -154,11 +197,28 @@ jobs:
     jobs.deploy.if = `\${{ ${status} }}`;
     assert.deepEqual(violations(), [], status);
   }
+});
 
-  delete jobs["package-site"].if;
-  delete jobs.deploy.if;
-  jobs.build.if = "contains('success()', 'success')";
-  assert.deepEqual(violations(), []);
+test("the guard detects intermediate cancellation overrides and ignores quoted status text", () => {
+  const workflow = {
+    jobs: {
+      conditional: { if: "github.event_name == 'workflow_dispatch'" },
+      M: { needs: "conditional", if: "cancelled() || github.event_name == 'push'" },
+      deploy: { needs: "M" },
+    },
+  };
+  const violations = () => skippedAncestorViolations(workflow, "fixture.yml");
+  assert.deepEqual(violations(), [
+    "fixture.yml: deploy needs a status function that permits skips and a needs.M.result check, or standalone always() or failure()",
+  ]);
+  for (const condition of [
+    "needs.build.outputs.msg == 'always()'",
+    "needs.build.outputs.msg == 'it''s failure()'",
+    "contains('success()', 'success')",
+  ]) {
+    workflow.jobs.M.if = condition;
+    assert.deepEqual(violations(), [], condition);
+  }
 });
 
 test("the skipped ancestor guard requires a jobs mapping", () => {
