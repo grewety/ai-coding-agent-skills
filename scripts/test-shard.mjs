@@ -54,6 +54,8 @@ const hotspotGroups = new Map([
   ["win32/6", [
     // Wave 69's slowest Blacksmith job combined these three suites.
     ["protected-finish.test.mjs", lowTouchSuite, readonlySuite],
+    // Both suites ran on the recurring Wave 70 Blacksmith tail.
+    [lowTouchSuite, "review-candidate.test.mjs"],
     wave55Hotspots,
     wave48WindowsHotspots,
     lineageSuites,
@@ -141,6 +143,14 @@ function canShareShard(name, files, separate) {
   return !separate.some(group => group.includes(name) && group.some(file => files.includes(file)));
 }
 
+function twoLanePeak(weights) {
+  const lanes = [0, 0];
+  for (const weight of [...weights].sort((a, b) => b - a)) {
+    lanes[lanes[0] <= lanes[1] ? 0 : 1] += weight;
+  }
+  return Math.max(...lanes);
+}
+
 function placeJobs(jobs, bins, separate, together, layout) {
   for (const { name, duration } of jobs) {
     const cohort = together.find(group => group.includes(name));
@@ -179,10 +189,19 @@ function partitionWindowsJobs(jobs, total, separate) {
     placeJobs(smallJobs, bins, [], [], layout);
     const totals = bins.map(bin => bin.duration);
     const spread = Math.max(...totals) / Math.min(...totals);
+    const excessSpread = Math.max(0, spread - 1.002);
     const replayLoads = bins.flatMap(({ files }) => [0, 1, 2].map(wave =>
-      files.reduce((total, name) => total + replaySpans.get(name)[wave], 0)));
+      files.reduce((sum, name) => sum + replaySpans.get(name)[wave], 0)));
+    if (total === 6) {
+      // Score the Blacksmith layout on both two-lane peaks and the worst historical total.
+      const replayWeights = bins.flatMap(({ files }) => [0, 1, 2].map(wave =>
+        files.map(name => replaySpans.get(name)[wave])));
+      const calibratedPeak = Math.max(...bins.map(({ files }) => twoLanePeak(files.map(name => durations.get(name)))));
+      const replayPeak = Math.max(...replayWeights.map(twoLanePeak));
+      return { bins, excessSpread, replayScore: calibratedPeak + replayPeak + Math.max(...replayLoads) };
+    }
     const [peak, second] = replayLoads.sort((a, b) => b - a);
-    return { bins, excessSpread: Math.max(0, spread - 1.002), replayScore: peak + second };
+    return { bins, excessSpread, replayScore: peak + second };
   }
 
   function replaceCompanion(bin, remove, add) {
@@ -194,7 +213,7 @@ function partitionWindowsJobs(jobs, total, separate) {
   }
 
   // Keep the anchors fixed. Try moving or swapping longer companions,
-  // then refill the small jobs and compare the two worst replay loads.
+  // then refill the small jobs and score the resulting layout.
   let core = seededShards;
   let best = finishLayout(core);
   const minimumFiles = Math.min(5, ...best.bins.map(bin => bin.files.length));

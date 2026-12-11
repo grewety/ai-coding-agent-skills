@@ -8,6 +8,7 @@ import { estimateShardFileDuration, partitionTestFiles } from "../scripts/test-s
 import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { buildWindowsReviewFixture, prewarmWindowsReviewFixture, publishWindowsReviewFixture } from "./review-direct-fixture.mjs";
+import packageManifest from "../package.json" with { type: "json" };
 import shardWeights from "../scripts/shard-weights.json" with { type: "json" };
 import fixtureDurations from "./fixture-durations.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
@@ -21,7 +22,11 @@ function runCli(args) {
   return result;
 }
 
-for (const total of [1, 2, 3, 4, 8]) {
+test("the npm test:shard script points to the shard CLI", () => {
+  assert.equal(packageManifest.scripts["test:shard"], "node scripts/test-shard.mjs");
+});
+
+for (const total of [1, 2, 3, 4, 6, 8]) {
   test(`partitioning into ${total} shard(s) covers the complete inventory exactly once`, () => {
     const shards = partitionTestFiles(allTestFiles, total);
     assert.equal(shards.length, total);
@@ -36,7 +41,8 @@ for (const total of [1, 2, 3, 4, 8]) {
 
     for (const [index, filenames] of shards.entries()) {
       assert.ok(filenames.length > 0);
-      const { status, stderr, stdout } = runCli([`${index + 1}/${total}`, "--list", "--json"]);
+      const args = [`${index + 1}/${total}`, "--list", "--json"];
+      const { status, stderr, stdout } = runCli(args);
       assert.equal(status, 0, stderr);
       assert.deepEqual(JSON.parse(stdout), filenames);
     }
@@ -182,7 +188,7 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
     estimateShardFileDuration(a, "win32")).slice(0, 6);
   const wave69Hotspots = ["protected-finish.test.mjs", lowTouchSuite, readonlySuite];
   for (const cohort of [anchors, wave69Hotspots, wave55Hotspots, wave48WindowsHotspots,
-    directReviewSuites, lineageSuites]) {
+    directReviewSuites, lineageSuites, [lowTouchSuite, "review-candidate.test.mjs"]]) {
     const placements = cohort.map(name => shards.findIndex(files => files.includes(name)));
     assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
     assert.equal(new Set(placements).size, cohort.length, `Co-located cohort members: ${cohort.join(", ")}`);
@@ -328,6 +334,7 @@ test("both native job weight tables smooth the hosted spans for every file", () 
 });
 
 for (const [platform, total, fileSpans, ceilings] of [
+  ["win32", 6, windowsSpansMs, [[198, 396], [198, 396], [187, 375]]],
   ["win32", 8, windowsSpansMs, [[195, 350], [200, 330], [180, 330]]],
   ["darwin", 4, macosSpansMs, [[145, 280], [160, 315], [150, 290]]],
 ]) {
