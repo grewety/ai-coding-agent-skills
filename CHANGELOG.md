@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Recover byte headroom in the delivery CLI and protected finish scripts and
+  cap the reviewer skill at 5,500 characters in the well-known package test.
+  Update `openspec-delivery` and `openspec-development` to 1.24.15.
+
 - Validate native supervisor settlement fields before they reach reviewer
   diagnostics and shorten the reviewer skill to recover character headroom.
   Update `autonomous-implementation-review` to 0.38.11 and

@@ -2,20 +2,20 @@
 import { deliveryFeasibility, createPlanningHelpers, nativeGroups, checkedPreflight } from "./delivery-preflight.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, integratedPolicyContext, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
-import { reconcileWorkspace, sourceObservation, workspacePreview } from "./change-workspace.mjs";
+import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
+import { reconcileWorkspace } from "./change-workspace.mjs";
 import { contractChangePaths, resolveDeliveryPolicy } from "./delivery-policy.mjs";
 import { admissionDecision, deliveryDecision, deliveryObservations, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
-import { closeoutStatus, deliveryStatus, preflight, proposalStatus } from "./delivery-status.mjs";
+import { closeoutStatus, deliveryStatus, proposalStatus } from "./delivery-status.mjs";
 import { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest, evidenceCommand } from "./evidence-cli.mjs";
-import { readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
+import { readBounded, separate, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
 import { finishPrFixReadiness, finishReadiness, stampPromotedSpecs } from "./finish-readiness.mjs";
 import { discovery, externalVerificationDecision, pushTriggerDecision, reserveExternalRun, uiAcceptanceDecision } from "./external-verification.mjs";
 import { inspectPredecessor, readDelegation, verifyPairedReview, verifyWorkerScope } from "./delegated-delivery.mjs";
-import { proposalInput, charterObservation, proposalFreeze, verifyBriefContinuation } from "./operator-planning.mjs";
-import { cardDisplay, currentCard, narrowRestrictions, observed, recordCard, recordReply,
-  privateRecords, readPlanningFeedback, readSeparateGrant, readShortAuthority, rebindContentAuthority, same, sealBrief, sealedObservation, verifyShortRoles } from "./operator-records.mjs";
+import { verifyBriefContinuation } from "./operator-planning.mjs";
+import { currentCard, narrowRestrictions, need, observed, privateRecords, readSeparateGrant,
+  readShortAuthority, rebindContentAuthority, same, sealedObservation, verifyShortRoles } from "./operator-records.mjs";
 import { checkpointObservation, operatorStatus, relayCheckpoint, resumeCheckpoint } from "./operator-status.mjs";
 import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
@@ -26,7 +26,6 @@ import { archiveChange, pruneRecords, repositoryRecords, runDeliveryCli } from "
 export { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest } from "./evidence-cli.mjs";
 export { verifyChildGatePolicy } from "./evidence-retention.mjs";
 
-const need = (condition, message) => { if (!condition) throw new Error(message); };
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 function retainedJson({ file, sha256: expected }) {
@@ -59,6 +58,22 @@ function inspectPolicy(input) {
 }
 
 const { operatorIdentity, assessProposal, approvalCardCommand } = createPlanningHelpers(inspectPolicy);
+
+function briefAuthority(input, { context, policy, goal }, workspace, message) {
+  const { repo, briefSeal, freeze, briefBudget } = input;
+  const { change, parent, plan, target } = context;
+  const records = privateRecords(input.briefRecords, [repo, workspace.workspace]);
+  const expected = path.join(records, `brief-${sha256(stableJson([change, parent]))}.json`);
+  need(briefSeal?.file === expected && [freeze, briefBudget].every((ref) =>
+    typeof ref?.file === "string" && ref.file.startsWith(records + path.sep)), message);
+  const result = verifyBriefContinuation({ brief: sealedObservation(briefSeal), briefSha256: briefSeal.sha256,
+    freeze: sealedObservation(freeze), freezeSha256: freeze.sha256, context, policy, goal, workspace,
+    spend: sealedObservation(briefBudget) });
+  const contentDigest = goalContractContentDigest(repo, plan, change, parent, target);
+  return { ...result, approval: { ...result.approval, contentDigest }, grant: { ...result.grant, contentDigest } };
+}
+
+const stopped = (reason, detail) => ({ action: "stop", reason, detail });
 
 async function readDeliveryHandover(input, { context, policy, identity, snapshot, current, delegation }) {
   const delegated = Boolean(delegation);
@@ -131,6 +146,8 @@ async function deliveryEvaluation(input, options) {
   const implementation = workspace.implementation;
   if (implementation) ancestor(implementation.workspace, context.plan, implementation.head);
   const identity = { change: context.change, plan: context.plan, planDigest, workspace: implementation?.workspace ?? null };
+  const rebind = ({ approval, grant }) => rebindContentAuthority({ repo: input.repo, target: context.target,
+    identity, policyRevision: policy.policyRevision, approval, grant });
   let shortFailure;
   let shortAuthority;
   let authorityEvidence;
@@ -146,16 +163,14 @@ async function deliveryEvaluation(input, options) {
         input.deliveryPhase, !options?.observationsOnly && input.restrictions?.inspect !== true, (prior) => {
           need(policy.mode === "goal-first" && bound.contentDigest,
             "Content rebase requires a retained content-bound authority");
-          return rebindContentAuthority({ repo: input.repo, target: context.target, identity,
-            policyRevision: policy.policyRevision, ...prior });
+          return rebind(prior);
         });
       authorityEvidence = authority.replyFile;
       if (!authority.grant && input.shortDecision.localGrant) {
         if (authority.rebased) {
           const original = readSeparateGrant(input.shortDecision.localGrant,
             { ...authority, approval: authority.sourceApproval }, authority.sourceIdentity);
-          authority.grant = rebindContentAuthority({ repo: input.repo, target: context.target, identity,
-            policyRevision: policy.policyRevision, approval: authority.sourceApproval, grant: original }).grant;
+          authority.grant = rebind({ approval: authority.sourceApproval, grant: original }).grant;
         } else authority.grant = readSeparateGrant(input.shortDecision.localGrant, authority, bound);
         authority.roles = authority.grant.roles;
       }
@@ -174,10 +189,10 @@ async function deliveryEvaluation(input, options) {
       } else input = { ...input, approval: authority.approval, grant: authority.grant, restrictions };
       shortAuthority = { ...authority, roles: pair };
     } catch (error) {
-      shortFailure = { action: "stop", reason: "SHORT_AUTHORITY_UNVERIFIED", detail: error.message };
+      shortFailure = stopped("SHORT_AUTHORITY_UNVERIFIED", error.message);
     }
   } else if ([input.approval, input.grant].some((item) => item?.reference?.startsWith("operator:"))) {
-    shortFailure = { action: "stop", reason: "SHORT_AUTHORITY_UNVERIFIED", detail: "Load the original short decision journal" };
+    shortFailure = stopped("SHORT_AUTHORITY_UNVERIFIED", "Load the original short decision journal");
   }
   if (policy.proposeToFinishReady && (input.approval || input.grant) && !shortFailure) {
     try {
@@ -186,28 +201,18 @@ async function deliveryEvaluation(input, options) {
       const baseRevision = input.approval.rebase?.policyRevision ?? input.approval.policyRevision;
       const original = basePlan === context.plan ? evaluation : inspectPolicy({ ...input, plan: basePlan,
         selection: { ...input.selection, revision: baseRevision }, phase: "execute" });
-      const records = privateRecords(input.briefRecords, [input.repo, implementation.workspace]);
-      const expected = path.join(records, `brief-${sha256(stableJson([context.change, original.context.parent]))}.json`);
-      need(input.briefSeal?.file === expected && [input.freeze, input.briefBudget].every((entry) =>
-        typeof entry?.file === "string" && entry.file.startsWith(records + path.sep)), "Brief evidence outside records");
-      const result = verifyBriefContinuation({ brief: sealedObservation(input.briefSeal), briefSha256: input.briefSeal.sha256,
-        freeze: sealedObservation(input.freeze), freezeSha256: input.freeze.sha256, context: original.context,
-        policy: original.policy, goal: original.goal, workspace: basePlan === context.plan && !input.approval.rebase ? implementation :
-          { ...implementation, head: basePlan, dirty: false }, spend: sealedObservation(input.briefBudget) });
-      const contentDigest = goalContractContentDigest(input.repo, original.context.plan, context.change, original.context.parent, context.target);
-      const base = { approval: { ...result.approval, contentDigest }, grant: { ...result.grant, contentDigest } };
-      const verified = input.approval.rebase ? rebindContentAuthority({ repo: input.repo, target: context.target, identity,
-        policyRevision: policy.policyRevision, ...base }) : base;
+      const workspace = basePlan === context.plan && !input.approval.rebase ? implementation :
+        { ...implementation, head: basePlan, dirty: false };
+      const base = briefAuthority(input, original, workspace, "Brief evidence outside records");
+      const verified = input.approval.rebase ? rebind(base) : base;
       need(same(input.approval, verified.approval) && same(input.grant, verified.grant), "Brief authority mismatch");
-    } catch (error) { shortFailure = { action: "stop", reason: "BRIEF_AUTHORITY_UNVERIFIED", detail: error.message }; }
+    } catch (error) { shortFailure = stopped("BRIEF_AUTHORITY_UNVERIFIED", error.message); }
   }
   if (!input.shortDecision && input.approval?.contentDigest && input.approval.plan !== identity.plan && !shortFailure) {
     try {
       need(policy.mode === "goal-first" && !input.delegation && implementation, "Content rebase requires direct Goal-First authority");
-      const rebound = rebindContentAuthority({ repo: input.repo, target: context.target, identity,
-        policyRevision: policy.policyRevision, approval: input.approval, grant: input.grant });
-      input = { ...input, ...rebound };
-    } catch (error) { shortFailure = { action: "stop", reason: "CONTENT_APPROVAL_UNVERIFIED", detail: error.message }; }
+      input = { ...input, ...rebind(input) };
+    } catch (error) { shortFailure = stopped("CONTENT_APPROVAL_UNVERIFIED", error.message); }
   }
   const candidateRequest = implementation && input.head ? { repo: implementation.workspace, base: context.parent,
     head: input.head, plan: context.plan, change: context.change, mode: policy.mode, target: context.target, "expect-plan": planDigest } : null;
@@ -254,7 +259,7 @@ async function deliveryEvaluation(input, options) {
       }
     } catch (error) {
       delegation = null;
-      delegationFailure = { action: "stop", reason: "DELEGATED_RUNTIME_UNVERIFIED", detail: error.message };
+      delegationFailure = stopped("DELEGATED_RUNTIME_UNVERIFIED", error.message);
     }
     if (delegation && !delegationFailure && input.deliveryPhase !== "dispatch") {
       if (!delegation.result) {
@@ -264,7 +269,7 @@ async function deliveryEvaluation(input, options) {
       } else {
         try {
           await verifyWorkerScope(delegation, snapshot, implementation, options?.reviewedParent);
-        } catch (error) { delegationFailure = { action: "stop", reason: "POST_WORKER_SCOPE_UNVERIFIED", detail: error.message }; }
+        } catch (error) { delegationFailure = stopped("POST_WORKER_SCOPE_UNVERIFIED", error.message); }
         if (!delegationFailure && delegation.result.status !== "completed") delegationFailure = { action: "stop",
           reason: delegation.reason === "native-turn-cap" ? "NATIVE_TURN_CAP" :
             delegation.timeoutProgress ? "SUPERVISOR_TIMEOUT" : "DELEGATED_WORKER_STOPPED", detail: delegation.reason,
@@ -394,6 +399,13 @@ function decorateStatus(base, input, evaluation, extras = {}) {
     evidence: e.authorityEvidence, ...extras });
 }
 
+function failureStatus(input, detail) {
+  return decorateStatus(deliveryStatus({ change: input.change, failure: true }), input, null, { detail });
+}
+
+const missingCandidate = (change, head) => ({ schemaVersion: 1, change, head, ready: false,
+  predicate: "CANDIDATE_IDENTITY_UNVERIFIED", issue: null, promoted: [] });
+
 export async function deliveryCommand(command, input, options) {
   if (command === "records-paths") return repositoryRecords(input);
   if (command === "prune") return pruneRecords(input);
@@ -444,7 +456,7 @@ export async function deliveryCommand(command, input, options) {
           { proposal: result, detail: result.reason }) };
       } catch (error) {
         return { action: "stop", reason: "PLANNING_OBSERVATIONS_UNVERIFIED", detail: error.message,
-          status: decorateStatus(deliveryStatus({ change: input.change, failure: true }), input, null, { detail: error.message }) };
+          status: failureStatus(input, error.message) };
       }
     }
     case "approval-card":
@@ -452,29 +464,18 @@ export async function deliveryCommand(command, input, options) {
     case "approval-reply": {
       try { return approvalCardCommand(command, input); }
       catch (error) {
-        const status = decorateStatus(deliveryStatus({ change: input.change, failure: true }), input, null, { detail: error.message });
-        return { schemaVersion: 1, ok: false, error: error.message, status };
+        return { schemaVersion: 1, ok: false, error: error.message, status: failureStatus(input, error.message) };
       }
     }
     case "brief-continue": {
       const evaluation = inspectPolicy({ ...input, phase: "execute" });
-      const { context, policy, goal } = evaluation;
+      const { context } = evaluation;
       const { implementation: workspace } = reconcileWorkspace({ ...input, base: context.parent });
       need(workspace, "Brief continuation requires a registered workspace");
       const working = planningWorktree(workspace.workspace, context.change, Boolean(context.lowTouch));
       need(same(working.inputs, context.inputs) && (!context.lowTouch || same(working.modes, context.modes)),
         "Brief continuation requires exact frozen working inputs and modes");
-      const records = privateRecords(input.briefRecords, [input.repo, workspace.workspace]);
-      const expected = path.join(records, `brief-${sha256(stableJson([context.change, context.parent]))}.json`);
-      need(input.briefSeal?.file === expected && [input.freeze, input.briefBudget].every((entry) =>
-        typeof entry?.file === "string" && entry.file.startsWith(records + path.sep)), "Brief continuation evidence is outside retained records");
-      const brief = sealedObservation(input.briefSeal);
-      const freeze = sealedObservation(input.freeze);
-      const spend = sealedObservation(input.briefBudget);
-      const result = verifyBriefContinuation({ brief, briefSha256: input.briefSeal.sha256, freeze, freezeSha256: input.freeze.sha256,
-        context, policy, goal, workspace, spend });
-      const contentDigest = goalContractContentDigest(input.repo, context.plan, context.change, context.parent, context.target);
-      return { ...result, approval: { ...result.approval, contentDigest }, grant: { ...result.grant, contentDigest } };
+      return briefAuthority(input, evaluation, workspace, "Brief continuation evidence is outside retained records");
     }
     case "policy": {
       const { context, policy, planDigest, goal } = inspectPolicy(input);
@@ -525,8 +526,7 @@ export async function deliveryCommand(command, input, options) {
       }
       if (command === "finish-readiness" && (input.taskCompletion || input.prFixLineage)) {
         const { readiness } = await evaluateFinishReadiness(input, options);
-        return readiness ?? { schemaVersion: 1, change: input.change, head: input.head, ready: false,
-          predicate: "CANDIDATE_IDENTITY_UNVERIFIED", issue: null, promoted: [] };
+        return readiness ?? missingCandidate(input.change, input.head);
       }
       let e;
       let completionReadiness;
@@ -538,15 +538,14 @@ export async function deliveryCommand(command, input, options) {
           { ...input, restrictions: { ...input.restrictions, inspect: false } } : input,
         { ...options, observationsOnly: statusCommand || command === "checkpoint-relay" });
       } catch (error) {
-        if (statusCommand) return decorateStatus(deliveryStatus({ change: input.change, failure: true }), input, null, { detail: error.message });
+        if (statusCommand) return failureStatus(input, error.message);
         throw error;
       }
       if (command === "decision" && !e.policy.proposeToFreeze) return { schemaVersion: 1, identity: e.identity, ...e.decision };
       const finish = completionReadiness ?? (e.candidateRequest &&
         (command === "finish-readiness" || e.decision.action === "accept-result") ?
         finishReadiness(e.candidateRequest, e.decision) : null);
-      if (command === "finish-readiness") return finish ?? { schemaVersion: 1, change: e.identity.change, head: null,
-        ready: false, predicate: "CANDIDATE_IDENTITY_UNVERIFIED", issue: null, promoted: [] };
+      if (command === "finish-readiness") return finish ?? missingCandidate(e.identity.change, null);
       let closure;
       let snapshot = completionReadiness?.ready && (completionReadiness.taskCompletion || completionReadiness.prFixLineage) ?
         { ...e.snapshot, head: completionReadiness.head, tasksComplete: true } : e.snapshot;

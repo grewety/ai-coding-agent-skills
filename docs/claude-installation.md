@@ -198,8 +198,8 @@ disposable detached checkouts use the cache root. Installation and account sync
 leave these project locations to the operator.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-The source catalog's `openspec-development` 1.24.14 includes `openspec-delivery`
-1.24.14 with its shared `scripts/git-environment.mjs` and
+The source catalog's `openspec-development` 1.24.15 includes `openspec-delivery`
+1.24.15 with its shared `scripts/git-environment.mjs` and
 `references/workspace.md#git-environment` for the Git guard/workspace helpers. Also preserve
 `references/integration.md#lossless-evidence-retention`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
