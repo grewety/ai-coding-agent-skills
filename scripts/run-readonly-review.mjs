@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -10,7 +11,7 @@ import { privateTemporaryDirectory } from "../skills/autonomous-ai-agents/autono
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { reviewerEnvironmentRoots, worktreeReviewAdapter }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
-import { fields, git, hash, need, parseStrictJson, plain, relative, separate, text, utf8, verifiedGitRoot }
+import { fields, git, hash, need, parseStrictJson, plain, relative, separate, text, utf8, verifiedGitRoot, within }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { launchWorktreeReview, observeWorktree, worktreeGitArgs }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
@@ -451,17 +452,19 @@ async function outputPaths(options, read, roots) {
   return files;
 }
 
+function overrideReviewerExecutable(executable, client, resolveExecutable) {
+  const file = path.resolve(executable);
+  const extension = path.extname(file);
+  need(process.platform !== "win32" || extension.toLowerCase() === ".exe", "Reviewer override must be a native .exe");
+  const name = path.basename(file, process.platform === "win32" ? extension : "");
+  return (program, options) => program === client
+    ? resolveExecutable(name, { ...options, searchPath: path.dirname(file) })
+    : resolveExecutable(program, options);
+}
+
 function launchControls({ executable, client, timeoutMs }, superviseExtended, supervise, oauthToken, resolveExecutable, signal) {
   const controls = signal ? { signal } : {};
-  if (executable) {
-    const file = path.resolve(executable);
-    const extension = path.extname(file);
-    need(process.platform !== "win32" || extension.toLowerCase() === ".exe", "Reviewer override must be a native .exe");
-    const name = path.basename(file, process.platform === "win32" ? extension : "");
-    controls.resolveExecutable = (program, options) => program === client
-      ? resolveExecutable(name, { ...options, searchPath: path.dirname(file) })
-      : resolveExecutable(program, options);
-  }
+  if (executable) controls.resolveExecutable = overrideReviewerExecutable(executable, client, resolveExecutable);
   if (timeoutMs > packagedTimeoutMs) {
     // The launcher uses a separate ten-second timeout for the sandbox probe.
     // Keep that bound. Apply the requested deadline only to the reviewer.
@@ -527,7 +530,7 @@ async function launchWindowsHostClaude({ workspace, gitDir, common, settings, se
       `Worktree review client failed (${result.outcome}, status ${result.code ?? "unknown"})`);
     return { stdout: result.stdout, format: adapter.format };
   } finally {
-    if (settled) await rm(scratch, { recursive: true, force: true });
+    if (settled) await rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 }
 
@@ -546,7 +549,35 @@ function accessToken(oauth) {
   return token.includes("\0") ? "" : token;
 }
 
-async function hostOAuthToken(hostEnv, now, platform, refreshOAuth) {
+const refreshArgs = [
+  "-p", "Reply with OK.", "--tools", "", "--disallowedTools", "mcp__*",
+  "--permission-mode", "plan", "--no-session-persistence",
+];
+
+function refreshHostOAuth({ config, signal }, { excluded, resolveExecutable, hostEnv, spawnRefresh }) {
+  const executable = resolveExecutable("claude", { excluded });
+  const configDir = path.resolve(config);
+  need(path.isAbsolute(executable) && excluded.every(root => separate(root, executable) && !within(root, configDir)),
+    "Host refresh requires an external executable and profile");
+  const env = { CLAUDE_CONFIG_DIR: configDir };
+  for (const name of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot"]) {
+    if (hostEnv[name]) env[name] = hostEnv[name];
+  }
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const child = spawnRefresh(executable, [...refreshArgs], {
+      cwd: path.dirname(executable), env, signal, killSignal: "SIGKILL",
+      stdio: ["ignore", "ignore", "ignore"], windowsHide: true,
+    });
+    child.once("error", reject);
+    child.once("exit", code => {
+      if (code === 0) resolve();
+      else reject(new Error("Host OAuth refresh failed"));
+    });
+  });
+}
+
+async function hostOAuthToken(hostEnv, now, platform, refreshOAuth, parentSignal) {
   const explicit = hostEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (explicit) return explicit;
   const home = hostEnv.HOME || hostEnv.USERPROFILE || homedir();
@@ -565,37 +596,33 @@ async function hostOAuthToken(hostEnv, now, platform, refreshOAuth) {
     `${windows ? "< NUL" : "< /dev/null"}, or run claude auth login.`;
   if (refreshOAuth) {
     const controller = new AbortController();
-    let timer;
+    const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal;
+    const { promise: aborted, reject } = Promise.withResolvers();
+    const onAbort = () => reject(signal.reason);
+    const timer = setTimeout(() => controller.abort(), 10_000);
     try {
-      await Promise.race([
-        new Promise((_, reject) => {
-          timer = setTimeout(() => {
-            controller.abort();
-            reject(controller.signal.reason);
-          }, 10_000);
-        }),
-        refreshOAuth({ config, signal: controller.signal }),
-      ]);
+      signal.throwIfAborted();
+      signal.addEventListener("abort", onAbort, { once: true });
+      await Promise.race([aborted, Promise.resolve().then(() => refreshOAuth({ config, signal }))]);
+      const refreshed = await readHostOAuth(config);
+      const refreshedToken = accessToken(refreshed);
+      if (!signal.aborted && refreshedToken && Number.isFinite(refreshed.expiresAt) &&
+          refreshed.expiresAt > now()) return refreshedToken;
     } catch {
-      throw new Error(guidance);
+      // Refresh failures can contain credential material. Report only fixed guidance.
     } finally {
       clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
     }
-    const refreshed = await readHostOAuth(config);
-    const refreshedToken = accessToken(refreshed);
-    if (refreshedToken && Number.isFinite(refreshed.expiresAt) && refreshed.expiresAt > now()) return refreshedToken;
   }
   throw new Error(guidance);
 }
 
 export async function runReview(argv, { launch = launchWorktreeReview, supervise = superviseReview,
   superviseExtended = supervise, signal, hostEnv = process.env, now = Date.now, platform = process.platform,
-  resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand, refreshOAuth } = {}) {
+  resolveExecutable = resolveInstalledExecutable, resolvePython = supervisorCommand, refreshOAuth, spawnRefresh = spawn } = {}) {
   const options = parseOptions(argv);
   if (options.help) return usage;
-  const oauthToken = options["host-auth"] && !options["dry-run"]
-    ? await hostOAuthToken(hostEnv, now, platform, refreshOAuth) : undefined;
-  const directClaude = platform === "win32" && Boolean(oauthToken);
   const workspace = await realpath(path.resolve(options.repo ?? options.cwd ?? "."));
   const gitArgs = worktreeGitArgs(workspace);
   const readGit = gitArgs.length ? (root, ...args) => git(root, ...gitArgs, ...args) : git;
@@ -607,10 +634,22 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
   read("merge-base", "--is-ancestor", baseSha, head);
   const before = await observeWorktree(workspace, readGit);
   const dirty = before.statusSha256 !== clean;
+  const useHostAuth = options["host-auth"] && !options["dry-run"];
+  const directClaude = platform === "win32" && Boolean(useHostAuth);
   need(!(directClaude && dirty), "Direct Windows Claude review requires a clean worktree");
   need(before.head === head && (!dirty || options["allow-dirty"]), "Review requires a clean worktree at the exact candidate");
   const gitDir = path.normalize(utf8(read("rev-parse", "--absolute-git-dir")).trimEnd());
   const common = path.normalize(utf8(read("rev-parse", "--path-format=absolute", "--git-common-dir")).trimEnd());
+  const excluded = [workspace, gitDir, common];
+  const defaultRefresh = request => refreshHostOAuth(request, {
+    excluded, hostEnv, spawnRefresh,
+    resolveExecutable: options.executable
+      ? overrideReviewerExecutable(options.executable, "claude", resolveExecutable)
+      : resolveExecutable,
+  });
+  const oauthToken = useHostAuth
+    ? await hostOAuthToken(hostEnv, now, platform, refreshOAuth === undefined ? defaultRefresh : refreshOAuth, signal)
+    : undefined;
   const snapshotRefs = async () => {
     const headFile = await readClosed(path.join(gitDir, "HEAD"), maxInput);
     const branch = utf8(headFile).trimEnd().match(/^ref: (refs\/[^\r\n]+)$/)?.[1];
@@ -619,7 +658,7 @@ export async function runReview(argv, { launch = launchWorktreeReview, supervise
     return { headFile: hash(headFile), branchEntry };
   };
   const refs = await snapshotRefs();
-  const output = await outputPaths(options, read, [workspace, gitDir, common]);
+  const output = await outputPaths(options, read, excluded);
   const readInput = (flag) => readClosed(path.resolve(options[flag]), maxInput);
   let candidateCheck = null;
   if (options["check-candidate"]) {
