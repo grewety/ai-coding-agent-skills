@@ -15,7 +15,12 @@ export const hostedWindowsSixShardCeilings = Object.freeze([
   Object.freeze([197_604, 394_843]),
   Object.freeze([186_163, 371_190]),
 ]);
-const blacksmithWindowsReplayCeilings = [[92_000, 182_000], [90_000, 178_000], [102_000, 195_000]];
+// Peak and summed span in milliseconds for each Wave 71 Blacksmith replay.
+export const blacksmithWindowsReplayCeilings = Object.freeze([
+  Object.freeze([92_000, 182_000]),
+  Object.freeze([90_000, 178_000]),
+  Object.freeze([102_000, 195_000]),
+]);
 const blacksmithWindowsFileDurations = new Map(Object.entries(blacksmithWindows.weightsMs));
 const blacksmithFileDurations = new Map([
   ["win32/6", blacksmithWindowsFileDurations],
@@ -38,6 +43,16 @@ const wave55Hotspots = [
 const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental.test.mjs", readonlySuite, lineageSuites[1]];
 // Both suites ran on the Wave 74 Blacksmith tail. Seed them on separate shards.
 const blacksmithWindowsAnchors = ["protected-finish.test.mjs", "delivery-runtime.test.mjs"];
+// Start the full Blacksmith inventory with companions selected against both
+// Windows replay tables. Refinement can move these suites as weights change.
+const blacksmithWindowsSeedGroups = [
+  ["protected-finish.test.mjs"],
+  [lowTouchSuite],
+  ["delivery-operations.test.mjs", "intent-driven-adr.test.mjs", "operator-workflow.test.mjs"],
+  [lineageSuites[1]],
+  ["delivery-runtime.test.mjs", "openspec-integration.test.mjs", reviewSuites[1], "review-incremental.test.mjs"],
+  ["worktree-lifecycle.test.mjs"],
+];
 // Place the four mutually exclusive macOS anchors before other placements
 // can consume the only eligible shard for the lighter Low-Touch Delivery suite.
 const macosFourShardAnchors = new Set(["protected-finish.test.mjs", lowTouchSuite, ...reviewSuites]);
@@ -73,6 +88,12 @@ const hotspotGroups = new Map([
     // These four suites ran together on the Wave 71 Blacksmith tail.
     [lineageSuites[1], "delivery-operations-briefs.test.mjs", "worktree-lifecycle.test.mjs", "review-git-safety.test.mjs"],
     blacksmithWindowsAnchors,
+    // Break up the two recurring Wave 75 Blacksmith tails.
+    ["protected-finish.test.mjs", lineageSuites[1]],
+    ["protected-finish.test.mjs", "implementer-runtime.test.mjs"],
+    ["protected-finish.test.mjs", "gate-capture.test.mjs"],
+    [lowTouchSuite, "delivery-operations.test.mjs"],
+    [lowTouchSuite, "openspec-orchestration-core.test.mjs"],
     wave48WindowsHotspots,
     lineageSuites,
     reviewSuites,
@@ -184,9 +205,20 @@ function placeJobs(jobs, bins, separate, together, layout) {
 
 function partitionWindowsJobs(jobs, total, separate) {
   const layout = `win32/${total}`;
-  const seededShards = jobs.slice(0, total).map(({ name, duration }) => ({ files: [name], duration }));
+  if (total === 6 && blacksmithWindows.runs.length !== blacksmithWindowsReplayCeilings.length) {
+    throw new Error("Blacksmith Windows replay runs and ceilings must have the same count");
+  }
+  const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
+  const seedNames = new Set(blacksmithWindowsSeedGroups.flat());
+  const useReplaySeeds = total === 6 && [...seedNames].every(name => durations.has(name));
+  const seededShards = useReplaySeeds
+    ? blacksmithWindowsSeedGroups.map(group => {
+      const files = jobs.filter(job => group.includes(job.name)).map(job => job.name);
+      return { files, duration: files.reduce((total, name) => total + durations.get(name), 0) };
+    })
+    : jobs.slice(0, total).map(({ name, duration }) => ({ files: [name], duration }));
   const constrained = new Set(separate.flat());
-  const remaining = jobs.slice(total);
+  const remaining = useReplaySeeds ? jobs.filter(job => !seedNames.has(job.name)) : jobs.slice(total);
   const placeEarly = ({ name, duration }) => constrained.has(name) || duration >= 15_000;
   const largeJobs = remaining.filter(placeEarly);
   const smallJobs = remaining.filter(job => !placeEarly(job));
@@ -196,7 +228,6 @@ function partitionWindowsJobs(jobs, total, separate) {
   largeJobs.sort((a, b) => eligibleAnchorCounts.get(a.name) - eligibleAnchorCounts.get(b.name));
   placeJobs(largeJobs, seededShards, separate, [], layout);
 
-  const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
   const hostedWindowsFileDurations = jobFileDurations.get("win32");
   const replayWeights = (files, spans, wave, fallbackWeights) =>
     files.map(name => spans[name]?.[wave] ?? fallbackWeights.get(name) ?? estimateTestFileDuration(name, "win32"));
@@ -212,10 +243,11 @@ function partitionWindowsJobs(jobs, total, separate) {
     const live = blacksmithWindows.runs.map((_, wave) =>
       replayWeights(files, blacksmithWindows.spansMs, wave, blacksmithWindowsFileDurations));
     const liveExcess = Math.max(...live.map((weights, wave) => replayExcess(weights, blacksmithWindowsReplayCeilings[wave])));
-    const medianSum = sum(files.map(name => estimateShardFileDuration(name, "win32", 6)));
+    const medians = files.map(name => estimateShardFileDuration(name, "win32", 6));
+    const medianPeakExcess = Math.max(0, twoLanePeak(medians) - 90_000);
     return {
-      medianSum,
-      replayPenalty: hostedExcess ** 2 + liveExcess ** 2,
+      medianSum: sum(medians),
+      replayPenalty: hostedExcess ** 2 + liveExcess ** 2 + medianPeakExcess ** 2,
       livePeak: Math.max(...live.map(twoLanePeak)),
       liveSum: Math.max(...live.map(sum)),
     };
@@ -308,7 +340,7 @@ function partitionWindowsJobs(jobs, total, separate) {
     }
     return best.bins;
   }
-  const balanced = improve(seededShards, finishLayout);
+  const balanced = useReplaySeeds ? finishLayout(seededShards).bins : improve(seededShards, finishLayout);
   const result = total === 6 ? improve(balanced, bins => scoreBlacksmith(bins, true), true) : balanced;
   return result.map(bin => bin.files.sort());
 }

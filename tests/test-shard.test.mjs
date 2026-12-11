@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { estimateShardFileDuration, hostedWindowsSixShardCeilings, partitionTestFiles } from "../scripts/test-shard.mjs";
+import {
+  blacksmithWindowsReplayCeilings, estimateShardFileDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
+} from "../scripts/test-shard.mjs";
 import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { buildWindowsReviewFixture, prewarmWindowsReviewFixture, publishWindowsReviewFixture } from "./review-direct-fixture.mjs";
@@ -192,7 +195,12 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
     "worktree-lifecycle.test.mjs", "review-git-safety.test.mjs"];
   for (const cohort of [wave69Hotspots, wave71Hotspots, wave55Hotspots, wave48WindowsHotspots,
     directReviewSuites, lineageSuites, [lowTouchSuite, "review-candidate.test.mjs"],
-    ["protected-finish.test.mjs", "delivery-runtime.test.mjs"]]) {
+    ["protected-finish.test.mjs", "delivery-runtime.test.mjs"],
+    ["protected-finish.test.mjs", lineageSuites[1]],
+    ["protected-finish.test.mjs", "implementer-runtime.test.mjs"],
+    ["protected-finish.test.mjs", "gate-capture.test.mjs"],
+    [lowTouchSuite, "delivery-operations.test.mjs"],
+    [lowTouchSuite, "openspec-orchestration-core.test.mjs"]]) {
     const placements = cohort.map(name => shards.findIndex(files => files.includes(name)));
     assert.ok(placements.every(index => index >= 0), `Missing cohort member: ${cohort.join(", ")}`);
     assert.equal(new Set(placements).size, cohort.length, `Co-located cohort members: ${cohort.join(", ")}`);
@@ -201,6 +209,20 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
   const summedWork = shards.map(files => files.reduce((total, file) => total + blacksmithWindows.weightsMs[file], 0));
   assert.ok(Math.max(...summedWork) <= 177_000, `Median-weight summed work in ms: ${summedWork.join(", ")}`);
 });
+
+// Fingerprints of the exact ordered assignments before the Wave 75 tail rebalance.
+for (const [platform, total, expected] of [
+  ["win32", 8, "d1b064a3dc0f191bf03759a2912550b305b21a6aa7e050c09ed489d46b5da443"],
+  ["darwin", 2, "22ec52c097df536d9dd3363152b8883a5b2953cb19804a596edeca06ced6eb38"],
+  ["darwin", 4, "b163ee82b4ea35a0d99acbfa0384cdb7a4feb85dae54e3a73eabdb9c1d04bc45"],
+]) {
+  test(`${platform}/${total} preserves its ordered shard assignments`, () => {
+    const shards = partitionTestFiles(allTestFiles, total, platform);
+    assert.deepEqual(shards.flat().sort(), allTestFiles);
+    assert.deepEqual(partitionTestFiles([...allTestFiles].reverse(), total, platform), shards);
+    assert.equal(createHash("sha256").update(JSON.stringify(shards)).digest("hex"), expected);
+  });
+}
 
 for (const [platform, total, maxLoadRatio, wallLimit, minHeadroom] of [
   ["win32", 8, 1.002, 225_000, 0.20],
@@ -366,8 +388,24 @@ for (const [platform, liveTotal, hostedTotal, runner, calibration, expectedRuns]
   });
 }
 
-test("the hosted six-shard Windows replay ceilings stay pinned to the baseline", () => {
+test("the six-shard Windows replay ceilings stay pinned to their baselines", () => {
   assert.deepEqual(hostedWindowsSixShardCeilings, [[197_234, 394_402], [197_604, 394_843], [186_163, 371_190]]);
+  assert.deepEqual(blacksmithWindowsReplayCeilings, [[92_000, 182_000], [90_000, 178_000], [102_000, 195_000]]);
+  assert.ok(Object.isFrozen(blacksmithWindowsReplayCeilings));
+  assert.ok(blacksmithWindowsReplayCeilings.every(Object.isFrozen));
+});
+
+test("Blacksmith Windows rejects a replay run count without matching ceilings", () => {
+  const { runs } = blacksmithWindows;
+  const lastRun = runs.pop();
+  try {
+    assert.throws(() => partitionTestFiles(allTestFiles, 6, "win32"), {
+      name: "Error",
+      message: "Blacksmith Windows replay runs and ceilings must have the same count",
+    });
+  } finally {
+    runs.push(lastRun);
+  }
 });
 
 test("both Blacksmith macOS shards stay within the median and five historical replay ceilings", () => {
@@ -403,7 +441,7 @@ for (const [platform, total, fileSpans, runs, wave, ceilings] of [
   ["win32", 6, windowsSpansMs, hostedRuns, "57–59", hostedWindowsSixShardCeilings],
   ["win32", 8, windowsSpansMs, hostedRuns, "57–59", [[195_000, 350_000], [200_000, 330_000], [180_000, 330_000]]],
   ["darwin", 4, macosSpansMs, hostedRuns, "57–59", [[145_000, 280_000], [160_000, 315_000], [150_000, 290_000]]],
-  ["win32", 6, blacksmithWindows.spansMs, blacksmithWindowsRuns, "71", [[92_000, 182_000], [90_000, 178_000], [102_000, 195_000]]],
+  ["win32", 6, blacksmithWindows.spansMs, blacksmithWindowsRuns, "71", blacksmithWindowsReplayCeilings],
 ]) {
   test(`${platform}/${total} stays within the Wave ${wave} replay ceilings`, () => {
     const shards = partitionTestFiles(allTestFiles, total, platform);
