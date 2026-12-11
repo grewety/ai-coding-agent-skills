@@ -541,14 +541,21 @@ to pass when the native route is selected.
 
 #### Scenario: Calibrate macOS shard estimates
 
-- **WHEN** replaying the two-shard or four-shard macOS layout
-- **THEN** apply the same three-run smoothing rule to the macOS file spans
+- **WHEN** replaying the hosted four-shard macOS layout
+- **THEN** apply the same three-run smoothing rule to the hosted macOS file spans
 - **AND** apply that formula to every suite, including the post-split Low-Touch Delivery suite
+
+#### Scenario: Calibrate Blacksmith shard estimates
+
+- **WHEN** partitioning the two macOS jobs or six Windows jobs on the Blacksmith route
+- **THEN** use measured per-file spans from that operating system's Blacksmith runner
+- **AND** round the median span for each calibrated file up to the nearest 100 ms
+- **AND** keep the Wave 57–59 hosted smoothing for the four-shard macOS replay and eight-shard Windows layout
 
 #### Scenario: Current shard calibration coverage
 
 - **WHEN** checking the current test inventory
-- **THEN** every discovered file has a calibrated Windows and macOS weight of at least 100 ms
+- **THEN** every discovered file has separate hosted and Blacksmith weights of at least 100 ms for Windows and macOS
 - **AND** exact coverage and determinism apply
 
 #### Scenario: Balanced Windows CI estimates
@@ -580,10 +587,12 @@ to pass when the native route is selected.
 
 #### Scenario: Balanced macOS replay estimates
 
-- **WHEN** replaying the two-shard layout against the current macOS inventory
+- **WHEN** partitioning the current two-shard Blacksmith macOS inventory
 - **THEN** incremental review, Direct-CLI review runtime, and Task-Guided PR-fix lineage share one shard while Goal-First PR-fix lineage, Direct-CLI review receipts, protected finish, low-touch delivery, delivery-operations briefs, and delivery runtime share the other
+- **AND** place those cohorts before assigning the other files by estimated load
 - **AND** the highest sum of per-file weights is at most 1.005 times the lowest
-- **AND** each shard leaves at least eight percent headroom against 315 seconds in the two-lane whole-file model
+- **AND** each shard stays at or below 125 seconds in the median-weight two-lane model
+- **AND** the two-lane peak stays at or below 140 seconds when replaying each of the five Blacksmith timing inputs
 
 #### Scenario: Credit the hosted performance target
 
