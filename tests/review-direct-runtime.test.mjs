@@ -1,19 +1,22 @@
 import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { chmodSync, realpathSync } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { directAdapter, directReviewHost, invocation, staticAgyArgv, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { checkReviewSpend, ledgerIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { readLowTouchPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { observeSupervisor, superviseReview, supervisorCommand, supervisorScriptPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
-import { runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
+import { observeDirectRuntime, runDirectPacket } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { buildExport, hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { directFixture, macosOriginalChild, session, windowsDescendant } from "./review-direct-fixture.mjs";
-import { makePrivateTempDir } from "./helpers/private-temp.mjs";
+import { makePrivateTempDir, withFixtureTempDir } from "./helpers/private-temp.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture, qualifyFixture } from "./review-direct-cli-fixture.mjs";
 
@@ -499,6 +502,51 @@ test("strict proof rejects a weaker host pin", { skip: process.platform === "win
     const mismatch = await directFixture(t, "ok", { proofLevel, hostProofLevel: "receipt-only" });
     assert.match((await runFixture(mismatch, "--prepare", ...mismatch.flags, ...mismatch.hostFlags)).error, /Host review proof level differs/);
   });
+
+test("native metadata settlement failures report bounded telemetry", async (t) => {
+  const f = await directFixture(t, "ok", { standalone: true });
+  const config = directReviewHost(JSON.parse(await readFile(f.file("host.json"), "utf8")));
+  const cases = [
+    [{ outcome: "exit", quiescent: true, code: 23, signal: null }, "outcome=exit, quiescent=true, code=23"],
+    [{ outcome: "surviving-descendants", quiescent: false, code: null, signal: "SIGKILL" },
+      "outcome=surviving-descendants, quiescent=false, code=null, signal=SIGKILL"],
+  ];
+  const clean = { outcome: "exit", quiescent: true, code: 0, signal: null };
+  const stdoutByOption = { "--help": "untrusted fixture stdout", "--version": "2.1.332 (Claude Code)" };
+  let failure;
+  // Replay supervisor results through the native transport without timing a process tree.
+  const spawn = t.mock.method(childProcess, "spawn", () => {
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
+    child.stdin.once("data", (chunk) => queueMicrotask(() => {
+      const { argv } = JSON.parse(chunk.toString());
+      const option = argv.at(-1);
+      const help = option === "--help";
+      const stdout = stdoutByOption[option] ?? "review-supervisor";
+      const stderr = help ? "untrusted fixture stderr" : "";
+      child.stdout.end(JSON.stringify({ ...(help ? failure : clean),
+        stdout: Buffer.from(stdout).toString("base64"), stderr: Buffer.from(stderr).toString("base64") }));
+      child.emit("close", 0);
+    }));
+    return child;
+  });
+  const previousEnvironment = process.env;
+  syncBuiltinESMExports();
+  process.env = f.env;
+  try {
+    await withFixtureTempDir(t, f.root, async () => {
+      for (const [settlement, fields] of cases) {
+        failure = settlement;
+        await assert.rejects(observeDirectRuntime(config, [f.workspace, f.output], { probe: true }), {
+          message: `claude did not settle successfully while reporting native help (${fields})`,
+        });
+      }
+    });
+  } finally {
+    process.env = previousEnvironment;
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 test("Claude probe checks require parser proof for hidden turns and help for the dollar cap", async (t) => {
   const rejection = {
