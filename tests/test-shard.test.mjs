@@ -312,14 +312,14 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
 
 test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6", () => {
   const shards = windowsLayout();
-  for (const [placement, assigned, expected, ...files] of [
-    ["shard 1/6", shards[0], true, retention, directReceipts],
-    ["shard 2/6", shards[1], true, taskGuided, openspecDelivery],
-    ["shard 5/6", shards[4], true, shardSuite],
-    ["shards 1–3", shards.slice(0, 3).flat(), true, candidateCheck, gates],
-    ["any shard except shard 4/6", shards[3], false, finishCredits, "implementer-claims.test.mjs", installation],
+  for (const [placement, group, expected, ...files] of [
+    ["on shard 1/6", shards[0], true, retention, directReceipts],
+    ["on shard 2/6", shards[1], true, taskGuided, openspecDelivery],
+    ["on shard 5/6", shards[4], true, shardSuite],
+    ["on shards 1–3", shards.slice(0, 3).flat(), true, candidateCheck, gates],
+    ["outside shard 4/6", shards[3], false, finishCredits, "implementer-claims.test.mjs", installation],
   ]) {
-    for (const file of files) equal(assigned.includes(file), expected, `${file} should run on ${placement}`);
+    for (const file of files) equal(group.includes(file), expected, `${file} should run ${placement}`);
   }
   const loads = shardLoads(shards, estimatedDuration("win32", 6));
   for (const [metric, label, absoluteCap] of [
@@ -457,13 +457,14 @@ const blacksmithWindowsRuns = ["48717129518", "48716512369", "48717735568"];
 const blacksmithMacosRuns = [...blacksmithWindowsRuns, "48720658192", "48723594760"];
 const hosted = { win32: calibration.windowsSpansMs, darwin: calibration.macosSpansMs };
 
-function* checkedSpans(spansMs, count) {
+function checkedSpans(spansMs, count) {
   deepEqual(Object.keys(spansMs).sort(), inventory);
-  for (const [file, spans] of Object.entries(spansMs)) {
+  const entries = Object.entries(spansMs);
+  for (const [file, spans] of entries) {
     equal(spans.length, count, file);
     ok(spans.every(positiveDuration), file);
-    yield [file, spans];
   }
+  return entries;
 }
 
 function assertUnmeasuredWeight(platform, total) {
