@@ -1,0 +1,227 @@
+name: CI runner benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: Runner provider
+        type: choice
+        required: true
+        default: github
+        options: [github, avrea, blacksmith]
+      os_filter:
+        description: Operating systems to benchmark
+        type: choice
+        required: false
+        default: all
+        options: [all, linux, macos, windows]
+      windows_shards:
+        description: Number of Windows shards
+        type: choice
+        required: false
+        default: "8"
+        options: ["1", "4", "8"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.provider }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TEST_SHARD_TIMINGS: "1"
+
+jobs:
+  plan:
+    name: Select benchmark runners
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Build benchmark matrix
+        id: matrix
+        env:
+          PROVIDER: ${{ inputs.provider }}
+          OS_FILTER: ${{ inputs.os_filter }}
+          WINDOWS_SHARDS: ${{ inputs.windows_shards }}
+        shell: bash
+        run: |
+          node -e '
+          const { appendFileSync } = require("node:fs");
+          const { PROVIDER, OS_FILTER, WINDOWS_SHARDS, GITHUB_OUTPUT } = process.env;
+          const labels = {
+            github: {
+              linux: "ubuntu-latest",
+              macos: "macos-latest",
+              windows: "windows-latest",
+            },
+            avrea: {
+              linux: "avrea-ubuntu-latest-4-vcpu",
+              macos: "avrea-macos-latest",
+              windows: "avrea-windows-latest",
+            },
+            blacksmith: {
+              linux: "blacksmith-4vcpu-ubuntu-2404",
+              macos: "blacksmith-6vcpu-macos-latest",
+              windows: "blacksmith-4vcpu-windows-2025",
+            },
+          };
+          if (!Object.hasOwn(labels, PROVIDER)) throw new Error("Unsupported benchmark provider");
+          const runners = labels[PROVIDER];
+          if (OS_FILTER !== "all" && !Object.hasOwn(runners, OS_FILTER)) throw new Error("Unsupported OS filter");
+          if (!["1", "4", "8"].includes(WINDOWS_SHARDS)) throw new Error("Unsupported Windows shard count");
+
+          const operatingSystems = OS_FILTER === "all" ? Object.keys(runners) : [OS_FILTER];
+          const include = operatingSystems.flatMap(os => {
+            const total_shards = os === "windows" ? Number(WINDOWS_SHARDS) : 1;
+            return Array.from({ length: total_shards }, (_, index) => ({
+              runner: runners[os],
+              shard: index + 1,
+              total_shards,
+            }));
+          });
+          appendFileSync(GITHUB_OUTPUT, "matrix=" + JSON.stringify({ include }) + "\n");
+          '
+
+  benchmark:
+    name: Benchmark (${{ matrix.runner }}, ${{ matrix.shard }}/${{ matrix.total_shards }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Record benchmark job start
+        shell: bash
+        run: |
+          started_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+          printf 'Job start (UTC): %s\n' "$started_at" >> "$GITHUB_STEP_SUMMARY"
+      - name: Configure Git for fixtures
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - name: Audit Windows fixture tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Write-Host "PowerShell version: $($PSVersionTable.PSVersion)"
+          $gitRoot = Split-Path (Split-Path (Get-Command git).Source)
+          $gitTools = Join-Path $gitRoot 'usr/bin'
+          if (Test-Path -LiteralPath $gitTools -PathType Container) {
+            $gitTools >> $env:GITHUB_PATH
+            Write-Host "Git fixture tools: $gitTools"
+          } else {
+            Write-Warning "Git fixture tools directory missing: $gitTools"
+          }
+
+          $toolCachePython = @()
+          if ($env:RUNNER_TOOL_CACHE) {
+            $pythonPattern = Join-Path $env:RUNNER_TOOL_CACHE 'Python\3.*\x64\python.exe'
+            Write-Host "Checking tool cache: $pythonPattern"
+            $toolCachePython = @(Get-ChildItem $pythonPattern -ErrorAction SilentlyContinue |
+              Sort-Object { $_.Directory.Parent.Name -as [version] } -Descending |
+              ForEach-Object FullName)
+          }
+          $pathPython = @(Get-Command python.exe -CommandType Application -All -ErrorAction SilentlyContinue |
+            ForEach-Object Source | Where-Object { $_ -notlike '*\Microsoft\WindowsApps\*' })
+          $pythonPatterns = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python3*\python.exe')
+            (Join-Path $env:ProgramFiles 'Python3*\python.exe')
+            (Join-Path "$($env:SystemDrive)/" 'Python3*\python.exe')
+          )
+          $standardPython = @(Get-ChildItem -Path $pythonPatterns -ErrorAction SilentlyContinue |
+            ForEach-Object FullName)
+          Write-Host "Python candidates: $($toolCachePython.Count) in tool cache, $($pathPython.Count) on PATH, $($standardPython.Count) in standard locations"
+
+          $python = $null
+          foreach ($candidate in ($toolCachePython + $pathPython + $standardPython | Select-Object -Unique)) {
+            Write-Host "Probing Python: $candidate"
+            try {
+              $global:LASTEXITCODE = 0
+              $details = & $candidate -I -B -c 'import sys, sysconfig; print(sys.version.split()[0], sysconfig.get_platform()); sys.exit(not (sys.version_info.major == 3 and sysconfig.get_platform() == ''win-amd64''))'
+              if ($LASTEXITCODE -eq 0) {
+                $python = $candidate
+                Write-Host "Selected Python: $python ($details)"
+                break
+              }
+              Write-Warning "Rejected Python candidate: $details (exit $LASTEXITCODE)"
+              $global:LASTEXITCODE = 0
+            } catch {
+              Write-Warning "Python probe failed: $_"
+              $global:LASTEXITCODE = 0
+            }
+          }
+
+          function Set-PythonAcl {
+            param([string]$Target, [string[]]$AclArgs)
+            try {
+              $global:LASTEXITCODE = 0
+              & icacls.exe $Target @AclArgs
+              if ($LASTEXITCODE -ne 0) { throw "icacls exit $LASTEXITCODE" }
+            } catch {
+              Write-Warning "Python ACL setup failed for $Target ($_)"
+            } finally {
+              $global:LASTEXITCODE = 0
+            }
+          }
+          if ($python) {
+            $pyDir = Split-Path $python
+            if ($python -in $toolCachePython) {
+              Write-Host 'Applying tool-cache Python ACLs'
+              Set-PythonAcl (Split-Path $pyDir) @('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX')
+              Set-PythonAcl $pyDir @('/reset')
+              Set-PythonAcl $python @('/reset')
+            } else {
+              Write-Host 'Applying ACLs to the fallback Python executable'
+              Set-PythonAcl $python @('/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F', '*S-1-5-32-545:RX')
+            }
+            $pyDir >> $env:GITHUB_PATH
+          } else {
+            Write-Warning 'No usable Python 3 x64 interpreter was found'
+          }
+
+          $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
+          if (Test-Path -LiteralPath $compiler -PathType Leaf) {
+            Write-Host ".NET Framework compiler available: $compiler"
+          } else {
+            Write-Warning ".NET Framework compiler missing: $compiler"
+          }
+          if (Get-Command Add-MpPreference -ErrorAction SilentlyContinue) {
+            Add-MpPreference -ExclusionPath $env:TEMP, $env:RUNNER_TEMP, $env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue
+          }
+          $global:LASTEXITCODE = 0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Measure install, test, and build
+        env:
+          SHARD: ${{ matrix.shard }}
+          TOTAL_SHARDS: ${{ matrix.total_shards }}
+        shell: bash
+        run: |
+          run_timed() {
+            local start=$SECONDS status=0
+            "$@" || status=$?
+            printf -- '- `%s`: %s s (exit %s)\n' "$*" "$((SECONDS - start))" "$status" >> "$GITHUB_STEP_SUMMARY"
+            return "$status"
+          }
+
+          run_timed npm ci
+          if [[ "$TOTAL_SHARDS" == 1 ]]; then
+            run_timed npm test
+          else
+            run_timed npm run test:shard -- --shard "$SHARD/$TOTAL_SHARDS"
+          fi
+          run_timed npm run build
