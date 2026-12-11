@@ -483,7 +483,6 @@ export function checkDocTestPaths(repo, report) {
   return checkGuideTestPaths(repo, report, read);
 }
 
-
 export async function checkCandidate({
   repo = fileURLToPath(new URL("..", import.meta.url)),
   base, skipBuild = false, skipOpenspec = false, skipHermes = false, timeoutMs, recursiveCleanupNow,
