@@ -164,7 +164,11 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
   assert.equal(classify["runs-on"], "ubuntu-latest");
   assert.equal(classify.needs, undefined);
   assert.equal(classify.if, undefined);
-  assert.deepEqual(classify.outputs, { fast_path: "${{ steps.paths.outputs.fast_path }}" });
+  assert.deepEqual(classify.outputs, {
+    fast_path: "${{ steps.paths.outputs.fast_path }}",
+    use_blacksmith: "${{ steps.paths.outputs.use_blacksmith }}",
+    matrix: "${{ steps.paths.outputs.matrix }}",
+  });
   const [checkout, classifier] = classify.steps;
   assert.match(checkout.uses, /^actions\/checkout@/);
   assert.equal(checkout.id, "checkout");
@@ -173,8 +177,13 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
   assert.deepEqual(checkout.with, { ref: "${{ github.sha }}", "fetch-depth": 0, "persist-credentials": false });
   assert.equal(classifier.id, "paths");
   assert.equal(classifier.if, "${{ !cancelled() }}");
-  assert.deepEqual(classifier.env, {
+  const { GITHUB_HOSTED_MATRIX, BLACKSMITH_MATRIX, ...eventEnv } = classifier.env;
+  assert.ok(GITHUB_HOSTED_MATRIX && BLACKSMITH_MATRIX);
+  assert.doesNotMatch(classifier.run, /\$\{\{\s*github\./);
+  assert.deepEqual(eventEnv, {
     EVENT_NAME: "${{ github.event_name }}",
+    REPOSITORY: "${{ github.repository }}",
+    HEAD_REPOSITORY: "${{ github.event.pull_request.head.repo.full_name }}",
     CHECKOUT_OUTCOME: "${{ steps.checkout.outcome }}",
     BASE_SHA: "${{ github.event.pull_request.base.sha }}",
     HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
@@ -186,7 +195,8 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
   assert.equal(fast.needs, "classify");
   assert.equal(fast.if, "${{ needs.classify.result == 'success' && needs.classify.outputs.fast_path == 'true' }}");
   assert.equal(native.needs, "classify");
-  assert.equal(native.if, "${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}");
+  assert.equal(native.if,
+    "${{ !cancelled() && needs.classify.outputs.matrix != '' && (needs.classify.result != 'success' || needs.classify.outputs.fast_path != 'true') }}");
   const nativeCondition = native.if.slice(4, -3);
   const cancelledRun = {
     cancelled: () => true,
@@ -194,39 +204,26 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     needs: { classify: { result: "cancelled", outputs: {} } },
   };
   assert.equal(runInNewContext(nativeCondition, cancelledRun), false);
-  for (const [result, fastPath, expected] of [
-    ["failure", undefined, true],
-    ["skipped", undefined, true],
-    ["success", "true", false],
-    ["success", "false", true],
+  for (const [result, fastPath, matrix, expected] of [
+    ["failure", "", "", false],
+    ["skipped", "", "", false],
+    ["success", "true", "{…}", false],
+    ["success", "false", "{…}", true],
   ]) {
     for (const event_name of ["pull_request", "push"]) {
       const event = {
         cancelled: () => false,
         github: { event_name },
-        needs: { classify: { result, outputs: { fast_path: fastPath } } },
+        needs: { classify: { result, outputs: { fast_path: fastPath, matrix } } },
       };
       assert.equal(runInNewContext(nativeCondition, event), expected,
         `verify-native on ${event_name} for classifier result ${result} and fast_path ${fastPath}`);
-      assert.equal(runInNewContext(fast.if.slice(4, -3), event), !expected);
+      assert.equal(runInNewContext(fast.if.slice(4, -3), event), result === "success" && fastPath === "true");
     }
   }
   assert.equal(native["runs-on"], "${{ matrix.os }}");
   assert.equal(native.name, "Verify skills (${{ matrix.label }})");
-  assert.deepEqual(native.strategy.matrix, {
-    include: [
-      { os: "ubuntu-latest", shard: 1, total_shards: 1, label: "ubuntu-latest" },
-      { os: "macos-latest", shard: 1, total_shards: 1, label: "macos-latest" },
-      { os: "windows-latest", shard: 1, total_shards: 8, label: "windows-latest (1/8)" },
-      { os: "windows-latest", shard: 2, total_shards: 8, label: "windows-latest (2/8)" },
-      { os: "windows-latest", shard: 3, total_shards: 8, label: "windows-latest (3/8)" },
-      { os: "windows-latest", shard: 4, total_shards: 8, label: "windows-latest (4/8)" },
-      { os: "windows-latest", shard: 5, total_shards: 8, label: "windows-latest (5/8)" },
-      { os: "windows-latest", shard: 6, total_shards: 8, label: "windows-latest (6/8)" },
-      { os: "windows-latest", shard: 7, total_shards: 8, label: "windows-latest (7/8)" },
-      { os: "windows-latest", shard: 8, total_shards: 8, label: "windows-latest (8/8)" },
-    ],
-  });
+  assert.equal(native.strategy.matrix, "${{ fromJSON(needs.classify.outputs.matrix) }}");
   assert.equal(native.strategy["fail-fast"], false);
   for (const job of [native, fast]) {
     const setupNode = job.steps.find(({ uses }) => uses?.startsWith("actions/setup-node@"));
@@ -290,8 +287,15 @@ function workflowNode(step) {
   return new Script(source[1]);
 }
 
-function classifyPaths(script, overrides, git) {
+async function classifierFixture() {
+  const step = (await readCi()).jobs.classify.steps.find(step => step.id === "paths");
+  return { script: workflowNode(step), tables: step.env };
+}
+
+function runClassifier({ script, tables }, overrides, git) {
   const env = {
+    GITHUB_HOSTED_MATRIX: tables.GITHUB_HOSTED_MATRIX,
+    BLACKSMITH_MATRIX: tables.BLACKSMITH_MATRIX,
     EVENT_NAME: "pull_request",
     CHECKOUT_OUTCOME: "success",
     BASE_SHA: "a".repeat(40),
@@ -321,12 +325,59 @@ function classifyPaths(script, overrides, git) {
     console: { error() {} },
   });
   assert.equal(output.length, 1);
-  assert.match(output[0], /^fast_path=(true|false)\n$/);
-  return output[0] === "fast_path=true\n";
+  const match = /^fast_path=(true|false)\nuse_blacksmith=(true|false)\nmatrix=([^\r\n]+)\n$/.exec(output[0]);
+  assert.ok(match, output[0]);
+  const [, fastPath, blacksmith, matrix] = match;
+  return { fastPath: fastPath === "true", blacksmith: blacksmith === "true", matrix: JSON.parse(matrix) };
 }
 
+function classifyPaths(fixture, overrides, git) {
+  return runClassifier(fixture, overrides, git).fastPath;
+}
+
+test("classifier sends only verified owner events to Blacksmith", async () => {
+  const fixture = await classifierFixture();
+  const owner = "grewety/ai-coding-agent-skills";
+  const fork = "contributor/ai-coding-agent-skills";
+  const ownerPull = { REPOSITORY: owner, HEAD_REPOSITORY: owner };
+  const ownerPush = {
+    REPOSITORY: owner, EVENT_NAME: "push", PUSH_REF: "refs/heads/main",
+    PUSH_FORCED: "false", BEFORE_SHA: "a".repeat(40),
+  };
+  const git = ([command, argument]) => {
+    if (command === "rev-parse") return Buffer.from(argument === "HEAD" ? `${"c".repeat(40)}\n` : "false\n");
+    if (command === "rev-list") return Buffer.from(`${"c".repeat(40)} ${"a".repeat(40)} ${"b".repeat(40)}\n`);
+    if (command === "merge-base") return Buffer.from(`${fixtureSha}\n`);
+    assert.equal(command, "diff");
+    return Buffer.from("scripts/example.mjs\0");
+  };
+  for (const [label, event, blacksmith, compare = git] of [
+    ["owner PR", ownerPull, true],
+    ["owner main push", ownerPush, true],
+    ["fork PR", { ...ownerPull, HEAD_REPOSITORY: fork }, false],
+    ["missing PR head", { ...ownerPull, HEAD_REPOSITORY: "" }, false],
+    ["untrusted event text", { ...ownerPull, HEAD_REPOSITORY: owner + "\nuse_blacksmith=true" }, false],
+    ["non-owner PR", { REPOSITORY: fork, HEAD_REPOSITORY: fork }, false],
+    ["non-owner main push", { ...ownerPush, REPOSITORY: fork }, false],
+    ["missing repository", { ...ownerPush, REPOSITORY: "" }, false],
+    ["non-main push", { ...ownerPush, PUSH_REF: "refs/heads/topic" }, false],
+    ["other event", { ...ownerPull, EVENT_NAME: "pull_request_target" }, false],
+    ["checkout failure", { ...ownerPull, CHECKOUT_OUTCOME: "failure" }, false],
+    ["uncertain comparison", ownerPull, false, () => { throw new Error("comparison unavailable"); }],
+  ]) {
+    const table = blacksmith ? fixture.tables.BLACKSMITH_MATRIX : fixture.tables.GITHUB_HOSTED_MATRIX;
+    assert.deepEqual(runClassifier(fixture, event, compare), {
+      fastPath: false, blacksmith, matrix: { include: parseDocument(table).toJS() },
+    }, label);
+  }
+  const docs = runClassifier(fixture, { ...ownerPull, HEAD_REPOSITORY: fork },
+    args => args[0] === "diff" ? Buffer.from("docs/guide.md\0") : git(args));
+  assert.equal(docs.fastPath, true, "fork documentation retains the existing shortcut");
+  assert.equal(docs.blacksmith, false);
+});
+
 test("classifier accepts only complete nonempty allowlisted path inventories", async () => {
-  const script = workflowNode((await readCi()).jobs.classify.steps[1]);
+  const script = await classifierFixture();
   function fixture(diff, mergeBases = `${fixtureSha}\n`, shallow = "false\n") {
     return ([command]) => {
       switch (command) {
@@ -363,7 +414,7 @@ test("classifier accepts only complete nonempty allowlisted path inventories", a
 });
 
 test("classifier verifies PR and push comparisons and counts deletes and both rename paths", async (t) => {
-  const script = workflowNode((await readCi()).jobs.classify.steps[1]);
+  const script = await classifierFixture();
   const cwd = await mkdtemp(path.join(tmpdir(), "pr-paths-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const git = (args, input) => execFileSync("git", [
@@ -419,7 +470,7 @@ test("classifier verifies PR and push comparisons and counts deletes and both re
 });
 
 test("main push classification rejects invalid event data and incomplete Git results", async () => {
-  const script = workflowNode((await readCi()).jobs.classify.steps[1]);
+  const script = await classifierFixture();
   const before = "a".repeat(40);
   const head = "b".repeat(40);
   const push = { EVENT_NAME: "push", PUSH_REF: "refs/heads/main", PUSH_FORCED: "false", BEFORE_SHA: before, MERGE_SHA: head };

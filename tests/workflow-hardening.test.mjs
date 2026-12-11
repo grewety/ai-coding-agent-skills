@@ -11,25 +11,39 @@ const read = relative => readFile(new URL(`../skills/${relative}`, import.meta.u
 test("the native workflow schedules the full test inventory on each OS", async () => {
   const workflow = parse(await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
   const native = workflow.jobs["verify-native"];
-  const { include } = native.strategy.matrix;
+  const { GITHUB_HOSTED_MATRIX, BLACKSMITH_MATRIX } = workflow.jobs.classify.steps.find(step => step.id === "paths").env;
   assert.equal(native.steps.find(step => step.run === "npm test")?.if, "matrix.total_shards == 1");
-  assert.equal(native.env?.TEST_SHARD_TIMINGS, "${{ matrix.os == 'macos-latest' && '1' || '' }}");
-  assert.equal(include.length, 10);
+  assert.equal(native.env?.TEST_SHARD_TIMINGS,
+    "${{ (matrix.os == 'macos-latest' || matrix.os == 'blacksmith-6vcpu-macos-latest') && '1' || '' }}");
   const files = discoverTestFiles();
   assert.deepEqual(files.filter(name => /^delivery-operations.*\.test\.mjs$/.test(name)), [
     "delivery-operations-briefs.test.mjs",
     "delivery-operations-supervisor.test.mjs",
     "delivery-operations.test.mjs",
   ]);
-  for (const [os, platform] of [["ubuntu-latest", "linux"], ["macos-latest", "darwin"], ["windows-latest", "win32"]]) {
-    const entries = include.filter(entry => entry.os === os);
-    assert.equal(entries.length, platform === "win32" ? 8 : 1, os);
-    const shards = partitionTestFiles(files, entries.length, platform);
-    const assigned = entries.flatMap(({ shard, total_shards }) => {
-      assert.equal(total_shards, entries.length);
+  const fallback = parse(GITHUB_HOSTED_MATRIX);
+  const managed = parse(BLACKSMITH_MATRIX);
+  assert.equal(fallback.length, 10);
+  assert.equal(managed.length, 9);
+  function checkCoverage(table, os, platform, count) {
+    const entries = table.filter(entry => entry.os === os);
+    assert.equal(entries.length, count, os);
+    const shards = partitionTestFiles(files, count, platform);
+    assert.deepEqual(entries.flatMap(({ shard, total_shards }) => {
+      assert.equal(total_shards, count);
+      assert.ok(shards[shard - 1]);
       return shards[shard - 1];
-    });
-    assert.deepEqual(assigned.sort(), files, os);
+    }).sort(), files, os);
+  }
+  for (const [os, platform] of [["ubuntu-latest", "linux"], ["macos-latest", "darwin"], ["windows-latest", "win32"]]) {
+    checkCoverage(fallback, os, platform, platform === "win32" ? 8 : 1);
+  }
+  for (const [os, platform, count] of [
+    ["blacksmith-4vcpu-ubuntu-2404", "linux", 1],
+    ["blacksmith-6vcpu-macos-latest", "darwin", 2],
+    ["blacksmith-4vcpu-windows-2025", "win32", 6],
+  ]) {
+    checkCoverage(managed, os, platform, count);
   }
 });
 
@@ -38,7 +52,7 @@ const benchmarkWorkflow = new URL("../.github/workflows/ci-runner-benchmark.yml"
 test("runner benchmark dispatch choices select approved labels and complete shard assignments", async () => {
   const workflow = parse(await readFile(benchmarkWorkflow, "utf8"));
   const inputs = workflow.on.workflow_dispatch.inputs;
-  assert.deepEqual(Object.keys(inputs), ["provider", "os_filter", "windows_shards"]);
+  assert.deepEqual(Object.keys(inputs), ["provider", "os_filter", "windows_shards", "macos_shards"]);
   const labels = {
     github: ["ubuntu-latest", "macos-latest", "windows-latest"],
     avrea: ["avrea-ubuntu-latest-4-vcpu", "avrea-macos-latest", "avrea-windows-latest"],
@@ -49,6 +63,7 @@ test("runner benchmark dispatch choices select approved labels and complete shar
     ["provider", true, "github", Object.keys(labels)],
     ["os_filter", false, "all", ["all", ...systems]],
     ["windows_shards", false, "8", ["1", "4", "8"]],
+    ["macos_shards", false, "1", ["1", "2"]],
   ]) {
     assert.equal(inputs[name].type, "choice");
     assert.equal(inputs[name].required, required);
@@ -62,6 +77,7 @@ test("runner benchmark dispatch choices select approved labels and complete shar
     PROVIDER: "${{ inputs.provider }}",
     OS_FILTER: "${{ inputs.os_filter }}",
     WINDOWS_SHARDS: "${{ inputs.windows_shards }}",
+    MACOS_SHARDS: "${{ inputs.macos_shards }}",
   });
   assert.equal(plan.outputs.matrix, "${{ steps.matrix.outputs.matrix }}");
   assert.equal(benchmark.needs, "plan");
@@ -94,23 +110,25 @@ test("runner benchmark dispatch choices select approved labels and complete shar
   }
   for (const [provider, runners] of Object.entries(labels)) {
     for (const filter of inputs.os_filter.options) {
-      for (const count of inputs.windows_shards.options) {
-        const matrix = planMatrix({ PROVIDER: provider, OS_FILTER: filter, WINDOWS_SHARDS: count });
+      for (const [windows, macos] of inputs.windows_shards.options.flatMap(windows =>
+        inputs.macos_shards.options.map(macos => [windows, macos]))) {
+        const matrix = planMatrix({ PROVIDER: provider, OS_FILTER: filter, WINDOWS_SHARDS: windows, MACOS_SHARDS: macos });
         const expected = systems.flatMap((os, index) => {
           if (filter !== "all" && filter !== os) return [];
-          const total_shards = os === "windows" ? Number(count) : 1;
+          const total_shards = Number({ linux: 1, macos, windows }[os]);
           return Array.from({ length: total_shards }, (_, shard) => ({
             runner: runners[index], shard: shard + 1, total_shards,
           }));
         });
-        assert.deepEqual(matrix, expected, [provider, filter, count].join("/"));
+        assert.deepEqual(matrix, expected, [provider, filter, windows, macos].join("/"));
       }
     }
   }
-  const valid = { PROVIDER: "github", OS_FILTER: "all", WINDOWS_SHARDS: "8" };
+  const valid = { PROVIDER: "github", OS_FILTER: "all", WINDOWS_SHARDS: "8", MACOS_SHARDS: "1" };
   assert.throws(() => planMatrix({ ...valid, PROVIDER: "__proto__" }), /Unsupported benchmark provider/);
   assert.throws(() => planMatrix({ ...valid, OS_FILTER: "constructor" }), /Unsupported OS filter/);
   assert.throws(() => planMatrix({ ...valid, WINDOWS_SHARDS: "08" }), /Unsupported Windows shard count/);
+  assert.throws(() => planMatrix({ ...valid, MACOS_SHARDS: "4" }), /Unsupported macOS shard count/);
 });
 
 test("runner benchmark times the native workload and audits Windows fixture tools", async () => {
@@ -130,7 +148,7 @@ test("runner benchmark times the native workload and audits Windows fixture tool
   assert.match(audit.run, /\$global:LASTEXITCODE = 0\s*$/);
   assert.match(audit.run, /\\csc\.exe/);
 
-  const workload = steps.at(-1);
+  const workload = steps.find(step => step.if === "runner.os != 'Windows'");
   assert.deepEqual(workload.env, {
     SHARD: "${{ matrix.shard }}",
     TOTAL_SHARDS: "${{ matrix.total_shards }}",
@@ -138,6 +156,12 @@ test("runner benchmark times the native workload and audits Windows fixture tool
   assert.equal(workload.shell, "bash");
   assert.match(workload.run, /exit %s.*\$GITHUB_STEP_SUMMARY/);
   assert.match(workload.run, /run_timed npm ci\nif \[\[ "\$TOTAL_SHARDS" == 1 \]\]; then\n  run_timed npm test\nelse\n  run_timed npm run test:shard -- --shard "\$SHARD\/\$TOTAL_SHARDS"\nfi\nrun_timed npm run build/);
+  const windows = steps.at(-1);
+  assert.equal(windows.if, "runner.os == 'Windows'");
+  assert.equal(windows.shell, "pwsh");
+  assert.deepEqual(windows.env, workload.env);
+  assert.match(windows.run, /& npm @args\n  \$status = \$LASTEXITCODE[\s\S]*exit \{2\}.*GITHUB_STEP_SUMMARY\n  if \(\$status -ne 0\) \{ exit \$status \}/);
+  assert.match(windows.run, /Invoke-TimedNpm ci\nif \(\$env:TOTAL_SHARDS -eq '1'\) \{\n  Invoke-TimedNpm test\n\} else \{\n  Invoke-TimedNpm run test:shard '--' --shard "\$env:SHARD\/\$env:TOTAL_SHARDS"\n\}\nInvoke-TimedNpm run build/);
 });
 
 test("transport requires consent before mutation and documents safe lifecycle units", async () => {

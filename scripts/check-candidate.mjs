@@ -619,7 +619,9 @@ export function checkDocTestPaths(repo, { fail }) {
 export function checkMatrixParity(repo, { fail }) {
   const ci = ".github/workflows/ci.yml";
   if (!lstatSync(safePath(repo, ci), { throwIfNoEntry: false })) return;
-  const include = parseYaml(read(repo, ci))?.jobs?.["verify-native"]?.strategy?.matrix?.include;
+  const jobs = parseYaml(read(repo, ci))?.jobs;
+  const tables = jobs?.classify?.steps?.find(step => step.id === "paths")?.env;
+  const include = parseYaml(tables?.GITHUB_HOSTED_MATRIX ?? "");
   if (!Array.isArray(include)) throw new Error(ci + " is missing the verify-native include matrix");
   // Match the static assertions independent of line breaks, indentation and trailing commas.
   const staticSource = file => scriptTokens(read(repo, file)).map(({ value, template }, index, tokens) => {
@@ -630,7 +632,7 @@ export function checkMatrixParity(repo, { fail }) {
   }).join("");
   const publishing = staticSource("tests/publishing.test.mjs");
   const hardening = staticSource("tests/workflow-hardening.test.mjs");
-  const publishingOS = /newSet\(native\.strategy\.matrix\.include\.map\(\(\{os\}\)=>os\)\)\],(\["[^\r\n]*?"\])\)/.exec(publishing);
+  const publishingOS = /newSet\(include\.map\(\(\{os\}\)=>os\)\)\],(\["[^\r\n]*?"\])\)/.exec(publishing);
   const hardeningOS = /for\(const\[os,platform\]of(\[\["[^\r\n]*?"\]\])\)/.exec(hardening);
   const actualOS = [...new Set(include.map(entry => entry.os))];
   const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
@@ -641,6 +643,7 @@ export function checkMatrixParity(repo, { fail }) {
     fail(ci + " OS coverage disagrees with tests/workflow-hardening.test.mjs");
   }
   const expectedShardCounts = new Map([
+    ["ubuntu-latest", { count: 1, label: "one" }],
     ["macos-latest", { count: 1, label: "one" }],
     ["windows-latest", { count: 8, label: "eight" }],
   ]);
@@ -655,7 +658,7 @@ export function checkMatrixParity(repo, { fail }) {
     if (!same([...shards].sort(([a], [b]) => a - b), coverage)) {
       fail(ci + " " + os + " shards do not provide full, unique coverage");
     }
-    if (!expectedCount) continue;
+    if (!expectedCount || os === "ubuntu-latest") continue;
     const variable = os.split("-")[0] + "Shards";
     const assertion = new RegExp('assert\\.deepEqual\\(' + variable +
       '\\.map\\(\\(\\{shard,total_shards\\}\\)=>\\[shard,total_shards\\]\\),(\\[[\\d,\\[\\]]+\\])\\)');
@@ -664,6 +667,16 @@ export function checkMatrixParity(repo, { fail }) {
       fail(ci + " " + os + " shard matrix disagrees with tests/publishing.test.mjs");
     }
   }
+  const managed = [
+    ["blacksmith-4vcpu-ubuntu-2404", 1],
+    ["blacksmith-6vcpu-macos-latest", 2],
+    ["blacksmith-4vcpu-windows-2025", 6],
+  ].flatMap(([os, total_shards]) => Array.from({ length: total_shards }, (_, index) => {
+    const shard = index + 1;
+    const label = total_shards === 1 ? os : `${os} (${shard}/${total_shards})`;
+    return { os, shard, total_shards, label };
+  }));
+  if (!same(parseYaml(tables.BLACKSMITH_MATRIX ?? ""), managed)) fail(ci + " has an invalid Blacksmith matrix");
 }
 
 export async function checkCandidate({

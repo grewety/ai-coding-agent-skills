@@ -1,0 +1,112 @@
+## MODIFIED Requirements
+
+### Requirement: Deterministic native verification matrix
+
+The native verification route SHALL cover every file in the discovered
+`tests/*.test.mjs` inventory exactly once per operating system in each
+supported matrix. Each job SHALL execute its selected files through the
+existing platform fixture scheduler and run the distribution build.
+The required `verify` check SHALL require every selected native matrix job
+to pass when the native route is selected.
+
+#### Scenario: Complete native matrix
+
+- **WHEN** a pull request or push takes either native route
+- **THEN** each operating system covers the full test inventory through the selected matrix
+- **AND** the required check fails if any selected matrix job fails
+
+#### Scenario: Complete trusted Blacksmith matrix
+
+- **WHEN** an eligible owner event takes the Blacksmith native route
+- **THEN** `blacksmith-4vcpu-ubuntu-2404` runs the full `npm test` inventory
+- **AND** `blacksmith-6vcpu-macos-latest` runs shards 1/2 through 2/2 and `blacksmith-4vcpu-windows-2025` runs shards 1/6 through 6/6 with `npm run test:shard`
+- **AND** macOS shard timing is enabled
+
+#### Scenario: Complete GitHub-hosted fallback matrix
+
+- **WHEN** the GitHub-hosted fallback takes the native route
+- **THEN** `ubuntu-latest` and `macos-latest` each run the full `npm test` inventory in one unsharded job
+- **AND** `windows-latest` runs shards 1/8 through 8/8 with `npm run test:shard`
+- **AND** macOS timing is enabled
+
+#### Scenario: Calibrate Windows shard estimates
+
+- **WHEN** partitioning the eight Windows jobs
+- **THEN** use hosted per-file spans from Wave 57 PR #492 (run `48479797995`), Wave 58 PR #497 (run `48490642657`), and Wave 59 PR #502 (run `48494840076`)
+- **AND** compute each weight in milliseconds as `Math.ceil((w57 + 2 * w58 + 3 * w59) / 600) * 100`
+- **AND** apply that formula to every suite, including the post-split Low-Touch Delivery suite
+
+#### Scenario: Calibrate macOS shard estimates
+
+- **WHEN** replaying the two-shard or four-shard macOS layout
+- **THEN** apply the same three-run smoothing rule to the macOS file spans
+- **AND** apply that formula to every suite, including the post-split Low-Touch Delivery suite
+
+#### Scenario: Current shard calibration coverage
+
+- **WHEN** checking the current test inventory
+- **THEN** every discovered file has a calibrated Windows and macOS weight of at least 100 ms
+- **AND** exact coverage and determinism apply
+
+#### Scenario: Balanced Windows CI estimates
+
+- **WHEN** the current Windows test inventory is partitioned into eight jobs
+- **THEN** the eight heaviest files occupy distinct shards
+- **AND** the highest sum of per-file weights is at most 1.002 times the lowest
+- **AND** Briefs, incremental review, candidate review, and documentation occupy distinct shards
+- **AND** read-only review, Supervisor, and Direct-CLI review receipts occupy distinct shards
+- **AND** Goal-First PR-fix lineage and delivery runtime occupy different shards
+- **AND** Protected Finish and Delivery Runtime occupy different shards
+- **AND** Protected Finish and Delivery Operations Briefs occupy different shards
+- **AND** each shard leaves at least 20 percent headroom against 225 seconds in the two-lane whole-file model
+- **AND** Delivery Operations, Supervisor, Candidate Review, and Read-Only Review occupy distinct shards
+- **AND** Delivery Operations and Operator Workflow occupy different shards
+- **AND** the companion lane on the Delivery Operations shard is at most 140 seconds
+- **AND** the companion lane on the Protected Finish shard is at most 145 seconds
+
+#### Scenario: Balanced four-shard macOS replay estimates
+
+- **WHEN** replaying the four-shard layout against the current macOS inventory
+- **THEN** Protected Finish, Low-Touch Delivery and both Direct-CLI review suites are placed first and occupy distinct shards
+- **AND** Goal-First PR-fix lineage shares the Protected Finish shard
+- **AND** Protected Finish is explicitly separated from Direct-CLI review runtime
+- **AND** the highest sum of per-file weights is at most 1.001 times the lowest while preserving all named hotspot separations
+- **AND** low-touch delivery, Direct-CLI review receipts, and Goal-First lineage occupy distinct shards
+- **AND** Candidate Review occupies a different shard from Delivery Operations, Supervisor, and Read-Only Review
+- **AND** each shard leaves at least eight percent headroom against 160 seconds in the two-lane whole-file model
+
+#### Scenario: Balanced macOS replay estimates
+
+- **WHEN** replaying the two-shard layout against the current macOS inventory
+- **THEN** incremental review, Direct-CLI review runtime, and Task-Guided PR-fix lineage share one shard while Goal-First PR-fix lineage, Direct-CLI review receipts, protected finish, low-touch delivery, delivery-operations briefs, and delivery runtime share the other
+- **AND** the highest sum of per-file weights is at most 1.005 times the lowest
+- **AND** each shard leaves at least eight percent headroom against 315 seconds in the two-lane whole-file model
+
+#### Scenario: Credit the hosted performance target
+
+- **WHEN** the project assesses the Wave 47, Wave 48, Wave 53–55 and Wave 56–59 hosted baselines, the prior 225-second and 195-second hosted job targets, the earlier 270-second and 225-second hosted job targets, or the five-minute matrix target
+- **THEN** it credits the target only after comparable hosted wall-clock measurements cover every required job for the target
+- **AND** the Wave 47 baseline records hosted job ranges of 2m19s–4m42s on Windows and 3m03s–3m43s on macOS
+- **AND** the Wave 48 baseline records hosted job ranges of 2m09s–5m09s on Windows and 2m08s–3m43s on macOS
+- **AND** the Wave 53 baseline records hosted job ranges of 171–241 seconds on Windows and 104–245 seconds on macOS
+- **AND** the Wave 54 baseline records hosted job ranges of 148–253 seconds on Windows and 140–205 seconds on macOS
+- **AND** the Wave 55 baseline records hosted job ranges of 175–324 seconds on Windows and 197–255 seconds on macOS
+- **AND** Wave 56 PR #487 records hosted job ranges of 151–327 seconds on Windows and 132–221 seconds on macOS
+- **AND** Wave 57 PR #491 records hosted job ranges of 181–300 seconds on Windows and 113–230 seconds on macOS
+- **AND** Wave 57 PR #492 records hosted job ranges of 166–272 seconds on Windows and 86–240 seconds on macOS
+- **AND** Wave 58 PR #497 records hosted job ranges of 158–326 seconds on Windows and 180–282 seconds on macOS
+- **AND** Wave 59 PR #502 records hosted job ranges of 139–316 seconds on Windows and 127–261 seconds on macOS
+- **AND** the historical eleven-job matrix meets the five-minute target only if all eleven jobs finish below five minutes
+- **AND** local balancing uses two modeled lanes, assigning files from heaviest to lightest to the lane with the least accumulated weight and excluding setup, build and contention
+
+#### Scenario: Replay the three Windows timing inputs
+
+- **WHEN** replaying the eight Windows shards with hosted spans from runs `48479797995`, `48490642657`, and `48494840076`
+- **THEN** the respective two-lane peaks stay at or below 195, 200, and 180 seconds
+- **AND** the respective summed work per shard stays at or below 350, 330, and 330 seconds
+
+#### Scenario: Replay the three macOS timing inputs
+
+- **WHEN** replaying the four macOS shards with hosted spans from runs `48479797995`, `48490642657`, and `48494840076`
+- **THEN** the respective two-lane peaks stay at or below 145, 160, and 150 seconds
+- **AND** the respective summed work per shard stays at or below 280, 315, and 290 seconds
