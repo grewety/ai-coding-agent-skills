@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPaths, checkHostPaths, checkMatrixParity,
-  checkModifiedSpecSemantics, checkRecursiveCleanupRetries, checkStaticContracts,
+  checkModifiedSpecSemantics, checkRecursiveCleanupRetries, checkStaticContracts, lintScriptSinks,
   checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
@@ -121,10 +121,14 @@ test("recursive cleanup guard requires positive integer retry literals", async t
   for (const value of ["Infinity", "NaN", "undefined"]) {
     await put(`tests/${value}.mjs`, `await rm(root, { recursive: true, maxRetries: ${value} });`);
   }
+  const invalidExpressions = ["void 0", "void retryCount", "[]", "({})", "-0", "-(1)", "-retryCount"];
+  await put("scripts/expressions.mjs", invalidExpressions.map(value =>
+    `rmSync(root, { recursive: true, maxRetries: ${value} });`).join("\n"));
   const messages = [];
   await checkRecursiveCleanupRetries(repo, { fail: message => messages.push(message) });
   assert.deepEqual(messages.map(message => message.split(":").slice(0, 2).join(":")),
     [...[1, 2, 3, 4, 5, 6, 7].map(line => `scripts/cleanup.mjs:${line}`),
+      ...invalidExpressions.map((_, index) => `scripts/expressions.mjs:${index + 1}`),
       "tests/Infinity.mjs:1", "tests/NaN.mjs:1", "tests/undefined.mjs:1"]);
 });
 
@@ -143,11 +147,11 @@ test("extracted recursive cleanup scanner reads regular sources and reports timi
   const fail = t.mock.fn();
   const warn = t.mock.fn();
   const times = [0, 100, 100, 201];
-  t.mock.method(performance, "now", () => times.shift());
+  const now = () => times.shift();
   const report = { fail, warn };
-  assert.deepEqual(await scanRecursiveCleanup(repo, report, read), { files: 1, durationMs: 100 });
+  assert.deepEqual(await scanRecursiveCleanup(repo, report, read, now), { files: 1, durationMs: 100 });
   assert.equal(warn.mock.callCount(), 0);
-  assert.deepEqual(await scanRecursiveCleanup(repo, report, read), { files: 1, durationMs: 101 });
+  assert.deepEqual(await scanRecursiveCleanup(repo, report, read, now), { files: 1, durationMs: 101 });
   assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
     ["Recursive cleanup scan took 101 ms (100 ms headroom threshold)"],
   ]);
@@ -157,6 +161,22 @@ test("extracted recursive cleanup scanner reads regular sources and reports timi
   ]);
   const regular = "scripts/nested/cleanup.mjs";
   assert.deepEqual(read.mock.calls.map(call => call.arguments), [[regular], [regular]]);
+});
+
+test("recursive cleanup read failures omit absolute paths and raw messages", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/nested/denied.mjs", "");
+  await put("tests/unknown.mjs", "");
+  const messages = [];
+  await scanRecursiveCleanup(repo, { fail: message => messages.push(message) }, name => {
+    const error = new Error(`open '${path.join(repo, name)}'`);
+    if (name.startsWith("scripts/")) error.code = "EACCES";
+    throw error;
+  });
+  assert.deepEqual(messages, [
+    "scripts/nested/denied.mjs: EACCES",
+    "tests/unknown.mjs: Unable to read regular repository file",
+  ]);
 });
 
 test("candidate CLI audits its checkout when run from outside it", async t => {
@@ -197,12 +217,11 @@ test("candidate static scope reports the first undeclared identifier in packaged
   await put(script, 'export function main(options) {\n  return typeof SomeRuntimeGlobal !== "undefined" && options.evidenceOption;\n}\n');
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
-  const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
-  const now = performance.now.bind(performance);
-  const times = [0, 0, 101];
-  const clock = t.mock.method(performance, "now", () => times.shift() ?? now());
-  const baseline = await run();
-  clock.mock.restore();
+  const run = recursiveCleanupNow => checkCandidate({
+    repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true, recursiveCleanupNow,
+  });
+  const times = [0, 101];
+  const baseline = await run(() => times.shift());
   assert.deepEqual(baseline.headroomAlerts, [{
     check: "recursive_cleanup_retries",
     message: "Recursive cleanup scan took 101 ms (100 ms headroom threshold)",
@@ -978,6 +997,20 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   ].join("\n"));
   await rm(path.join(repo, "scripts/removed.mjs"));
   await put("scripts/build-distribution.mjs", baseline);
+  await put("scripts/check-candidate.mjs", [
+    'import fs from "node:fs";',
+    'import { readFile as load } from "node:fs/promises";',
+    'const pending = files.map(async file => await load(file, "utf8"));',
+    'files.forEach(function readEntry(file, options) { fs["readFileSync"]((file), options); });',
+    'files.map((descriptor, options = {}) => fs.readFileSync(descriptor, options));',
+    'files.map(async (name) => {',
+    '  const target = safePath(repo, name);',
+    '  if (!inside(repo, target)) throw new Error("outside repository");',
+    '  return load(target, "utf8");',
+    '});',
+    'const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));',
+    'readJson(path.join(repo, "config.json"));',
+  ].join("\n"));
   await put("scripts/nested/fixture.mjs", baseline);
   await put("scripts/safe.mjs", [
     'import fs, { writeFile as write, readFileSync } from "node:fs";',
@@ -1005,11 +1038,12 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   assert.equal(result.checks.find(check => check.name === "script_sast_sinks")?.status, "failed");
   assert.deepEqual(result.failures.filter(failure => failure.check === "script_sast_sinks")
     .map(({ message }) => message.split(": ")[0]), [
+    "scripts/check-candidate.mjs:3", "scripts/check-candidate.mjs:4", "scripts/check-candidate.mjs:5",
     "scripts/committed.mjs:2", "scripts/staged.mjs:2", "scripts/template.mjs:3", "scripts/unstaged.mjs:2", "scripts/untracked.mjs:2",
   ]);
   assert.deepEqual(git("status", "--porcelain=v1", "--untracked-files=all"), before);
 
-  for (const name of ["committed", "staged", "template", "unstaged", "untracked"]) {
+  for (const name of ["check-candidate", "committed", "staged", "template", "unstaged", "untracked"]) {
     await put(`scripts/${name}.mjs`, 'import { readClosed } from "./guarded.mjs";\nawait readClosed(dynamicPath);\n');
   }
   assert.equal((await run()).checks.find(check => check.name === "script_sast_sinks")?.status, "passed");
@@ -1024,6 +1058,16 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   assert.match(messages[0], /^scripts\/committed\.mjs: .*regular file/);
   assert.doesNotMatch(messages[0], /\(limit \d+ bytes\)/);
   assert.match(messages[1], /^scripts\/oversized\.mjs: .*\(limit 55000 bytes\)$/);
+});
+
+test("callback reads pass the sink check across the current root script inventory", async () => {
+  const scripts = path.join(root, "scripts");
+  const messages = [];
+  for (const name of (await readdir(scripts)).filter(name => name.endsWith(".mjs"))) {
+    lintScriptSinks(await readFile(path.join(scripts, name), "utf8"), `scripts/${name}`,
+      message => messages.push(message), true);
+  }
+  assert.deepEqual(messages, []);
 });
 
 test("Pages parity source passes the sink check and a direct dynamic read fails", async t => {

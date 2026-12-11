@@ -2,7 +2,7 @@ import {
   constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -17,7 +17,7 @@ import { checkModifiedSpecSemantics } from "./spec-semantic-lint.mjs";
 import { checkHostPaths, run } from "./candidate-subprocess.mjs";
 import { checkFixtureDurationParity } from "./fixture-duration-parity.mjs";
 import { createMatrixParity, scriptTokens, unquote } from "./matrix-parity.mjs";
-import { checkRecursiveCleanupRetries as scanRecursiveCleanup } from "./recursive-cleanup-check.mjs";
+import { checkRecursiveCleanupRetries as scanRecursiveCleanup, cleanupExpressionEnd } from "./recursive-cleanup-check.mjs";
 import { readClosed, safePath as safeArtifactPath, writeClosed }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { gitEnvironment } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
@@ -75,16 +75,15 @@ export const checkMatrixParity = createMatrixParity({
   parseYaml,
 });
 
-export function checkRecursiveCleanupRetries(repo, report) {
+export function checkRecursiveCleanupRetries(repo, report, now) {
   const flag = constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0);
-  return scanRecursiveCleanup(repo, report, async name => {
+  return scanRecursiveCleanup(repo, report, name => {
     const target = safePath(repo, name);
-    const [resolved, entry] = await Promise.all([realpath(target), lstat(target)]);
-    if (!inside(repo, resolved) || !entry.isFile()) {
+    if (!inside(repo, target)) {
       throw new Error(`Expected a regular repository file: ${name}`);
     }
     return readFile(target, { encoding: "utf8", flag });
-  });
+  }, now);
 }
 
 function filesBelow(directory, prefix = "") {
@@ -301,9 +300,41 @@ const sinkExemptions = new Set([
 ]);
 const fsModule = /^(?:"(?:node:)?fs(?:\/promises)?"|'(?:node:)?fs(?:\/promises)?')$/;
 const identifier = /^[A-Za-z_$][\w$]*$/;
-function lintScriptSinks(source, name, fail) {
+function inlineCallbacks(tokens, at) {
+  const callbacks = [];
+  const parentheses = [];
+  for (let index = 0; index < tokens.length; index++) {
+    if (at(index) === "(") parentheses.push(index);
+    if (at(index) !== ")" && at(index) !== "=>") continue;
+    const open = at(index) === ")" ? parentheses.pop() : undefined;
+    let start = open ?? index - 1;
+    const arrow = at(index) === "=>" || at(index + 1) === "=>";
+    if (open === undefined && !identifier.test(at(start))) continue;
+    if (!arrow) {
+      if (identifier.test(at(start - 1)) && at(start - 1) !== "function") start--;
+      if (at(start - 1) !== "function" || at(index + 1) !== "{") continue;
+      start--;
+    }
+    if (at(start - 1) === "async") start--;
+    if (!["(", ","].includes(at(start - 1))) continue;
+    const body = index + (at(index + 1) === "=>" ? 2 : 1);
+    const parameters = new Set();
+    for (let slot = open === undefined ? index - 1 : open + 1; slot < index;) {
+      const end = cleanupExpressionEnd(tokens, slot);
+      if (identifier.test(at(slot)) && (slot === index - 1 || at(slot + 1) === "=" || at(slot + 1) === ",")) {
+        parameters.add(at(slot));
+      }
+      slot = end + 1;
+    }
+    callbacks.push({ body, end: cleanupExpressionEnd(tokens, body), parameters });
+  }
+  return callbacks;
+}
+
+export function lintScriptSinks(source, name, fail, callbacksOnly = false) {
   const tokens = scriptTokens(source);
   const at = index => tokens[index]?.value;
+  const callbacks = inlineCallbacks(tokens, at);
   const namespaces = new Set();
   const direct = new Map();
   // Resolve direct ESM imports. This check is lexical and does not infer
@@ -347,8 +378,10 @@ function lintScriptSinks(source, name, fail) {
     const literal = /^["']/.test(first) || (first.length > 1 && first.startsWith("`") && first.endsWith("`"));
     const descriptor = /^(?:\d(?:_?\d)*|0x[\da-f](?:_?[\da-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|descriptor)$/i.test(first);
     const end = argument + 1 + (argument - call - 1);
-    if ((literal || descriptor) && tokens.slice(argument + 1, end).every(token => token.value === ")") &&
-        [",", ")"].includes(at(end))) continue;
+    const directArgument = tokens.slice(argument + 1, end).every(token => token.value === ")") && [",", ")"].includes(at(end));
+    const rawCallbackRead = ["readFile", "readFileSync"].includes(sink) && directArgument &&
+      callbacks.some(callback => index >= callback.body && index < callback.end && callback.parameters.has(first));
+    if (!rawCallbackRead && (callbacksOnly || ((literal || descriptor) && directArgument))) continue;
     fail(`${name}:${tokens[index].line}: ${sink} uses a dynamic path. Use readClosed/writeClosed for file I/O or lstatSync for metadata.`);
   }
 }
@@ -360,7 +393,7 @@ async function checkScriptSinks(repo, base, timeout, fail) {
   const local = list(git(repo, ["status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "-z", "--", "scripts"], timeout))
     .map(entry => entry.slice(3));
   for (const name of [...new Set([...committed, ...local])].sort()) {
-    if (!/^scripts\/[^/]+\.mjs$/.test(name) || sinkExemptions.has(path.posix.basename(name))) continue;
+    if (!/^scripts\/[^/]+\.mjs$/.test(name)) continue;
     const file = safePath(repo, name);
     let source;
     let stat;
@@ -378,7 +411,7 @@ async function checkScriptSinks(repo, base, timeout, fail) {
       fail(`${name}: ${detail}`);
       continue;
     }
-    lintScriptSinks(source.toString("utf8"), name, fail);
+    lintScriptSinks(source.toString("utf8"), name, fail, sinkExemptions.has(path.posix.basename(name)));
   }
   return { durationMs: Math.round(performance.now() - start) };
 }
@@ -592,7 +625,7 @@ export function checkDocTestPaths(repo, { fail }) {
 
 export async function checkCandidate({
   repo = fileURLToPath(new URL("..", import.meta.url)),
-  base, skipBuild = false, skipOpenspec = false, skipHermes = false, timeoutMs,
+  base, skipBuild = false, skipOpenspec = false, skipHermes = false, timeoutMs, recursiveCleanupNow,
 } = {}) {
   const start = performance.now();
   const checks = [];
@@ -634,7 +667,7 @@ export async function checkCandidate({
     return { base: revision };
   });
   if (revision) {
-    await check("recursive_cleanup_retries", report => checkRecursiveCleanupRetries(repo, report));
+    await check("recursive_cleanup_retries", report => checkRecursiveCleanupRetries(repo, report, recursiveCleanupNow));
     let packages;
     await check("packages", async (report) => {
       packages = await discoverSkillPackages({ root: repo });
