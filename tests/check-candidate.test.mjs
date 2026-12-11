@@ -306,32 +306,56 @@ test("candidate script checks reuse content reads across cleanup, static scope, 
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const pkg = "skills/workflows/example";
   const names = ["scripts/example.mjs", "tests/example.mjs", `${pkg}/scripts/example.mjs`];
+  const catalog = ".claude-plugin/marketplace.json";
+  await put(catalog, '{"plugins":[]}\n');
   await put(`${pkg}/SKILL.md`, "---\nname: example\ndescription: Scope fixture.\nversion: 1.0.0\n---\n\n# Example\n");
   await Promise.all(names.map(name => put(name, "export const value = 2;\n")));
 
-  const open = t.mock.method(fsPromises, "open");
-  const readFile = t.mock.method(fsPromises, "readFile");
-  const readFileSync = t.mock.method(fs, "readFileSync");
-  nodeModule.syncBuiltinESMExports();
+  const scriptPaths = new Set(names.map(name => path.join(repo, name)));
+  const filePath = target => {
+    if (target instanceof URL) return fileURLToPath(target);
+    if (typeof target === "string" || Buffer.isBuffer(target)) return path.resolve(String(target));
+  };
+  const openedPath = ({ arguments: [target] }) => filePath(target);
+  const { openSync, readSync, closeSync } = fs;
+  const scriptDescriptors = new Map();
+  const descriptorReads = [];
   try {
+    const open = t.mock.method(fsPromises, "open");
+    const readFile = t.mock.method(fsPromises, "readFile");
+    const readFileSync = t.mock.method(fs, "readFileSync");
+    const syncOpen = t.mock.method(fs, "openSync", (target, ...args) => {
+      const fd = openSync(target, ...args);
+      const file = filePath(target);
+      if (scriptPaths.has(file)) scriptDescriptors.set(fd, file);
+      return fd;
+    });
+    t.mock.method(fs, "readSync", (fd, ...args) => {
+      if (scriptDescriptors.has(fd)) descriptorReads.push(scriptDescriptors.get(fd));
+      return readSync(fd, ...args);
+    });
+    t.mock.method(fs, "closeSync", fd => {
+      closeSync(fd);
+      scriptDescriptors.delete(fd);
+    });
+    nodeModule.syncBuiltinESMExports();
+
     const result = await checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
     for (const name of ["recursive_cleanup_retries", "script_static_scope", "script_sast_sinks", "export_host_paths"]) {
       assert.equal(result.checks.find(check => check.name === name)?.status, "passed", JSON.stringify(result.failures));
     }
-    const readPath = ({ arguments: [target] }) => {
-      if (target instanceof URL) return fileURLToPath(target);
-      if (typeof target === "string" || Buffer.isBuffer(target)) return path.resolve(String(target));
-    };
-    const opened = [...open.mock.calls, ...readFile.mock.calls].map(readPath);
-    const syncReads = readFileSync.mock.calls.map(readPath);
-    for (const name of names) {
-      assert.equal(opened.filter(file => file === path.join(repo, name)).length, 1, name);
-      assert.equal(syncReads.filter(file => file === path.join(repo, name)).length, 0, name);
+    const opened = [...open.mock.calls, ...readFile.mock.calls].map(openedPath);
+    const syncReads = readFileSync.mock.calls.map(openedPath);
+    const syncOpened = syncOpen.mock.calls.map(openedPath);
+    assert.ok(syncReads.includes(path.join(repo, catalog)), "checker must read the fixture marketplace with the mock");
+    for (const file of scriptPaths) {
+      assert.equal(opened.filter(openedFile => openedFile === file).length, 1, file);
+      assert.ok(!syncReads.includes(file), `Unexpected readFileSync: ${file}`);
+      assert.ok(!syncOpened.includes(file), `Unexpected openSync: ${file}`);
+      assert.ok(!descriptorReads.includes(file), `Unexpected readSync: ${file}`);
     }
   } finally {
-    open.mock.restore();
-    readFile.mock.restore();
-    readFileSync.mock.restore();
+    t.mock.restoreAll();
     nodeModule.syncBuiltinESMExports();
   }
 });
