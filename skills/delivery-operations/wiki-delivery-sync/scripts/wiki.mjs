@@ -74,23 +74,29 @@ function main() {
 
   if (handleCommandHelp(positionals, values.help, wikiSubcommands)) return;
 
+  const usesOption = (names) => names.some((name) => optionNames.includes(name));
+  const supplied = (names) => names.some((name) => values[name] !== undefined);
+  const recordsRoot = () => values["records-root"] ?? process.env.RECORDS_ROOT;
+  const print = (result, render) => console.log(values.json || !render ? JSON.stringify(result, null, 2) : render(result));
+  const requireCommand = (selected, commands, message) => {
+    if (selected && !commands.includes(command)) throw new Error(message);
+  };
+
   try {
     const selectedRoot = path.resolve(values.root ?? vaultRoot());
     if (command === "issue-intake") return runIssueIntake(selectedRoot, parsed, optionNames);
     if (command === "heartbeat" || command === "portfolio-digest") {
       validateObservationArgs(command, optionNames, positionals);
       const result = command === "heartbeat" ? heartbeat(selectedRoot, values) : portfolioDigest(selectedRoot, values);
-      const output = values.json || command === "heartbeat" ? JSON.stringify(result, null, 2)
-        : [renderPortfolioDigest(result).trimEnd(), result.next_action].filter(Boolean).join("\n\n");
-      console.log(output);
-      return;
+      return print(result, command === "portfolio-digest" && ((digest) =>
+        [renderPortfolioDigest(digest).trimEnd(), digest.next_action].filter(Boolean).join("\n\n")));
     }
     if (optionNames.some((name) => name === "input" || (name !== "online" && Object.hasOwn(observationArgs, name)))) {
       throw new Error("Observation options require their respective command.");
     }
     if (portfolioCommands.includes(command)) {
       const result = runPortfolioCommand(selectedRoot, command, values, optionNames, positionals);
-      console.log(values.json ? JSON.stringify(result, null, 2) : renderPortfolioStatus(result));
+      print(result, renderPortfolioStatus);
       if (result.projects?.some(({ error }) => error)) process.exitCode = 1;
       return;
     }
@@ -101,47 +107,34 @@ function main() {
       if (!values.portfolio || !values["all-projects"] || positionals.length !== 1 ||
           optionNames.some((name) => !portfolioPlanOptions.includes(name))) throw new Error(subcommandHelp[command]);
       const result = planWave(canonicalCheckoutRoot(selectedRoot), { portfolio: true, maxDrivers: values["max-drivers"],
-        recordsRoot: values["records-root"] ?? process.env.RECORDS_ROOT, now: values.now });
-      console.log(values.json ? JSON.stringify(result, null, 2) : renderWavePlan(result));
-      return;
+        recordsRoot: recordsRoot(), now: values.now });
+      return print(result, renderWavePlan);
     }
     if (command === "env-probe") {
       if (positionals.length !== 1 || optionNames.some((name) => !["root", "json", "report"].includes(name)) ||
           (values.json && values.report)) throw new Error(subcommandHelp[command]);
-      // Workspace observations share the existing private, read-only report path.
-      const observation = envProbe(selectedRoot);
-      console.log(values.json ? JSON.stringify(observation, null, 2) : renderOverview(observation));
-      return;
+      return print(envProbe(selectedRoot), renderOverview);
     }
     if (values.report) throw new Error("--report requires env-probe");
     const root = ["doctor", "reconcile", "wave-plan"].includes(command) ? canonicalCheckoutRoot(selectedRoot) : selectedRoot;
-    if (values["records-root"] !== undefined && !["runtime-state", "view", "reconcile"].includes(command)) {
-      throw new Error("--records-root requires runtime-state, view or reconcile");
-    }
-    if ((values.commit || values.message !== undefined) && !["brief-new", "brief-move", "brief-ship", "log-new"].includes(command)) {
-      throw new Error("--commit and --message require a durable brief or log transition");
-    }
+    requireCommand(supplied(["records-root"]), ["runtime-state", "view", "reconcile"], "--records-root requires runtime-state, view or reconcile");
+    requireCommand(values.commit || supplied(["message"]), ["brief-new", "brief-move", "brief-ship", "log-new"],
+      "--commit and --message require a durable brief or log transition");
     if (values.message !== undefined && !values.commit) throw new Error("--message requires --commit");
     if (values.commit && values["dry-run"]) throw new Error("Select one of --commit and --dry-run");
-    if (values["shipped-commit"] !== undefined && command !== "brief-ship") throw new Error("--shipped-commit requires brief-ship");
+    requireCommand(supplied(["shipped-commit"]), ["brief-ship"], "--shipped-commit requires brief-ship");
     values.commitTransition = values.commit;
     values.commit = values["shipped-commit"];
-    if (["expected-head","upstream-ref","expected-upstream"].some((key) => values[key] !== undefined) &&
-        !["brief-move","brief-ship"].includes(command)) throw new Error("Wiki revision checks require brief-move or brief-ship");
-    if (values.owner !== undefined && !["brief-new", "brief-claim", "brief-move", "brief-ship", "reconcile", "overlap-check", "wave-plan"].includes(command)) {
-      throw new Error("--owner requires a brief custody or planning command");
-    }
-    if (command !== "brief-claim" && ["card", "new-owner", "owners", "operation", "state", "ttl"].some((key) => values[key] !== undefined)) {
-      throw new Error("Claim transition options require brief-claim");
-    }
-    if (values["readiness-lint"] && !["doctor", "wave-plan"].includes(command)) throw new Error("--readiness-lint requires doctor or wave-plan");
-    const baselineOptions = ["establish-baseline", "confirm-establishment", "acknowledge-customizations"];
-    if (command !== "upgrade" && baselineOptions.some((name) => optionNames.includes(name))) {
-      throw new Error("Baseline confirmation options require upgrade");
-    }
-    if (!["init", "upgrade"].includes(command) && optionNames.includes("preview-id")) {
-      throw new Error("--preview-id requires init or upgrade");
-    }
+    requireCommand(supplied(["expected-head", "upstream-ref", "expected-upstream"]), ["brief-move", "brief-ship"],
+      "Wiki revision checks require brief-move or brief-ship");
+    requireCommand(supplied(["owner"]), ["brief-new", "brief-claim", "brief-move", "brief-ship", "reconcile", "overlap-check", "wave-plan"],
+      "--owner requires a brief custody or planning command");
+    requireCommand(supplied(["card", "new-owner", "owners", "operation", "state", "ttl"]), ["brief-claim"],
+      "Claim transition options require brief-claim");
+    requireCommand(values["readiness-lint"], ["doctor", "wave-plan"], "--readiness-lint requires doctor or wave-plan");
+    requireCommand(usesOption(["establish-baseline", "confirm-establishment", "acknowledge-customizations"]), ["upgrade"],
+      "Baseline confirmation options require upgrade");
+    requireCommand(usesOption(["preview-id"]), ["init", "upgrade"], "--preview-id requires init or upgrade");
     if (["init", "project-add", "upgrade"].includes(command)) {
       if (!values.root) throw new Error("An explicit --root is required");
       const options = { dryRun: values["dry-run"], confirm: values.confirm };
@@ -170,9 +163,7 @@ function main() {
       return;
     }
     if (command === "brief-new") {
-      const changeId = withLock(root, () => briefNew(root, values));
-      console.log(changeId);
-      return;
+      return console.log(withLock(root, () => briefNew(root, values)));
     }
     if (command === "brief-claim") {
       if (positionals.length !== 2) throw new Error("Select one brief-claim action");
@@ -183,32 +174,18 @@ function main() {
           process.exitCode = error.exitCode ?? 1;
         });
       } else {
-        console.log(JSON.stringify(runClaim(root, options), null, 2));
+        print(runClaim(root, options));
       }
       return;
     }
-    if (command === "brief-move") {
-      if (values["dry-run"]) {
-        console.log(briefMove(root, values, { dryRun: true }));
-        return;
-      }
-      withLock(root, () => briefMove(root, values));
-      console.log("brief-move ok");
-      return;
-    }
-    if (command === "brief-ship") {
-      if (values["dry-run"]) {
-        console.log(briefShip(root, values, { dryRun: true }));
-        return;
-      }
-      withLock(root, () => briefShip(root, values));
-      console.log("brief-ship ok");
-      return;
+    if (command === "brief-move" || command === "brief-ship") {
+      const transition = command === "brief-move" ? briefMove : briefShip;
+      if (values["dry-run"]) return console.log(transition(root, values, { dryRun: true }));
+      withLock(root, () => transition(root, values));
+      return console.log(`${command} ok`);
     }
     if (command === "log-new") {
-      const rel = withLock(root, () => logNew(root, values));
-      console.log(rel);
-      return;
+      return console.log(withLock(root, () => logNew(root, values)));
     }
     if (command === "runtime-state") {
       const project = requireProject(root, values.project, command);
@@ -216,20 +193,14 @@ function main() {
       const brief = locateActiveBrief(root, project, id);
       const data = parseFrontmatter(readText(brief)).data;
       if (data.project !== project || data.change_id !== id) throw new Error("Runtime brief identity mismatch");
-      storeRuntime(values["records-root"] ?? process.env.RECORDS_ROOT, project, id);
+      storeRuntime(recordsRoot(), project, id);
       return;
     }
-    if (command === "view") {
-      console.log(renderView(root, values.project, values["records-root"] ?? process.env.RECORDS_ROOT));
-      return;
-    }
-    if (command === "recap") {
-      console.log(renderRecap(root, { ...values, maxChars: values["max-chars"] }));
-      return;
-    }
+    if (command === "view") return console.log(renderView(root, values.project, recordsRoot()));
+    if (command === "recap") return console.log(renderRecap(root, { ...values, maxChars: values["max-chars"] }));
     if (command === "reconcile") {
-      const result = reconcile(root, { ...values, changeId: values["change-id"], recordsRoot: values["records-root"] ?? process.env.RECORDS_ROOT, requireWikiPrimary: true });
-      if (values.json) console.log(JSON.stringify(result, null, 2));
+      const result = reconcile(root, { ...values, changeId: values["change-id"], recordsRoot: recordsRoot(), requireWikiPrimary: true });
+      if (values.json) print(result);
       else for (const message of result.messages) console.log(message);
       if (result.drift || (values.online && result.online !== "verified")) process.exitCode = 1;
       return;
@@ -244,20 +215,14 @@ function main() {
       assertWaveCheckouts(root, values.project);
       const result = planWave(root, { ...values, maxDrivers: values["max-drivers"], readinessLint: values["readiness-lint"] });
       if (values["emit-handover"]) {
-        const hasEvidence = optionNames.some((name) => name === "evidence-root" || name === "wave-record");
+        const hasEvidence = usesOption(["evidence-root", "wave-record"]);
         const recap = hasEvidence && auditWave(root, {
           project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
         });
-        console.log(JSON.stringify(waveHandover(result, recap)));
-        return;
+        return console.log(JSON.stringify(waveHandover(result, recap)));
       }
       const card = renderWavePlan(result, { prompt: values["emit-prompt"] });
-      if (values.json) {
-        console.log(JSON.stringify(values["emit-prompt"] ? { ...result, prompt: card } : result, null, 2));
-      } else {
-        console.log(card);
-      }
-      return;
+      return print(values.json && values["emit-prompt"] ? { ...result, prompt: card } : result, () => card);
     }
     if (command === "wave-recap") {
       const supported = new Set(["project", "root", "json", "wave-record", "evidence-root", "write-recap", "write-briefs"]);
@@ -268,26 +233,19 @@ function main() {
         project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
       });
       writeWaveRecap(root, recap, { writeRecap: values["write-recap"], writeBriefs: values["write-briefs"] });
-      console.log(JSON.stringify(recap, null, 2));
-      return;
+      return print(recap);
     }
     if (command === "overlap-check") {
-      const extraIds = values.changes
-        ? values.changes.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
-        : [];
+      const extraIds = values.changes ? values.changes.split(/[\s,]+/).filter(Boolean) : [];
       const changeIds = [...positionals.slice(1), ...extraIds];
       const result = overlapCheck(root, { ...values, changeIds });
-      if (values.json) {
-        console.log(JSON.stringify(result, null, 2));
-      } else {
-        console.log(renderOverlapCheck(result));
-      }
+      print(result, renderOverlapCheck);
       if (!result.ok) process.exitCode = 1;
       return;
     }
     if (command === "doctor") {
       const result = doctor(root, { ...values, readinessLint: values["readiness-lint"] });
-      if (values.json) console.log(JSON.stringify(result, null, 2));
+      if (values.json) print(result);
       else {
         for (const check of result.checks) {
           console.log(`[${check.status.toUpperCase()}] ${check.name}: ${check.message}`);

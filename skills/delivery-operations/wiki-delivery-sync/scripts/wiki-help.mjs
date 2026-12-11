@@ -1,5 +1,59 @@
 import { parseArgs } from "node:util";
 
+export function workspaceOverview(workspaces, projects) {
+  if (!workspaces) return ["- Optional — not configured."];
+  const { orca, herdr } = workspaces;
+  const label = (state) => state === null ? "unverified" : state ? "registered" : "not registered";
+  const actions = new Set();
+  const details = [];
+  for (const { project_key, worktreePolicy: policy } of projects) {
+    const registration = herdr.mode === "windows-core" ?
+      (policy.herdr.coreTerminalObserved === true ? "local Core terminal observed" : "Desktop workspace unverified") :
+      label(policy.herdr.registered);
+    details.push(`- ${project_key}: Orca ${label(policy.orca.registered)}, external worktree visibility ${policy.orca.externalWorktreeVisibility ?? "unverified"}, Herdr ${registration}.`,
+      `  Ownership: ${policy.mode}${policy.recommendedMode ? ` (recommended: ${policy.recommendedMode})` : ""}.`);
+    if (policy.toolchainManifests.length) details.push(`  Manifests: ${policy.toolchainManifests.join(", ")}.`);
+    const { repoTracked, localHookDetected, recommendedCommands } = policy.setupHook;
+    if (repoTracked) details.push("  Setup hook detected in tracked orca.yaml. Review the script in the target checkout.");
+    if (localHookDetected) details.push("  Local Orca setup hook detected. Review its command in Repository settings.");
+    if (!repoTracked && !localHookDetected && recommendedCommands.length) {
+      details.push(`  Suggested setup checks after approval: ${recommendedCommands.join(" / ")}.`);
+      if (orca.status !== "missing") {
+        details.push("  A local hook needs a one-time paste in Orca Settings → Repository → Worktree Hooks.");
+      }
+    }
+    if (orca.status !== "missing" && project_key !== "wiki" && (repoTracked || localHookDetected)) {
+      details.push("  For an approved Orca-owned create, use --setup run after reviewing the selected hook.");
+    }
+    if (policy.ownershipConflict) actions.add(`Reconcile conflicting worktree ownership for ${project_key}.`);
+    if (orca.status !== "missing" && policy.orca.registered !== true) {
+      actions.add(`Verify Orca registration for ${project_key} before proposing any registration change.`);
+    }
+    if (herdr.status !== "missing" && policy.herdr.registered !== true) {
+      actions.add(`Verify the exact Herdr workspace for ${project_key} in the selected session or Desktop UI.`);
+    }
+    if (project_key !== "wiki" && (policy.mode === "unconfigured" || (!repoTracked && !localHookDetected))) {
+      actions.add(`Confirm the worktree owner, visibility and setup hook for ${project_key} separately.`);
+    }
+  }
+  for (const [agent, state] of Object.entries(herdr.integrations)) {
+    if (state === "missing") actions.add(`Preview herdr integration install ${agent} and confirm the host change separately.`);
+  }
+  if (orca.status === "runtime_unavailable") actions.add("Check the running Orca app and CLI registration, then rerun the probe.");
+  if (herdr.status === "runtime_unavailable") actions.add("Check the selected Herdr runtime and client binding, then rerun the probe.");
+  if (herdr.status !== "missing" && Object.values(herdr.integrations).includes("unverified")) {
+    actions.add("Verify unknown Herdr integrations on the host before proposing any installation.");
+  }
+  return [
+    `- Orca (${orca.command}): ${orca.status}.`,
+    `- Herdr (${herdr.command}, ${herdr.mode}): ${herdr.status}.`,
+    `- Herdr integrations for installed CLIs: ${Object.entries(herdr.integrations)
+      .map(([agent, state]) => `${agent} (${state})`).join(", ") || "none observed"}.`,
+    ...details,
+    ...(actions.size ? ["- Manual UI or host steps if you opt in", ...[...actions].map((action) => `  - [ ] ${action}`)] : []),
+  ];
+}
+
 export function text(value) { return Buffer.from(value.endsWith("\n") ? value : `${value}\n`); }
 
 export function starterDocuments() {

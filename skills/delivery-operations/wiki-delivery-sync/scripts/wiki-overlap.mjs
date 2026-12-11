@@ -11,58 +11,16 @@ import { extractBriefDependencies } from "./wiki-briefs.mjs";
 export { renderOverlapCheck } from "./wiki-help.mjs";
 
 const IGNORED_SCOPE_TOKENS = new Set([
-  "win32",
-  "darwin",
-  "linux",
-  "now",
-  "next",
-  "later",
-  "parked",
-  "shipped",
-  "brief",
-  "active",
-  "frozen",
-  "executing",
-  "implementing",
-  "observation",
-  "true",
-  "false",
-  "null",
-  "none",
-  "json",
-  "ok",
-  "fail",
-  "warn",
-  "working",
-  "ready",
-  "blocked",
-  "done",
-  "tasks.md",
-  "proposal.md",
-  "design.md",
-  "spec.md",
-  "SKILL.md",
-  "STATE.md",
-  "SHIPPED.md",
-  "corrections.md",
-  "driver-handover.json",
-  "supervisor-decision.json",
-  "host.json",
-  "receipt.json",
-  "status.json",
-  "result.json",
-  "report.md",
-  "request.md",
+  "win32", "darwin", "linux", "now", "next", "later", "parked", "shipped", "brief", "active",
+  "frozen", "executing", "implementing", "observation", "true", "false", "null", "none", "json",
+  "ok", "fail", "warn", "working", "ready", "blocked", "done", "tasks.md", "proposal.md",
+  "design.md", "spec.md", "SKILL.md", "STATE.md", "SHIPPED.md", "corrections.md",
+  "driver-handover.json", "supervisor-decision.json", "host.json", "receipt.json", "status.json",
+  "result.json", "report.md", "request.md",
 ]);
 
 const KNOWN_ROOT_FILES = new Set([
-  "AGENTS.md",
-  "README.md",
-  "GLOSSARY.md",
-  "package.json",
-  "hot.md",
-  "index.md",
-  "log.md",
+  "AGENTS.md", "README.md", "GLOSSARY.md", "package.json", "hot.md", "index.md", "log.md",
 ]);
 
 export function overlapCheck(root, options = {}) {
@@ -75,9 +33,7 @@ export function overlapCheck(root, options = {}) {
   }
   const seen = new Set();
   for (const id of ids) {
-    if (seen.has(id)) {
-      throw new Error(`Duplicate change_id "${id}" passed to overlap-check.\nHint: pass 2 or more distinct brief IDs.`);
-    }
+    if (seen.has(id)) throw new Error(`Duplicate change_id "${id}" passed to overlap-check.\nHint: pass 2 or more distinct brief IDs.`);
     seen.add(id);
   }
   return createOverlapCheck(root, project, options)(ids);
@@ -91,8 +47,7 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   if (profile.missing.length) throw new Error(`[project-playbook] Missing playbook entries for: ${profile.missing.join(", ")}`);
   const companions = new Set(profile.companions.map((item) => { const norm = normalizeScopePath(item); if (!norm) throw new Error("Invalid companion scope path"); return norm; }));
   const shipped = readShippedBriefs(root, project);
-  const shippedIds = new Set(shipped.filter((item) => matchesBriefIdentity(item, project, "shipped") && validShippedBrief(item))
-    .map((item) => item.data.change_id));
+  const shippedIds = new Set();
   const activeLaneById = new Map();
   const activeClaims = wave ? new Map() : null;
   for (const lane of lanes) {
@@ -103,14 +58,11 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   }
 
   const shippedClaims = wave ? new Map() : null;
-  if (shippedClaims) {
-    for (const item of shipped) countBriefClaims(item, shippedClaims);
-    shippedIds.clear();
-    for (const item of shipped) {
-      const id = item.data.change_id;
-      if (matchesBriefIdentity(item, project, "shipped") && validShippedBrief(item) &&
-          shippedClaims.get(id) === 1 && !activeClaims.has(id)) shippedIds.add(id);
-    }
+  if (shippedClaims) for (const item of shipped) countBriefClaims(item, shippedClaims);
+  for (const item of shipped) {
+    const id = item.data.change_id;
+    if (matchesBriefIdentity(item, project, "shipped") && validShippedBrief(item) &&
+        (!shippedClaims || (shippedClaims.get(id) === 1 && !activeClaims.has(id)))) shippedIds.add(id);
   }
   const configured = !wave && claimProjectConfigured(root, project);
   return (ids) => {
@@ -279,6 +231,7 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
   const candidateSet = new Set(ids);
   const summaries = [];
   const conflicts = [];
+  const addConflict = (type, briefs, detail) => conflicts.push({ type, briefs, detail });
 
   for (const changeId of ids) {
     const file = locateActiveBrief(root, project, changeId);
@@ -286,15 +239,15 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
     const snapshot = candidateNotes ? fileSnapshot(file) : null;
     const bytes = snapshot?.bytes ?? readFileSync(file);
     const { data, body } = parseFrontmatter(bytes.toString("utf8"));
+    const lane = path.basename(path.dirname(file));
     if (candidateNotes) {
-      const lane = path.basename(path.dirname(file));
       if (!matchesBriefIdentity({file,data}, project, lane) || data.change_id !== changeId) {
         throw new Error(`Invalid online candidate brief identity: ${changeId}`);
       }
       candidateNotes.set(changeId, {file,data,digest:snapshot.digest});
     }
     if (activeClaims) {
-      if (!matchesBriefIdentity({ file, data }, project, "next") || path.basename(path.dirname(file)) !== "next" ||
+      if (!matchesBriefIdentity({ file, data }, project, "next") || lane !== "next" ||
         activeClaims.get(changeId) !== 1 || shippedClaims.has(changeId)) {
         throw new Error("Ambiguous brief identity. Check the filename, project, change_id and lane.");
       }
@@ -307,74 +260,56 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
         throw new Error("Invalid scope_specs. Use comma-separated capability keys.");
       }
     }
-    const extracted = extractBriefScope(changeId, data, body, repoContext, wave, Boolean(candidateNotes));
+    const { paths, specs, readonlyScope, dependencies, unresolvedScope } =
+      extractBriefScope(changeId, data, body, repoContext, wave, Boolean(candidateNotes));
+    const exclusivePaths = paths.filter((file) => !companions.has(file));
     summaries.push({
       changeId,
-      lane: data.lane ?? path.basename(path.dirname(file)),
-      paths: extracted.paths,
-      exclusivePaths: extracted.paths.filter((p) => !companions.has(p)),
-      companionPaths: extracted.paths.filter((p) => companions.has(p)),
-      readonlyScope: extracted.readonlyScope,
-      specs: extracted.specs,
-      dependencies: extracted.dependencies.filter(({ target }) => target !== null),
+      lane: data.lane ?? lane,
+      paths,
+      exclusivePaths,
+      companionPaths: paths.filter((p) => companions.has(p)),
+      readonlyScope,
+      specs,
+      dependencies: dependencies.filter(({ target }) => target !== null),
       ...(activeClaims && { declaresDependencies: Boolean(data.depends_on), sourceSha256: sha256Hex(bytes), sourceData: data }),
     });
 
-    if (extracted.paths.length === 0 && extracted.specs.length === 0 && !extracted.readonlyScope) {
-      conflicts.push({
-        type: "unknown_scope",
-        briefs: [changeId],
-        detail: `${changeId} declares no extractable scope paths or capability specs (fail-closed)`,
-      });
+    if (!paths.length && !specs.length && !readonlyScope) {
+      addConflict("unknown_scope", [changeId],
+        `${changeId} declares no extractable scope paths or capability specs (fail-closed)`);
     }
-    if (extracted.paths.length && extracted.paths.every((p) => companions.has(p))) {
-      conflicts.push({ type: "companion_only_scope", briefs: [changeId], detail: `${changeId} declares only parallel companions (fail-closed)` });
+    if (paths.length && !exclusivePaths.length) {
+      addConflict("companion_only_scope", [changeId],
+        `${changeId} declares only parallel companions (fail-closed)`);
     }
-    for (const token of extracted.unresolvedScope) {
-      conflicts.push({ type: "unresolved_scope", briefs: [changeId], detail: `${changeId} has unresolved scope token ${JSON.stringify(token)}; declare concrete paths.` });
+    for (const token of unresolvedScope) {
+      addConflict("unresolved_scope", [changeId],
+        `${changeId} has unresolved scope token ${JSON.stringify(token)}; declare concrete paths.`);
     }
 
-    for (const dep of extracted.dependencies) {
-      if (dep.target === null) {
-        conflicts.push({
-          type: "unresolved_prerequisite",
-          briefs: [changeId],
-          detail: `${changeId} has an unresolved prerequisite link ${JSON.stringify(dep.unresolvedLink)} (${dep.source}); use a full brief ID in this project.`,
-        });
+    for (const { target, source, explicit, unresolvedLink } of dependencies) {
+      if (target === null) {
+        addConflict("unresolved_prerequisite", [changeId],
+          `${changeId} has an unresolved prerequisite link ${JSON.stringify(unresolvedLink)} (${source}); use a full brief ID in this project.`);
         continue;
       }
-      if (dep.target === changeId) {
-        if (activeClaims) {
-          conflicts.push({
-            type: "self_dependency",
-            briefs: [changeId],
-            detail: `${changeId} depends on itself (${dep.source})`,
-          });
-        }
+      if (target === changeId) {
+        if (activeClaims) addConflict("self_dependency", [changeId], `${changeId} depends on itself (${source})`);
         continue;
       }
-      if (candidateSet.has(dep.target)) {
-        conflicts.push({
-          type: "mutual_dependency",
-          briefs: [changeId, dep.target],
-          detail: `${changeId} references parallel candidate ${dep.target} (${dep.source})`,
-        });
-      } else if (!claims && (dep.explicit || activeClaims) && !shippedIds.has(dep.target)) {
-        const lane = activeLaneById.get(dep.target);
-        conflicts.push({
-          type: "unmet_prerequisite",
-          briefs: [changeId, dep.target],
-          detail: activeClaims
-            ? `${changeId} depends on ${dep.target} (${dep.source}); ${lane ? `still in briefs/${lane}/` : "no verified shipped brief"}`
-            : `${changeId} depends_on unshipped brief ${dep.target}${lane ? ` (in briefs/${lane}/)` : ""}`,
-        });
-      } else if (!claims && !dep.explicit && activeLaneById.has(dep.target)) {
-        const lane = activeLaneById.get(dep.target);
-        conflicts.push({
-          type: "unmet_prerequisite",
-          briefs: [changeId, dep.target],
-          detail: `${changeId} references unshipped brief ${dep.target} in briefs/${lane}/ (${dep.source})`,
-        });
+      if (candidateSet.has(target)) {
+        addConflict("mutual_dependency", [changeId, target],
+          `${changeId} references parallel candidate ${target} (${source})`);
+      } else if (!claims && (explicit || activeClaims) && !shippedIds.has(target)) {
+        const lane = activeLaneById.get(target);
+        addConflict("unmet_prerequisite", [changeId, target], activeClaims
+            ? `${changeId} depends on ${target} (${source}); ${lane ? `still in briefs/${lane}/` : "no verified shipped brief"}`
+            : `${changeId} depends_on unshipped brief ${target}${lane ? ` (in briefs/${lane}/)` : ""}`);
+      } else if (!claims && !explicit && activeLaneById.has(target)) {
+        const lane = activeLaneById.get(target);
+        addConflict("unmet_prerequisite", [changeId, target],
+          `${changeId} references unshipped brief ${target} in briefs/${lane}/ (${source})`);
       }
     }
   }
@@ -413,15 +348,12 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
           }
         }
       }
-      for (const specA of left.specs) {
-        if (right.specs.includes(specA)) {
-          conflicts.push({
-            type: "spec_overlap",
-            briefs: [left.changeId, right.changeId],
-            spec: specA,
-            detail: `${left.changeId} and ${right.changeId} both modify capability spec "${specA}"`,
-          });
-        }
+      for (const spec of left.specs) {
+        if (!right.specs.includes(spec)) continue;
+        conflicts.push({
+          type: "spec_overlap", briefs: [left.changeId, right.changeId], spec,
+          detail: `${left.changeId} and ${right.changeId} both modify capability spec "${spec}"`,
+        });
       }
     }
   }
@@ -505,42 +437,43 @@ export function lintNextBriefs(root, project) {
       findings.push(`${path.basename(item.file)} has invalid next brief identity`);
       continue;
     }
-    const { data } = item;
+    const { data, data: { change_id: id }, file } = item;
     let scope;
     try {
-      scope = extractBriefScope(data.change_id, data, parseFrontmatter(readText(item.file)).body, repo, true);
+      scope = extractBriefScope(id, data, parseFrontmatter(readText(file)).body, repo, true);
     } catch (error) {
-      findings.push(`${data.change_id} has unusable scope (${error.message})`);
+      findings.push(`${id} has unusable scope (${error.message})`);
       continue;
     }
-    for (const token of scope.unresolvedScope) findings.push(`${data.change_id} has unusable scope ${token}`);
+    for (const token of scope.unresolvedScope) findings.push(`${id} has unusable scope ${token}`);
     const observedDirectories = new Set();
     const plannedDirectories = new Set();
     for (const name of new Set([...scope.paths,...scope.declaredPaths.keys()])) {
       if (name === ".") continue;
       try {
         const absolute = safeVaultPath(repo.repoRoot, name);
-        const existing=lstatSync(absolute,{throwIfNoEntry:false});
+        const existing = lstatSync(absolute, { throwIfNoEntry: false });
+        const declared = scope.declaredPaths.get(name);
         if (existing) {
           if (existing.isDirectory()) observedDirectories.add(name);
-          if (scope.declaredPaths.get(name)==="directory"&&!existing.isDirectory()) {
-            findings.push(`${data.change_id} declares directory scope ${name} but the path is not a directory`);
+          else if (declared === "directory") {
+            findings.push(`${id} declares directory scope ${name} but the path is not a directory`);
           }
           continue;
         }
-        if (scope.declaredPaths.get(name) === "directory" && !repo.repoFiles.has(name)) plannedDirectories.add(name);
+        if (declared === "directory" && !repo.repoFiles.has(name)) plannedDirectories.add(name);
         const parent = path.posix.dirname(name);
-        if (scope.declaredPaths.get(name)==="file" &&
+        if (declared === "file" &&
             lstatSync(parent === "." ? repo.repoRoot : safeVaultPath(repo.repoRoot, parent), { throwIfNoEntry: false })?.isDirectory()) continue;
       } catch (error) {
-        findings.push(`${data.change_id} has unsafe or inaccessible scope ${name} (${error.code ?? error.message})`);
+        findings.push(`${id} has unsafe or inaccessible scope ${name} (${error.code ?? error.message})`);
         continue;
       }
-      findings.push(`${data.change_id} has missing scope ${name}`);
+      findings.push(`${id} has missing scope ${name}`);
     }
     const skillPackages = new Set(scope.paths.map((name) => extractSkillPackage(name, (candidate) =>
       observedDirectories.has(candidate) || repo.directories.has(candidate) || plannedDirectories.has(candidate))).filter(Boolean));
-    scopes.push({ id: data.change_id, ...scope, observedDirectories, skillPackages });
+    scopes.push({ id, ...scope, observedDirectories, skillPackages });
   }
   for (const [index, left] of scopes.entries()) {
     for (const right of scopes.slice(index + 1)) {
@@ -572,19 +505,15 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
   const scopeSection = extractMarkdownSection(body, "Scope");
 
   if (data.scope_specs) {
-    for (const raw of String(data.scope_specs).split(",")) {
-      const clean = raw.trim();
-      if (clean) specSet.add(clean);
-    }
+    for (const spec of String(data.scope_specs).split(",").map((key) => key.trim()).filter(Boolean)) specSet.add(spec);
   }
 
-  const openspec = readOpenSpecChangeScope(changeId, repoContext);
-  for (const p of openspec.paths) pathSet.add(p);
-  for (const s of openspec.specs) specSet.add(s);
+  const { paths, specs } = readOpenSpecChangeScope(changeId, repoContext);
+  for (const file of paths) pathSet.add(file);
+  for (const spec of specs) specSet.add(spec);
 
   const explicitPaths = data.scope_paths?.trim();
   const declaresReadonly = /^none$/i.test(explicitPaths ?? "");
-  const readonlyScope = declaresReadonly && pathSet.size === 0 && specSet.size === 0;
   if (explicitPaths && !declaresReadonly) {
     for (const raw of explicitPaths.split(",")) {
       const norm = normalizeScopePath(raw);
@@ -594,7 +523,7 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
       else if (!declaredPaths.has(norm)) declaredPaths.set(norm,"file");
     }
   }
-  if (!explicitPaths && (wave || online || openspec.paths.length === 0)) {
+  if (!explicitPaths && (wave || online || !paths.length)) {
     const plannedPaths = [...pathSet];
     for (const span of extractBacktickSpans(scopeSection)) {
       const resolved = resolveScopeToken(span, repoContext).filter((file) => !online ||
@@ -602,7 +531,7 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
       const capabilities = extractSpecNamesFromText(span);
       if ((wave || online) && !resolved.length && /[/\\*?\[\]{}]|(?:^|\s)[\w.-]+\.[a-z0-9]+(?:$|\s)/i.test(span)) {
         const normalized = normalizeScopePath(span);
-        const coveredPath = normalized && plannedPaths.some((file) => file === normalized || file === "." || normalized.startsWith(file + "/"));
+        const coveredPath = normalized && plannedPaths.some((file) => file === "." || file === normalized || normalized.startsWith(file + "/"));
         const reference = normalizeScopePath(span.split("#", 1)[0]);
         const coveredSpec = [...capabilities].some((capability) => {
           const specPath = `openspec/specs/${capability}`;
@@ -611,15 +540,11 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
         if (!coveredPath && !coveredSpec) unresolvedScope.add(span);
       }
       for (const file of resolved) pathSet.add(file);
-      for (const cap of capabilities) {
-        specSet.add(cap);
-      }
+      for (const cap of capabilities) specSet.add(cap);
     }
   }
 
-  for (const cap of extractSpecNamesFromText(scopeSection)) {
-    specSet.add(cap);
-  }
+  for (const cap of extractSpecNamesFromText(scopeSection)) specSet.add(cap);
 
   for (const spec of specSet) {
     if (!validSpecKey(spec)) throw new Error("Invalid capability spec scope");
@@ -632,7 +557,7 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
     dependencies,
     declaredPaths,
     unresolvedScope,
-    readonlyScope: readonlyScope && pathSet.size === 0 && specSet.size === 0,
+    readonlyScope: declaresReadonly && !pathSet.size && !specSet.size,
   };
 }
 
