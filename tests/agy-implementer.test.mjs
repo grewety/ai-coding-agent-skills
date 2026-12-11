@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { access, constants, link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -121,6 +121,12 @@ test("agy refuses ambiguous root, path aliases, ambient settings and protected s
 });
 
 test("agy supports private runner scratch beneath the isolated shared-memory directory", linux, async (t) => {
+  try {
+    await access("/dev/shm", constants.W_OK | constants.X_OK);
+  } catch {
+    t.skip("Requires writable and searchable /dev/shm for scratch");
+    return;
+  }
   const f = await fixture(t, "/dev/shm");
   const launch = (protectedFiles) => buildAgyLaunch(f.request, f.role, f.registry, f.pilot, protectedFiles);
   const result = await launch([f.protectedFile]);

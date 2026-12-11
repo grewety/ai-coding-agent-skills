@@ -39,6 +39,11 @@ export function checkFixtureDurationParity(repo, { read, run, timeoutMs, moduleA
   }
 
   const shards = JSON.parse(read(repo, shardsFile));
+  for (const [suite, count] of expectedWorkerCounts) {
+    if (!Object.hasOwn(shards, suite)) {
+      throw new Error(suite + ": missing from " + shardsFile + ". Add worker estimates for all " + count + " workers.");
+    }
+  }
   const durations = JSON.parse(read(repo, durationsFile));
   read(repo, runnerFile);
   for (const [suite, workers] of Object.entries(shards)) {

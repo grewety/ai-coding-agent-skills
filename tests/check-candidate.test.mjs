@@ -139,13 +139,36 @@ test("candidate checks calibrated fixture registrations without executing test b
   ], { cwd: repo, windowsHide: true });
   git("init", "--quiet");
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
+  const reviewSuite = "review-incremental.test.mjs";
+  const fourWorkerSuites = [
+    "operator-workflow.test.mjs",
+    "delivery-operations-briefs.test.mjs",
+    "delivery-operations.test.mjs",
+    "protected-finish.test.mjs",
+    "item55-pr-fix-lineage-goal-first.test.mjs",
+    "item55-pr-fix-lineage-task-guided.test.mjs",
+    "run-readonly-review.test.mjs",
+    "low-touch-delivery.test.mjs",
+  ];
   const shards = {
     "delivery-runtime.test.mjs": [100],
     "first.test.mjs": [2, 3],
     "second.test.mjs": [5],
+    [reviewSuite]: [2, 1, 2],
+    ...Object.fromEntries(fourWorkerSuites.map(suite => [suite, [1, 1, 1, 2]])),
   };
-  const putShards = (overrides = {}) =>
-    put("tests/fixture-shards.json", JSON.stringify({ ...shards, ...overrides }));
+  const putShards = (manifest = shards) =>
+    put("tests/fixture-shards.json", JSON.stringify(manifest));
+  const calibratedSource = `
+    import { fixtureTest } from "./test-shards.mjs";
+    for (let index = 1; index <= 5; index++) {
+      fixtureTest("calibrated " + index, () => { throw new Error("fixture body ran"); });
+    }
+  `;
+  // The checked-in suite names are materialized only in this test's scratch repository.
+  for (const suite of [reviewSuite, ...fourWorkerSuites]) {
+    await put("tests/" + suite, calibratedSource);
+  }
   await putShards();
   await put("tests/test-shards.mjs", `
     import test from "node:test";
@@ -199,25 +222,42 @@ test("candidate checks calibrated fixture registrations without executing test b
   assert.match(mismatch.errors[0],
     /first\.test\.mjs: expected 7 ms from tests\/fixture-durations\.json, actual worker sum 5 ms in tests\/fixture-shards\.json\. Update the worker estimates\./);
 
-  await put("tests/fixture-durations.json", '{"shared":2,"another shared fixture":2,"third shared fixture":1}');
-  const passing = await run();
-  assert.equal(passing.check?.status, "passed", passing.errors.join("\n"));
-  assert.ok(Number.isInteger(passing.check.durationMs));
+  await put("tests/fixture-durations.json", JSON.stringify({
+    shared: 2, "another shared fixture": 2, "third shared fixture": 1,
+    "calibrated 1": 1, "calibrated 2": 1, "calibrated 3": 1, "calibrated 4": 1, "calibrated 5": 1,
+  }));
+  await t.test("accepts enforced suites with the exact worker counts", async () => {
+    const passing = await run();
+    assert.equal(passing.check?.status, "passed", passing.errors.join("\n"));
+    assert.deepEqual(passing.errors, []);
+    assert.ok(Number.isInteger(passing.check.durationMs));
+  });
 
-  await t.test("enforced worker count rejects a same-sum array of the wrong length", async () => {
-    const suite = "review-incremental.test.mjs";
-    await put("tests/" + suite, 'import "./shared.mjs";\n');
-    await putShards({ [suite]: [2, 3] });
+  await t.test("reports a missing enforced suite and how to restore it", async subtest => {
+    const incomplete = { ...shards };
+    delete incomplete[reviewSuite];
+    subtest.after(() => putShards());
+    await putShards(incomplete);
     const { check, errors } = await run();
     assert.equal(check?.status, "failed");
     assert.deepEqual(errors, [
-      suite + ": expected 3 workers, found 2 in tests/fixture-shards.json. Update the worker estimates.",
+      reviewSuite + ": missing from tests/fixture-shards.json. Add worker estimates for all 3 workers.",
+    ]);
+  });
+
+  await t.test("enforced worker count rejects a same-sum array of the wrong length", async subtest => {
+    subtest.after(() => putShards());
+    await putShards({ ...shards, [reviewSuite]: [2, 3] });
+    const { check, errors } = await run();
+    assert.equal(check?.status, "failed");
+    assert.deepEqual(errors, [
+      reviewSuite + ": expected 3 workers, found 2 in tests/fixture-shards.json. Update the worker estimates.",
     ]);
   });
 
   for (const workers of [[2, 2, 1], [1, 1, 1, 2]]) {
     await t.test(`rejects 3 registered fixtures with ${workers.length} workers`, async () => {
-      await putShards({ "first.test.mjs": workers });
+      await putShards({ ...shards, "first.test.mjs": workers });
       const { check, errors } = await run();
       assert.equal(check?.status, "failed");
       assert.equal(errors.length, 1);
