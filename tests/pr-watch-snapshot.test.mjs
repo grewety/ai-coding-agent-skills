@@ -268,7 +268,7 @@ test("finalizing verify preserves active work, competing failures and provenance
   assert.equal((await failure.observe()).state, "REAL_CI_FAILURE");
   const activeFailure = runnerFixture({
     ...options,
-    runs: [run("in_progress", null)],
+    workflow: run("in_progress", null),
     siblings: [executing, { ...failed, id: 204 }],
   });
   assert.equal((await activeFailure.observe()).state, "REAL_CI_FAILURE");
@@ -301,7 +301,7 @@ test("unresolved review threads preempt a possible aggregate runner outage witho
 
   const executing = job("in_progress", null, [step("Run tests", "in_progress", null)], { id: 203 });
   const activeThread = runnerFixture({
-    runs: [run("in_progress", null)],
+    workflow: run("in_progress", null),
     siblings: [executing],
     checks: [aggregateChecks[0], pendingAggregate],
     threads: thread,
