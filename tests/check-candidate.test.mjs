@@ -12,6 +12,7 @@ import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPath
   checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
+import { filesBelow, inside, safePath } from "../scripts/check-candidate-contracts.mjs";
 import { checkFixtureDurationParity } from "../scripts/fixture-duration-parity.mjs";
 import { checkRecursiveCleanupRetries as scanRecursiveCleanup } from "../scripts/recursive-cleanup-check.mjs";
 import { firstUndeclaredIdentifier } from "../scripts/script-static-scope.mjs";
@@ -39,6 +40,28 @@ async function fixture(t) {
   };
   return { repo, put };
 }
+
+test("inside includes the root and its descendants and excludes similarly named siblings", () => {
+  assert.equal(inside(root, root), true);
+  assert.equal(inside(root, path.join(root, "tests", "example.mjs")), true);
+  const sibling = path.resolve(root, "..", `${path.basename(root)}-sibling`);
+  assert.equal(inside(root, sibling), false);
+});
+
+test("safePath accepts repository-relative paths and rejects unsafe components", () => {
+  assert.equal(safePath(root, "tests/example.mjs"), path.join(root, "tests", "example.mjs"));
+  for (const name of ["../example.mjs", "tests/../example.mjs", "tests\\example.mjs", "tests/exam\nple.mjs"]) {
+    assert.throws(() => safePath(root, name), /Invalid repository-relative path/, JSON.stringify(name));
+  }
+});
+
+test("filesBelow lists nested files in sorted order with slash separators", async t => {
+  const { repo, put } = await fixture(t);
+  await put("z.txt", "");
+  await put("nested/b.txt", "");
+  await put("nested/a.txt", "");
+  assert.deepEqual(filesBelow(repo), ["nested/a.txt", "nested/b.txt", "z.txt"]);
+});
 
 test("recursive cleanup guard accepts retries and ignores fixture text", async t => {
   const { repo, put } = await fixture(t);
