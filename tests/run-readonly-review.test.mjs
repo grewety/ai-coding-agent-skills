@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -607,7 +608,7 @@ test("host OAuth fails closed on invalid or linked credentials", async t => {
 });
 
 test("host OAuth refuses expired and invalid file credentials before launch", async t => {
-  const { root, head, args } = await fixture(t);
+  const { root, repo, head, args } = await fixture(t);
   const config = path.join(root, "config");
   const file = path.join(config, ".credentials.json");
   const now = 1_796_700_000_000;
@@ -623,7 +624,7 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
     const credentials = `{"claudeAiOauth":{"accessToken":"synthetic-access-token","refreshToken":"synthetic-refresh-token","expiresAt":${expiresAt}}}`;
     await writeFile(file, credentials);
     await assert.rejects(runReview([...args, "--host-auth"], {
-      hostEnv: { CLAUDE_CONFIG_DIR: config }, now: () => now, platform,
+      hostEnv: { CLAUDE_CONFIG_DIR: config }, now: () => now, platform, refreshOAuth: null,
       launch: () => assert.fail("launched with expired or invalid credentials"),
     }), error => {
       const message = String(error);
@@ -639,6 +640,107 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
   const expired = credentials("expired-token", now);
   const valid = credentials("fresh-token", now + 60_000);
   const options = { hostEnv: { CLAUDE_CONFIG_DIR: config }, now: () => now, platform: "linux" };
+  const executableName = "fixture-claude" + (process.platform === "win32" ? ".exe" : "");
+  const executable = path.join(root, executableName);
+  const gitDir = path.join(repo, ".git");
+  const excluded = [repo, gitDir, gitDir];
+  const hostArgs = [...args, "--host-auth"];
+
+  await t.test("runs the default refresh with an external native override and isolated inputs", async () => {
+    await writeFile(file, expired);
+    const calls = [];
+    const resolutions = [];
+    const child = new EventEmitter();
+    const result = await runReview([...hostArgs, "--executable", executable], {
+      ...options,
+      hostEnv: { ...options.hostEnv, HOME: root, ANTHROPIC_API_KEY: "synthetic-secret", PATH: repo },
+      resolveExecutable(name, lookup) {
+        resolutions.push({ name, ...lookup });
+        return executable;
+      },
+      spawnRefresh(program, command, settings) {
+        calls.push({ program, command, settings });
+        writeFile(file, valid).then(() => child.emit("exit", 0), error => child.emit("error", error));
+        return child;
+      },
+      launch: () => ({ format: "text", stdout: JSON.stringify(approve(head)) }),
+    });
+    assert.deepEqual(result, approve(head));
+    assert.deepEqual(resolutions, [{ name: path.basename(executable, path.extname(executable)), excluded, searchPath: root }]);
+    assert.equal(calls.length, 1);
+    const [{ program, command, settings: { signal, ...settings } }] = calls;
+    assert.equal(program, executable);
+    assert.deepEqual(command, [
+      "-p", "Reply with OK.", "--tools", "", "--disallowedTools", "mcp__*",
+      "--permission-mode", "plan", "--no-session-persistence",
+    ]);
+    assert.deepEqual(settings, {
+      cwd: root, env: { CLAUDE_CONFIG_DIR: config, HOME: root }, killSignal: "SIGKILL",
+      stdio: ["ignore", "ignore", "ignore"], windowsHide: true,
+    });
+    assert.equal(signal.aborted, false);
+  });
+
+  await t.test("refuses a default refresh executable in the checkout", async () => {
+    await writeFile(file, expired);
+    const resolutions = [];
+    let spawned = false;
+    await assert.rejects(runReview(hostArgs, {
+      ...options,
+      resolveExecutable(name, lookup) {
+        resolutions.push({ name, ...lookup });
+        return path.join(repo, executableName);
+      },
+      spawnRefresh() { spawned = true; throw new Error("unexpected spawn"); },
+      launch: () => assert.fail("launched with an excluded executable"),
+    }), guidance);
+    assert.deepEqual(resolutions, [{ name: "claude", excluded }]);
+    assert.equal(spawned, false);
+  });
+
+  for (const cancel of ["deadline", "caller"]) await t.test(`aborts default refresh on ${cancel} cancellation`, async t => {
+    await writeFile(file, expired);
+    const controller = new AbortController();
+    const { promise: started, resolve } = Promise.withResolvers();
+    if (cancel === "deadline") t.mock.timers.enable({ apis: ["setTimeout"] });
+    const review = runReview(hostArgs, {
+      ...options,
+      signal: controller.signal,
+      resolveExecutable: () => executable,
+      spawnRefresh(_program, _command, { signal }) {
+        const child = new EventEmitter();
+        signal.addEventListener("abort", () => child.emit("error", new Error("synthetic-secret")), { once: true });
+        resolve(signal);
+        return child;
+      },
+      launch: () => assert.fail("launched after a refresh was cancelled"),
+    });
+    const rejected = assert.rejects(review, { message: guidance });
+    const signal = await started;
+    if (cancel === "deadline") t.mock.timers.tick(10_000);
+    else controller.abort(new Error("synthetic-secret"));
+    await rejected;
+    assert.equal(signal.aborted, true);
+  });
+
+  await t.test("reports only guidance on default refresh process failure", async () => {
+    await writeFile(file, expired);
+    await assert.rejects(runReview(hostArgs, {
+      ...options,
+      resolveExecutable: () => executable,
+      spawnRefresh() {
+        const child = new EventEmitter();
+        queueMicrotask(() => child.emit("error", new Error("synthetic-secret")));
+        return child;
+      },
+      launch: () => assert.fail("launched after a refresh process failure"),
+    }), error => {
+      assert.match(error.message, guidance);
+      assert.doesNotMatch(error.message, /synthetic-secret/);
+      return true;
+    });
+  });
+
   await t.test("uses only the reread credential after an injected refresh", async () => {
     await writeFile(file, expired);
     let attempts = 0;
