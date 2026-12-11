@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  assertBlacksmithWindowsReplayConfig, assertBlacksmithWindowsSeedGroups,
   blacksmithWindowsReplayCeilings, estimateShardFileDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
 import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings } from "./test-shards.mjs";
@@ -20,9 +21,13 @@ const cli = fileURLToPath(new URL("../scripts/test-shard.mjs", import.meta.url))
 const allTestFiles = readdirSync(new URL(".", import.meta.url)).filter(name => name.endsWith(".test.mjs")).sort();
 
 function runCli(args) {
-  const result = spawnSync(process.execPath, [cli, "--shard", ...args], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
   if (result.error) throw result.error;
   return result;
+}
+
+function runShardCli(args) {
+  return runCli(["--shard", ...args]);
 }
 
 test("the npm test:shard script points to the shard CLI", () => {
@@ -45,7 +50,7 @@ for (const total of [1, 2, 3, 4, 6, 8]) {
     for (const [index, filenames] of shards.entries()) {
       assert.ok(filenames.length > 0);
       const args = [`${index + 1}/${total}`, "--list", "--json"];
-      const { status, stderr, stdout } = runCli(args);
+      const { status, stderr, stdout } = runShardCli(args);
       assert.equal(status, 0, stderr);
       assert.deepEqual(JSON.parse(stdout), filenames);
     }
@@ -391,21 +396,29 @@ for (const [platform, liveTotal, hostedTotal, runner, calibration, expectedRuns]
 test("the six-shard Windows replay ceilings stay pinned to their baselines", () => {
   assert.deepEqual(hostedWindowsSixShardCeilings, [[197_234, 394_402], [197_604, 394_843], [186_163, 371_190]]);
   assert.deepEqual(blacksmithWindowsReplayCeilings, [[92_000, 182_000], [90_000, 178_000], [102_000, 195_000]]);
-  assert.ok(Object.isFrozen(blacksmithWindowsReplayCeilings));
-  assert.ok(blacksmithWindowsReplayCeilings.every(Object.isFrozen));
+  for (const ceilings of [hostedWindowsSixShardCeilings, blacksmithWindowsReplayCeilings]) {
+    assert.ok(Object.isFrozen(ceilings));
+    assert.ok(ceilings.every(Object.isFrozen));
+  }
 });
 
 test("Blacksmith Windows rejects a replay run count without matching ceilings", () => {
-  const { runs } = blacksmithWindows;
-  const lastRun = runs.pop();
-  try {
-    assert.throws(() => partitionTestFiles(allTestFiles, 6, "win32"), {
-      name: "Error",
-      message: "Blacksmith Windows replay runs and ceilings must have the same count",
-    });
-  } finally {
-    runs.push(lastRun);
-  }
+  const runs = ["run-1", "run-2"];
+  const ceilings = [[92_000, 182_000], [90_000, 178_000]];
+  assert.doesNotThrow(() => assertBlacksmithWindowsReplayConfig(runs, ceilings));
+  assert.throws(() => assertBlacksmithWindowsReplayConfig(runs.slice(0, 1), ceilings), {
+    name: "Error",
+    message: "Blacksmith Windows replay runs and ceilings must have the same count",
+  });
+});
+
+test("Blacksmith Windows rejects conflicting pairs within any replay seed group", () => {
+  const seeds = [["a.test.mjs"], ["b.test.mjs", "c.test.mjs", "d.test.mjs"]];
+  assert.doesNotThrow(() => assertBlacksmithWindowsSeedGroups(seeds, [["a.test.mjs", "d.test.mjs"]]));
+  assert.throws(() => assertBlacksmithWindowsSeedGroups(seeds, [["c.test.mjs", "d.test.mjs", "e.test.mjs"]]), {
+    name: "Error",
+    message: "Blacksmith Windows win32/6 seed group conflicts with hotspot separation: b.test.mjs, c.test.mjs, d.test.mjs",
+  });
 });
 
 test("both Blacksmith macOS shards stay within the median and five historical replay ceilings", () => {
@@ -711,16 +724,67 @@ test("the Ubuntu CI job retains the full inventory", () => {
 });
 
 test("the shard CLI lists filenames without running tests", () => {
-  const { status, stderr, stdout } = runCli(["1/1", "--list"]);
+  const { status, stderr, stdout } = runShardCli(["1/1", "--list"]);
   assert.equal(status, 0, stderr);
   assert.deepEqual(stdout.trimEnd().split(/\r?\n/), allTestFiles);
 });
 
 test("the shard CLI rejects invalid indices, totals and flags before running tests", () => {
   for (const shard of ["0/3", "4/3", "abc", "1/0", "1/3\n", `1/${allTestFiles.length + 1}`]) {
-    const { status, stdout } = runCli([shard, "--list", "--json"]);
+    const { status, stdout } = runShardCli([shard, "--list", "--json"]);
     assert.equal(status, 1, JSON.stringify(shard));
     assert.equal(stdout, "");
   }
-  assert.equal(runCli(["1/3", "--unknown"]).status, 1);
+  assert.equal(runShardCli(["1/3", "--unknown"]).status, 1);
+});
+
+test("the shard CLI lists comma-separated targeted files in caller order", () => {
+  const { status, stderr, stdout } = runCli([
+    "--files", "test-shard.test.mjs, tests/openspec-references.test.mjs,tests\\openspec-metadata.test.mjs", "--list",
+  ]);
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(stdout.trimEnd().split(/\r?\n/), [
+    "test-shard.test.mjs", "openspec-references.test.mjs", "openspec-metadata.test.mjs",
+  ]);
+});
+
+test("the shard CLI combines repeated --file and --files options and emits JSON without execution", () => {
+  const { status, stderr, stdout } = runCli([
+    "--file", "tests\\test-shard.test.mjs",
+    "--files", "openspec-references.test.mjs",
+    "--file", "tests/openspec-metadata.test.mjs", "--json",
+  ]);
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(JSON.parse(stdout), [
+    "test-shard.test.mjs", "openspec-references.test.mjs", "openspec-metadata.test.mjs",
+  ]);
+});
+
+test("the shard CLI rejects invalid targeted selections before execution", () => {
+  for (const [args, error] of [
+    [["--file", "missing.test.mjs"], /Unknown test filename/],
+    [["--file", "../tests/test-shard.test.mjs"], /Unknown test filename/],
+    [["--files", "test-shard.test.mjs,,openspec-metadata.test.mjs"], /Empty test filename/],
+    [["--file", "tests/"], /Empty test filename/],
+    [["--file", " "], /Empty test filename/],
+    [["--file", "test-shard.test.mjs", "--file", "tests/test-shard.test.mjs"], /Duplicate test filename/],
+    [["--files", "test-shard.test.mjs,tests\\test-shard.test.mjs"], /Duplicate test filename/],
+    [["--shard", "1/3", "--files", "test-shard.test.mjs"], /Cannot mix --shard/],
+    [["--file", "test-shard.test.mjs", "--shard", "1/3"], /Cannot mix --shard/],
+    [["--file"], /Missing value for --file/],
+    [["--files"], /Missing value for --files/],
+  ]) {
+    const { status, stderr, stdout } = runCli([...args, "--json"]);
+    assert.equal(status, 1, JSON.stringify(args));
+    assert.match(stderr, error, JSON.stringify(args));
+    assert.equal(stdout, "");
+  }
+});
+
+test("the shard CLI help documents both modes and inspection options", () => {
+  const { status, stderr, stdout } = runCli(["--help"]);
+  assert.equal(status, 0, stderr);
+  for (const option of ["--shard", "--files", "--file", "--list", "--json"]) {
+    assert.ok(stdout.includes(option), option);
+  }
 });
