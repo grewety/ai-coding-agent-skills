@@ -179,14 +179,19 @@ test('PR watch rejects HTTP statuses found only in the command error message', a
 });
 
 test('PR watch retries stderr transport failures when the command message echoes a permanent HTTP status', async () => {
-  const error = Object.assign(new Error('Command failed: gh pr view "HTTP 403"'), {
-    code: 1,
-    stderr: 'Post "https://api.github.com/graphql": EOF\n',
-  });
-  const { result, sleeps } = await watchPolls([error, 'success']);
-  assert.equal(result.state, 'complete');
-  assert.equal(result.observations, 2);
-  assert.deepEqual(sleeps, [1000]);
+  for (const stderr of ['read ECONNRESET', 'net/http: TLS handshake timeout',
+    'Post "https://api.github.com/graphql": EOF\n']) {
+    for (const status of [403, 404]) {
+      const error = Object.assign(new Error(`Command failed: gh pr view "HTTP ${status}"`), {
+        code: 1,
+        stderr,
+      });
+      const { result, sleeps } = await watchPolls([error, 'success']);
+      assert.equal(result.state, 'complete', `HTTP ${status} with ${stderr.trim()}`);
+      assert.equal(result.observations, 2);
+      assert.deepEqual(sleeps, [1000]);
+    }
+  }
 });
 
 test('PR watch rejects command failures that echo transport tokens in the repository name', async () => {
