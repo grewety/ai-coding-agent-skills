@@ -223,8 +223,8 @@ test("archive help works and missing YAML is actionable in a linked worktree", a
     GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
   await mkdir(primary);
   for (const file of ["scripts/archive-change.mjs", "scripts/worktree-lifecycle.mjs",
-    "scripts/validate-openspec-metadata.mjs", `${deliveryScripts}/git-environment.mjs`,
-    `${deliveryScripts}/planning-inventory.mjs`]) {
+    "scripts/worktree-lifecycle-helpers.mjs", "scripts/validate-openspec-metadata.mjs",
+    `${deliveryScripts}/git-environment.mjs`, `${deliveryScripts}/planning-inventory.mjs`]) {
     const destination = path.join(primary, file);
     await mkdir(path.dirname(destination), { recursive: true });
     await copyFile(new URL(`../${file}`, import.meta.url), destination);

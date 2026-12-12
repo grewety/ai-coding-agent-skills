@@ -6,17 +6,15 @@ import {
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import {
+  formatError, formatResult, hookStages, matchingBranch, parseLifecycleArgs, samePath, validateHooks, within,
+} from "./worktree-lifecycle-helpers.mjs";
 import { git } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
 const exists = file => lstatSync(file, { throwIfNoEntry: false });
-const samePath = (a, b) => path.relative(a, b) === "";
 const windows = process.platform === "win32";
 
-export function within(root, file) {
-  const relative = path.relative(root, file);
-  return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
-}
+export { within };
 
 // Inspect parents before children so resolving a path never traverses a link.
 export function checkedPath(absolute, { allowMissing = false, bigint = false } = {}) {
@@ -73,11 +71,9 @@ function linkedBranch({ repo, worktree, common }, expected) {
     throw new Error("Expected a registered linked worktree of the primary checkout");
   }
   const branch = git(worktree, "branch", "--show-current").trimEnd();
-  if (expected !== undefined && expected !== branch) throw new Error("Requested branch does not match the worktree");
-  return branch;
+  return matchingBranch(branch, expected);
 }
 
-const hookStages = ["after_create", "before_run", "after_run", "before_remove"];
 const hookLimit = 64 * 1024;
 const readerUrl = new URL("../skills/delivery-operations/wiki-delivery-sync/scripts/record-io.mjs", import.meta.url);
 let readBytes;
@@ -85,17 +81,6 @@ let readBytes;
 async function prepareReader() {
   // Minimal archive checkouts can still import the synchronous path and Git helpers.
   if (exists(readerUrl)) ({ readBytes } = await import(readerUrl.href));
-}
-
-const hookKeys = (value, allowed) => value && typeof value === "object" && !Array.isArray(value) &&
-  Object.keys(value).every(key => allowed.includes(key));
-const argvString = value => typeof value === "string" && !value.includes("\0");
-
-function boundedTimeout(value) {
-  if (!Number.isInteger(value) || value < 1 || value > 300_000) {
-    throw new Error("Hook timeout must be an integer from 1 to 300000 milliseconds");
-  }
-  return value;
 }
 
 function loadHooks(repo, worktree, { hooksFile, hookTimeoutMs } = {}) {
@@ -109,22 +94,7 @@ function loadHooks(repo, worktree, { hooksFile, hookTimeoutMs } = {}) {
   }
   if (!readBytes) throw new Error("Lifecycle hooks require the checkout's bounded config reader");
   const config = JSON.parse(readBytes(file, hookLimit).toString("utf8"));
-  if (!hookKeys(config, ["schemaVersion", "hooks"]) || config.schemaVersion !== 1 ||
-      !hookKeys(config.hooks, hookStages)) throw new Error("Expected schemaVersion 1 and known lifecycle hook stages");
-  const fallback = boundedTimeout(hookTimeoutMs ?? 30_000);
-  return new Map(Object.entries(config.hooks).map(([stage, entry]) => {
-    const hook = Array.isArray(entry) ? { command: entry[0], args: entry.slice(1) } : entry;
-    if (!hookKeys(hook, ["command", "args", "timeoutMs"])) throw new Error(`Invalid hook for ${stage}`);
-    const { command, args = [], timeoutMs = fallback } = hook;
-    if (!argvString(command) || !command.trim() || !Array.isArray(args) || !args.every(argvString)) {
-      throw new Error(`Expected a command and string arguments for ${stage}`);
-    }
-    const executable = command.split(/[\\/]/).at(-1);
-    if (/^(?:(?:ba|da|z|k|c|tc|fi|a)?sh|busybox|cmd|powershell|pwsh)(?:\.exe)?$|\.(?:cmd|bat)$/i.test(executable)) {
-      throw new Error(`Use a direct executable or a Node script for ${stage}`);
-    }
-    return [stage, { command, args, timeout: boundedTimeout(timeoutMs) }];
-  }));
+  return validateHooks(config, hookTimeoutMs);
 }
 
 function invokeHook(hooks, stage, { worktree, branch, projectKey = "", changeId = "" }) {
@@ -597,61 +567,9 @@ Retire options
   --force-branch         Allow deletion of an unmerged branch when deleting
 `;
 
-const commonOptions = {
-  repo: { type: "string" },
-  worktree: { type: "string" },
-  branch: { type: "string" },
-  "skip-ff": { type: "boolean" },
-  json: { type: "boolean" },
-  help: { type: "boolean", short: "h" },
-};
-
-const hookOptions = {
-  "hooks-file": { type: "string" }, "project-key": { type: "string" }, "change-id": { type: "string" },
-  "hook-timeout-ms": { type: "string" },
-};
-const explicitHookOptions = { ...commonOptions, ...hookOptions, stage: { type: "string" } };
-const lifecycleOptions = { ...commonOptions, ...hookOptions, "run-hooks": { type: "boolean" } };
-const createOptions = {
-  ...lifecycleOptions, base: { type: "string" }, "link-node-modules": { type: "boolean" },
-  "copy-node-modules": { type: "boolean" },
-};
-
-function hasActionHelp(args) {
-  // Stop even if `--` follows a string option. Strict parsing rejects it as an ambiguous value.
-  const terminator = args.indexOf("--");
-  const end = terminator === -1 ? args.length : terminator;
-  for (let index = 0; index < end; index++) {
-    const arg = args[index];
-    if (arg === "--help" || arg === "-h") return true;
-    // Reserve known string-option values before strict parsing.
-    if (arg.startsWith("--") && (createOptions[arg.slice(2)] ?? explicitHookOptions[arg.slice(2)])?.type === "string") index++;
-  }
-  return false;
-}
-
-async function main([action, ...args]) {
-  if (action === "--help" || action === "-h") return console.log(usage.trimEnd());
-  if (!["create", "retire", "hook"].includes(action)) {
-    throw new Error("Usage: worktree-lifecycle.mjs <create|retire|hook> --repo <path> --worktree <path>");
-  }
-  if (hasActionHelp(args)) return console.log(usage.trimEnd());
-  const options = action === "create"
-    ? createOptions
-    : action === "hook" ? explicitHookOptions
-    : { ...lifecycleOptions, "delete-branch": { type: "boolean" }, "force-branch": { type: "boolean" },
-      "remove-copied-node-modules": { type: "boolean" } };
-  const { values } = parseArgs({ args, options, allowNegative: true });
-  if (values.help) return console.log(usage.trimEnd());
-  if (action !== "hook" && !values["run-hooks"]) {
-    const option = Object.keys(hookOptions).find(name => values[name] !== undefined);
-    if (option) throw new Error(`--${option} requires --run-hooks on ${action}`);
-  }
-  const rawTimeout = values["hook-timeout-ms"];
-  if (rawTimeout !== undefined && !/^\d+$/.test(rawTimeout)) throw new Error("Expected an integer --hook-timeout-ms");
-  const shared = { repo: values.repo, worktree: values.worktree, branch: values.branch, skipFf: values["skip-ff"],
-    runHooks: values["run-hooks"], hooksFile: values["hooks-file"], projectKey: values["project-key"],
-    changeId: values["change-id"], hookTimeoutMs: rawTimeout === undefined ? undefined : Number(rawTimeout) };
+async function main(argv) {
+  const { action, values, shared, help } = parseLifecycleArgs(argv);
+  if (help) return console.log(usage.trimEnd());
   if (action === "hook" || shared.runHooks || (action === "create" && values["link-node-modules"] !== false)) {
     await prepareReader();
   }
@@ -661,7 +579,7 @@ async function main([action, ...args]) {
     : action === "hook" ? runWorktreeHook({ ...shared, stage: values.stage })
     : retireWorktree({ ...shared, deleteBranch: values["delete-branch"], forceBranch: values["force-branch"],
       removeCopiedNodeModules: values["remove-copied-node-modules"] });
-  if (values.json) return console.log(JSON.stringify(result));
+  if (values.json) return console.log(formatResult(result));
   const hook = action === "hook" ? result : result.hook;
   if (hook?.stdout) process.stdout.write(hook.stdout);
   if (hook?.stderr) process.stderr.write(hook.stderr);
@@ -673,7 +591,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   try { await main(process.argv.slice(2)); }
   catch (error) {
     if (process.argv.includes("--json")) {
-      console.error(JSON.stringify({ ok: false, error: error.message, ...(error.hook && { hook: error.hook }) }));
+      console.error(formatError(error));
     } else {
       console.error(error.message);
       const output = error.hook?.stderr?.trim() || error.hook?.stdout?.trim();

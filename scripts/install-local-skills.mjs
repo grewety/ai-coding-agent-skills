@@ -16,11 +16,12 @@ import { promisify } from "node:util";
 import { parse } from "yaml";
 import { discoverSkillPackages } from "./build-well-known-skills.mjs";
 import { checkRegistration, loadHubLock, recordLocalInstall, removeRegistration } from "./hermes-skill-provenance.mjs";
+import {
+  nativeTarget, parseArgs, profileNamePattern, sharedStorage, staleStorage, summarizeEntries, validateProfileName,
+} from "./install-local-skills-helpers.mjs";
 
 const scriptRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const identityFiles = new Set(["config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db"]);
-const profileNamePattern = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-const sharedStorage = ".agents";
 const runFile = promisify(execFile);
 const clientDefinitions = [
   { name: "claude-code", detectionDirectories: [".claude"], dedicatedStorage: ".claude", supportsSharedAgentsSkills: false },
@@ -64,13 +65,6 @@ async function isHermesProfile(directory) {
     if (info?.isFile()) return true;
   }
   return false;
-}
-
-function validateProfileName(name) {
-  if (name === "default") return;
-  if (!profileNamePattern.test(name)) {
-    throw new Error(`Invalid profile name: ${name}`);
-  }
 }
 
 async function profilesAt(hermesHome, requestedProfiles) {
@@ -230,19 +224,6 @@ async function declaredClient(skill) {
   return client;
 }
 
-function nativeTarget(client, storage, userHome) {
-  const directory = path.join(userHome, storage);
-  return {
-    kind: "client",
-    name: client.name,
-    client,
-    base: userHome,
-    skillsDirectory: path.join(directory, "skills"),
-    backupDirectory: path.join(directory, ".skills-backups"),
-    stagingDirectory: directory,
-  };
-}
-
 function addOperation(operations, entry) {
   const { target } = entry;
   const key = pathKey(entry.canonical);
@@ -256,13 +237,6 @@ function addOperation(operations, entry) {
     throw new Error(`Incompatible install targets share a destination: ${entry.destination}`);
   }
   if (!prior.clients.some(({ name }) => name === target.client.name)) prior.clients.push(target.client);
-}
-
-function staleStorage(client, selectedStorage) {
-  if (selectedStorage === sharedStorage) return client.dedicatedStorage;
-  if (client.reusePortableFrom && selectedStorage !== client.dedicatedStorage) return client.dedicatedStorage;
-  if (client.supportsSharedAgentsSkills || client.minimumSharedVersion) return sharedStorage;
-  return null;
 }
 
 async function discoveryConflicts(plan, userHome, update) {
@@ -602,48 +576,6 @@ normal scanning. Unpublished local versions may be replaced by older published
 content. Do not run this installer concurrently with Hermes skill updates.`;
 }
 
-function parseArgs(args) {
-  const profiles = [];
-  const clients = [];
-  let hermesHome;
-  let userHome;
-  let dryRun = false;
-  let update = false;
-  let purge = false;
-  let all = false;
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    if (arg === "--help") return { help: true };
-    if (arg === "--profile") {
-      const name = args[++index];
-      if (!name) throw new Error("--profile requires a profile name");
-      profiles.push(name);
-    } else if (arg === "--client") {
-      const name = args[++index];
-      if (!name) throw new Error("--client requires a client name");
-      clients.push(name);
-    } else if (arg === "--hermes-home") {
-      hermesHome = args[++index];
-      if (!hermesHome) throw new Error("--hermes-home requires a path");
-    } else if (arg === "--user-home") {
-      userHome = args[++index];
-      if (!userHome) throw new Error("--user-home requires a path");
-    } else if (arg === "--dry-run") {
-      dryRun = true;
-    } else if (arg === "--update") {
-      update = true;
-    } else if (arg === "--purge") {
-      purge = true;
-    } else if (arg === "--all") {
-      all = true;
-    } else {
-      throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  if (all && (profiles.length || clients.length)) throw new Error("--all cannot be combined with --profile or --client");
-  return { profiles: profiles.length ? profiles : undefined, clients: clients.length ? clients : undefined, hermesHome, userHome, dryRun, update, purge };
-}
-
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
@@ -664,10 +596,7 @@ async function main() {
   });
   const action = options.dryRun ? "Would install" : "Installed";
   for (const entries of Map.groupBy(result.plan, ({ target }) => target.key).values()) {
-    const { target } = entries[0];
-    const clients = [...new Set(entries.flatMap((entry) => entry.clients.map(({ name }) => name)))];
-    const label = clients.length ? clients.join(", ") : target.name;
-    const installs = entries.filter((entry) => entry.action === "install").length;
+    const { target, label, installs } = summarizeEntries(entries);
     if (options.update || installs !== entries.length) {
       console.log(`${action} ${installs} and ${options.dryRun ? "update" : "updated"} ${entries.length - installs} skill packages in ${label}.`);
     } else {

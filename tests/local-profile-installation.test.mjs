@@ -7,9 +7,48 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installLocalSkills, resolveHermesHome } from "../scripts/install-local-skills.mjs";
+import {
+  nativeTarget, parseArgs, staleStorage, summarizeEntries, validateProfileName,
+} from "../scripts/install-local-skills-helpers.mjs";
 import { checkRegistration, loadHubLock, recordLocalInstall, removeRegistration } from "../scripts/hermes-skill-provenance.mjs";
 
 const script = fileURLToPath(new URL("../scripts/install-local-skills.mjs", import.meta.url));
+
+test("installer selectors preserve order and reject conflicting or incomplete options", () => {
+  assert.deepEqual(parseArgs(["--profile", "default", "--profile", "team-2", "--client", "codex",
+    "--hermes-home", "profiles", "--user-home", "home", "--update", "--purge", "--dry-run"]), {
+    profiles: ["default", "team-2"], clients: ["codex"], hermesHome: "profiles", userHome: "home",
+    update: true, purge: true, dryRun: true,
+  });
+  assert.throws(() => parseArgs(["--all", "--client", "codex"]), /cannot be combined/);
+  assert.throws(() => parseArgs(["--profile"]), /requires a profile name/);
+  assert.doesNotThrow(() => validateProfileName("team-2_a"));
+  assert.throws(() => validateProfileName("../team"), /Invalid profile name/);
+});
+
+test("native targets distinguish shared storage from dedicated and unsupported routes", () => {
+  const client = { name: "codex", dedicatedStorage: ".codex", supportsSharedAgentsSkills: true };
+  const directory = path.join("home", ".agents");
+  assert.deepEqual(nativeTarget(client, ".agents", "home"), {
+    kind: "client", name: "codex", client, base: "home", stagingDirectory: directory,
+    skillsDirectory: path.join(directory, "skills"), backupDirectory: path.join(directory, ".skills-backups"),
+  });
+  assert.throws(() => nativeTarget(client, null, "home"), TypeError);
+  assert.equal(staleStorage(client, ".agents"), ".codex");
+  assert.equal(staleStorage(client, ".codex"), ".agents");
+  assert.equal(staleStorage({ name: "private" }, ".private"), null);
+});
+
+test("inventory counts only installs and lists each client once or falls back to the profile", () => {
+  const target = { name: "default" };
+  const codex = { name: "codex" };
+  assert.deepEqual(summarizeEntries([
+    { target, clients: [codex], action: "install" },
+    { target, clients: [codex, { name: "agy" }], action: "update" },
+  ]), { target, label: "codex, agy", installs: 1 });
+  assert.deepEqual(summarizeEntries([{ target, clients: [], action: "update" }]),
+    { target, label: "default", installs: 0 });
+});
 
 async function fixture(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "local-profile-skills-"));

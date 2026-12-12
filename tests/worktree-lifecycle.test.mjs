@@ -6,6 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { within as lifecycleWithin } from "../scripts/worktree-lifecycle.mjs";
+import {
+  argvString, boundedTimeout, formatError, formatResult, hasActionHelp, hookKeys, matchingBranch,
+  parseLifecycleArgs, samePath, validateHooks, within,
+} from "../scripts/worktree-lifecycle-helpers.mjs";
 
 const lifecycleCli = fileURLToPath(new URL("../scripts/worktree-lifecycle.mjs", import.meta.url));
 const archiveCli = fileURLToPath(new URL("../scripts/archive-change.mjs", import.meta.url));
@@ -14,6 +19,56 @@ const run = (cwd, executable, ...args) => execFileSync(executable, args, {
   cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
 });
 const git = (repo, ...args) => run(repo, "git", ...args).trim();
+
+test("lifecycle paths and branch checks retain the public containment function", () => {
+  assert.strictEqual(lifecycleWithin, within);
+  assert.equal(samePath("repo", "repo/sub/.."), true);
+  assert.equal(samePath("repo", "repo/sub"), false);
+  assert.equal(within("repo", "repo/sub"), true);
+  assert.equal(within("repo", "repo/../repo-other"), false);
+  assert.equal(matchingBranch("change/demo", "change/demo"), "change/demo");
+  assert.throws(() => matchingBranch("main", "change/demo"), /does not match/);
+});
+
+test("lifecycle argument parsing reserves option values and validates hook options", () => {
+  assert.equal(hasActionHelp(["--repo", "project", "-h"]), true);
+  assert.equal(hasActionHelp(["--branch", "-h", "--", "--help"]), false);
+  const { action, values, shared } = parseLifecycleArgs(["hook", "--repo", "project", "--worktree", "linked",
+    "--branch", "topic", "--stage", "after_run", "--hooks-file", "hooks.json", "--hook-timeout-ms", "120"]);
+  assert.equal(action, "hook");
+  assert.equal(values.stage, "after_run");
+  assert.equal(shared.hooksFile, "hooks.json");
+  assert.equal(shared.hookTimeoutMs, 120);
+  assert.throws(() => parseLifecycleArgs(["retire", "--hooks-file", "hooks.json"]), /requires --run-hooks/);
+  assert.throws(() => parseLifecycleArgs(["hook", "--hook-timeout-ms", "1.5"]), /Expected an integer/);
+});
+
+test("hook schema accepts direct argv and bounded overrides and rejects unsafe entries", () => {
+  assert.equal(hookKeys({ command: "node" }, ["command"]), true);
+  assert.equal(hookKeys({ shell: true }, ["command"]), false);
+  assert.equal(argvString("two words"), true);
+  assert.equal(argvString("bad\0arg"), false);
+  assert.equal(boundedTimeout(300_000), 300_000);
+  assert.throws(() => boundedTimeout(300_001), /Hook timeout/);
+  const config = hooks => ({ schemaVersion: 1, hooks });
+  assert.deepEqual(validateHooks(config({
+    before_run: ["node", "check.mjs"], after_run: { command: "report", timeoutMs: 42 },
+  }), 120), new Map([
+    ["before_run", { command: "node", args: ["check.mjs"], timeout: 120 }],
+    ["after_run", { command: "report", args: [], timeout: 42 }],
+  ]));
+  assert.throws(() => validateHooks(config({ unknown: ["node"] })), /known lifecycle hook stages/);
+  assert.throws(() => validateHooks(config({ before_run: ["sh", "-c"] })), /direct executable/);
+  assert.throws(() => validateHooks(config({ after_run: ["node", 2] })), /string arguments/);
+});
+
+test("lifecycle JSON preserves hook diagnostics and omits absent hooks", () => {
+  assert.equal(formatResult({ ok: true, branch: "topic" }), '{"ok":true,"branch":"topic"}');
+  assert.throws(() => formatResult({ invalid: 1n }), TypeError);
+  assert.equal(formatError(new Error("missing")), '{"ok":false,"error":"missing"}');
+  assert.equal(formatError({ message: "failed", hook: { status: 1 } }),
+    '{"ok":false,"error":"failed","hook":{"status":1}}');
+});
 
 test("lifecycle help lists shared and action options without a checkout", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "lifecycle-help-"));
