@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkPromotion } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
+import { checkModifiedSpecSemantics } from "../scripts/spec-semantic-lint.mjs";
 import { validateMetadata } from "../scripts/validate-openspec-metadata.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -35,6 +36,45 @@ function invoke(repo, ...args) {
 }
 
 const currentSpecs = path.join(root, "openspec", "specs");
+
+function modifiedSpecFailures(before, after) {
+  const file = `openspec/changes/${change}/specs/example/spec.md`;
+  const requirement = "\n\n### Requirement: Example\n\n";
+  const failures = [];
+  const clean = checkModifiedSpecSemantics(
+    "## Requirements" + requirement + before,
+    "## MODIFIED Requirements" + requirement + after,
+    file,
+    { fail: message => failures.push(message) },
+  );
+  assert.equal(clean, failures.length === 0);
+  return failures.map(message => message.replace(file + ": Example: ", ""));
+}
+
+test("modified requirements reject each newly introduced typographic quote", () => {
+  const ascii = `The system SHALL keep the user's "label".`;
+  for (const quote of ["\u2018", "\u2019", "\u201C", "\u201D"]) {
+    assert.deepEqual(modifiedSpecFailures(ascii, ascii + quote), ["Introduced typographic quote: " + quote]);
+  }
+  const legacy = ascii.replace("'", "\u2019");
+  assert.deepEqual(modifiedSpecFailures(legacy, legacy + "\u201D"), ["Introduced typographic quote: \u201D"]);
+  assert.deepEqual(modifiedSpecFailures(legacy, legacy + " It SHALL keep the owner's label."), []);
+});
+
+test("modified scenarios preserve the blank line after the heading when present", () => {
+  const heading = "#### Scenario: Preserve the label";
+  const steps = `- **WHEN** a user submits a "label"\n- **THEN** the system SHALL keep the user's label.\n`;
+  for (const newline of ["\n", "\r\n"]) {
+    const spaced = (heading + "  \n \t\n" + steps).replaceAll("\n", newline);
+    const compact = (heading + "\n" + steps).replaceAll("\n", newline);
+    assert.deepEqual(modifiedSpecFailures(spaced, compact), ["Removed blank line after scenario heading: Preserve the label"]);
+    assert.deepEqual(modifiedSpecFailures(spaced, heading + "\n\n" + steps), []);
+    assert.deepEqual(modifiedSpecFailures(compact, compact), []);
+  }
+  const comment = "<!-- Fixture setup -->\n";
+  assert.deepEqual(modifiedSpecFailures(heading + "\n\n" + comment + steps, heading + "\n" + comment + steps),
+    ["Removed blank line after scenario heading: Preserve the label"]);
+});
 
 test("promotion checks added and modified requirements against synthetic current specs", () => {
   const capability = "example";
