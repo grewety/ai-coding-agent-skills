@@ -223,13 +223,12 @@ function scratchRoots() {
   return roots;
 }
 
-function testFiles(filenames, root, timings) {
+function testFiles(filenames, root, timings, parallelism) {
   const weight = new Map([
     ["delivery-runtime.test.mjs", 111], ["operator-workflow.test.mjs", 64],
     ["protected-finish.test.mjs", 63], ["implementer-runtime.test.mjs", 105],
     ["low-touch-delivery.test.mjs", 68],
   ]);
-  const parallelism = availableParallelism();
   const inheritPath = new Set([...deliveryOperationsSuites, "git-environment.test.mjs"]);
   const standalone = new Set([...inheritPath, "local-profile-installation.test.mjs", "native-installation.test.mjs", "agent-setup.test.mjs"]);
   const sources = new Map(filenames.map(name => [name, readFileSync(path.join(directory, name), "utf8")]));
@@ -430,17 +429,8 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
   }
 }
 
-export async function runTestFiles(filenames, args = [], {
-  childEnvironment = env => env,
-  serial = false, portable = false, timings: reportTimings = process.env.TEST_SHARD_TIMINGS === "1",
-} = {}) {
-  const timings = reportTimings ? new Map([...filenames].sort().map(name => [name, []])) : undefined;
-  const native = (sharded = false) => runNativeFixtures(filenames, args, { serial, sharded, timings, childEnvironment });
-  if (portable || serial || args.length || availableParallelism() < 2) return native();
-  if (process.platform !== "linux") return native(true);
-
+function prepareLinuxFixtures(filenames, timings, parallelism) {
   let root;
-  let shardFiles;
   try {
     accessSync("/usr/bin/git", constants.X_OK);
     accessSync("/usr/bin/python3", constants.X_OK);
@@ -452,21 +442,45 @@ export async function runTestFiles(filenames, args = [], {
       throw new Error("Fixture shard directory is not owner-private");
     }
     // Node sorts file paths, so ordinal wrapper paths preserve the job order.
-    shardFiles = testFiles(filenames, root, timings);
+    return {
+      root, files: testFiles(filenames, root, timings, parallelism),
+      dispose() {
+        unlockDirectory(path.join(root, "git-templates"));
+        rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+      },
+    };
   } catch (error) {
     if (root) rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    throw error;
+  }
+}
+
+export async function runTestFiles(filenames, args = [], {
+  childEnvironment = env => env,
+  serial = false, portable = false, timings: reportTimings = process.env.TEST_SHARD_TIMINGS === "1",
+  platform = process.platform, parallelism = availableParallelism(),
+  prepareLinux = prepareLinuxFixtures, runWorkers = runFixtureWorkers, runNative = runNativeFixtures,
+} = {}) {
+  const timings = reportTimings ? new Map([...filenames].sort().map(name => [name, []])) : undefined;
+  const native = (sharded = false) => runNative(filenames, args, { serial, sharded, timings, childEnvironment });
+  if (portable || serial || args.length || parallelism < 2) return native();
+  if (platform !== "linux") return native(true);
+
+  let fixtures;
+  try {
+    fixtures = prepareLinux(filenames, timings, parallelism);
+  } catch (error) {
     process.stderr.write(`Using unsharded fixtures. ${error.message}\n`);
     for (const files of timings?.values() ?? []) files.length = 0;
     return native();
   }
 
   try {
-    const status = await runFixtureWorkers(shardFiles, childEnvironment, { linuxParallelism: availableParallelism() });
-    if (timings) printTimings(timings, root);
+    const status = await runWorkers(fixtures.files, childEnvironment, { linuxParallelism: parallelism });
+    if (timings) printTimings(timings, fixtures.root);
     return status;
   } finally {
-    unlockDirectory(path.join(root, "git-templates"));
-    rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    fixtures.dispose();
   }
 }
 

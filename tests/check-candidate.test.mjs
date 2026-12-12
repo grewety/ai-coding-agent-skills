@@ -1607,6 +1607,79 @@ test("script_sast_sinks resolves runtime namespaces and aliases at the added cal
   }
 });
 
+test("runtime sink lookup distinguishes captured bindings from straight-line TDZ uses", () => {
+  const call = "const { writeFile: w } = fs; w(p);";
+  const later = 'const fs = require("node:fs");';
+  for (const [source, expected] of [
+    [`function b(p) { ${call} }\n${later}`, 1],
+    [`function a() { function b(p) { ${call} }\n${later} }`, 1],
+    [`function b(p) { { ${call} }\n${later} }`, 0],
+  ]) {
+    const failures = [];
+    lintScriptSinks(source, "skills/example/scripts/io.mjs", message => failures.push(message), false, line => line === 1);
+    assert.equal(failures.length, expected, source);
+  }
+});
+
+test("loop and catch bindings shadow filesystem namespaces only within their statement", () => {
+  const call = "const { open: o } = fs; o(p);";
+  for (const [head, inside] of [
+    ["for (const fs of list)", false],
+    ["for (let fs in obj)", false],
+    ["for (let fs = first; fs; fs = next())", false],
+    ["for (const { value: fs } of list)", false],
+    ["for (const [fs] of list)", false],
+    ["try {} catch (fs)", false],
+    ["try {} catch ({ cause: fs })", false],
+    ["try {} catch ([fs])", false],
+    ["try {} catch (err)", true],
+    ["for (const item of list)", true],
+  ]) {
+    const source = `const fs = require("fs"); ${head} {\n${call}\n}\n${call}`;
+    const failures = [];
+    lintScriptSinks(source, "skills/example/scripts/io.mjs", message => failures.push(message), false, () => true);
+    assert.deepEqual(failures.map(message => Number(message.split(":")[1])), inside ? [2, 4] : [4], head);
+  }
+});
+
+test("braceless loops release bindings after the entire nested statement", () => {
+  const fs = 'const fs = require("node:fs");';
+  const loop = "for (const a of x)";
+  const write = "const { writeFile: w } = fs; w(p);";
+  for (const [source, sink] of [
+    [`${fs} ${loop} for (const b of y) { use(a, b); } ${write}`, "writeFile"],
+    [`${loop} if (cond) { use(a); } else { use(a); } ${fs} ${write}`, "writeFile"],
+    [`${fs} ${loop} try { use(a); } catch (e) { use(e); } const { open: o } = fs; o(p);`, "open"],
+    [`${fs} ${loop} while (cond) switch (a) { default: break; } ${write}`, "writeFile"],
+    [`${fs} ${loop} for await (const b of y) try {} catch {} finally { use(b); } ${write}`, "writeFile"],
+    [`${fs} ${loop} do { use(a); } while (cond)\n${write}`, "writeFile"],
+    ['const fs = require("fs")\nfor (const fs of l) use(fs)\nconst { open: o } = fs\no(p)', "open"],
+    ['const fs = require("fs")\nfor (const fs of l) { const { open: o } = fs; o(p); }', null],
+    ['const fs = require("fs")\nfor (const fs of l) use(fs)', null],
+    [`${fs} for (const fs of l) use(fs)\n.then(() => { const { open: o } = fs; o(p); })`, null],
+    [`${fs} for (const fs of l) await\nuse(() => { const { open: o } = fs; o(p); })`, null],
+  ]) {
+    const failures = [];
+    lintScriptSinks(source, "skills/example/scripts/io.mjs", message => failures.push(message), false, () => true,
+      assert.fail);
+    assert.equal(failures.length, sink ? 1 : 0, source);
+    if (sink) assert.match(failures[0], new RegExp(`: ${sink} uses a dynamic path`), source);
+  }
+});
+
+test("braceless loop aliases respect lexical and function scope", () => {
+  for (const [kind, expected] of [["let", 1], ["const", 1], ["var", 0]]) {
+    const source = `const { open: o } = require("fs");
+      function f() { for (${kind} o of list) o(p);
+        o(p);
+      }`;
+    const failures = [];
+    lintScriptSinks(source, "skills/example/scripts/io.mjs", message => failures.push(message), false, () => true);
+    assert.equal(failures.length, expected, kind);
+    if (expected) assert.match(failures[0], /:3: open/);
+  }
+});
+
 test("destructured sink aliases require a filesystem source and an added call", () => {
   const script = "skills/workflows/example/scripts/io.mjs";
   for (const [binding, expected] of [

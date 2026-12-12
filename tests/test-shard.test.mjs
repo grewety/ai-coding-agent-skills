@@ -10,7 +10,9 @@ import {
   assertBlacksmithWindowsReplayConfig, assertBlacksmithWindowsSeedGroups, assertShippedBlacksmithWindowsSeedGroups,
   blacksmithWindowsReplayCeilings, estimateShardFileDuration as shardDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
-import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings, runFixtureWorkers } from "./test-shards.mjs";
+import {
+  estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings, runFixtureWorkers, runTestFiles,
+} from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { buildWindowsReviewFixture, prewarmWindowsReviewFixture, publishWindowsReviewFixture } from "./review-direct-fixture.mjs";
 import packageManifest from "../package.json" with { type: "json" };
@@ -906,6 +908,34 @@ test("native and Linux worker launches forward only the transformed environment"
     });
     throws(() => launch(() => { throw new Error("blocked"); }), /blocked/);
   }
+});
+
+test("runTestFiles dispatches parallel Linux workers with the caller's isolated environment", async () => {
+  const calls = [];
+  const options = {
+    platform: "linux", parallelism: 2, serial: false, timings: false,
+    prepareLinux: () => {
+      calls.push("prepare");
+      return { files: ["worker.mjs"], dispose: () => calls.push("dispose") };
+    },
+    childEnvironment(env) {
+      deepEqual(env, { KEEP: "yes" });
+      calls.push("transform");
+      return { WORKER: "yes" };
+    },
+    runWorkers: (files, hook, settings) => runFixtureWorkers(files, hook, {
+      ...settings, parent: { KEEP: "yes", GIT_DIR: "private", NODE_OPTIONS: "private" },
+      run: (args, { env }) => ({ args, env }),
+    }),
+    runNative: (files, args, { sharded }) => ({ sharded }),
+  };
+  const launch = overrides => runTestFiles(["example.test.mjs"], [], { ...options, ...overrides });
+  deepEqual(await launch(), { args: ["--test-concurrency=8", "worker.mjs"], env: { WORKER: "yes" } });
+  deepEqual(calls.splice(0), ["prepare", "transform", "dispose"]);
+  deepEqual(await launch({ serial: true }), { sharded: false });
+  deepEqual(await launch({ platform: "darwin" }), { sharded: true });
+  deepEqual(await launch({ parallelism: 1 }), { sharded: false });
+  deepEqual(calls, []);
 });
 
 test("Windows shard children find Git's shell without changing the parent environment", () => {
