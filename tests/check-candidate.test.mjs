@@ -12,6 +12,7 @@ import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPath
   checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
+import { lintScriptSinks as directSinkLint } from "../scripts/check-candidate-sinks.mjs";
 import { filesBelow, inside, safePath } from "../scripts/check-candidate-contracts.mjs";
 import { checkFixtureDurationParity } from "../scripts/fixture-duration-parity.mjs";
 import { scriptTokens } from "../scripts/matrix-parity.mjs";
@@ -1498,6 +1499,65 @@ test("candidate preflight blocks added packaged opens and receiver writes across
   ].map(location => script + ":" + location));
 });
 
+test("packaged sink spans include multiline data and closing tokens but skip comments", () => {
+  const script = "skills/workflows/example/scripts/io.mjs";
+  const source = [
+    'const { writeFile } = await import("node:fs/promises");',
+    'writeFile(file,',
+    '  // unchanged call',
+    '  `first',
+    'second',
+    'last`',
+    ');',
+    'other();',
+  ].join("\n");
+  for (const line of [1, 3, 5, 7, 8]) {
+    const messages = [];
+    lintScriptSinks(source, script, message => messages.push(message), false, added => added === line);
+    assert.equal(messages.length, [5, 7].includes(line) ? 1 : 0, `line ${line}`);
+  }
+});
+
+test("packaged sink checks follow filesystem bindings and edits through the closing parenthesis", async t => {
+  assert.equal(lintScriptSinks, directSinkLint);
+  const { repo, put } = await fixture(t);
+  const script = "skills/workflows/example/scripts/io.mjs";
+  const baseline = [
+    'import fs, { open as acquire, writeFile } from "node:fs";',
+    'const { openSync: o, writeFile: save } = fs;',
+    'acquire(resolve(dir, name),',
+    '  "r");',
+    'writeFile(file,',
+    '  encode(data, options),',
+    '  callback);',
+    'fs.openSync(legacy);',
+    '',
+  ].join("\n");
+  await put(script, baseline);
+  const git = (...args) => execFileSync("git", args, { cwd: repo, windowsHide: true });
+  git("init", "--quiet");
+  git("add", ".");
+  git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Base");
+  const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+  const sinks = result => result.failures.filter(({ check }) => check === "script_sast_sinks");
+  assert.deepEqual(sinks(await run()), []);
+  await put(script, baseline.replace('"r"', '"w"').replace("encode(data", "encode(bytes") + [
+    'writeFile(dynamic, bytes);',
+    'o(dynamic);',
+    'save(dynamic, bytes);',
+    'o(0); save("fixed", bytes); writeFile(2, bytes);',
+    '// o(dynamic);',
+    'const text = "writeFile(dynamic)";',
+    'const { writeFile: unrelated } = service; unrelated(dynamic);',
+  ].join("\n"));
+  const result = await run();
+  assert.equal(result.checks.find(({ name }) => name === "script_sast_sinks")?.status, "failed");
+  assert.deepEqual(sinks(result).map(({ message }) => message.split(" uses")[0]), [
+    "3: open", "5: writeFile", "9: writeFile", "10: openSync", "11: writeFile",
+  ].map(location => script + ":" + location));
+});
+
 test("candidate preflight warns only for added packaged script path wrappers", async t => {
   const { repo, put } = await fixture(t);
   const git = (...args) => execFileSync("git", [
@@ -1630,7 +1690,7 @@ test("candidate preflight warns only for added packaged script path wrappers", a
   t.diagnostic(`Packaged wrapper sink check took ${sinkCheck.durationMs} ms`);
   const guidance = "Avoid adding dynamic-path filesystem wrappers or use the skill package's validated path or file helper.";
   const expected = [
-    [0, "readFileSync"], [1, "writeFile"], [2, "writeFileSync"],
+    [0, "readFileSync"], [2, "writeFileSync"],
     [5, "createReadStream"], [6, "readFileSync"], [7, "readFile"],
     [9, "readFileSync"], [10, "readFile"], [12, "writeFileSync"],
     [15, "readFileSync"], [16, "readFileSync"], [17, "readFileSync"], [18, "readFileSync"],
@@ -1646,7 +1706,8 @@ test("candidate preflight warns only for added packaged script path wrappers", a
   ].map(([offset, sink]) => `${script}:${firstWrapperLine + offset}: ${sink}`);
   expected.push(`${skill}/scripts/untracked.mjs:2: readFile`);
   assert.deepEqual(result.failures.filter(({ check }) => check === "script_sast_sinks").map(({ message }) => message),
-    ["open", "openSync"].map((sink, i) => `${script}:${firstWrapperLine + 3 + i}: ${sink} uses a dynamic path. ${guidance}`));
+    [[1, "writeFile"], [3, "open"], [4, "openSync"]].map(([offset, sink]) =>
+      `${script}:${firstWrapperLine + offset}: ${sink} uses a dynamic path. ${guidance}`));
   assert.deepEqual(sinkWarnings(result).map(({ message }) => message),
     expected.map(location => `${location} uses a dynamic path. ${guidance}`));
 });
