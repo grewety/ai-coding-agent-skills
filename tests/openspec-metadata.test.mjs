@@ -311,6 +311,13 @@ async function fixture(t) {
   return { repo, files };
 }
 
+test("invalid UTF-8 identifies the active change configuration", async t => {
+  const { repo } = await fixture(t);
+  const relative = `openspec/changes/${change}/.openspec.yaml`;
+  await writeFile(path.join(repo, relative), Buffer.from([0xff]));
+  await assert.rejects(validateMetadata({ root: repo }), { message: `${relative}: expected valid UTF-8` });
+});
+
 test("only active top-level issue keys require migration to x-issue", async t => {
   const { repo } = await fixture(t);
   const active = path.join(repo, "openspec/changes", change, ".openspec.yaml");

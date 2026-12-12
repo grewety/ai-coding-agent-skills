@@ -95,11 +95,15 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
   const files = [];
   const locations = new Map();
   const claim = (identity, relative) => locations.set(identity, [...(locations.get(identity) ?? []), relative]);
+  function decodeText(bytes, relative) {
+    try { return decoder.decode(bytes); }
+    catch { throw new Error(`${relative}: expected valid UTF-8`); }
+  }
   async function optionalText(relative) {
     const file = path.join(root, relative);
     try {
       requireThat((await lstat(file)).isFile(), `Not a regular file: ${relative}`);
-      return decoder.decode(await readFile(file));
+      return decodeText(await readFile(file), relative);
     } catch (error) {
       if (error.code === "ENOENT") return null;
       throw error;
@@ -164,9 +168,7 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
     }
     if (!expected) return;
     requireThat(stat.isFile(), `Not a regular file: ${relative}`);
-    let source;
-    try { source = decoder.decode(await readFile(absolute)); }
-    catch { throw new Error(`${relative}: expected valid UTF-8`); }
+    const source = decodeText(await readFile(absolute), relative);
     if (expected.capability) requireThat(validCapabilityPath(expected.capability), `${relative}: invalid capability path`);
     if (expected.capability && !relative.startsWith(archivePrefix)) validateScenarioBullets(source, relative);
     if (expected.artifact === "delta-spec") {
