@@ -12,13 +12,14 @@ import { privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { authenticationInputs, reviewerEnvironmentRoots, worktreeReviewAdapter, worktreeReviewerFamily } from "./review-direct-adapters.mjs";
 import { checkCitationCoverage, citationPatchMatches, launchSource, superviseReview, worktreeReviewReceipt, supervisorCommand, supervisorExecutablePath, supervisorWorkingDirectory, worktreeGitArgs, zeroRecords } from "./review-direct-supervisor.mjs";
+import { checkCitationScope, checkLocalFixBinding, checkLocalFixFindings, equalFields, sameFields } from "./run-implementer.mjs";
+export { checkCitationScope, checkLocalFixBinding, checkLocalFixFindings };
 export { citationPacket, citationPostimage, relocatedPlan } from "./review-direct-supervisor.mjs";
 export { checkCitationCoverage, worktreeReviewReceipt, worktreeGitArgs };
 
 const maximumBytes = 512 * 1024 * 1024;
 const maximumFiles = 32768;
 const missingEntry = (error) => ["ENOENT", "ENOTDIR"].includes(error.code);
-const sameFields = (left, right, names) => names.every((name) => left[name] === right[name]);
 const fileIdentity = ["ino", "dev", "ctimeNs"];
 async function writePrivate(file, value) {
   const handle = await open(file, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
@@ -303,7 +304,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
 }
 
-const equalFields = (left, right, names) => names.every((name) => equal(left[name], right[name]));
 const withoutRetry = ({ packetRetry, ...expect }) => expect;
 
 async function pinnedRequest(file, sha256, message) {
@@ -334,35 +334,20 @@ export async function retainedLocalFix(request, expect, prepared, verifyDirect) 
   need(fix && expect.runtime && expect.proofLevel && [parentDirectory, parentRequestPath, parentExport]
     .every((item) => separate(item, request.worker.identity.workspace)), "Local fix requires separate pinned parent review and proof level");
   const prior = await pinnedRequest(parentRequestPath, requestSha256, "Local fix parent request pin differs");
-  const w = request.worker;
-  const p = prior.worker;
-  need(prior.mode === "candidate" && prior.reviewProtocol === "incremental-v1" && !prior.packetRetry &&
-    !prior.snapshot.localFix && prior.snapshot.target === fix.parent &&
-    sameFields(prior.snapshot, request.snapshot, ["plan", "planDigest"]) && equal(prior.policy, request.policy) &&
-    sameFields(p.identity, w.identity, ["workspace", "change", "group", "task", "action"]) &&
-    equal(p.identity.inputs, w.identity.inputs) && equalFields(p, w, ["authority", "scope", "acceptance", "outcome", "nonGoals"]) &&
-    equal(prior.fileAcceptance, request.fileAcceptance) &&
-    p.evidenceRoots.includes(parentDirectory), "Local fix parent review binding differs");
+  checkLocalFixBinding(prior, request);
   const parentExpect = { ...withoutRetry(expect), requestSha256, exportSha256, statusSha256 };
   const preparedParent = await checkExport(parentExport, exportSha256, prior);
   const verified = await verifyDirect(parentDirectory, prior, parentExpect, preparedParent, true);
-  const findings = verified.result?.findings;
   const declaration = parseStrictJson(prepared.files.get("context/" + fix.declaration));
-  need(verified.phase === "complete" && verified.proofComplete === true && verified.result?.verdict === "findings" &&
-    Array.isArray(findings) && findings.length >= 1 && findings.length <= 2 && findings.every((finding) => finding.severity === "low") &&
-    verified.result.coverageLimitations.length === 0 &&
-    equal(declaration.dispositions.map(({ finding }) => finding), findings) &&
-    !verified.sessions.includes(request.session) &&
-    !verified.replay.observations.some((item) => item.nativeSession === request.session),
-  "Local fix parent findings, disposition or zero-waiver coverage are unproved");
+  checkLocalFixFindings(verified, declaration, request.session);
   return verified;
 }
 
 
 // Replay sealed predecessors and preserve the original target of each open warning.
 export async function citationReview(request, expect, prepared, observations, sessions, verifyDirect, depth = 0, complete = false) {
-  const { citationPrior: prior, target, plan, planDigest, base } = request.snapshot;
-  const { change, workspace } = request.worker.identity;
+  const { citationPrior: prior, target } = request.snapshot;
+  const { workspace } = request.worker.identity;
   const currentSessions = [...sessions, ...observations.map((item) => item.nativeSession).filter(Boolean)];
   let history = currentSessions;
   let outstanding = [];
@@ -373,12 +358,7 @@ export async function citationReview(request, expect, prepared, observations, se
     const bytes = await readClosed(prior.request, totalLimit);
     const old = parseStrictJson(bytes);
     validateReviewRequest(old);
-    const policyScope = ({ finishReference, ...policy } = {}) => policy;
-    need(bytes.equals(jsonBytes(old)) && hash(bytes) === prior.requestSha256 && old.mode === "candidate" &&
-      old.worker.identity.change === change && old.snapshot.plan === plan && old.snapshot.planDigest === planDigest &&
-      old.snapshot.base === base &&
-      equal(policyScope(old.policy), policyScope(request.policy)) && old.standalone === request.standalone &&
-      !old.packetRetry && !old.snapshot.localFix, "Citation predecessor differs from the original review scope");
+    checkCitationScope(old, bytes, request);
     if (old.snapshot.target !== target) git(workspace, "merge-base", "--is-ancestor", old.snapshot.target, target);
     const { requestSha256, exportSha256, statusSha256 } = prior;
     const oldPrepared = await checkExport(prior.export, exportSha256, old);

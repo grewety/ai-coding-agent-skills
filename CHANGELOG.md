@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Move pure request, export, parent review and replay checks into the existing
+  parser module in `autonomous-implementation-review` 0.38.21
+  (`autonomous-orchestration` 1.28.21), retaining 44 packaged files.
+
 - Move worktree matching, setup hints, Wave-Train parsing and Core prompt checks
   into existing modules in `wiki-delivery-sync` 1.16.7 and `release-train-supervisor`
   1.14.4 (`delivery-operations` 1.23.8), retaining 38 and 23 packaged files.

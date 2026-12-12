@@ -25,6 +25,8 @@ import { directReviewHost, reviewerAuthHome, reviewerHelp, reviewerProvider } fr
 import { directPacketPrompt, ReceiptFramingError, verifyDirectPacket } from "./review-direct-receipt.mjs";
 import { reviewProofLevels, usdMicros } from "./low-touch-policy.mjs";
 import { citationReview, retainedLocalFix, retainedPacketRetry } from "./review-direct-worktree.mjs";
+import { directReplayResult, legacyReplayResult, nativeReviewReport, optional } from "./run-implementer.mjs";
+export { directReplayResult, legacyReplayResult, nativeReviewReport };
 
 const probePrompt = "Do not call any tools. Reply with exactly REVIEW_PROBE_OK.";
 const readSealed = (dir, name, limit = totalLimit) => readClosed(path.join(dir, name), limit, true);
@@ -32,7 +34,6 @@ const writeSealed = (dir, name, bytes) => writeClosed(path.join(dir, name), byte
 const writeJson = (dir, name, value) => writeSealed(dir, name, jsonBytes(value));
 const rawPath = (directory) => path.join(directory, "raw");
 const reportPath = (directory) => path.join(directory, "report.md");
-const optional = (key, value) => value ? { [key]: value } : {};
 
 async function checkAttemptDirectories(directory) {
   await checkSealedDirectory(directory);
@@ -91,10 +92,7 @@ async function replay(directory, request, expect, prepared, count, schedule) {
     }
   }
   if (phase === "complete" && count !== packetCount + 1) phase = "incomplete-packets";
-  const native = reports.length
-    ? Buffer.from(reports.map(({ index, report }) => concurrency === 1 && reports.length === 1 ? report :
-      `Packet ${index}\n${report}`).join("\n\n") + "\n")
-    : Buffer.from("No extracted native report. See the retained raw captures.\n");
+  const native = nativeReviewReport(reports, concurrency);
   return { phase, rejection, sessions, captures, upstream, receipts, native, schedule,
     runtime: attemptRuntime({ ...probe.runtime, session: request.session }) };
 }
@@ -130,13 +128,7 @@ async function verify(directory, request, expect, prepared) {
   }
   need(statusBytes.equals(jsonBytes(legacyReviewStatus(directory, expect, legacyReviewIdentity(expect), status.count, reconstructed, resultBytes, requestBytes))),
     "Status differs from verified handover");
-  need(equal((await readdir(directory)).sort(), ["raw", "status.json", "request.md", "result.json",
-    ...Object.keys(reconstructed.files)].sort()), "Handover inventory mismatch");
-  return {
-    phase: status.phase, ...optional("rejection", status.rejection), result: reconstructed.result, sessions: status.sessions, deliveryAccepted: false,
-    ...(request.mode === "approach" && reconstructed.observed.phase === "complete"
-      ? { approach: reconstructed.observed.receipts[0].admission } : {}),
-  };
+  return legacyReplayResult(await readdir(directory), request, status, reconstructed);
 }
 
 export async function runReview({ request, expect, prepared, directory, excluded, run, clock }) {
@@ -278,16 +270,8 @@ async function verifyDirect(directory, request, expect, prepared, internal = fal
     const handoff = await readHandoff({ expected: replay.bound, runtime: replay.runtime });
     need(equal(handoff.result, replay.handoff), "Direct-CLI handoff differs from offline replay");
   } else need(resultBytes.equals(jsonBytes(replay.result)), "Direct-CLI result differs from offline replay");
-  need(statusBytes.equals(replay.status(resultBytes)) &&
-    equal((await readdir(directory)).sort(), ["request.md", "result.json", "status.json", "raw", ...Object.keys(replay.files)].sort()),
-    "Direct-CLI evidence inventory or disposition differs");
-  const { phase, coverage, proof, sessions, result, approach, reviewerExecution, citations } = replay;
-  return { phase, transport: "direct-cli", coverage, ...proof, sessions,
-    ...optional("rejection", replay.failure?.rejection),
-    result, ...optional("approach", approach), deliveryAccepted: false,
-    ...optional("reviewerExecution", reviewerExecution),
-    ...(citations?.pending.length ? { citationWarnings: citations.pending.map(({ warning }) => warning) } : {}),
-    ...(internal ? { replay } : {}) };
+  need(statusBytes.equals(replay.status(resultBytes)), "Direct-CLI evidence inventory or disposition differs");
+  return directReplayResult(await readdir(directory), replay, internal);
 }
 
 

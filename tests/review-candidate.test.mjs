@@ -24,6 +24,62 @@ import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/auton
 import { superviseReview, supervisorScriptPath, supervisorExecutablePath, supervisorWorkingDirectory }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { launchWorktreeReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
+import * as parentChecks from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
+import * as replayChecks from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs";
+import * as schemas from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-schemas.mjs";
+import * as sharedChecks from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/run-implementer.mjs";
+
+test("review schema exports preserve parser identity and reject unsafe inventory", () => {
+  for (const key of ["absolute", "canonical", "equal", "fields", "fileLimit", "jsonBytes", "planningPrefix",
+    "relative", "scanExport", "separate", "sha", "utf8", "within"]) {
+    assert.strictEqual(schemas[key], sharedChecks[key], key);
+  }
+  schemas.fields({ path: "file" }, ["path"], "entry");
+  assert.throws(() => schemas.fields({ path: "file", extra: true }, ["path"], "entry"), /Invalid entry/);
+  schemas.scanExport("src/example", Buffer.from("safe"));
+  assert.throws(() => schemas.scanExport("../example", Buffer.alloc(0)), /Suspect export path/);
+  assert.throws(() => schemas.scanExport("file", Buffer.from([0])), /Suspect export content/);
+});
+
+test("local fixes and citation predecessors retain scope and independent sessions", () => {
+  const { checkLocalFixBinding, checkLocalFixFindings, checkCitationScope } = sharedChecks;
+  assert.strictEqual(parentChecks.checkLocalFixBinding, checkLocalFixBinding);
+  assert.strictEqual(parentChecks.checkLocalFixFindings, checkLocalFixFindings);
+  assert.strictEqual(parentChecks.checkCitationScope, checkCitationScope);
+  const prior = { mode: "candidate", reviewProtocol: "incremental-v1", snapshot: { target: "parent", plan: "plan" },
+    worker: { identity: { change: "demo" }, evidenceRoots: ["original"] } };
+  const bytes = jsonBytes(prior);
+  const request = structuredClone(prior);
+  request.snapshot.localFix = { parent: "parent", parentDirectory: "original" };
+  request.snapshot.citationPrior = { requestSha256: hash(bytes) };
+  checkLocalFixBinding(prior, request);
+  checkCitationScope(prior, bytes, request);
+  request.snapshot.plan = "different";
+  assert.throws(() => checkLocalFixBinding(prior, request), /binding differs/);
+  assert.throws(() => checkCitationScope(prior, bytes, request), /original review scope/);
+  const finding = { severity: "low" };
+  const declaration = { dispositions: [{ finding }] };
+  const verified = { phase: "complete", proofComplete: true, sessions: ["old"], replay: { observations: [] },
+    result: { verdict: "findings", findings: [finding], coverageLimitations: [] } };
+  checkLocalFixFindings(verified, declaration, "new");
+  assert.throws(() => checkLocalFixFindings(verified, declaration, "old"), /unproved/);
+});
+
+test("replay summaries reject missing or extra evidence and preserve report framing", () => {
+  const { directReplayResult, legacyReplayResult, nativeReviewReport } = sharedChecks;
+  assert.strictEqual(replayChecks.directReplayResult, directReplayResult);
+  assert.strictEqual(replayChecks.legacyReplayResult, legacyReplayResult);
+  assert.strictEqual(replayChecks.nativeReviewReport, nativeReviewReport);
+  const entries = ["raw", "request.md", "status.json", "result.json", "report.md"];
+  const replay = { files: { "report.md": "ok" }, phase: "complete" };
+  assert.equal(directReplayResult(entries, replay).deliveryAccepted, false);
+  assert.equal(legacyReplayResult(entries, {}, replay, replay).phase, "complete");
+  assert.throws(() => directReplayResult(entries.slice(1), replay), /inventory/);
+  assert.throws(() => legacyReplayResult([...entries, "extra"], {}, replay, replay), /inventory/);
+  const reports = [{ index: 1, report: "ok" }];
+  assert.equal(nativeReviewReport(reports, 1).toString(), "ok\n");
+  assert.equal(nativeReviewReport(reports, 2).toString(), "Packet 1\nok\n");
+});
 
 test("the native supervisor applies Windows long paths and settles cancellation at both timeout ranges", async () => {
   const namespace = ["", "", "?", ""].join(path.win32.sep);

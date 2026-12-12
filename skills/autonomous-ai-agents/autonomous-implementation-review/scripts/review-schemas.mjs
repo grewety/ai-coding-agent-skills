@@ -2,17 +2,14 @@ import { reviewBudget, reviewPacketCount, reviewPacketLimit, reviewRunTokenReser
 import path from "node:path";
 import { hashBytes as hash } from "./agent-configuration.mjs";
 import { need, object as plain } from "./role-config.mjs";
+import { absolute, canonical, equal, fields, jsonBytes, planningPrefix, relative, separate, utf8 } from "./run-implementer.mjs";
+export { absolute, canonical, equal, fields, jsonBytes, planningPrefix, relative, separate, utf8 };
+export { fileLimit, scanExport, sha, within } from "./run-implementer.mjs";
 
 export const charterReadOnlyBoundary = 'Read-only reviewer cannot execute shell commands or rehash external files';
-export const planningPrefix = (change) => `openspec/changes/${change}/`;
 export const changeName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 export const uuid = (s) => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 export const text = (s) => typeof s === "string" && s.trim().length > 0 && s.length <= 8192;
-export const equal = (a, b) => canonical(a) === canonical(b);
-export const canonical = (value) => JSON.stringify(value, (_, v) => plain(v)
-  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
-export const jsonBytes = (v) => Buffer.from(canonical(v) + "\n");
-export const utf8 = (bytes) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 export const replyLimit = 64 * 1024;
 
 // Legacy fields are reserved for historical contained review captures.
@@ -23,21 +20,6 @@ export function legacyReviewIdentity(record) {
   need(containmentTier === "a" && osDriver === "linux-bwrap", "Unsupported legacy review transport metadata");
   return { containmentTier, osDriver };
 }
-
-export function fields(value, allowed, label, optional = []) {
-  need(plain(value) && allowed.every((key) => Object.hasOwn(value, key)) &&
-    Object.keys(value).every((key) => allowed.includes(key) || optional.includes(key)), `Invalid ${label} schema`);
-}
-
-export const relative = (name) => typeof name === "string" && name.length <= 768 &&
-  name.split("/").every((part) => /^[a-zA-Z0-9_.@+-]+$/.test(part) && ![".", "..", ".git"].includes(part.toLowerCase()));
-export const absolute = (name) => typeof name === "string" && path.isAbsolute(name) &&
-  path.normalize(name) === name && !/[\x00-\x1f\x7f]/.test(name);
-export const within = (root, name) => {
-  const rel = path.relative(root, name);
-  return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
-};
-export const separate = (a, b) => !within(a, b) && !within(b, a);
 
 export function createReviewValidation({ plain, digest, maxPackets, validateRequest, validatePlanningInputs, sha, canonical }) {
   const canonicalPaths = (paths) => Array.isArray(paths) && paths.length <= 256 && paths.every(relative) &&
@@ -427,17 +409,5 @@ export function checkRetryPackets(verified, prepared, request, expect, binding) 
   "Prior packets are incomplete, unclean, or failed for a reason other than framing");
 }
 
-export const sha = (s) => typeof s === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s);
-export const fileLimit = 128 * 1024;
 export const totalLimit = 8 * 1024 * 1024;
 export const maxPackets = 32;
-
-export function scanExport(name, bytes) {
-  need(relative(name) && !/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.aws$|\.ssh$|\.claude$|(?:credentials|secrets)(?:\.|$)|id_(?:rsa|ed25519))/i.test(name),
-    "Suspect export path");
-  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
-  const source = utf8(bytes);
-  need(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source) &&
-    !/-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[\w-]{12,}|gh[pousr]_[\w]{16,}|AKIA[A-Z0-9]{16}|(?:password|secret|api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9_+/=-]{16,}/i.test(source),
-    "Suspect export content");
-}

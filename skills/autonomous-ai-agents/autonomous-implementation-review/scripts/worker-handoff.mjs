@@ -7,11 +7,13 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { hashBytes as hash, parseStrictJson, privatePath, recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine } from "./agent-configuration.mjs";
-import { validatePlanningInputs } from "./planning-inventory.mjs";
+import { artifactAbsolute as absolute, artifactKeys as keys, artifactList as list, artifactObject as plain,
+  artifactRelative as relative, artifactText as text, validateRequest } from "./run-implementer.mjs";
 import { need } from "./role-config.mjs";
 import { sha256Value as digest } from "./low-touch-policy.mjs";
 import { absolute as reviewAbsolute, fileLimit, jsonBytes as reviewJsonBytes, relative as reviewRelative,
-  legacyReviewIdentity, separate, sha, utf8, validateExportHostPaths, within } from "./review-schemas.mjs";
+  legacyReviewIdentity, separate, utf8, validateExportHostPaths, within } from "./review-schemas.mjs";
+export { validateRequest };
 export { legacyReviewFields, legacyReviewIdentity } from "./review-schemas.mjs";
 export { codexFinalMessage, normalizeTasks, parseNativeReviewFindings, readReviewBlobBatch,
   reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./review-direct-supervisor.mjs";
@@ -20,25 +22,12 @@ export { codexFinalMessage, normalizeTasks, parseNativeReviewFindings, readRevie
 // because review inputs use the sealed artifact readers below.
 const loadReviewGit = () => import("./review-inputs.mjs");
 
-const text = (v) => typeof v === "string" && v.trim().length > 0;
-const list = (v) => Array.isArray(v) && v.every(text);
-const plain = (v) => v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
-function keys(value, names, label) {
-  need(plain(value) && Object.keys(value).length === names.length && names.every((n) => Object.hasOwn(value, n)), `Invalid ${label} schema fields`);
-}
 const canonical = (v) => JSON.stringify(v, (_, value) => plain(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b, "en"))) : value);
 const same = (a, b) => canonical(a) === canonical(b);
 function freeze(value) {
   if (value && typeof value === "object") { Object.values(value).forEach(freeze); Object.freeze(value); }
   return value;
 }
-const clean = (value) => text(value) && !/[\x00-\x1f\x7f\ud800-\udfff]/.test(value);
-const relative = (p) => clean(p) && !p.includes("\\") && !p.includes(":") && p.split("/").every((part) => part && part !== "." && part !== "..");
-function absolute(p) {
-  need(clean(p) && path.isAbsolute(p) && path.normalize(p) === p, "Unsafe absolute artifact path");
-  return p;
-}
-
 export async function safePath(p, leafMayBeAbsent = false) {
   absolute(p);
   const parts = p.slice(path.parse(p).root.length).split(path.sep).filter(Boolean);
@@ -53,44 +42,6 @@ export async function safePath(p, leafMayBeAbsent = false) {
     need(!stat.isSymbolicLink(), "Unsafe symlink artifact path");
     if (i < parts.length - 1) need(stat.isDirectory(), "Unsafe artifact ancestor");
   }
-}
-function inventory(inputs) {
-  need(plain(inputs) && Object.keys(inputs).length > 0 && Object.entries(inputs).every(([p, h]) => relative(p) && digest(h)), "Invalid input/output hash inventory");
-}
-export function validateRequest(r) {
-  keys(r, ["schemaVersion", "identity", "outcome", "acceptance", "scope", "nonGoals", "authority", "restrictions", "budget", "stop", "evidenceRoots", "requiredEvidence", "mutablePaths"], "request");
-  need(r.schemaVersion === 1, "Unsupported request schema");
-  const id = r.identity;
-  keys(id, ["attempt", "predecessor", "role", "change", "group", "task", "action", "workspace", "plan", "planDigest", "candidate", "inputs", "implementerSession"], "identity");
-  need([id.attempt, id.role, id.change, id.group, id.task, id.action].every(text), "Invalid literal identity types");
-  need(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(id.attempt) && (id.predecessor === null || (text(id.predecessor) && id.predecessor !== id.attempt)), "Invalid attempt identity");
-  need(["implementer", "reviewer", "approach-reviewer"].includes(id.role), "Invalid role");
-  need(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(id.change) && /^\d+$/.test(id.group) && new RegExp(`^${id.group}\\.\\d+$`).test(id.task) && id.action === id.task, "Invalid native task/action identity");
-  absolute(id.workspace);
-  need((sha(id.plan) && digest(id.planDigest)) || (id.role === "approach-reviewer" && id.plan === null && id.planDigest === null), "Invalid plan identity");
-  need(id.role === "reviewer" ? sha(id.candidate) : id.candidate === null, "Invalid candidate identity");
-  need(id.role === "reviewer" ? text(id.implementerSession) : id.implementerSession === null, "Missing or invalid explicit implementer session");
-  const standalone = id.role === "reviewer" && plain(id.inputs) && Object.keys(id.inputs).length === 0 &&
-    id.planDigest === hash(JSON.stringify({ base: id.plan }) + "\n");
-  if (!standalone) {
-    inventory(id.inputs);
-    try { validatePlanningInputs(id.change, id.inputs); }
-    catch { validatePlanningInputs(id.change, id.inputs, undefined, true); }
-  }
-  need(text(r.outcome) && text(r.stop), "Missing outcome/stop");
-  for (const field of ["acceptance", "scope", "nonGoals", "restrictions", "evidenceRoots", "requiredEvidence"]) need(list(r[field]) && r[field].length > 0 && new Set(r[field]).size === r[field].length, `Missing or duplicate ${field}`);
-  r.evidenceRoots.forEach(absolute);
-  need(r.requiredEvidence.includes("native.txt") && r.requiredEvidence.includes("lifecycle.jsonl") && r.requiredEvidence.every(relative), "Missing required native/lifecycle evidence");
-  const { authority, budget, restrictions, mutablePaths } = r;
-  keys(authority, ["orchestrator", "writer", "authorSession", "approvalReference", "executionReference"], "authority");
-  need(Object.entries(authority).every(([k, v]) => k === "approvalReference" && id.role === "approach-reviewer" ? v === null || text(v) : text(v)) && authority.orchestrator === authority.writer, "Missing authority or conflicting writer");
-  keys(budget, ["limit", "unit"], "budget");
-  need(Number.isSafeInteger(budget.limit) && budget.limit > 0 && text(budget.unit), "Invalid finite budget");
-  need(["no Git writes", "no tasks.md writes", "no profile writes", "no subagents", "no multiplexers"].every((p) => restrictions.includes(p)), "Missing worker restrictions");
-  need(Array.isArray(mutablePaths) && new Set(mutablePaths).size === mutablePaths.length && mutablePaths.every((p) =>
-    relative(p) && !p.split("/").some((part) => part.toLowerCase() === ".git") && !Object.hasOwn(id.inputs, p) &&
-    !p.startsWith("openspec/changes/") && p !== "openspec/config.yaml"), "Unsafe mutable output path");
-  if (id.role !== "implementer") need(mutablePaths.length === 0 && restrictions.includes("read-only"), "Reviewer must remain read-only");
 }
 export const requestBytes = (request) => Buffer.from(`# Worker request\n\n\`\`\`json\n${canonical(request)}\n\`\`\`\n`);
 const jsonBytes = (value) => Buffer.from(canonical(value) + "\n");
