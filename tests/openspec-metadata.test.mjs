@@ -88,7 +88,46 @@ test("modified requirement formatting is enabled by default even at date-prefixe
     "Removed blank line after scenario heading: Preserve the label",
   ];
   assert.deepEqual(modifiedSpecFailures(before, after, { file }), expected);
-  assert.deepEqual(modifiedSpecFailures(before, after, { file, formatting: true }), expected);
+  for (const formatting of [true, 0, null, ""]) {
+    assert.deepEqual(modifiedSpecFailures(before, after, { file, formatting }), expected);
+  }
+});
+
+test("modified requirement statements preserve their normative keyword", () => {
+  for (const [prior, introduced] of [["SHALL", "MUST"], ["MUST", "SHALL"]]) {
+    const before = "The system " + prior + " retain the label `" + introduced + "`.";
+    const after = "The system " + introduced + " retain the label.";
+    const expected = ["Introduced normative keyword " + introduced + "; use " + prior + " as in the base requirement"];
+    assert.deepEqual(modifiedSpecFailures(before, after), expected);
+    assert.deepEqual(modifiedSpecFailures(before, after + " The system " + prior + " log changes.", { formatting: true }), expected);
+    assert.deepEqual(modifiedSpecFailures(before, after, { formatting: false }), []);
+    assert.deepEqual(modifiedSpecFailures(before, before + "\n\n#### Scenario: Log changes\n\n- **THEN** it " + introduced + " log changes."), []);
+    assert.deepEqual(modifiedSpecFailures(before + " It " + introduced + " log changes.", after), []);
+    assert.deepEqual(modifiedSpecFailures(before, before + " The label is ``" + introduced + "``."), []);
+  }
+});
+
+test("modified requirements preserve standalone only counts in each matched block", () => {
+  const heading = "\n\n#### Scenario: Log changes\n\n";
+  const before = "The system SHALL keep only the label and only its owner." +
+    heading + "- **THEN** it logs ONLY changes.\n";
+  const after = "The system SHALL keep only the label and its owner." +
+    heading + "- **THEN** it logs changes.\n";
+  const expected = [
+    "Dropped 'only' in requirement body; restore it or add <!-- drop-only: Example -->",
+    "Dropped 'only' in scenario Log changes; restore it or add <!-- drop-only: Log changes -->",
+  ];
+  assert.deepEqual(modifiedSpecFailures(before, after), expected);
+  assert.deepEqual(modifiedSpecFailures(before, after, { formatting: true }), expected);
+  assert.deepEqual(modifiedSpecFailures(before, after, { formatting: false }), []);
+  assert.deepEqual(modifiedSpecFailures(before, after + "<!-- drop-only: Other -->"), expected);
+  assert.deepEqual(modifiedSpecFailures(before, after + "<!-- drop-only: Example -->"), [expected[1]]);
+  assert.deepEqual(modifiedSpecFailures(before, after + "<!-- drop-only: Log changes -->"), [expected[0]]);
+  assert.deepEqual(modifiedSpecFailures(before, "<!-- drop-only: Example -->\n\n" + after + "<!-- drop-only: Log changes -->"), []);
+  assert.deepEqual(modifiedSpecFailures(before, before.replace("ONLY", "only")), []);
+  assert.deepEqual(modifiedSpecFailures(before, before.replace("ONLY changes", "onlyOnce changes")), [expected[1]]);
+  assert.deepEqual(modifiedSpecFailures(before, after + "<!-- only --> and `only`"), expected);
+  assert.deepEqual(modifiedSpecFailures(before, after + "`<!-- drop-only: Log changes -->`"), expected);
 });
 
 test("explicit formatting opt-out keeps modified requirement semantics enforced", () => {
