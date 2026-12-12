@@ -74,15 +74,26 @@ function checkAgentLimits(repo, fail, read) {
       const count = packaged ?? plain;
       if (!allowed.includes(count)) fail(`${file}: invalid package limit "${phrase}", expected ${allowed.join(" or ")}`);
     }
-    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:,\d{3})?)\b/gi;
+    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:,\d{3}|\.\d+)?)\b/gi;
     const boundary = /[.;](?:\s+|$)|\r?\n[ \t]*(?:\r?\n|(?=(?:#{1,6}|[-*+]|\d+[.)])\s))/;
     for (const part of raw.split(boundary)) {
-      const clause = part.replace(/\s+/g, " ");
-      const nonScript = /\b(?:specs?|projected|projection|archive|SKILL\.md|characters?)\b/i.test(clause);
-      if (nonScript && !/\bscripts?\b/i.test(clause)) continue;
-      for (const [, label, value] of clause.matchAll(thresholds)) {
+      const clause = part.trim().replace(/\s+/g, " ").replace(/^(?:#{1,6}|[-*+]|\d+[.)]) /, "");
+      const script = /\bscripts?\b/i.test(clause);
+      if (!script && /\b(?:specs?|projected|projection|archive|SKILL\.md|characters?)\b/i.test(clause)) continue;
+      let directiveStart = 0;
+      for (const match of clause.matchAll(thresholds)) {
+        const [phrase, label, value] = match;
+        const suffix = clause.slice(match.index + phrase.length);
+        const bytes = /^ *(bytes?|KB)\b/i.exec(suffix);
+        if (!bytes && !(script && /^(?:$|[),.]| (?:and|or)\b)/i.test(suffix))) continue;
+        if (!script) {
+          const prefix = clause.slice(directiveStart, match.index).trimStart();
+          if (!/^(?:(?:and|or) )?(?:headroom )?$/i.test(prefix)) continue;
+          directiveStart = match.index + phrase.length + bytes[0].length;
+        }
         const expected = /^warn/i.test(label) ? scriptWarning : scriptMaximum;
-        if (Number(value.replace(",", "")) !== expected) {
+        const scale = bytes?.[1].toLowerCase() === "kb" ? 1000 : 1;
+        if (Number(value.replace(",", "")) * scale !== expected) {
           fail(`${file}: ${label} ${value}, expected script limit ${expected}`);
         }
       }

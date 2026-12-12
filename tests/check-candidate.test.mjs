@@ -1730,7 +1730,15 @@ test("the static gate checks root and category AGENTS.md package and script limi
   }
   const limits = "Wiki at most 42 files. Supervisor at most 23 files or at most 25 files.";
   await put(operations, (await readFile(path.join(repo, operations), "utf8")) + limits);
-  await put(other, "No numeric limits here.");
+  await put(other, [
+    "No numeric limits here.",
+    "The Supervisor warns at 30 minutes.",
+    "Release train supervision warns at 34,000 bytes.",
+    "Script checks warn at 30 seconds.",
+    "Warn at 34,000 chars.",
+    "Warn at 30.",
+    "Warn at 46 KB and fail above 50 KB.",
+  ].join("\n"));
   assert.deepEqual(check(), []);
   for (const [file, from, to] of [
     ["AGENTS.md", "42 packaged files", "43 packaged files"],
@@ -1753,7 +1761,10 @@ test("the static gate checks root and category AGENTS.md package and script limi
     [other, "No numeric limits here.", "At most 44\nfiles."],
     ...["42000", "42 KB", "42 kb", "41500", "37500", "38500"].map(cap =>
       [other, "No numeric limits here.", `Legacy script cap of ${cap}.`]),
-    ...["Script warning at 47,000 bytes.", "Each script warns at 47000 bytes.",
+    ...["Scripts warn at 42,000 bytes.", "Warn at 34,000 bytes.", "Headroom warning at 34,000 bytes.",
+      "Every script is at most 42,000 bytes.", "Every script is at most 50,000 bytes (warn at 34,000).",
+      "Warn at 46 KB and fail above 49 KB.", "Warn at 34 KB.",
+      "Script warning at 47,000 bytes.", "Each script warns at 47000 bytes.",
       "Scripts fail above 49,000 bytes.", "Each script is at most 49000 bytes."].map(sentence =>
       [other, "No numeric limits here.", sentence]),
   ]) {
