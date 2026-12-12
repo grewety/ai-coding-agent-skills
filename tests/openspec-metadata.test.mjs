@@ -155,7 +155,14 @@ test("preamble indentation starts code after headings and thematic breaks but co
       assert.deepEqual(check(boundary + "\n" + indent), expected, JSON.stringify({ boundary, indent }));
     }
   }
-  for (const paragraph of ["Normal prose", "#NoSpace", "####### Notes", "* - *"]) {
+  for (const underline of ["=", "===", "-", "--", "---", "   == \t"]) {
+    for (const indent of ["    ", "\t", "   \t", "    example\n    "]) {
+      assert.deepEqual(check("Paragraph\n" + underline + "\n" + indent), expected, JSON.stringify({ underline, indent }));
+    }
+  }
+  for (const paragraph of [
+    "Normal prose", "#NoSpace", "####### Notes", "* - *", "\n===", "\n--", "Paragraph\n= =", "Paragraph\n\t===",
+  ]) {
     assert.deepEqual(check(paragraph + "\n    "), [], paragraph);
   }
 });
