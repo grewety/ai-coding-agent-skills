@@ -1107,7 +1107,8 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   ], { cwd: repo, windowsHide: true });
   const baseline = 'import fs from "node:fs";\nfs.readFileSync(dynamicPath);\n';
   const distribution = "scripts/build-distribution.mjs";
-  const legacy = baseline + "fs.openSync(path.join(\n  root, oldName));\n";
+  const legacy = baseline + "fs.openSync(path.join(\n  root, oldName));\n" +
+    "fs.appendFile(oldPath, data, done);\nfs.appendFileSync(oldPath, data);\nfs.createWriteStream(oldPath);\n";
   await put(distribution, legacy);
   await put("scripts/legacy.mjs", baseline);
   const metadata = "scripts/validate-openspec-metadata.mjs";
@@ -1135,7 +1136,13 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
     '} and ${({ braces: true }).braces}`;',
   ].join("\n"));
   await rm(path.join(repo, "scripts/removed.mjs"));
-  await put(distribution, legacy.replace("oldName", "newName"));
+  await put(distribution, legacy.replace("oldName", "newName") + [
+    "fs.appendFile(dynamicPath, data, done);",
+    "fs.appendFileSync(dynamicPath, data);",
+    "fs.createWriteStream(dynamicPath);",
+    'fs.createWriteStream("literal.log");',
+    "fs.appendFileSync(2, data);",
+  ].join("\n"));
   await put("scripts/check-candidate.mjs", [
     'import fs from "node:fs";',
     'import { readFile as load } from "node:fs/promises";',
@@ -1177,7 +1184,7 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   assert.equal(result.checks.find(check => check.name === "script_sast_sinks")?.status, "failed");
   assert.deepEqual(result.failures.filter(failure => failure.check === "script_sast_sinks")
     .map(({ message }) => message.split(": ")[0]), [
-    `${distribution}:3`,
+    `${distribution}:3`, `${distribution}:8`, `${distribution}:9`, `${distribution}:10`,
     "scripts/check-candidate.mjs:3", "scripts/check-candidate.mjs:4", "scripts/check-candidate.mjs:5",
     "scripts/check-candidate.mjs:9", "scripts/check-candidate.mjs:11",
     "scripts/committed.mjs:2", "scripts/legacy.mjs:2", "scripts/staged.mjs:2", "scripts/template.mjs:3",
@@ -1759,7 +1766,6 @@ test("the static gate checks root and category AGENTS.md package and script limi
     "Fail above 48.828125KiB.",
     "Fail above 0.05 MB.",
     "Warn at 0.046 megabytes.",
-    "Warn at 0.04600000000001 megabytes.",
     "Fail above 0.05 megabytes.",
     "Fail above 0.0476837158203125MiB.",
     "Scripts warn at 46 and fail above 50 kilobytes.",
@@ -1796,6 +1802,7 @@ test("the static gate checks root and category AGENTS.md package and script limi
       "Script runs warn at 46,0000 bytes.", "Warn at 46,0000 bytes.", "Warn at 4,6000 bytes.",
       "Warn at 046 KB.", "Warn at 046,000 bytes.", "Warn at 00.046 MB.",
       "Warn at 46.0001 KB.", "Warn at 0.047 megabytes.",
+      "Warn at 0.04600000000001 megabytes.", "Warn at 0.046000001 megabytes.",
       "Every script is at most 42,000 bytes.", "Every script is at most 50,000 bytes (warn at 34,000).",
       "Warn at 46 KB and fail above 49 KB.", "Warn at 34 KB.",
       "Warn at 47KB.", "Warn at 47.5KB.", "Fail above 52 KiB.", "Fail above 52KiB.",
