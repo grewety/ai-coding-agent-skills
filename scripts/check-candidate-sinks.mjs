@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { safePath } from "./check-candidate-contracts.mjs";
 import { scriptTokens, unquote } from "./matrix-parity.mjs";
-import { cleanupExpressionEnd, scriptCallbackRanges } from "./recursive-cleanup-check.mjs";
+import { cleanupExpressionEnd, scriptCallbackRanges, statementRange } from "./recursive-cleanup-check.mjs";
 
 const sinkMethods = new Set([
   "readFile", "readFileSync", "writeFile", "writeFileSync", "appendFile", "appendFileSync",
@@ -37,7 +37,7 @@ function touchesAddedLine(tokens, start, close, isAddedLine) {
 
 function runtimeBindings(tokens, namespaces, callbacks) {
   const at = i => tokens[i]?.value;
-  const functions = new Map(callbacks.map(range => [range.body, range.parameters]));
+  const functions = new Map(callbacks.map(range => [range.body, range]));
   const scopes = [];
   let scope = { bindings: new Map(), functionScope: true };
 
@@ -45,11 +45,12 @@ function runtimeBindings(tokens, namespaces, callbacks) {
     const name = at(i);
     let crossedFunction = false;
     for (let current = scopes[i]; current; current = current.parent) {
+      const assigned = current.assignments?.get(name);
+      if (assigned?.sink && assigned.start < i) return assigned;
       const binding = current.bindings.get(name);
       if (binding) return crossedFunction || binding.start < i ? binding : {};
       if (current.functionScope) crossedFunction = true;
     }
-    return undefined;
   }
 
   function isNamespace(i) {
@@ -86,7 +87,7 @@ function runtimeBindings(tokens, namespaces, callbacks) {
   }
 
   const aliases = [];
-  function collect(start, end, owner, source) {
+  function collect(start, end, bindings, source) {
     for (let key = start; key < end;) {
       const next = cleanupExpressionEnd(tokens, key);
       const method = unquote(at(key));
@@ -94,10 +95,10 @@ function runtimeBindings(tokens, namespaces, callbacks) {
       const name = at(binding);
       if ((source === undefined && name === "[") ||
           (name === "{" && (source === undefined || ["promises", "default"].includes(method)))) {
-        collect(binding + 1, after(binding) - 1, owner, source);
+        collect(binding + 1, after(binding) - 1, bindings, source);
       } else if (identifier.test(name)) {
         const local = { start: binding };
-        owner.bindings.set(name, local);
+        bindings.set(name, local);
         if (source !== undefined && blockingMethods.has(method)) aliases.push({ local, method, source });
       }
       key = next + 1;
@@ -105,38 +106,7 @@ function runtimeBindings(tokens, namespaces, callbacks) {
   }
 
   const after = i => Math.min(tokens.length, cleanupExpressionEnd(tokens, i + 1, /^[)}\]]$/) + 1);
-
-  function statementEnd(i) {
-    const kind = at(i);
-    if (kind === "{") return after(i);
-    if (/^(for|while|with|if|switch)$/.test(kind)) {
-      const end = statementEnd(after(i + (at(i + 1) === "await" ? 2 : 1)));
-      return kind === "if" && at(end) === "else" ? statementEnd(end + 1) : end;
-    }
-    if (kind === "try") {
-      let end = after(i + 1);
-      if (at(end) === "catch") end = after(at(end + 1) === "(" ? after(end + 1) : end + 1);
-      return at(end) === "finally" ? after(end + 1) : end;
-    }
-    if (kind === "do") {
-      const end = after(statementEnd(i + 1) + 1);
-      return at(end) === ";" ? end + 1 : end;
-    }
-    for (let j = i; j < tokens.length;) {
-      const value = at(j);
-      if (value === ";") return j + 1;
-      if (value === "}") return j;
-      const prev = at(j - 1);
-      // Allow ASI only between a completed expression and a new statement.
-      if (j > i && tokens[j].template === tokens[i].template && tokens[j].line > tokens[j - 1].line &&
-          (/[\w$)"'\]}`]$/.test(prev) || (/^[+-]$/.test(prev) && at(j - 2) === prev)) &&
-          !/^(await|new|typeof|void|delete|throw|in|instanceof)$/.test(prev) &&
-          /^[\w$"'{!~]/.test(value) && !/^(in|instanceof)$/.test(value) &&
-          !(value === "!" && at(j + 1) === "=")) return j;
-      j = /^[({\[]$/.test(value) ? after(j) : j + 1;
-    }
-    return tokens.length;
-  }
+  const statementEnd = statementRange(tokens, at, after);
 
   // Index declarations before resolving sources.
   for (let i = 0; i < tokens.length; i++) {
@@ -146,12 +116,18 @@ function runtimeBindings(tokens, namespaces, callbacks) {
     if ((loop || at(i) === "catch") && at(open) === "(" && ![".", "?."].includes(at(i - 1))) {
       const body = after(open);
       scope = { parent: scope, bindings: new Map(), end: statementEnd(body) };
-      if (!loop) collect(open + 1, body - 1, scope);
+      if (!loop) collect(open + 1, body - 1, scope.bindings);
     }
-    if (at(i) === "{") {
-      const parameters = functions.get(i);
-      scope = { parent: scope, bindings: new Map(), functionScope: !!parameters };
-      for (const name of parameters ?? []) scope.bindings.set(name, { start: i });
+    // Keep parenthesized assignments local to the concise arrow being scanned.
+    if (scope.expression && at(i) === "{" && at(i - 1) === "(") {
+      const end = after(i);
+      if (at(end) === "=") collect(i + 1, end - 1, scope.assignments ??= new Map(), end + 1);
+    }
+    const fn = functions.get(i);
+    if (fn || at(i) === "{") {
+      const expression = at(i) !== "{";
+      scope = { parent: scope, bindings: new Map(), functionScope: !!fn, expression, end: expression ? fn.end : undefined };
+      for (const name of fn?.parameters ?? []) scope.bindings.set(name, { start: i });
     } else if (at(i) === "}" && scope.parent) {
       scope = scope.parent;
     }
@@ -168,7 +144,7 @@ function runtimeBindings(tokens, namespaces, callbacks) {
     }
     if (local === "[" || local === "{") {
       const end = after(i + 1);
-      collect(i + 2, end - 1, owner, local === "{" && at(end) === "=" ? end + 1 : undefined);
+      collect(i + 2, end - 1, owner.bindings, local === "{" && at(end) === "=" ? end + 1 : undefined);
     }
   }
   for (const { local, method, source } of aliases) {

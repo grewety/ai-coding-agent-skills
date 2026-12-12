@@ -46,16 +46,60 @@ test("local fixes and citation predecessors retain scope and independent session
   assert.strictEqual(parentChecks.checkLocalFixBinding, checkLocalFixBinding);
   assert.strictEqual(parentChecks.checkLocalFixFindings, checkLocalFixFindings);
   assert.strictEqual(parentChecks.checkCitationScope, checkCitationScope);
-  const prior = { mode: "candidate", reviewProtocol: "incremental-v1", snapshot: { target: "parent", plan: "plan" },
-    worker: { identity: { change: "demo" }, evidenceRoots: ["original"] } };
+  const prior = {
+    mode: "candidate", reviewProtocol: "incremental-v1", standalone: false,
+    snapshot: { target: "parent", plan: "plan", planDigest: "digest", base: "main" },
+    policy: { session: { limit: 2 }, finishReference: "first" },
+    fileAcceptance: { "io.mjs": ["handles errors"] },
+    worker: {
+      identity: { workspace: "repo", change: "demo", group: "local", task: "1", action: "fix",
+        inputs: { files: ["io.mjs"] } },
+      evidenceRoots: ["original"], authority: { local: true }, scope: ["io.mjs"],
+      acceptance: ["tests pass"], outcome: { goal: "safe reads" }, nonGoals: ["publish"],
+    },
+  };
   const bytes = jsonBytes(prior);
   const request = structuredClone(prior);
   request.snapshot.localFix = { parent: "parent", parentDirectory: "original" };
   request.snapshot.citationPrior = { requestSha256: hash(bytes) };
   checkLocalFixBinding(prior, request);
   checkCitationScope(prior, bytes, request);
-  request.snapshot.plan = "different";
+  const mismatch = /original review scope/;
+  assert.throws(() => checkCitationScope(prior, bytes, { ...request, standalone: true }), mismatch);
+  const otherBytes = jsonBytes({ ...prior, standalone: true });
+  const withDigest = data => ({
+    ...request, snapshot: { ...request.snapshot, citationPrior: { requestSha256: hash(data) } },
+  });
+  assert.throws(() => checkCitationScope(prior, otherBytes, withDigest(otherBytes)), mismatch);
+  assert.throws(() => checkCitationScope(prior, bytes, withDigest(otherBytes)), mismatch);
+  for (const predecessor of [
+    { ...prior, mode: "charter" },
+    { ...prior, packetRetry: true },
+    { ...prior, snapshot: { ...prior.snapshot, localFix: request.snapshot.localFix } },
+  ]) {
+    const data = jsonBytes(predecessor);
+    assert.throws(() => checkCitationScope(predecessor, data, withDigest(data)), mismatch);
+  }
+  for (const field of [
+    "snapshot.plan", "snapshot.planDigest", "policy.session.limit", "worker.identity.change",
+    "snapshot.localFix.parent", "snapshot.localFix.parentDirectory", "fileAcceptance",
+    "worker.authority", "worker.scope", "worker.acceptance", "worker.outcome", "worker.nonGoals",
+    "worker.identity.inputs", "worker.identity.workspace", "worker.identity.group",
+    "worker.identity.task", "worker.identity.action",
+  ]) {
+    const changed = structuredClone(request);
+    const path = field.split(".");
+    const key = path.pop();
+    path.reduce((object, part) => object[part], changed)[key] = "different";
+    assert.throws(() => checkLocalFixBinding(prior, changed), /binding differs/, field);
+    if (["snapshot.plan", "snapshot.planDigest", "policy.session.limit", "worker.identity.change"].includes(field)) {
+      assert.throws(() => checkCitationScope(prior, bytes, changed), /original review scope/, field);
+    }
+  }
+  request.policy.finishReference = "second";
+  checkCitationScope(prior, bytes, request);
   assert.throws(() => checkLocalFixBinding(prior, request), /binding differs/);
+  request.snapshot.base = "other";
   assert.throws(() => checkCitationScope(prior, bytes, request), /original review scope/);
   const finding = { severity: "low" };
   const declaration = { dispositions: [{ finding }] };
@@ -79,6 +123,28 @@ test("replay summaries reject missing or extra evidence and preserve report fram
   const reports = [{ index: 1, report: "ok" }];
   assert.equal(nativeReviewReport(reports, 1).toString(), "ok\n");
   assert.equal(nativeReviewReport(reports, 2).toString(), "Packet 1\nok\n");
+});
+
+test("legacy approach replay uses observed completion and retained status independently", () => {
+  const entries = ["raw", "request.md", "status.json", "result.json", "report.md"];
+  const status = { phase: "rejected", rejection: { reason: "policy" }, sessions: ["original"],
+    result: { verdict: "stale" } };
+  const reconstructed = {
+    files: { "report.md": "ok" }, phase: "complete", sessions: ["other"], rejection: "ignored",
+    result: { verdict: "findings" },
+    observed: { phase: "complete", receipts: [{ admission: "first" }, { admission: "second" }] },
+  };
+  const replay = mode => sharedChecks.legacyReplayResult(entries, { mode }, status, reconstructed);
+  const expected = { phase: "rejected", rejection: { reason: "policy" }, sessions: ["original"],
+    result: { verdict: "findings" }, deliveryAccepted: false };
+  assert.deepEqual(replay("approach"), { ...expected, approach: "first" });
+  assert.deepEqual(replay("candidate"), expected);
+  reconstructed.observed.phase = "pending";
+  assert.deepEqual(replay("approach"), expected);
+  delete status.rejection;
+  assert.equal(Object.hasOwn(replay("approach"), "rejection"), false);
+  assert.throws(() => sharedChecks.legacyReplayResult(entries.slice(0, -1), { mode: "approach" },
+    status, reconstructed), /inventory/);
 });
 
 test("the native supervisor applies Windows long paths and settles cancellation at both timeout ranges", async () => {
