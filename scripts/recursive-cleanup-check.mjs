@@ -31,6 +31,10 @@ const objectExpressionPrefixes = new Set([
   "<", ">", "void", "typeof", "delete", "new", "in", "instanceof",
 ]);
 const sameLineExpressionPrefixes = new Set(["return", "throw", "yield", "await"]);
+const classFieldContinuations = new Set([
+  "function", "async", "return", "new", "typeof", "void", "delete", "await", "yield",
+  "in", "instanceof", "of", "throw", "case", "else", "do",
+]);
 const classFieldEnd = /^[\w$"'`\])}]|^\/.+/;
 
 // Record property positions within balanced delimiters. A brace after a
@@ -60,10 +64,13 @@ function callbackMethodStarts(tokens) {
         if (at(start - 1) === "#") start--;
         do {
           const boundary = at(start - 1);
+          const beforeBoundary = at(start - 2);
           // A class field can end at a line break before the next method head.
           const classBoundary = frame.kind === "class" && (boundary === "}" || boundary === ";" ||
             (tokens[start - 1]?.line < tokens[start].line &&
-             (classFieldEnd.test(boundary) || (boundary === at(start - 2) && /^[+-]$/.test(boundary)))));
+             ((classFieldEnd.test(boundary) &&
+               (!classFieldContinuations.has(boundary) || [".", "?.", "#"].includes(beforeBoundary))) ||
+              (boundary === beforeBoundary && /^[+-]$/.test(boundary)))));
           if (boundary === "{" || (frame.kind === "object" && boundary === ",") || classBoundary) {
             methods.set(index, start);
           }
