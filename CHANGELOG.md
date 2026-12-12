@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Split pure validation and reporting helpers across existing modules in
+  `openspec-delivery` 1.24.23 (`openspec-development` 1.24.23), retaining all 45 files.
+
 - Separate Git parsing, usage accounting and native diagnostics in `autonomous-implementation-review` 0.38.20
   (`autonomous-orchestration` 1.28.20) while retaining all 44 packaged files.
 

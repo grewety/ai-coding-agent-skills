@@ -1,20 +1,24 @@
+import { linkSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { candidate, commit, committedDocument, exactTree, goalSnapshot, planning, proveTaskCompletion, verifyCandidateAdrs } from "./change-guard.mjs";
 import { verifyPrFixLineage, verifyRebaseReview, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
 import { capabilitySpec, planningLayout } from "./planning-inventory.mjs";
 import { readBounded, separate, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { privateRecords, sealedObservation } from "./operator-records.mjs";
-import { linkSync, unlinkSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
-import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { gitEnvironment } from "./git-environment.mjs";
 import { verifyWaivedReceiptAuthority, waivedReceiptKind, waivedReceiptProvenance, verifyWaivedFindings } from "./waived-receipt.mjs";
 import { checkPromotion } from "./records-maintenance.mjs";
-
-export { archivePromotionState, checkPromotion, stampPromotedSpecs } from "./records-maintenance.mjs";
+import { acceptedFixReadiness, verifyDirectInputs, receiptGateRows, receiptParent,
+  verifyDirectFix, verifyDirectAncestor } from "./waived-receipt.mjs";
 
 import { need, parseClosureTree, verifyDirectRows,
   verifyClosurePaths, verifyLocalReview, verifyDirectCustody, verifyDirectAuthority, verifySealAuthority } from "./delivery-evaluation.mjs";
+
+export { acceptedFixReadiness, verifyDirectInputs, receiptGateRows, receiptParent,
+  verifyDirectFix, verifyDirectAncestor } from "./waived-receipt.mjs";
+export { archivePromotionState, checkPromotion, stampPromotedSpecs } from "./records-maintenance.mjs";
 
 // Compare both entire trees for exact relocation and the pinned receipt.
 export function verifyRecordOnlyClosure({ repo, change, verified, head, archive, receiptPath, receiptSha256 }) {
@@ -103,9 +107,7 @@ export async function finishPrFixReadiness(input, result, ref, verifyHandover, o
       await verifyPrFixLineage(input, ref, verifyHandover,
         { ...options, acceptedAncestorGate: result.gateReference, approvedTaskGates: result.approvedTaskGates,
           requireAcceptedTaskIds: true, acceptedTaskIds: result.acceptedTaskIds });
-    need(result.head === proof.reviewedAncestor && result.gateReference === proof.ancestorGate &&
-      options.reviewReference === proof.ancestorReview.reference, "Accepted ancestor review or gates differ");
-    return { ...readiness, prFixLineage: proof, ...(proof.ancestorReview.reviewProof ? { reviewProof: proof.ancestorReview.reviewProof } : {}), ...(gateAuthority ? { gateAuthority } : {}) };
+    return acceptedFixReadiness(readiness, result, options, proof, gateAuthority);
   } catch (error) {
     return { ...readiness, ready: false, predicate: "FULL_EXACT_HEAD_REVIEW_REQUIRED", issue: error.message };
   }
@@ -141,14 +143,9 @@ export async function directEditReview({ request, custody, identity, records, po
       ...(completion ? { requireAcceptedTaskIds: true, acceptedTaskIds: completion.taskIds } : {}),
     });
     const proof = lineage.proof;
-    need(proof.finalGate === gate.reference && (!completion || proof.reviewedAncestor === completion.reviewedParent &&
-      proof.acceptanceChild === completion.acceptanceChild && JSON.stringify(proof.taskIds) === JSON.stringify(completion.taskIds)),
-    'Direct-edit PR-fix lineage differs from completion or final gates');
+    verifyDirectFix(proof, gate, completion);
     verifyIntegration(request, proof, integrated, verified);
-    need(proof.ancestorReview.session === custody.implementationReview.session &&
-      proof.ancestorReview.reference === custody.implementationReview.reference &&
-      stableJson(proof.ancestorReview.reviewProof) === stableJson(custody.implementationReview.reviewProof),
-      'Direct-edit ancestor review differs from the retained review');
+    verifyDirectAncestor(proof, custody);
     return { reviewProof: proof.ancestorReview.reviewProof, completion, prFix: lineage };
   }
   const head = completion?.reviewedParent ?? request.head;
@@ -172,10 +169,7 @@ export async function directEditReadiness(input, verifyHandover) {
       return readiness.ready ? { ...readiness, rebaseLineage: rebase, gateReference: rebase.successorGate } : readiness;
     }
     const { repo, head, plan, change, base, review, parentGate, childGate, acceptedTaskIds } = input;
-    need(input.mode === 'goal-first' && repo === input.workspace && typeof verifyHandover === 'function' && Array.isArray(acceptedTaskIds) &&
-      acceptedTaskIds.length > 0 && review && parentGate && childGate, 'Missing direct-edit local evidence');
-    need(['verifier', 'request', 'expect', 'exportDirectory', 'output'].every((key) =>
-      typeof review[key] === 'string' && separate(repo, review[key])), 'Direct-edit review evidence overlaps the implementation');
+    verifyDirectInputs(input, verifyHandover);
     const snapshot = candidate(input, false), goal = goalSnapshot(repo, plan, change, base);
     need(goal.digest === input['expect-plan'] && snapshot.tasksComplete, 'Direct-edit candidate identity differs');
     const frozen = planning(repo, plan, change, snapshot.customPlanning);
@@ -204,20 +198,13 @@ export async function directEditReadiness(input, verifyHandover) {
 function directGateRows(records, ref, revision) {
   need(ref?.file?.startsWith(records + path.sep), 'Direct-edit gate is outside records');
   const bytes = readBounded(ref.file); need(sha256(bytes) === ref.sha256, 'Direct-edit gate pin differs');
-  const run = JSON.parse(bytes);
-  const commands = run.kind === 'exact-gate-bundle' ? run.results.map(({ record }) => record) :
-    run.kind === 'disposable-gate-run' ? run.commands.slice(run.bootstrapCount) : null;
-  need(Array.isArray(commands) && commands.length && commands.every((record) => record?.complete && record.revision === revision &&
-    Array.isArray(record.argv) && Number.isInteger(record.exitStatus)), 'Direct-edit gate records are incomplete');
-  return commands.map((record) => ({ command: record.argv.join(' '), argv: record.argv,
-    commit: revision, exitCode: record.exitStatus, evidence: ref.file }));
+  return receiptGateRows(JSON.parse(bytes), ref, revision);
 }
 
 // Called after direct custody replay verifies the gate bundles.
 function directReceiptGates(custody, request, replay, verified, records) {
   const lineage = custody.prFixLineage ? sealedObservation(custody.prFixLineage) : null;
-  const parent = replay.rebase?.reviewedHead ?? replay.completion?.reviewedParent ?? replay.prFix?.proof.reviewedAncestor ?? request.head;
-  const parentRef = replay.rebase?.oldGate ?? lineage?.ancestorGate ?? custody.taskCompletion?.reviewedGate ?? custody.implementationGate;
+  const { parent, parentRef } = receiptParent(custody, request, replay, lineage);
   return { parent, reviewGates: directGateRows(records, parentRef, parent),
     integratedGates: directGateRows(records, custody.integratedGate, verified) };
 }

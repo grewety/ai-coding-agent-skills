@@ -10,16 +10,19 @@ import { planningBudget, planningLayout, planningLimits, safePlanningPath, inten
 import { readBounded, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { createPrFixRange } from "./pr-fix-lineage.mjs";
 import { createPlanningInventory, guardReceiptOptions, parseGuardArguments, verifyMechanicalCompanions } from "./delivery-preflight.mjs";
-import { goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
+import { goalContentPaths, goalContentDigest, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
 
 import { checkoutObservation, ignoredOutputs } from "./change-workspace.mjs";
-export { checkoutObservation, standaloneCheckoutObservation } from "./change-workspace.mjs";
 
 import { archivePattern, archivesIn, isRegular, verifyArchiveEdge } from "./adr-guard.mjs";
 import { confineAdrDraft, createAdrGuard } from "./adr-guard.mjs";
 
 import { need as requireThat, text, parseGuardTree, verifyTaskEdits,
   verifyEvidenceIdentity, verifyEvidenceReview, verifyReceiptCustody, verifyReceiptReview, verifyReceiptGates } from "./delivery-evaluation.mjs";
+
+export { goalContentPaths, goalContentDigest } from "./delivery-control.mjs";
+export { checkoutObservation, standaloneCheckoutObservation } from "./change-workspace.mjs";
+
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const decode = (bytes, message) => {
   try { return decoder.decode(bytes); } catch { throw new Error(message); }
@@ -109,26 +112,8 @@ function goalContractContentDigestImpl(repo, ref, change, policyRevision, target
   ancestor(repo, policyRevision, ref);
   const snapshot = planning(repo, ref, change, Boolean(policy.lowTouch));
   const goal = goalSnapshot(repo, ref, change, policyRevision, snapshot);
-  const layout = planningLayout(change);
-  const proposal = `${layout.directory}/proposal.md`;
-  const task = `${layout.directory}/tasks.md`;
-  // Preserve legacy content identity before packet-cap adoption.
-  const isDelta = (file) => file.startsWith(`${layout.specs}/`);
-  const paths = Object.keys(snapshot.inputs).filter((file) => policy.intentAdr || policy.lowTouch?.maxPackets !== undefined ||
-    file === proposal || file === task || isDelta(file)).sort();
-  requireThat(paths.includes(proposal) && paths.includes(task) && paths.some(isDelta),
-    "Incomplete Goal Contract content inventory");
-  const tree = entries(repo, ref, paths);
-  const files = paths.map((file) => {
-    const entry = tree.get(file);
-    requireThat(entry?.type === "blob" && ["100644", "100755"].includes(entry.mode), "Invalid Goal Contract content file");
-    return { path: file, mode: entry.mode, sha256: file === task ? snapshot.normalizedTasksSha256 : snapshot.inputs[file] };
-  });
-  const { contract } = goal;
-  return sha256(stableJson({ domain: "openspec-goal-contract-content-v1", change, files, contract,
-    policy: { goalFirstOptIn: policy.goalFirstOptIn, delegatedRuntime: policy.delegatedRuntime,
-      proposeToFreeze: policy.proposeToFreeze, lowTouch: policy.lowTouch ?? null,
-      directReviewer: policy.directReviewer ?? false, proofLevel: policy.proofLevel ?? null, markers: policy.contractMarkers } }));
+  const paths = goalContentPaths(change, snapshot, policy);
+  return goalContentDigest(change, snapshot, policy, goal.contract, paths, entries(repo, ref, paths));
 }
 export function changedFiles(repo, before, after) {
   return git(repo, "diff-tree", "--no-commit-id", "--no-renames", "--name-only", "-r", "-z", before, after).split("\0").filter(Boolean).sort();

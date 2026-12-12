@@ -317,3 +317,40 @@ if (isMain()) {
   try { writeFileSync(1, `${JSON.stringify({ ok: true, ...main() })}\n`); }
   catch (error) { writeFileSync(1, `${JSON.stringify({ ok: false, error: error.message })}\n`); process.exitCode = 1; }
 }
+
+export function verifyRebaseIdentity(oldPlan, oldHead, newPlan, newHead) {
+  const oid = (value) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value ?? '');
+  requireThat([oldPlan, oldHead, newPlan, newHead].every(oid) && oldPlan !== oldHead && newPlan !== newHead,
+    'Invalid rebase comparison identity');
+}
+
+export function parseRebaseComparison(output) {
+  const lines = output.split('\n').filter(Boolean);
+  requireThat(lines.length > 0 && lines.every((line) => /^\s*\d+:\s+[a-f0-9]+\s+[=!]\s+\d+:\s+[a-f0-9]+\s/.test(line)),
+    'Rebase range-diff contains changed or unmatched commits');
+  return lines;
+}
+
+export function rebaseCommitPair(line, oldCommits, newCommits) {
+  const mapping = /^\s*(\d+):\s+[a-f0-9]+\s+[=!]\s+(\d+):/.exec(line);
+  requireThat(mapping && Number(mapping[1]) === Number(mapping[2]), 'Rebase commit order differs');
+  const index = Number(mapping[1]) - 1, oldCommit = oldCommits[index], newCommit = newCommits[index];
+  requireThat(oldCommit && newCommit, 'Rebase commit mapping is incomplete');
+  return { oldCommit, newCommit };
+}
+
+export function prFixDiffArgs(previous, revision, files) {
+  requireThat(files.length > 0 && files.length <= 256 && files.every(safePlanningPath), "Unsafe or empty PR-fix edge");
+  return ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+    "--no-relative", "--diff-algorithm=myers", "--no-indent-heuristic", "--full-index",
+    "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", previous, revision, "--"];
+}
+
+export function verifyFixPostimages(files, before, after) {
+  requireThat(files.every((file) => before[file] && after[file] && before[file].mode === after[file].mode &&
+    before[file].oid !== after[file].oid), "Targeted PR-fix cannot change file mode or topology");
+}
+
+export function samePaths(files, all) {
+  return JSON.stringify(files) === JSON.stringify([...new Set(all)].sort());
+}
