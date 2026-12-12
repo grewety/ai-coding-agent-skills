@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkPromotion } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 import { checkModifiedSpecSemantics } from "../scripts/spec-semantic-lint.mjs";
+import { projectSpec } from "../scripts/project-openspec-spec.mjs";
 import { validateMetadata } from "../scripts/validate-openspec-metadata.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -38,13 +39,13 @@ function invoke(repo, ...args) {
 const currentSpecs = path.join(root, "openspec", "specs");
 
 function modifiedSpecFailures(before, after, {
-  file = `openspec/changes/${change}/specs/example/spec.md`, name = "Example", ...options
+  file = `openspec/changes/${change}/specs/example/spec.md`, name = "Example", preamble = "", ...options
 } = {}) {
   const requirement = "\n\n### Requirement: " + name + "\n\n";
   const failures = [];
   const clean = checkModifiedSpecSemantics(
     "## Requirements" + requirement + before,
-    "## MODIFIED Requirements" + requirement + after,
+    preamble + "## MODIFIED Requirements" + requirement + after,
     file,
     { fail: message => failures.push(message), ...options },
   );
@@ -120,6 +121,25 @@ test("modified requirement statements preserve their normative keyword", () => {
   }
 });
 
+test("a named normative switch in the delta preamble stays out of the projected spec", () => {
+  const before = "The system MUST retain the label.";
+  const after = "The system SHALL retain the label.";
+  const annotation = "<!-- switch-normative: Example -->";
+  const preamble = "# Delta\n\n" + annotation + "\n\n";
+  assert.deepEqual(modifiedSpecFailures(before, after, { preamble }), []);
+  const requirement = "## Requirements\n\n### Requirement: Example\n\n";
+  const base = "# Example\n\n" + requirement + before + "\n";
+  const delta = preamble + requirement.replace("## Requirements", "## MODIFIED Requirements") + after;
+  assert.equal(projectSpec(base, delta, change, "example"), base.replace(before, after));
+  for (const invalid of [
+    annotation.replace("Example", "Other"), "`" + annotation + "`", "``" + annotation + "``",
+    "```md\n" + annotation + "\n```", "~~~\n" + annotation + "\n~~~", "## Purpose\n" + annotation,
+  ]) {
+    assert.deepEqual(modifiedSpecFailures(before, after, { preamble: invalid + "\n\n" }),
+      ["Introduced normative keyword SHALL; use MUST as in the base requirement or add " + annotation]);
+  }
+});
+
 test("unclosed backticks cannot hide normative keywords or falsify only counts across lines", () => {
   const normative = ["Introduced normative keyword MUST; use SHALL as in the base requirement or add <!-- switch-normative: Example -->"];
   const only = ["Dropped 'only' in requirement body; restore it or add <!-- drop-only: Example -->"];
@@ -158,6 +178,20 @@ test("modified requirements preserve standalone only counts in each matched bloc
   assert.deepEqual(modifiedSpecFailures(before, before.replace("ONLY changes", "onlyOnce changes")), [expected[1]]);
   assert.deepEqual(modifiedSpecFailures(before, after + "<!-- only --> and `only`"), expected);
   assert.deepEqual(modifiedSpecFailures(before, after + "`<!-- drop-only: Log changes -->`"), expected);
+});
+
+test("comment-distinguished scenarios need separate drop-only annotations", () => {
+  const annotation = "<!-- drop-only: Log -->";
+  for (const first of ["Log", "Log <!-- first -->"]) {
+    const second = "Log <!-- second -->";
+    const scenario = name => "#### Scenario: " + name + "\n\n- **THEN** it logs changes.\n";
+    const after = scenario(first) + scenario(second);
+    const before = after.replaceAll("logs changes", "logs only changes");
+    const expected = [first, second].map(name => "Dropped 'only' in scenario " + name + "; restore it or add " + annotation);
+    assert.deepEqual(modifiedSpecFailures(before, after), expected);
+    assert.deepEqual(modifiedSpecFailures(before, after + annotation), [expected[0]]);
+    assert.deepEqual(modifiedSpecFailures(before, scenario(first) + annotation + "\n" + scenario(second)), [expected[1]]);
+  }
 });
 
 test("same-named requirements and scenarios each need their own drop-only annotation", () => {
