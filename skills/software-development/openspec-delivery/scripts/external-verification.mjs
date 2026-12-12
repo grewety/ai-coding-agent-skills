@@ -1,13 +1,17 @@
-import { zeroTrigger } from "./low-touch-policy.mjs";
-// Verification boundary decisions. No vendor calls, tunnel process or automation trigger.
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { zeroTrigger } from "./low-touch-policy.mjs";
 import { captureCommand } from "./evidence-cli.mjs";
 import { ancestor } from "./change-guard.mjs";
 import { paidFinishTrigger, zeroCostRetryTrigger } from "./finish-trigger-credits.mjs";
 import { need, observed } from "./operator-records.mjs";
 import { readBounded, scopedPath, sha256, stableJson, verifyCapture } from "./evidence-retention.mjs";
+import { finishTimestamp as time, prUrl } from "./delivery-evaluation.mjs";
+import { protectedCheckDecision, protectedFinishResult as result, protectedFinishStop as stop, uiAcceptanceDecision } from "./operator-status.mjs";
+import { incompleteCheckRollup, watchSha } from "./delivery-status.mjs";
+export { incompleteCheckRollup, watchSha, rollupSnapshot, runSnapshot } from "./delivery-status.mjs";
+export { protectedCheckDecision, uiAcceptanceDecision };
 
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -190,50 +194,6 @@ export function triggerScope({ id, repository, event, target, configurationSha25
   return "trigger:" + stableJson({ id, repository, event, target, configurationSha256, exposure, costUsd, kind });
 }
 
-const localUrl = (value) => {
-  try {
-    const url = new URL(value);
-    return ["http:", "https:"].includes(url.protocol) && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname) &&
-      !url.username && !url.password;
-  } catch { return false; }
-};
-function previewUrl(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password && !localUrl(value) ? url.href : null;
-  } catch { return null; }
-}
-export function uiAcceptanceDecision({ declaration, local, preview, candidate, requirePreviewUrl = false }) {
-  if (declaration === null) return { action: "not-declared", reason: null };
-  if (!sha(candidate) || typeof declaration?.localTryOut !== "boolean" || typeof declaration.deployPreview !== "boolean" ||
-      !Array.isArray(declaration.interactions) || !declaration.interactions.every((item) => text(item?.role) && text(item?.name)) ||
-      new Set(declaration.interactions.map(stableJson)).size !== declaration.interactions.length) {
-    return { action: "stop", reason: "UI_DECLARATION_INVALID" };
-  }
-  if (declaration.localTryOut || declaration.interactions.length) {
-    if (local?.candidate !== candidate || !localUrl(local.url) || local.localOnly !== true ||
-        (declaration.localTryOut && local.tryOutPassed !== true) || !Array.isArray(local.interactions) ||
-        !declaration.interactions.every(({ role, name }) => local.interactions.some((item) =>
-          item.role === role && item.name === name && item.matchedBy === "accessible-name" && item.passed === true))) {
-      return { action: "queue", reason: "LOCAL_UI_ACCEPTANCE_PENDING" };
-    }
-  }
-  if (declaration.deployPreview) {
-    if (!text(preview?.authorityReference) || preview.candidate !== candidate || preview.verified !== true ||
-        preview.separateGrant !== true || preview.artifactOnly !== true) return { action: "queue", reason: "PREVIEW_AUTHORITY_PENDING" };
-    const url = previewUrl(preview.url);
-    if (preview.deployment === "failed" || preview.rejected === true) {
-      return { action: "pause", reason: "PREVIEW_FAILED", ...(url ? { previewUrl: url } : {}) };
-    }
-    if (requirePreviewUrl && !url) return { action: "queue", reason: "PREVIEW_URL_UNVERIFIED" };
-    if (preview.reviewed !== true || !text(preview.reviewReference) || preview.reviewReference === preview.authorityReference ||
-        (requirePreviewUrl && (preview.deployment !== "passed" || preview.reviewedUrl !== url))) {
-      return { action: "pause", reason: "PREVIEW_REVIEW_PENDING", ...(url ? { previewUrl: url } : {}) };
-    }
-  }
-  return { action: "accepted", reason: null };
-}
-
 const maxProbeCommands = 8;
 const maxProbeTime = 120_000;
 export async function discovery(request) {
@@ -282,11 +242,7 @@ export async function discovery(request) {
 }
 
 // Protected check and publication decisions share the external evidence policy.
-import { finishTimestamp as time, prUrl } from "./delivery-evaluation.mjs";
 const readbackWindow = 60_000;
-const result = (action, reason = null, fields = {}) => ({ schemaVersion: 1, action, reason,
-  remoteWrites: false, profileWrites: false, ...fields });
-const stop = (reason, fields) => result("pause", reason, fields);
 
 export { bound as finishObservationBound, readbackWindow as finishReadbackWindow, time as finishTimestamp,
   result as protectedFinishResult, stop as protectedFinishStop };
@@ -296,48 +252,6 @@ function bound(observation, identity, grant) {
 }
 
 export { prUrl };
-
-function checkIds(entries) {
-  return Array.isArray(entries) && entries.every(text) && new Set(entries).size === entries.length;
-}
-
-// The orchestrator normalizes complete official branch protection and ruleset
-// reads. Check IDs include the app/source identity where protection names it.
-export function protectedCheckDecision({ pr, head, protection, checks, review, optionalDisposition, deadline, now }) {
-  const fields = { pr: pr.url, head, deadline, required: [], optional: [] };
-  if (pr.head !== head) return stop("PR_HEAD_CHANGED", { ...fields, observedHead: pr.head });
-  if (!Number.isFinite(time(deadline)) || !Number.isFinite(now)) return stop("PROTECTED_WAIT_UNVERIFIED", fields);
-  const current = (value) => observed(value) && value.pullRequest === pr.url && value.head === head &&
-    time(value.observedAt) >= time(pr.observedAt) && time(value.observedAt) <= now;
-  const sources = [protection?.branchProtection, protection?.rulesets];
-  if (!current(protection) || protection.target !== pr.target || protection.routeVerified !== true ||
-      !sources.every((source) => current(source) && source.complete === true && checkIds(source.required)) ||
-      !current(checks) || checks.complete !== true || !Array.isArray(checks.entries) ||
-      !checkIds(checks.entries.map((entry) => entry?.id)) ||
-      checks.entries.some((entry) => entry.head !== head ||
-        !["pending", "passed", "failed", "stalled"].includes(entry.state))) {
-    return stop("REQUIRED_PROTECTION_OR_CHECKS_UNVERIFIED", fields);
-  }
-  const required = [...new Set(sources.flatMap((source) => source.required))].sort();
-  const byId = new Map(checks.entries.map((entry) => [entry.id, entry]));
-  fields.required = required.map((id) => ({ id, state: byId.get(id)?.state ?? "missing" }));
-  fields.optional = checks.entries.filter(({ id }) => !required.includes(id)).map(({ id, state }) => ({ id, state }));
-  fields.references = [pr.reference, protection.reference, ...sources.map(({ reference }) => reference), checks.reference];
-  if (fields.required.some(({ state }) => state === "failed")) return stop("REQUIRED_CHECK_FAILED", fields);
-  if (!current(review) || review.complete !== true || !["passed", "human-required", "failed", "pending"].includes(review.state) ||
-      !["ready", "pending", "blocked"].includes(pr.mergeability)) return stop("REVIEW_OR_MERGEABILITY_UNVERIFIED", fields);
-  fields.references.push(review.reference);
-  if (["human-required", "failed"].includes(review.state) || pr.mergeability === "blocked") return stop("PROTECTED_HUMAN_ACTION_PENDING", fields);
-  const stalled = fields.optional.filter(({ state }) => state === "stalled").map(({ id }) => id).sort();
-  if (stalled.length && !(current(optionalDisposition) && optionalDisposition.decision === "proceed-without" &&
-      same(optionalDisposition.ids, stalled))) return stop("OPTIONAL_CHECK_DISPOSITION_PENDING", fields);
-  if (now >= time(deadline)) return stop("PROTECTED_WAIT_EXPIRED", fields);
-  if (fields.required.some(({ state }) => state !== "passed") || review.state === "pending" || pr.mergeability === "pending") {
-    return result("watch", "PROTECTED_CHECKS_PENDING", { ...fields,
-      pollAt: new Date(Math.min(time(deadline), time(pr.observedAt) + 15_000)).toISOString() });
-  }
-  return result("merge-ready", null, fields);
-}
 
 function eventInventory(entry, identity, grant, head, policy, events, notBefore, now, bundledTrigger) {
   return events.map(([event, target]) => standingTriggerDecision({ ...entry.eventInventories?.[event],
@@ -448,9 +362,6 @@ export function publication(identity, grant, remote, chapter, head, retained, no
   return { decision: protectedDecision };
 }
 
-export const watchSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
-export const incompleteCheckRollup = 'Incomplete check-run rollup';
-
 export async function pollPullRequest(input, { observe, now = Date.now,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   const { repository, number, head, timeoutMs, intervalMs, settleAll = false, requiredChecks } = input;
@@ -539,19 +450,6 @@ export function isTransientPollError(error) {
   if (status) return ['499', '502', '503', '504'].includes(status);
   return /^(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN)$/.test(error.code) ||
     /\b(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN)\b|TLS handshake timeout|(?:^|:\s*)EOF\s*$/i.test(stderr);
-}
-
-export function rollupSnapshot(items) {
-  need(Array.isArray(items) && items.every((item) => item?.__typename === 'CheckRun' ||
-    item?.__typename === 'StatusContext'), 'Missing or invalid check rollup');
-  return items.map((item) => JSON.stringify(item.__typename === 'CheckRun'
-    ? ['CheckRun', item.name, item.detailsUrl || null, item.status, item.conclusion || null]
-    : ['StatusContext', item.context, item.targetUrl || null, item.state])).sort();
-}
-
-export function runSnapshot(runs) {
-  return runs.map((run) => JSON.stringify([run.id, run.head_sha, run.name, run.details_url || null,
-    run.status, run.conclusion, run.started_at, run.completed_at])).sort();
 }
 
 export function selectChecks(named, head, requiredChecks, all) {

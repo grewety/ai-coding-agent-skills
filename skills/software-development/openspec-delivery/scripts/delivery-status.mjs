@@ -304,3 +304,111 @@ export function proposalStatus(change, result) {
   if (result.reason) base.stopPredicate = /^[A-Z_]+$/.test(result.reason) ? result.reason : "PLANNING_CONVERGENCE_STOPPED";
   return base;
 }
+
+// Normalize GitHub observations without performing any requests.
+export const watchSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+export const incompleteCheckRollup = 'Incomplete check-run rollup';
+export function rollupSnapshot(items) {
+  need(Array.isArray(items) && items.every((item) => item?.__typename === 'CheckRun' ||
+    item?.__typename === 'StatusContext'), 'Missing or invalid check rollup');
+  return items.map((item) => JSON.stringify(item.__typename === 'CheckRun'
+    ? ['CheckRun', item.name, item.detailsUrl || null, item.status, item.conclusion || null]
+    : ['StatusContext', item.context, item.targetUrl || null, item.state])).sort();
+}
+
+export function runSnapshot(runs) {
+  return runs.map((run) => JSON.stringify([run.id, run.head_sha, run.name, run.details_url || null,
+    run.status, run.conclusion, run.started_at, run.completed_at])).sort();
+}
+
+const validRunIdentity = (run, head) => run?.head_sha === head && Number.isSafeInteger(run.id) && run.id > 0;
+
+export function parseCheckRuns(stdout, head, verifyIdentity) {
+  const pages = stdout.trim().split('\n').map((line) => JSON.parse(line));
+  need(pages.length > 0 && pages.every((page) => Array.isArray(page.check_runs) &&
+    Number.isSafeInteger(page.total_count) && page.total_count === pages[0].total_count), 'Incomplete check-run readback');
+  const runs = pages.flatMap((page) => page.check_runs);
+  need(runs.length === pages[0].total_count, 'Incomplete check-run pagination');
+  if (verifyIdentity) {
+    need(runs.every((item) => validRunIdentity(item, head)) &&
+      new Set(runs.map((item) => item.id)).size === runs.length, 'Ambiguous or stale check-run readback');
+  }
+  return runs;
+}
+
+const checkState = (item) => {
+  if (item.__typename === 'StatusContext') return ({ SUCCESS: 'success', FAILURE: 'failure', ERROR: 'failure', PENDING: 'pending', EXPECTED: 'pending' })[item.state];
+  if (item.__typename !== 'CheckRun') return undefined;
+  if (item.status !== 'COMPLETED') return ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(item.status) ? 'pending' : undefined;
+  return ({ SUCCESS: 'success', SKIPPED: 'skipped', NEUTRAL: 'skipped', FAILURE: 'failure', CANCELLED: 'failure', TIMED_OUT: 'failure', ACTION_REQUIRED: 'failure', STARTUP_FAILURE: 'failure', STALE: 'failure' })[item.conclusion];
+};
+
+export function checkRollup(value, head) {
+  need(Array.isArray(value.statusCheckRollup), 'Missing check rollup');
+  const checks = value.statusCheckRollup.map(checkState);
+  if (head !== undefined && value.headRefOid !== head) return { head: value.headRefOid, checks };
+  return { head: value.headRefOid, checks, checkRunCount: value.statusCheckRollup.filter(isCheckRun).length };
+}
+
+const isCheckRun = (item) => item.__typename === 'CheckRun';
+
+export function reconcileCheckRuns(value, observation, runs, settleAll) {
+  const { checkRunCount } = observation;
+  const checks = observation.checks.slice();
+  const namedChecks = value.statusCheckRollup.map((item, index) => ({ name: item.name ?? item.context, state: checks[index],
+    ...(item.detailsUrl ? { detailsUrl: item.detailsUrl } : {}) }));
+  const duplicates = namedChecks.filter((item) => namedChecks.filter((other) => other.name === item.name).length > 1);
+  const verifiedRollup = value.statusCheckRollup.slice();
+  if (settleAll || checkRunCount) {
+    let incompleteRollup = runs.length !== checkRunCount;
+    need(settleAll || !incompleteRollup, incompleteCheckRollup);
+    const identified = new Set();
+    for (const check of settleAll ? namedChecks.filter((_check, i) => isCheckRun(verifiedRollup[i])) : duplicates) {
+      const matches = runs.filter((run) => run.name === check.name &&
+        (check.detailsUrl ? run.details_url === check.detailsUrl : settleAll));
+      if (settleAll && matches.length === 0) {
+        incompleteRollup = true;
+        continue;
+      }
+      need(matches.length === 1 && validRunIdentity(matches[0], value.headRefOid) && !identified.has(matches[0].id),
+        'Ambiguous or stale check-run readback');
+      if (settleAll) {
+        const index = namedChecks.indexOf(check);
+        const run = matches[0];
+        verifiedRollup[index] = { ...verifiedRollup[index],
+          status: run.status?.toUpperCase(), conclusion: run.conclusion?.toUpperCase() };
+        checks[index] = check.state = checkState(verifiedRollup[index]);
+      }
+      identified.add(matches[0].id);
+      check.head = matches[0].head_sha;
+      check.runId = String(matches[0].id);
+    }
+    if (incompleteRollup) return { incompleteRollup, checks };
+  }
+  return { checks, namedChecks, verifiedRollup };
+}
+
+export function reviewThreadPage(stdout, previousIds, cursor) {
+  const seen = new Set(previousIds);
+  const unresolvedThreads = [];
+  const data = JSON.parse(stdout);
+  const threads = data.data?.repository?.pullRequest?.reviewThreads;
+  need(!data.errors && Array.isArray(threads?.nodes) && typeof threads.pageInfo?.hasNextPage === 'boolean', 'Incomplete review-thread readback');
+  for (const thread of threads.nodes) {
+    need(typeof thread.id === 'string' && !seen.has(thread.id) && typeof thread.isResolved === 'boolean' &&
+      typeof thread.isOutdated === 'boolean' && Array.isArray(thread.comments?.nodes) && thread.comments.pageInfo?.hasNextPage === false,
+      'Incomplete review-thread data');
+    seen.add(thread.id);
+    if (!thread.isResolved) {
+      need(thread.comments.nodes.length > 0 && thread.comments.nodes.every((comment) => typeof comment.url === 'string' &&
+        (comment.commit === null || watchSha(comment.commit?.oid))), 'Incomplete review-thread comments');
+      unresolvedThreads.push({ id: thread.id, path: thread.path, line: thread.line, isOutdated: thread.isOutdated,
+        url: thread.comments.nodes[0].url, commitOid: thread.comments.nodes[0].commit?.oid ?? null,
+        comments: thread.comments.nodes.map((comment) => ({ url: comment.url, commitOid: comment.commit?.oid ?? null })) });
+    }
+  }
+  if (threads.pageInfo.hasNextPage) {
+    need(typeof threads.pageInfo.endCursor === 'string' && threads.pageInfo.endCursor && threads.pageInfo.endCursor !== cursor, 'Invalid review-thread cursor');
+  }
+  return { seen, unresolvedThreads, cursor: threads.pageInfo.hasNextPage ? threads.pageInfo.endCursor : null };
+}

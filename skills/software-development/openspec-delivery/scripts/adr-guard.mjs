@@ -1,4 +1,4 @@
-import { intentAdrAdopted, intentDriven, planningBudget, planningLayout, requireAdrInventory, verifyAdrInventory } from "./planning-inventory.mjs";
+import { intentAdrAdopted, intentDriven, planningBudget, planningLayout, requireAdrInventory, verifyAdrInventory, validCapabilityPath } from "./planning-inventory.mjs";
 
 const numbered = /^adr\/([0-9]{4})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 const need = (condition, message) => { if (!condition) throw new Error(message); };
@@ -287,4 +287,169 @@ export function createAdrGuard({ entries, committedDocument: read }) {
       }
     },
   };
+}
+
+// Verify promoted requirements and the committed archive transition.
+const requirementMark = /^### Requirement: (\S.*)$/;
+const operationMark = /^## (ADDED|MODIFIED|REMOVED|RENAMED) Requirements$/;
+
+// Match only real headings. Fenced examples may contain OpenSpec-like headings.
+function headings(source) {
+  const lines = source.replace(/\r\n/g, "\n").split("\n");
+  const found = [];
+  let fence = null;
+  let comment = false;
+  for (const [index, line] of lines.entries()) {
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
+      continue;
+    }
+    if (comment) { if (line.includes("-->")) comment = false; continue; }
+    if (line.trimStart().startsWith("<!--")) { comment = !line.includes("-->"); continue; }
+    if (mark) { fence = mark[1]; continue; }
+    if (/^#{1,3} /.test(line)) found.push({ index, heading: line.trimEnd() });
+  }
+  need(!fence && !comment, "Unclosed Markdown block");
+  return found.map(({ index, heading }, i) => ({ heading, body: lines.slice(index + 1, found[i + 1]?.index)
+    .join("\n").replace(/^\n+|\n+$/g, "").trimEnd() }));
+}
+
+export function specIdentity(source, capability) {
+  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
+  need(match, "Missing current-spec identity frontmatter");
+  const entries = new Map();
+  for (const line of match[1].split(/\r?\n/)) {
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    const field = /^([a-z_]+):[ \t]+([a-z0-9/-]+)(?:[ \t]+#.*)?[ \t]*$/.exec(line.trimEnd());
+    need(field && !entries.has(field[1]), "Invalid or duplicate current-spec metadata field");
+    entries.set(field[1], field[2]);
+  }
+  need(entries.size === 3 && entries.get("metadata_version") === "1" && entries.get("artifact") === "spec" &&
+    entries.get("capability") === capability, "Current-spec identity metadata does not match the capability");
+  return match[0].length;
+}
+
+function currentSpec(source, capability) {
+  const requirements = new Map();
+  for (const section of headings(source.slice(specIdentity(source, capability)))) {
+    const req = requirementMark.exec(section.heading);
+    if (!req) continue;
+    need(section.body && !requirements.has(req[1]), `Empty or duplicate current requirement: ${req[1]}`);
+    requirements.set(req[1], section.body);
+  }
+  // A valid capability may have its last requirement removed.
+  return requirements;
+}
+
+function operations(source) {
+  const results = [];
+  let action = null;
+  for (const section of headings(source)) {
+    const operation = operationMark.exec(section.heading);
+    if (operation) {
+      action = operation[1];
+      if (action === "RENAMED") {
+        const lines = section.body.split("\n").filter((line) => line.trim());
+        need(lines.length > 0 && lines.length % 2 === 0, "Incomplete requirement rename");
+        for (let i = 0; i < lines.length; i += 2) {
+          const from = /^[-*] FROM: `?### Requirement: ([^`]+)`?$/.exec(lines[i])?.[1]?.trim();
+          const to = /^[-*] TO: `?### Requirement: ([^`]+)`?$/.exec(lines[i + 1])?.[1]?.trim();
+          need(from && to && from !== to, "Invalid FROM/TO requirement rename");
+          results.push({ action, name: from, to });
+        }
+      } else need(!section.body.trim(), `Unexpected text in ${action} Requirements section`);
+    } else {
+      const req = requirementMark.exec(section.heading);
+      if (req) {
+        need(action && action !== "RENAMED" && (action === "REMOVED" || section.body), `Invalid delta requirement: ${req[1]}`);
+        results.push({ action, name: req[1], body: section.body });
+      } else if (section.heading.startsWith("## ")) action = null;
+    }
+  }
+  need(results.length > 0 && new Set(results.map(({ name, action }) => `${action}:${name}`)).size === results.length,
+    "Empty or duplicate delta requirements");
+  return results;
+}
+
+export function checkPromotion({ capability, delta, current, previous }) {
+  need(validCapabilityPath(capability), "Invalid capability path");
+  const actual = currentSpec(current, capability);
+  const changes = operations(delta);
+  const renamedTo = new Map(changes.filter(({ action }) => action === "RENAMED").map((entry) => [entry.to, entry.name]));
+  const renamedFrom = new Set(renamedTo.values());
+  const replaced = new Set(changes.filter(({ action }) => action === "MODIFIED").map(({ name }) => name));
+  const parent = renamedTo.size ? currentSpec(previous, capability) : null;
+  need(renamedTo.size === renamedFrom.size && changes.filter(({ action }) => action === "RENAMED").length === renamedTo.size,
+    "Ambiguous requirement rename");
+  for (const { action, name, body, to } of changes) {
+    if (action === "ADDED" || action === "MODIFIED") {
+      need(actual.get(name) === body, `Requirement ${name} is missing or differs from the delta`);
+    } else {
+      need(!actual.has(name), `Requirement ${name} still exists`);
+      if (action === "RENAMED") need(parent.has(name) && actual.has(to) &&
+        (replaced.has(to) || actual.get(to) === parent.get(name)), `Renamed requirement ${to} differs from its source`);
+    }
+  }
+  return changes.length;
+}
+
+export function archivePromotionState({ capability, delta, current, previous }) {
+  const changes = operations(delta);
+  if (current === undefined) {
+    need(changes.every(({ action }) => action === "ADDED"), "A missing current spec can only receive added requirements");
+    return "pending";
+  }
+  const actual = currentSpec(current, capability);
+  const prior = previous === undefined ? null : currentSpec(previous, capability);
+  try {
+    checkPromotion({ capability, delta, current, previous });
+    return "promoted";
+  } catch {
+    // Proceed only when the entire delta can still be applied to its expected preimages.
+    const pending = changes.every(({ action, name, to }) => {
+      if (action === "ADDED") return !actual.has(name);
+      if (action === "RENAMED" && actual.has(to)) return false;
+      return actual.has(name) && prior?.get(name) === actual.get(name);
+    });
+    need(pending, `Partially promoted, conflicting or unpinned delta: ${capability}`);
+    return "pending";
+  }
+}
+
+export function archivePattern(change) {
+  return new RegExp(`^openspec/changes/archive/\\d{4}-\\d{2}-\\d{2}-${change}/`);
+}
+
+const sameEntry = (a, b) => Boolean(a && b && a.oid === b.oid && a.mode === b.mode && a.type === b.type);
+const isEvidence = (relative) => relative.startsWith("evidence/") && /\.(?:json|md|txt|log)$/.test(relative);
+export const isRegular = (entry) => entry?.mode === "100644" && entry.type === "blob";
+export function archivesIn(tree, change) {
+  const pattern = archivePattern(change);
+  return [...new Set([...tree.keys()].filter((file) => pattern.test(file)).map((file) => file.match(pattern)[0]))];
+}
+// One commit edge may only add new evidence or move the package into one archive.
+export function verifyArchiveEdge(before, after, change, label) {
+  const active = `${planningLayout(change).directory}/`;
+  const pattern = archivePattern(change);
+  for (const file of new Set([...before.keys(), ...after.keys()])) {
+    const old = before.get(file);
+    const current = after.get(file);
+    if (sameEntry(old, current)) continue;
+    const reject = () => { throw new Error(`Unverified target content: ${file} (${label})`); };
+    if (file.startsWith(active)) {
+      const relative = file.slice(active.length);
+      if (!current) {
+        need(archivesIn(after, change).some((prefix) => sameEntry(old, after.get(prefix + relative))), `Unverified target content: ${file} (${label})`);
+        continue;
+      }
+      need(!old && isRegular(current) && isEvidence(relative), `Unverified target content: ${file} (${label})`);
+      continue;
+    }
+    const archive = pattern.test(file) ? file.match(pattern)[0] : null;
+    if (!archive) reject();
+    const relative = file.slice(archive.length);
+    need(!old, `Unverified target content: ${file} (${label})`);
+    need((isRegular(current) && isEvidence(relative)) || sameEntry(current, before.get(active + relative)), `Unverified target content: ${file} (${label})`);
+  }
 }

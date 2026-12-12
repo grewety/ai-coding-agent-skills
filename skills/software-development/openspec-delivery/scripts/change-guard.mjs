@@ -15,7 +15,7 @@ import { goalContractIdentity, readGoalContract, withinScope } from "./delivery-
 import { checkoutObservation, ignoredOutputs } from "./change-workspace.mjs";
 export { checkoutObservation, standaloneCheckoutObservation } from "./change-workspace.mjs";
 
-import { archivePattern, archivesIn, isRegular, verifyArchiveEdge } from "./records-maintenance.mjs";
+import { archivePattern, archivesIn, isRegular, verifyArchiveEdge } from "./adr-guard.mjs";
 import { confineAdrDraft, createAdrGuard } from "./adr-guard.mjs";
 
 import { need as requireThat, text, parseGuardTree, verifyTaskEdits,

@@ -12,6 +12,68 @@ const read = (file) => readFile(new URL(`../${file}`, import.meta.url), "utf8");
 const deliveryScripts = "skills/software-development/openspec-delivery/scripts";
 const reviewerScripts = "skills/autonomous-ai-agents/autonomous-implementation-review/scripts";
 
+test("delivery entrypoints retain the same helper bindings", async () => {
+  for (const [source, destination, names] of [
+    ["records-maintenance", "adr-guard", ["checkPromotion", "archivePromotionState", "archivePattern", "archivesIn", "isRegular", "verifyArchiveEdge"]],
+    ["external-verification", "operator-status", ["protectedCheckDecision", "uiAcceptanceDecision", "protectedFinishResult", "protectedFinishStop"]],
+    ["external-verification", "delivery-status", ["watchSha", "incompleteCheckRollup", "rollupSnapshot", "runSnapshot"]],
+    ["evidence-cli", "delivery-status", ["checkRollup", "parseCheckRuns", "reconcileCheckRuns", "reviewThreadPage"]],
+    ["evidence-cli", "operator-status", ["candidateReviewProof"]],
+  ]) {
+    const original = await import(`../${deliveryScripts}/${source}.mjs`);
+    const helpers = await import(`../${deliveryScripts}/${destination}.mjs`);
+    for (const name of names) {
+      assert.ok(Object.hasOwn(helpers, name), name);
+      assert.equal(original[name], helpers[name], name);
+    }
+  }
+});
+
+test("promotion checks compare real requirements and reject conflicting preimages", async () => {
+  const { checkPromotion, archivePromotionState } = await import(`../${deliveryScripts}/adr-guard.mjs`);
+  const requirement = "### Requirement: Readback\nKeep bytes.\n";
+  const current = "---\nmetadata_version: 1\nartifact: spec\ncapability: proof\n---\n" + requirement;
+  const input = { capability: "proof", delta: "## ADDED Requirements\n" + requirement, current };
+  assert.equal(checkPromotion(input), 1);
+  assert.equal(archivePromotionState(input), "promoted");
+  assert.equal(archivePromotionState({ ...input, current: undefined }), "pending");
+  assert.throws(() => archivePromotionState({ ...input, current: current + "Extra" }), /conflicting/);
+  assert.throws(() => checkPromotion({ ...input, current: current + "~~~" }), /Unclosed Markdown block/);
+});
+
+test("UI acceptance binds a local try-out to a loopback URL and the exact candidate", async () => {
+  const { uiAcceptanceDecision } = await import(`../${deliveryScripts}/operator-status.mjs`);
+  const candidate = "a".repeat(40);
+  const declaration = { localTryOut: true, deployPreview: false, interactions: [] };
+  const local = { candidate, localOnly: true, tryOutPassed: true, interactions: [], url: "http://localhost" };
+  assert.equal(uiAcceptanceDecision({ candidate, declaration, local }).action, "accepted");
+  for (const override of [{ url: "https://example.org" }, { candidate: "b".repeat(40) }]) {
+    assert.equal(uiAcceptanceDecision({ candidate, declaration, local: { ...local, ...override } }).reason,
+      "LOCAL_UI_ACCEPTANCE_PENDING");
+  }
+});
+
+test("PR readback validates pagination, head identity and REST state without changing the rollup", async () => {
+  const { checkRollup, parseCheckRuns, reconcileCheckRuns, reviewThreadPage } =
+    await import(`../${deliveryScripts}/delivery-status.mjs`);
+  const head = "a".repeat(40);
+  const page = JSON.stringify({ total_count: 1, check_runs: [
+    { id: 1, head_sha: head, name: "CI", status: "completed", conclusion: "success" },
+  ] });
+  const runs = parseCheckRuns(page, head, true);
+  assert.throws(() => parseCheckRuns(page, "b".repeat(40), true), /stale/);
+  assert.throws(() => parseCheckRuns(page + "\n" + page, head, true), /pagination/);
+  const pr = { headRefOid: head, statusCheckRollup: [{ __typename: "CheckRun", name: "CI", status: "QUEUED" }] };
+  const observation = checkRollup(pr, head);
+  assert.deepEqual(reconcileCheckRuns(pr, observation, runs, true).checks, ["success"]);
+  assert.deepEqual(observation.checks, ["pending"]);
+  assert.throws(() => reconcileCheckRuns(pr, observation, [], false), /Incomplete check-run rollup/);
+  const reviewThreads = { nodes: [], pageInfo: { hasNextPage: true, endCursor: "next" } };
+  const stdout = JSON.stringify({ data: { repository: { pullRequest: { reviewThreads } } } });
+  assert.equal(reviewThreadPage(stdout, [], null).cursor, "next");
+  assert.throws(() => reviewThreadPage(stdout, [], "next"), /Invalid review-thread cursor/);
+});
+
 test("direct-run CLI guards recognize a symlinked or junctioned skill", async (t) => {
   const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), "skill-alias-")));
   t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));

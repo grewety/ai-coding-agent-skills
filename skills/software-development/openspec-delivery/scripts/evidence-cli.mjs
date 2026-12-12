@@ -2,19 +2,24 @@
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { createRepresentation, verifyRepresentation, assertCloseoutReadbacks, maxInput, maxCommands, maxStream,
   portableGateCommands, readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyCapture, verifyGateRun, verifyGateBundle } from "./evidence-retention.mjs";
-export { sha256 } from "./evidence-retention.mjs";
-import os from "node:os";
 import { candidate, checkoutObservation, standaloneCheckoutObservation, proveTaskCompletion } from "./change-guard.mjs";
 import { gitEnvironment } from "./git-environment.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 import { recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine } from "./agent-configuration.mjs";
-import { repositoryRecords } from "./records-maintenance.mjs";
-import { incompleteCheckRollup, pollPullRequest, rollupSnapshot, runSnapshot, watchSha } from "./external-verification.mjs";
+import { checkRollup, parseCheckRuns, reconcileCheckRuns, reviewThreadPage, rollupSnapshot, runSnapshot, watchSha } from "./delivery-status.mjs";
+import { candidateReviewProof } from "./operator-status.mjs";
+export { sha256 } from "./evidence-retention.mjs";
+export { candidateReviewProof, checkRollup, parseCheckRuns, reconcileCheckRuns, reviewThreadPage };
+
+// Both consumers use captureCommand. Load their orchestration only when requested.
+const loadRecords = () => import("./records-maintenance.mjs");
+const loadVerification = () => import("./external-verification.mjs");
 
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
@@ -43,26 +48,16 @@ const runFile = promisify(execFile);
 
 // This observes an already existing PR. It never starts checks or changes remote state.
 export async function watchPullRequest(input, { observe = observePullRequest, now, sleep } = {}) {
+  const { pollPullRequest } = await loadVerification();
   return pollPullRequest(input, { observe, now, sleep });
 }
-
-const validRunIdentity = (run, head) => run?.head_sha === head && Number.isSafeInteger(run.id) && run.id > 0;
 
 async function readCheckRuns(repository, head, run, verifyIdentity) {
   need(watchSha(head), 'Missing check head');
   const response = await run('gh', ['api', '--paginate', '--jq', '{total_count, check_runs} | @json',
     `repos/${repository}/commits/${head}/check-runs?per_page=100`],
   { maxBuffer: 4 * 1024 * 1024, windowsHide: true });
-  const pages = response.stdout.trim().split('\n').map((line) => JSON.parse(line));
-  need(pages.length > 0 && pages.every((page) => Array.isArray(page.check_runs) &&
-    Number.isSafeInteger(page.total_count) && page.total_count === pages[0].total_count), 'Incomplete check-run readback');
-  const runs = pages.flatMap((page) => page.check_runs);
-  need(runs.length === pages[0].total_count, 'Incomplete check-run pagination');
-  if (verifyIdentity) {
-    need(runs.every((item) => validRunIdentity(item, head)) &&
-      new Set(runs.map((item) => item.id)).size === runs.length, 'Ambiguous or stale check-run readback');
-  }
-  return runs;
+  return parseCheckRuns(response.stdout, head, verifyIdentity);
 }
 
 export async function observePullRequest({ repository, number, head, timeoutMs, settleAll = false }, run = runFile) {
@@ -77,49 +72,14 @@ export async function observePullRequest({ repository, number, head, timeoutMs, 
   const viewOptions = { maxBuffer: 1024 * 1024, windowsHide: true };
   const { stdout } = await boundedRun('gh', [...pr, fields], viewOptions);
   const value = JSON.parse(stdout);
-  need(Array.isArray(value.statusCheckRollup), 'Missing check rollup');
-  const checkState = (item) => {
-    if (item.__typename === 'StatusContext') return ({ SUCCESS: 'success', FAILURE: 'failure', ERROR: 'failure', PENDING: 'pending', EXPECTED: 'pending' })[item.state];
-    if (item.__typename !== 'CheckRun') return undefined;
-    if (item.status !== 'COMPLETED') return ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(item.status) ? 'pending' : undefined;
-    return ({ SUCCESS: 'success', SKIPPED: 'skipped', NEUTRAL: 'skipped', FAILURE: 'failure', CANCELLED: 'failure', TIMED_OUT: 'failure', ACTION_REQUIRED: 'failure', STARTUP_FAILURE: 'failure', STALE: 'failure' })[item.conclusion];
-  };
-  const checks = value.statusCheckRollup.map(checkState);
-  if (head !== undefined && value.headRefOid !== head) return { head: value.headRefOid, checks };
-  const namedChecks = value.statusCheckRollup.map((item, index) => ({ name: item.name ?? item.context, state: checks[index],
-    ...(item.detailsUrl ? { detailsUrl: item.detailsUrl } : {}) }));
-  const duplicates = namedChecks.filter((item) => namedChecks.filter((other) => other.name === item.name).length > 1);
-  const isCheckRun = (item) => item.__typename === 'CheckRun';
-  const verifiedRollup = value.statusCheckRollup.slice();
-  const checkRunCount = verifiedRollup.filter(isCheckRun).length;
-  const retry = { head: value.headRefOid, prState: value.state, checks, checksChanged: true };
+  const observation = checkRollup(value, head);
+  if (observation.checkRunCount === undefined) return observation;
+  const { checkRunCount } = observation;
   const runs = settleAll || checkRunCount ? await readCheckRuns(repository, value.headRefOid, boundedRun, settleAll) : [];
-  if (settleAll || checkRunCount) {
-    let incompleteRollup = runs.length !== checkRunCount;
-    need(settleAll || !incompleteRollup, incompleteCheckRollup);
-    const identified = new Set();
-    for (const check of settleAll ? namedChecks.filter((_check, i) => isCheckRun(verifiedRollup[i])) : duplicates) {
-      const matches = runs.filter((run) => run.name === check.name &&
-        (check.detailsUrl ? run.details_url === check.detailsUrl : settleAll));
-      if (settleAll && matches.length === 0) {
-        incompleteRollup = true;
-        continue;
-      }
-      need(matches.length === 1 && validRunIdentity(matches[0], value.headRefOid) && !identified.has(matches[0].id),
-      'Ambiguous or stale check-run readback');
-      if (settleAll) {
-        const index = namedChecks.indexOf(check);
-        const run = matches[0];
-        verifiedRollup[index] = { ...verifiedRollup[index],
-          status: run.status?.toUpperCase(), conclusion: run.conclusion?.toUpperCase() };
-        checks[index] = check.state = checkState(verifiedRollup[index]);
-      }
-      identified.add(matches[0].id);
-      check.head = matches[0].head_sha;
-      check.runId = String(matches[0].id);
-    }
-    if (incompleteRollup) return { ...retry, incompleteRollup };
-  }
+  const result = reconcileCheckRuns(value, observation, runs, settleAll);
+  const retry = { head: value.headRefOid, prState: value.state, checks: result.checks, checksChanged: true };
+  if (result.incompleteRollup) return { ...retry, incompleteRollup: true };
+  const { checks, namedChecks, verifiedRollup } = result;
   const reviewThreads = await readReviewThreads(repository, number, timeoutMs, boundedRun);
   if (settleAll) {
     const confirmed = JSON.parse((await boundedRun('gh', [...pr, fields], viewOptions)).stdout);
@@ -143,29 +103,17 @@ export async function observePullRequest({ repository, number, head, timeoutMs, 
 async function readReviewThreads(repository, number, timeoutMs, run) {
   const [owner, name] = repository.split('/');
   const query = 'query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved isOutdated path line comments(first:100){nodes{url commit{oid}} pageInfo{hasNextPage}}} pageInfo{hasNextPage endCursor}}}}}';
-  const unresolvedThreads = [], seen = new Set(); let cursor = null;
+  const unresolvedThreads = [];
+  let seen = new Set(), cursor = null;
   for (let page = 0; page < 100; page++) {
     const args = ['api', 'graphql', '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`];
     if (cursor !== null) args.push('-f', `cursor=${cursor}`);
     const { stdout } = await run('gh', args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
-    const data = JSON.parse(stdout); const threads = data.data?.repository?.pullRequest?.reviewThreads;
-    need(!data.errors && Array.isArray(threads?.nodes) && typeof threads.pageInfo?.hasNextPage === 'boolean', 'Incomplete review-thread readback');
-    for (const thread of threads.nodes) {
-      need(typeof thread.id === 'string' && !seen.has(thread.id) && typeof thread.isResolved === 'boolean' &&
-        typeof thread.isOutdated === 'boolean' && Array.isArray(thread.comments?.nodes) && thread.comments.pageInfo?.hasNextPage === false,
-      'Incomplete review-thread data');
-      seen.add(thread.id);
-      if (!thread.isResolved) {
-        need(thread.comments.nodes.length > 0 && thread.comments.nodes.every((comment) => typeof comment.url === 'string' &&
-          (comment.commit === null || watchSha(comment.commit?.oid))), 'Incomplete review-thread comments');
-        unresolvedThreads.push({ id: thread.id, path: thread.path, line: thread.line, isOutdated: thread.isOutdated,
-          url: thread.comments.nodes[0].url, commitOid: thread.comments.nodes[0].commit?.oid ?? null,
-          comments: thread.comments.nodes.map((comment) => ({ url: comment.url, commitOid: comment.commit?.oid ?? null })) });
-      }
-    }
-    if (!threads.pageInfo.hasNextPage) return { totalUnresolved: unresolvedThreads.length, unresolvedThreads };
-    need(typeof threads.pageInfo.endCursor === 'string' && threads.pageInfo.endCursor && threads.pageInfo.endCursor !== cursor, 'Invalid review-thread cursor');
-    cursor = threads.pageInfo.endCursor;
+    const next = reviewThreadPage(stdout, seen, cursor);
+    for (const thread of next.unresolvedThreads) unresolvedThreads.push(thread);
+    if (next.cursor === null) return { totalUnresolved: unresolvedThreads.length, unresolvedThreads };
+    seen = next.seen;
+    cursor = next.cursor;
   }
   throw new Error('Review-thread pagination limit exceeded');
 }
@@ -202,7 +150,7 @@ export async function captureGateBundle(request, { prepareSnapshot = snapshot } 
     gates.every(g => Array.isArray(g.argv) && g.argv.length && g.argv.every(a => typeof a === 'string' && !a.includes('\0')) &&
       Number.isSafeInteger(g.timeoutMs) && g.timeoutMs > 0 && g.timeoutMs <= 3600000), 'Invalid gate capture request');
   portableGateCommands(gates);
-  const layout = request.change && repositoryRecords(request);
+  const layout = request.change && (await loadRecords()).repositoryRecords(request);
   const output = gateOutput(request, layout, "gate-bundle", repo);
   const tree = git(repo, 'rev-parse', `${head}^{tree}`);
   let identity = null;
@@ -316,15 +264,6 @@ async function companion(entry, filename) {
   need(path.basename(selected) === filename && digest(entry.verifierSha256) &&
     sha256(readBounded(selected, 1024 * 1024)) === entry.verifierSha256, "Companion verifier identity mismatch");
   return import(pathToFileURL(selected).href);
-}
-
-function candidateReviewProof({ result, coverage, proofLevel }, expectation) {
-  return { proofLevel, coverage, reviewedHead: result.identity.candidate, reviewedPlan: result.identity.plan,
-    reviewedPlanDigest: result.identity.planDigest, statusSha256: expectation.statusSha256,
-    reference: result.report.sha256, session: result.runtime.session,
-    zeroWaiver: result.status === "completed" && result.verdict === "no_findings" &&
-      result.nativeVerdict === "Verdict: No findings" && result.findings.length === 0 &&
-      result.coverageLimitations.length === 0 && result.waivers === undefined };
 }
 
 export async function verifyHandover(input, pinnedReviewCommand) {
@@ -486,7 +425,7 @@ export async function captureGates(request, { prepareSnapshot = snapshot } = {})
     bootstrap.length + gates.length <= maxCommands, "Invalid gate run request");
   [...bootstrap, ...gates].forEach(commandSpec);
   portableGateCommands([...bootstrap, ...gates]);
-  const layout = request.checkout ? null : repositoryRecords({ ...request, repo: implementation });
+  const layout = request.checkout ? null : (await loadRecords()).repositoryRecords({ ...request, repo: implementation });
   const candidateSnapshot = candidate({ repo: implementation, base, head, plan, change, mode, target, "expect-plan": planDigest });
   const output = gateOutput(request, layout, "gate-run", implementation);
   const root = layout ? gateScratch(layout, change) : null;
