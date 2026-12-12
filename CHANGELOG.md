@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Separate Git parsing, usage accounting and native diagnostics in `autonomous-implementation-review` 0.38.20
+  (`autonomous-orchestration` 1.28.20) while retaining all 44 packaged files.
+
 - Split pure wiki validation and parsing helpers in `wiki-delivery-sync` 1.16.6
   (`delivery-operations` 1.23.7) while retaining all 38 packaged files.
 
