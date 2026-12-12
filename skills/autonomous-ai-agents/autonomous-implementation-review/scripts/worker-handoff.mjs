@@ -11,10 +11,14 @@ import { validatePlanningInputs } from "./planning-inventory.mjs";
 import { need } from "./role-config.mjs";
 import { sha256Value as digest } from "./low-touch-policy.mjs";
 import { absolute as reviewAbsolute, fileLimit, jsonBytes as reviewJsonBytes, relative as reviewRelative,
-  separate, sha, utf8, validateExportHostPaths, within } from "./review-schemas.mjs";
-import { artifactPath as absolute, git, reviewRepositoryRoots, readClosed, safePath, verifiedGitRoot, writeClosed } from "./implementer-state.mjs";
-export { readClosed, safePath, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./implementer-state.mjs";
-export { codexFinalMessage, parseNativeReviewFindings } from "./review-direct-supervisor.mjs";
+  legacyReviewIdentity, separate, sha, utf8, validateExportHostPaths, within } from "./review-schemas.mjs";
+export { legacyReviewFields, legacyReviewIdentity } from "./review-schemas.mjs";
+export { codexFinalMessage, normalizeTasks, parseNativeReviewFindings, readReviewBlobBatch,
+  reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./review-direct-supervisor.mjs";
+
+// Only detached workspace preparation needs Git. Load it after handoff initialization
+// because review inputs use the sealed artifact readers below.
+const loadReviewGit = () => import("./review-inputs.mjs");
 
 const text = (v) => typeof v === "string" && v.trim().length > 0;
 const list = (v) => Array.isArray(v) && v.every(text);
@@ -30,6 +34,26 @@ function freeze(value) {
 }
 const clean = (value) => text(value) && !/[\x00-\x1f\x7f\ud800-\udfff]/.test(value);
 const relative = (p) => clean(p) && !p.includes("\\") && !p.includes(":") && p.split("/").every((part) => part && part !== "." && part !== "..");
+function absolute(p) {
+  need(clean(p) && path.isAbsolute(p) && path.normalize(p) === p, "Unsafe absolute artifact path");
+  return p;
+}
+
+export async function safePath(p, leafMayBeAbsent = false) {
+  absolute(p);
+  const parts = p.slice(path.parse(p).root.length).split(path.sep).filter(Boolean);
+  let current = path.parse(p).root;
+  for (let i = 0; i < parts.length; i++) {
+    current = path.join(current, parts[i]);
+    let stat;
+    try { stat = await lstat(current); } catch (error) {
+      if (error.code === "ENOENT" && leafMayBeAbsent && i === parts.length - 1) return;
+      throw error;
+    }
+    need(!stat.isSymbolicLink(), "Unsafe symlink artifact path");
+    if (i < parts.length - 1) need(stat.isDirectory(), "Unsafe artifact ancestor");
+  }
+}
 function inventory(inputs) {
   need(plain(inputs) && Object.keys(inputs).length > 0 && Object.entries(inputs).every(([p, h]) => relative(p) && digest(h)), "Invalid input/output hash inventory");
 }
@@ -70,6 +94,38 @@ export function validateRequest(r) {
 }
 export const requestBytes = (request) => Buffer.from(`# Worker request\n\n\`\`\`json\n${canonical(request)}\n\`\`\`\n`);
 const jsonBytes = (value) => Buffer.from(canonical(value) + "\n");
+export async function readClosed(p, maxBytes = 64 * 1024 * 1024, sealed = false) {
+  await safePath(p);
+  const handle = await open(p, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const before = await handle.stat();
+    need(before.isFile() && before.size <= maxBytes, "Unsafe or oversized artifact");
+    if (sealed) need((before.mode & 0o222) === 0 && before.nlink === 1, "Result is not sealed or still has a publication alias");
+    const bounded = Buffer.alloc(before.size + 1);
+    let length = 0;
+    while (length < bounded.length) {
+      const { bytesRead } = await handle.read(bounded, length, bounded.length - length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    const bytes = bounded.subarray(0, length);
+    const after = await handle.stat();
+    need(bytes.length === before.size && after.size === before.size && after.mtimeMs === before.mtimeMs && after.ctimeMs === before.ctimeMs, "Artifact changed during read");
+    return bytes;
+  } finally { await handle.close(); }
+}
+export async function writeClosed(p, bytes, sealed = false) {
+  await safePath(p, true);
+  need(process.platform === "win32" || Number.isInteger(constants.O_NOFOLLOW), "Exclusive no-follow creation unavailable");
+  const handle = await open(p, constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0) | constants.O_WRONLY, 0o600);
+  try {
+    const stat = await handle.stat();
+    need(stat.isFile() && stat.nlink === 1, "Unsafe capture sink");
+    await handle.writeFile(bytes);
+    if (sealed) await handle.chmod(0o400);
+    await handle.sync();
+  } finally { await handle.close(); }
+}
 export async function createAttempt({ directory, request, excludedRoots }) {
   request = structuredClone(request);
   validateRequest(request);
@@ -104,14 +160,6 @@ function descriptor(d, expected) {
   absolute(file);
   need(expected.request.evidenceRoots.some((root) => within(root, file)) && !["request.md", "result.json"].includes(path.basename(file)), "Unsafe evidence reference");
   need(digest(sha256) && Number.isSafeInteger(bytes) && bytes >= 0, "Invalid complete evidence hash/size");
-}
-// Legacy fields are reserved for historical contained review captures.
-export const legacyReviewFields = ["containmentTier", "osDriver"];
-export function legacyReviewIdentity(record) {
-  if (!legacyReviewFields.some((field) => Object.hasOwn(record, field))) return {};
-  const { containmentTier, osDriver } = record;
-  need(containmentTier === "a" && osDriver === "linux-bwrap", "Unsupported legacy review transport metadata");
-  return { containmentTier, osDriver };
 }
 
 function validateResult(result, expected, runtime) {
@@ -384,6 +432,7 @@ export async function autoDetachedWorkspace(request, source, layout) {
   need(mode === "candidate" && reviewAbsolute(source) && reviewAbsolute(workspace) && /^[a-f0-9]{40}$/.test(target) &&
     separate(source, workspace) && evidenceRoots.every((p) => separate(p, workspace)), "Invalid automatic workspace identity");
   const managed = layout && parent === layout.worktrees && path.basename(workspace) === change + "-candidate";
+  const { git, verifiedGitRoot, reviewRepositoryRoots } = await loadReviewGit();
   await verifiedGitRoot(source);
   if (managed) recordsPath(parent, { create: true, privateDirectory: true });
   await safePath(parent);
@@ -475,37 +524,3 @@ export function checkExportHostPaths(prepared, protectedRoots) {
 
 const ownerPrivate = (name, info) => process.platform === "win32" ? privatePath(name, info) :
   info.uid === process.getuid() && (info.mode & 0o077) === 0;
-
-// Canonical frozen plan digest uses the same length framing as change-guard.
-// Once frozen, task progress may change only real task checkboxes.
-export function normalizeTasks(source, onTask = () => {}) {
-  let fence = null;
-  let comment = false;
-  let count = 0;
-  const bom = source.startsWith("\ufeff") ? "\ufeff" : "";
-  const normalized = (source.slice(bom.length).match(/[^\n]*\n|[^\n]+$/g) ?? []).map((line) => {
-    const body = line.replace(/\r?\n$/, "");
-    const quote = /^(?: {0,3}> ?)*/.exec(body)[0];
-    const content = body.slice(quote.length);
-    const marker = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(content);
-    if (fence) {
-      if (marker && marker[2][0] === fence[0] && marker[2].length >= fence.length && !marker[3].trim()) fence = null;
-      return line;
-    }
-    if (marker && !(marker[2][0] === "`" && marker[3].includes("`"))) { fence = marker[2]; return line; }
-    if (comment) { if (content.includes("-->")) comment = false; return line; }
-    if (content.startsWith("<!--")) { comment = !content.slice(4).includes("-->"); return line; }
-    need(!/^(?: {4,}|\t)/.test(content) || !/^(?:[-*+]|\d{1,9}[.)])[ \t]+\[/.test(content.trimStart()), "Ambiguous task line");
-    const task = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([^\]]*)\](.*)$/.exec(content);
-    if (!task) return line;
-    const [, indent, bullet, spacing, state, rest] = task;
-    const checkbox = /^[ xX]$/.test(state);
-    if (!checkbox && state.trim().length > 1 && /^[([]/.test(rest)) return line;
-    need(checkbox && (!rest || /^[ \t]/.test(rest)), "Invalid task checkbox");
-    count++;
-    onTask(/^[ \t]+(\d+\.\d+)(?=\s|$)/.exec(rest)?.[1] ?? null, state.toLowerCase() === "x", state);
-    return `${quote}${indent}${bullet}${spacing}[ ]${rest}${line.slice(body.length)}`;
-  }).join("");
-  need(!fence && !comment && count > 0, "Invalid frozen task file");
-  return Buffer.from(bom + normalized);
-}

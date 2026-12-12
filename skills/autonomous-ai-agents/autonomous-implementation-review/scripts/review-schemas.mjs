@@ -15,6 +15,15 @@ export const jsonBytes = (v) => Buffer.from(canonical(v) + "\n");
 export const utf8 = (bytes) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 export const replyLimit = 64 * 1024;
 
+// Legacy fields are reserved for historical contained review captures.
+export const legacyReviewFields = ["containmentTier", "osDriver"];
+export function legacyReviewIdentity(record) {
+  if (!legacyReviewFields.some((field) => Object.hasOwn(record, field))) return {};
+  const { containmentTier, osDriver } = record;
+  need(containmentTier === "a" && osDriver === "linux-bwrap", "Unsupported legacy review transport metadata");
+  return { containmentTier, osDriver };
+}
+
 export function fields(value, allowed, label, optional = []) {
   need(plain(value) && allowed.every((key) => Object.hasOwn(value, key)) &&
     Object.keys(value).every((key) => allowed.includes(key) || optional.includes(key)), `Invalid ${label} schema`);

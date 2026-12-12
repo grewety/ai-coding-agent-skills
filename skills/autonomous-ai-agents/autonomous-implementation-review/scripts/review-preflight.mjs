@@ -170,7 +170,7 @@ export function replayPacketSchedule(events, concurrency, packets, probePassed) 
 export { auditClaudeStream, auditPiStream } from "./review-direct-adapters.mjs";
 
 export { createFixInputValidators, createCandidatePlanExporter, deduplicateAttachments, scanExport, packetize } from "./review-inputs.mjs";
-export { simpleGitConfig } from "./implementer-state.mjs";
+export { simpleGitConfig } from "./review-direct-supervisor.mjs";
 
 const packetOptions = ["request", "expect", "export"];
 const runOptions = [...packetOptions, "output"];

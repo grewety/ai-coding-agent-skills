@@ -10,7 +10,7 @@ The last package slot is reserved. Shared Delivery scripts must remain byte-iden
 
 ## Decisions
 
-Keep file custody, repository identity and bounded Git reads together in implementer state. Review schemas supply common limits and export screening. Input construction can then run without importing preflight or the candidate command.
+Keep sealed artifact I/O in worker handoff and bounded Git reads in review inputs. Detached workspace preparation loads Git helpers on demand after module initialization. The direct supervisor shares snapshot and batch checks, while orchestration core constructs packets using injected Git reads. Review schemas supply common limits and export screening.
 
 Keep terminal qualification records with interaction state. Preflight checks policy, host configuration, qualifications and replay using injected capture reads. Receipts own packet sizing and legacy reconstruction. Existing entrypoints re-export the same bindings.
 

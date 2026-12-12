@@ -25,7 +25,6 @@ import * as preflight from "../skills/autonomous-ai-agents/autonomous-implementa
 import * as runtime from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import * as receipt from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import * as inputs from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
-import * as state from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import * as handoff from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import * as terminal from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/terminal-adapters.mjs";
 import * as pane from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/herdr-pane-state.mjs";
@@ -255,8 +254,11 @@ test("review and worker entrypoints retain the same validator bindings", () => {
     [preflight, runtime, ["qualifiedTokenLimits", "checkConcurrencyQualification"]],
     [receipt, runtime, ["checkPacketInputs", "checkStaticAgyPackets"]],
     [inputs, preflight, ["packetize", "createFixInputValidators", "createCandidatePlanExporter", "deduplicateAttachments"]],
-    [state, inputs, ["git", "verifiedGitRoot", "reviewRepositoryRoots"]],
-    [state, handoff, ["readReviewBlobBatch", "snapshotGitBytes", "withReviewGitSnapshot", "readClosed", "writeClosed", "safePath"]],
+    [core, inputs, ["packetize", "createCandidatePlanExporter", "deduplicateAttachments"]],
+    [supervisor, preflight, ["simpleGitConfig"]],
+    [supervisor, inputs, ["normalizeTasks"]],
+    [schemas, handoff, ["legacyReviewIdentity"]],
+    [supervisor, handoff, ["readReviewBlobBatch", "snapshotGitBytes", "withReviewGitSnapshot", "reviewGitRoots", "normalizeTasks"]],
     [pane, terminal, ["versionInRange", "isRecordQualified", "resolveRoleConfiguration"]],
     [pane, core, ["resolveRoleConfiguration"]],
     [supervisor, handoff, ["parseNativeReviewFindings"]],
@@ -266,14 +268,21 @@ test("review and worker entrypoints retain the same validator bindings", () => {
       assert.equal(facade[name], source[name], name);
     }
   }
+  assert.ok(supervisor.simpleGitConfig("[core]\nrepositoryformatversion = 0"));
+  assert.equal(supervisor.simpleGitConfig("[core]\nrepositoryformatversion = 1"), false);
+  assert.equal(supervisor.normalizeTasks("- [x] 1.1 Test").toString(), "- [ ] 1.1 Test");
+  assert.throws(() => supervisor.normalizeTasks("- [?] 1.1 Test"), /Invalid task checkbox/);
   assert.equal(terminal.CANDIDATE_RECORDS, pane.CANDIDATE_RECORDS);
+  const legacy = { containmentTier: "a", osDriver: "linux-bwrap" };
+  assert.deepEqual(schemas.legacyReviewIdentity(legacy), legacy);
+  assert.throws(() => schemas.legacyReviewIdentity({ containmentTier: "a" }), /Unsupported legacy/);
   const record = terminal.CANDIDATE_RECORDS.codex;
   assert.ok(pane.isRecordQualified(record, "codex"));
   assert.equal(pane.isRecordQualified({ ...record, supported: false }), false);
   assert.deepEqual(supervisor.parseNativeReviewFindings(["bad", "HIGH file:2 impact; trigger; fix"]),
     [{ severity: "high", path: "file", line: 2, impact: "impact", trigger: "trigger", remedy: "fix" }]);
-  assert.deepEqual(state.readReviewBlobBatch(new Map(), "sha1", null, null, 0), new Map());
-  assert.throws(() => state.readReviewBlobBatch(new Map([[sha, -1]]), "sha1", null, null, 0), /bounded literal Git blob/);
+  assert.deepEqual(supervisor.readReviewBlobBatch(new Map(), "sha1", null, null, 0), new Map());
+  assert.throws(() => supervisor.readReviewBlobBatch(new Map([[sha, -1]]), "sha1", null, null, 0), /bounded literal Git blob/);
 });
 
 test("citation matching tracks shifted lines and rejects unchanged replacements", () => {
