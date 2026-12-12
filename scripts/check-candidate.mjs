@@ -20,7 +20,7 @@ import { checkModifiedSpecSemantics } from "./spec-semantic-lint.mjs";
 import { checkHostPaths, run } from "./candidate-subprocess.mjs";
 import { checkFixtureDurationParity } from "./fixture-duration-parity.mjs";
 import { createMatrixParity, scriptTokens, unquote } from "./matrix-parity.mjs";
-import { checkRecursiveCleanupRetries as scanRecursiveCleanup, scriptCallbackRanges } from "./recursive-cleanup-check.mjs";
+import { checkRecursiveCleanupRetries as scanRecursiveCleanup, cleanupExpressionEnd, scriptCallbackRanges } from "./recursive-cleanup-check.mjs";
 import { readClosed, safePath as safeArtifactPath, writeClosed }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { gitEnvironment } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
@@ -249,7 +249,7 @@ const releaseReadOffset = releaseManifestRead.indexOf("readFile");
 export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAddedLine) {
   const tokens = scriptTokens(source);
   const at = index => tokens[index]?.value;
-  const packaged = isAddedLine !== undefined;
+  const packaged = isAddedLine !== undefined && skillScript.test(name);
   const callbacks = scriptCallbackRanges(tokens, packaged);
   const guidance = packaged
     ? "Avoid adding dynamic-path filesystem wrappers or use the skill package's validated path or file helper."
@@ -311,12 +311,19 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAdd
     const raw = at(argument) === "." && at(argument + 1) === "." && at(argument + 2) === "." ? at(argument + 3) : first;
     const usesParameter = parameter =>
       callbacks.some(({ body, end, parameters }) => index >= body && index < end && parameters.has(parameter));
-    if (isAddedLine) {
+    if (packaged) {
       if (!skillSinkMethods.has(sink) || !directArgument || !usesParameter(first) ||
           !tokens.slice(index, argument + 1).some(({ line }) => isAddedLine(line))) continue;
     } else {
       const rawCallbackRead = ["readFile", "readFileSync"].includes(sink) && usesParameter(raw);
-      if (!rawCallbackRead && (callbacksOnly || ((literal || descriptor) && directArgument))) continue;
+      if (!rawCallbackRead) {
+        if (callbacksOnly && !(isAddedLine && skillSinkMethods.has(sink))) continue;
+        if ((literal || descriptor) && directArgument) continue;
+        if (isAddedLine) {
+          const pathEnd = cleanupExpressionEnd(tokens, call + 1);
+          if (!tokens.slice(index, pathEnd).some(({ line }) => isAddedLine(line))) continue;
+        }
+      }
     }
     fail(`${name}:${tokens[index].line}: ${sink} uses a dynamic path. ${guidance}`);
   }
@@ -343,6 +350,9 @@ async function checkScriptSinks(repo, base, timeout, { fail, warn }, readScript,
   const start = performance.now();
   const maxBytes = 55_000;
   const skills = [...paths].filter(name => skillScript.test(name));
+  const existing = new Set(roots.length
+    ? list(git(repo, ["ls-tree", "-z", "--name-only", base, "--", "scripts/"], timeout))
+    : []);
   for (const name of roots.concat(skills).sort()) {
     const packaged = skillScript.test(name);
     const report = packaged ? warn : fail;
@@ -364,12 +374,12 @@ async function checkScriptSinks(repo, base, timeout, { fail, warn }, readScript,
       report(`${name}: ${detail}`);
       continue;
     }
-    if (packaged) {
-      const isAddedLine = untracked.has(name) ? () => true : addedScriptLines(repo, base, timeout, name);
-      lintScriptSinks(source.toString("utf8"), name, report, true, isAddedLine);
-    } else {
-      lintScriptSinks(source.toString("utf8"), name, report, sinkExemptions.has(path.posix.basename(name)));
+    const exempt = sinkExemptions.has(path.posix.basename(name)) && existing.has(name);
+    let isAddedLine;
+    if (packaged || exempt) {
+      isAddedLine = untracked.has(name) ? () => true : addedScriptLines(repo, base, timeout, name);
     }
+    lintScriptSinks(source.toString("utf8"), name, report, exempt, isAddedLine);
   }
   return { durationMs: Math.round(performance.now() - start) };
 }

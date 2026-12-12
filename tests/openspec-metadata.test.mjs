@@ -311,6 +311,16 @@ async function fixture(t) {
   return { repo, files };
 }
 
+test("oversized configuration and Markdown reads identify the repository path", async t => {
+  for (const relative of [`openspec/changes/${change}/.openspec.yaml`, proposalPath]) {
+    const { repo } = await fixture(t);
+    const file = await open(path.join(repo, relative), "w");
+    try { await file.truncate(64 * 1024 * 1024 + 1); }
+    finally { await file.close(); }
+    await assert.rejects(validateMetadata({ root: repo }), { message: `${relative}: Unsafe or oversized artifact` });
+  }
+});
+
 test("invalid UTF-8 identifies the active change configuration", async t => {
   const { repo } = await fixture(t);
   const relative = `openspec/changes/${change}/.openspec.yaml`;

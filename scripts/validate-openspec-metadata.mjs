@@ -101,13 +101,23 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
     try { return decoder.decode(bytes); }
     catch { throw new Error(`${relative}: expected valid UTF-8`); }
   }
+  async function readText(file, relative) {
+    try { return decodeText(await readClosed(file), relative); }
+    catch (error) {
+      if (error instanceof Error && error.code !== "ENOENT" &&
+          typeof error.message === "string" && !error.message.includes(relative)) {
+        error.message = `${relative}: ${error.message}`;
+      }
+      throw error;
+    }
+  }
   async function optionalText(relative) {
     const file = path.join(resolvedRoot, relative);
     try {
       requireThat((await lstat(file)).isFile(), `Not a regular file: ${relative}`);
-      return decodeText(await readClosed(file), relative);
+      return await readText(file, relative);
     } catch (error) {
-      if (error.code === "ENOENT") return null;
+      if (error?.code === "ENOENT") return null;
       throw error;
     }
   }
@@ -170,7 +180,7 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
     }
     if (!expected) return;
     requireThat(stat.isFile(), `Not a regular file: ${relative}`);
-    const source = decodeText(await readClosed(absolute), relative);
+    const source = await readText(absolute, relative);
     if (expected.capability) requireThat(validCapabilityPath(expected.capability), `${relative}: invalid capability path`);
     if (expected.capability && !relative.startsWith(archivePrefix)) validateScenarioBullets(source, relative);
     if (expected.artifact === "delta-spec") {
