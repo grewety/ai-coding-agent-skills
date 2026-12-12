@@ -136,7 +136,7 @@ shall not claim a redacted artifact is a byte-identical original.
 
 ### Requirement: Runnable lossless evidence commands
 
-The delivery package SHALL expose runnable commands to capture actual command outcomes, seal and verify the existing lossless representations, and produce structured results. Commands SHALL preserve evidence boundaries and MUST NOT infer authorization from execution instructions.
+The delivery package SHALL expose runnable commands to capture actual command outcomes, seal and verify the existing lossless representations, and produce structured results. Commands SHALL preserve evidence boundaries and SHALL NOT infer authorization from execution instructions.
 
 #### Scenario: Capture successful or failed command
 - **WHEN** an already authorized command is captured in a named checkout

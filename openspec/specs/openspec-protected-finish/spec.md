@@ -58,7 +58,7 @@ After canonical release or accepted non-deployed integration, `sync-skills` SHAL
 - AND test with scratch profiles/homes and commit-pinned upstream
 #### Scenario: Blocked sync
 - WHEN authority is absent or drift, curator conflict, scans or collisions block sync
-- THEN retain the installation and report options; target-project work MUST NOT edit shared installations
+- THEN retain the installation and report options; target-project work SHALL NOT edit shared installations
 
 ### Requirement: Finish readiness for current specs
 Before finish readiness, the orchestrator SHALL verify promotion of the candidate's native delta requirements into corresponding current specs with valid identity metadata.
