@@ -1,9 +1,11 @@
 import { existsSync, readdirSync, unlinkSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   assertFileSnapshot, atomicWrite, fileSnapshot, generateChangeId, git, lanes, monthUtc,
   moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, todayUtc, ulidPattern, upsertField, validCalendarDate, validChangeId,
 } from "./lib.mjs";
+import { readBindings } from "./scaffold-paths.mjs";
 import { checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
@@ -320,6 +322,77 @@ export function requireSingleLine(value, label, command) {
 export function requireDate(value) {
   if (!validCalendarDate(value)) throw new Error("date must be a valid YYYY-MM-DD");
   return value;
+}
+
+export function worktreeMatchesBrief(wt, changeId) {
+  const identities = wt.changeIds ?? worktreeChangeIds(wt);
+  return identities.length === 1 && identities[0] === changeId;
+}
+
+export function worktreeChangeIds(wt, bindingId) {
+  const explicit = [bindingId, ...changeIdTokens(wt.branch)].filter(Boolean);
+  const observed = explicit.length ? explicit : changeIdTokens(path.basename(wt.path));
+  return [...new Set(observed)];
+}
+
+export function selectWorktreeForBrief(data, matches) {
+  if (matches.length === 0) return null;
+  if (matches.length === 1) return matches[0];
+  if (data.worktree_head) {
+    const exact = matches.find((wt) => wt.head === data.worktree_head);
+    if (exact) return exact;
+  }
+  const stage = String(data.stage ?? "").toLowerCase();
+  const preferClosure = stage.includes("closure") || stage.includes("finish") || stage.includes("archive");
+  const preferredPrefix = preferClosure ? "closure/" : "change/";
+  return matches.find((wt) => wt.branch?.startsWith(preferredPrefix)) ?? matches[0];
+}
+
+export function findLocalWorktreeBindings(local, project, allowUnscopedFallback, allRepoProjects = []) {
+  if (/^---\r?\nprojects:(?: |\r?\n)/.test(local)) return [];
+  const lines = local.replace(/\r\n/g, "\n").split("\n").filter((line) => line.includes("Active Worktree"));
+  const scoped = lines.filter((line) => line.includes(`\`${project}\``));
+  let selected = scoped;
+  if (selected.length === 0 && allowUnscopedFallback) {
+    const otherProjects = allRepoProjects.filter((name) => name !== project);
+    selected = lines.filter((line) => !otherProjects.some((other) => line.includes(`\`${other}\``)));
+  }
+  const bindings = [];
+  for (const line of selected) {
+    const wtPath = extractPath(line);
+    if (!wtPath) continue;
+    bindings.push({
+      path: wtPath,
+      changeId: extractChangeIdToken(line) ?? extractChangeIdToken(path.basename(wtPath)),
+    });
+  }
+  return bindings;
+}
+
+export function findLocalBinding(local, label, project, fallbackMarker, expectedRepository) {
+  if (local.replace(/\r\n/g, "\n").match(/^---\nprojects:(?: |\n)/)) {
+    if (label !== "Target Repository") return null;
+    const binding = readBindings(local).find((entry) => entry.project_key === project);
+    return binding && expectedRepository && binding.repository === expectedRepository ? binding.repository_root : null;
+  }
+  const lines = local.replace(/\r\n/g, "\n").split("\n").filter((line) => line.includes(label));
+  const projectLine = lines.find((line) => line.includes(`\`${project}\``));
+  if (projectLine) return extractPath(projectLine);
+  if (fallbackMarker === null) return null;
+  const fallbackLine = fallbackMarker ? lines.find((line) => line.includes(`\`${fallbackMarker}\``)) : lines[0];
+  return fallbackLine ? extractPath(fallbackLine) : null;
+}
+
+export function extractPath(line, homedir = os.homedir()) {
+  const match =
+    line.match(/:\*\*\s+`([^`]+)`/) ??
+    line.match(/`((?:\/|~[/\\]|[A-Za-z]:[/\\]|\\\\[^\\/`]+\\[^\\/`]+)[^`]*)`/);
+  if (!match) return null;
+  const raw = match[1];
+  if (raw.startsWith("~/") || raw.startsWith("~\\")) {
+    return path.join(homedir, raw.slice(2));
+  }
+  return raw;
 }
 
 export function extractChangeIdToken(text) {

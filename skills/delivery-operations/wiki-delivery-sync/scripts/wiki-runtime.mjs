@@ -6,6 +6,32 @@ import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs
 const limit = 16 * 1024;
 const fields = new Set(["worktree_head", "prs", "checks", "orca_run", "herdr_run", "next_action"]);
 
+export function noteOwnership(body) {
+  const sections = body.split(/^## Workspace & Worktree Policy[ \t]*$/m);
+  if (sections.length !== 2) return new Map();
+  const section = sections[1].split(/^#{1,2} /m)[0];
+  const modes = new Map();
+  for (const [, project, mode] of section.matchAll(/^- ([a-z0-9-]+): (orca-managed|external-adr005)[ \t]*$/gm)) {
+    modes.set(project, modes.has(project) ? null : mode);
+  }
+  return modes;
+}
+
+export function setupHints(files) {
+  const pnpm = files.includes("pnpm-lock.yaml");
+  const npm = files.includes("package-lock.json");
+  const nodeSetup = pnpm && npm ? "Confirm which Node lockfile and package manager the repo owns." :
+    pnpm ? "pnpm install --offline --frozen-lockfile --ignore-scripts" :
+    npm ? "npm ci --offline --ignore-scripts" :
+    files.includes("package.json") && "Confirm the Node package manager and lockfile before setup.";
+  return [
+    nodeSetup,
+    files.includes("pyproject.toml") && "python -m venv .venv (create only when absent)",
+    files.includes("Cargo.toml") && "cargo metadata --offline --locked --format-version 1",
+    files.includes("go.mod") && "go version (verify the pinned toolchain with GOTOOLCHAIN=local)",
+  ].filter(Boolean);
+}
+
 function validate(state) {
   if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("Expected a runtime state JSON object");
   for (const [field, value] of Object.entries(state)) {

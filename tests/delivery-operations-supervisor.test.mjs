@@ -181,6 +181,15 @@ fixtureTest("Decision transport adapters send display data only and cannot resol
 });
 
 fixtureTest("Wave-Train claims enforce the pinned root, authenticated cancellation and the selected outcome", async t => {
+  await t.test("Wave-Train request and deadline agree on whole milliseconds", async () => {
+    const train = await loadSupervisor("wave-train");
+    const gate = await loadSupervisor("decision-gate-bridge");
+    assert.strictEqual(train.parseWaveTrainRequest, gate.parseWaveTrainRequest);
+    const request = gate.parseWaveTrainRequest(["wave-train", "alpha", "max-wall-hours=0.0000025"]);
+    assert.equal(gate.wallDeadline({ ...request, issued_at_ms: 10 }), 19);
+    assert.throws(() => gate.parseWaveTrainRequest(["wave-train", "max-wall-hours=0.0000001"]), /Invalid max-wall/);
+    assert.ok(Number.isNaN(gate.wallDeadline({ ...request, max_wall_hours: 0 })));
+  });
   const { claimWave, settleWave, grantDigest } = await loadSupervisor("wave-train");
   const { assertDecisionAllowsWave, cancelDecisionCard, createDecisionCard, inspectDecisionCard, verifyDecisionReply } =
     await loadSupervisor("decision-gate-bridge");
@@ -980,6 +989,20 @@ fixtureTest("delivery watch runs from a private copy and rejects a drifted depen
 });
 
 fixtureTest("the plain Herdr child pipes the copied prompt file to the agent unchanged", async t => {
+  await t.test("Core prompt and completion checks bind the marker and attempt", async () => {
+    const core = await loadSupervisor("herdr-windows-run");
+    const prompts = await loadSupervisor("driver-prompt");
+    assert.strictEqual(core.coreLiteralPromptMode, prompts.coreLiteralPromptMode);
+    assert.strictEqual(core.observeAgentCompletion, prompts.observeAgentCompletion);
+    const request = { agent: "codex", head: "a".repeat(40), timeoutSeconds: 30, authority: "grant",
+      prompt: "inspect", completion: "attempt_done" };
+    assert.equal(prompts.validateCorePrompt(request, "regular"), "literal");
+    assert.throws(() => prompts.validateCorePrompt({ ...request, prompt: request.completion }, "regular"), /independent/);
+    const turn = { route: "plain", attempt: "one", marker: request.completion };
+    const completed = (attempt) => prompts.observeAgentCompletion(turn, turn.marker, null, { attempt, code: 0 });
+    assert.equal(completed("one"), true);
+    assert.throws(() => completed("two"), /successful bounded turn/);
+  });
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "herdr-stdin-")));
   privateFixtureDirectory(root);
   t.after(() => removeScratch(root));
