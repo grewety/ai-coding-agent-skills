@@ -74,15 +74,33 @@ function checkAgentLimits(repo, fail, read) {
       const count = packaged ?? plain;
       if (!allowed.includes(count)) fail(`${file}: invalid package limit "${phrase}", expected ${allowed.join(" or ")}`);
     }
-    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:,\d{3})?)\b/gi;
-    const boundary = /[.;](?:\s+|$)|\r?\n[ \t]*(?:\r?\n|(?=(?:#{1,6}|[-*+]|\d+[.)])\s))/;
+    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:,\d{3}|\.\d+)?)\b/gi;
+    const boundary = /[.;](?:\s+|$)|\r?\n[ \t]*(?:\r?\n|(?=>|(?:#{1,6}|[-*+]|\d+[.)])\s))/;
     for (const part of raw.split(boundary)) {
-      const clause = part.replace(/\s+/g, " ");
-      const nonScript = /\b(?:specs?|projected|projection|archive|SKILL\.md|characters?)\b/i.test(clause);
-      if (nonScript && !/\bscripts?\b/i.test(clause)) continue;
-      for (const [, label, value] of clause.matchAll(thresholds)) {
+      const clause = part.trim().replace(/\s+/g, " ")
+        .replace(/^(?:> *)*(?:#{1,6} |[-*+] |\d+[.)] )?/, "")
+        .replace(/\*+|__|`+/g, "");
+      const script = /\bscripts?\b/i.test(clause);
+      if (!script && /\b(?:specs?|projected|projection|archive|SKILL\.md|characters?)\b/i.test(clause)) continue;
+      let directiveStart = 0;
+      const matches = [...clause.matchAll(thresholds)];
+      for (const [index, match] of matches.entries()) {
+        const [phrase, label, value] = match;
+        const end = match.index + phrase.length;
+        const next = matches[index + 1];
+        // Paired script limits can share the second threshold's unit.
+        const shared = script && next && /^ (?:and|or) $/i.test(clause.slice(end, next.index));
+        const suffix = clause.slice(shared ? next.index + next[0].length : end);
+        const bytes = /^ *(bytes?|KB)\b/i.exec(suffix);
+        if (!bytes && !(script && /^(?:$|[),.]| (?:and|or)\b)/i.test(suffix))) continue;
+        if (!script) {
+          const prefix = clause.slice(directiveStart, match.index).trimStart();
+          if (!/^(?:[,;] *)?(?:(?:and|or|then) )*(?:headroom )?$/i.test(prefix)) continue;
+          directiveStart = end + bytes[0].length;
+        }
         const expected = /^warn/i.test(label) ? scriptWarning : scriptMaximum;
-        if (Number(value.replace(",", "")) !== expected) {
+        const scale = bytes?.[1].toLowerCase() === "kb" ? 1000 : 1;
+        if (Number(value.replace(",", "")) * scale !== expected) {
           fail(`${file}: ${label} ${value}, expected script limit ${expected}`);
         }
       }
