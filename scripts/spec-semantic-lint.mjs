@@ -17,6 +17,9 @@ function specRequirements(source, section) {
 const prose = (text, comment = " ") => text.replace(/<!--[\s\S]*?-->/g, comment);
 const scenarios = text => specBlocks(text, /^####[ \t]*Scenario:[ \t]*(.+)$/gim);
 const startsWithBlankLine = /^\n[ \t]*\n/;
+const inlineMarkup = /<!--[\s\S]*?-->|(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
+const normativeKeywords = text => text.replace(inlineMarkup, " ").match(/\b(?:SHALL|MUST)\b/g) ?? [];
+const countOnly = text => (text.replace(inlineMarkup, " ").match(/\bonly\b/gi) ?? []).length;
 const spans = text => [...text.matchAll(/(?<!`)`([^`\n]+)`(?!`)/g)].map(match => match[1]);
 const cadence = (text, prefix = String.raw`\bat\s+least\s+every`) => [...text.matchAll(RegExp(prefix +
   "\\s*(\\d+(?:\\.\\d+)?)(?:\\s*([smhdw]|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|weeks?))?\\b", "gi"))]
@@ -40,12 +43,25 @@ export function checkModifiedSpecSemantics(base, delta, path, { fail, formatting
       for (const quote of "\u2018\u2019\u201C\u201D") {
         if (body.includes(quote) && !baseBody.includes(quote)) reject("Introduced typographic quote: " + quote);
       }
+      const baseFormatted = scenarios(prose(baseBody, "<!---->"));
       const formatted = scenarios(prose(body, "<!---->"));
-      for (const [scenario, text] of scenarios(prose(baseBody, "<!---->"))) {
-        if (!scenario || !startsWithBlankLine.test(text) || !/\S/.test(text)) continue;
+      const baseKeywords = new Set(normativeKeywords(baseFormatted.get(null)));
+      const introduced = baseKeywords.has("SHALL") ? "MUST" : "SHALL";
+      if (baseKeywords.size === 1 && normativeKeywords(formatted.get(null)).includes(introduced)) {
+        reject("Introduced normative keyword " + introduced +
+          "; use " + [...baseKeywords][0] + " as in the base requirement");
+      }
+      const annotations = body.match(inlineMarkup) ?? [];
+      for (const [scenario, text] of baseFormatted) {
         const next = formatted.get(scenario);
-        if (next !== undefined && !startsWithBlankLine.test(next)) {
+        if (next === undefined) continue;
+        if (scenario && startsWithBlankLine.test(text) && /\S/.test(text) && !startsWithBlankLine.test(next)) {
           reject("Removed blank line after scenario heading: " + scenario);
+        }
+        const annotation = "<!-- drop-only: " + (scenario ?? name) + " -->";
+        if (countOnly(next) < countOnly(text) && !annotations.includes(annotation)) {
+          reject("Dropped 'only' in " + (scenario ? "scenario " + scenario : "requirement body") +
+            "; restore it or add " + annotation);
         }
       }
     }
