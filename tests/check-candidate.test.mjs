@@ -1710,11 +1710,47 @@ test("version checks compare canonical skills, catalog, test assertions, and gui
   assert.deepEqual(staleCount.failures, [`${notes} pins openspec-delivery to ${count - 1} files, expected ${count}`]);
 });
 
+test("the static gate checks root and category AGENTS.md package and script limits", async t => {
+  const { repo, put } = await fixture(t);
+  for (const file of ["skills", "docs", "README.md", "AGENTS.md"]) {
+    await cp(path.join(root, file), path.join(repo, file), { recursive: true });
+  }
+  const check = () => {
+    const result = report();
+    checkStaticContracts(repo, result.fail);
+    return result.failures;
+  };
+  const delivery = "skills/software-development/AGENTS.md";
+  const reviewer = "skills/autonomous-ai-agents/AGENTS.md";
+  const other = "skills/new-category/AGENTS.md";
+  await put(other, "No numeric limits here.");
+  assert.deepEqual(check(), []);
+  for (const [file, from, to] of [
+    ["AGENTS.md", "38 packaged files", "39 packaged files"],
+    ["AGENTS.md", "46,000", "47,000"],
+    [delivery, "46 packaged files", "44 packaged files"],
+    [delivery, "50,000", "42,000"],
+    [reviewer, "at most 45", "at most 47"],
+    [reviewer, "46,000", "50,000"],
+    [reviewer, "50,000", "49,000"],
+    [other, "No numeric limits here.", "Warn at 47,000 bytes."],
+    [other, "No numeric limits here.", "Legacy cap of 41,500 bytes."],
+    [other, "No numeric limits here.", "Legacy cap of 37,500 bytes."],
+    [other, "No numeric limits here.", "Legacy cap of 38,500 bytes."],
+    [other, "No numeric limits here.", "At most 42\nfiles."],
+  ]) {
+    const original = await readFile(path.join(repo, file), "utf8");
+    await put(file, original.replace(from, to));
+    assert.ok(check().some(message => message.startsWith(file) && /limit|cap/i.test(message)), to);
+    await put(file, original);
+  }
+});
+
 test("the static gate catches skill phrase and documentation contract regressions", async t => {
   const { repo, put } = await fixture(t);
   const reviewer = "skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md";
   const integration = "skills/software-development/openspec-delivery/references/integration.md";
-  for (const file of ["skills", "docs", "README.md"]) {
+  for (const file of ["skills", "docs", "README.md", "AGENTS.md"]) {
     await cp(path.join(root, file), path.join(repo, file), { recursive: true });
   }
   const good = report();
@@ -1759,7 +1795,8 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
   const outputRoot = path.join(temporaryRoot, "scratch");
   const put = (name, value) => putFixture(`worktree/${name}`, value);
   const git = (...args) => execFileSync("git", args, { cwd: repo, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
-  for (const file of ["skills", "docs", "scripts", "README.md", ".claude-plugin", "openspec/specs",
+  for (const file of ["skills", "docs", "scripts", "README.md", "AGENTS.md", ".claude-plugin", "openspec/specs",
+    "tests/wiki-bootstrap-installers.test.mjs", "tests/delivery-operations.test.mjs",
     "tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs", "tests/release-notes.test.mjs",
     "tests/documentation.test.mjs", "tests/review-direct-receipts.test.mjs", "tests/review-direct-runtime.test.mjs"]) {
     await cp(path.join(root, file), path.join(repo, file), { recursive: true });

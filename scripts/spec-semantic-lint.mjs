@@ -31,7 +31,8 @@ function preambleAnnotations(text) {
   let canIndent = true;
   const proseLines = lines.map(line => {
     if (canIndent && /^(?: {4}| {0,3}\t)/.test(line)) return "";
-    canIndent = !line.trim();
+    canIndent = !line.trim() || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line) ||
+      /^ {0,3}(?:(\*|-|_)(?:[ \t]*\1){2,})[ \t]*$/.test(line);
     return line;
   });
   const examples = /<pre(?=[\s>])[\s\S]*?(?:<\/pre\s*>|$)/;
