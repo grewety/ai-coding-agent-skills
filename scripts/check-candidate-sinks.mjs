@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { safePath } from "./check-candidate-contracts.mjs";
 import { scriptTokens, unquote } from "./matrix-parity.mjs";
-import { cleanupExpressionEnd, scriptCallbackRanges } from "./recursive-cleanup-check.mjs";
+import { cleanupExpressionEnd, scriptCallbackRanges, statementRange } from "./recursive-cleanup-check.mjs";
 
 const sinkMethods = new Set([
   "readFile", "readFileSync", "writeFile", "writeFileSync", "appendFile", "appendFileSync",
@@ -37,19 +37,24 @@ function touchesAddedLine(tokens, start, close, isAddedLine) {
 
 function runtimeBindings(tokens, namespaces, callbacks) {
   const at = i => tokens[i]?.value;
-  const functions = new Map(callbacks.map(range => [range.body, range.parameters]));
+  const functions = new Map(callbacks.map(range => [range.body, range]));
   const scopes = [];
   let scope = { bindings: new Map(), functionScope: true };
 
   function lookup(i) {
     const name = at(i);
     let crossedFunction = false;
+    let parameter = false;
     for (let current = scopes[i]; current; current = current.parent) {
       const binding = current.bindings.get(name);
-      if (binding) return crossedFunction || binding.start < i ? binding : {};
+      if (binding?.parameter) parameter = true;
+      else if (binding) {
+        if (!parameter && (crossedFunction || binding.start < i)) return binding;
+        return { hiddenNamespace: binding.namespace };
+      }
       if (current.functionScope) crossedFunction = true;
     }
-    return undefined;
+    if (parameter) return { hiddenNamespace: namespaces.has(name) };
   }
 
   function isNamespace(i) {
@@ -105,38 +110,7 @@ function runtimeBindings(tokens, namespaces, callbacks) {
   }
 
   const after = i => Math.min(tokens.length, cleanupExpressionEnd(tokens, i + 1, /^[)}\]]$/) + 1);
-
-  function statementEnd(i) {
-    const kind = at(i);
-    if (kind === "{") return after(i);
-    if (/^(for|while|with|if|switch)$/.test(kind)) {
-      const end = statementEnd(after(i + (at(i + 1) === "await" ? 2 : 1)));
-      return kind === "if" && at(end) === "else" ? statementEnd(end + 1) : end;
-    }
-    if (kind === "try") {
-      let end = after(i + 1);
-      if (at(end) === "catch") end = after(at(end + 1) === "(" ? after(end + 1) : end + 1);
-      return at(end) === "finally" ? after(end + 1) : end;
-    }
-    if (kind === "do") {
-      const end = after(statementEnd(i + 1) + 1);
-      return at(end) === ";" ? end + 1 : end;
-    }
-    for (let j = i; j < tokens.length;) {
-      const value = at(j);
-      if (value === ";") return j + 1;
-      if (value === "}") return j;
-      const prev = at(j - 1);
-      // Allow ASI only between a completed expression and a new statement.
-      if (j > i && tokens[j].template === tokens[i].template && tokens[j].line > tokens[j - 1].line &&
-          (/[\w$)"'\]}`]$/.test(prev) || (/^[+-]$/.test(prev) && at(j - 2) === prev)) &&
-          !/^(await|new|typeof|void|delete|throw|in|instanceof)$/.test(prev) &&
-          /^[\w$"'{!~]/.test(value) && !/^(in|instanceof)$/.test(value) &&
-          !(value === "!" && at(j + 1) === "=")) return j;
-      j = /^[({\[]$/.test(value) ? after(j) : j + 1;
-    }
-    return tokens.length;
-  }
+  const statementEnd = statementRange(tokens, at, after);
 
   // Index declarations before resolving sources.
   for (let i = 0; i < tokens.length; i++) {
@@ -148,10 +122,11 @@ function runtimeBindings(tokens, namespaces, callbacks) {
       scope = { parent: scope, bindings: new Map(), end: statementEnd(body) };
       if (!loop) collect(open + 1, body - 1, scope);
     }
-    if (at(i) === "{") {
-      const parameters = functions.get(i);
-      scope = { parent: scope, bindings: new Map(), functionScope: !!parameters };
-      for (const name of parameters ?? []) scope.bindings.set(name, { start: i });
+    const fn = functions.get(i);
+    if (fn || at(i) === "{") {
+      const expression = at(i) !== "{";
+      scope = { parent: scope, bindings: new Map(), functionScope: !!fn, end: expression ? fn.end : undefined };
+      for (const name of fn?.parameters ?? []) scope.bindings.set(name, { start: i, parameter: expression });
     } else if (at(i) === "}" && scope.parent) {
       scope = scope.parent;
     }
@@ -217,6 +192,8 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAdd
   for (let index = 0; index < tokens.length; index++) {
     const member = [".", "?."].includes(at(index - 1));
     if (member && !(packaged && blockingMethods.has(at(index)))) continue;
+    // Only a direct receiver can be hidden by an arrow parameter or the TDZ.
+    if (member && ![".", "?.", "#"].includes(at(index - 3)) && runtime(index - 2)?.hiddenNamespace) continue;
     let call = index + 1;
     const binding = runtime?.(index);
     let sink = member ? at(index) : binding ? binding.sink : direct.get(at(index));

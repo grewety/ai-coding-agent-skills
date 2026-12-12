@@ -5,10 +5,23 @@ import { scriptTokens, unquote } from "./matrix-parity.mjs";
 
 // Skip nested expressions while looking for an argument or property separator.
 const expressionClosers = new Map([["(", ")"], ["[", "]"], ["{", "}"]]);
-export function cleanupExpressionEnd(tokens, start, stop = /^[,)}\]]$/) {
+export function cleanupExpressionEnd(tokens, start, stop = /^[,)}\]]$/, mode) {
   const closers = [];
+  let questions = 0;
   for (let index = start; index < tokens.length; index++) {
     const { value } = tokens[index];
+    if (mode && !closers.length && index > start) {
+      const prev = tokens[index - 1].value;
+      if (tokens[index].template === tokens[start].template && tokens[index].line > tokens[index - 1].line &&
+          (expressionEnd.test(prev) || (/^[+-]$/.test(prev) && tokens[index - 2]?.value === prev)) &&
+          !/^(await|new|typeof|void|delete|throw|in|instanceof)$/.test(prev) &&
+          /^[\w$"'{!~]/.test(value) && !/^(in|instanceof)$/.test(value) &&
+          !(value === "!" && tokens[index + 1]?.value === "=")) return index;
+      if (mode === "arrow") {
+        if (value === "?" && prev !== "?" && tokens[index + 1]?.value !== "?") questions++;
+        if (value === ":" && questions-- === 0) return index;
+      }
+    }
     if (value.startsWith("`") && value.endsWith("${")) {
       closers.push("`");
     } else if (value.startsWith("}") && value.length > 1 && closers.at(-1) === "`") {
@@ -24,6 +37,29 @@ export function cleanupExpressionEnd(tokens, start, stop = /^[,)}\]]$/) {
   return tokens.length;
 }
 
+export function statementRange(tokens, at, after) {
+  return function statementEnd(i) {
+    const kind = at(i);
+    if (callbackIdentifier.test(kind) && at(i + 1) === ":") return statementEnd(i + 2);
+    if (kind === "{") return after(i);
+    if (/^(for|while|with|if|switch)$/.test(kind)) {
+      const end = statementEnd(after(i + (at(i + 1) === "await" ? 2 : 1)));
+      return kind === "if" && at(end) === "else" ? statementEnd(end + 1) : end;
+    }
+    if (kind === "try") {
+      let end = after(i + 1);
+      if (at(end) === "catch") end = after(at(end + 1) === "(" ? after(end + 1) : end + 1);
+      return at(end) === "finally" ? after(end + 1) : end;
+    }
+    if (kind === "do") {
+      const end = after(statementEnd(i + 1) + 1);
+      return at(end) === ";" ? end + 1 : end;
+    }
+    const end = cleanupExpressionEnd(tokens, i, /^[;}]$/, "statement");
+    return at(end) === ";" ? end + 1 : end;
+  };
+}
+
 const callbackIdentifier = /^[A-Za-z_$][\w$]*$/;
 const methodModifiers = new Set(["async", "static", "get", "set", "*"]);
 const isAsyncModifier = (tokens, index) =>
@@ -37,7 +73,7 @@ const classFieldContinuations = new Set([
   "function", "return", "new", "typeof", "void", "delete", "await", "yield",
   "in", "instanceof", "throw", "case", "else", "do",
 ]);
-const classFieldEnd = /^[\w$"'`\])}]|^\/.+/;
+const expressionEnd = /^[\w$"'`\])}]|^\/.+/;
 
 // Record property positions within balanced delimiters. A brace after a
 // method or control head starts a block, including inside a class or object.
@@ -70,7 +106,7 @@ function callbackMethodStarts(tokens) {
           // A class field can end at a line break before the next method head.
           const classBoundary = frame.kind === "class" && (boundary === "}" || boundary === ";" ||
             (tokens[start - 1]?.line < tokens[start].line &&
-             ((classFieldEnd.test(boundary) &&
+             ((expressionEnd.test(boundary) &&
                (!classFieldContinuations.has(boundary) || [".", "?.", "#"].includes(beforeBoundary))) ||
               (boundary === beforeBoundary && /^[+-]$/.test(boundary)))));
           if (boundary === "{" || (frame.kind === "object" && boundary === ",") || classBoundary) {
@@ -170,7 +206,7 @@ export function scriptCallbackRanges(tokens, includeFunctions = false) {
     const body = index + (at(index + 1) === "=>" ? 2 : 1);
     const end = at(body) === "{"
       ? cleanupExpressionEnd(tokens, body + 1, /^}$/)
-      : cleanupExpressionEnd(tokens, body, /^[;,)}\]]$/);
+      : cleanupExpressionEnd(tokens, body, /^[;,)}\]]$/, "arrow");
     const parameters = new Set();
     bindings(open === undefined ? index - 1 : open + 1, index, parameters);
     ranges.push({ start, body, end, parameters });
