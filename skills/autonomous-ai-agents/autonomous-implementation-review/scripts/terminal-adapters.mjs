@@ -260,12 +260,12 @@ export function bootstrapSupervisorDecision({
   const readiness = replacementReadiness({ records });
   const activeQualified = Array.isArray(qualifiedAdapters) ? qualifiedAdapters : readiness.qualifiedAdapters;
   const expired = readiness.ready || activeQualified.length > 0;
-  const stop = (reason, extra = {}) => ({
+  const stop = (reason) => ({
     allowed: false, action: "stop", expired,
-    advertisedAsSupported: false, establishesQualification: false, reason, ...extra,
+    advertisedAsSupported: false, establishesQualification: false, reason,
   });
   if (expired) {
-    return stop("Bootstrap exception expired once a qualified implementation/review adapter exists", { expired: true });
+    return stop("Bootstrap exception expired once a qualified implementation/review adapter exists");
   }
   if (task !== "3.1" || !["implementer", "reviewer"].includes(role)) {
     return stop("Bootstrap exception applies only to initial task 3.1 implementation and fresh read-only review");
@@ -333,6 +333,8 @@ export function verifyHermesProfilePreparation({
   };
 }
 
+const workerRoles = ["implementer", "reviewer", "approach-reviewer"];
+
 export function preparePromptTransport({
   client, version, role, session, workspace, prompt, captureDir,
   profile = null, preferredRoute = null, safeArgvBytes = 4096, maxPayloadBytes = 8 * 1024 * 1024,
@@ -341,7 +343,7 @@ export function preparePromptTransport({
   const record = records?.[client];
   need(isRecordQualified(record, client), `Client ${client} is not a verified qualified adapter`);
   need(versionInRange(version, record.versionRange), `Client ${client} version ${version} is outside ${record.versionRange}`);
-  need(text(session) && ["implementer", "reviewer", "approach-reviewer"].includes(role), "Invalid role or session");
+  need(text(session) && workerRoles.includes(role), "Invalid role or session");
   if (client === "hermes") {
     need(text(profile), "Hermes transport requires an explicit verified profile");
   }
@@ -353,11 +355,12 @@ export function preparePromptTransport({
   const promptSha256 = hash(bytes);
   const route = preferredRoute ?? record.nonArgvTransport[0];
   need(record.nonArgvTransport.includes(route), `Unsupported non-argv prompt transport ${route} for ${client}`);
+  const binding = { client, version, route, promptBytes: bytes.length, promptSha256 };
   if (bytes.length > maxPayloadBytes || failure?.oversized === true) {
     return {
       action: "stop", status: "host-block", reason: "Oversized prompt payload; retained and never retried",
       retryAllowed: false, maxRetries: 0, fallbackUsed: false,
-      client, version, route, promptBytes: bytes.length, promptSha256,
+      ...binding,
     };
   }
   if (failure) {
@@ -367,13 +370,13 @@ export function preparePromptTransport({
         action: "retry-once", status: "transient-failure",
         retryAllowed: true, maxRetries: 1, retryCount: 1, fallbackUsed: false,
         sameRoute: route, sameClient: client, sameSession: session,
-        client, version, route, promptBytes: bytes.length, promptSha256,
+        ...binding,
       };
     }
     return {
       action: "stop", status: "host-block", reason: "Transport failure retained after permitted retry budget",
       retryAllowed: false, maxRetries: 1, fallbackUsed: false,
-      client, version, route, promptBytes: bytes.length, promptSha256,
+      ...binding,
     };
   }
   const promptFilePath = route === "stdin" ? null : path.join(captureDir, "prompt.md");
@@ -426,7 +429,7 @@ export function superviseWorkerLaunch({
 }) {
   const record = records?.[adapter];
   need(isRecordQualified(record, adapter), `Unqualified adapter ${adapter}`);
-  need(["implementer", "reviewer", "approach-reviewer"].includes(role), "Invalid worker role");
+  need(workerRoles.includes(role), "Invalid worker role");
   absolute(workspace);
   absolute(scratchRoot);
   need(!within(workspace, scratchRoot) && !within(scratchRoot, workspace), "Worker scratch must be outside the worktree");
@@ -455,16 +458,16 @@ export function handleWorkerStopOrViolation({
 }) {
   need(proc && text(proc.session) && Number.isSafeInteger(proc.pid) && proc.pid > 0 && text(proc.startIdentity) && text(proc.treeIdentity), "Missing recorded process identity");
   absolute(scratchRoot);
+  const preserve = {
+    stoppedProcessTree: false,
+    cleanedScratchRoot: false,
+    preserveProcess: true,
+    preserveScratchRoot: true,
+    verdictAccepted: false,
+    evidenceAccepted: false,
+  };
   if (reason === "human-input-wait" && !violation) {
-    return {
-      action: "expose-interaction",
-      stoppedProcessTree: false,
-      cleanedScratchRoot: false,
-      preserveProcess: true,
-      preserveScratchRoot: true,
-      verdictAccepted: false,
-      evidenceAccepted: false,
-    };
+    return { action: "expose-interaction", ...preserve };
   }
   const verified = identityReadback?.verified === true && identityReadback.immediate === true &&
     identityReadback.process?.session === proc.session && identityReadback.process?.pid === proc.pid &&
@@ -474,12 +477,7 @@ export function handleWorkerStopOrViolation({
     return {
       action: "preserve-unverified",
       reason: violation ? `violation:${violation}` : reason,
-      stoppedProcessTree: false,
-      cleanedScratchRoot: false,
-      preserveProcess: true,
-      preserveScratchRoot: true,
-      verdictAccepted: false,
-      evidenceAccepted: false,
+      ...preserve,
       preservedPids: [proc.pid],
       preservedSession: proc.session,
       preservedScratchRoot: scratchRoot,
@@ -689,10 +687,8 @@ async function executeBoundAttempt({
   } else {
     completion = { kind: "exit", code: signal ? null : exitCode, signal };
   }
-  const lifecycleEvents = [
-    { schemaVersion: 1, attempt: request.identity.attempt, session: runtime.session, event: "launch" },
-    { schemaVersion: 1, attempt: request.identity.attempt, session: runtime.session, event: "working" },
-  ];
+  const lifecycleIdentity = { schemaVersion: 1, attempt: request.identity.attempt, session: runtime.session };
+  const lifecycleEvents = ["launch", "working"].map((event) => ({ ...lifecycleIdentity, event }));
   if (humanWait) {
     const exp = exposeOperatorInteraction({
       attempt: request.identity.attempt, session: runtime.session, role: request.identity.role,
@@ -704,7 +700,7 @@ async function executeBoundAttempt({
     lifecycleEvents.push(...exp.lifecycleEvents);
   }
   lifecycleEvents.push({
-    schemaVersion: 1, attempt: request.identity.attempt, session: runtime.session,
+    ...lifecycleIdentity,
     event: "terminal", status, completion, supervisor: { outcome: proc.outcome, quiescent: proc.quiescent },
   });
   files["lifecycle.jsonl"] = Buffer.from(lifecycleEvents.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");

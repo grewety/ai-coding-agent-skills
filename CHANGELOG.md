@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Bring orchestration core, review runtime, and terminal adapter scripts below
+  40,000 bytes through in-file consolidation. Update
+  `autonomous-implementation-review` to 0.38.14 and
+  `autonomous-orchestration` to 1.28.14.
+
 - Recover byte headroom in worker handoff, Direct-CLI adapters, review
   preflight and native reviewer supervision. Update
   `autonomous-implementation-review` to 0.38.13 and
