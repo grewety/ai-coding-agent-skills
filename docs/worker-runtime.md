@@ -50,8 +50,8 @@ claim and does not deliver the implementation request.
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.24.19 and next 0.11.3 packages from the
-   `openspec-development` 1.24.19 bundle and the separately selected
+   complete delivery 1.24.20 and next 0.11.3 packages from the
+   `openspec-development` 1.24.20 bundle and the separately selected
    orchestration 0.38.17 package from `autonomous-orchestration` 1.28.17.
    The delivery verifier recognizes the consolidated inventory and continues to
    verify historical packages against their original pins.

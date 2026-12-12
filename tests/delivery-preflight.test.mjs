@@ -11,6 +11,36 @@ import { archiveChange } from '../skills/software-development/openspec-delivery/
 import { createRepresentation, sha256 } from '../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs';
 import { observePullRequest, watchPullRequest } from '../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs';
 import { compareRebasedPatches } from '../skills/software-development/openspec-delivery/scripts/pr-fix-lineage.mjs';
+import { approvalSummary, taskLines } from '../skills/software-development/openspec-delivery/scripts/operator-planning.mjs';
+import * as preflight from '../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs';
+import { taskCompletionMatches, workerStop } from '../skills/software-development/openspec-delivery/scripts/delivery-evaluation.mjs';
+import * as finish from '../skills/software-development/openspec-delivery/scripts/protected-finish.mjs';
+
+test('finish matches only the exact completion edge and preserves unsettled worker stops', () => {
+  assert.equal(finish.taskCompletionMatches, taskCompletionMatches);
+  const edge = { reviewedParent: 'parent', acceptanceChild: 'child', taskIds: ['1.1'] };
+  assert.equal(taskCompletionMatches(edge, { ...edge, reviewedGateReference: 'gate' }), true);
+  assert.equal(taskCompletionMatches(edge, { ...edge, acceptanceChild: 'other' }), false);
+  assert.equal(workerStop({ phase: 'settling' }).reason, 'ORIGINAL_SETTLEMENT_PENDING');
+  assert.equal(workerStop({ result: { status: 'completed' } }), null);
+});
+
+test('planning exports preserve native checkboxes and reject a changed card summary', () => {
+  assert.equal(preflight.taskLines, taskLines);
+  assert.equal(preflight.approvalSummary, approvalSummary);
+  assert.equal(taskLines('- [x] 1.1 Verify').normalized, '- [ ] 1.1 Verify');
+  const context = { change: 'demo', parent: 'base', inputs: { plan: 'hash' }, changedPaths: ['plan'] };
+  const workspace = { workspace: 'checkout', branch: 'demo', head: 'base' };
+  const policy = { mode: 'task-guided' };
+  const freeze = { action: 'freeze-ready', change: 'demo', policyRevision: 'base', workspace,
+    policy, inputs: context.inputs, proposal: { draftOnly: false } };
+  const summary = { gates: ['test'] };
+  const cardScope = { verified: true, reference: 'scope', planDigest: 'digest', summary };
+  const check = (cardSummary) => approvalSummary({ cardSummary, cardScope }, { context, policy },
+    { planDigest: 'digest' }, workspace, freeze);
+  assert.equal(check(summary), summary);
+  assert.throws(() => check({ gates: [] }), /Task-Guided scope/);
+});
 
 const removeTempDirOptions = { recursive: true, force: true, maxRetries: 6, retryDelay: 50 };
 
