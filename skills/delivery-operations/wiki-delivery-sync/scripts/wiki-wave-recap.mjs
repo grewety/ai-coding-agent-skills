@@ -1,5 +1,6 @@
 import { constants, closeSync, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { scanHygiene } from "./wiki-check.mjs";
 import { atomicWrite, briefIdClaims, generateChangeId, git, lanes, matchesBriefIdentity,
   parseFrontmatter, projectRepository, readText, safeVaultPath, sha256Hex, slugPattern,
   validCalendarDate, validChangeId, withLock } from "./lib.mjs";
@@ -178,6 +179,19 @@ function driftRequest(snapshot, capability, waveDigest, allSpecs) {
   return { request_id, ...packet };
 }
 
+const driftPrivatePath = /(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/]|\/(?:Users|home)\/[^\s/]+|\/root\/|~[\\/]/;
+const driftHomeReference = /\$\{?(?:env:)?(?:HOME|USERPROFILE|USERNAME|USER)\b|%(?:USERPROFILE|HOMEPATH|USERNAME)%/i;
+const driftAccountKey = /\buser[ _-]?name\s*[:=]/i;
+
+function checkDriftSummary(summary) {
+  const violations = [];
+  scanHygiene("summary", summary, violations);
+  if (violations.length || driftPrivatePath.test(summary) || driftHomeReference.test(summary) ||
+      driftAccountKey.test(summary)) {
+    throw new Error("Unsafe drift summary. Remove private paths, usernames and sensitive data.");
+  }
+}
+
 function validateDivergence(snapshot, request, item) {
   if (!["spec-ahead", "code-ahead", "contradiction"].includes(item?.type) ||
       typeof item.key !== "string" || !slugPattern.test(item.key) || item.key.length > 80 ||
@@ -185,6 +199,7 @@ function validateDivergence(snapshot, request, item) {
       !item.summary.trim() || item.summary.length > 500 || !Array.isArray(item.citations)) {
     throw new Error("Invalid drift finding");
   }
+  checkDriftSummary(item.summary);
   const cited = new Set();
   for (const citation of item.citations) {
     const match = typeof citation === "string" && /^([\w.@+/-]+):([1-9]\d*)$/.exec(citation);
@@ -236,7 +251,8 @@ function driftCandidates(record, drift) {
     const slug = "drift-" + sha256Hex(drift_key).slice(0, 20);
     unique.set(drift_key, { ...candidateIdentity(record, slug), drift_key, kind: type, capability,
       count: 1, evidence: drift.evidence, status: "brief", gate: "full-delivery",
-      detail: `Verify ${type} in ${capability} (${key}). Evidence: ${citations.join(", ")}` });
+      detail: `Verify ${type} in ${capability} (${key}). Evidence: ${citations.join(", ")}\n\n` +
+        finding.summary.split(/\r\n?|\n/).map((line) => "> " + line).join("\n") });
   }
   return [...unique.values()];
 }
@@ -308,7 +324,10 @@ export function writeWaveRecap(root, recap, { writeRecap, writeBriefs }) {
         const entries = readLaneBriefs(root, project, lane, { includeInvalid: true });
         if (hasDrift && ["now", "next", "later"].includes(lane)) {
           for (const entry of entries) {
-            if (entry.invalid) throw new Error("Cannot verify drift duplicates in " + lane);
+            if (entry.invalid || !matchesBriefIdentity(entry, project, lane)) {
+              const relative = path.relative(root, entry.file).split(path.sep).join("/");
+              throw new Error(`Cannot verify drift duplicates in ${lane}: ${relative}`);
+            }
             activeKeys.add(entry.data.drift_key);
           }
         }

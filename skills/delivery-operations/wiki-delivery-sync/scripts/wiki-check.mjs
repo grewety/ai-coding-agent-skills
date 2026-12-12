@@ -503,7 +503,7 @@ function validateBrief(file, project, parts, data, today, staleDays, findings) {
   findings.push(fail(file, 1, "brief-location", "Brief must live in briefs/{now,next,later,parked}/<change_id>.md or briefs/shipped/YYYY-MM/<change_id>.md"));
 }
 
-function scanHygiene(file, text, findings) {
+export function scanHygiene(file, text, findings) {
   const lines = text.split("\n");
   lines.forEach((line, index) => {
     for (const { rule, re } of hygieneRules) {
