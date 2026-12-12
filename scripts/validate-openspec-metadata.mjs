@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { lstat, readFile, readdir, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isAlias, isMap, isScalar, parseDocument, visit } from "yaml";
+import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { intentAdrAdopted, validCapabilityPath } from "../skills/software-development/openspec-delivery/scripts/planning-inventory.mjs";
 
 const defaultRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -92,6 +93,7 @@ function validateScenarioBullets(source, relative) {
 }
 
 export async function validateMetadata({ root = defaultRoot, requireIssue = false } = {}) {
+  const resolvedRoot = await realpath(root);
   const files = [];
   const locations = new Map();
   const claim = (identity, relative) => locations.set(identity, [...(locations.get(identity) ?? []), relative]);
@@ -100,10 +102,10 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
     catch { throw new Error(`${relative}: expected valid UTF-8`); }
   }
   async function optionalText(relative) {
-    const file = path.join(root, relative);
+    const file = path.join(resolvedRoot, relative);
     try {
       requireThat((await lstat(file)).isFile(), `Not a regular file: ${relative}`);
-      return decodeText(await readFile(file), relative);
+      return decodeText(await readClosed(file), relative);
     } catch (error) {
       if (error.code === "ENOENT") return null;
       throw error;
@@ -138,7 +140,7 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
     return artifactAt(relative, true);
   }
   async function walk(relative) {
-    const absolute = path.join(root, relative);
+    const absolute = path.join(resolvedRoot, relative);
     const stat = await lstat(absolute);
     requireThat(!stat.isSymbolicLink(), `Symlinked source: ${relative}`);
     if (stat.isDirectory()) {
@@ -168,7 +170,7 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
     }
     if (!expected) return;
     requireThat(stat.isFile(), `Not a regular file: ${relative}`);
-    const source = decodeText(await readFile(absolute), relative);
+    const source = decodeText(await readClosed(absolute), relative);
     if (expected.capability) requireThat(validCapabilityPath(expected.capability), `${relative}: invalid capability path`);
     if (expected.capability && !relative.startsWith(archivePrefix)) validateScenarioBullets(source, relative);
     if (expected.artifact === "delta-spec") {
