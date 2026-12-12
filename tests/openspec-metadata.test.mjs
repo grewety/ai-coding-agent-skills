@@ -311,6 +311,18 @@ async function fixture(t) {
   return { repo, files };
 }
 
+test("only active top-level issue keys require migration to x-issue", async t => {
+  const { repo } = await fixture(t);
+  const active = path.join(repo, "openspec/changes", change, ".openspec.yaml");
+  const archived = path.join(repo, "openspec/changes/archive/2026-12-01-previous");
+  await mkdir(archived, { recursive: true });
+  await writeFile(path.join(archived, ".openspec.yaml"), "issue: 123\n");
+  await writeFile(active, "schema: spec-driven\nissue: 123\n");
+  await assert.rejects(validateMetadata({ root: repo }), /\.openspec\.yaml:.*issue.*x-issue/);
+  await writeFile(active, "schema: spec-driven\nx-issue: 123\nx-details:\n  issue: 456\n");
+  await validateMetadata({ root: repo });
+});
+
 test("repository native artifacts follow the metadata contract", () => {
   const result = invoke(root);
   assert.equal(result.status, 0, result.stderr);

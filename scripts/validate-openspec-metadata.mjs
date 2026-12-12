@@ -153,6 +153,11 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
       for (const name of (await readdir(absolute)).sort()) await walk(`${relative}/${name}`);
       return;
     }
+    if (/^openspec\/changes\/(?!archive\/)[^/]+\/\.openspec\.yaml$/.test(relative)) {
+      const config = yamlMapping(await optionalText(relative), relative);
+      requireThat(!config.has("issue"), `${relative}: OpenSpec 2.4+ rejects top-level 'issue:'. Use 'x-issue:' instead.`);
+      return;
+    }
     let expected = artifactAt(relative);
     if (!expected && relative.endsWith("/adr.md") && artifactAt(relative, true)?.artifact === "adr") {
       expected = await nativeAdr(relative);

@@ -52,7 +52,7 @@ function checkAgentLimits(repo, fail, read) {
     ["skills/software-development/AGENTS.md", [`OpenSpec Delivery at ${delivery} packaged files`, `each script at ${maximum} bytes`,
       `headroom warning at ${warning} bytes`]],
     ["skills/autonomous-ai-agents/AGENTS.md", [`reviewer ships at most ${reviewer} files`, `every script is at most ${maximum} bytes`,
-      `warn at ${warning}`]],
+      `warn at ${warning}`, "`SKILL\\.md` is at most 5,500 characters"]],
   ]);
   const files = ["AGENTS.md"];
   for (const entry of readdirSync(path.join(repo, "skills"), { withFileTypes: true })) {
@@ -74,7 +74,8 @@ function checkAgentLimits(repo, fail, read) {
       const count = packaged ?? plain;
       if (!allowed.includes(count)) fail(`${file}: invalid package limit "${phrase}", expected ${allowed.join(" or ")}`);
     }
-    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:,\d{3}|\.\d+)?)\b/gi;
+    // Check the boundary after the unit so compact forms such as 46KB work.
+    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:,\d{3}|\.\d+)?)/gi;
     const boundary = /[.;](?:\s+|$)|\r?\n[ \t]*(?:\r?\n|(?=>|(?:#{1,6}|[-*+]|\d+[.)])\s))/;
     for (const part of raw.split(boundary)) {
       const clause = part.trim().replace(/\s+/g, " ")
@@ -91,7 +92,7 @@ function checkAgentLimits(repo, fail, read) {
         // Paired script limits can share the second threshold's unit.
         const shared = script && next && /^ (?:and|or) $/i.test(clause.slice(end, next.index));
         const suffix = clause.slice(shared ? next.index + next[0].length : end);
-        const bytes = /^ *(bytes?|KB)\b/i.exec(suffix);
+        const bytes = /^ *(bytes?|KB|KiB|kilobytes?)\b/i.exec(suffix);
         if (!bytes && !(script && /^(?:$|[),.]| (?:and|or)\b)/i.test(suffix))) continue;
         if (!script) {
           const prefix = clause.slice(directiveStart, match.index).trimStart();
@@ -99,7 +100,8 @@ function checkAgentLimits(repo, fail, read) {
           directiveStart = end + bytes[0].length;
         }
         const expected = /^warn/i.test(label) ? scriptWarning : scriptMaximum;
-        const scale = bytes?.[1].toLowerCase() === "kb" ? 1000 : 1;
+        const unit = bytes?.[1].toLowerCase();
+        const scale = unit === "kib" ? 1024 : unit?.startsWith("k") ? 1000 : 1;
         if (Number(value.replace(",", "")) * scale !== expected) {
           fail(`${file}: ${label} ${value}, expected script limit ${expected}`);
         }
