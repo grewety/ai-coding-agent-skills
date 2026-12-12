@@ -327,6 +327,23 @@ test("oversized configuration and Markdown reads identify the repository path", 
   }
 });
 
+test("metadata reads preserve non-Error failures and qualify the path", async t => {
+  const { repo } = await fixture(t);
+  for (const cause of [null, undefined, "denied", 42, {}, { code: "EIO", message: "broken" }]) {
+    let relative;
+    const read = async file => {
+      relative = path.relative(repo, file).split(path.sep).join("/");
+      throw cause;
+    };
+    await assert.rejects(validateMetadata({ root: repo, read }), error => {
+      assert.equal(error.message, `${relative}: ${cause?.message ?? String(cause)}`);
+      assert.equal(error.cause, cause);
+      assert.equal(error.code, cause?.code);
+      return true;
+    });
+  }
+});
+
 test("invalid UTF-8 identifies the active change configuration", async t => {
   const { repo } = await fixture(t);
   const relative = `openspec/changes/${change}/.openspec.yaml`;

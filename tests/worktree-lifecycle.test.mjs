@@ -923,6 +923,103 @@ test("creation refuses a dependency path already tracked by the base before addi
   assert.equal(git(repo, "branch", "--list", "topic"), "");
 });
 
+function deregister(repo, worktree) {
+  const held = worktree + "-held";
+  fs.renameSync(worktree, held);
+  git(repo, "worktree", "prune", "--expire=now");
+  fs.renameSync(held, worktree);
+  assert.doesNotMatch(git(repo, "worktree", "list"), /linked checkout/);
+}
+
+test("retire retries a registered checkout after Git reports permission denied", async t => {
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const { repo, worktree } = fixture(t);
+  git(repo, "worktree", "add", "-b", "topic", worktree);
+  const delays = [];
+  let calls = 0;
+  const remove = (...args) => {
+    if (++calls === 1) throw Object.assign(new Error("Git failed"), { stderr: Buffer.from("Permission denied") });
+    git(...args);
+  };
+  retireWorktree({ repo, worktree, remove, wait: ms => delays.push(ms) });
+  assert.equal(calls, 2);
+  assert.deepEqual(delays, [50]);
+  assert.equal(git(repo, "branch", "--list", "topic"), "");
+});
+
+test("retire retries residual cleanup after deregistration before deleting the branch", async t => {
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const { repo, worktree } = fixture(t);
+  git(repo, "worktree", "add", "-b", "topic", worktree);
+  const delays = [];
+  const remove = () => {
+    deregister(repo, worktree);
+    throw new Error("Permission denied");
+  };
+  let attempts = 0;
+  const removeDirectory = directory => {
+    assert.equal(directory, worktree);
+    assert.equal(git(repo, "branch", "--list", "topic"), "topic");
+    if (++attempts === 1) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    fs.rmdirSync(directory);
+  };
+  retireWorktree({ repo, worktree, deleteBranch: true, remove, removeDirectory, wait: ms => delays.push(ms) });
+  assert.deepEqual(delays, [50, 100]);
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(git(repo, "branch", "--list", "topic"), "");
+});
+
+test("retire bounds transient retries and stops immediately on permanent errors", async t => {
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const { repo, worktree } = fixture(t);
+  git(repo, "worktree", "add", "-b", "topic", worktree);
+  const delays = [];
+  const wait = ms => delays.push(ms);
+  const locked = () => { throw new Error("worktree is locked"); };
+  assert.throws(() => retireWorktree({ repo, worktree, remove: locked, wait }), /worktree is locked/);
+  assert.deepEqual(delays, []);
+  const cause = Object.assign(new Error("busy"), { code: "EPERM" });
+  const remove = () => { throw cause; };
+  assert.throws(() => retireWorktree({ repo, worktree, remove, wait }), error => {
+    assert.equal(error.cause, cause);
+    assert.ok(error.message.includes(worktree));
+    assert.match(error.message, /5 attempts.*EPERM.*busy/);
+    return true;
+  });
+  assert.deepEqual(delays, [50, 100, 200, 400]);
+  assert.equal(git(worktree, "branch", "--show-current"), "topic");
+});
+
+test("retire refuses new files in a deregistered checkout", async t => {
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const { repo, worktree } = fixture(t);
+  git(repo, "worktree", "add", "-b", "topic", worktree);
+  const extra = path.join(worktree, "new.txt");
+  const remove = () => {
+    deregister(repo, worktree);
+    fs.writeFileSync(extra, "keep");
+    throw new Error("Permission denied");
+  };
+  assert.throws(() => retireWorktree({ repo, worktree, remove, wait() {} }), /changed/);
+  assert.equal(fs.readFileSync(extra, "utf8"), "keep");
+  assert.equal(git(repo, "branch", "--list", "topic"), "topic");
+});
+
+test("retire leaves a replacement directory at the deregistered path intact", async t => {
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const { repo, worktree } = fixture(t);
+  git(repo, "worktree", "add", "-b", "topic", worktree);
+  const remove = () => {
+    fs.renameSync(worktree, worktree + "-original");
+    git(repo, "worktree", "prune", "--expire=now");
+    fs.mkdirSync(worktree);
+    throw new Error("Permission denied");
+  };
+  assert.throws(() => retireWorktree({ repo, worktree, remove, wait() {} }), /root changed/);
+  assert.ok(fs.statSync(worktree).isDirectory());
+  assert.equal(git(repo, "branch", "--list", "topic"), "topic");
+});
+
 test("retirement stops on unlink refusal or a surviving link", async t => {
   const { repo, worktree, link, manifest } = fixture(t);
   const { createWorktree, retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
