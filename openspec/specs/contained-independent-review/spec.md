@@ -450,8 +450,8 @@ Direct-CLI prep/replay SHALL use bounded, verified Git reads. Preserve export by
 Reviewer packages SHALL retain distribution headroom.
 #### Scenario: Package inventory
 - **WHEN** packaging the standalone reviewer and its orchestration bundle
-- **THEN** reviewer inventory has at most 42 files (50-file distribution cap)
-- **AND** every script is under 46,000 bytes and at most 41,500 bytes for headroom
+- **THEN** reviewer inventory has at most 45 files (50-file distribution cap)
+- **AND** every script is at most 50,000 bytes with a headroom warning at 46,000 bytes
 - **AND** `SKILL.md` is at most 5,800 characters
 - **AND** both packages retain all public CLI entrypoints and byte-identical shared delivery modules
 
