@@ -12,17 +12,15 @@ import { fileURLToPath } from "node:url";
 import { lookupExecutable } from "./orca-driver-adapter.mjs";
 
 import { publishBytes, readBytes } from "./record-io.mjs";
-import { codexArguments, driverBriefDirectory, storeDriverBrief } from "./driver-prompt.mjs";
+import { codexArguments, driverBriefDirectory, observeAgentCompletion, storeDriverBrief, validateCorePrompt } from "./driver-prompt.mjs";
+export { coreLiteralPromptMode, observeAgentCompletion } from "./driver-prompt.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const coreVersion = "0.1.23";
 const outputLimit = 1024 * 1024;
 const coreIdPattern = /^[0-9a-f]{32}$/;
-const sha = /^[0-9a-f]{40}$/;
 const control = /[\p{Cc}]/u;
 const terminalAddress = /^t[0-9a-z]+$/;
-const agents = new Set(["codex", "claude", "agy", "grok", "hermes"]);
-
 function need(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -416,58 +414,10 @@ function invocation(request, exe, custody) {
 }
 
 function validateRequest(request, profile) {
-  need(agents.has(request.agent) && sha.test(request.head) && Number.isSafeInteger(request.timeoutSeconds) &&
-    request.timeoutSeconds >= 10 && request.timeoutSeconds <= 600, "Expected agent, exact checkout head and 10–600 second deadline");
-  need(typeof request.authority === "string" && request.authority.trim() && !control.test(request.authority),
-    "Expected the verified operator grant reference");
-  need((typeof request.prompt === "string") !== (typeof request.promptFile === "string"),
-    "Supply exactly one literal prompt or private prompt file");
-  need(request.probe === undefined || profile === "test" && ["echo", "timeout"].includes(request.probe),
-    "Deterministic probes use only the test profile");
-  need(profile !== "test" || ["codex", "claude"].includes(request.agent),
-    "This agent has no qualified test-profile isolation route");
-  need(request.agent === "codex" || request.agent === "claude" && request.route === "plain" ||
-    request.probe || request.qualification === true, "This client route requires explicit qualification");
-  need(request.probe || typeof request.completion === "string" && /^[A-Za-z0-9_-]{10,100}$/.test(request.completion),
-    "Expected an attempt-specific completion marker");
-  need(request.requireHandover === undefined || profile === "regular" && request.requireHandover === true,
-    "Handover completion is available only in the regular profile");
-  need(request.grantHandoverWrite === undefined || profile === "regular" && request.agent === "codex" &&
-    request.requireHandover === true && request.grantHandoverWrite === true &&
-    typeof request.handoverWriteRoot === "string" && path.isAbsolute(request.handoverWriteRoot),
-    "Handover write access requires explicit regular Codex authority");
-  need(request.grantHandoverWrite === true || request.handoverWriteRoot === undefined,
-    "Handover attachment needs explicit authority");
-  const route = ["codex", "claude"].includes(request.agent) && request.route === "plain" ? "plain" : "terminal";
-  const mode = coreLiteralPromptMode(request.prompt, request.completion, profile, route);
+  const mode = validateCorePrompt(request, profile);
   if (mode === "stdin" || mode === "private-brief") driverBriefDirectory({ recordsRoot: process.env.OPENSPEC_DELIVERY_RECORDS_ROOT,
     change: request.change, request: request.requestId });
   return mode;
-}
-
-export function coreLiteralPromptMode(prompt, completion, profile, route) {
-  if (prompt === undefined) return null;
-  need(typeof prompt === "string" && prompt.trim() && !prompt.includes("\0") &&
-    (typeof completion !== "string" || !prompt.includes(completion)),
-  "Use a nonempty prompt with an independent completion marker");
-  if (prompt.length <= 500 && !control.test(prompt)) return "literal";
-  need(profile !== "test", "Use an isolated test prompt file for multiline or oversized requests");
-  return route === "plain" ? "stdin" : "private-brief";
-}
-
-export function observeAgentCompletion({ profile, route, attempt, head, marker, requireHandover }, transcript, handover, exit) {
-  if (profile === "test" && !["plain", "probe"].includes(route)) return false;
-  const reported = transcript.split(/\r?\n/).some(line => line.trim() === marker);
-  if (route === "plain") {
-    if (!exit) return false;
-    need(exit.attempt === attempt && exit.code === 0, "Agent exited without a successful bounded turn");
-  }
-  if (requireHandover || profile === "regular" && route !== "plain") {
-    if (!reported || !handover) return false;
-    need(handover.attempt === attempt && handover.head === head && handover.state === "completed",
-      "Agent handover identity or status differs");
-  }
-  return reported;
 }
 
 async function execute(request) {

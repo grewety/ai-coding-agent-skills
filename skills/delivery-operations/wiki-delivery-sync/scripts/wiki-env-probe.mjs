@@ -8,7 +8,10 @@ import { assertContainedPath, readBytes } from "./record-io.mjs";
 import { inspectVaultBaseline } from "./scaffold.mjs";
 import { boundRepositoryState, privateSafe, readBindings, verifyRoot } from "./scaffold-paths.mjs";
 import { checkVault } from "./wiki-check.mjs";
+import { noteOwnership, setupHints } from "./wiki-runtime.mjs";
 import { workspaceOverview } from "./wiki-help.mjs";
+
+export { noteOwnership, setupHints };
 
 const localNote = "_meta/local.md";
 const hostNote = "host.json";
@@ -254,17 +257,6 @@ function hostSummary(configRoot, context) {
   return { present, path: file, ...publicFields, configurationSha256 };
 }
 
-function noteOwnership(body) {
-  const sections = body.split(/^## Workspace & Worktree Policy[ \t]*$/m);
-  if (sections.length !== 2) return new Map();
-  const section = sections[1].split(/^#{1,2} /m)[0];
-  const modes = new Map();
-  for (const [, project, mode] of section.matchAll(/^- ([a-z0-9-]+): (orca-managed|external-adr005)[ \t]*$/gm)) {
-    modes.set(project, modes.has(project) ? null : mode);
-  }
-  return modes;
-}
-
 function runtimeCommand(entry, args, context, core = false) {
   if (!directExecutable(entry.path, context)) return null;
   const result = context.run(entry.path, args, { runtime: true, core });
@@ -377,21 +369,6 @@ function trackedOrcaHook(root, context) {
   const git = executable("git", context);
   return directExecutable(git, context) &&
     context.run(git, ["-C", root, "ls-files", "--error-unmatch", "--", "orca.yaml"], { cwd: root, git: true }).status === 0;
-}
-
-function setupHints(files) {
-  const pnpm = files.includes("pnpm-lock.yaml");
-  const npm = files.includes("package-lock.json");
-  const nodeSetup = pnpm && npm ? "Confirm which Node lockfile and package manager the repo owns." :
-    pnpm ? "pnpm install --offline --frozen-lockfile --ignore-scripts" :
-    npm ? "npm ci --offline --ignore-scripts" :
-    files.includes("package.json") && "Confirm the Node package manager and lockfile before setup.";
-  return [
-    nodeSetup,
-    files.includes("pyproject.toml") && "python -m venv .venv (create only when absent)",
-    files.includes("Cargo.toml") && "cargo metadata --offline --locked --format-version 1",
-    files.includes("go.mod") && "go version (verify the pinned toolchain with GOTOOLCHAIN=local)",
-  ].filter(Boolean);
 }
 
 function isBelow(dir, file, { absolute, paths }) {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Move worktree matching, setup hints, Wave-Train parsing and Core prompt checks
+  into existing modules in `wiki-delivery-sync` 1.16.7 and `release-train-supervisor`
+  1.14.4 (`delivery-operations` 1.23.8), retaining 38 and 23 packaged files.
+
 - Split pure validation and reporting helpers across existing modules in
   `openspec-delivery` 1.24.23 (`openspec-development` 1.24.23), retaining all 45 files.
 

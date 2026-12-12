@@ -5,9 +5,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { assertDecisionAllowsWave, printDecisionGateResult, waveProjectKey } from "./decision-gate-bridge.mjs";
+import {
+  assertDecisionAllowsWave, parseWaveTrainRequest, printDecisionGateResult, wallDeadline, waveProjectKey,
+} from "./decision-gate-bridge.mjs";
 import { assertContainedPath, privateRecordsRoot, publishBytes, readBytes, readPrivateJson, recoverPublishedStage,
   verifyPrivateDirectory, withPrivateRecordUpdate } from "./record-io.mjs";
+
+export { parseWaveTrainRequest };
 
 const digest = /^[a-f0-9]{64}$/;
 const identifier = /^[a-z][a-z0-9-]{0,99}$/;
@@ -15,7 +19,6 @@ const adapters = new Set(["herdr", "orca", "antigravity"]);
 const blockers = ["goal_drift", "scope_drift", "invariant_drift", "ci_failure", "security_finding"];
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const slotName = /^([a-z][a-z0-9-]{0,99})-wave-(.*)\.(claim|settled)\.json$/;
-const millisecondsPerHour = 3_600_000;
 
 function wavePublicKey(value) {
   if (typeof value !== "string" || !/^[A-Za-z0-9+/]{59}=$/.test(value)) return null;
@@ -28,67 +31,6 @@ function wavePublicKey(value) {
 }
 
 const publicKeyBytes = (key) => key.export({ type: "spki", format: "der" }).toString("base64");
-
-function decimalMilliseconds(value) {
-  if (!/^\d+(?:\.\d+)?$/.test(value)) return null;
-  const [whole, fraction = ""] = value.split(".");
-  const digits = fraction.replace(/0+$/, "");
-  // A finite decimal number of hours with whole-millisecond precision has at
-  // most seven significant fractional places (for example 0.0000025 = 9 ms).
-  if (digits.length > 7) return null;
-  const fractionMs = Number(digits) * millisecondsPerHour / 10 ** digits.length;
-  const durationMs = Number(whole) * millisecondsPerHour + fractionMs;
-  return Number.isInteger(fractionMs) && Number.isSafeInteger(durationMs) && durationMs > 0 ? durationMs : null;
-}
-
-function wallDeadline(grant) {
-  const durationMs = decimalMilliseconds(String(grant.max_wall_hours));
-  if (durationMs !== null) return grant.issued_at_ms + durationMs;
-  // Legacy grants may express a whole-millisecond duration as a numeric
-  // fraction of an hour whose decimal representation has more than seven places.
-  if (grant.pause_file !== "wave-train.pause") return grant.issued_at_ms + grant.max_wall_hours * millisecondsPerHour;
-  return NaN;
-}
-
-export function parseWaveTrainRequest(args) {
-  if (args[0] !== "wave-train") throw new Error("Expected the explicit wave-train subcommand");
-  const request = { project: null, max_waves: 3, max_wall_hours: 6, pause_file: "wave-train.pause",
-    auto_promote_loop_improvements: true };
-  const seen = new Set();
-  for (const [index, token] of args.slice(1).entries()) {
-    if (typeof token !== "string" || /\s/.test(token)) throw new Error("Invalid Wave-Train argument");
-    if (index === 0 && identifier.test(token)) {
-      request.project = token;
-      continue;
-    }
-    const [key, value, extra] = token.split("=");
-    if (extra !== undefined || !value) throw new Error("Expected a Wave-Train override in key=value form");
-    if (seen.has(key)) throw new Error(`Duplicate Wave-Train override: ${key}`);
-    seen.add(key);
-    switch (key) {
-      case "max-waves": {
-        const waves = Number(value);
-        if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(waves)) throw new Error("Invalid max-waves");
-        request.max_waves = waves;
-        break;
-      }
-      case "max-wall-hours": {
-        const durationMs = decimalMilliseconds(value);
-        const hours = Number(value);
-        if (durationMs === null || decimalMilliseconds(String(hours)) !== durationMs) throw new Error("Invalid max-wall-hours");
-        request.max_wall_hours = hours;
-        break;
-      }
-      case "auto-promote":
-        if (value !== "true" && value !== "false") throw new Error("Invalid auto-promote");
-        request.auto_promote_loop_improvements = value === "true";
-        break;
-      default:
-        throw new Error(`Unknown Wave-Train override: ${key}`);
-    }
-  }
-  return request;
-}
 
 function nodeInfo(file) {
   try { return lstatSync(file); }

@@ -557,7 +557,18 @@ fixtureTest("portfolio circuit quarantine clears only the applicable streak and 
   assert.ok(excludedBy(plan(), "alpha", "circuit_unavailable"));
 });
 
-fixtureTest("env-probe uses bounded direct commands and platform-specific defaults", async () => {
+fixtureTest("env-probe uses bounded direct commands and platform-specific defaults", async (t) => {
+  await t.test("environment hints flag conflicting lockfiles and duplicate ownership", async () => {
+    const probe = await loadWiki("wiki-env-probe");
+    const runtime = await loadWiki("wiki-runtime");
+    assert.strictEqual(probe.setupHints, runtime.setupHints);
+    assert.strictEqual(probe.noteOwnership, runtime.noteOwnership);
+    assert.deepEqual(runtime.setupHints(["package-lock.json"]), ["npm ci --offline --ignore-scripts"]);
+    assert.match(runtime.setupHints(["package-lock.json", "pnpm-lock.yaml"])[0], /^Confirm which/);
+    const note = "## Workspace & Worktree Policy\n- alpha: external-adr005";
+    assert.equal(runtime.noteOwnership(note).get("alpha"), "external-adr005");
+    assert.equal(runtime.noteOwnership(note + "\n- alpha: orca-managed").get("alpha"), null);
+  });
   const { envProbe, renderOverview } = await loadWiki("wiki-env-probe");
   for (const platform of ["linux", "darwin", "win32"]) {
     const windows = platform === "win32";
@@ -1054,7 +1065,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.16.6");
+  assert.equal(upgraded.recorded.skill_version, "1.16.7");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -1276,6 +1287,26 @@ fixtureTest("project registration rejects nested verified roots and allows sibli
 });
 
 fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindings", async (t) => {
+  await t.test("brief bindings respect project scope and reject ambiguous worktrees", async () => {
+    const cli = await loadWiki("wiki");
+    const briefs = await loadWiki("wiki-briefs");
+    for (const key of ["extractPath", "findLocalBinding", "findLocalWorktreeBindings", "worktreeMatchesBrief"]) {
+      assert.strictEqual(cli[key], briefs[key]);
+    }
+    const line = "Active Worktree `alpha` `/work/" + exampleId + "`";
+    assert.equal(briefs.findLocalBinding(line, "Active Worktree", "alpha", null), "/work/" + exampleId);
+    assert.equal(briefs.findLocalBinding(line, "Active Worktree", "beta", null), null);
+    assert.equal(briefs.extractPath("no binding"), null);
+    assert.deepEqual(briefs.findLocalWorktreeBindings(line, "beta", true, ["alpha"]), []);
+    const [binding] = briefs.findLocalWorktreeBindings(line, "alpha", false);
+    const change = { branch: "change/" + exampleId };
+    const closure = { branch: "closure/" + exampleId };
+    assert.ok(briefs.worktreeMatchesBrief(change, binding.changeId));
+    const changeIds = briefs.worktreeChangeIds(change, "other-" + exampleId);
+    assert.equal(briefs.worktreeMatchesBrief({ changeIds }, exampleId), false);
+    assert.strictEqual(briefs.selectWorktreeForBrief({ stage: "finish" }, [change, closure]), closure);
+    assert.equal(briefs.selectWorktreeForBrief({}, []), null);
+  });
   const { root, vault, repo } = await repoPair(t, "https://evil.example/team/alpha.git");
   commitFixture(repo);
   const { initVault, addProject, readBindings } = await loadWiki("scaffold");
