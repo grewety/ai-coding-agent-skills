@@ -49,6 +49,9 @@ presence does not qualify a terminal adapter or permit fallback to a legacy rout
 
 ## Approach review before the first plan freeze
 
+Only delivery's selected policy or an explicitly authorized bootstrap review
+invokes this procedure. It does not authorize implementation or approve a plan.
+
 Apply both lenses in the same planning packet. **Zoom-Out** asks which work
 the charter needs now, what existing infrastructure can replace and whether
 defensive machinery or backlog generation serves a real requirement.
@@ -59,9 +62,6 @@ Under charter-v1, only charter drift or ambiguity that prevents implementation
 can justify High or Medium lens findings. Cite the exact clause and impact.
 Keep other suggestions Low in scope or record them as outside-charter
 observations. The Driver carries advisory items to the operator at finish.
-
-Only delivery's selected policy or an explicitly authorized bootstrap review
-invokes this procedure. It does not authorize implementation or approve a plan.
 
 1. Obtain the complete draft inventory from delivery's `planning-worktree` command:
    repository `openspec/config.yaml`, change `.openspec.yaml`, proposal, tasks,

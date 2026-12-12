@@ -339,6 +339,7 @@ export function legacyReviewStatus(directory, expect, identity, count, outcome, 
   return {
     schemaVersion: 1, ...identity, requestSha256: expect.requestSha256, exportSha256: expect.exportSha256,
     configurationSha256: expect.configurationSha256, model: expect.model, phase: outcome.observed.phase, count,
+    ...outcome.rubric,
     ...(packetConcurrency(expect.packetConcurrency) > 1 ?
       { packetConcurrency: expect.packetConcurrency, schedule: outcome.observed.schedule } : {}),
     ...(outcome.observed.rejection ? { rejection: outcome.observed.rejection } : {}),
@@ -449,16 +450,24 @@ export function checkStaticAgyPackets({ request, prepared, config, executable, s
   }
 }
 
-export function legacyReviewArtifacts(directory, request, expect, expected, observed) {
+// Keep retired versions here so retained Hermes and Pi launches replay unchanged.
+const legacyPlanningRubrics = new Set(["lenses-v1"]);
+
+export function legacyReviewArtifacts(directory, request, expect, expected, observed, retainedStatus) {
   const { phase, runtime, native, receipts, sessions, rejection } = observed;
   const { mode } = request;
   const { requestSha256, exportSha256, configurationSha256 } = expect;
   const bound = { schemaVersion: 1, ...legacyReviewIdentity(expect), requestSha256 };
   const files = {};
   const describe = (name, bytes) => describeFile(directory, name, bytes);
-  if (expect.osDriver) {
-    files["launch.json"] = jsonBytes({ ...bound, runtime, exportSha256, sessions });
-    if (phase === "complete") files["receipt.json"] = jsonBytes({ ...bound, configurationSha256, exportSha256, packets: receipts });
+  const marker = retainedStatus ? retainedStatus.planningRubric : mode === "approach" ? planningRubric : undefined;
+  need(marker === undefined || mode === "approach" && legacyPlanningRubrics.has(marker), "Invalid planning rubric");
+  const rubric = marker === undefined ? {} : { planningRubric: marker };
+  if (expect.osDriver || rubric.planningRubric) {
+    files["launch.json"] = jsonBytes({ ...bound, runtime, exportSha256, sessions, ...rubric });
+  }
+  if (expect.osDriver && phase === "complete") {
+    files["receipt.json"] = jsonBytes({ ...bound, configurationSha256, exportSha256, packets: receipts });
   }
   let result;
   let handoff = null;
@@ -473,5 +482,5 @@ export function legacyReviewArtifacts(directory, request, expect, expected, obse
       report: describe("report.md", native) };
   }
   const resultBytes = handoff ? null : jsonBytes(result);
-  return { files, observed, result, handoff, resultBytes };
+  return { files, observed, result, handoff, resultBytes, rubric };
 }

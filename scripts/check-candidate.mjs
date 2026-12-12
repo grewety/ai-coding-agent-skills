@@ -119,6 +119,9 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
     const skill = skillBytes.toString("utf8");
     record({ skill: name, files: files.size, skillChars: skill.length, skillBytes: skillBytes.length });
     const ratchet = skillByteRatchets.get(name);
+    if (ratchet !== undefined && skillBytes.length < ratchet) {
+      fail(`${label("SKILL.md")}: ${skillBytes.length}/${ratchet} bytes. Lower the ratchet to ${skillBytes.length} bytes in the same change.`);
+    }
     cap(label("SKILL.md"), skillBytes.length, ratchet ?? skillByteLimit,
       ratchet === undefined ? skillByteLimit * 0.85 : Infinity, "bytes");
     const preflightFileCap = preflightFileCaps.get(name);

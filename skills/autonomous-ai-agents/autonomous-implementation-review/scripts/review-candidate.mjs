@@ -97,9 +97,9 @@ async function replay(directory, request, expect, prepared, count, schedule) {
     runtime: attemptRuntime({ ...probe.runtime, session: request.session }) };
 }
 
-async function outcome(directory, request, expect, prepared, count, expected, schedule) {
+async function outcome(directory, request, expect, prepared, count, expected, schedule, retainedStatus) {
   const observed = await replay(directory, request, expect, prepared, count, schedule);
-  return legacyReviewArtifacts(directory, request, expect, expected, observed);
+  return legacyReviewArtifacts(directory, request, expect, expected, observed, retainedStatus);
 }
 
 function expectedAttempt(directory, request, bytes) {
@@ -115,7 +115,7 @@ async function verify(directory, request, expect, prepared) {
   const requestBytes = await readSealed(directory, "request.md");
   need(requestBytes.equals(workerRequestBytes(request.worker)), "Worker request differs from independent identity");
   const expected = expectedAttempt(directory, request, requestBytes);
-  const reconstructed = await outcome(directory, request, expect, prepared, status.count, expected, status.schedule);
+  const reconstructed = await outcome(directory, request, expect, prepared, status.count, expected, status.schedule, status);
   const resultBytes = await readSealed(directory, "result.json");
   if (reconstructed.handoff) {
     const handoff = await readHandoff({ expected, runtime: reconstructed.observed.runtime });

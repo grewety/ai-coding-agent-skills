@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Require the Delivery byte ceiling to track every reduction. Record the
+  planning rubric on Hermes and Pi launches in `autonomous-implementation-review`
+  0.38.24 (`autonomous-orchestration` 1.28.24) and preserve earlier evidence.
+
 - Add Zoom-Out and Comprehension to pre-freeze planning review in
   `autonomous-implementation-review` 0.38.23 (`autonomous-orchestration` 1.28.23).
   `openspec-delivery` 1.24.25 (`openspec-development` 1.24.25) carries advisory

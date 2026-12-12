@@ -8,12 +8,15 @@ setup. The exact frozen plan's verified integrated parent governs these
 settings. Changing a branch or host configuration cannot adopt a new policy
 for work already governed by an earlier parent.
 
-New Direct-CLI planning launches record `planningRubric` as `lenses-v1`.
+New Direct-CLI, Hermes and Pi planning launches record `planningRubric` as `lenses-v1`.
 Zoom-Out checks for unnecessary scope and opportunities to reuse existing
 work. Comprehension checks whether the plan stands alone. Both run in the
-same packet with the existing budget and receipt format. An absent marker
-reconstructs the original prompt for offline verification. Candidate prompts
-stay unchanged. No additional installation or configuration is required.
+same packet with the existing budget and receipt format. Without a marker,
+Direct-CLI reconstructs the original prompt and Hermes and Pi retain the
+original evidence inventory. Candidate prompts stay unchanged.
+
+Static AgY approach qualifications bind each packet's `promptSha256`.
+Regenerate them after any planning prompt change, including the two lenses.
 
 The verified integrated plan parent selects Direct-CLI proof. This repository's
 receipt-only marker applies to future plans based on the adopting integrated
