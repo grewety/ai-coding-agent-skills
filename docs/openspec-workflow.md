@@ -955,8 +955,8 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.24.23 and `openspec-next` 0.11.3 in
-`openspec-development` 1.24.23, and core skill 0.38.21 in
+Current source versions are delivery 1.24.24 and `openspec-next` 0.11.3 in
+`openspec-development` 1.24.24, and core skill 0.38.21 in
 `autonomous-orchestration` 1.28.21. The `delivery-operations` bundle is 1.23.8,
 Supervisor is 1.14.4, and wiki sync is 1.16.7. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)

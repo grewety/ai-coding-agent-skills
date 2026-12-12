@@ -7,6 +7,10 @@ import path from "node:path";
 import { fixtureTest as test } from "./test-shards.mjs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { parseGuardArguments, guardReceiptOptions } from "../skills/software-development/openspec-delivery/scripts/change-workspace.mjs";
+import * as preflight from "../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs";
+import { matchesRemediationHold, prFixDeclaration } from "../skills/software-development/openspec-delivery/scripts/delivery-control.mjs";
+import { skillSyncOffer } from "../skills/software-development/openspec-delivery/scripts/operator-status.mjs";
 import { deliveryCommand } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
 import { committedPostimages, goalSnapshot, planning, prFixRange, verifyArchive } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { createRepresentation, sha256, stableJson } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
@@ -291,6 +295,23 @@ test("protected publication reserves the paid PR trigger after both event invent
 });
 
 test("protected finish reserves at most one scoped remediation under held spend", async (t) => {
+  await t.test("PR-fix declarations and remediation holds bind schema, candidate and attempt", () => {
+    const change = "delivery-fixture";
+    const digest = "d".repeat(64);
+    const identity = { change, candidate: "a".repeat(40) };
+    const declaration = { schemaVersion: 2, change, plan: "b".repeat(40), planDigest: digest, sourceSha256: digest,
+      pullRequest: 12, range: { head: identity.candidate }, findings: [{ id: "check" }], impacted: ["src/a"], postimages: { "src/a": digest } };
+    assert.strictEqual(prFixDeclaration(declaration, 2), declaration);
+    assert.throws(() => prFixDeclaration(declaration, 1), /Invalid PR-fix declaration/);
+    assert.throws(() => prFixDeclaration({ ...declaration, extra: true }, 2), /Invalid PR-fix declaration/);
+    const held = { mode: "auto-approved", change, phase: "finish", purpose: "candidate", target: identity.candidate,
+      requestSha256: digest, exportSha256: digest, configurationSha256: digest, scopeSha256: digest,
+      invocations: 1, reservedAt: "2026-12-12T12:00:00Z", attempt: "first" };
+    const name = sha256(stableJson([change, "first"]) + "\n") + ".json";
+    assert.equal(matchesRemediationHold(held, identity, digest, name), true);
+    assert.equal(matchesRemediationHold({ ...held, attempt: "second" }, identity, digest, name), false);
+    assert.equal(matchesRemediationHold({ ...held, target: declaration.plan }, identity, digest, name), false);
+  });
   const f = fixture(t, [], undefined, "receipt-only", false, false, false, true, true);
   const pr = f.pr(1, f.head, "OPEN");
   pr.protectionReadback.checks.entries[0].state = "failed";
@@ -801,7 +822,20 @@ async function reviewProofArchiveFixture(t, taskChild) {
   assert.equal(replay.taskCompletion?.reviewedParent, taskChild ? reviewedHead : undefined);
 }
 
-test("post-release sync is advisory and strictly matches profile, installer scope, provenance and fresh session", (t) => {
+test("post-release sync is advisory and strictly matches profile, installer scope, provenance and fresh session", async (t) => {
+  await t.test("sync offers require matching published packages and a scanner-managed Hermes source", () => {
+    const change = "delivery-fixture";
+    const source = { revision: "a".repeat(40), route: "scanner-managed" };
+    const packages = [{ name: "delivery", version: "1.0.0", sha256: "b".repeat(64), metadataVersion: null }];
+    const identity = { change }, acceptance = { reference: "accepted" };
+    const release = { verified: true, reference: "release", identity, acceptance, state: "published", source, packages };
+    const proposal = { client: "hermes", profile: "primary", source, packages };
+    const offer = (patch) => skillSyncOffer({ proposal: { ...proposal, ...patch }, release, identity, acceptance });
+    assert.deepEqual(offer().selection, proposal);
+    assert.equal(offer().offer.execution, "operator-controlled-outside-project-session");
+    assert.equal(offer({ packages: [...packages, ...packages] }).reason, "SYNC_PROVENANCE_UNVERIFIED");
+    assert.equal(offer({ profile: "../other" }).reason, "SYNC_PROVENANCE_UNVERIFIED");
+  });
   const f = fixture(t);
   const identity = f.identity;
   const acceptance = { archive: "opaque archive", closureMerge: f.head, receiptSha256: "a".repeat(64) };
@@ -898,6 +932,23 @@ test("protected finish and receipt provenance verify the checkbox child before a
 });
 
 test("committed archive replays the checkbox child and targeted PR-fix lineage", async (t) => {
+  await t.test("guard options retain preflight identity and require paired receipt seals", () => {
+    const change = "delivery-fixture";
+    assert.strictEqual(preflight.parseGuardArguments, parseGuardArguments);
+    assert.strictEqual(preflight.guardReceiptOptions, guardReceiptOptions);
+    const seal = "a".repeat(64);
+    const args = ["receipt", "--repo", "repo", "--change", change, "--receipt", "receipt.json", "--issue", "863",
+      "--finish-checkpoint", "checkpoint.json", "--finish-checkpoint-sha256", seal, "--max-closure-commits=3"];
+    const { command, options } = parseGuardArguments(args);
+    assert.equal(command, "receipt");
+    assert.equal(options.change, change);
+    assert.throws(() => parseGuardArguments([...args, "--issue=864"]), /Duplicate option --issue/);
+    const receipt = guardReceiptOptions(options, 10);
+    assert.equal(receipt.limit, 3);
+    assert.deepEqual(receipt.finishCheckpoint, { file: "checkpoint.json", sha256: seal });
+    assert.throws(() => guardReceiptOptions(options, 2), /integer from 1 to 2/);
+    assert.throws(() => guardReceiptOptions({ "finish-checkpoint": "unsealed" }, 10), /Supply both/);
+  });
   const { f, finish, expectedLineage } = setupTargetedFinish(t);
   const { ref } = f.lineage;
   const { plan, planDigest, policyRevision } = f.identity;
