@@ -1,5 +1,10 @@
 import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
+import * as audit from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-stream-audit.mjs";
+import * as adapters from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import * as supervisor from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
+import * as preflight from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+import * as runtime from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import childProcess, { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, realpathSync } from "node:fs";
@@ -19,6 +24,23 @@ import { directFixture, macosOriginalChild, session, windowsDescendant } from ".
 import { makePrivateTempDir, withFixtureTempDir } from "./helpers/private-temp.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture, qualifyFixture } from "./review-direct-cli-fixture.mjs";
+
+test("native stream entry points share audit and session-bound telemetry checks", () => {
+  for (const name of ["auditClaudeStream", "auditPiStream"]) {
+    assert.equal(adapters[name], audit[name]);
+    assert.equal(preflight[name], audit[name]);
+  }
+  for (const name of ["extractCostTelemetry", "extractTokenTelemetry"]) {
+    assert.equal(adapters[name], audit[name]);
+    assert.equal(runtime[name], audit[name]);
+  }
+  assert.equal(supervisor.auditClaudeStream, audit.auditClaudeStream);
+  assert.equal(supervisor.reviewAnswer, audit.reviewAnswer);
+  const bytes = jsonBytes({ type: "result", session_id: "native", total_cost_usd: 0.125,
+    usage: { input_tokens: 3, output_tokens: 2 } });
+  assert.deepEqual(audit.extractCostTelemetry(bytes, "claude-read", 1, "native"), { state: "present", usdMicros: 125000 });
+  assert.equal(audit.extractTokenTelemetry(bytes, "claude-read", "other").state, "malformed");
+});
 
 const supervisorFixture = supervisorScriptPath(fileURLToPath(new URL(
   "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url)));

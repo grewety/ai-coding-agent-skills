@@ -1,3 +1,5 @@
+import { changeName, charterReadOnlyBoundary } from "./review-schemas.mjs";
+export { charterReadOnlyBoundary, createReviewValidation } from "./review-schemas.mjs";
 import { directReviewClients } from "./agent-role-adapters.mjs";
 import { validatePlanningInputs } from "./planning-inventory.mjs";
 import { CANDIDATE_RECORDS, isRecordQualified, versionInRange } from "./terminal-adapters.mjs";
@@ -26,12 +28,10 @@ export {
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
-const changeName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const distinctSessions = (author, reviewer) => text(author) && text(reviewer) && author !== reviewer;
 const list = (value) => Array.isArray(value) && value.length > 0 && value.every(text);
 const sha = (value) => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-import { absolute, equal as equalReviewData, fields, hash, jsonBytes, relative, separate, text as reviewText, uuid } from "./review-inputs.mjs";
 
 function inventory(change, inputs) {
   try { validatePlanningInputs(change, inputs); }
@@ -219,7 +219,6 @@ function validateFixed(r) {
       CANDIDATE_RECORDS[b.client].roles.includes('approach-reviewer')) && text(b.model) && equal(b.permissions, ['read']), 'Unqualified review binding');
   need(count(r.cumulativeCycles) && r.cumulativeCycles <= r.budget && Array.isArray(r.entries) && Array.isArray(r.ledger), 'Invalid continuity record');
 }
-export const charterReadOnlyBoundary = 'Read-only reviewer cannot execute shell commands or rehash external files';
 export function startConvergenceReview({ change, goal, charter, binding, passRule, budget }) {
   const record = { schemaVersion: 1, change, goal, charter: structuredClone(charter), binding, passRule, budget,
     cumulativeCycles: 0, entries: [], ledger: [] };
@@ -385,136 +384,4 @@ export function resolveRoleConfiguration({
     herdrRequired: false,
     fallbackUsed: false,
   };
-}
-
-export function createReviewValidation({ plain, digest, maxPackets, validateRequest, validatePlanningInputs, sha, canonical }) {
-const canonicalPaths = (paths) => Array.isArray(paths) && paths.length <= 256 && paths.every(relative) &&
-  equalReviewData(paths, [...new Set(paths)].sort());
-
-function inventory(value) {
-  need(plain(value) && Object.keys(value).length <= 256 &&
-    Object.entries(value).every(([name, sha256]) => relative(name) && digest(sha256)), "Invalid approved file inventory");
-}
-
-function validateReviewRequest(request) {
-  fields(request, ["schemaVersion", "mode", "session", "worker", "snapshot", "attachments", "limits"], "review request", ["policy", "fileAcceptance", "reviewProtocol", "packetRetry", "receiptSchemaVersion", "containmentClassification", "standalone"]);
-  need(request.standalone === undefined || request.standalone === true && !request.policy && request.mode === "candidate",
-    "Invalid standalone review selection");
-  need(request.reviewProtocol === undefined || request.reviewProtocol === "incremental-v1" && request.policy,
-    "Unsupported or unbound review protocol");
-  need(request.receiptSchemaVersion === undefined || request.receiptSchemaVersion === 2 && request.mode === "approach",
-    "Unsupported receipt schema version");
-  need(request.containmentClassification === undefined || request.mode === "approach" && request.policy &&
-    request.containmentClassification === "charter-v1" &&
-    request.snapshot?.record?.charter?.boundaries?.includes(charterReadOnlyBoundary), "Unbound containment classification");
-  if (request.packetRetry !== undefined) {
-    const retry = request.packetRetry;
-    fields(retry, ["priorDirectory", "priorStatusSha256", "priorRequestPath", "priorRequestSha256", "packets"], "packet retry");
-    need(request.reviewProtocol === "incremental-v1" && request.mode === "candidate" &&
-      absolute(retry.priorDirectory) && absolute(retry.priorRequestPath) &&
-      separate(retry.priorDirectory, retry.priorRequestPath) && digest(retry.priorStatusSha256) &&
-      digest(retry.priorRequestSha256) && Array.isArray(retry.packets) && retry.packets.length > 0 &&
-      retry.packets.length <= maxPackets && retry.packets.every((packet, index) =>
-        Number.isSafeInteger(packet) && packet >= 1 && packet <= maxPackets &&
-        (index === 0 || retry.packets[index - 1] < packet)), "Invalid packet retry binding");
-  }
-  need(request.schemaVersion === 1 && ["candidate", "approach"].includes(request.mode) && uuid(request.session), "Invalid review request version, mode or session");
-  const w = request.worker;
-  validateRequest(w);
-  need(plain(w?.identity) && changeName.test(w.identity.change) &&
-    absolute(w.identity.workspace) && plain(w.authority) && w.identity.role === (request.mode === "candidate" ? "reviewer" : "approach-reviewer") &&
-    ![w.identity.implementerSession, w.authority.authorSession, w.authority.orchestrator].includes(request.session), "Invalid independent worker binding");
-  inventory(w.identity.inputs);
-  if (!request.standalone) validatePlanningInputs(w.identity.change, w.identity.inputs, undefined, Boolean(request.policy));
-  if (request.policy !== undefined) {
-    fields(request.policy, ["parent", "target"], "integrated policy binding", ["planningModes", "finishReference"]);
-    need(sha(request.policy.parent) && sha(request.policy.target) &&
-      (request.policy.finishReference === undefined || request.mode === "candidate" && reviewText(request.policy.finishReference)),
-    "Invalid integrated policy binding");
-  }
-  if (request.fileAcceptance !== undefined) {
-    need(Array.isArray(request.fileAcceptance) && request.fileAcceptance.length > 0 && request.fileAcceptance.length <= 256,
-      "Invalid file-specific acceptance list");
-    for (const entry of request.fileAcceptance) {
-      fields(entry, ["packet", "path", "criterion"], "file-specific acceptance");
-      need(Number.isSafeInteger(entry.packet) && entry.packet > 0 && relative(entry.path) && reviewText(entry.criterion) &&
-        !w.acceptance.includes(entry.criterion), "File-specific acceptance requires a packet and canonical path");
-    }
-    need(new Set(request.fileAcceptance.map(canonical)).size === request.fileAcceptance.length, "Duplicate file-specific acceptance");
-  }
-  inventory(request.attachments);
-  fields(request.limits, ["diffBytes"], "packet limits");
-  need(Number.isSafeInteger(request.limits.diffBytes) && request.limits.diffBytes >= 256 &&
-    request.limits.diffBytes <= 64 * 1024, "Invalid diff packet limit");
-  const s = request.snapshot;
-  if (request.mode === "candidate") {
-    fields(s, ["base", "target", "plan", "planDigest", "diffSha256", "gates"], "candidate snapshot", ["archiveEvidence", "harness", "prFix", "localFix", "citationPrior"]);
-    if (request.standalone) need(Object.keys(w.identity.inputs).length === 0 && s.plan === s.base &&
-      s.planDigest === hash(jsonBytes({ base: s.base })) && !s.archiveEvidence && !s.prFix && !s.localFix,
-    "Standalone identity must use the exact diff base and an empty planning inventory");
-    if (s.citationPrior !== undefined) {
-      const prior = s.citationPrior;
-      fields(prior, ["declaration", "directory", "statusSha256", "request", "requestSha256", "export", "exportSha256"],
-        "citation review predecessor");
-      need(!request.packetRetry && !s.prFix && !s.localFix && !s.archiveEvidence &&
-        relative(prior.declaration) && Object.hasOwn(request.attachments, prior.declaration) &&
-        [prior.directory, prior.request, prior.export].every(absolute) &&
-        [prior.statusSha256, prior.requestSha256, prior.exportSha256].every(digest), "Invalid citation review predecessor");
-    }
-    if (s.archiveEvidence !== undefined) inventory(s.archiveEvidence);
-    if (s.localFix !== undefined) {
-      const fix = s.localFix;
-      fields(fix, ["declaration", "parent", "parentDirectory", "parentStatusSha256", "parentRequestPath", "parentRequestSha256", "parentExport", "parentExportSha256", "impacted"], "local fix scope");
-      need(request.reviewProtocol === "incremental-v1" && !request.packetRetry && !s.prFix && !s.archiveEvidence &&
-        relative(fix.declaration) && Object.hasOwn(request.attachments, fix.declaration) && sha(fix.parent) && fix.parent === s.base &&
-        [fix.parentDirectory, fix.parentRequestPath, fix.parentExport].every(absolute) &&
-        separate(fix.parentDirectory, fix.parentRequestPath) && separate(fix.parentDirectory, fix.parentExport) &&
-        separate(fix.parentRequestPath, fix.parentExport) &&
-        [fix.parentStatusSha256, fix.parentRequestSha256, fix.parentExportSha256].every(digest) &&
-        canonicalPaths(fix.impacted), "Invalid local fix scope");
-    }
-    if (s.prFix !== undefined) {
-      fields(s.prFix, ["declaration", "source", "impacted"], "PR-fix review scope", ["acceptance"]);
-      need(request.policy && s.base !== s.plan && !s.archiveEvidence && relative(s.prFix.declaration) &&
-        relative(s.prFix.source) && s.prFix.source !== s.prFix.declaration &&
-        [s.prFix.declaration, s.prFix.source].every((file) => Object.hasOwn(request.attachments, file)) &&
-        canonicalPaths(s.prFix.impacted), "Invalid PR-fix review scope");
-      if (s.prFix.acceptance !== undefined) {
-        const edge = s.prFix.acceptance;
-        fields(edge, ["reviewedParent", "acceptanceChild", "taskIds"], "PR-fix acceptance edge");
-        need(sha(edge.reviewedParent) && edge.reviewedParent !== s.base && edge.acceptanceChild === s.base &&
-          Array.isArray(edge.taskIds) && edge.taskIds.length && new Set(edge.taskIds).size === edge.taskIds.length &&
-          edge.taskIds.every((id) => typeof id === "string" && /^\d+\.\d+$/.test(id)), "Invalid PR-fix acceptance edge");
-      }
-    }
-    if (s.harness !== undefined) need(relative(s.harness) && Object.hasOwn(request.attachments, s.harness), "Missing harness attachment");
-    need([s.base, s.target, s.plan].every(sha) && [s.planDigest, s.diffSha256].every(digest) &&
-      s.target === w.identity.candidate && s.plan === w.identity.plan && s.planDigest === w.identity.planDigest, "Candidate identity mismatch");
-    need(Array.isArray(s.gates) && s.gates.length > 0, "Missing retained gates");
-    for (const gate of s.gates) {
-      fields(gate, ["command", "commit", "exitCode", "evidence"], "gate");
-      need(reviewText(gate.command) && gate.commit === s.target && gate.exitCode === 0 &&
-        Object.hasOwn(request.attachments, gate.evidence), "Invalid or unexported candidate gate evidence");
-    }
-  } else {
-    fields(s, ["record", "correction", "authority", "priorLaunches"], "approach snapshot");
-    fields(s.record, ["schemaVersion", "change", "goal", "charter", "binding", "passRule", "budget",
-      "cumulativeCycles", "entries", "ledger"], "convergence record");
-    fields(s.record.charter, ["clauses", "boundaries", "tasks", "gates"], "review charter");
-    if (s.correction !== null) fields(s.correction, ["verified", "reference", "strictExitCode", "metadataExitCode",
-      "beforeInputs", "amendedInputs"], "planning correction");
-    need(s.record?.change === w.identity.change && (s.record.binding?.client === "claude-code" || s.record.binding?.route === "direct-cli") &&
-      Array.isArray(s.priorLaunches) && s.priorLaunches.length <= 1 &&
-      (s.correction === null || plain(s.correction)), "Invalid approach identity");
-    for (const prior of s.priorLaunches) {
-      fields(prior, ["request", "expect", "export", "output"], "prior launch");
-      need(Object.values(prior).every(absolute), "Invalid retained launch references");
-    }
-    fields(s.authority, ["reference", "write", "validate", "review"], "approach authority");
-    need(reviewText(s.authority.reference) && s.authority.review === true &&
-      [s.authority.write, s.authority.validate].every((v) => typeof v === "boolean"), "Invalid approach authority");
-  }
-}
-
-return validateReviewRequest;
 }

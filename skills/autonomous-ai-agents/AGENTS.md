@@ -14,6 +14,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 | `autonomous-implementation-review/SKILL.md` | Bounded implementation, review, and verification loop. |
 | `autonomous-implementation-review/references/worker-handoff.md` | Client-neutral outcome, approach-review, review-record continuity and candidate-review procedure. |
 | `autonomous-implementation-review/scripts/orchestration-core.mjs` | Pure packet and retained-observation checks; no launch, progress writes or authority authentication. |
+| `autonomous-implementation-review/scripts/review-schemas.mjs` and `scripts/review-stream-audit.mjs` | Pure request, prompt and export path checks, native stream audits and telemetry extraction. Keep both in the runtime digest. |
 | `autonomous-implementation-review/scripts/worker-handoff.mjs` and `references/worker-handoff.md#artifact-first-worker-handoff` | Portable strict request/result schemas, adapter-only local publication, complete retained-artifact admission, and bounded review Git batch verification and snapshots with an injected runner. |
 | `autonomous-implementation-review/scripts/terminal-adapters.mjs`, `references/terminal-adapters.md` and `references/terminal-adapters.md#profile-preparation` | Candidate qualification records, terminal worker adapters (`hermes`, `claude-code`, `codex`, `grok-build`), role/model bindings, non-argv transport, process supervision, same-session interaction exposure, bootstrap-exception expiry, Hermes profile preparation and legacy-route retirement. |
 | `autonomous-implementation-review/scripts/review-candidate.mjs`, `scripts/review-*.mjs` in that package, and `references/worker-handoff.md#direct-cli-candidate-and-approach-review` | Direct-CLI review, exact host admission, candidate and charter-v1 exports, native process settlement, private authentication, bounded compatibility probes and sealed proof replay. |
@@ -77,7 +78,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 ## Verification
 
-Autonomous Implementation Review 0.38.16 ships in `autonomous-orchestration` 1.28.16. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
+Autonomous Implementation Review 0.38.17 ships in `autonomous-orchestration` 1.28.17. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
 
 Run `npm test` and `npm run build`. Verify that the reviewer ships at most 45
 files, every script is at most 50,000 bytes (warn at 46,000), and `SKILL.md` is at most 5,800 characters.

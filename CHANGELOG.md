@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Extract stream auditing and request schemas in `autonomous-implementation-review`
+  0.38.17 (`autonomous-orchestration` 1.28.17). Verify both helpers and retain
+  historical runtime replay in `openspec-delivery` 1.24.19 (`openspec-development` 1.24.19).
+
 - Warn at 46,000 bytes and reject scripts above 50,000 bytes in delivery,
   reviewer and wiki packages. Allow 46 delivery files and 45 reviewer files.
   Restore two-space indentation and share strict JSON parsing in
