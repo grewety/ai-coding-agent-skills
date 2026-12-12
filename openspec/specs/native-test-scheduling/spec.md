@@ -15,63 +15,61 @@ and require same-runner evidence before any higher concurrency is credited.
 
 ### Requirement: Bounded native fixture concurrency
 
-Without a valid override, sharded native concurrency SHALL range from one to the lesser of available parallelism and six on macOS, eight on Windows or four elsewhere.
+Without valid override, sharded native concurrency SHALL be 1 to available parallelism, capped at 6 on macOS, 8 on Windows and 4 elsewhere.
 
 #### Scenario: Sharded macOS run
 
-- **WHEN** macOS sharding starts with three available CPUs without an override
-- **THEN** run up to three fixture processes concurrently
+- **WHEN** macOS shards on 3 available CPUs without override
+- **THEN** run up to 3 concurrent fixture processes
 - **AND** each fixture keeps private home, temp and Git config paths
 
 #### Scenario: Sharded macOS run on a larger host
 
-- **WHEN** macOS sharding starts with eight available CPUs without an override
-- **THEN** run up to six fixture processes concurrently
+- **WHEN** macOS shards on 8 available CPUs without override
+- **THEN** run up to 6 concurrent fixture processes
 
 #### Scenario: Sharded Windows run
 
-- **WHEN** Windows sharding starts with eight available CPUs without an override
-- **THEN** run up to eight fixture processes concurrently
+- **WHEN** Windows shards on 8 available CPUs without override
+- **THEN** run up to 8 concurrent fixture processes
 
 #### Scenario: Single available CPU
 
-- **WHEN** sharding has one available CPU
-- **THEN** use exactly one fixture process
+- **WHEN** sharding on one CPU
+- **THEN** use one fixture process
 
 ### Requirement: Unchanged serial and unsharded paths
 
-The runner SHALL use one fixture process with `--serial` and cap unsharded native runs at the lesser of four and available parallelism. Both SHALL ignore the override. The override SHALL NOT affect configured shard counts, duration estimates, job order or fixture isolation and SHALL apply only to effective per-file shard concurrency.
+The runner SHALL use one fixture process with `--serial` and cap unsharded native runs at min(4, available parallelism). Both SHALL ignore overrides. Overrides SHALL NOT change shard counts, duration estimates, job order or fixture isolation and SHALL affect only per-file shard concurrency.
 
 #### Scenario: Serial inventory
 
 - **WHEN** running inventory with `--serial`
-- **THEN** use exactly one fixture process
-- **AND** ignore the environment override
+- **THEN** use one fixture process regardless of environment override
 
 #### Scenario: Unsharded native run
 
-- **WHEN** an unsharded run has eight available CPUs
-- **THEN** run up to four fixture processes concurrently
-- **AND** ignore the environment override
+- **WHEN** running unsharded on 8 available CPUs
+- **THEN** use up to 4 concurrent fixture processes regardless of environment override
 
 ### Requirement: Bounded concurrency override
 
-Sharded native runs SHALL accept integer environment overrides, cap them at 1–32 processes and ignore malformed or non-positive values. Overrides SHALL NOT affect serial or unsharded runs.
+Sharded native runs SHALL accept positive integer environment overrides capped at 32 processes and ignore other values. Overrides SHALL NOT affect serial or unsharded runs.
 
 #### Scenario: Valid override
 
-- **WHEN** a sharded run gets override 6
-- **THEN** run up to six fixture processes concurrently
+- **WHEN** sharded override is 6
+- **THEN** run up to 6 concurrent fixture processes
 
 #### Scenario: Malformed or non-positive override
 
-- **WHEN** a sharded override is non-numeric, zero, negative or fractional
-- **THEN** ignore it and use the computed bound
+- **WHEN** sharded override is nonnumeric, zero, negative or fractional
+- **THEN** use the computed bound
 
 #### Scenario: Excessive override
 
-- **WHEN** a sharded override is an integer above 32
-- **THEN** cap it at 32 processes
+- **WHEN** sharded integer override exceeds 32
+- **THEN** cap at 32 processes
 
 ### Requirement: Same-runner performance evidence
 
@@ -100,52 +98,47 @@ Pull request verification SHALL remain enabled, group by workflow and Git ref, a
 
 ### Requirement: Independently scheduled delivery-operations suites
 
-Three independently scheduled delivery-operations files SHALL retain all tests and platform eligibility.
+Three independently scheduled delivery-operations files SHALL retain all tests and platform eligibility. Direct Node runs register all tests with existing guards. Effective fixture concurrency caps native workers.
 
 #### Scenario: Discover delivery-operations coverage
 
-- **WHEN** CI builds the native test inventory
-- **THEN** include all three delivery-operations files
-- **AND** register tests once each with their platform and opt-in guards
+- **WHEN** CI inventories native tests
+- **THEN** include all three files and register each test once with platform and opt-in guards
 
 #### Scenario: Split the Briefs and Supervisor fixtures
 
-- **WHEN** Windows or macOS schedules Briefs or Supervisor with exactly three available workers
-- **THEN** each test runs in exactly one of three worker processes
-- **AND** direct Node runs register all tests with existing guards
+- **WHEN** Briefs or Supervisor has exactly three workers on Windows or macOS
+- **THEN** run each test once across three processes
 
 #### Scenario: Expand Supervisor fixture capacity
 
-- **WHEN** Supervisor has four available workers
-- **THEN** assign each test once to four workers by existing weights
-- **AND** cap native workers at effective fixture concurrency and keep all tests and existing guards in direct runs
+- **WHEN** Supervisor has four workers
+- **THEN** distribute tests once across all four by existing weights
 
 #### Scenario: Cap Supervisor fixtures on low-CPU Linux
 
-- **WHEN** Linux schedules Supervisor with two to four available CPUs
+- **WHEN** Supervisor has 2–4 CPUs on Linux
 - **THEN** two workers run each test once
-- **AND** Windows and macOS keep four-worker capacity within effective concurrency
+- **AND** Windows and macOS retain capacity for four within concurrency limits
 
 #### Scenario: Expand Briefs fixture capacity
 
-- **WHEN** Briefs has four available workers
-- **THEN** assign each test once to four workers by measured weights
-- **AND** cap native workers at effective fixture concurrency and keep all tests and existing guards in direct runs
+- **WHEN** Briefs has four workers
+- **THEN** distribute tests once across all four by measured weights
 
 #### Scenario: Cap Briefs fixtures on low-CPU Linux
 
-- **WHEN** Linux schedules Briefs with two to four available CPUs
+- **WHEN** Briefs has 2–4 CPUs on Linux
 - **THEN** two workers run each test once
 
 #### Scenario: Split the remaining delivery-operations fixtures
 
-- **WHEN** the remaining delivery-operations suite has three available shards
-- **THEN** assign suite and imported workflow tests once each to three workers
-- **AND** direct runs register all tests with existing guards
+- **WHEN** the remaining suite has three shards
+- **THEN** distribute suite and imported workflow tests once across three workers
 
 #### Scenario: Weight delivery-operations fixtures
 
-- **WHEN** scheduling Briefs, Supervisor or remaining delivery-operations fixtures
+- **WHEN** scheduling any of the three suites
 - **THEN** weight fixtures by measured durations
 
 #### Scenario: Exercise forged events after expiry and ledger history
@@ -200,60 +193,54 @@ Sharded, targeted and full macOS CI runs SHALL emit one final JSON summary sorte
 
 ### Requirement: Duration-weighted test-file partitioning with hotspot separation
 
-The command SHALL first assign whole files to the lightest eligible shard and infer missing weights from fixtures. Windows and macOS SHALL enforce named separations. Shards SHALL be deterministic, disjoint and nonempty. The command SHALL reject invalid selections before execution and list files or JSON without running tests. Regression tests SHALL check named hotspot placements independently of the scheduler.
+The CLI SHALL first assign whole files to the lightest eligible shard and infer missing weights from fixtures. Windows and macOS SHALL enforce named separations. Shards SHALL be deterministic, disjoint and nonempty. The CLI SHALL reject invalid selections pre-run and list files or JSON without tests. Regression tests SHALL independently check named placements. Paired layouts mean eight Windows shards and four-shard macOS replay.
 
 #### Scenario: Inspect weighted shards
 
-- **WHEN** listing all shards for a valid total, platform and inventory
-- **THEN** each discovered file occurs exactly once
-- **AND** listings repeat identically
+- **WHEN** listing all shards for valid total, platform and inventory
+- **THEN** list each discovered file once, identically on repeat
 
 #### Scenario: Separate Windows hotspots
 
-- **WHEN** partitioning eight Windows shards
-- **THEN** PR-fix lineage suites run apart
-- **AND** Direct-CLI review suites run apart
-- **AND** delivery-operations briefs and OpenSpec integration run apart
-- **AND** delivery runtime and Task-Guided PR-fix lineage run apart
-- **AND** delivery-operations briefs and delivery runtime run apart
-- **AND** operator workflow, incremental review, read-only review and Task-Guided PR-fix lineage use distinct shards
+- **WHEN** splitting Windows eight ways
+- **THEN** separate PR-fix lineage suites (Goal-First and Task-Guided) and separate Direct-CLI review suites (Receipts and Review Runtime)
+- **AND** keep delivery-operations Briefs apart from OpenSpec integration and Delivery Runtime
+- **AND** separate Delivery Runtime from Task-Guided
+- **AND** operator workflow, incremental review, read-only review and Task-Guided use distinct shards
 - **AND** bounded replay preserves all separations and the eight heaviest placements
 
 #### Scenario: Balance six Blacksmith Windows shards
 
 - **WHEN** partitioning the 75-file Blacksmith Windows inventory
-- **THEN** retain existing separations
-- **AND** Protected Finish runs apart from Delivery Runtime, Task-Guided lineage, Implementer Runtime and Gate Capture
+- **THEN** retain all separations
+- **AND** Protected Finish runs apart from Delivery Runtime, Task-Guided, Implementer Runtime and Gate Capture
 - **AND** Low-Touch Delivery runs apart from Delivery Operations and Orchestration Core
 - **AND** median-weight sum/peak caps are 177 s/90 s, with max/min sum ≤ 1.03
 - **AND** hosted Wave 57–59 peak/sum caps in ms are 197234/394402, 197604/394843 and 186163/371190
 - **AND** Blacksmith Wave 71 peak/sum caps in ms are 92000/182000, 90000/178000 and 102000/195000
 - **AND** fail descriptively on unequal Wave 71 run and ceiling counts
 - **AND** Windows 8-shard and both macOS layouts match baseline
-- **AND** Task-Guided lineage and Local Profile Installation run apart
+- **AND** Task-Guided and Local Profile Installation run apart
 - **AND** Finish Credits, Implementer Claims and Local Profile Installation avoid shard 4
 - **AND** Candidate Check and Gate Capture use shards 1–3, separate from Supervisor and Goal-First lineage respectively
 - **AND** Supervisor runs apart from Finish Credits
-- **AND** shard 1/6: `evidence-retention.test.mjs`; 2/6: Task-Guided PR-fix Lineage and `openspec-delivery.test.mjs`; 5/6: `test-shard.test.mjs`
-- **AND** Direct-CLI review receipts run on shard 1/6
+- **AND** place `evidence-retention.test.mjs` and Receipts on 1/6, Task-Guided and `openspec-delivery.test.mjs` on 2/6 and `test-shard.test.mjs` on 5/6
 - **AND** shards 4 and 6 cap sum/peak at 175.5 s/88.5 s and 101% of each metric's six-shard mean, median and other four shards' max
 - **AND** shard 6 also caps sum/peak at 171.8 s/85.9 s
 
 #### Scenario: Separate macOS hotspots
 
 - **WHEN** replaying four macOS shards
-- **THEN** PR-fix lineage suites run apart
-- **AND** Direct-CLI review suites run apart
-- **AND** delivery runtime runs apart from Direct-CLI review runtime
-- **AND** low-touch delivery runs apart from Task-Guided PR-fix lineage
+- **THEN** separate PR-fix lineage suites (Goal-First and Task-Guided) and separate Direct-CLI review suites (Receipts and Review Runtime)
+- **AND** delivery runtime runs apart from Review Runtime
+- **AND** low-touch delivery runs apart from Task-Guided
 
 #### Scenario: Separate Blacksmith macOS hotspots
 
 - **WHEN** partitioning two Blacksmith macOS shards
-- **THEN** Goal-First PR-fix lineage and Task-Guided PR-fix lineage run apart
-- **AND** Direct-CLI review receipts and Direct-CLI review runtime run apart
+- **THEN** separate Goal-First from Task-Guided and Receipts from Review Runtime
 - **AND** Protected Finish and Low-Touch Delivery run apart
-- **AND** Delivery Operations and Delivery Operations Supervisor run apart
+- **AND** separate Delivery Operations from its Supervisor suite
 
 #### Scenario: Separate the delivery-operations macOS hotspots
 
@@ -262,82 +249,82 @@ The command SHALL first assign whole files to the lightest eligible shard and in
 
 #### Scenario: Refuse an invalid shard
 
-- **WHEN** shard index or total is invalid or out of bounds
+- **WHEN** shard index or total is invalid or out of range
 - **THEN** exit nonzero before tests
 
 #### Scenario: Separate former native tail cohorts
 
-- **WHEN** partitioning eight Windows shards or replaying four on macOS
-- **THEN** Windows uses distinct shards for Briefs, Direct-CLI review receipts and Delivery Operations, and separates Delivery Runtime from Supervisor
-- **AND** Windows separates Briefs from Direct-CLI review runtime and Low-Touch Delivery from Supervisor
-- **AND** macOS separates Direct-CLI review runtime from low-touch delivery
+- **WHEN** checking either paired layout
+- **THEN** Windows splits Briefs, Receipts and Delivery Operations across distinct shards
+- **AND** Windows separates Briefs from Review Runtime and Supervisor from Delivery Runtime and Low-Touch Delivery
+- **AND** macOS separates Review Runtime from low-touch delivery
 - **AND** macOS separates incremental review from protected finish
 
 #### Scenario: Separate Wave 25 tail cohorts
 
-- **WHEN** partitioning eight Windows shards or replaying four on macOS
-- **THEN** Windows separates delivery-operations briefs from Task-Guided PR-fix lineage and gate capture
-- **AND** macOS separates incremental review from low-touch delivery and delivery-operations briefs
+- **WHEN** checking either paired layout
+- **THEN** Windows separates Briefs from Task-Guided and gate capture
+- **AND** macOS separates incremental review from low-touch delivery and Briefs
 
 #### Scenario: Separate the Wave 26 Windows tail
 
-- **WHEN** partitioning eight Windows shards
-- **THEN** protected finish, low-touch delivery and Direct-CLI review receipts use distinct shards
+- **WHEN** splitting Windows eight ways
+- **THEN** put Protected Finish, Low-Touch Delivery and Receipts on distinct shards
 
 #### Scenario: Separate the Wave 34 review cohorts
 
-- **WHEN** partitioning eight Windows shards or replaying four on macOS
+- **WHEN** checking either paired layout
 - **THEN** Windows separates incremental review from OpenSpec integration
 - **AND** macOS separates incremental review from delivery runtime
 
 #### Scenario: Separate the Wave 35 review hotspots
 
-- **WHEN** partitioning eight Windows shards or replaying four on macOS
-- **THEN** Windows separates incremental review from Direct-CLI review receipts
-- **AND** macOS separates Goal-First PR-fix lineage from Direct-CLI review runtime
+- **WHEN** checking either paired layout
+- **THEN** Windows separates incremental review from Receipts
+- **AND** macOS separates Goal-First from Review Runtime
 
 #### Scenario: Separate the Wave 36 native hotspots
 
-- **WHEN** partitioning eight Windows shards or replaying four on macOS
-- **THEN** Windows separates OpenSpec integration from Direct-CLI review receipts
-- **AND** macOS separates Task-Guided PR-fix lineage from delivery runtime
+- **WHEN** checking either paired layout
+- **THEN** Windows separates OpenSpec integration from Receipts
+- **AND** macOS separates Task-Guided from delivery runtime
 
 #### Scenario: Separate the Wave 38 Windows tail
 
-- **WHEN** partitioning eight Windows shards
+- **WHEN** splitting Windows eight ways
 - **THEN** Low-Touch Delivery and Operator Workflow run apart
 
 #### Scenario: Separate the Wave 39 native tails
 
-- **WHEN** partitioning eight Windows shards or replaying four on macOS
-- **THEN** Windows separates Low-Touch Delivery from Briefs, Operator Workflow, Task-Guided PR-fix lineage, read-only review, protected finish, Goal-First PR-fix lineage, and OpenSpec integration
-- **AND** macOS separates read-only review from incremental review, Low-Touch Delivery, Direct-CLI review receipts and Task-Guided PR-fix lineage
+- **WHEN** checking either paired layout
+- **THEN** Windows separates Low-Touch Delivery from Briefs, Operator Workflow, both lineage suites, read-only review, Protected Finish and OpenSpec integration
+- **AND** macOS separates read-only review from incremental review, Low-Touch Delivery, Receipts and Task-Guided
 
 #### Scenario: Separate the Wave 40 native tails
 
 - **WHEN** replaying four macOS shards
-- **THEN** macOS separates Low-Touch Delivery from Operator Workflow, protected finish from Direct-CLI review receipts, and Task-Guided PR-fix lineage from Direct-CLI review runtime
+- **THEN** macOS separates Low-Touch Delivery from Operator Workflow, protected finish from Receipts, and Task-Guided from Review Runtime
 
 #### Scenario: Separate the Wave 41 native tails
 
-- **WHEN** partitioning eight Windows shards or replaying four on macOS
-- **THEN** Windows uses four distinct shards for Briefs, incremental review, candidate review and documentation
-- **AND** Windows uses three distinct shards for read-only review, Supervisor and Direct-CLI review receipts
-- **AND** macOS uses three distinct shards for Low-Touch Delivery, Direct-CLI review receipts and Goal-First PR-fix lineage
+- **WHEN** checking either paired layout
+- **THEN** Windows assigns distinct shards to Briefs, incremental review, candidate review and documentation
+- **AND** Windows assigns distinct shards to read-only review, Supervisor and Receipts
+- **AND** macOS assigns distinct shards to Low-Touch Delivery, Receipts and Goal-First
 
 #### Scenario: Separate the Wave 42 native tails
 
-- **WHEN** partitioning eight Windows shards or replaying four on macOS
-- **THEN** Windows uses three distinct shards for protected finish, Supervisor and incremental review
+- **WHEN** checking either paired layout
+- **THEN** Windows assigns distinct shards to Protected Finish, Supervisor and incremental review
 - **AND** Windows separates low-touch delivery from delivery runtime
-- **AND** macOS separates operator workflow from Direct-CLI review receipts
+- **AND** macOS separates operator workflow from Receipts
 
 #### Scenario: Separate the Wave 43 native tails
 
-- **WHEN** partitioning eight Windows shards or replaying four on macOS
-- **THEN** Windows separates read-only review from Goal-First PR-fix lineage and gives integration, Supervisor and the remaining delivery-operations suite distinct shards
-- **AND** Windows separates delivery runtime from the remaining delivery-operations suite and Task-Guided lineage from documentation
-- **AND** macOS separates read-only review from Operator Workflow and protected finish from low-touch delivery and Task-Guided lineage
+- **WHEN** checking either paired layout
+- **THEN** Windows separates read-only review from Goal-First and gives integration, Supervisor and the remaining delivery-operations suite distinct shards
+- **AND** Windows separates delivery runtime from the remaining delivery-operations suite and Task-Guided from documentation
+- **AND** macOS separates read-only review from Operator Workflow and protected finish from low-touch delivery and Task-Guided
 
 ### Requirement: Windows agent setup fixture resilience
 
@@ -362,27 +349,26 @@ Windows agent setup fixtures SHALL bound retries for transient cleanup locks and
 
 ### Requirement: Windows Direct-CLI fixture cache preparation
 
-Windows Direct-CLI fixture shards SHALL prepare the shared executable in the private template directory before worker launch. The cache SHALL publish only completed executables, and fallback compilation SHALL time out at 60 seconds.
+Windows Direct-CLI fixture shards SHALL prepare the shared executable in the private template directory before workers start. Caches SHALL publish only complete executables. Fallback compilation SHALL time out at 60 s.
 
 #### Scenario: Prepare the shared executable
 
 - **WHEN** Windows pre-warms an empty shard cache successfully
-- **THEN** the parent compiles before worker launch
-- **AND** workers copy the completed executable to private scratch
+- **THEN** the parent compiles before launch and workers copy the executable to private scratch
 
 #### Scenario: Populate a missing cache entry
 
-- **WHEN** a caller must compile a missing cache entry
-- **THEN** compile at a unique staging path that the caller atomically renames after completion
-- **AND** accept EEXIST, EPERM, EACCES or EBUSY on concurrent rename if the destination is already a regular file
-- **AND** failed compilation publishes no executable
+- **WHEN** a cache miss requires compilation
+- **THEN** compile at a unique staging path and rename atomically on success
+- **AND** tolerate concurrent EEXIST, EPERM, EACCES or EBUSY if the destination is a regular file
+- **AND** publish nothing on failure
 
 #### Scenario: Recover from parent pre-warm failure
 
 - **WHEN** parent pre-warm first fails
-- **THEN** the parent waits 250 ms by default and retries once before launch
-- **AND** on retry failure, warn, launch workers and compile fixtures as needed in private scratch
-- **AND** tests can verify retry order via injected delay and wait callback
+- **THEN** wait 250 ms by default and retry once before launch
+- **AND** if that fails, warn, launch workers and compile as needed in private scratch
+- **AND** allow retry order checks via injected delay and wait callback
 
 ### Requirement: Independently scheduled incremental review fixtures
 
@@ -402,9 +388,9 @@ The runner SHALL schedule protected finish and delivery operations tests once ea
 #### Scenario: Expand protected finish fixture capacity
 
 - **WHEN** sharding selects either suite
-- **THEN** Windows and macOS use up to four workers within fixture concurrency
-- **AND** Linux uses one worker at capacity one, two at two through four, and four at five or more
-- **AND** with four workers, place longest fixtures first on the lightest worker, then start heaviest workers first
+- **THEN** cap Windows and macOS at four workers within fixture concurrency
+- **AND** Linux uses 1/2/4 workers at capacity 1/2–4/5+ respectively
+- **AND** for four workers, assign longest first to lightest, then launch heaviest first
 
 #### Scenario: Run either suite directly
 
@@ -413,12 +399,10 @@ The runner SHALL schedule protected finish and delivery operations tests once ea
 
 #### Scenario: Schedule the split Protected Finish cases independently
 
-- **WHEN** discovering Protected Finish fixtures for direct or sharded runs
-- **THEN** exact-head and task-child review-proof replay register separately
-- **AND** closure progression and worktree retirement register separately
-- **AND** targeted PR-fix readiness and committed archive replay register separately
+- **WHEN** discovering direct or sharded Protected Finish fixtures
+- **THEN** register exact-head and task-child review-proof replay, closure progression, worktree retirement, targeted PR-fix readiness and committed archive replay separately
 - **AND** measure all discovered fixtures, including direct-edit custody
-- **AND** estimated caps: 65,000 ms per fixture, 130,000 ms four-worker peak and 1.05 max/min worker load
+- **AND** cap estimates at 65 s per fixture, 130 s four-worker peak and 1.05 max/min worker load
 
 ### Requirement: Independently scheduled OpenSpec integration and low-touch delivery fixtures
 
@@ -500,120 +484,103 @@ The runner SHALL schedule all 23 top-level read-only review cases by measured du
 
 ### Requirement: Deterministic native verification matrix
 
-Each supported native matrix SHALL cover discovered `tests/*.test.mjs` files once per OS. Each job SHALL use the existing platform fixture scheduler and build the distribution. On native routes, `verify` SHALL require every selected native job to pass.
+Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs SHALL use the existing platform fixture scheduler and build the distribution. Native `verify` SHALL require every selected job to pass.
 
 #### Scenario: Complete native matrix
 
-- **WHEN** a pull request or push uses either native route
-- **THEN** the selected matrix covers all files per OS
-- **AND** the required `verify` check fails if any selected job fails
+- **WHEN** a PR or push takes either native route
+- **THEN** cover all files per OS and fail required `verify` on any job failure
 
 #### Scenario: Complete trusted Blacksmith matrix
 
-- **WHEN** an eligible owner event routes to native Blacksmith
+- **WHEN** eligible owner events use native Blacksmith
 - **THEN** `blacksmith-4vcpu-ubuntu-2404` runs full `npm test`
 - **AND** `blacksmith-6vcpu-macos-latest` runs shards 1/2–2/2 and `blacksmith-4vcpu-windows-2025` runs shards 1/6–6/6 with `npm run test:shard`
 - **AND** enable macOS shard timing
 
 #### Scenario: Complete GitHub-hosted fallback matrix
 
-- **WHEN** running the GitHub-hosted native fallback
-- **THEN** `ubuntu-latest` and `macos-latest` each run one unsharded `npm test` job
+- **WHEN** using native GitHub-hosted fallback
+- **THEN** `ubuntu-latest` and `macos-latest` each run one full unsharded `npm test`
 - **AND** `windows-latest` runs shards 1/8–8/8 with `npm run test:shard`
 - **AND** enable macOS timing
 
 #### Scenario: Calibrate Windows shard estimates
 
-- **WHEN** partitioning the eight Windows jobs
+- **WHEN** splitting eight Windows jobs
 - **THEN** use hosted spans from Wave 57 PR #492 (`48479797995`), Wave 58 PR #497 (`48490642657`), Wave 59 PR #502 (`48494840076`)
-- **AND** weight in milliseconds by `Math.ceil((w57 + 2 * w58 + 3 * w59) / 600) * 100`
-- **AND** weight all suites, including split Low-Touch Delivery
+- **AND** weight every suite including split Low-Touch Delivery in ms by `Math.ceil((w57 + 2 * w58 + 3 * w59) / 600) * 100`
 
 #### Scenario: Calibrate macOS shard estimates
 
-- **WHEN** replaying the hosted four-shard macOS layout
-- **THEN** apply the same three-run smoothing to hosted macOS file spans
-- **AND** weight all suites, including split Low-Touch Delivery
+- **WHEN** replaying four hosted macOS shards
+- **THEN** smooth hosted macOS spans identically across all suites including split Low-Touch Delivery
 
 #### Scenario: Calibrate Blacksmith shard estimates
 
-- **WHEN** partitioning the two macOS jobs or six Windows jobs on the Blacksmith route
-- **THEN** use same-OS Blacksmith file spans
-- **AND** round each calibrated median up to a 100 ms multiple
+- **WHEN** splitting two macOS or six Windows Blacksmith jobs
+- **THEN** round same-OS Blacksmith median file spans up to 100 ms multiples
 - **AND** keep Wave 57–59 hosted smoothing for four-shard macOS replay and eight-shard Windows
 
 #### Scenario: Current shard calibration coverage
 
-- **WHEN** checking the current inventory
-- **THEN** each file has separate hosted and Blacksmith weights of at least 100 ms on Windows and macOS
-- **AND** coverage is exact and deterministic
+- **WHEN** checking current files
+- **THEN** require exact deterministic coverage with separate hosted and Blacksmith weights ≥ 100 ms per file on Windows and macOS
 
 #### Scenario: Balanced Windows CI estimates
 
-- **WHEN** partitioning current Windows inventory across eight jobs
-- **THEN** the eight heaviest files use distinct shards
+- **WHEN** splitting current Windows files eight ways
+- **THEN** separate the eight heaviest files across shards
 - **AND** max shard sum ≤ 1.002 × min
 - **AND** Briefs, incremental review, candidate review, and documentation use distinct shards
 - **AND** read-only review, Supervisor, and Direct-CLI review receipts use distinct shards
-- **AND** Goal-First PR-fix lineage and delivery runtime run apart
-- **AND** Protected Finish and Delivery Runtime run apart
+- **AND** separate Delivery Runtime from Goal-First PR-fix lineage and Protected Finish
 - **AND** Protected Finish and Delivery Operations Briefs run apart
-- **AND** two-lane whole-file model headroom per shard ≥ 20 percent vs. 225 seconds
+- **AND** two-lane whole-file headroom ≥ 20% per shard vs. 225 s
 - **AND** Delivery Operations, Supervisor, Candidate Review, and Read-Only Review use distinct shards
 - **AND** Delivery Operations and Operator Workflow run apart
-- **AND** Delivery Operations companion lane ≤ 140 seconds
-- **AND** Protected Finish companion lane ≤ 145 seconds
+- **AND** cap companion lanes at 140 s for Delivery Operations and 145 s for Protected Finish
 
 #### Scenario: Balanced four-shard macOS replay estimates
 
-- **WHEN** replaying four shards on current macOS inventory
+- **WHEN** replaying four current macOS shards
 - **THEN** place Protected Finish, Low-Touch Delivery and both Direct-CLI review suites first on distinct shards
 - **AND** Goal-First PR-fix lineage shares Protected Finish's shard
 - **AND** Protected Finish explicitly runs apart from Direct-CLI review runtime
 - **AND** max shard sum ≤ 1.001 × min, preserving all named separations
 - **AND** low-touch delivery, Direct-CLI review receipts, and Goal-First lineage use distinct shards
 - **AND** Candidate Review runs apart from Delivery Operations, Supervisor, and Read-Only Review
-- **AND** two-lane whole-file model headroom per shard ≥ eight percent vs. 160 seconds
+- **AND** two-lane whole-file headroom ≥ 8% per shard vs. 160 s
 
 #### Scenario: Balanced macOS replay estimates
 
-- **WHEN** partitioning current Blacksmith macOS inventory into two shards
+- **WHEN** splitting current Blacksmith macOS files two ways
 - **THEN** separate both PR-fix lineage suites and both Direct-CLI review suites
 - **AND** Protected Finish runs apart from Low-Touch Delivery, and Delivery Operations from its Supervisor suite
 - **AND** place pairs first, then others by estimated load
-- **AND** per-shard median-weight sum ≤ 255 seconds, max/min ≤ 1.005
-- **AND** per-shard median-weight two-lane whole-file peak ≤ 125 seconds
+- **AND** per shard, median-weight sum ≤ 255 s (max/min ≤ 1.005) and median-weight two-lane whole-file peak ≤ 125 s
 - **AND** two-lane per-shard sum/peak ≤ 270/135 seconds in runs `48717129518`, `48716512369`, `48717735568`, and `48720658192`
 - **AND** two-lane per-shard sum/peak ≤ 277.3/139 seconds in run `48723594760`, whose spans force one shard to reach at least 277.238 seconds
 
 #### Scenario: Credit the hosted performance target
 
-- **WHEN** assessing hosted baselines (Waves 47, 48, 53–55, 56–59), prior hosted job targets (225 and 195 seconds, earlier 270 and 225 seconds) or the five-minute matrix target
-- **THEN** credit only with comparable hosted wall timings for all required jobs
-- **AND** Wave 47: 2m19s–4m42s Windows, 3m03s–3m43s macOS
-- **AND** Wave 48: 2m09s–5m09s Windows, 2m08s–3m43s macOS
-- **AND** Wave 53: 171–241 s Windows, 104–245 s macOS
-- **AND** Wave 54: 148–253 s Windows, 140–205 s macOS
-- **AND** Wave 55: 175–324 s Windows, 197–255 s macOS
-- **AND** Wave 56 PR #487: 151–327 s Windows, 132–221 s macOS
-- **AND** Wave 57 PR #491: 181–300 s Windows, 113–230 s macOS
-- **AND** Wave 57 PR #492: 166–272 s Windows, 86–240 s macOS
-- **AND** Wave 58 PR #497: 158–326 s Windows, 180–282 s macOS
-- **AND** Wave 59 PR #502: 139–316 s Windows, 127–261 s macOS
-- **AND** credit requires all eleven historical matrix jobs below five minutes
+- **WHEN** assessing hosted baselines below, hosted job targets (225/195 s, formerly 270/225 s) or the five-minute matrix target
+- **THEN** credit only with comparable hosted wall times for all required jobs and all eleven historical jobs below five minutes
+- **AND** Windows/macOS ranges for Waves 47 and 48 are 2m19s–4m42s/3m03s–3m43s and 2m09s–5m09s/2m08s–3m43s
+- **AND** Windows/macOS ranges in seconds for Waves 53–55 are 171–241/104–245, 148–253/140–205 and 175–324/197–255
+- **AND** on the same scale, Wave 56 #487 had 151–327/132–221 and Wave 57 #491 and #492 had 181–300/113–230 and 166–272/86–240
+- **AND** Wave 58 #497 had 158–326/180–282 and Wave 59 #502 had 139–316/127–261
 - **AND** local balancing assigns heaviest files first to the lighter of two modeled lanes, excluding setup, build and contention
 
 #### Scenario: Replay the three Windows timing inputs
 
 - **WHEN** replaying eight Windows shards with hosted spans from `48479797995`, `48490642657`, and `48494840076`
-- **THEN** respective two-lane peak caps: 195, 200, and 180 seconds
-- **AND** respective shard sum limits: 350, 330, and 330 seconds
+- **THEN** cap two-lane peak/shard sum respectively at 195/350, 200/330 and 180/330 s
 
 #### Scenario: Replay the three macOS timing inputs
 
 - **WHEN** replaying four macOS shards with hosted spans from `48479797995`, `48490642657`, and `48494840076`
-- **THEN** respective two-lane peak caps: 145, 160, and 150 seconds
-- **AND** respective shard sum limits: 280, 315, and 290 seconds
+- **THEN** cap two-lane peak/shard sum respectively at 145/280, 160/315 and 150/290 s
 
 ### Requirement: Blacksmith Windows replay seed validation
 
