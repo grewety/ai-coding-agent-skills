@@ -6,10 +6,15 @@ See [external AI roles and backend setup](configurable-backends.md) for explicit
 Confirm setup's exact external bytes separately from any profile update.
 Match qualification to the current runtime bytes before admitting a pilot.
 
-Use the [OpenSpec 2.3.0 prerequisites](openspec-installation.md) on Node 22.20.0+.
+Use the [OpenSpec 2.4.0 prerequisites](openspec-installation.md) on Node 22.20.0+.
 When inspecting opted-in guidance with `openspec lifecycle actions`, preserve
 the same gates and authority checks as for router chaining. Archive awaits a
 separate `openspec-delivery finish` grant.
+
+For [optional presets and dedicated checkouts](openspec-installation.md#optional-presets-and-dedicated-checkouts),
+verify the reviewed revision and binding before dispatch. Stop on a broken
+store. If `openspec update --dry-run --json` returns `asks: true`, route the
+prompt to the operator before any update.
 
 ## Records and scratch retention
 

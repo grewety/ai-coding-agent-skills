@@ -52,6 +52,20 @@ export async function lifecycle({ step, fixture, cli, inventory, root, putJson }
   const read = ({ cwd }, relative) => fs.readFile(path.join(cwd, relative), "utf8");
   const snapshot = async (context, label) =>
     putJson(path.join(context.base, `${label}.json`), await inventory(context.cwd));
+  await step("read-only preset and store commands", async () => {
+    const context = await fixture("optional-commands");
+    const initial = await inventory(context.base);
+    const preset = (await cli(context, ["preset", "--help"])).stdout;
+    for (const command of ["add <preset...> <repo-or-path>", "update [repo]", "extract <preset> <path>"]) {
+      assert.ok(preset.includes(command), command);
+    }
+    const store = (await cli(context, ["store", "--help"])).stdout;
+    for (const command of ["setup", "register", "unregister", "bind", "unbind", "remove", "list|ls", "doctor"]) {
+      assert.ok(store.split("\n").some(line => line.trimStart().startsWith(command + " ")), command);
+    }
+    assert.match(store, /^\s*bind \[options\] <path>/m);
+    assert.deepEqual(await inventory(context.base), initial, "command help changed the fixture");
+  });
   await step("read-only opt-in lifecycle action inspection", async () => {
     const context = await fixture("lifecycle-actions");
     const config = "openspec/config.yaml";

@@ -1,7 +1,7 @@
 ---
 name: openspec-next
 description: Inspect or advance an approved OpenSpec goal or task group.
-version: 0.11.2
+version: 0.11.3
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -35,7 +35,7 @@ A bare invocation or `next` reuses verified current-change context.
 Task-Guided advances one task group by default. Report a verified closure with
 no next change.
 
-The optional OpenSpec 2.3.0 router can select and chain upstream workflows.
+The optional OpenSpec 2.4.0 router can select and chain upstream workflows.
 Keep this explicit continuation entry point for governed local execution and
 retain the adopting project's ULID naming, charter-v1 review, frozen approval
 and Driver-only task and Git writes. Stop dependent steps when a workflow skill
@@ -44,6 +44,17 @@ grant no Git, GitHub, ticket, spend or publication authority. Route archive to
 separately authorized `openspec-delivery finish`. Keep the change active until
 finish is authorized.
 
+- Use optional presets only with operator-reviewed pins. Older CLIs silently
+  ignore preset links. Review `openspec preset add`, `openspec preset update`
+  and `openspec preset extract` before use. Preset rules and Lifecycle Actions
+  grant no Git, GitHub, ticket, spend or publication authority.
+- Use `checkout: dedicated` only for parallel isolation. Verify `--store <id>`
+  and the path before authorized `openspec store bind` or `openspec store unbind`.
+  Stop on broken store configuration. The Driver alone writes Git and the
+  repository's native `tasks.md`, the sole task authority.
+- In `openspec update --dry-run --json`, boolean `asks` predicts an interactive
+  prompt. Stop unattended updates on true, invalid data or failures. A preview
+  grants no writes.
 - Do not use to invent a new proposal, prioritize several independent changes,
   approve a plan, infer remote authority or start the next change after closure.
 

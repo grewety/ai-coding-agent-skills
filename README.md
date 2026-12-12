@@ -81,7 +81,7 @@ The process is [OpenSpec plus these companion skills](docs/openspec-workflow.md)
 OpenSpec propose, apply, sync and archive own the change package and current behavior specs. This repository does not vendor those actions.
 
 Before using the workflow, follow [Install the upstream OpenSpec prerequisites](docs/openspec-installation.md):
-CLI **2.3.0** (the npm package requires Node **22.20.0+**), Git, and **seven required upstream workflow skills**,
+CLI **2.4.0** (the npm package requires Node **22.20.0+**), Git, and **seven required upstream workflow skills**,
 including advisory verification. The guide separates Hermes profile enablement,
 Claude account uploads versus Code execution, and Codex user-global setup.
 The optional upstream `/openspec` router (`$openspec` in Codex) selects workflows. Opt-in Lifecycle Actions supply agent guidance
@@ -89,7 +89,9 @@ under the same governed workflow boundaries.
 Governed naming, charter review, frozen approval and separate finish authority
 apply to every routed step. Project-scoped `openspec update` repairs project
 packages and preserves global skills. Refresh global skills from a separate
-global-scoped context.
+global-scoped context. [Presets and dedicated store checkouts](docs/openspec-installation.md#optional-presets-and-dedicated-checkouts)
+are optional. Preview updates with `openspec update --dry-run --json` and check
+`asks` before unattended operation.
 The five packages below complement those prerequisites. The separate [delivery operations](docs/delivery-operations.md) packages are optional and add no workflow prerequisites.
 
 | Skill | What it adds |
@@ -918,8 +920,8 @@ state and detached scratch in separate OS-specific roots. A dry-run prune shows
 which shipped records and quarantined scratch have aged past seven days.
 [Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.24.17 and its affected
-`openspec-development` plugin 1.24.17; `openspec-next` is 0.11.2 and
+Current source versions are delivery 1.24.18 and its affected
+`openspec-development` plugin 1.24.18; `openspec-next` is 0.11.3 and
 `autonomous-orchestration` is 1.28.15 (core skill 0.38.15). The `delivery-operations`
 bundle is 1.23.6, wiki sync is 1.16.5, and Supervisor is 1.14.3. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
