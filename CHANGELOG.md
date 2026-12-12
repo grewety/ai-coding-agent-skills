@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Split pure checks across existing modules in `autonomous-implementation-review`
+  0.38.22 (`autonomous-orchestration` 1.28.22), retaining all 44 files.
+
 - Move pure delivery checks into existing modules in `openspec-delivery` 1.24.24
   (`openspec-development` 1.24.24), keeping all 45 packaged files.
 

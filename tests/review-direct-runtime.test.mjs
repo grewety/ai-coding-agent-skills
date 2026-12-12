@@ -29,6 +29,20 @@ import { makePrivateTempDir, withFixtureTempDir } from "./helpers/private-temp.m
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture, qualifyFixture } from "./review-direct-cli-fixture.mjs";
 
+test("native report evidence and model binding retain the original exports", () => {
+  assert.strictEqual(audit.evidenceForReport, parsers.evidenceForReport);
+  assert.strictEqual(audit.boundModel, parsers.boundModel);
+  const observed = { nativeSession: "s1", model: "model", provider: "vendor", answer: "accepted" };
+  assert.deepEqual(parsers.evidenceForReport("codex-json", observed), [
+    { type: "thread.started", thread_id: "s1" },
+    { type: "item.completed", item: { type: "agent_message", text: "accepted" } },
+    { type: "turn.completed" },
+  ]);
+  assert.equal(parsers.evidenceForReport("unknown", observed), undefined);
+  assert.equal(parsers.boundModel(observed, "vendor/model"), true);
+  assert.equal(parsers.boundModel(observed, "other/model"), false);
+});
+
 test("review Git parsers preserve rename paths and reject mismatched inventories", () => {
   for (const name of ["bytesIn", "cacheableGit", "changedPathsBetween", "exportable", "exportPath",
     "parseReviewDiff", "parseReviewTree", "parseWorktreeRoots", "reviewDiffFilters", "reviewManifest"]) {

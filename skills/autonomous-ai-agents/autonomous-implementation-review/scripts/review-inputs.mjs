@@ -12,7 +12,7 @@ import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel, sha256Va
 import { normalizeTasks, readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
 import { fixInputValidators, createCandidatePlanExporter, deduplicateAttachments, packetize } from "./orchestration-core.mjs";
 import { createReviewValidation, fileLimit, maxPackets, scanExport, sha, totalLimit, planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
-import { bytesIn, cacheableGit, changedPathsBetween, exportable, exportPath, reviewManifest,
+import { localFixInputs, bytesIn, cacheableGit, changedPathsBetween, exportable, exportPath, reviewManifest,
   parseReviewDiff, parseReviewTree, parseWorktreeRoots, reviewDiffFilters } from "./run-implementer.mjs";
 
 export { bytesIn, cacheableGit, changedPathsBetween, exportable, exportPath, reviewManifest,
@@ -442,28 +442,6 @@ export function planFiles(w, entries, frozen, expectedDigest = w.identity.planDi
   return files;
 }
 
-function localFixInputs(request, oldTree, newTree, entries, diff, files) {
-  const { snapshot: { target, plan, localFix: { parent, impacted, declaration: attachment } }, worker: w } = request;
-  const { change, workspace } = w.identity;
-  const parents = gitText(workspace, "rev-list", "--parents", "-n", "1", target).trim().split(" ");
-  need(equal(parents, [target, parent]), "Local fix is not a direct child of its reviewed parent");
-  const names = fixPaths(w, oldTree, newTree, entries, impacted,
-    "Local fix changed an unapproved path, mode, topology or more than three files",
-    "Local fix impacted inventory conflicts with the diff");
-  const declaration = parseStrictJson(files.get("context/" + attachment));
-  fields(declaration, ["schemaVersion", "change", "plan", "parent", "head", "files", "edges", "impacted", "postimages", "dispositions"], "local fix declaration");
-  const { schemaVersion, dispositions, head, edges, postimages } = declaration;
-  need(schemaVersion === 1 && declaration.change === change && declaration.plan === plan &&
-    declaration.parent === parent && head === target && equal(declaration.files, names) &&
-    equal(edges, [{ revision: target, files: names, patch: diff }]) && equal(declaration.impacted, impacted) &&
-    equal(postimages, fixPostimages(names, impacted, newTree)) &&
-    Array.isArray(dispositions) && dispositions.length >= 1 && dispositions.length <= 2 &&
-    dispositions.every((item) => {
-      fields(item, ["finding", "disposition", "evidence"], "local fix disposition");
-      return item.disposition === "fixed" && text(item.evidence);
-    }), "Local fix declaration, postimages or dispositions differ from the packet");
-}
-
 const { targetedFixInputs, fixPaths, fixPostimages } = createFixInputValidators({
   planningPrefix, tree, blob, reviewBlobs, normalizeTasks, changedPathsBetween,
 });
@@ -521,7 +499,10 @@ async function buildReviewExport(request) {
     need(hash(diff) === s.diffSha256, "Approved diff hash mismatch");
     if (prFix?.acceptance) targetedFixInputs(request, oldTree, newTree, entries, diff, files)
       .forEach(([name, bytes]) => addCommon(name, bytes));
-    if (localFix) localFixInputs(request, oldTree, newTree, entries, diff, files);
+    if (localFix) {
+      const parents = gitText(workspace, "rev-list", "--parents", "-n", "1", target).trim().split(" ");
+      localFixInputs(request, oldTree, newTree, entries, diff, files, parents, { fixPaths, fixPostimages, text });
+    }
     for (const name of changedPaths) remember(name, blob(workspace, sourceEntry(name), exportPath(name), inventory));
     for (const name of impacted) {
       need(exportable(name, change), "Excluded PR-fix impacted path");

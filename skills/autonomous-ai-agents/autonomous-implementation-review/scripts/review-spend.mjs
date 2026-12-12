@@ -1,3 +1,4 @@
+import { checkReviewGrants } from "./worker-runtime-policy.mjs";
 import { privatePath } from "./agent-configuration.mjs";
 // Trusted host ledger. A successfully claimed entry is never released or reused.
 import path from "node:path";
@@ -437,31 +438,8 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   }
   const identityPin = budget ? await ledgerIdentity(ledger, excluded) : undefined;
   const scope = reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin);
-  need(!expect.explicit || authority.mode === "explicit", "Explicit reviewer binding requires an exact single-run grant");
-  if (!standalone) {
-    fields(grant, ["kind", "verified", "reference", "change", "phase", "policyRevision", "requestSha256", "authorityReference",
-      ...(identityPin ? ["ledgerIdentity"] : [])], "review phase grant");
-    need(!identityPin || grant.ledgerIdentity === identityPin, "Review phase grant ledgerIdentity differs from retained inputs");
-    need(grant.kind === "contained-review-phase" && grant.verified === true && text(grant.reference) &&
-      grant.change === scope.change && grant.phase === scope.phase && grant.policyRevision === request.policy.parent &&
-      grant.requestSha256 === scope.requestSha256 &&
-      grant.authorityReference === (mode === "approach" ? request.snapshot.authority.reference :
-        phase === "execution" ? executionReference : request.policy.finishReference) &&
-      text(grant.authorityReference) && grant.reference !== grant.authorityReference,
-    "Review is outside the authorized phase or its exact scope");
-  }
-  if (authority.mode === "explicit") {
-    verifyGrant(explicitGrant, "contained-review-single-run", scope);
-    need(explicitGrant.reference !== grant?.reference && explicitGrant.reference !== grant?.authorityReference,
-      "Single-run authority must be separate from phase authority");
-  } else need(explicitGrant === undefined, "Use the explicit per-run mode for a single-run grant");
-  if (retryGrant !== undefined) {
-    verifyGrant(retryGrant, "contained-review-retry", scope);
-    need(![grant?.reference, grant?.authorityReference, explicitGrant?.reference].includes(retryGrant.reference),
-      "Retry authority must be separate");
-  }
-  const isExecution = scope.phase === "execution" && mode === "candidate" && authority.mode === "auto-approved";
-  need(!extensionFiles || isExecution, "Review extension requires automatic candidate execution");
+  const isExecution = checkReviewGrants({ expect, authority, standalone, grant, identityPin, scope, request, mode, phase,
+    executionReference, explicitGrant, retryGrant, extensionFiles });
   const extension = isExecution ? { integrated: policy, plan: {
     change: scope.change, plan, planDigest,
     policyRevision: request.policy.parent, approvalReference,

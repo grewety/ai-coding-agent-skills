@@ -1,3 +1,5 @@
+import { count, list, planningCorrection, sameInputs } from "./run-implementer.mjs";
+export { planningCorrection };
 import { hashBytes as hash, parseStrictJson } from "./agent-configuration.mjs";
 import { changeName, charterReadOnlyBoundary, equal as reviewEqual, maxPackets, utf8 } from "./review-schemas.mjs";
 export { charterReadOnlyBoundary, createReviewValidation } from "./review-schemas.mjs";
@@ -29,9 +31,7 @@ export {
 } from "./terminal-adapters.mjs";
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
-const count = (value) => Number.isSafeInteger(value) && value >= 0;
 const distinctSessions = (author, reviewer) => text(author) && text(reviewer) && author !== reviewer;
-const list = (value) => Array.isArray(value) && value.length > 0 && value.every(text);
 const sha = (value) => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
@@ -39,7 +39,6 @@ function inventory(change, inputs) {
   try { validatePlanningInputs(change, inputs); }
   catch { validatePlanningInputs(change, inputs, undefined, true); }
 }
-const sameInputs = (a, b) => a && b && JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 const resolvedFinding = (finding) => finding?.blocking === false && (
   (finding.disposition === "unfounded" && text(finding.evidence) && text(finding.reason)) ||
   (finding.disposition === "applied" && text(finding.evidence) && text(finding.reReviewReference)) ||
@@ -109,25 +108,6 @@ export function reviewReadiness({ change, inputs, record, recordIntegrityVerifie
   const ready = latest.automaticCycle === false && completeNoFindings(latest) && [...findings.values()].every(resolvedFinding);
   return { action: ready ? "freeze-ready" : "resolve-findings", cumulativeCycles: record.cumulativeCycles,
     requireCycleAuthorization: Boolean(perCycle), reference: latest.reference, inputs: structuredClone(inputs) };
-}
-
-export function planningCorrection({ goal, frozen, finding, currentInputs, authorizedPaths, cumulativeCycles, repeated, contradictory, cycleAuthorization }) {
-  const result = { action: "operator-disposition", goal, cumulativeCycles, finding: { ...structuredClone(finding), blocking: true } };
-  if (!text(goal) || frozen !== false || finding?.classification !== "routine" || !text(finding.id) ||
-      !sameInputs(finding.inputs, currentInputs) || !text(finding.evidence)) return result;
-  if (repeated !== false || contradictory !== false ||
-      (cumulativeCycles !== null && (!count(cumulativeCycles) || cumulativeCycles >= 8))) return result;
-  if (finding.disposition === "unfounded" && text(finding.reason)) {
-    return { ...result, action: "retain-unfounded", finding: { ...result.finding, blocking: false } };
-  }
-  if (!text(finding.remedy) || !list(finding.paths) || !Array.isArray(authorizedPaths) ||
-      !finding.paths.every((name) => authorizedPaths.includes(name))) return result;
-  if (cumulativeCycles === null) {
-    if (cycleAuthorization?.verified !== true || !text(cycleAuthorization.reference) ||
-        cycleAuthorization.findingId !== finding.id || !sameInputs(cycleAuthorization.inputs, currentInputs)) return result;
-  }
-  return { ...result, action: "apply-validate-review", cumulativeCycles: cumulativeCycles === null ? null : cumulativeCycles + 1,
-    cycleAuthorization: cumulativeCycles === null ? structuredClone(cycleAuthorization) : null };
 }
 
 export function outcomePacket({ group, authority, workerSession }) {

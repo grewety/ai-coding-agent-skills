@@ -14,6 +14,27 @@ const group = () => ({ change: "fixture-change", group: "2", outcome: "Deliver a
 const authority = () => ({ change: "fixture-change", group: "2", plan: "a".repeat(40), planDigest: "b".repeat(64), approvalReference: "retained:approval", executionReference: "retained:invocation", orchestrator: "owner-session", writer: "owner-session", ownershipVerified: true });
 const inputs = () => Object.fromEntries(["openspec/config.yaml", ...[".openspec.yaml", "proposal.md", "tasks.md", "design.md", "specs/example/spec.md"].map((name) => `openspec/changes/fixture-change/${name}`)].map((name) => [name, "c".repeat(64)]));
 
+import * as planningChecks from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/run-implementer.mjs";
+
+test("planning corrections require matching inputs, authorized paths and remaining cycles", async () => {
+  assert.strictEqual((await core()).planningCorrection, planningChecks.planningCorrection);
+  assert.equal(planningChecks.count(0), true);
+  assert.equal(planningChecks.count(-1), false);
+  assert.equal(planningChecks.list(["proposal.md"]), true);
+  assert.equal(planningChecks.list([]), false);
+  assert.equal(planningChecks.artifactList([]), true);
+  const currentInputs = inputs();
+  assert.equal(planningChecks.sameInputs(currentInputs, Object.fromEntries(Object.entries(currentInputs).reverse())), true);
+  assert.equal(planningChecks.sameInputs(currentInputs, {}), false);
+  const request = { goal: "fix scope", frozen: false, currentInputs, authorizedPaths: ["proposal.md"],
+    cumulativeCycles: 2, repeated: false, contradictory: false, finding: { id: "F1", classification: "routine",
+      evidence: "missing scope", remedy: "state scope", paths: ["proposal.md"], inputs: currentInputs } };
+  const result = planningChecks.planningCorrection(request);
+  assert.equal(result.action, "apply-validate-review");
+  assert.equal(result.cumulativeCycles, 3);
+  assert.equal(planningChecks.planningCorrection({ ...request, authorizedPaths: [] }).action, "operator-disposition");
+});
+
 test("minimum outcome authoring carries generated instructions and reviews fragmentation and over-merging", async () => {
   const skill = await read("skills/software-development/openspec-delivery/SKILL.md");
   assert.match(skill, /references\/delivery-policy\.md#minimum-outcome-task-authoring/);

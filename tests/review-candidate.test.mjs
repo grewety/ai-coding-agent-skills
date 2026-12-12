@@ -29,6 +29,26 @@ import * as replayChecks from "../skills/autonomous-ai-agents/autonomous-impleme
 import * as schemas from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-schemas.mjs";
 import * as sharedChecks from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/run-implementer.mjs";
 
+import { createFixInputValidators } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+
+test("local fix declarations bind direct ancestry, patch and postimages", () => {
+  const file = "src/a", names = [file], patch = "diff --git a/src/a b/src/a";
+  const entry = { mode: "100644", oid: "a".repeat(40) };
+  const before = new Map([[file, { ...entry, oid: "b".repeat(40) }]]);
+  const after = new Map([[file, entry]]);
+  const request = { worker: { identity: { change: "sample" }, scope: ["src"] },
+    snapshot: { target: "head", plan: "plan", localFix: { parent: "parent", impacted: [], declaration: "fix" } } };
+  const declaration = { schemaVersion: 1, change: "sample", plan: "plan", parent: "parent", head: "head",
+    files: names, edges: [{ revision: "head", files: names, patch }], impacted: [], postimages: { [file]: entry },
+    dispositions: [{ finding: "F1", disposition: "fixed", evidence: "src/a" }] };
+  const checks = { ...createFixInputValidators(sharedChecks), text: schemas.text };
+  const verify = (parent, value) => sharedChecks.localFixInputs(request, before, after, [{ status: "M", after: file }],
+    patch, new Map([["context/fix", jsonBytes(value)]]), ["head", parent], checks);
+  assert.deepEqual(verify("parent", declaration), declaration);
+  assert.throws(() => verify("other", declaration), /direct child/);
+  assert.throws(() => verify("parent", { ...declaration, postimages: {} }), /postimages/);
+});
+
 test("review schema exports preserve parser identity and reject unsafe inventory", () => {
   for (const key of ["absolute", "canonical", "equal", "fields", "fileLimit", "jsonBytes", "planningPrefix",
     "relative", "scanExport", "separate", "sha", "utf8", "within"]) {
