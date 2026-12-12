@@ -318,7 +318,9 @@ recorded main CI signal in place. RECORDS_ROOT supplies the default path.`,
   "wave-recap": `Usage:
   node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--write-recap] [--write-briefs] [--root <dir>]
 
-Emit a JSON audit. The write flags separately persist the recap and later briefs.`,
+For shipped_change_ids, preview drift requests first. Add --all-specs only for a full sweep.
+Return --findings <relative-json> under the evidence root to complete the audit.
+The write flags separately persist the recap and later briefs.`,
 
   doctor: `Usage:
   node scripts/wiki.mjs doctor [--root <dir>] [--json] [--readiness-lint] [--online]
@@ -375,6 +377,8 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
       "emit-handover": { type: "boolean" },
       "evidence-root": { type: "string" },
       "wave-record": { type: "string" },
+      "all-specs": { type: "boolean" },
+      findings: { type: "string" },
       "write-recap": { type: "boolean" },
       "write-briefs": { type: "boolean" },
       changes: { type: "string" },
@@ -408,7 +412,7 @@ export function waveOptionError(command, values, optionNames) {
   if (waveOption && command !== "wave-plan" && !(command === "heartbeat" && waveOption === "max-drivers")) {
     return `--${waveOption} is only supported by wave-plan${waveOption === "max-drivers" ? " or heartbeat" : ""}.`;
   }
-  const writeOption = optionNames.find((name) => ["write-recap", "write-briefs"].includes(name));
+  const writeOption = optionNames.find((name) => ["write-recap", "write-briefs", "all-specs", "findings"].includes(name));
   if (writeOption && command !== "wave-recap") {
     return `--${writeOption} is only supported by wave-recap.`;
   }

@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.16.7
+version: 1.17.0
 ---
 
 # Maintain a Markdown delivery wiki

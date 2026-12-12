@@ -135,8 +135,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.23.8, wiki sync
-  is 1.16.7, and Supervisor is 1.14.4. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.24.0, wiki sync
+  is 1.17.0, and Supervisor is 1.15.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -404,6 +404,45 @@ read-only by default. Separate write flags record the recap and Later briefs.
 It distinguishes unavailable retry evidence from a measured zero. Governance
 observations require human review. Verified operational candidates can be
 promoted when the flag and all delivery gates permit it.
+
+At wiki-backed wave closeout, include the exact full change IDs in
+`shipped_change_ids` on the closed verification record. Legacy records without
+that field retain their friction-only behavior. The following preview reads
+the bound product's committed HEAD offline and writes nothing.
+
+```sh
+node scripts/wiki.mjs wave-recap --project example --evidence-root "$EVIDENCE_ROOT" --wave-record wave.json
+```
+
+Each `drift.requests` entry names a canonical spec and tracked files referenced
+by repo-relative path. The default scope combines comma-separated `scope_specs`
+from those shipped briefs, ignoring `none`. Only explicit `--all-specs` selects
+every canonical spec. Follow the [Supervisor review procedure](../skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit)
+for one fresh read-only Direct-CLI session per capability within existing caps.
+The CLI never launches a reviewer. Supply a JSON array under the evidence root
+with one response per request, substituting the emitted ID and verified data.
+
+```json
+[{
+  "request_id": "<request_id>",
+  "findings": [{
+    "key": "default-mode",
+    "type": "contradiction",
+    "summary": "The spec promises manual startup but the CLI starts automatically.",
+    "confirmed": true,
+    "citations": ["openspec/specs/startup/spec.md:12", "src/start.mjs:8"]
+  }]
+}]
+```
+
+Repeat with `--findings results.json` and identical scope. Use `spec-ahead` for
+missing behavior and `code-ahead` for undocumented behavior. Cite both sides
+at the request commit. A clean response uses `"findings": []`. Inspect the
+completed recap before authorizing the wiki writer. `--write-recap` retains
+the evidence and findings. Independently, `--write-briefs` stages confirmed
+items in Later, skipping existing capability/key pairs in Now, Next or Later.
+Keep keys stable across waves. Zero findings create zero drift briefs.
+Friction candidates and all subsequent promotion gates remain independent.
 
 Before launching, the Supervisor checks live scope and ownership, grant and
 phase authority, pause, budgets, CI, security and adapter qualification, then

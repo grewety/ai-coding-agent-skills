@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.14.4
+version: 1.15.0
 ---
 
 # Supervise a release train
@@ -102,6 +102,7 @@ to release the active claim with a recorded reason.
 
 Apply [ordered publication and batched closure](references/wave-train.md#ordered-publication-and-batched-closure)
 under separate phase authority. Run the [mandatory seven-question retrospective](references/self-improvement-loop.md#mandatory-end-of-wave-retrospective).
+Run the [spec drift audit](references/self-improvement-loop.md#spec-drift-audit) on shipped capabilities.
 For a bounded train, retain the Friction Miner recap and recheck the grant,
 pause file and safety before [claiming and dispatching a successor](references/wave-train.md#claim-one-wave-before-dispatch).
 

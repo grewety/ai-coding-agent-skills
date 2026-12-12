@@ -226,11 +226,13 @@ function main() {
       return print(values.json && values["emit-prompt"] ? { ...result, prompt: card } : result, () => card);
     }
     if (command === "wave-recap") {
-      const supported = new Set(["project", "root", "json", "wave-record", "evidence-root", "write-recap", "write-briefs"]);
+      const supported = new Set(["project", "root", "json", "wave-record", "evidence-root",
+        "write-recap", "write-briefs", "all-specs", "findings"]);
       if (positionals.length !== 1 || optionNames.some((name) => !supported.has(name))) {
         throw new Error("Unsupported wave-recap argument. Use --help for usage.");
       }
       const recap = auditWave(root, {
+        allSpecs: values["all-specs"], findings: values.findings,
         project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
       });
       writeWaveRecap(root, recap, { writeRecap: values["write-recap"], writeBriefs: values["write-briefs"] });

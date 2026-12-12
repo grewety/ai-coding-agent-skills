@@ -56,7 +56,10 @@ an unexpected file type, pauses continuation. Check operator revocation
 independently. Removing a pause file still requires fresh readback of authority.
 
 At wave exit run the Friction Miner with `wave-recap` over the retained closed
-wave verification record and linked friction log. Keep the recap in approved
+wave verification record and linked friction log. Complete the
+[spec drift audit](self-improvement-loop.md#spec-drift-audit) before retaining
+the recap or claiming a successor. Check coverage against shipped IDs and the
+integrated head. No reviewer budget means incomplete coverage. Keep the recap in approved
 records, or use explicit wiki write authority for the recap and Later briefs.
 Record the reason and halt on an absent, invalid, revoked, expired, exhausted or
 paused grant, goal/scope/invariant drift, CI failure, or a security finding.
