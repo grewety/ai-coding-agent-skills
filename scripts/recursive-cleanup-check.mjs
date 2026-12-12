@@ -28,9 +28,10 @@ const callbackIdentifier = /^[A-Za-z_$][\w$]*$/;
 const methodModifiers = new Set(["async", "static", "get", "set", "*"]);
 const objectExpressionPrefixes = new Set([
   "(", "[", "=", ",", "?", "&&", "||", "!", "~", "+", "-", "*", "/", "%", "&", "|", "^",
-  "void", "typeof", "delete", "new", "in", "instanceof",
+  "<", ">", "void", "typeof", "delete", "new", "in", "instanceof",
 ]);
 const sameLineExpressionPrefixes = new Set(["return", "throw", "yield", "await"]);
+const classFieldEnd = /^[\w$"'`\])}]|^\/.+/;
 
 // Record property positions within balanced delimiters. A brace after a
 // method or control head starts a block, including inside a class or object.
@@ -57,12 +58,16 @@ function callbackMethodStarts(tokens) {
       if (start !== undefined && (previous === "]" || /^[\"']/.test(previous ?? "") ||
           callbackIdentifier.test(previous ?? ""))) {
         if (at(start - 1) === "#") start--;
-        while (methodModifiers.has(at(start - 1))) start--;
-        const boundary = at(start - 1);
-        if (boundary === "{" || (frame.kind === "object" && boundary === ",") ||
-            (frame.kind === "class" && (boundary === "}" || boundary === ";"))) {
-          methods.set(index, start);
-        }
+        do {
+          const boundary = at(start - 1);
+          // A class field can end at a line break before the next method head.
+          const classBoundary = frame.kind === "class" && (boundary === "}" || boundary === ";" ||
+            (tokens[start - 1]?.line < tokens[start].line &&
+             (classFieldEnd.test(boundary) || (boundary === at(start - 2) && /^[+-]$/.test(boundary)))));
+          if (boundary === "{" || (frame.kind === "object" && boundary === ",") || classBoundary) {
+            methods.set(index, start);
+          }
+        } while (methodModifiers.has(at(--start)));
       }
     }
 
@@ -71,12 +76,17 @@ function callbackMethodStarts(tokens) {
       frames.push({ kind: "interpolation", classes: 0, conditionals: 0 });
     } else if (expressionClosers.has(value)) {
       let kind = value;
+      if (value === "(" && (previous === "for" || (previous === "await" && at(index - 2) === "for"))) {
+        kind = "for";
+      }
       if (value === "{") {
         kind = "block";
         if (frame.classes) {
           frame.classes--;
           kind = "class";
         } else if (objectExpressionPrefixes.has(previous) ||
+                   (previous === "." && at(index - 2) === "." && at(index - 3) === ".") ||
+                   (previous === "of" && frame.kind === "for" && ![".", "?."].includes(at(index - 2))) ||
                    (sameLineExpressionPrefixes.has(previous) && tokens[index - 1].line === tokens[index].line) ||
                    (previous === "default" && at(index - 2) === "export") ||
                    (previous === ":" && (frame.kind === "object" || frame.conditionalColon)) ||

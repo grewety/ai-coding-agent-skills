@@ -1427,6 +1427,9 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     'label: { if (file) { readFileSync(file); } }',
     'switch (file) { case "x": { if (file) { readFileSync(file); } } }',
     'class Quiet { static { if (file) { readFileSync(file); } } }',
+    'const quietObject = { m() { if (file) { readFileSync(file); } } };',
+    'class QuietMethod { x = 1\n  m() { if (file) { readFileSync(file); } } }',
+    'const of = file; of\n{ if (file) { readFileSync(file); } }',
     '',
   ].join("\n");
   await put(script, safeChange);
@@ -1462,6 +1465,22 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     '  set "quoted"(file) { fs.writeFileSync(file, ""); }',
     '  static marker; while(file) { return readFileSync(file); }',
     '}',
+    'const spread = { ...{ if(file) { return readFileSync(file); } } };',
+    'for (const k of { [sym](file) { return readFileSync(file); } }) {}',
+    '0 < { "less"(file) { return readFileSync(file); } };',
+    '0 > { [sym](file) { return readFileSync(file); } };',
+    '0 <= { if(file) { return readFileSync(file); } };',
+    '0 >= { "greaterOrEqual"(file) { return readFileSync(file); } };',
+    'class FieldASI {',
+    '  x = 1',
+    '  if(file) { return readFileSync(file); }',
+    '  y = 2',
+    '  "q"(file) { return readFileSync(file); }',
+    '  z',
+    '  [sym](file) { return readFileSync(file); }',
+    '  w = 3',
+    '  async ["read"](file) { return readFileSync(file); }',
+    '}',
     '',
   ].join("\n"));
   git("add", script);
@@ -1480,6 +1499,9 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     [15, "readFileSync"], [16, "readFileSync"], [17, "readFileSync"], [18, "readFileSync"],
     [19, "readFileSync"], [20, "readFileSync"], [22, "readFileSync"], [23, "readFileSync"],
     [24, "readFileSync"], [25, "writeFileSync"], [26, "readFileSync"],
+    [28, "readFileSync"], [29, "readFileSync"], [30, "readFileSync"], [31, "readFileSync"],
+    [32, "readFileSync"], [33, "readFileSync"], [36, "readFileSync"], [38, "readFileSync"],
+    [40, "readFileSync"], [42, "readFileSync"],
   ].map(([offset, sink]) => `${script}:${firstWrapperLine + offset}: ${sink}`);
   expected.push(`${skill}/scripts/untracked.mjs:2: readFile`);
   assert.deepEqual(sinkWarnings(result).map(({ message }) => message),
