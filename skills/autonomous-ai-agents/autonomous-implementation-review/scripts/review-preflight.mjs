@@ -4,12 +4,13 @@ import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
 import { link, lstat, unlink } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
-import { absolute, digest, equal, fields, fileLimit, git, hash, jsonBytes, maxPackets, need, parseStrictJson, relative, separate, sha, text, utf8 } from "./review-inputs.mjs";
+import { absolute, digest, equal, fields, hash, jsonBytes, maxPackets, need, parseStrictJson, separate, sha, text } from "./review-inputs.mjs";
 import { readClosed, writeClosed } from "./worker-handoff.mjs";
 import path from "node:path";
 import { createPublicKey, randomUUID, verify } from "node:crypto";
 export { createReviewValidation } from "./orchestration-core.mjs";
 import { chargedTokens, reviewAuthority, reviewPacketCount, reviewPacketLimit, usdMicros } from "./low-touch-policy.mjs";
+import { collectFallbackSession } from "./review-direct-adapters.mjs";
 export { pinnedFallbackRuntime, directRuntime, mixedReviewerExecution, collectFallbackSession,
   createDirectPacket, createRuntimeSettingsValidator, createDirectInputLoader } from "./review-direct-adapters.mjs";
 
@@ -168,89 +169,8 @@ export function replayPacketSchedule(events, concurrency, packets, probePassed) 
 
 export { auditClaudeStream, auditPiStream } from "./review-direct-adapters.mjs";
 
-export function createFixInputValidators({ planningPrefix, tree, blob, reviewBlobs, normalizeTasks, changedPathsBetween }) {
-  function fixPaths(w, oldTree, newTree, entries, impacted, scopeMessage, impactedMessage) {
-    const prefix = planningPrefix(w.identity.change);
-    const names = changedPathsBetween(oldTree, newTree).sort();
-    need(names.length >= 1 && names.length <= 3 && equal(entries.map(({ after }) => after).sort(), names) &&
-      entries.every(({ status, after }) => status === "M" && oldTree.get(after)?.mode === newTree.get(after)?.mode &&
-        !after.startsWith(prefix) && after !== "openspec/config.yaml" &&
-        w.scope.some((scope) => after === scope || after.startsWith(scope + "/"))), scopeMessage);
-    need(impacted.every((name) => !names.includes(name) && !name.startsWith(prefix)), impactedMessage);
-    return names;
-  }
-
-  const fixPostimages = (names, impacted, tree) =>
-    Object.fromEntries([...names, ...impacted].map((name) => [name, tree.get(name)]));
-
-  function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
-    const { snapshot: s, worker: w } = request;
-    const { workspace, change } = w.identity;
-    const { prFix, target, plan } = s;
-    const { acceptance: { reviewedParent, acceptanceChild, taskIds }, impacted } = prFix;
-    const parents = (revision) => utf8(git(workspace, "rev-list", "--parents", "-n", "1", revision)).trim().split(" ");
-    need(equal(parents(target), [target, acceptanceChild]) &&
-      equal(parents(acceptanceChild), [acceptanceChild, reviewedParent]), "Targeted PR-fix lineage differs from Git");
-    git(workspace, "merge-base", "--is-ancestor", plan, reviewedParent);
-    const task = planningPrefix(change) + "tasks.md";
-    const reviewedTree = tree(workspace, reviewedParent);
-    need(equal(changedPathsBetween(reviewedTree, oldTree).sort(), [task]) && reviewedTree.get(task)?.mode === oldTree.get(task)?.mode,
-      "Acceptance child changed more than native checkboxes");
-    const inventory = reviewBlobs(workspace, [reviewedTree.get(task), oldTree.get(task)]);
-    const before = blob(workspace, reviewedTree.get(task), task, inventory);
-    const accepted = blob(workspace, oldTree.get(task), task, inventory);
-    const states = (bytes) => {
-      const values = new Map();
-      const normalized = normalizeTasks(utf8(bytes), (id, checked, state) => {
-        need(id && !values.has(id), "Ambiguous accepted task ID");
-        values.set(id, state);
-      });
-      return { values, normalized };
-    };
-    const original = states(before);
-    const child = states(accepted);
-    const checked = [...original.values.keys()].filter((id) => original.values.get(id) !== child.values.get(id));
-    need(original.normalized.equals(child.normalized) && equal(checked, taskIds) &&
-      checked.every((id) => original.values.get(id) === " " && child.values.get(id) === "x") &&
-      [...child.values.values()].every((state) => state.toLowerCase() === "x"), "Acceptance child task states differ");
-
-    const names = fixPaths(w, oldTree, newTree, entries, impacted, "Targeted PR-fix changed an unapproved path, mode or topology",
-      "Targeted PR-fix impacted inventory conflicts with the diff");
-    const declaration = parseStrictJson(files.get("context/" + prFix.declaration));
-    need(declaration.schemaVersion === 2 && declaration.change === change && declaration.plan === plan &&
-      declaration.sourceSha256 === request.attachments[prFix.source] && equal(declaration.range, {
-        reviewedAncestor: reviewedParent, acceptanceChild, head: target, files: names,
-        edges: [{ revision: target, files: names, patch: diff }],
-      }) && equal(declaration.impacted, impacted) &&
-      equal(declaration.postimages, fixPostimages(names, impacted, newTree)),
-    "Targeted PR-fix declaration or postimages differ from the packet");
-    return [["base/" + task, accepted], ["plan/reviewed-parent-tasks.md", before]];
-  }
-
-  return { targetedFixInputs, fixPaths, fixPostimages };
-}
-
-export function createCandidatePlanExporter({ planFiles, relocatedPlan, git, sha, tree, blob }) {
-  return ({ request, workspace, change, w, s, frozenTree, newTree, oldTree, common, remember, custom }) => {
-    for (const [name, bytes] of planFiles(w, frozenTree, true, undefined, custom)) common.push(remember("plan/" + name, bytes));
-    const logicalTree = relocatedPlan({ change, targetTree: newTree, baseTree: oldTree, frozenTree,
-      predecessor: () => {
-        const { target, plan, base } = s;
-        const [commit, ...parents] = utf8(git(workspace, "rev-list", "--parents", "-n", "1", target)).trim().split(" ");
-        need(commit === target && parents.length === 1 && sha(parents[0]), "Archive requires one verified immediate parent");
-        for (const ref of [plan, base]) git(workspace, "merge-base", "--is-ancestor", ref, parents[0]);
-        const parent = tree(workspace, parents[0]);
-        planFiles(w, parent, false, undefined, custom);
-        return parent;
-      },
-      additions: (name, entry) => {
-        const expected = custom ? s.archiveEvidence : request.attachments;
-        return expected && Object.hasOwn(expected, name) && expected[name] === hash(blob(workspace, entry, name));
-      },
-    });
-    planFiles(w, logicalTree, false, undefined, custom);
-  };
-}
+export { createFixInputValidators, createCandidatePlanExporter, deduplicateAttachments, scanExport, packetize } from "./review-inputs.mjs";
+export { simpleGitConfig } from "./implementer-state.mjs";
 
 const packetOptions = ["request", "expect", "export"];
 const runOptions = [...packetOptions, "output"];
@@ -515,88 +435,146 @@ export function legacySettlement({ invocations, upperUsdMicros }, packets) {
   return { schemaVersion: 1, reservedUsdMicros: upperUsdMicros, settledUsdMicros, telemetry };
 }
 
-const simpleGitKeys = { core: ["hookspath"], user: null, commit: [], remote: ["url", "fetch"], branch: ["remote", "merge"] };
-const gitBooleanKeys = {
-  core: ["filemode", "logallrefupdates", "ignorecase", "symlinks", "precomposeunicode"],
-  commit: ["gpgsign"],
-};
+const separateGrant = (admission, reference) =>
+  ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference].includes(reference);
 
-export function simpleGitConfig(config) {
-  let section = "", format = false;
-  for (const raw of config.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
-    const header = /^\[([A-Za-z][A-Za-z0-9.-]*)(?: "[A-Za-z0-9._/-]+")?\]$/.exec(line);
-    if (header) { section = header[1].toLowerCase(); if (!Object.hasOwn(simpleGitKeys, section)) return false; continue; }
-    const item = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*([^\\"#;]*)$/.exec(line);
-    if (!section || !item || /[\x00-\x1f\u007f]/.test(item[2])) return false;
-    const key = item[1].toLowerCase(), value = item[2].trim().toLowerCase();
-    const boolean = value === "true" || value === "false";
-    if (section === "core" && key === "repositoryformatversion") {
-      if (value !== "0") return false;
-      format = true;
-    } else if (section === "core" && key === "bare") {
-      if (value !== "false") return false;
-    } else if (section !== "user" && !simpleGitKeys[section].includes(key) &&
-      !(boolean && gitBooleanKeys[section]?.includes(key))) return false;
+export function checkConcurrencyQualification(request, expect, config, qualification, admission = {}) {
+  if (request.reviewProtocol !== "incremental-v1" || config.packetConcurrency < 3) {
+    need(qualification === undefined, "Unexpected concurrency qualification");
+    return;
   }
-  return format;
+  fields(qualification, ["schemaVersion", "kind", "verified", "reference", "configurationSha256", "runtimeSha256",
+    "packetConcurrency", "containmentReference", "rateLimitsReference"], "review concurrency qualification");
+  const references = [qualification.reference, qualification.containmentReference, qualification.rateLimitsReference];
+  need(qualification.schemaVersion === 1 && qualification.kind === "review-concurrency-qualification" &&
+    qualification.verified === true && references.every(text) && new Set(references).size === 3 &&
+    separateGrant(admission, qualification.reference) &&
+    qualification.configurationSha256 === expect.configurationSha256 && qualification.runtimeSha256 === hash(jsonBytes(expect.runtime)) &&
+    qualification.packetConcurrency === config.packetConcurrency, "Review concurrency qualification differs from the pinned host or runtime");
 }
 
-export function deduplicateAttachments(request, files, common) {
-  const protectedPaths = new Set([...(request.snapshot.gates ?? []).map((gate) => gate.evidence),
-    request.snapshot.prFix?.declaration, request.snapshot.prFix?.source, request.snapshot.localFix?.declaration,
-    request.snapshot.citationPrior?.declaration, request.snapshot.harness]);
-  const removed = [];
-  for (const name of Object.keys(request.attachments).sort()) {
-    const context = `context/${name}`;
-    const covered = ['target/', 'base/', 'plan/'].map((prefix) => prefix + name).find((candidate) => files.has(candidate) &&
-      files.get(context)?.equals(files.get(candidate)));
-    if (!protectedPaths.has(name) && covered) {
-      const index = common.indexOf(context);
-      need(index >= 0, "Deduplication target is missing from the common inventory");
-      common.splice(index, 1, covered); files.delete(context); removed.push(name);
+export function qualifiedTokenLimits(admission, expect, budget) {
+  if (budget?.mode !== "tokens") {
+    need(admission.tokenQualification === undefined, "Unexpected token runtime qualification");
+    return;
+  }
+  const qualification = admission.tokenQualification;
+  fields(qualification, ["schemaVersion", "kind", "reference", "enforcementReference", "verified",
+    "configurationSha256", "runtimes"], "token runtime qualification");
+  const runtime = [expect.runtime, ...(expect.fallbackRuntime ? [expect.fallbackRuntime] : [])];
+  need(qualification.schemaVersion === 1 && qualification.kind === "bounded-review-tokens" &&
+    qualification.verified === true && text(qualification.reference) && text(qualification.enforcementReference) &&
+    separateGrant(admission, qualification.reference) &&
+    qualification.configurationSha256 === expect.configurationSha256 && Array.isArray(qualification.runtimes) &&
+    qualification.runtimes.length === runtime.length, "Token invocation bound lacks independent runtime enforcement evidence");
+  return runtime.map((binding, index) => {
+    const limits = qualification.runtimes[index];
+    fields(limits, ["runtimeSha256", "maxInputTokens", "maxOutputTokens", "maxRequests", "overheadTokens", "tokensPerByte"],
+      "token runtime limits");
+    const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limits;
+    // The pinned enforcement limits every provider request, including tool
+    // turns, retries, repeated context and all generated/reasoning output.
+    const total = maxRequests * (maxInputTokens + maxOutputTokens);
+    need(binding && limits.runtimeSha256 === hash(jsonBytes(binding)) &&
+      [maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte, total].every(positive) &&
+      overheadTokens < maxInputTokens && total <= budget.maxInvocationTokens,
+    "Verified runtime usage exceeds the invocation token cap");
+    return limits;
+  });
+}
+
+export function directReviewBoundary(request, expect, policy, command, options) {
+  const { request: requestFile, expect: expectFile, export: exportDirectory, output: directory } = options;
+  const { identity: { workspace }, evidenceRoots } = request.worker;
+  const { packetRetry } = request;
+  need(policy?.directReviewer, "The exact integrated parent has not adopted Direct-CLI review");
+  verifyReviewContainmentPolicy(request, policy, command);
+  const { proofLevel } = policy;
+  const versioned = Boolean(policy.budget || request.standalone);
+  need(!expect.runtime || versioned === (expect.maxBudgetUsd === undefined),
+    "Runtime accounting differs from the selected review policy");
+  need(expect.proofLevel === proofLevel || command === "--prepare" && expect.proofLevel === undefined,
+    "Retained review proof level differs from the integrated parent");
+  const localFix = request.snapshot?.localFix;
+  const citation = request.snapshot?.citationPrior;
+  need(!citation || versioned, "Citation disposition requires versioned review authority");
+  const localRoots = [...(localFix ? [localFix.parentDirectory, localFix.parentRequestPath, localFix.parentExport] : []),
+    ...(citation ? [citation.directory, citation.request, citation.export] : [])];
+  const retryRoots = packetRetry ? [packetRetry.priorDirectory, packetRetry.priorRequestPath] : [];
+  const protectedRoots = [workspace, requestFile, expectFile, ...evidenceRoots, ...retryRoots, ...localRoots];
+  need(protectedRoots.every((root) => separate(exportDirectory, root)), "Export overlaps retained review inputs or evidence");
+  const excluded = [...protectedRoots, exportDirectory];
+  if (directory) {
+    need(retryRoots.every((prior) => separate(directory, prior)), "Retry output overlaps retained prior evidence");
+    need(localRoots.every((prior) => separate(directory, prior)), "Local fix output overlaps parent review evidence");
+  }
+  return { proofLevel, versioned, localFix, citation, localRoots, excluded };
+}
+
+export function checkedHostConfig(request, expect, policy, versioned, hostConfig, settingsFromRuntime) {
+  const { proofLevel } = policy;
+  need(hostConfig.proofLevel === undefined || hostConfig.proofLevel === (proofLevel ?? "whole-file-read"),
+    "Host review proof level differs from the integrated parent");
+  need(versioned === (hostConfig.schemaVersion === 4), "Host accounting differs from the selected review policy");
+  const config = { ...hostConfig, proofLevel };
+  need(!config.fallbackReviewer || policy.fallbackAllowed, "Integrated policy has not adopted reviewer fallback");
+  need(proofLevel === "receipt-only" || config.client === "claude",
+    "Selected reviewer cannot provide structured whole-file reads");
+  need(config.model === expect.model && (!expect.runtime || equal(settingsFromRuntime(expect.runtime, proofLevel), config.reviewer) &&
+    config.maxBudgetUsd === expect.maxBudgetUsd), "Direct-CLI configuration differs from independent expectation");
+  if (request.mode === "approach") need(config.client === request.snapshot.record.binding.client,
+    "Direct-CLI client differs from the approach binding");
+  return config;
+}
+
+const optional = (key, value) => value ? { [key]: value } : {};
+export const workerSessions = ({ identity, authority }) => [identity.implementerSession, authority.authorSession, authority.orchestrator];
+const nativeSessionIds = (observations) => observations.flatMap(({ nativeSession }) => nativeSession ? [nativeSession] : []);
+
+export async function replayDirectPackets({ request, expect, prepared, launches, schedule, retry, localParent, readCapture, directPacket }) {
+  const packetNumbers = retry ? request.packetRetry.packets : null;
+  const sessions = [];
+  const priorSessions = retry?.verified.sessions ?? [];
+  const priorObservations = retry?.verified.replay.observations ?? [];
+  const nativeSessions = new Set(nativeSessionIds(priorObservations));
+  const reservedSessions = workerSessions(request.worker);
+  const replacements = [];
+  const captures = [];
+  const diagnostics = [];
+  for (const [ordinal, launch] of launches.entries()) {
+    const index = packetNumbers ? packetNumbers[ordinal] - 1 : ordinal;
+    need(Number.isSafeInteger(index) && index >= 0 && index < prepared.manifest.packets.length, "Unexpected retry packet");
+    const stdout = await readCapture(ordinal);
+    need(!sessions.includes(launch.session) && !priorSessions.includes(launch.session) &&
+      (!retry || !nativeSessions.has(launch.session)) && !reservedSessions.includes(launch.session) &&
+      (ordinal === 0 ? launch.session === request.session : launch.session !== request.session),
+    "Reused Direct-CLI reviewer session");
+    sessions.push(launch.session);
+    collectFallbackSession(launch, sessions, priorSessions, nativeSessions, request);
+    const reviewed = directPacket(retry?.prior ?? request, expect, prepared, index, launch, stdout);
+    if (!reviewed.failure) {
+      need(equal(launch.before, launches[0].before), "Worktree drifted between reviewer packets");
+      need(!reviewed.nativeSession || !nativeSessions.has(reviewed.nativeSession) &&
+        !reservedSessions.includes(reviewed.nativeSession), "Reused native reviewer session");
+      if (reviewed.nativeSession) nativeSessions.add(reviewed.nativeSession);
     }
+    replacements.push(reviewed);
+    captures.push({ packet: index + 1, sha256: hash(stdout), bytes: stdout.length });
+    if (reviewed.failure) diagnostics.push({ packet: index + 1, classification: reviewed.failure,
+      ...optional("reason", reviewed.reason), ...optional("detail", reviewed.detail) });
   }
-  return removed;
-}
-
-export function scanExport(name, bytes) {
-  need(relative(name) && !/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.aws$|\.ssh$|\.claude$|(?:credentials|secrets)(?:\.|$)|id_(?:rsa|ed25519))/i.test(name),
-    "Suspect export path");
-  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
-  const source = utf8(bytes);
-  need(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source) &&
-    !/-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[\w-]{12,}|gh[pousr]_[\w]{16,}|AKIA[A-Z0-9]{16}|(?:password|secret|api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9_+/=-]{16,}/i.test(source),
-    "Suspect export content");
-}
-
-export function packetize(diff, entries, limit, fits = () => true) {
-  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
-  need(sections.length === entries.length && sections.every((section) => section.startsWith("diff --git ")), "Unmatched diff entry");
-  const result = [];
-  const emptyPacket = () => ({ diff: "", paths: [], units: [] });
-  let current = emptyPacket();
-  for (const [file, section] of sections.entries()) {
-    const { paths } = entries[file];
-    const [header, ...hunks] = section.split(/(?=^@@ )/m);
-    need(!section.includes("\nBinary files ") && !section.includes("\nGIT binary patch"), "Unsupported binary diff");
-    const units = Buffer.byteLength(section) <= limit || !hunks.length ? [section] : hunks.map((hunk) => header + hunk);
-    for (const [part, unit] of units.entries()) {
-      need(Buffer.byteLength(unit) <= limit, "Diff hunk exceeds packet limit");
-      const combinedPaths = () => [...new Set([...current.paths, ...paths])];
-      if (current.units.length && (Buffer.byteLength(current.diff) + Buffer.byteLength(unit) > limit ||
-        !fits(combinedPaths(), current.diff + unit))) {
-        result.push(current);
-        current = emptyPacket();
-      }
-      need(fits(combinedPaths(), current.diff + unit), "Whole packet Read budget exceeded");
-      current.diff += unit;
-      current.paths = combinedPaths().sort();
-      current.units.push({ file, part, parts: units.length, sha256: hash(unit) });
-    }
+  const failure = replayPacketSchedule(schedule, expect.runtime.packetConcurrency, replacements, true);
+  if (localParent) {
+    const priorSessions = new Set([...localParent.sessions, ...nativeSessionIds(localParent.replay.observations)]);
+    need(sessions.every((session) => !priorSessions.has(session)) &&
+      replacements.every((item) => !item.nativeSession || !priorSessions.has(item.nativeSession)),
+    "Local fix reviewer session is not independent of the parent review");
   }
-  result.push(current);
-  need(result.length <= maxPackets, "Diff packet count limit exceeded");
-  return result;
+  const observations = retry ? priorObservations.map((item, index) => {
+    const ordinal = packetNumbers.indexOf(index + 1);
+    return ordinal < 0 ? item : replacements[ordinal];
+  }) : replacements;
+  const count = packetNumbers?.length ?? prepared.manifest.packets.length;
+  const phase = failure?.failure ?? (launches.length === count ? "complete" : "incomplete-packets");
+  return { sessions, captures, diagnostics, observations, phase, failure };
 }

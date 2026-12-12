@@ -1,289 +1,33 @@
 import { relocatedPlan, reviewDiff } from "./review-direct-supervisor.mjs";
-export { deduplicateAttachments, relocatedPlan, scanExport, packetize };
 import { hashBytes as hash, parseStrictJson, privatePath } from "./agent-configuration.mjs";
 import { need, object as plain } from "./role-config.mjs";
-import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { customPlanningPath, intentAdrAdopted, planningBudget, planningLayout, validatePlanningInputs, verifyAdrInventory } from "./planning-inventory.mjs";
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel, sha256Value as digest } from "./low-touch-policy.mjs";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
-import { normalizeTasks, readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
-import { createReviewValidation, createFixInputValidators, createCandidatePlanExporter, deduplicateAttachments, simpleGitConfig, scanExport, packetize } from "./review-preflight.mjs";
+import { normalizeTasks, readClosed, safePath, validateRequest, writeClosed, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
 export { normalizeTasks } from "./worker-handoff.mjs";
 
 export { need, hash, digest, plain, parseStrictJson };
 import { planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
+import { git, gitKey, regularGitFile as regular, reviewBlobs, verifiedGitRoot, verifiedStore, reviewRepositoryRoots } from "./implementer-state.mjs";
+import { createReviewValidation, fileLimit, maxPackets, scanExport, sha, totalLimit } from "./review-schemas.mjs";
+export { git, verifiedGitRoot, reviewRepositoryRoots, relocatedPlan, fileLimit, maxPackets, scanExport, sha, totalLimit };
 export { planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within };
-export const sha = (s) => typeof s === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s);
-export const fileLimit = 128 * 1024;
-export const totalLimit = 8 * 1024 * 1024;
-export const maxPackets = 32;
 
 export async function readJson(filename, limit = totalLimit, sealed = false) {
   return parseStrictJson(await readClosed(filename, limit, sealed));
 }
 
-const regular = (entry) => ["100644", "100755"].includes(entry?.mode);
 const gitText = (workspace, ...args) => utf8(git(workspace, ...args));
 const commitText = (workspace, commit) => gitText(workspace, "rev-parse", "--verify", commit + "^{commit}");
-const gitMarker = (workspace) => path.join(workspace, ".git");
-const gitKey = (store, args) => store && `${store}\0${JSON.stringify(args)}`;
 const exportPath = (name) => name.slice(name.indexOf("/") + 1);
-const objectOverrides = ["info/grafts", "objects/info/alternates", "objects/info/http-alternates"];
-function readText(file) {
-  const fd = openSync(file, constants.O_RDONLY);
-  try {
-    const size = Math.min(fstatSync(fd).size || 65536, 65536);
-    const chunks = [];
-    for (;;) {
-      const buffer = Buffer.allocUnsafe(size);
-      const count = readSync(fd, buffer);
-      if (!count) return Buffer.concat(chunks).toString("utf8");
-      chunks.push(buffer.subarray(0, count));
-    }
-  } finally { closeSync(fd); }
-}
 const changedPathsBetween = (before, after) => [...new Set([...before.keys(), ...after.keys()])].filter((name) => {
   const left = before.get(name);
   const right = after.get(name);
   return left?.oid !== right?.oid || left?.mode !== right?.mode;
 });
-
-let windowsGitVerification;
-
-function gitDirectoryFromMarker(workspace, marker) {
-  const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readText(marker));
-  return match ? path.resolve(workspace, match[1]) : null;
-}
-
-const statIfPresent = (file) => lstatSync(file, { throwIfNoEntry: false });
-
-// Recheck physical identity and mutable topology before reusing cached objects.
-function inspectLocalStore(workspace) {
-  try {
-    if (realpathSync(workspace) !== workspace) return null;
-    const marker = gitMarker(workspace);
-    const info = lstatSync(marker);
-    if (info.isSymbolicLink()) return null;
-    const gitDir = info.isDirectory() ? marker : info.isFile() ? gitDirectoryFromMarker(workspace, marker) : null;
-    if (!gitDir || realpathSync(gitDir) !== gitDir || !lstatSync(path.join(gitDir, "HEAD")).isFile()) return null;
-    let common = gitDir;
-    try { common = path.resolve(gitDir, readText(path.join(gitDir, "commondir")).trim()); }
-    catch (error) { if (error.code !== "ENOENT") return null; }
-    if (realpathSync(common) !== common || !lstatSync(path.join(common, "objects")).isDirectory()) return null;
-    if (statIfPresent(path.join(gitDir, "shallow"))) return null;
-    const config = readText(path.join(common, "config"));
-    if (!simpleGitConfig(config)) return null;
-    if ([...objectOverrides, "shallow"].some((name) => statIfPresent(path.join(common, name)))) return null;
-    try { if (readdirSync(path.join(common, "refs/replace")).length) return null; }
-    catch (error) { if (error.code !== "ENOENT") return null; }
-    try { if (readText(path.join(common, "packed-refs")).includes("refs/replace/")) return null; }
-    catch (error) { if (error.code !== "ENOENT") return null; }
-    const objects = path.join(common, "objects");
-    if (realpathSync(objects) !== objects) return null;
-    const identities = [gitDir, common, objects].map(name => statSync(name, { bigint: true }));
-    if (identities.some(stat => stat.ino === 0n)) return null;
-    return JSON.stringify([workspace, gitDir, common, objects,
-      identities.map(stat => `${stat.dev}:${stat.ino}`), "sha1", hash(config)]);
-  } catch { return null; }
-}
-
-function verifiedStore(workspace) {
-  const root = reviewGitRoots()?.get(workspace);
-  if (!root?.simple) return null;
-  return simpleRoot(workspace) === root.identity ? root.identity : null;
-}
-
-function simpleRoot(workspace) {
-  const store = inspectLocalStore(workspace);
-  if (!store) return null;
-  try {
-    if (process.platform === "win32") windowsGitExecutable(workspace, process.env.SystemRoot);
-    const marker = gitMarker(workspace);
-    const directory = lstatSync(marker).isDirectory();
-    const dir = directory ? marker : gitDirectoryFromMarker(workspace, marker);
-    if (!dir || (!directory && path.resolve(dir, readText(path.join(dir, "gitdir")).trim()) !== marker)) return null;
-    const head = readText(path.join(dir, "HEAD"));
-    if (!/^(?:ref: refs\/[A-Za-z0-9._/-]+|[a-f0-9]{40})\r?\n$/.test(head) ||
-        /\.\.|\/\/|(?:^|\/)\.|\.lock(?:\/|\r?$)|[/.]\r?$/m.test(head)) return null;
-    return store;
-  } catch { return null; }
-}
-
-function cacheableGit(args) {
-  const [command, flag, first, second] = args;
-  if (command === "ls-tree") { const i = args.indexOf("--full-tree"); return i > 0 && sha(args[i + 1]); }
-  if (command === "rev-parse" && flag === "--verify" && args.length === 3) return /^(?:[a-f0-9]{40}|[a-f0-9]{64})\^\{commit\}$/.test(first);
-  if (command === "merge-base" && flag === "--is-ancestor" && args.length === 4) return sha(first) && sha(second);
-  if (command === "rev-list" && args.length === 5 &&
-      ["--parents -n 1", "-n 1 --parents"].includes(args.slice(1, 4).join(" "))) return sha(args[4]);
-  return false;
-}
-
-function reviewBlobs(workspace, entries, limit = fileLimit) {
-  const { identity, simple, format } = reviewGitRoots()?.get(workspace) ?? gitRoot(workspace);
-  const witness = () => {
-    const current = simple ? simpleRoot(workspace) : gitRoot(workspace, false).identity;
-    need(current === identity, "Git object topology changed");
-  };
-  witness();
-  const key = oid => simple && `${identity}\0blob\0${oid}`;
-  const requests = new Map();
-  const found = new Map();
-  let remaining = totalLimit;
-  for (const entry of entries) {
-    if (!regular(entry) || found.has(entry.oid)) continue;
-    const bytes = snapshotGitBytes(key(entry.oid));
-    if (bytes) {
-      need(bytes.length <= limit, "Whole-file export limit exceeded");
-      found.set(entry.oid, bytes);
-      remaining -= bytes.length;
-    } else requests.set(entry.oid, limit);
-  }
-  for (const [oid, bytes] of readReviewBlobBatch(requests, format,
-    (option, input, limit) => runGit(workspace, ["cat-file", option], input, limit), witness, remaining)) {
-    snapshotGitBytes(key(oid), bytes);
-    found.set(oid, bytes);
-  }
-  return found;
-}
-
-function windowsGitIdentity(searchPath) {
-  for (const entry of searchPath.split(path.delimiter)) {
-    if (!absolute(entry)) continue;
-    let file;
-    try {
-      file = realpathSync(path.join(entry, "git.exe"));
-      if (!lstatSync(file).isFile()) continue;
-      accessSync(file, constants.X_OK);
-    } catch { continue; }
-
-    // Recheck ACL-relevant paths and the first PATH match before reuse.
-    try {
-      const directory = realpathSync(entry);
-      const locations = new Set([file, path.dirname(file), directory, path.dirname(directory)]);
-      const identity = [...locations].map((location) => {
-        const stat = lstatSync(location, { bigint: true });
-        need((location === file ? stat.isFile() : stat.isDirectory()) && stat.ino !== 0n && stat.ctimeNs > 0n,
-          "Unverifiable Git executable or directory identity");
-        return [location, stat.dev, stat.ino, stat.mode, stat.size, stat.birthtimeNs, stat.mtimeNs, stat.ctimeNs].map(String);
-      });
-      return { file, identity: JSON.stringify([entry, identity]) };
-    } catch { return null; }
-  }
-  return null;
-}
-
-function windowsGitExecutable(workspace, systemRoot) {
-  const searchPath = process.env.PATH ?? "";
-  const root = realpathSync(workspace);
-  const observed = windowsGitIdentity(searchPath);
-  const verified = windowsGitVerification;
-  if (verified && observed?.identity === verified.identity && searchPath === verified.searchPath &&
-      systemRoot === verified.systemRoot && workspace === verified.workspace && root === verified.root &&
-      performance.now() < verified.expires &&
-      separate(workspace, observed.file) && separate(root, observed.file)) {
-    return observed.file;
-  }
-
-  windowsGitVerification = undefined;
-  const file = resolveInstalledExecutable("git", { searchPath, excluded: [workspace, root] });
-  need(realpathSync(workspace) === root, "Git workspace changed during safety resolution");
-  if (observed) {
-    const confirmed = windowsGitIdentity(searchPath);
-    need(confirmed?.identity === observed.identity && confirmed.file === file, "Git executable changed during safety resolution");
-    windowsGitVerification = { identity: confirmed.identity, searchPath, systemRoot, workspace, root,
-      expires: performance.now() + 10_000 };
-  }
-  return file;
-}
-
-function runGit(workspace, args, input, maxBuffer = totalLimit) {
-  try {
-    const windows = process.platform === "win32";
-    const systemRoot = windows ? process.env.SystemRoot : undefined;
-    const executable = windows ? windowsGitExecutable(workspace, systemRoot) : "/usr/bin/git";
-    const disabled = windows ? "NUL" : "/dev/null";
-    const settings = ["core.hooksPath=" + disabled, "core.quotePath=true", "core.fsmonitor=false",
-      "core.untrackedCache=false", "diff.external=", "core.attributesFile=" + disabled];
-    return execFileSync(executable, ["--no-pager", ...settings.flatMap((setting) => ["-c", setting]), ...args], {
-      cwd: workspace, windowsHide: windows, env: {
-        ...(windows ? { SystemRoot: systemRoot, PATH: path.dirname(executable),
-          USERPROFILE: path.join(path.parse(workspace).root, "Nonexistent"),
-          GIT_CONFIG_GLOBAL: disabled } : { PATH: "/usr/bin:/bin" }),
-        HOME: "/nonexistent", XDG_CONFIG_HOME: "/nonexistent",
-        GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", LC_ALL: "C" },
-      input, maxBuffer, timeout: 10000, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"],
-    });
-  } catch { throw new Error("Git identity or bounded object read failed"); }
-}
-
-export function git(workspace, ...args) {
-  const store = cacheableGit(args) && verifiedStore(workspace);
-  const key = gitKey(store, args);
-  const cached = snapshotGitBytes(key);
-  if (cached) return cached;
-  const bytes = runGit(workspace, args);
-  if (key && verifiedStore(workspace) === store) snapshotGitBytes(key, bytes);
-  return bytes;
-}
-
-function gitRoot(workspace, allowSimple = true, readGit = git) {
-  const identity = allowSimple && simpleRoot(workspace);
-  if (identity) return { identity, simple: true, format: "sha1" };
-  const lines = utf8(readGit(workspace, "rev-parse", "--path-format=absolute", "--show-toplevel",
-    "--git-dir", "--git-common-dir", ...["objects", ...objectOverrides].flatMap((name) => ["--git-path", name]),
-    "--show-object-format")).split(/\r?\n/);
-  const [root, gitDir, common, objects] = lines;
-  const format = lines[7];
-  need(lines.length === 9 && lines[8] === "" && path.normalize(root) === workspace &&
-    lines.slice(1, 7).every(name => absolute(path.normalize(name))) &&
-    ["sha1", "sha256"].includes(format), "Git workspace identity mismatch");
-  need(!utf8(readGit(workspace, "for-each-ref", "--format=%(refname)", "refs/replace/")).trim(), "Unsupported Git replace references");
-  need(!lines.slice(4, 7).some(statIfPresent), "Unsupported Git graft or alternate object store");
-  const { dev, ino } = statSync(objects, { bigint: true });
-  let configHash = null;
-  try { configHash = hash(readFileSync(path.join(common, "config"))); }
-  catch (error) { if (error.code !== "ENOENT") throw error; }
-  return { identity: JSON.stringify([root, gitDir, common, objects, String(dev), String(ino), format, configHash]), format };
-}
-
-export async function verifiedGitRoot(workspace, readGit = git) {
-  await safePath(workspace);
-  await safePath(gitMarker(workspace));
-  const root = gitRoot(workspace, readGit === git, readGit);
-  const roots = reviewGitRoots();
-  if (roots) {
-    const previous = roots.get(workspace);
-    need(!previous || previous.identity === root.identity, "Git object topology changed");
-    if (!previous && roots.size >= 4096) roots.delete(roots.keys().next().value);
-    roots.set(workspace, root);
-  }
-}
-
-export function reviewRepositoryRoots(workspace) {
-  const windows = process.platform === "win32";
-  const common = path.normalize(gitText(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    .replace(windows ? /\r?\n$/ : /\n$/, ""));
-  need(absolute(common), "Invalid Git common directory");
-  const listing = gitText(workspace, "worktree", "list", "--porcelain", "-z");
-  need(listing.endsWith("\0\0"), "Invalid Git worktree listing");
-  const roots = new Set([workspace, common]);
-  for (const record of listing.slice(0, -2).split("\0\0")) {
-    const [header] = record.split("\0", 1);
-    need(header.startsWith("worktree "), "Invalid Git worktree header");
-    const name = header.slice("worktree ".length);
-    const checkout = windows ? name.replaceAll("/", "\\") : name;
-    need(absolute(checkout), "Invalid Git worktree path");
-    roots.add(checkout);
-  }
-  return [...roots];
-}
-
-
 
 export function tree(workspace, ref, paths = []) {
   const args = ["ls-tree", "-r", "-z", "--full-tree", ref, "--"];
@@ -697,4 +441,136 @@ export async function checkExport(directory, expected, request) {
     need(hash(actual) === sha256 && actual.length === size, "Changed export bytes");
   }
   return rebuilt;
+}
+
+export function createFixInputValidators({ planningPrefix, tree, blob, reviewBlobs, normalizeTasks, changedPathsBetween }) {
+  function fixPaths(w, oldTree, newTree, entries, impacted, scopeMessage, impactedMessage) {
+    const prefix = planningPrefix(w.identity.change);
+    const names = changedPathsBetween(oldTree, newTree).sort();
+    need(names.length >= 1 && names.length <= 3 && equal(entries.map(({ after }) => after).sort(), names) &&
+      entries.every(({ status, after }) => status === "M" && oldTree.get(after)?.mode === newTree.get(after)?.mode &&
+        !after.startsWith(prefix) && after !== "openspec/config.yaml" &&
+        w.scope.some((scope) => after === scope || after.startsWith(scope + "/"))), scopeMessage);
+    need(impacted.every((name) => !names.includes(name) && !name.startsWith(prefix)), impactedMessage);
+    return names;
+  }
+
+  const fixPostimages = (names, impacted, tree) =>
+    Object.fromEntries([...names, ...impacted].map((name) => [name, tree.get(name)]));
+
+  function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
+    const { snapshot: s, worker: w } = request;
+    const { workspace, change } = w.identity;
+    const { prFix, target, plan } = s;
+    const { acceptance: { reviewedParent, acceptanceChild, taskIds }, impacted } = prFix;
+    const parents = (revision) => utf8(git(workspace, "rev-list", "--parents", "-n", "1", revision)).trim().split(" ");
+    need(equal(parents(target), [target, acceptanceChild]) &&
+      equal(parents(acceptanceChild), [acceptanceChild, reviewedParent]), "Targeted PR-fix lineage differs from Git");
+    git(workspace, "merge-base", "--is-ancestor", plan, reviewedParent);
+    const task = planningPrefix(change) + "tasks.md";
+    const reviewedTree = tree(workspace, reviewedParent);
+    need(equal(changedPathsBetween(reviewedTree, oldTree).sort(), [task]) && reviewedTree.get(task)?.mode === oldTree.get(task)?.mode,
+      "Acceptance child changed more than native checkboxes");
+    const inventory = reviewBlobs(workspace, [reviewedTree.get(task), oldTree.get(task)]);
+    const before = blob(workspace, reviewedTree.get(task), task, inventory);
+    const accepted = blob(workspace, oldTree.get(task), task, inventory);
+    const states = (bytes) => {
+      const values = new Map();
+      const normalized = normalizeTasks(utf8(bytes), (id, checked, state) => {
+        need(id && !values.has(id), "Ambiguous accepted task ID");
+        values.set(id, state);
+      });
+      return { values, normalized };
+    };
+    const original = states(before);
+    const child = states(accepted);
+    const checked = [...original.values.keys()].filter((id) => original.values.get(id) !== child.values.get(id));
+    need(original.normalized.equals(child.normalized) && equal(checked, taskIds) &&
+      checked.every((id) => original.values.get(id) === " " && child.values.get(id) === "x") &&
+      [...child.values.values()].every((state) => state.toLowerCase() === "x"), "Acceptance child task states differ");
+
+    const names = fixPaths(w, oldTree, newTree, entries, impacted, "Targeted PR-fix changed an unapproved path, mode or topology",
+      "Targeted PR-fix impacted inventory conflicts with the diff");
+    const declaration = parseStrictJson(files.get("context/" + prFix.declaration));
+    need(declaration.schemaVersion === 2 && declaration.change === change && declaration.plan === plan &&
+      declaration.sourceSha256 === request.attachments[prFix.source] && equal(declaration.range, {
+        reviewedAncestor: reviewedParent, acceptanceChild, head: target, files: names,
+        edges: [{ revision: target, files: names, patch: diff }],
+      }) && equal(declaration.impacted, impacted) &&
+      equal(declaration.postimages, fixPostimages(names, impacted, newTree)),
+    "Targeted PR-fix declaration or postimages differ from the packet");
+    return [["base/" + task, accepted], ["plan/reviewed-parent-tasks.md", before]];
+  }
+
+  return { targetedFixInputs, fixPaths, fixPostimages };
+}
+
+export function createCandidatePlanExporter({ planFiles, relocatedPlan, git, sha, tree, blob }) {
+  return ({ request, workspace, change, w, s, frozenTree, newTree, oldTree, common, remember, custom }) => {
+    for (const [name, bytes] of planFiles(w, frozenTree, true, undefined, custom)) common.push(remember("plan/" + name, bytes));
+    const logicalTree = relocatedPlan({ change, targetTree: newTree, baseTree: oldTree, frozenTree,
+      predecessor: () => {
+        const { target, plan, base } = s;
+        const [commit, ...parents] = utf8(git(workspace, "rev-list", "--parents", "-n", "1", target)).trim().split(" ");
+        need(commit === target && parents.length === 1 && sha(parents[0]), "Archive requires one verified immediate parent");
+        for (const ref of [plan, base]) git(workspace, "merge-base", "--is-ancestor", ref, parents[0]);
+        const parent = tree(workspace, parents[0]);
+        planFiles(w, parent, false, undefined, custom);
+        return parent;
+      },
+      additions: (name, entry) => {
+        const expected = custom ? s.archiveEvidence : request.attachments;
+        return expected && Object.hasOwn(expected, name) && expected[name] === hash(blob(workspace, entry, name));
+      },
+    });
+    planFiles(w, logicalTree, false, undefined, custom);
+  };
+}
+
+export function deduplicateAttachments(request, files, common) {
+  const protectedPaths = new Set([...(request.snapshot.gates ?? []).map((gate) => gate.evidence),
+    request.snapshot.prFix?.declaration, request.snapshot.prFix?.source, request.snapshot.localFix?.declaration,
+    request.snapshot.citationPrior?.declaration, request.snapshot.harness]);
+  const removed = [];
+  for (const name of Object.keys(request.attachments).sort()) {
+    const context = `context/${name}`;
+    const covered = ['target/', 'base/', 'plan/'].map((prefix) => prefix + name).find((candidate) => files.has(candidate) &&
+      files.get(context)?.equals(files.get(candidate)));
+    if (!protectedPaths.has(name) && covered) {
+      const index = common.indexOf(context);
+      need(index >= 0, "Deduplication target is missing from the common inventory");
+      common.splice(index, 1, covered); files.delete(context); removed.push(name);
+    }
+  }
+  return removed;
+}
+
+export function packetize(diff, entries, limit, fits = () => true) {
+  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
+  need(sections.length === entries.length && sections.every((section) => section.startsWith("diff --git ")), "Unmatched diff entry");
+  const result = [];
+  const emptyPacket = () => ({ diff: "", paths: [], units: [] });
+  let current = emptyPacket();
+  for (const [file, section] of sections.entries()) {
+    const { paths } = entries[file];
+    const [header, ...hunks] = section.split(/(?=^@@ )/m);
+    need(!section.includes("\nBinary files ") && !section.includes("\nGIT binary patch"), "Unsupported binary diff");
+    const units = Buffer.byteLength(section) <= limit || !hunks.length ? [section] : hunks.map((hunk) => header + hunk);
+    for (const [part, unit] of units.entries()) {
+      need(Buffer.byteLength(unit) <= limit, "Diff hunk exceeds packet limit");
+      const combinedPaths = () => [...new Set([...current.paths, ...paths])];
+      if (current.units.length && (Buffer.byteLength(current.diff) + Buffer.byteLength(unit) > limit ||
+        !fits(combinedPaths(), current.diff + unit))) {
+        result.push(current);
+        current = emptyPacket();
+      }
+      need(fits(combinedPaths(), current.diff + unit), "Whole packet Read budget exceeded");
+      current.diff += unit;
+      current.paths = combinedPaths().sort();
+      current.units.push({ file, part, parts: units.length, sha256: hash(unit) });
+    }
+  }
+  result.push(current);
+  need(result.length <= maxPackets, "Diff packet count limit exceeded");
+  return result;
 }

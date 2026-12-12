@@ -9,8 +9,8 @@ import { reviewAuthority, reviewPacketCount, usdMicros, chargedTokens, reviewLed
 import { reservationFields, sameScope, validReservation, verifyGrant, withinPacketAllowance, samePhase, tokenCharge, unused,
   checkReservationCaps, reviewSpendScope } from "./review-schemas.mjs";
 export { reviewSpendScope };
-import { checkConcurrencyQualification, qualifiedTokenLimits } from "./review-runtime.mjs";
-export { checkConcurrencyQualification } from "./review-runtime.mjs";
+import { checkConcurrencyQualification, qualifiedTokenLimits } from "./review-preflight.mjs";
+export { checkConcurrencyQualification } from "./review-preflight.mjs";
 import { verifyAgyCommandDenial } from "./review-direct-adapters.mjs";
 import { extensionCaps, legacySettlement, plannedReviewCost, publishPreparedAdmission, timestamp, trustedJson, validateSettlement, verifyExtension } from "./review-preflight.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";

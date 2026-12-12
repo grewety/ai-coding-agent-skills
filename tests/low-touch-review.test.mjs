@@ -22,6 +22,14 @@ import * as supervisor from "../skills/autonomous-ai-agents/autonomous-implement
 import * as worktree from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
 import * as adapters from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import * as preflight from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+import * as runtime from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
+import * as receipt from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import * as inputs from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import * as state from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
+import * as handoff from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
+import * as terminal from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/terminal-adapters.mjs";
+import * as pane from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/herdr-pane-state.mjs";
+import * as core from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 
 const optIn = (fields) => readLowTouchPolicy(`<!-- openspec-low-touch: ${JSON.stringify(fields)} -->`);
 const digest = "a".repeat(64);
@@ -241,6 +249,127 @@ const tokenInventory = (count) => ({ packets: Array.from({ length: count }, (_va
 const usageFor = ({ packet, session }) => ({ state: "present", format: "codex-json", sha256: hash(session), packet, session,
   nativeSession: session, attempt: "primary", input: 5, output: 1, reasoning: 1 });
 const tokenBudget = { schemaVersion: 2, mode: "tokens", maxInvocationTokens: 10, maxRunTokens: 20, maxChangeTokens: 25 };
+
+test("review and worker entrypoints retain the same validator bindings", () => {
+  for (const [source, facade, names] of [
+    [preflight, runtime, ["qualifiedTokenLimits", "checkConcurrencyQualification"]],
+    [receipt, runtime, ["checkPacketInputs", "checkStaticAgyPackets"]],
+    [inputs, preflight, ["packetize", "createFixInputValidators", "createCandidatePlanExporter", "deduplicateAttachments"]],
+    [state, inputs, ["git", "verifiedGitRoot", "reviewRepositoryRoots"]],
+    [state, handoff, ["readReviewBlobBatch", "snapshotGitBytes", "withReviewGitSnapshot", "readClosed", "writeClosed", "safePath"]],
+    [pane, terminal, ["versionInRange", "isRecordQualified", "resolveRoleConfiguration"]],
+    [pane, core, ["resolveRoleConfiguration"]],
+    [supervisor, handoff, ["parseNativeReviewFindings"]],
+  ]) {
+    for (const name of names) {
+      assert.equal(typeof source[name], "function", name);
+      assert.equal(facade[name], source[name], name);
+    }
+  }
+  assert.equal(terminal.CANDIDATE_RECORDS, pane.CANDIDATE_RECORDS);
+  const record = terminal.CANDIDATE_RECORDS.codex;
+  assert.ok(pane.isRecordQualified(record, "codex"));
+  assert.equal(pane.isRecordQualified({ ...record, supported: false }), false);
+  assert.deepEqual(supervisor.parseNativeReviewFindings(["bad", "HIGH file:2 impact; trigger; fix"]),
+    [{ severity: "high", path: "file", line: 2, impact: "impact", trigger: "trigger", remedy: "fix" }]);
+  assert.deepEqual(state.readReviewBlobBatch(new Map(), "sha1", null, null, 0), new Map());
+  assert.throws(() => state.readReviewBlobBatch(new Map([[sha, -1]]), "sha1", null, null, 0), /bounded literal Git blob/);
+});
+
+test("citation matching tracks shifted lines and rejects unchanged replacements", () => {
+  const match = (patch, image, disposition) => supervisor.citationPatchMatches(patch, 2, "old", Buffer.from(image),
+    { line: 3, disposition, evidence: "old" });
+  assert.ok(match("@@ -1,0 +2 @@", "a\nadded\nold", "unfounded"));
+  assert.equal(match("@@ -1,0 +2 @@", "a\nadded\nother", "unfounded"), false);
+  assert.ok(match("@@ -2 +2,2 @@", "a\nb\nnew", "fixed"));
+  assert.equal(match("@@ -2 +2,2 @@", "a\nold\nnew", "fixed"), false);
+  const pending = [{ warning: { id: "w", finding: { path: "a" } } }];
+  const prepared = { manifest: { packets: [{ paths: ["target/a"] }] }, files: new Map([["target/a", Buffer.from("ok")]]) };
+  const check = { id: "w", path: "a", line: 1, evidence: "ok", disposition: "fixed" };
+  const coverage = (...citationChecks) => supervisor.checkCitationCoverage(pending, prepared,
+    [{ receipt: { citationChecks } }], () => true);
+  assert.deepEqual(coverage(check), []);
+  assert.throws(() => coverage(check, check), /assigned postimage/);
+});
+
+test("retry identity binds the original directory, scope and predecessor", () => {
+  const prior = { reviewProtocol: "incremental-v1", session: "one",
+    worker: { evidenceRoots: ["original"], identity: { attempt: "first" }, scope: ["src"] } };
+  const retry = { ...prior, session: "two", packetRetry: { priorDirectory: "original" },
+    worker: { ...prior.worker, evidenceRoots: ["next"], identity: { attempt: "next", predecessor: "first" } } };
+  const verify = () => schemas.checkRetryIdentity(prior, retry, retry.packetRetry);
+  assert.doesNotThrow(verify);
+  retry.worker.scope = ["other"];
+  assert.throws(verify, /original review identity/);
+  retry.worker.scope = prior.worker.scope;
+  retry.worker.identity.predecessor = "other";
+  assert.throws(verify, /original review identity/);
+});
+
+test("reservation caps enforce token holds and single-use explicit grants", () => {
+  const policy = reviewAuthority(optIn({ budget: tokenBudget }), { phase: "execution" });
+  const binding = { ...scope("second"), budget: policy.budget, citationPriorStatus: null,
+    upperTokens: 20, tokenInvocations: tokenInventory(2) };
+  delete binding.upperUsdMicros;
+  const input = { scope: binding, policy, effective: policy, schemaVersion: 2,
+    records: [{ ...binding, attempt: "first" }], settlements: new Map() };
+  assert.throws(() => schemas.checkReservationCaps(input), /change token cap/);
+  input.settlements.set("first", { chargedTokens: 5 });
+  assert.doesNotThrow(() => schemas.checkReservationCaps(input));
+  const explicit = { scope: scope("manual"), policy: { mode: "explicit" }, effective: {}, records: [],
+    explicitGrant: grant("contained-review-single-run", "approval", scope("manual")) };
+  assert.doesNotThrow(() => schemas.checkReservationCaps(explicit));
+  explicit.records.push({ grantReference: "approval" });
+  assert.throws(() => schemas.checkReservationCaps(explicit), /already consumed/);
+});
+
+test("qualification binds concurrency and invocation limits to the exact runtime", () => {
+  const expect = { configurationSha256: digest, runtime: { client: "codex" } };
+  const runtimeSha256 = hash(jsonBytes(expect.runtime));
+  const qualification = { schemaVersion: 1, kind: "review-concurrency-qualification", verified: true,
+    reference: "pin", configurationSha256: digest, runtimeSha256, packetConcurrency: 3,
+    containmentReference: "containment", rateLimitsReference: "rate" };
+  const check = () => preflight.checkConcurrencyQualification({ reviewProtocol: "incremental-v1" }, expect,
+    { packetConcurrency: 3 }, qualification);
+  assert.doesNotThrow(check);
+  qualification.reference = "rate";
+  assert.throws(check, /pinned host or runtime/);
+  const limits = { runtimeSha256, maxInputTokens: 8, maxOutputTokens: 2, maxRequests: 1, overheadTokens: 1, tokensPerByte: 1 };
+  const tokenQualification = { schemaVersion: 1, kind: "bounded-review-tokens", verified: true, configurationSha256: digest,
+    reference: "pin", enforcementReference: "enforcement", runtimes: [limits] };
+  assert.deepEqual(preflight.qualifiedTokenLimits({ tokenQualification }, expect, tokenBudget), [limits]);
+  limits.maxRequests++;
+  assert.throws(() => preflight.qualifiedTokenLimits({ tokenQualification }, expect, tokenBudget), /invocation token cap/);
+});
+
+test("candidate preflight rejects overlap, host drift and reused sessions", async () => {
+  const root = path.resolve("fixture");
+  const request = { mode: "candidate", session: "review", worker: { identity: { workspace: path.join(root, "repo") },
+    authority: { authorSession: "author" }, evidenceRoots: [] } };
+  const options = Object.fromEntries(["request", "expect", "export"].map(key => [key, path.join(root, key)]));
+  const policy = { directReviewer: true, proofLevel: "receipt-only" };
+  const expect = { proofLevel: policy.proofLevel, model: "model" };
+  const boundary = () => preflight.directReviewBoundary(request, expect, policy, "--check", options);
+  assert.equal(boundary().versioned, false);
+  const localFix = { parentDirectory: path.join(root, "parent"), parentRequestPath: path.join(root, "prior-request"),
+    parentExport: path.join(root, "prior-export") };
+  request.snapshot = { localFix };
+  assert.deepEqual(boundary().localRoots, [localFix.parentDirectory, localFix.parentRequestPath, localFix.parentExport]);
+  options.export = options.request;
+  assert.throws(boundary, /Export overlaps/);
+  const config = model => preflight.checkedHostConfig(request, expect, policy, false, { model });
+  assert.equal(config("model").proofLevel, policy.proofLevel);
+  assert.throws(() => config("other"), /independent expectation/);
+  const replay = session => preflight.replayDirectPackets({ request, expect: { runtime: { packetConcurrency: 1 } },
+    prepared: { manifest: { packets: [{}] } }, launches: [{ session }], schedule: [["launch", 1], ["settle", 1]],
+    readCapture: () => Buffer.from("capture"), directPacket: () => ({}) });
+  assert.equal((await replay("review")).phase, "complete");
+  await assert.rejects(replay("author"), /Reused Direct-CLI reviewer session/);
+  const artifacts = () => receipt.legacyReviewArtifacts(root, request, expect, {}, { phase: "probe-failed", native: Buffer.from("failed") });
+  assert.equal(artifacts().result.phase, "probe-failed");
+  expect.osDriver = "unknown";
+  assert.throws(artifacts, /Unsupported legacy/);
+});
 
 test("versioned policy rejects mixed units, missing token bounds and malformed defaults", () => {
   const policy = optIn({ budget: tokenBudget });

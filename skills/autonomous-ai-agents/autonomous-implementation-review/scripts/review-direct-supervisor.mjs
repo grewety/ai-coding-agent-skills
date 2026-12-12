@@ -3,11 +3,11 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { inspectPinnedFile } from "./agent-configuration.mjs";
+import { inspectPinnedFile, parseStrictJson } from "./agent-configuration.mjs";
 import { resolveNativePython } from "./agent-discovery.mjs";
-import { fields, jsonBytes, need, parseStrictJson, relative, replyLimit, scanExport, sha, utf8, uuid } from "./review-inputs.mjs";
-import { planningPrefix } from "./review-schemas.mjs";
-import { snapshotGitBytes } from "./worker-handoff.mjs";
+import { need } from "./role-config.mjs";
+import { fields, jsonBytes, planningPrefix, relative, replyLimit, scanExport, sha, utf8, uuid } from "./review-schemas.mjs";
+import { snapshotGitBytes } from "./implementer-state.mjs";
 import { auditClaudeStream, boundModel, evidenceForReport, jsonl, nonnegativeInteger, reviewAnswer } from "./review-stream-audit.mjs";
 export { auditClaudeStream, boundModel, codexFinalMessage, codexThread, evidenceForReport, jsonl, nativeEvents,
   nonnegativeInteger, reviewAnswer, worktreeReviewReceipt } from "./review-stream-audit.mjs";
@@ -338,7 +338,6 @@ export function sanitizeNative({ stdout, format, cwd, files, redactions = [], la
   return projected;
 }
 
-export { parseNativeReviewFindings } from "./worker-handoff.mjs";
 
 export function zeroRecords(bytes) {
   const source = utf8(bytes);
@@ -449,4 +448,16 @@ export function relocatedPlan({ change, targetTree, baseTree, frozenTree, predec
   }
   return new Map([...targetTree].map(([name, entry]) =>
     [name.startsWith(archive) ? active + name.slice(archive.length) : name, entry]));
+}
+
+export function parseNativeReviewFindings(lines) {
+  const parsed = [];
+  for (const line of lines) {
+    const m = line.match(/^(critical|high|medium|low)\s+([^\s:]+):(\d+)\s+([^;]+);\s*([^;]+);\s*(.+)$/i);
+    if (!m) continue;
+    const [, severity, file, lineNumber, impact, trigger, remedy] = m;
+    parsed.push({ severity: severity.toLowerCase(), path: file.trim(), line: Number(lineNumber),
+      impact: impact.trim(), trigger: trigger.trim(), remedy: remedy.trim() });
+  }
+  return parsed;
 }

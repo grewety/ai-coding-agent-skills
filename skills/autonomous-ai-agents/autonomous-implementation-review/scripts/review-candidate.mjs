@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { collectFallbackSession, createDirectInputLoader, createDirectPacket, createReviewCommands, createRuntimeSettingsValidator, pinnedFallbackRuntime, preparationSource, reviewCli, verifyReviewContainmentPolicy } from "./review-preflight.mjs";
+import { directReviewBoundary, checkedHostConfig, replayDirectPackets, workerSessions, createDirectInputLoader, createDirectPacket, createReviewCommands, createRuntimeSettingsValidator, pinnedFallbackRuntime, preparationSource, reviewCli } from "./review-preflight.mjs";
 import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 import { privatePath, recordsPath, resolveRecordsLayout } from "./agent-configuration.mjs";
@@ -7,7 +7,7 @@ import { lstat, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { convergenceDecision } from "./orchestration-core.mjs";
-import { candidateResult, describeFile, directReviewArtifacts, legacyReviewStatus, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
+import { legacyReviewArtifacts, directReviewArtifacts, legacyReviewStatus, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
 import { buildExport, checkExport, checkSealedDirectory, digest, equal, hash, jsonBytes, need, parseStrictJson,
   git, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, utf8, validateReviewRequest } from "./review-inputs.mjs";
 import { attemptNames, attemptRuntime, audit, capture, inspectPacket, replayCapture,
@@ -44,9 +44,6 @@ async function publishAttempt(directory, expected, runtime, handoff, files, resu
   for (const [name, bytes] of Object.entries(files)) await writeSealed(directory, name, bytes);
   await writeSealed(directory, "result.json", resultBytes());
 }
-
-const workerSessions = ({ identity, authority }) => [identity.implementerSession, authority.authorSession, authority.orchestrator];
-const nativeSessionIds = (observations) => observations.flatMap(({ nativeSession }) => nativeSession ? [nativeSession] : []);
 
 async function replay(directory, request, expect, prepared, count, schedule) {
   const raw = rawPath(directory);
@@ -104,30 +101,7 @@ async function replay(directory, request, expect, prepared, count, schedule) {
 
 async function outcome(directory, request, expect, prepared, count, expected, schedule) {
   const observed = await replay(directory, request, expect, prepared, count, schedule);
-  const { phase, runtime, native, receipts, sessions, rejection } = observed;
-  const { mode } = request;
-  const { requestSha256, exportSha256, configurationSha256 } = expect;
-  const bound = { schemaVersion: 1, ...legacyReviewIdentity(expect), requestSha256 };
-  const files = {};
-  const describe = (name, bytes) => describeFile(directory, name, bytes);
-  if (expect.osDriver) {
-    files["launch.json"] = jsonBytes({ ...bound, runtime, exportSha256, sessions });
-    if (phase === "complete") files["receipt.json"] = jsonBytes({ ...bound, configurationSha256, exportSha256, packets: receipts });
-  }
-  let result;
-  let handoff = null;
-  if (mode === "candidate" && phase === "complete") {
-    files["native.txt"] = native;
-    result = handoff = candidateResult(expected, runtime, receipts, files, describe);
-  } else {
-    files["report.md"] = native;
-    result = { ...bound, mode, phase,
-      ...(mode === "approach" ? { native: receipts[0]?.receipt ?? null, approachAction: receipts[0]?.admission.action ?? null }
-        : rejection ? { rejection } : { native: null, approachAction: null }),
-      report: describe("report.md", native) };
-  }
-  const resultBytes = handoff ? null : jsonBytes(result);
-  return { files, observed, result, handoff, resultBytes };
+  return legacyReviewArtifacts(directory, request, expect, expected, observed);
 }
 
 function expectedAttempt(directory, request, bytes) {
@@ -269,56 +243,15 @@ const loadDirectInputs = createDirectInputLoader({
 const packetCaptureName = (index) => `${index + 1}.jsonl`;
 
 async function deriveDirect(directory, request, expect, prepared, launches, schedule, retry = null, localParent = null, depth = 0) {
-  const packetNumbers = retry ? request.packetRetry.packets : null;
   need(expect.runtime && digest(expect.exportSha256) && Array.isArray(launches) &&
     launches.length <= prepared.manifest.packets.length, "Unbound Direct-CLI packet captures");
   const raw = rawPath(directory);
   need(equal((await readdir(raw)).sort(), launches.map((_, index) => packetCaptureName(index)).sort()),
     "Direct-CLI capture inventory differs");
-  const sessions = [];
-  const priorSessions = retry?.verified.sessions ?? [];
-  const priorObservations = retry?.verified.replay.observations ?? [];
-  const nativeSessions = new Set(nativeSessionIds(priorObservations));
-  const reservedSessions = workerSessions(request.worker);
-  const replacements = [];
-  const captures = [];
-  const diagnostics = [];
-  for (const [ordinal, launch] of launches.entries()) {
-    const index = packetNumbers ? packetNumbers[ordinal] - 1 : ordinal;
-    need(Number.isSafeInteger(index) && index >= 0 && index < prepared.manifest.packets.length, "Unexpected retry packet");
-    const name = packetCaptureName(ordinal);
-    const stdout = await readSealed(raw, name, 4 * 1024 * 1024);
-    need(!sessions.includes(launch.session) && !priorSessions.includes(launch.session) &&
-      (!retry || !nativeSessions.has(launch.session)) && !reservedSessions.includes(launch.session) &&
-      (ordinal === 0 ? launch.session === request.session : launch.session !== request.session),
-    "Reused Direct-CLI reviewer session");
-    sessions.push(launch.session);
-    collectFallbackSession(launch, sessions, priorSessions, nativeSessions, request);
-    const reviewed = directPacket(retry?.prior ?? request, expect, prepared, index, launch, stdout);
-    if (!reviewed.failure) {
-      need(equal(launch.before, launches[0].before), "Worktree drifted between reviewer packets");
-      need(!reviewed.nativeSession || !nativeSessions.has(reviewed.nativeSession) &&
-        !reservedSessions.includes(reviewed.nativeSession), "Reused native reviewer session");
-      if (reviewed.nativeSession) nativeSessions.add(reviewed.nativeSession);
-    }
-    replacements.push(reviewed);
-    captures.push({ packet: index + 1, sha256: hash(stdout), bytes: stdout.length });
-    if (reviewed.failure) diagnostics.push({ packet: index + 1, classification: reviewed.failure,
-      ...optional("reason", reviewed.reason), ...optional("detail", reviewed.detail) });
-  }
-  const failure = replayPacketSchedule(schedule, expect.runtime.packetConcurrency, replacements, true);
-  if (localParent) {
-    const priorSessions = new Set([...localParent.sessions, ...nativeSessionIds(localParent.replay.observations)]);
-    need(sessions.every((session) => !priorSessions.has(session)) &&
-      replacements.every((item) => !item.nativeSession || !priorSessions.has(item.nativeSession)),
-    "Local fix reviewer session is not independent of the parent review");
-  }
-  const observations = retry ? priorObservations.map((item, index) => {
-    const ordinal = packetNumbers.indexOf(index + 1);
-    return ordinal < 0 ? item : replacements[ordinal];
-  }) : replacements;
-  const count = packetNumbers?.length ?? prepared.manifest.packets.length;
-  const phase = failure?.failure ?? (launches.length === count ? "complete" : "incomplete-packets");
+  const { sessions, captures, diagnostics, observations, phase, failure } = await replayDirectPackets({
+    request, expect, prepared, launches, schedule, retry, localParent, directPacket,
+    readCapture: (ordinal) => readSealed(raw, packetCaptureName(ordinal), 4 * 1024 * 1024),
+  });
   const complete = phase === "complete";
   const citations = request.mode === "candidate" && (complete || expect.maxBudgetUsd === undefined)
     ? await citationReview(request, expect, prepared, observations, sessions, verifyDirect, depth, complete) : undefined;
@@ -445,27 +378,7 @@ async function directCommand(command, mode, options) {
   const policy = request.standalone
     ? { directReviewer: true, proofLevel: "whole-file-read" }
     : await reviewPolicy(request);
-  need(policy?.directReviewer, "The exact integrated parent has not adopted Direct-CLI review");
-  verifyReviewContainmentPolicy(request, policy, command);
-  const { proofLevel } = policy;
-  const versioned = Boolean(policy.budget || request.standalone);
-  need(!expect.runtime || versioned === (expect.maxBudgetUsd === undefined),
-    "Runtime accounting differs from the selected review policy");
-  need(expect.proofLevel === proofLevel || command === "--prepare" && expect.proofLevel === undefined,
-    "Retained review proof level differs from the integrated parent");
-  const localFix = request.snapshot?.localFix;
-  const citation = request.snapshot?.citationPrior;
-  need(!citation || versioned, "Citation disposition requires versioned review authority");
-  const localRoots = [...(localFix ? [localFix.parentDirectory, localFix.parentRequestPath, localFix.parentExport] : []),
-    ...(citation ? [citation.directory, citation.request, citation.export] : [])];
-  const retryRoots = packetRetry ? [packetRetry.priorDirectory, packetRetry.priorRequestPath] : [];
-  const protectedRoots = [workspace, requestFile, expectFile, ...evidenceRoots, ...retryRoots, ...localRoots];
-  need(protectedRoots.every((root) => separate(exportDirectory, root)), "Export overlaps retained review inputs or evidence");
-  const excluded = [...protectedRoots, exportDirectory];
-  if (directory) {
-    need(retryRoots.every((prior) => separate(directory, prior)), "Retry output overlaps retained prior evidence");
-    need(localRoots.every((prior) => separate(directory, prior)), "Local fix output overlaps parent review evidence");
-  }
+  const { proofLevel, versioned, localFix, citation, localRoots, excluded } = directReviewBoundary(request, expect, policy, command, options);
   const loadEvidence = async () => {
     const retry = packetRetry ? await retainedPacketRetry(request, expect, exportDirectory, verifyDirect) : null;
     const prepared = retry?.prepared ?? await checkExport(exportDirectory, expect.exportSha256, request);
@@ -495,17 +408,7 @@ async function directCommand(command, mode, options) {
   const { value, configurationSha256 } = await trustedJson(hostFile, excluded);
   need(configurationSha256 === expect.configurationSha256, "Direct-CLI host configuration pin differs");
   const hostConfig = directReviewHost(value);
-  need(hostConfig.proofLevel === undefined || hostConfig.proofLevel === (proofLevel ?? "whole-file-read"),
-    "Host review proof level differs from the integrated parent");
-  need(versioned === (hostConfig.schemaVersion === 4), "Host accounting differs from the selected review policy");
-  const config = { ...hostConfig, proofLevel };
-  need(!config.fallbackReviewer || policy.fallbackAllowed, "Integrated policy has not adopted reviewer fallback");
-  need(proofLevel === "receipt-only" || config.client === "claude",
-    "Selected reviewer cannot provide structured whole-file reads");
-  need(config.model === expect.model && (!expect.runtime || equal(settingsFromRuntime(expect.runtime, proofLevel), config.reviewer) &&
-    config.maxBudgetUsd === expect.maxBudgetUsd), "Direct-CLI configuration differs from independent expectation");
-  if (request.mode === "approach") need(config.client === request.snapshot.record.binding.client,
-    "Direct-CLI client differs from the approach binding");
+  const config = checkedHostConfig(request, expect, policy, versioned, hostConfig, settingsFromRuntime);
   if (config.localHarness !== undefined) {
     const retained = await trustedJson(expectFile, excluded.filter((root) => root !== expectFile), true);
     need(equal(retained.value, expect), "Host expectation changed during admission");

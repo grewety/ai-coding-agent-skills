@@ -327,3 +327,223 @@ export function cleanupInteractionView({
   }
   return { removed: true, preserved: false, viewId };
 }
+
+const list = (v) => Array.isArray(v) && v.length > 0 && v.every(text);
+const digest = (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
+function parseSemver(v) {
+  const m = typeof v === "string" ? v.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/) : null;
+  need(Boolean(m), `Invalid semantic version: ${v}`);
+  return m.slice(1, 4).map(Number);
+}
+function compareSemver(a, b) {
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+export function versionInRange(version, range) {
+  if (!text(version) || !text(range)) return false;
+  let actual;
+  try { actual = parseSemver(version); } catch { return false; }
+  for (const token of range.trim().split(/\s+/)) {
+    const m = token.match(/^(>=|<=|>|<|=)?(\d+\.\d+\.\d+)$/);
+    if (!m) return false;
+    const op = m[1] ?? "=";
+    const bound = parseSemver(m[2]);
+    const cmp = compareSemver(actual, bound);
+    if ((op === ">=" && cmp < 0) || (op === ">" && cmp <= 0) || (op === "<=" && cmp > 0) || (op === "<" && cmp >= 0) || (op === "=" && cmp !== 0)) return false;
+  }
+  return true;
+}
+
+export const DESIGN_CANDIDATES = Object.freeze([
+  "hermes", "claude-code", "codex", "grok-build", "opencode", "kilo-modern", "kilo-legacy", "pi",
+]);
+
+const PROBE_MANIFEST_SHA256 = "62c09733f74a1d0a47660a64b2fcfcd9765cf5e644f5fd42e931f2cd321b2d6e";
+const PROBE_SUMS_SHA256 = "0cf10b2cca356992ad3d7f3c777a697a70f4b3314c89b2d69ad8048b5353d547";
+
+const BASE_QUALIFIED_CONTROLS = Object.freeze({
+  prohibitMultiplexers: true,
+  prohibitImplementerSubagents: true,
+  prohibitReviewerSubagents: true,
+  prohibitReviewerWrites: true,
+  terminalFirstLaunch: true,
+  effectiveIdentityVerified: true,
+  artifactHandoffVerified: true,
+});
+
+export const CANDIDATE_RECORDS = Object.freeze({
+  hermes: Object.freeze({
+    client: "hermes", variant: "default", status: "qualified", supported: true,
+    observedVersion: "0.23.2", versionRange: ">=0.23.0 <1.0.0",
+    probeManifestSha256: PROBE_MANIFEST_SHA256, probeSumsSha256: PROBE_SUMS_SHA256,
+    evidenceFiles: Object.freeze(["hermes-version", "hermes-chat-help"]),
+    isolatedScratchRootVerified: true, credentialsMetadataOnly: true,
+    roles: Object.freeze(["implementer", "reviewer", "approach-reviewer"]),
+    nonArgvTransport: Object.freeze(["query-file", "stdin"]), profilePreparationSupported: true,
+    interactionRoutes: Object.freeze(["native-cli", "herdr-fallback"]),
+    controls: BASE_QUALIFIED_CONTROLS,
+  }),
+  "claude-code": Object.freeze({
+    client: "claude-code", variant: "standalone-cli", status: "qualified", supported: true,
+    observedVersion: "2.1.327", versionRange: ">=2.1.273 <3.0.0",
+    probeManifestSha256: PROBE_MANIFEST_SHA256, probeSumsSha256: PROBE_SUMS_SHA256,
+    evidenceFiles: Object.freeze(["claude-code-version", "claude-code-help"]),
+    isolatedScratchRootVerified: true, credentialsMetadataOnly: true,
+    roles: Object.freeze(["implementer", "reviewer", "approach-reviewer"]),
+    nonArgvTransport: Object.freeze(["stdin"]), profilePreparationSupported: false,
+    interactionRoutes: Object.freeze(["native-cli", "herdr-fallback"]), retiresLegacyRoute: "code-tab-phase-roles",
+    controls: Object.freeze({ ...BASE_QUALIFIED_CONTROLS, excludesBackgroundAutoRespawn: true }),
+  }),
+  codex: Object.freeze({
+    client: "codex", variant: "default", status: "qualified", supported: true,
+    observedVersion: "0.169.0", versionRange: ">=0.167.0 <1.0.0",
+    probeManifestSha256: PROBE_MANIFEST_SHA256, probeSumsSha256: PROBE_SUMS_SHA256,
+    evidenceFiles: Object.freeze(["codex-version", "codex-help", "codex-exec-help", "codex-resume-help"]),
+    isolatedScratchRootVerified: true, credentialsMetadataOnly: true,
+    roles: Object.freeze(["implementer", "reviewer", "approach-reviewer"]),
+    nonArgvTransport: Object.freeze(["stdin"]), profilePreparationSupported: false,
+    interactionRoutes: Object.freeze(["native-cli", "herdr-fallback"]),
+    controls: Object.freeze({ ...BASE_QUALIFIED_CONTROLS, preservesBuiltinProviderNamespace: true }),
+  }),
+  "grok-build": Object.freeze({
+    client: "grok-build", variant: "default", status: "qualified", supported: true,
+    observedVersion: "1.0.89", versionRange: ">=1.0.89 <2.0.0",
+    probeManifestSha256: PROBE_MANIFEST_SHA256, probeSumsSha256: PROBE_SUMS_SHA256,
+    evidenceFiles: Object.freeze(["grok-build-version", "grok-build-help", "grok-build-agent-help"]),
+    isolatedScratchRootVerified: true, credentialsMetadataOnly: true,
+    roles: Object.freeze(["implementer", "reviewer", "approach-reviewer"]),
+    nonArgvTransport: Object.freeze(["prompt-file"]), profilePreparationSupported: false,
+    interactionRoutes: Object.freeze(["native-cli", "herdr-fallback"]),
+    controls: BASE_QUALIFIED_CONTROLS,
+  }),
+  opencode: Object.freeze({
+    client: "opencode", variant: "default", status: "unsupported", supported: false,
+    observedVersion: null, versionRange: null, roles: Object.freeze([]), nonArgvTransport: Object.freeze([]),
+    profilePreparationSupported: false, interactionRoutes: Object.freeze([]),
+    reason: "Executable opencode is not installed in the verification environment",
+  }),
+  "kilo-modern": Object.freeze({
+    client: "kilo-modern", variant: "modern", status: "unsupported", supported: false,
+    observedVersion: null, versionRange: null, roles: Object.freeze([]), nonArgvTransport: Object.freeze([]),
+    profilePreparationSupported: false, interactionRoutes: Object.freeze([]),
+    reason: "Independent modern variant (.kilo) is not installed in the verification environment",
+  }),
+  "kilo-legacy": Object.freeze({
+    client: "kilo-legacy", variant: "legacy", status: "unsupported", supported: false,
+    observedVersion: null, versionRange: null, roles: Object.freeze([]), nonArgvTransport: Object.freeze([]),
+    profilePreparationSupported: false, interactionRoutes: Object.freeze([]),
+    reason: "Independent legacy variant (.kilocode) is not installed in the verification environment",
+  }),
+  pi: Object.freeze({
+    client: "pi", variant: "default", status: "unsupported", supported: false,
+    observedVersion: null, versionRange: null, roles: Object.freeze([]), nonArgvTransport: Object.freeze([]),
+    profilePreparationSupported: false, interactionRoutes: Object.freeze([]),
+    reason: "Executable pi is not installed in the verification environment",
+  }),
+  "grok-bot": Object.freeze({
+    client: "grok-bot", variant: "chat-only", status: "unsupported", supported: false,
+    observedVersion: null, versionRange: null, roles: Object.freeze([]), nonArgvTransport: Object.freeze([]),
+    profilePreparationSupported: false, interactionRoutes: Object.freeze([]),
+    reason: "Chat-only surface / imported settings lack a local CLI execution or session control protocol",
+  }),
+});
+
+export function isRecordQualified(record, expectedClient = null) {
+  if (!record || typeof record !== "object") return false;
+  if (expectedClient !== null && record.client !== expectedClient) return false;
+  if (record.status !== "qualified" || record.supported !== true) return false;
+  if (!digest(record.probeManifestSha256) || !digest(record.probeSumsSha256)) return false;
+  if (!list(record.evidenceFiles) || record.isolatedScratchRootVerified !== true || record.credentialsMetadataOnly !== true) return false;
+  if (!versionInRange(record.observedVersion, record.versionRange)) return false;
+  if (!Array.isArray(record.roles) || !record.roles.includes("implementer") || !record.roles.includes("reviewer")) return false;
+  if (!list(record.nonArgvTransport) || !record.nonArgvTransport.every((r) => ["stdin", "prompt-file", "query-file"].includes(r))) return false;
+  if (record.client === "claude-code" && record.nonArgvTransport.includes("prompt-file")) return false;
+  if (!list(record.interactionRoutes) || !record.interactionRoutes.every((r) => ["native-cli", "herdr-fallback"].includes(r))) return false;
+  const c = record.controls;
+  if (!c || c.prohibitMultiplexers !== true || c.prohibitImplementerSubagents !== true ||
+      c.prohibitReviewerSubagents !== true || c.prohibitReviewerWrites !== true ||
+      c.terminalFirstLaunch !== true || c.effectiveIdentityVerified !== true ||
+      c.artifactHandoffVerified !== true) return false;
+  if (record.client === "claude-code" && c.excludesBackgroundAutoRespawn !== true) return false;
+  return true;
+}
+
+export function resolveRoleConfiguration({
+  role, orchestratorSession, implementerSession = null, session,
+  perRunOverride = null, projectDefault = null, clientDefault = null,
+  restrictions = {}, records = CANDIDATE_RECORDS, effectiveReadback,
+  hermesFrontmatter = null,
+}) {
+  const stop = (reason) => ({ action: "stop", reason, fallbackUsed: false });
+  if (!["orchestrator", "implementer", "reviewer", "approach-reviewer"].includes(role)) return stop("Invalid role");
+  if (!text(session) || (role !== "orchestrator" && (!text(orchestratorSession) || session === orchestratorSession))) {
+    return stop("Worker role requires a fresh session distinct from the orchestrator");
+  }
+  if (role === "reviewer" && (!text(implementerSession) || session === implementerSession)) {
+    return stop("Reviewer session must be distinct from the implementer session");
+  }
+  const sources = [
+    ["per-run-override", perRunOverride],
+    ["project-default", projectDefault],
+    ["client-default", clientDefault],
+  ].filter(([, v]) => v !== null && v !== undefined);
+  if (sources.length === 0) return stop("Missing role client/model configuration");
+  if (perRunOverride && projectDefault && perRunOverride.contradictsAuthority === true) {
+    return stop("Contradictory role configuration binding");
+  }
+  const [configurationSource, selected] = sources[0];
+  if (!selected || !text(selected.client) || !text(selected.model) || !text(selected.provider)) {
+    return stop("Incomplete role client/provider/model binding");
+  }
+  const record = records?.[selected.client];
+  if (!isRecordQualified(record, selected.client)) {
+    return stop(`Selected client ${selected.client} lacks a verified qualified adapter record; no fallback permitted`);
+  }
+  if (role !== "orchestrator" && (!Array.isArray(record.roles) || !record.roles.includes(role))) {
+    return stop(`Client ${selected.client} is not qualified for role ${role}`);
+  }
+  if (Array.isArray(restrictions.allowedClients) && !restrictions.allowedClients.includes(selected.client)) {
+    return stop("Selected client violates project client restrictions");
+  }
+  if (Array.isArray(restrictions.allowedModels) && !restrictions.allowedModels.includes(selected.model)) {
+    return stop("Selected model violates project model restrictions");
+  }
+  if (Array.isArray(restrictions.allowedProviders) && !restrictions.allowedProviders.includes(selected.provider)) {
+    return stop("Selected provider violates project provider restrictions");
+  }
+  if (restrictions.requireDistinctModels === true && role === "reviewer" && text(restrictions.implementerModel) &&
+      selected.model === restrictions.implementerModel) {
+    return stop("Project policy requires distinct implementer and reviewer models");
+  }
+  if (!effectiveReadback || effectiveReadback.verified !== true ||
+      effectiveReadback.credentialsRead !== false || effectiveReadback.aliasOnly !== false ||
+      effectiveReadback.entitlementOnly !== false || effectiveReadback.globalDefaultsModified !== false ||
+      effectiveReadback.client !== selected.client || !versionInRange(effectiveReadback.version, record.versionRange) ||
+      effectiveReadback.provider !== selected.provider || effectiveReadback.model !== selected.model ||
+      effectiveReadback.session !== session) {
+    return stop("Unverified or mismatched effective client/version/provider/model/session identity");
+  }
+  if (selected.client === "hermes") {
+    if (!text(selected.profile) || !text(selected.cliMode) || hermesFrontmatter?.selectsProfileImplicitly === true) {
+      return stop("Hermes role requires explicit launch-bound profile and CLI mode; frontmatter is declarative only");
+    }
+  } else if (selected.usesHermesProfile === true || effectiveReadback.usesHermesProfile === true) {
+    return stop("External CLI role must not claim to use, configure or inherit a Hermes profile");
+  }
+  return {
+    action: "bound",
+    role,
+    client: selected.client,
+    version: effectiveReadback.version,
+    provider: effectiveReadback.provider,
+    model: effectiveReadback.model,
+    session,
+    configurationSource,
+    configurationScope: "launch-scoped",
+    readOnly: role !== "implementer" && role !== "orchestrator",
+    usesHermesProfile: selected.client === "hermes",
+    profile: selected.client === "hermes" ? selected.profile : null,
+    herdrRequired: false,
+    fallbackUsed: false,
+  };
+}

@@ -2,7 +2,7 @@ import { changeName, charterReadOnlyBoundary } from "./review-schemas.mjs";
 export { charterReadOnlyBoundary, createReviewValidation } from "./review-schemas.mjs";
 import { directReviewClients } from "./agent-role-adapters.mjs";
 import { validatePlanningInputs } from "./planning-inventory.mjs";
-import { CANDIDATE_RECORDS, isRecordQualified, versionInRange } from "./terminal-adapters.mjs";
+import { CANDIDATE_RECORDS, isRecordQualified } from "./terminal-adapters.mjs";
 // Pure packet/evidence checks plus re-exported adapter handoff/supervision helpers.
 // Pure core functions do no client launch or process control; adapter execution lives in terminal-adapters.mjs.
 // No Git or task-progress writes; inputs are retained observations, not authenticated grants.
@@ -24,6 +24,7 @@ export {
   superviseWorkerLaunch,
   verifyHermesProfilePreparation,
   versionInRange,
+  resolveRoleConfiguration,
 } from "./terminal-adapters.mjs";
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
@@ -304,84 +305,4 @@ export function convergenceDecision({ record, authority, preflight, launchFailur
   const decision = planningCorrection({ goal: record.goal, frozen: false, finding, currentInputs, authorizedPaths, cumulativeCycles: record.cumulativeCycles, repeated, contradictory });
   if (decision.action !== 'apply-validate-review') return stop('Correction is not authorized and routine');
   return { action: decision.action, cumulativeCycles: decision.cumulativeCycles, authority: authorityResult };
-}
-
-export function resolveRoleConfiguration({
-  role, orchestratorSession, implementerSession = null, session,
-  perRunOverride = null, projectDefault = null, clientDefault = null,
-  restrictions = {}, records = CANDIDATE_RECORDS, effectiveReadback,
-  hermesFrontmatter = null,
-}) {
-  const stop = (reason) => ({ action: "stop", reason, fallbackUsed: false });
-  if (!["orchestrator", "implementer", "reviewer", "approach-reviewer"].includes(role)) return stop("Invalid role");
-  if (!text(session) || (role !== "orchestrator" && (!text(orchestratorSession) || session === orchestratorSession))) {
-    return stop("Worker role requires a fresh session distinct from the orchestrator");
-  }
-  if (role === "reviewer" && (!text(implementerSession) || session === implementerSession)) {
-    return stop("Reviewer session must be distinct from the implementer session");
-  }
-  const sources = [
-    ["per-run-override", perRunOverride],
-    ["project-default", projectDefault],
-    ["client-default", clientDefault],
-  ].filter(([, v]) => v !== null && v !== undefined);
-  if (sources.length === 0) return stop("Missing role client/model configuration");
-  if (perRunOverride && projectDefault && perRunOverride.contradictsAuthority === true) {
-    return stop("Contradictory role configuration binding");
-  }
-  const [configurationSource, selected] = sources[0];
-  if (!selected || !text(selected.client) || !text(selected.model) || !text(selected.provider)) {
-    return stop("Incomplete role client/provider/model binding");
-  }
-  const record = records?.[selected.client];
-  if (!isRecordQualified(record, selected.client)) {
-    return stop(`Selected client ${selected.client} lacks a verified qualified adapter record; no fallback permitted`);
-  }
-  if (role !== "orchestrator" && (!Array.isArray(record.roles) || !record.roles.includes(role))) {
-    return stop(`Client ${selected.client} is not qualified for role ${role}`);
-  }
-  if (Array.isArray(restrictions.allowedClients) && !restrictions.allowedClients.includes(selected.client)) {
-    return stop("Selected client violates project client restrictions");
-  }
-  if (Array.isArray(restrictions.allowedModels) && !restrictions.allowedModels.includes(selected.model)) {
-    return stop("Selected model violates project model restrictions");
-  }
-  if (Array.isArray(restrictions.allowedProviders) && !restrictions.allowedProviders.includes(selected.provider)) {
-    return stop("Selected provider violates project provider restrictions");
-  }
-  if (restrictions.requireDistinctModels === true && role === "reviewer" && text(restrictions.implementerModel) &&
-      selected.model === restrictions.implementerModel) {
-    return stop("Project policy requires distinct implementer and reviewer models");
-  }
-  if (!effectiveReadback || effectiveReadback.verified !== true ||
-      effectiveReadback.credentialsRead !== false || effectiveReadback.aliasOnly !== false ||
-      effectiveReadback.entitlementOnly !== false || effectiveReadback.globalDefaultsModified !== false ||
-      effectiveReadback.client !== selected.client || !versionInRange(effectiveReadback.version, record.versionRange) ||
-      effectiveReadback.provider !== selected.provider || effectiveReadback.model !== selected.model ||
-      effectiveReadback.session !== session) {
-    return stop("Unverified or mismatched effective client/version/provider/model/session identity");
-  }
-  if (selected.client === "hermes") {
-    if (!text(selected.profile) || !text(selected.cliMode) || hermesFrontmatter?.selectsProfileImplicitly === true) {
-      return stop("Hermes role requires explicit launch-bound profile and CLI mode; frontmatter is declarative only");
-    }
-  } else if (selected.usesHermesProfile === true || effectiveReadback.usesHermesProfile === true) {
-    return stop("External CLI role must not claim to use, configure or inherit a Hermes profile");
-  }
-  return {
-    action: "bound",
-    role,
-    client: selected.client,
-    version: effectiveReadback.version,
-    provider: effectiveReadback.provider,
-    model: effectiveReadback.model,
-    session,
-    configurationSource,
-    configurationScope: "launch-scoped",
-    readOnly: role !== "implementer" && role !== "orchestrator",
-    usesHermesProfile: selected.client === "hermes",
-    profile: selected.client === "hermes" ? selected.profile : null,
-    herdrRequired: false,
-    fallbackUsed: false,
-  };
 }
