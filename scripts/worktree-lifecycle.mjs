@@ -451,7 +451,8 @@ function removeVerifiedWorktree(paths, branch, inventory, remove, removeDirector
               removeDirectory(file);
               continue;
             }
-            // Never change permissions through a hard link to another checkout.
+            // Check for a single-link regular file before chmod and recheck removalIdentity
+            // afterward to detect concurrent swaps. The path-based chmod is not atomic.
             if (process.platform === "win32" && info.isFile() && info.nlink === 1n && !(info.mode & 0o200n)) {
               chmodSync(file, 0o666);
               const current = checkedPath(file, { bigint: true });
