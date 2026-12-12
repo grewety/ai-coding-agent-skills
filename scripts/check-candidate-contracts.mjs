@@ -31,9 +31,60 @@ export function filesBelow(directory, prefix = "") {
     });
 }
 
+const scriptMaximum = 50_000;
+const scriptWarning = 46_000;
+
+function checkAgentLimits(repo, fail, read) {
+  const maximum = scriptMaximum.toLocaleString("en-US");
+  const warning = scriptWarning.toLocaleString("en-US");
+  const delivery = "46";
+  const reviewer = "45";
+  const wiki = "38";
+  const packageLimits = new Map([
+    ["skills/software-development/AGENTS.md", delivery],
+    ["skills/autonomous-ai-agents/AGENTS.md", reviewer],
+    ["skills/delivery-operations/AGENTS.md", wiki],
+  ]);
+  const required = new Map([
+    ["AGENTS.md", [`OpenSpec Delivery at ${delivery} packaged files`, `reviewer package at ${reviewer} packaged files`,
+      `wiki delivery sync [^ ]+ in delivery-operations [^ ]+ at ${wiki} packaged files`,
+      `warn at ${warning} bytes and fail above ${maximum} bytes`]],
+    ["skills/software-development/AGENTS.md", [`OpenSpec Delivery at ${delivery} packaged files`, `each script at ${maximum} bytes`,
+      `headroom warning at ${warning} bytes`]],
+    ["skills/autonomous-ai-agents/AGENTS.md", [`reviewer ships at most ${reviewer} files`, `every script is at most ${maximum} bytes`,
+      `warn at ${warning}`]],
+  ]);
+  const files = ["AGENTS.md"];
+  for (const entry of readdirSync(path.join(repo, "skills"), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const file = `skills/${entry.name}/AGENTS.md`;
+    if (lstatSync(safePath(repo, file), { throwIfNoEntry: false })) files.push(file);
+  }
+  for (const file of files.sort()) {
+    const source = read(repo, file).replace(/\s+/g, " ");
+    for (const limit of required.get(file) ?? []) {
+      if (!new RegExp(limit + "\\b", "i").test(source)) fail(`${file}: missing required limit ${limit}`);
+    }
+    const stale = source.match(/\b(?:42,000|41,500|37,500|38,500)\b/);
+    if (stale) fail(`${file}: stale cap ${stale[0]}`);
+    const counts = /\b(?:(\d+) packaged files|at most (\d+) files)\b/gi;
+    const allowed = packageLimits.has(file) ? [packageLimits.get(file)] : [...packageLimits.values()];
+    for (const [phrase, packaged, plain] of source.matchAll(counts)) {
+      const count = packaged ?? plain;
+      if (!allowed.includes(count)) fail(`${file}: invalid package limit "${phrase}", expected ${allowed.join(" or ")}`);
+    }
+    const thresholds = /\b(warn(?:ing)? at|fail above|scripts? (?:is )?at(?: most)?) (\d+(?:,\d{3})?)\b/gi;
+    for (const [, label, value] of source.matchAll(thresholds)) {
+      const expected = /^warn/i.test(label) ? warning : maximum;
+      if (value !== expected) fail(`${file}: ${label} ${value}, expected script limit ${expected}`);
+    }
+  }
+}
+
 export function checkStaticContracts(repo, fail, read) {
   const reviewerRoot = "skills/autonomous-ai-agents/autonomous-implementation-review";
   const deliveryRoot = "skills/software-development/openspec-delivery";
+  checkAgentLimits(repo, fail, read);
   const check = (file, required, forbidden = []) => {
     const source = read(repo, file);
     for (const pattern of required) {
@@ -87,9 +138,9 @@ export function checkByteCaps(repo, { fail, warn }) {
   for (const [directory, pattern, maximum, headroom] of [
     ["scripts", directScript, Infinity, 49500],
     ["openspec/specs", /\/spec\.md$/, 45000, 38250],
-    ["skills/software-development/openspec-delivery/scripts", directScript, 50_000, 46_000],
-    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts", /^[^/]+\.(?:mjs|py)$/, 50_000, 46_000],
-    ["skills/delivery-operations/wiki-delivery-sync/scripts", directScript, 50_000, 46_000],
+    ["skills/software-development/openspec-delivery/scripts", directScript, scriptMaximum, scriptWarning],
+    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts", /^[^/]+\.(?:mjs|py)$/, scriptMaximum, scriptWarning],
+    ["skills/delivery-operations/wiki-delivery-sync/scripts", directScript, scriptMaximum, scriptWarning],
   ]) {
     const root = path.join(repo, directory);
     if (directory.startsWith("skills/") && !lstatSync(root, { throwIfNoEntry: false })) continue;

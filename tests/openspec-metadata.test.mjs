@@ -144,6 +144,22 @@ test("a named normative switch in the delta preamble stays out of the projected 
   }
 });
 
+test("preamble indentation starts code after headings and thematic breaks but continues paragraphs", () => {
+  const annotation = "<!-- switch-normative: Example -->";
+  const check = prefix => modifiedSpecFailures("It MUST log.", "It SHALL log.", {
+    preamble: prefix + annotation + "\n\n",
+  });
+  const expected = ["Introduced normative keyword SHALL; use MUST as in the base requirement or add " + annotation];
+  for (const boundary of ["# Preamble", "### Notes", "   ######\tNotes", "---", "***", "___", "- - -", "  *\t* * "]) {
+    for (const indent of ["    ", "\t", "   \t", "    example\n    "]) {
+      assert.deepEqual(check(boundary + "\n" + indent), expected, JSON.stringify({ boundary, indent }));
+    }
+  }
+  for (const paragraph of ["Normal prose", "#NoSpace", "####### Notes", "* - *"]) {
+    assert.deepEqual(check(paragraph + "\n    "), [], paragraph);
+  }
+});
+
 test("unclosed backticks cannot hide normative keywords or falsify only counts across lines", () => {
   const normative = ["Introduced normative keyword MUST; use SHALL as in the base requirement or add <!-- switch-normative: Example -->"];
   const only = ["Dropped 'only' in requirement body; restore it or add <!-- drop-only: Example -->"];
