@@ -26,6 +26,19 @@ const annotationName = name => prose(name, "").trim();
 const formattingBlocks = text => scenarios(text.replace(inlineMarkup, markup =>
   markup.startsWith("<!--") && markup.includes("\n") ? "<!---->" : markup));
 
+function preambleAnnotations(text) {
+  const lines = text.split(/^##[ \t]/m, 1)[0].split("\n");
+  let canIndent = true;
+  const proseLines = lines.map(line => {
+    if (canIndent && /^(?: {4}| {0,3}\t)/.test(line)) return "";
+    canIndent = !line.trim();
+    return line;
+  });
+  const examples = /<pre(?=[\s>])[\s\S]*?(?:<\/pre\s*>|$)/;
+  const markup = new RegExp(inlineMarkup.source + "|" + examples.source, "gi");
+  return new Set(proseLines.join("\n").match(markup));
+}
+
 function uniqueHeadings(blocks, normalize) {
   const headings = new Map();
   for (const key of blocks.keys()) {
@@ -50,7 +63,7 @@ const preservesUncertain = text => text.split(/;|[.!?]\s+|\n(?=\s*[-*+] |\n)/).s
 export function checkModifiedSpecSemantics(base, delta, path, { fail, formatting = true }) {
   const prior = specRequirements(withoutFences(base), /^##[ \t]+Requirements[ \t#]*$/im);
   const incoming = withoutFences(delta);
-  const preamble = new Set(incoming.split(/^##[ \t]/m, 1)[0].match(inlineMarkup));
+  const preamble = preambleAnnotations(incoming);
   let clean = true;
   for (const [name, body] of specRequirements(incoming, /^##[ \t]+MODIFIED Requirements[ \t#]*$/im)) {
     if (!name || !prior.has(name)) continue;
@@ -84,7 +97,11 @@ export function checkModifiedSpecSemantics(base, delta, path, { fail, formatting
         let key = scenario;
         if (scenario && !formatted.has(scenario)) {
           const normalized = formattingName(scenario);
-          if (!baseKeys.get(normalized) || !keys.get(normalized)) continue;
+          if (!keys.has(normalized)) continue;
+          if (baseKeys.get(normalized) === null || keys.get(normalized) === null) {
+            reject("Ambiguous renamed scenario heading: " + scenario);
+            continue;
+          }
           key = keys.get(normalized);
         }
         const next = formatted.get(key);
