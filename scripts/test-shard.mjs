@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../tests/test-shards.mjs";
+import { scriptTokens, unquote } from "./matrix-parity.mjs";
 
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
@@ -519,15 +520,25 @@ export function testChildEnvironment(env, platform = process.platform, exists = 
   return { ...env, [key]: env[key] + ";" + bin };
 }
 
-async function suiteHint(inventory, name) {
+function referencesHelper(source, name) {
+  const tokens = scriptTokens(source);
+  const at = index => tokens[index]?.value;
+  return tokens.some(({ value }, index) => {
+    if (unquote(value) !== "./" + name) return false;
+    if (at(index - 1) === "from" || at(index - 1) === "import") return true;
+    return at(index - 2) === "import" && at(index - 1) === "(" && [")", ","].includes(at(index + 1));
+  });
+}
+
+export async function suiteHint(inventory, name, read = readClosed) {
   if (!/^[\w.-]+\.mjs$/.test(name)) return "";
+  if (!regularFile(fileURLToPath(new URL("../tests/" + name, import.meta.url)))) return "";
   const suites = [];
   for (const suite of inventory) {
     const file = fileURLToPath(new URL("../tests/" + suite, import.meta.url));
     try {
-      const source = (await readClosed(file)).toString("utf8");
-      const imports = source.matchAll(/^\s*import\s+(?:[\w$*,{}\s]+?\s+from\s+)?["']\.\/([^"']+)["']/gm);
-      if (Array.from(imports).some(match => match[1] === name)) suites.push("tests/" + suite);
+      const source = (await read(file)).toString("utf8");
+      if (referencesHelper(source, name)) suites.push("tests/" + suite);
     } catch {
       // An unreadable suite must not mask the selection error.
     }
