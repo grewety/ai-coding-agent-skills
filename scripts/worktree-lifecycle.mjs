@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import {
-  constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync,
+  chmodSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync,
   renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -447,8 +447,17 @@ function removeVerifiedWorktree(paths, branch, inventory, remove, removeDirector
           for (const [file, identity] of remaining) {
             const info = checkedPath(file, { bigint: true });
             if (removalIdentity(info) !== identity) throw new Error(`Worktree entry changed: ${file}`);
-            if (info.isDirectory()) removeDirectory(file);
-            else unlinkSync(file);
+            if (info.isDirectory()) {
+              removeDirectory(file);
+              continue;
+            }
+            // Never change permissions through a hard link to another checkout.
+            if (process.platform === "win32" && info.isFile() && info.nlink === 1n && !(info.mode & 0o200n)) {
+              chmodSync(file, 0o666);
+              const current = checkedPath(file, { bigint: true });
+              if (removalIdentity(current) !== identity) throw new Error(`Worktree entry changed: ${file}`);
+            }
+            unlinkSync(file);
           }
           if (removalIdentity(checkedPath(worktree, { bigint: true })) !== inventory.get(worktree)) {
             throw new Error(`Worktree root changed: ${worktree}`);
@@ -460,12 +469,14 @@ function removeVerifiedWorktree(paths, branch, inventory, remove, removeDirector
       remove(repo, "worktree", "remove", "--", worktree);
       return;
     } catch (error) {
-      const detail = error?.stderr?.toString().trim() || error?.message || String(error);
-      const reason = `${error?.code ?? ""} ${detail}`.trim();
-      if (!/\b(?:EACCES|EBUSY|EPERM|ENOTEMPTY|Permission denied|Directory not empty|Device or resource busy)\b/i.test(reason)) {
+      const stderr = error?.stderr?.toString().trim() ?? "";
+      if (!["EACCES", "EBUSY", "EPERM", "ENOTEMPTY"].includes(error?.code) &&
+          !/(?:^|:\s*)(?:EACCES|EBUSY|EPERM|ENOTEMPTY|Permission denied|Directory not empty|Device or resource busy)$/im.test(stderr)) {
         throw error;
       }
       if (attempt === delays.length) {
+        const detail = stderr || error?.message || String(error);
+        const reason = `${error?.code ?? ""} ${detail}`.trim();
         const action = residual ? "Residual cleanup" : "Git worktree removal";
         throw new Error(`${action} for ${worktree} failed after ${attempt + 1} attempts: ${reason}`, { cause: error });
       }

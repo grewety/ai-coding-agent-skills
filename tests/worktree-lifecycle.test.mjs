@@ -954,7 +954,7 @@ test("retire retries residual cleanup after deregistration before deleting the b
   const delays = [];
   const remove = () => {
     deregister(repo, worktree);
-    throw new Error("Permission denied");
+    throw Object.assign(new Error("Git failed"), { code: "EACCES" });
   };
   let attempts = 0;
   const removeDirectory = directory => {
@@ -969,6 +969,37 @@ test("retire retries residual cleanup after deregistration before deleting the b
   assert.equal(git(repo, "branch", "--list", "topic"), "");
 });
 
+test("retire clears a read-only residual file on the first cleanup pass", async t => {
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const { repo, worktree } = fixture(t);
+  git(repo, "worktree", "add", "-b", "topic", worktree);
+  const file = path.join(worktree, ".gitignore");
+  fs.chmodSync(file, 0o444);
+  const unlink = fs.unlinkSync;
+  let inspected = false;
+  const mock = t.mock.method(fs, "unlinkSync", target => {
+    if (target === file) {
+      inspected = true;
+      if (process.platform === "win32") assert.ok(fs.statSync(file).mode & 0o200);
+    }
+    return unlink(target);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const delays = [];
+  const remove = () => {
+    deregister(repo, worktree);
+    throw Object.assign(new Error("busy"), { code: "EBUSY" });
+  };
+  retireWorktree({ repo, worktree, remove, wait: ms => delays.push(ms) });
+  assert.ok(inspected);
+  assert.deepEqual(delays, [50]);
+  assert.equal(fs.existsSync(worktree), false);
+});
+
 test("retire bounds transient retries and stops immediately on permanent errors", async t => {
   const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
   const { repo, worktree } = fixture(t);
@@ -977,6 +1008,9 @@ test("retire bounds transient retries and stops immediately on permanent errors"
   const wait = ms => delays.push(ms);
   const locked = () => { throw new Error("worktree is locked"); };
   assert.throws(() => retireWorktree({ repo, worktree, remove: locked, wait }), /worktree is locked/);
+  const refusal = new Error(`Worktree contents changed: ${path.join(worktree, "EPERM")}`);
+  const refuse = () => { throw refusal; };
+  assert.throws(() => retireWorktree({ repo, worktree, remove: refuse, wait }), error => error === refusal);
   assert.deepEqual(delays, []);
   const cause = Object.assign(new Error("busy"), { code: "EPERM" });
   const remove = () => { throw cause; };
@@ -994,13 +1028,15 @@ test("retire refuses new files in a deregistered checkout", async t => {
   const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
   const { repo, worktree } = fixture(t);
   git(repo, "worktree", "add", "-b", "topic", worktree);
-  const extra = path.join(worktree, "new.txt");
+  const extra = path.join(worktree, "EPERM");
+  const delays = [];
   const remove = () => {
     deregister(repo, worktree);
     fs.writeFileSync(extra, "keep");
-    throw new Error("Permission denied");
+    throw Object.assign(new Error("Git failed"), { code: "EACCES" });
   };
-  assert.throws(() => retireWorktree({ repo, worktree, remove, wait() {} }), /changed/);
+  assert.throws(() => retireWorktree({ repo, worktree, remove, wait: ms => delays.push(ms) }), /contents changed/);
+  assert.deepEqual(delays, [50]);
   assert.equal(fs.readFileSync(extra, "utf8"), "keep");
   assert.equal(git(repo, "branch", "--list", "topic"), "topic");
 });
@@ -1013,7 +1049,7 @@ test("retire leaves a replacement directory at the deregistered path intact", as
     fs.renameSync(worktree, worktree + "-original");
     git(repo, "worktree", "prune", "--expire=now");
     fs.mkdirSync(worktree);
-    throw new Error("Permission denied");
+    throw Object.assign(new Error("Git failed"), { code: "EACCES" });
   };
   assert.throws(() => retireWorktree({ repo, worktree, remove, wait() {} }), /root changed/);
   assert.ok(fs.statSync(worktree).isDirectory());
