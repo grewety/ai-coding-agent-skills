@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reject unsafe drift summaries and quote checked findings in Later briefs.
+  `wiki-delivery-sync` 1.17.1 and `release-train-supervisor` 1.15.1
+  (`delivery-operations` 1.24.1) clarify audit activation and how to cite missing behavior.
+
 - Require the Delivery byte ceiling to track every reduction. Record the
   planning rubric on Hermes and Pi launches in `autonomous-implementation-review`
   0.38.24 (`autonomous-orchestration` 1.28.24) and preserve earlier evidence.

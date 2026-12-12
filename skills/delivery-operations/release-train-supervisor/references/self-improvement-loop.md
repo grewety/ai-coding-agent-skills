@@ -57,6 +57,9 @@ Use `--all-specs` only with explicit full-sweep approval.
    lacks a requirement (`code-ahead`), or where the two disagree
    (`contradiction`). Require a concise summary and repo-relative path:line
    citations on both sides. Check each claim against the pinned files.
+   For `spec-ahead`, cite the requirement and a real line in the tracked
+   file or module where the missing behavior belongs, such as the entry point
+   that should handle the option. Omit local paths and usernames from summaries.
    Reuse the same lowercase kebab-case key for the same divergence across
    waves. Set `confirmed` only after verification. Retain uncertainty for
    inspection and route governance decisions to a human.
