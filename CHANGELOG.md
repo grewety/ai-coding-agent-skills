@@ -2,14 +2,17 @@
 
 ## Unreleased
 
+- Recover byte headroom in reviewer spend, preflight, worktree, and input
+  handling through in-file consolidation. Update
+  `autonomous-implementation-review` to 0.38.15 and
+  `autonomous-orchestration` to 1.28.15.
+
 - Bring protected finish, delivery preflight, and delivery CLI below 40,000 bytes
   through in-file consolidation. Update OpenSpec Delivery and its Claude
   development bundle to 1.24.17.
 
 - Bring orchestration core, review runtime, and terminal adapter scripts below
-  40,000 bytes through in-file consolidation. Update
-  `autonomous-implementation-review` to 0.38.14 and
-  `autonomous-orchestration` to 1.28.14.
+  40,000 bytes through in-file consolidation.
 
 - Recover byte headroom in worker handoff, Direct-CLI adapters, review
   preflight and native reviewer supervision. Update
