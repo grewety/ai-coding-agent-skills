@@ -14,7 +14,8 @@ import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPath
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
 import { filesBelow, inside, safePath } from "../scripts/check-candidate-contracts.mjs";
 import { checkFixtureDurationParity } from "../scripts/fixture-duration-parity.mjs";
-import { checkRecursiveCleanupRetries as scanRecursiveCleanup } from "../scripts/recursive-cleanup-check.mjs";
+import { scriptTokens } from "../scripts/matrix-parity.mjs";
+import { checkRecursiveCleanupRetries as scanRecursiveCleanup, scriptCallbackRanges } from "../scripts/recursive-cleanup-check.mjs";
 import { firstUndeclaredIdentifier } from "../scripts/script-static-scope.mjs";
 import { checkModifiedSpecSemantics as directLint } from "../scripts/spec-semantic-lint.mjs";
 
@@ -1386,6 +1387,26 @@ test("Delivery preflight limits include unpublished regular files and all script
   ]);
 });
 
+test("callback ranges preserve named function expressions in multiline class fields", () => {
+  for (const prefix of ["function", "async function"]) {
+    const tokens = scriptTokens(`class X { x = ${prefix}\n name(file) { return readFileSync(file); } }`);
+    assert.deepEqual(scriptCallbackRanges(tokens, true), [{
+      start: tokens.findIndex(token => token.value === prefix.split(" ")[0]),
+      body: tokens.findIndex(token => token.value === "return") - 1,
+      end: tokens.length - 2,
+      parameters: new Set(["file"]),
+    }]);
+  }
+});
+
+test("callback ranges exclude member access from the for-of brace heuristic", () => {
+  // Recovery inputs put a brace immediately after a property inside the loop head.
+  for (const access of [".", "?."]) {
+    const tokens = scriptTokens(`for (holder${access}of\n{ if (file) { readFileSync(file); } }; ;) {}`);
+    assert.deepEqual(scriptCallbackRanges(tokens, true), []);
+  }
+});
+
 test("candidate preflight warns only for added packaged script path wrappers", async t => {
   const { repo, put } = await fixture(t);
   const git = (...args) => execFileSync("git", [
@@ -1430,6 +1451,8 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     'const quietObject = { m() { if (file) { readFileSync(file); } } };',
     'class QuietMethod { x = 1\n  m() { if (file) { readFileSync(file); } } }',
     'const of = file; of\n{ if (file) { readFileSync(file); } }',
+    'file.of\n{ if (file) { readFileSync(file); } }',
+    'file?.of\n{ if (file) { readFileSync(file); } }',
     '',
   ].join("\n");
   await put(script, safeChange);
@@ -1467,10 +1490,11 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     '}',
     'const spread = { ...{ if(file) { return readFileSync(file); } } };',
     'for (const k of { [sym](file) { return readFileSync(file); } }) {}',
-    '0 < { "less"(file) { return readFileSync(file); } };',
-    '0 > { [sym](file) { return readFileSync(file); } };',
+    // The brace follows < or > for strict comparisons and = for inclusive comparisons.
+    '0 < { if(file) { return readFileSync(file); } };',
+    '0 > { if(file) { return readFileSync(file); } };',
     '0 <= { if(file) { return readFileSync(file); } };',
-    '0 >= { "greaterOrEqual"(file) { return readFileSync(file); } };',
+    '0 >= { if(file) { return readFileSync(file); } };',
     'class FieldASI {',
     '  x = 1',
     '  if(file) { return readFileSync(file); }',
@@ -1481,6 +1505,12 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     '  w = 3',
     '  async ["read"](file) { return readFileSync(file); }',
     '}',
+    'for await (const k of { m(file) { return readFileSync(file); } }) {}',
+    'for await (const k of { if(file) { return readFileSync(file); } }) {}',
+    'class FieldFunction { x = function',
+    '  name(file) { return readFileSync(file); } }',
+    'class FieldProperty { x = file?.of',
+    '  if(file) { return readFileSync(file); } }',
     '',
   ].join("\n"));
   git("add", script);
@@ -1501,7 +1531,8 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     [24, "readFileSync"], [25, "writeFileSync"], [26, "readFileSync"],
     [28, "readFileSync"], [29, "readFileSync"], [30, "readFileSync"], [31, "readFileSync"],
     [32, "readFileSync"], [33, "readFileSync"], [36, "readFileSync"], [38, "readFileSync"],
-    [40, "readFileSync"], [42, "readFileSync"],
+    [40, "readFileSync"], [42, "readFileSync"], [44, "readFileSync"], [45, "readFileSync"],
+    [47, "readFileSync"], [49, "readFileSync"],
   ].map(([offset, sink]) => `${script}:${firstWrapperLine + offset}: ${sink}`);
   expected.push(`${skill}/scripts/untracked.mjs:2: readFile`);
   assert.deepEqual(sinkWarnings(result).map(({ message }) => message),
