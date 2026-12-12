@@ -376,3 +376,184 @@ export function extractBriefDependencies(data, body, project, wave) {
   }
   return deps;
 }
+
+const IGNORED_SCOPE_TOKENS = new Set([
+  "win32", "darwin", "linux", "now", "next", "later", "parked", "shipped", "brief", "active",
+  "frozen", "executing", "implementing", "observation", "true", "false", "null", "none", "json",
+  "ok", "fail", "warn", "working", "ready", "blocked", "done", "tasks.md", "proposal.md",
+  "design.md", "spec.md", "SKILL.md", "STATE.md", "SHIPPED.md", "corrections.md",
+  "driver-handover.json", "supervisor-decision.json", "host.json", "receipt.json", "status.json",
+  "result.json", "report.md", "request.md",
+]);
+
+const KNOWN_ROOT_FILES = new Set([
+  "AGENTS.md", "README.md", "GLOSSARY.md", "package.json", "hot.md", "index.md", "log.md",
+]);
+
+export function readGoalContract(text) {
+  let fence = null;
+  let contract = null;
+  for (const line of text.split(/\r?\n/)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (!fence.lines && marker && marker[1][0] === "`" && marker[2].trim().startsWith("openspec-goal-contract")) {
+        throw new Error("Invalid nested goal contract fence");
+      }
+      if (marker && marker[1][0] === fence.marker[0] && marker[1].length >= fence.marker.length && !marker[2].trim()) {
+        if (fence.lines) contract = fence.lines.join("\n");
+        fence = null;
+      } else {
+        fence.lines?.push(line);
+      }
+    } else if (marker && (marker[1][0] === "~" || !marker[2].includes("`"))) {
+      const info = marker[2].trim();
+      const goal = info.startsWith("openspec-goal-contract");
+      if (goal && (info !== "openspec-goal-contract" || contract !== null)) throw new Error("Invalid or multiple goal contract fences");
+      fence = { marker: marker[1], lines: goal ? [] : null };
+    }
+  }
+  if (fence?.lines) throw new Error("Invalid goal contract fence");
+  return contract;
+}
+
+export function extractMarkdownSection(body, headingName) {
+  const lines = body.replace(/\r\n/g, "\n").split("\n");
+  const startRe = new RegExp(`^##\\s+${headingName}\\b`, "i");
+  let active = false;
+  let fenced = false;
+  const collected = [];
+  for (const line of lines) {
+    if (/^(```|~~~)/.test(line.trim())) {
+      fenced = !fenced;
+      if (active) collected.push(line);
+      continue;
+    }
+    if (!fenced && /^##\s+/.test(line)) {
+      if (active) break;
+      if (startRe.test(line)) active = true;
+      continue;
+    }
+    if (active) collected.push(line);
+  }
+  return collected.join("\n");
+}
+
+export function extractBacktickSpans(text) {
+  const spans = [];
+  let fenced = false;
+  for (const line of text.split("\n")) {
+    if (/^(```|~~~)/.test(line.trim())) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    for (const match of line.matchAll(/`([^`\n]+)`/g)) {
+      spans.push(match[1].trim());
+    }
+  }
+  return spans;
+}
+
+export function resolveScopeToken(rawSpan, repoContext) {
+  if (!rawSpan) return [];
+  let candidate = rawSpan.trim();
+  if (/\s/.test(candidate)) {
+    const parts = candidate.split(/\s+/);
+    if (parts[0] === "node" && parts[1]) {
+      candidate = parts[1];
+    } else if (/\.(?:mjs|cjs|js|ts|py|sh)$/.test(parts[0]) && /^[a-z0-9-]+$/i.test(parts[1] ?? "")) {
+      candidate = parts[0];
+    } else {
+      return [];
+    }
+  }
+
+  const hadTrailingSlash = /[/\\]$/.test(candidate.trim());
+  const norm = normalizeScopePath(candidate);
+  if (!norm) return [];
+  if (IGNORED_SCOPE_TOKENS.has(norm) || IGNORED_SCOPE_TOKENS.has(path.posix.basename(norm))) return [];
+  if (/(?:^|\/)(?:YYYY-MM(?:-DD)?|X\.Y\.Z)(?:\/|$)/.test(norm)) return [];
+
+  if (norm.includes("/")) {
+    const top = norm.split("/")[0];
+    if (
+      repoContext.hasExternalRepo &&
+      repoContext.repoFiles &&
+      (top === "briefs" || top === "logs") &&
+      !repoContext.topDirs.has(top)
+    ) {
+      return [];
+    }
+    return [norm];
+  }
+
+  if (hadTrailingSlash) {
+    if (!repoContext.repoFiles || repoContext.topDirs.has(norm)) return [norm];
+    return [];
+  }
+
+  if (KNOWN_ROOT_FILES.has(norm)) {
+    if (!repoContext.repoFiles || repoContext.repoFiles.has(norm)) return [norm];
+    return [];
+  }
+
+  if (repoContext.skillDirs.has(norm)) {
+    return [repoContext.skillDirs.get(norm)];
+  }
+
+  if (repoContext.filesByBasename.has(norm)) {
+    return repoContext.filesByBasename.get(norm);
+  }
+
+  if (!repoContext.repoFiles && /\.(?:mjs|cjs|js|ts|tsx|jsx|py|sh|rs|go)$/.test(norm)) {
+    return [norm];
+  }
+
+  return [];
+}
+
+export function normalizeScopePath(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().replace(/\\/g, "/");
+  if (!trimmed) return null;
+  if (trimmed.split("/").includes("..")) throw new Error("Unsafe scope path");
+  if (/[\s<>"{}*?:=|]/.test(trimmed)) return null;
+  if (/^(?:[-$~%/]|[A-Za-z]:)/.test(trimmed)) return null;
+  const stripped = trimmed.split("/").filter((part) => part && part !== ".").join("/") || (trimmed === "." ? "." : "");
+  if (!stripped || stripped === ".") {
+    return stripped === "." ? "." : null;
+  }
+  if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(stripped)) return null;
+  if (/^\d+(?:\.\d+)*$/.test(stripped)) return null;
+  return stripped;
+}
+
+export function validSpecKey(key) {
+  return key.split("/").every((component) => /^[a-z0-9][a-z0-9-]*$/.test(component));
+}
+
+export function extractSpecNamesFromText(text) {
+  const specs = new Set();
+  if (!text) return specs;
+  for (const m of text.matchAll(/\bopenspec\/specs\/([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)*?)(?:\/spec\.md|\/)?(?:\.)?(?=$|[#`\s"'“”‘’()[\]{}<>,;:!?*_~])/g)) {
+    specs.add(m[1]);
+  }
+  return specs;
+}
+
+export function collapseRedundantPaths(paths) {
+  const sorted = [...new Set(paths)].sort((a, b) => a.length - b.length || a.localeCompare(b));
+  const kept = [];
+  for (const candidate of sorted) {
+    if (kept.some((parent) => candidate === parent || parent === "." || candidate.startsWith(`${parent}/`))) {
+      continue;
+    }
+    kept.push(candidate);
+  }
+  return kept.sort();
+}
+
+export function pathsOverlap(left, right) {
+  if (left === "." || right === ".") return true;
+  return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+}

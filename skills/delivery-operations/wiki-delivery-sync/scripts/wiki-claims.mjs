@@ -3,7 +3,7 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import {
   atomicWrite, claimSnapshot, fileSnapshot, git, gitValue, githubIdentity, isAncestor,
-  lanes, localGitEnv, matchesBriefIdentity, operatorHandle, refuse, requireCard, requireEvidence, wikiGitObjectId,
+  lanes, localGitEnv, matchesBriefIdentity, refuse, requireCard, requireEvidence, wikiGitObjectId,
   observeProtection, onlineSnapshot, openLedger, parseFrontmatter, privateFile,
   readPrivate, readSnapshot, rosterEdit, runGit, runRosterAction, safeVaultPath, savePrivate,
   selectedOperator, sha256Hex, sleepSync, targetProject, treeEntries,
@@ -12,9 +12,12 @@ import {
 } from "./lib.mjs";
 
 import {
-  blocked, buildRecord, inFlightEvidence, leaseTerms, noncePattern, publicationEvidence, renewable, terminal, validateClaimRecord,
+  claimLog, confirmedReassignment,
+  claimCard, dependencyIds, latestClaim, lookupBrief, projectClaim, validateCheckpoint, validateCustody,
+  blocked, buildRecord, inFlightEvidence, leaseTerms, publicationEvidence, renewable, terminal, validateClaimRecord,
 } from "./wiki-publication-evidence.mjs";
 
+export { claimLog, confirmedReassignment, claimCard, dependencyIds, latestClaim, lookupBrief, projectClaim, validateCheckpoint, validateCustody } from "./wiki-publication-evidence.mjs";
 export { renewalDecision, validateClaimRecord, validShippedBrief } from "./wiki-publication-evidence.mjs";
 export { ClaimRefusal, claimSnapshot, githubClaimProtection, operatorHandle } from "./lib.mjs";
 
@@ -46,37 +49,12 @@ function ledgerRecord(root, tip, id) {
     }
     return validateClaimRecord(record, id, file.slice(prefix.length));
   }).sort((a, b) => a.epoch - b.epoch || a.seq - b.seq);
-  let previous;
-  for (const event of events) {
-    if (!previous || event.epoch !== previous.epoch) {
-      requireEvidence(event.epoch === (previous?.epoch ?? 0) + 1 && event.seq === 1 &&
-        (!previous || event.nonce !== previous.nonce), "Claim epochs are not contiguous");
-    } else {
-      requireEvidence(!terminal.has(previous.state) && event.seq === previous.seq + 1 &&
-        event.owner === previous.owner && event.nonce === previous.nonce &&
-        event.claimed_at === previous.claimed_at && event.lane_at_claim === previous.lane_at_claim &&
-        event.renewed_at >= previous.renewed_at, "Claim history is inconsistent");
-    }
-    previous = event;
-  }
-  return previous ?? null;
+  return latestClaim(events);
 }
 
 function readCheckpoint(ledger, id) {
   const item = readPrivate(ledger.directory, id + ".json");
-  if (!item) return null;
-  const prior = item.pending_prior;
-  const validPending = item.pending_seq === undefined || (Number.isSafeInteger(item.pending_seq) && item.pending_seq > 0 &&
-    item.pending_nonce === item.nonce && Number.isFinite(item.pending_started_at) && operatorHandle.test(item.pending_actor ?? "") &&
-    typeof item.pending_log === "boolean" && (prior === null ||
-      (noncePattern.test(prior?.nonce ?? "") && Number.isSafeInteger(prior?.epoch) && prior.epoch > 0)));
-  requireEvidence(item.schema === 1 && objectId.test(item.expected_oid) && noncePattern.test(item.nonce) &&
-    Number.isSafeInteger(item.epoch) && item.epoch > 0 &&
-    ((item.pending_target_oid === null && item.pending_op === null) ||
-      (objectId.test(item.pending_target_oid) && ["acquire", "renew", "steal", "release", "revoke", "gc", "ship"].includes(item.pending_op) &&
-        validPending)),
-  "Invalid holder checkpoint");
-  return item;
+  return validateCheckpoint(item);
 }
 
 function pathUnchanged(root, base, tip, id) {
@@ -139,23 +117,6 @@ function sharedBriefs(ledger, snapshot, project) {
   return byId;
 }
 
-function lookupBrief(briefs, id, optional = false) {
-  const matches = briefs.get(id);
-  if (!matches && optional) return null;
-  requireEvidence(matches?.length === 1 && matches[0].valid, "Shared brief identity is missing, invalid or ambiguous: " + id);
-  return matches[0];
-}
-
-function dependencyIds(value) {
-  if (value === "none") return [];
-  const ids = [...String(value ?? "").matchAll(/(?:\[\[([\w-]+)(?:\|[^\]]+)?\]\]|([a-z0-9-]+))(?:[,\s]+|$)/g)];
-  const tokens = ids.map((match) => match[1] ?? match[2]);
-  requireEvidence(ids.map((match) => match[0]).join("").trim() === String(value ?? "").trim() &&
-    tokens.length > 0 && tokens.every(validChangeId) && new Set(tokens).size === tokens.length,
-  "depends_on requires distinct full change IDs or none");
-  return tokens;
-}
-
 export function depsSatisfied(ledger, snapshot, project, briefs, id, online) {
   const visiting = new Set();
   const visited = new Map();
@@ -209,33 +170,13 @@ function requireCustody(context, options, {
   live = true, status = leaseStatus(context), workingOwner = context.item.data.owner, allowBootstrap = false,
 } = {}) {
   const owner = selectedOperator(context.project, options);
-  const sharedOwner = context.item.data.owner;
-  if ((workingOwner ?? null) !== (sharedOwner ?? null)) refuse("owner-mismatch", "Working brief owner differs from shared ownership");
-  if (allowBootstrap && !sharedOwner && context.item.lane === "later" && !status.record) return { ...status, needsBootstrap: true };
-  if (sharedOwner !== owner) refuse("owner-mismatch", "Shared brief owner does not match the operator");
-  if (status.record?.owner && status.record.owner !== owner) refuse("foreign-claim", "Claim belongs to another operator");
-  if (!status.held || (live && !status.live) || !renewable.has(status.record?.state)) refuse("claim-lost", "Matching renewable holder custody is unavailable");
-  return status;
+  return validateCustody(context, owner, workingOwner, status, live, allowBootstrap);
 }
 
 function checkDependencies(context, online) {
   const { ledger, snapshot, project, briefs, id } = context;
   const result = depsSatisfied(ledger, snapshot, project, briefs, id, online);
   if (!result.ok) refuse("dependency-blocked", result.blockers.join(", "));
-}
-
-function claimCard(context, operation, successor, owner, state, evidence, publication) {
-  const { snapshot, item, id, project, briefs } = context;
-  const dependents = [...briefs.entries()].filter(([, entries]) => entries.some((entry) => {
-    try { return dependencyIds(entry.data.depends_on).includes(id); } catch { return false; }
-  })).map(([dependent]) => dependent).sort();
-  return {
-    schema: 1, project: project.project, change_id: id, operation, successor, operator: owner,
-    ledger_oid: snapshot.oid, shared_oid: snapshot.sharedOid, brief_sha256: item.digest,
-    record: state.record, evidence,
-    publication: { published: publication.published, branch: publication.branch ?? null, head: publication.head ?? null },
-    dependents,
-  };
 }
 
 function gitObject(ledger, args, index, input, owner) {
@@ -269,14 +210,8 @@ function ledgerCommit(ledger, base, record, actor) {
 }
 
 function logEvent(root, project, id, action, record, oid) {
-  const day = record.renewed_at.slice(0, 10);
-  const file = "logs/" + day.slice(0, 7) + "/" + day + "-" + id + "-" + action + "-" + record.epoch + ".md";
+  const { file, content } = claimLog(project, id, action, record, oid);
   const target = safeVaultPath(root, file);
-  const summary = "Brief claim " + action + " for " + id;
-  const content = [
-    "---", "type: log-entry", "date: " + day, "project: " + project, "summary: " + summary, "---", "",
-    "# Brief claim " + action, "", "Change " + id + " has claim event " + oid + " for " + record.owner + ".", "",
-  ].join("\n");
   if (!existsSync(target)) atomicWrite(target, content, { createOnly: true });
   requireEvidence(readFileSync(target, "utf8").replace(/\r\n/g, "\n") === content, "Claim event note differs; reconcile the published claim");
   return { file, staged: false };
@@ -547,10 +482,7 @@ export function claimProjection(root, projectName, ids, options = {}, fixture) {
         const status = leaseStatus(context);
         const dependencies = depsSatisfied(ledger, snapshot, project, briefs, id, options.online === true);
         const owner = options.owner ?? process.env.WIKI_OPERATOR;
-        const result = !dependencies.ok ? "dependency-blocked" : !status.record ? "available" :
-          status.live ? (status.held && status.record.owner === owner ? "claimed" : "foreign-claim") :
-          renewable.has(status.record.state) ? "expired" : status.record.state;
-        return [id, { ...status, result, dependencies }];
+        return [id, projectClaim(status, dependencies, owner)];
       } catch (error) {
         return [id, { result: error.result ?? "pending-unverifiable", detail: error.message }];
       }
@@ -647,9 +579,7 @@ export function checkOwnerEdits(root, projectName, files, fixture, operator = pr
           continue;
         }
         const card = readPrivate(ledger.directory, "owner-" + id + ".json");
-        if (!sameOwner && card?.operation === "owner" && card.project === projectName && card.change_id === id &&
-            card.shared_oid === snapshot.sharedOid && card.ledger_oid === snapshot.oid && card.brief_sha256 === original.digest &&
-            card.successor === data.owner && card.operator === operator && project.roster?.has(operator) && lane === original.lane) continue;
+        if (!sameOwner && confirmedReassignment(card, projectName, id, snapshot, original, data, operator, project, lane)) continue;
         requireCustody({ ledger, snapshot, id, project, item: original }, { owner: operator });
         if (!sameOwner) refuse("needs-operator-card", "Changing custody requires an operator reassignment card");
       } catch (error) {

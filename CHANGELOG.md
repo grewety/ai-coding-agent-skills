@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Split pure wiki validation and parsing helpers in `wiki-delivery-sync` 1.16.6
+  (`delivery-operations` 1.23.7) while retaining all 38 packaged files.
+
 - Separate PR, UI and spec promotion checks from I/O in `openspec-delivery`
   1.24.22 (`openspec-development` 1.24.22), retaining all 45 packaged files.
 

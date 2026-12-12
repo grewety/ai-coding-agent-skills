@@ -957,8 +957,8 @@ quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 
 Current source versions are delivery 1.24.22 and `openspec-next` 0.11.3 in
 `openspec-development` 1.24.22, and core skill 0.38.19 in
-`autonomous-orchestration` 1.28.19. The `delivery-operations` bundle is 1.23.6,
-Supervisor is 1.14.3, and wiki sync is 1.16.5. Claim-enabled wiki projects use
+`autonomous-orchestration` 1.28.19. The `delivery-operations` bundle is 1.23.7,
+Supervisor is 1.14.3, and wiki sync is 1.16.6. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)
 before publication. OpenSpec task and phase authority retain their own gates.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
