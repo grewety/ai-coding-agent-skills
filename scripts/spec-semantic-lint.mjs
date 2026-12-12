@@ -18,8 +18,10 @@ const prose = (text, comment = " ") => text.replace(/<!--[\s\S]*?-->/g, comment)
 const scenarios = (text, normalizeName) => specBlocks(text, /^####[ \t]*Scenario:[ \t]*(.+)$/gim, normalizeName);
 const startsWithBlankLine = /^\n[ \t]*\n/;
 const inlineMarkup = /<!--[\s\S]*?-->|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g;
+const formattingName = name => prose(name, "<!---->");
+const annotationName = name => prose(name, "").trim();
 const formattingBlocks = text => scenarios(text.replace(inlineMarkup, markup =>
-  markup.startsWith("<!--") && markup.includes("\n") ? "<!---->" : markup), name => prose(name, "<!---->"));
+  markup.startsWith("<!--") && markup.includes("\n") ? "<!---->" : markup), formattingName);
 const normativeKeywords = text => text.replace(inlineMarkup, " ").match(/\b(?:SHALL|MUST)\b/g) ?? [];
 const countOnly = text => (text.replace(inlineMarkup, " ").match(/\bonly\b/gi) ?? []).length;
 const spans = text => [...text.matchAll(/(?<!`)`([^`\n]+)`(?!`)/g)].map(match => match[1]);
@@ -48,11 +50,15 @@ export function checkModifiedSpecSemantics(base, delta, path, { fail, formatting
       const baseFormatted = formattingBlocks(baseBody);
       const formatted = formattingBlocks(body);
       const annotations = body.match(inlineMarkup) ?? [];
+      const statement = formatted.get(null);
+      const requirementName = annotationName(name);
+      const sharedName = formatted.has(formattingName(name)) ||
+        [...formatted.keys()].some(scenario => scenario !== null && annotationName(scenario) === requirementName);
       const baseKeywords = new Set(normativeKeywords(baseFormatted.get(null)));
       const introduced = baseKeywords.has("SHALL") ? "MUST" : "SHALL";
-      const switchAnnotation = "<!-- switch-normative: " + name + " -->";
-      if (baseKeywords.size === 1 && normativeKeywords(formatted.get(null)).includes(introduced) &&
-          !annotations.includes(switchAnnotation)) {
+      const switchAnnotation = "<!-- switch-normative: " + requirementName + " -->";
+      if (baseKeywords.size === 1 && normativeKeywords(statement).includes(introduced) &&
+          !statement.match(inlineMarkup)?.includes(switchAnnotation)) {
         reject("Introduced normative keyword " + introduced +
           "; use " + [...baseKeywords][0] + " as in the base requirement or add " + switchAnnotation);
       }
@@ -62,12 +68,12 @@ export function checkModifiedSpecSemantics(base, delta, path, { fail, formatting
         if (scenario && startsWithBlankLine.test(text) && /\S/.test(text) && !startsWithBlankLine.test(next)) {
           reject("Removed blank line after scenario heading: " + scenario);
         }
-        const target = scenario ?? name;
+        const target = scenario === null ? requirementName : annotationName(scenario);
         const annotation = "<!-- drop-only: " + target + " -->";
         // A shared name requires the annotation in the block whose count drops.
-        const scope = target === name && formatted.has(name) ? next.match(inlineMarkup) ?? [] : annotations;
+        const scope = sharedName && target === requirementName ? next.match(inlineMarkup) ?? [] : annotations;
         if (countOnly(next) < countOnly(text) && !scope.includes(annotation)) {
-          reject("Dropped 'only' in " + (scenario ? "scenario " + scenario : "requirement body") +
+          reject("Dropped 'only' in " + (scenario ? "scenario " + target : "requirement body") +
             "; restore it or add " + annotation);
         }
       }
