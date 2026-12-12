@@ -5,7 +5,7 @@ import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ancestor, changedFiles, checkoutObservation, committedOutputHashes, planning } from "./change-guard.mjs";
-import { withinScope } from "./delivery-control.mjs";
+import { verifyDelegatedAssignment, delegatedRestrictions, delegatedAuthority } from "./delivery-control.mjs";
 import { workerContinuationDecision } from "./delivery-policy.mjs";
 import { readBounded, scopedPath, separate, sha256, stableJson } from "./evidence-retention.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
@@ -109,31 +109,12 @@ export async function readDelegation(input, { context, policy, identity, impleme
   need(process.platform === "win32" ? assignment.windowsCore && inventory["herdr-pane-state.mjs"] : !assignment.windowsCore,
     "Exclusive runtime assignment does not select the supported host route");
   const request = assignment.request;
-  const id = request.identity;
   const repository = state.repositoryIdentity(identity.workspace);
   need([input.repo, identity.workspace, ...request.evidenceRoots, registry].every((root) =>
     separate(root, selected.assignment.path) && separate(root, scripts)), "Runtime or assignment overlaps protected or mutable state");
-  need(id.change === identity.change && id.workspace === identity.workspace && id.plan === identity.plan &&
-    id.planDigest === identity.planDigest && same(id.inputs, context.inputs), "Worker request differs from the active plan or checkout");
-  if (shortAuthority) {
-    const link = input.runtimeAuthority;
-    need(same(assignment.approval, link.approval) && same(assignment.grant, link.grant) &&
-      (!input.approval || input.approval.reference === assignment.approval.path) &&
-      (!input.grant || input.grant.reference === assignment.grant.path),
-    "Runtime authority link differs from the pinned assignment approval or grant");
-  } else {
-    need(assignment.approval.path === input.approval?.reference && assignment.grant.path === input.grant?.reference,
-      "Worker request differs from the active authority");
-  }
+  const id = verifyDelegatedAssignment(assignment, input, identity, context, shortAuthority);
   const { approval, grant, inference, prospective } = await worker.loadAuthority(assignment, repository);
-  need(grant.mode === policy.mode && grant.policyRevision === policy.policyRevision &&
-    grant.branch === `refs/heads/${implementation.branch}` &&
-    (policy.mode !== "goal-first" || goal && request.mutablePaths.every((file) => withinScope(file, goal.contract.scope))),
-  "Runtime grant differs from integrated policy, branch, stop or scope");
-  const noCommits = input.restrictions?.noCommits === true || request.restrictions.includes("no commits");
-  const groupRestrictions = request.restrictions.filter((item) => item.startsWith("group:"));
-  need(groupRestrictions.length <= 1 && (!groupRestrictions.length ||
-    groupRestrictions[0] === `group:${input.restrictions?.group}`), "Retained delegated group restriction differs");
+  const { noCommits } = delegatedRestrictions(input, request, grant, policy, implementation, goal);
   const roles = await bindings.bindPair(assignment, grant, selected.runtimeSha256, registry, prospective);
   if (assignment.windowsCore) {
     const supervisor = await load("implementer-supervisor");
@@ -147,13 +128,7 @@ export async function readDelegation(input, { context, policy, identity, impleme
   const directory = state.claimPath(registry, repository, id.change);
   const owner = await exists(directory) ? await state.readState(directory, "owner.json") : null;
   const reviewerInventorySha256 = sha256(encoding.jsonBytes(roles.pair.reviewer.inventory));
-  const verifiedApproval = { ...identity, schemaVersion: 1, verified: true, approved: approval.approved,
-    kind: approval.kind, mode: approval.mode, policyRevision: approval.policyRevision, reference: assignment.approval.path };
-  const verifiedGrant = { ...identity, schemaVersion: 1, verified: true, kind: grant.kind, mode: grant.mode,
-    policyRevision: grant.policyRevision, reference: assignment.grant.path, approvalReference: assignment.approval.path,
-    localOnly: grant.localOnly, stop: grant.stop, commits: grant.commits === true,
-    budgets: { minutes: grant.limits.totalMs / 60000, corrections: grant.limits.corrections },
-    budget: { limit: Math.ceil(grant.limits.totalMs / 60000), unit: "minutes" } };
+  const { verifiedApproval, verifiedGrant } = delegatedAuthority(identity, assignment, approval, grant);
   const data = { id, request, grant, roles, scripts, noCommits, owner, state, directory, history: [],
     repository, registry, reviewerInventorySha256, verifiedApproval, verifiedGrant,
     reviewCommand: reviewer.reviewCommand, reviewVerifierSha256: inventory["review-candidate.mjs"] };

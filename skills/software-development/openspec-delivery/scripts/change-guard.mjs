@@ -5,12 +5,11 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpat
 import path from "node:path";
 import { childEnv, fullOid, git, immutableReads, inspectAttributeFree, inspectImmutableStore,
   rememberImmutable, repositoryTopology, runGit, scopedGit, verifyCommit as commit } from "./git-environment.mjs";
-import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
-import { planningBudget, planningLayout, planningLimits, safePlanningPath, intentAdrAdopted } from "./planning-inventory.mjs";
+import { planningBudget, planningLayout, planningLimits, safePlanningPath } from "./planning-inventory.mjs";
 import { readBounded, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { createPrFixRange } from "./pr-fix-lineage.mjs";
 import { createPlanningInventory, guardReceiptOptions, parseGuardArguments, verifyMechanicalCompanions } from "./delivery-preflight.mjs";
-import { goalContentPaths, goalContentDigest, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
+import { integratedContractPolicy, goalContentPaths, goalContentDigest, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
 
 import { checkoutObservation, ignoredOutputs } from "./change-workspace.mjs";
 
@@ -426,25 +425,7 @@ function integratedPolicyContextImpl(repo, parent, target, allowUnintegratedPare
       rootContractSource = decode(bytes, `Invalid contributor contract UTF-8: ${file}`);
     }
   }
-  const source = rootContractSource.replace(/^ {0,3}(`{3,}|~{3,}).*\r?\n[\s\S]*?^ {0,3}\1[ \t]*\r?$/gm, "");
-  const contractMarkers = source.split(/\r?\n/).filter((line) => /^<!-- openspec-[^\r\n]* -->$/.test(line));
-  const markers = [...source.matchAll(/^<!-- openspec-delivery-mode: ([a-z-]+) -->\r?$/gm)];
-  const goalFirstOptIn = markers.length === 1 && markers[0][1] === "goal-first";
-  const workers = [...source.matchAll(/^<!-- openspec-worker-runtime: ([^\r\n]*?) -->\r?$/gm)];
-  requireThat(!integrated || !workers.length || workers.length === 1 && workers[0][1] === "exclusive",
-    "Ambiguous or unsupported exclusive worker runtime selection");
-  const delegatedRuntime = integrated && workers.length === 1;
-  const proposals = [...source.matchAll(/^<!-- openspec-proposal: ([^\r\n]*?) -->\r?$/gm)];
-  const proposeToFinishReady = integrated && proposals.length === 1 && proposals[0][1] === "propose-to-finish-ready";
-  const proposeToFreeze = integrated && proposals.length === 1 && ["propose-to-freeze", "propose-to-finish-ready"].includes(proposals[0][1]);
-  const lowTouch = integrated ? readLowTouchPolicy(rootContractSource) : null;
-  const intentAdr = integrated && intentAdrAdopted(rootContractSource);
-  requireThat(!intentAdr || lowTouch, "Intent-Driven ADR custody requires bounded custom planning inventory");
-  const directReviewer = Boolean(lowTouch && directReviewAdopted(rootContractSource));
-  const proofLevel = integrated ? readReviewProofLevel(rootContractSource, directReviewer) : undefined;
-  return { ok: integrated, parent, target, contractInputs, contractMarkers, ...(intentAdr ? { intentAdr } : {}), ...(lowTouch ? { lowTouch } : {}), ...(proofLevel ? { proofLevel } : {}),
-    ...(directReviewer ? { directReviewer } : {}), goalFirstOptIn: integrated && goalFirstOptIn, delegatedRuntime, proposeToFreeze,
-    ...(proposeToFinishReady ? { proposeToFinishReady: true } : {}) };
+  return integratedContractPolicy(rootContractSource, integrated, parent, target, contractInputs);
 }
 
 function commitParents(repo, ref) {

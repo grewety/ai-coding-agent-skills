@@ -1,8 +1,9 @@
 // Local delivery admission over verified observations. No worker, Git or task mutation.
 import { sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
-import { planningLayout, safePlanningPath, validatePlanningInputs } from "./planning-inventory.mjs";
+import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
+import { intentAdrAdopted, planningLayout, safePlanningPath, validatePlanningInputs } from "./planning-inventory.mjs";
 import { same, withinScope } from "./delivery-evaluation.mjs";
-import { continuationDecision, contractChangePaths, resolveDeliveryPolicy } from "./delivery-policy.mjs";
+import { continuationDecision, contractChangePaths, hasExactFields, resolveDeliveryPolicy } from "./delivery-policy.mjs";
 
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
@@ -349,4 +350,83 @@ export function deliveryGrant(input, delegation, groups) {
   return delegation ? { ...delegation.verifiedGrant,
     eligibleGroups: groups?.filter(({ taskIds }) => taskIds.some((task) => delegation.grant.eligibleTasks.includes(task)))
       .map(({ id }) => id) } : input.grant;
+}
+
+export function integratedContractPolicy(rootContractSource, integrated, parent, target, contractInputs) {
+  const source = rootContractSource.replace(/^ {0,3}(`{3,}|~{3,}).*\r?\n[\s\S]*?^ {0,3}\1[ \t]*\r?$/gm, "");
+  const contractMarkers = source.split(/\r?\n/).filter((line) => /^<!-- openspec-[^\r\n]* -->$/.test(line));
+  const markers = [...source.matchAll(/^<!-- openspec-delivery-mode: ([a-z-]+) -->\r?$/gm)];
+  const goalFirstOptIn = markers.length === 1 && markers[0][1] === "goal-first";
+  const workers = [...source.matchAll(/^<!-- openspec-worker-runtime: ([^\r\n]*?) -->\r?$/gm)];
+  requireThat(!integrated || !workers.length || workers.length === 1 && workers[0][1] === "exclusive",
+    "Ambiguous or unsupported exclusive worker runtime selection");
+  const delegatedRuntime = integrated && workers.length === 1;
+  const proposals = [...source.matchAll(/^<!-- openspec-proposal: ([^\r\n]*?) -->\r?$/gm)];
+  const proposeToFinishReady = integrated && proposals.length === 1 && proposals[0][1] === "propose-to-finish-ready";
+  const proposeToFreeze = integrated && proposals.length === 1 && ["propose-to-freeze", "propose-to-finish-ready"].includes(proposals[0][1]);
+  const lowTouch = integrated ? readLowTouchPolicy(rootContractSource) : null;
+  const intentAdr = integrated && intentAdrAdopted(rootContractSource);
+  requireThat(!intentAdr || lowTouch, "Intent-Driven ADR custody requires bounded custom planning inventory");
+  const directReviewer = Boolean(lowTouch && directReviewAdopted(rootContractSource));
+  const proofLevel = integrated ? readReviewProofLevel(rootContractSource, directReviewer) : undefined;
+  return { ok: integrated, parent, target, contractInputs, contractMarkers, ...(intentAdr ? { intentAdr } : {}), ...(lowTouch ? { lowTouch } : {}), ...(proofLevel ? { proofLevel } : {}),
+    ...(directReviewer ? { directReviewer } : {}), goalFirstOptIn: integrated && goalFirstOptIn, delegatedRuntime, proposeToFreeze,
+    ...(proposeToFinishReady ? { proposeToFinishReady: true } : {}) };
+}
+
+export function verifyDelegatedAssignment(assignment, input, identity, context, shortAuthority) {
+  const id = assignment.request.identity;
+  requireThat(id.change === identity.change && id.workspace === identity.workspace && id.plan === identity.plan &&
+    id.planDigest === identity.planDigest && same(id.inputs, context.inputs), "Worker request differs from the active plan or checkout");
+  if (shortAuthority) {
+    const link = input.runtimeAuthority;
+    requireThat(same(assignment.approval, link.approval) && same(assignment.grant, link.grant) &&
+      (!input.approval || input.approval.reference === assignment.approval.path) &&
+      (!input.grant || input.grant.reference === assignment.grant.path),
+    "Runtime authority link differs from the pinned assignment approval or grant");
+  } else {
+    requireThat(assignment.approval.path === input.approval?.reference && assignment.grant.path === input.grant?.reference,
+      "Worker request differs from the active authority");
+  }
+  return id;
+}
+
+export function delegatedRestrictions(input, request, grant, policy, implementation, goal) {
+  requireThat(grant.mode === policy.mode && grant.policyRevision === policy.policyRevision &&
+    grant.branch === `refs/heads/${implementation.branch}` &&
+    (policy.mode !== "goal-first" || goal && request.mutablePaths.every((file) => withinScope(file, goal.contract.scope))),
+  "Runtime grant differs from integrated policy, branch, stop or scope");
+  const noCommits = input.restrictions?.noCommits === true || request.restrictions.includes("no commits");
+  const groupRestrictions = request.restrictions.filter((item) => item.startsWith("group:"));
+  requireThat(groupRestrictions.length <= 1 && (!groupRestrictions.length ||
+    groupRestrictions[0] === `group:${input.restrictions?.group}`), "Retained delegated group restriction differs");
+  return { noCommits };
+}
+
+export function delegatedAuthority(identity, assignment, approval, grant) {
+  const verifiedApproval = { ...identity, schemaVersion: 1, verified: true, approved: approval.approved,
+    kind: approval.kind, mode: approval.mode, policyRevision: approval.policyRevision, reference: assignment.approval.path };
+  const verifiedGrant = { ...identity, schemaVersion: 1, verified: true, kind: grant.kind, mode: grant.mode,
+    policyRevision: grant.policyRevision, reference: assignment.grant.path, approvalReference: assignment.approval.path,
+    localOnly: grant.localOnly, stop: grant.stop, commits: grant.commits === true,
+    budgets: { minutes: grant.limits.totalMs / 60000, corrections: grant.limits.corrections },
+    budget: { limit: Math.ceil(grant.limits.totalMs / 60000), unit: "minutes" } };
+  return { verifiedApproval, verifiedGrant };
+}
+
+export function prFixDeclaration(declaration, schemaVersion) {
+  requireThat(hasExactFields(declaration, ["schemaVersion", "change", "plan", "planDigest", "sourceSha256", "pullRequest",
+    "range", "findings", "impacted", "postimages"]) && declaration.schemaVersion === schemaVersion, "Invalid PR-fix declaration");
+  return declaration;
+}
+
+export function matchesRemediationHold(held, identity, hostConfigurationSha256, basename) {
+  return held.mode === "auto-approved" && held.change === identity.change &&
+    held.phase === "finish" && held.purpose === "candidate" && held.target === identity.candidate &&
+    [held.requestSha256, held.exportSha256, held.configurationSha256, held.scopeSha256].every(digest) &&
+    held.configurationSha256 === hostConfigurationSha256 &&
+    Number.isSafeInteger(held.invocations) && held.invocations > 0 &&
+    typeof held.reservedAt === "string" && Number.isFinite(Date.parse(held.reservedAt)) &&
+    text(held.attempt) &&
+    basename === sha256(stableJson([held.change, held.attempt]) + "\n") + ".json";
 }

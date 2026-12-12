@@ -2,6 +2,7 @@ import { createFinishReplay, directEditReview, finishReadiness, verifyRecordOnly
 import path from "node:path";
 import { lstatSync } from "node:fs";
 import { ancestor, candidate as candidateSnapshot, committedDocument, exactTree, goalSnapshot, policyContext, proveTaskCompletion, verifyArchive } from "./change-guard.mjs";
+import { skillSyncOffer } from "./operator-status.mjs";
 import { finishScratch } from "./records-maintenance.mjs";
 import { evidenceCommand } from "./evidence-cli.mjs";
 import { readBounded, sha256, verifyGateRun, verifyRepresentation, scopedPath, separate, verifyChildGatePolicy } from "./evidence-retention.mjs";
@@ -467,30 +468,13 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
 }
 
 export function skillSyncDecision({ proposal, release, identity, acceptance, records, finishReference }) {
-  const acceptedRelease = () => observed(release) && same(release.identity, identity) && same(release.acceptance, acceptance) &&
-    ["published", "deployment-inapplicable"].includes(release.state);
-  if (!proposal) return acceptedRelease() && sha(release.source?.revision) ?
-    result("select-sync", "SYNC_SELECTION_PENDING", { source: release.source }) : null;
-  const { client, profile, source, packages } = proposal;
-  const pause = (reason) => result("sync-pending", reason);
-  if (!acceptedRelease() ||
-      !sha(source?.revision) || !same(release.source, source) ||
-      !["codex", "hermes"].includes(client) || !text(profile) || !Array.isArray(packages) || !packages.length ||
-      (client === "codex" ? !path.isAbsolute(profile) || path.normalize(profile) !== profile || /[\u0000-\u001f\u007f]/.test(profile) :
-        !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(profile)) ||
-      !packages.every((pkg) => /^[a-z][a-z0-9-]*$/.test(pkg?.name) && digest(pkg.sha256) &&
-        text(pkg.version) && (pkg.metadataVersion === null || text(pkg.metadataVersion))) ||
-      new Set(packages.map(({ name }) => name)).size !== packages.length ||
-      (client === "hermes" ? release.state !== "published" || source.route !== "scanner-managed" :
-        source.route !== "reviewed-native-copy" || release.reviewed !== true) ||
-      !same(release.packages, packages)) return pause("SYNC_PROVENANCE_UNVERIFIED");
-  const selection = { client, profile, source, packages };
-  if (client === "codex" && !same(release.nativeUpdatePackages, packages)) return pause("NATIVE_INSTALLER_SCOPE_MISMATCH");
-  const offer = { ...selection, command: client === "codex" ?
-    ["npm", "run", "install:local", "--", "--update", "--client", "codex", "--user-home", profile] : null,
-    execution: "operator-controlled-outside-project-session", verification: ["complete-package-bytes", "skill-versions", "fresh-session"] };
+  const pending = skillSyncOffer({ proposal, release, identity, acceptance });
+  if (!pending?.offer) return pending;
+  const { selection, offer } = pending;
+  const { client, packages } = selection;
   const authorityPending = "SEPARATE_SYNC_AUTHORITY_PENDING";
   if (!proposal.authority) return result("offer-sync", authorityPending, offer);
+  const pause = (reason) => result("sync-pending", reason);
   let authority;
   try { authority = retainedFile(records, proposal.authority); }
   catch { return pause(authorityPending); }

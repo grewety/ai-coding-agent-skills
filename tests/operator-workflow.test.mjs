@@ -12,6 +12,7 @@ import { startConvergenceReview, convergencePacket, acceptConvergenceReview } fr
 import { boundary, change, fixture, own, twoGroupGuidance } from "./delivery-runtime-setup.mjs";
 import { buildExclusiveFixture, containedHandover, gateFixture, workerRequest } from "./delivery-runtime-fixtures.mjs";
 import { roleQualificationBinding } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-bindings.mjs";
+import { integratedContractPolicy, verifyDelegatedAssignment, delegatedRestrictions, delegatedAuthority } from "../skills/software-development/openspec-delivery/scripts/delivery-control.mjs";
 
 const cardEpoch = Date.now() - 30 * 60_000;
 const cardTime = (minutes) => new Date(cardEpoch + minutes * 60_000).toISOString();
@@ -103,6 +104,16 @@ function shortReply(f, card, text = "approve and run", update = {}) {
 }
 
 test("prospective policy leaves inherited changes at the uncommitted boundary", async (t) => {
+  await t.test("integrated contract selects exclusive workers only from unambiguous active markers", () => {
+    const marker = "<!-- openspec-worker-runtime: exclusive -->";
+    const source = ["<!-- openspec-delivery-mode: goal-first -->", marker, "~~~", marker, "~~~"].join("\n");
+    const policy = integratedContractPolicy(source, true, "base", "main", { "AGENTS.md": sha256(source) });
+    assert.equal(policy.goalFirstOptIn, true);
+    assert.equal(policy.delegatedRuntime, true);
+    assert.equal(policy.contractMarkers.length, 2);
+    assert.equal(integratedContractPolicy(source, false, "base", "main", {}).delegatedRuntime, false);
+    assert.throws(() => integratedContractPolicy(source + "\n" + marker, true, "base", "main", {}), /Ambiguous/);
+  });
   const f = await operatorFixture(t, false, async ({ request, workspace, run }) => {
     const file = path.join(workspace, "AGENTS.md");
     const original = await readFile(file, "utf8");
@@ -349,6 +360,27 @@ test("combined approval displays and replays the tighter token budget", async (t
 });
 
 test("unique displayed approval yields separately retained approval and bounded execution through next", async (t) => {
+  await t.test("delegated assignment binds the plan, retained group and explicit commit permission", () => {
+    const identity = { change, workspace: "work", plan: "a".repeat(40), planDigest: "b".repeat(64), inputs: ["tasks.md"] };
+    const request = { identity, restrictions: ["group:1"], mutablePaths: ["src/index.js"] };
+    const assignment = { request, approval: { path: "approval" }, grant: { path: "grant" } };
+    const input = { runtimeAuthority: assignment, restrictions: { group: "1" } };
+    assert.strictEqual(verifyDelegatedAssignment(assignment, input, identity, identity, true), identity);
+    assert.throws(() => verifyDelegatedAssignment(assignment, input, identity, { inputs: [] }, true), /active plan/);
+    const policy = { mode: "goal-first", policyRevision: "c".repeat(40) };
+    const grant = { ...policy, branch: "refs/heads/work", commits: true, limits: { totalMs: 90000, corrections: 2 } };
+    const restrictions = (scope) => delegatedRestrictions(input, request, grant, policy, { branch: "work" }, { contract: { scope } });
+    assert.deepEqual(restrictions(["src"]), { noCommits: false });
+    assert.throws(() => restrictions(["docs"]), /scope/);
+    const approval = { ...policy, approved: true };
+    const { verifiedApproval, verifiedGrant } = delegatedAuthority(identity, assignment, approval, grant);
+    assert.equal(verifiedApproval.reference, "approval");
+    assert.equal(verifiedGrant.approvalReference, verifiedApproval.reference);
+    assert.deepEqual(verifiedGrant.budgets, { minutes: 1.5, corrections: 2 });
+    assert.deepEqual(verifiedGrant.budget, { limit: 2, unit: "minutes" });
+    assert.equal(verifiedGrant.commits, true);
+    assert.equal(delegatedAuthority(identity, assignment, approval, { ...grant, commits: "true" }).verifiedGrant.commits, false);
+  });
   const f = await operatorFixture(t);
   const card = await displayCard(f);
   const replayDisplay = await f.run("record-approval-card", { ...f.request, operator: { ...f.operator, turn: card.entry.display } });

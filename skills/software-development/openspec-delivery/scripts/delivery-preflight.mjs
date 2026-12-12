@@ -1,4 +1,4 @@
-import { parseArgs } from "node:util";
+export { parseGuardArguments, guardReceiptOptions } from "./change-workspace.mjs";
 import { execFileSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -516,36 +516,4 @@ function planningWorktree(repo, change, custom = false, adrParent, unattended = 
   return { ok: true, change, ...(intentDriven ? { intentDriven } : {}), inputs, inventory: budget.totals(), taskCount, ...(custom ? { customPlanning: true, modes, normalizedTasksSha256 } : {}) };
 }
 return { committedDocument, customPlanningTree, taskLines, planningWorktree, planningObjects, contributorContracts };
-}
-
-const receiptRefs = ["pr-fix-lineage", "finish-checkpoint", "finish-readback", "direct-edit-custody", "direct-edit-closure"];
-
-export function parseGuardArguments(argv) {
-  const [command, ...args] = argv;
-  need(["planning", "planning-worktree", "policy-context", "candidate", "review", "receipt"].includes(command), "Expected planning, planning-worktree, policy-context, candidate, review or receipt command");
-  const receiptOptions = receiptRefs.flatMap((key) => [key, `${key}-sha256`]);
-  const names = ["repo", "change", ...(command === "planning-worktree" ? ["parent", "target"] : command === "policy-context" ? ["plan", "target"] : command === "planning" ? ["head", "plan", "target"] : command === "receipt" ? ["target", "receipt", "issue", "receipt-path", "policy-target", "max-closure-commits", ...receiptOptions] : ["base", "head", "plan", "expect-plan", "gate-run", "gate-run-sha256", "mode", "target", ...(command === "review" ? ["issue", "review"] : [])])];
-  const seen = new Set();
-  for (const arg of args) {
-    const match = /^--([A-Za-z][A-Za-z-]*)(?:=|$)/.exec(arg);
-    if (!match) continue;
-    need(!seen.has(match[1]), `Duplicate option --${match[1]}`);
-    seen.add(match[1]);
-  }
-  const { values: o } = parseArgs({ args, options: Object.fromEntries(names.map((key) => [key, { type: "string" }])), strict: true, allowPositionals: false });
-  for (const key of names.filter((key) => !["parent", ...(command === "planning" ? ["plan"] : []), "expect-plan", "gate-run", "gate-run-sha256", "mode", "target", "receipt-path", "policy-target", "max-closure-commits", ...receiptOptions].includes(key))) need(typeof o[key] === "string" && o[key].trim().length > 0, `Missing --${key}`);
-  if (o["expect-plan"] !== undefined) need(/^[a-f0-9]{64}$/.test(o["expect-plan"]), "Expected a full plan digest");
-  return { command, options: o };
-}
-
-export function guardReceiptOptions(o, maxClosureCommits) {
-  const limit = o["max-closure-commits"] === undefined ? maxClosureCommits : Number(o["max-closure-commits"]);
-  need(Number.isInteger(limit) && limit > 0 && limit <= maxClosureCommits, `--max-closure-commits must be an integer from 1 to ${maxClosureCommits}`);
-  const [prFixLineage, finishCheckpoint, finishRemote, directEditCustody, directClosure] = receiptRefs.map((key) => {
-    const file = o[key];
-    const sha256 = o[`${key}-sha256`];
-    need(Boolean(file) === Boolean(sha256), `Supply both --${key} and --${key}-sha256`);
-    return file && { file, sha256 };
-  });
-  return { limit, prFixLineage, finishCheckpoint, finishRemote, directEditCustody, directClosure };
 }

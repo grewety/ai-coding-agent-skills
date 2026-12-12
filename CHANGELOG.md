@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Move pure delivery checks into existing modules in `openspec-delivery` 1.24.24
+  (`openspec-development` 1.24.24), keeping all 45 packaged files.
+
 - Move pure request, export, parent review and replay checks into the existing
   parser module in `autonomous-implementation-review` 0.38.21
   (`autonomous-orchestration` 1.28.21), retaining 44 packaged files.

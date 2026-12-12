@@ -3,9 +3,9 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { ancestor, candidate, changedFiles, checkoutObservation, committedPostimages, exactTree, goalSnapshot, planning, policyContext, prFixRange, proveTaskCompletion } from "./change-guard.mjs";
-import { withinScope, fixCoverage, verifyFixCandidates, verifyRemediationFiles } from "./delivery-control.mjs";
+import { prFixDeclaration, matchesRemediationHold, withinScope, fixCoverage, verifyFixCandidates, verifyRemediationFiles } from "./delivery-control.mjs";
 import { maxInput, readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun, verifyRepresentation } from "./evidence-retention.mjs";
-import { claimPrRemediation, completePrRemediation, need, observed, privateRecords, rebindContentAuthority, same, text } from "./operator-records.mjs";
+import { claimPrRemediation, completePrRemediation, need, observed, privateRecords, rebindContentAuthority, same } from "./operator-records.mjs";
 import { verifyRebaseBundle, verifyRebaseSessions, verifyPrFixScope, verifyRemediationScope,
   checkPrFixReview, hasExactFields, prRemediationAdmission, validatePrFixBundle, validatePrFixSource } from "./delivery-policy.mjs";
 import { reviewOutside, reviewPins, verifyPrFixReviews, verifyRemediationGrant, verifyHoldAccounting } from "./delivery-evaluation.mjs";
@@ -187,9 +187,7 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
   const original = candidate({ ...input, head: range.reviewedAncestor }, false);
   const child = targeted && candidate({ ...input, head: acceptanceChild }, false);
   verifyFixCandidates(context, targeted, child, original, final);
-  const declaration = retained(bundle.declaration, 65536);
-  need(hasExactFields(declaration, ["schemaVersion", "change", "plan", "planDigest", "sourceSha256", "pullRequest",
-    "range", "findings", "impacted", "postimages"]) && declaration.schemaVersion === schemaVersion, "Invalid PR-fix declaration");
+  const declaration = prFixDeclaration(retained(bundle.declaration, 65536), schemaVersion);
   const pullRequest = verifySource(bundle.source, input, range, declaration, options.pullRequest, options.remediation === true);
   const impacted = declaration.impacted;
   const coverage = fixCoverage(impacted, active, range);
@@ -308,14 +306,7 @@ function verifyRemediationHold(spend, identity, records, hostConfigurationSha256
   const sealed = process.platform === "win32" ? (stat.mode & 0o200) === 0 && privatePath(hold, stat) :
     (stat.mode & 0o277) === 0 && stat.uid === process.getuid();
   need(stat.isFile() && stat.nlink === 1 && sealed && sha256(heldBytes) === spend.holdSha256 &&
-    accountingMatches && held.mode === "auto-approved" && held.change === identity.change &&
-    held.phase === "finish" && held.purpose === "candidate" && held.target === identity.candidate &&
-    [held.requestSha256, held.exportSha256, held.configurationSha256, held.scopeSha256].every(digest) &&
-    held.configurationSha256 === hostConfigurationSha256 &&
-    Number.isSafeInteger(held.invocations) && held.invocations > 0 &&
-    typeof held.reservedAt === "string" && Number.isFinite(Date.parse(held.reservedAt)) &&
-    text(held.attempt) &&
-    path.basename(hold) === sha256(stableJson([held.change, held.attempt]) + "\n") + ".json" &&
+    accountingMatches && matchesRemediationHold(held, identity, hostConfigurationSha256, path.basename(hold)) &&
     !lstatSync(path.join(spend.ledgerReference, "settlement-" + path.basename(hold)), { throwIfNoEntry: false }) &&
     !lstatSync(path.join(path.dirname(spend.ledgerReference), ".direct-review-" + sha256(stableJson(held.change) + "\n")), { throwIfNoEntry: false }),
   "Review spend hold is untrusted, settled or differs from the finish scope");
