@@ -92,7 +92,7 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 - For OpenSpec Delivery, Autonomous Implementation Review and Wiki Delivery Sync scripts, warn at 46,000 bytes and fail above 50,000 bytes. Use uniform two-space indentation across all skill scripts. Never pack lines or use ad hoc whitespace or indentation tricks solely to meet byte caps.
 - Current distribution versions are OpenSpec Delivery 1.24.18 in `openspec-development` 1.24.18 and Autonomous Implementation Review 0.38.16 in `autonomous-orchestration` 1.28.16.
 - Keep the optional reviewer package at 45 packaged files or fewer. Keep shared delivery helpers byte-identical across packages.
-- Keep wiki delivery sync 1.16.5 in delivery-operations 1.23.6 at 38 packaged files or fewer. Keep the projected delivery wiki spec at 36,000 bytes or fewer and release train supervision spec at 34,000 bytes or fewer.
+- Keep wiki delivery sync 1.16.5 in delivery-operations 1.23.6 at 42 packaged files or fewer. Keep the projected delivery wiki spec at 36,000 bytes or fewer and release train supervision spec at 34,000 bytes or fewer.
 - Operational documentation states the supported SDLC, its execution boundaries, and the companion skills. It does not infer that another project has adopted this workflow from installation.
 
 ## Verification

@@ -1723,10 +1723,19 @@ test("the static gate checks root and category AGENTS.md package and script limi
   const delivery = "skills/software-development/AGENTS.md";
   const reviewer = "skills/autonomous-ai-agents/AGENTS.md";
   const other = "skills/new-category/AGENTS.md";
+  const operations = "skills/delivery-operations/AGENTS.md";
+  for (const file of ["AGENTS.md", operations]) {
+    const original = await readFile(path.join(repo, file), "utf8");
+    await put(file, original + "\nSpec headroom warning at 38,250 bytes.\n");
+  }
+  const limits = "Wiki at most 42 files. Supervisor at most 23 files or at most 25 files.";
+  await put(operations, (await readFile(path.join(repo, operations), "utf8")) + limits);
   await put(other, "No numeric limits here.");
   assert.deepEqual(check(), []);
   for (const [file, from, to] of [
-    ["AGENTS.md", "38 packaged files", "39 packaged files"],
+    ["AGENTS.md", "42 packaged files", "43 packaged files"],
+    [operations, limits, "Wiki at most 38 files."],
+    [operations, limits, "44 packaged files."],
     ["AGENTS.md", "46,000", "47,000"],
     [delivery, "46 packaged files", "44 packaged files"],
     [delivery, "50,000", "42,000"],
@@ -1737,7 +1746,12 @@ test("the static gate checks root and category AGENTS.md package and script limi
     [other, "No numeric limits here.", "Legacy cap of 41,500 bytes."],
     [other, "No numeric limits here.", "Legacy cap of 37,500 bytes."],
     [other, "No numeric limits here.", "Legacy cap of 38,500 bytes."],
-    [other, "No numeric limits here.", "At most 42\nfiles."],
+    [other, "No numeric limits here.", "At most 44\nfiles."],
+    ...["42000", "42 KB", "42 kb", "41500", "37500", "38500"].map(cap =>
+      [other, "No numeric limits here.", `Legacy script cap of ${cap}.`]),
+    ...["Script warning at 47,000 bytes.", "Each script warns at 47000 bytes.",
+      "Scripts fail above 49,000 bytes.", "Each script is at most 49000 bytes."].map(sentence =>
+      [other, "No numeric limits here.", sentence]),
   ]) {
     const original = await readFile(path.join(repo, file), "utf8");
     await put(file, original.replace(from, to));

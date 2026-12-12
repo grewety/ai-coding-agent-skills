@@ -39,11 +39,11 @@ function checkAgentLimits(repo, fail, read) {
   const warning = scriptWarning.toLocaleString("en-US");
   const delivery = "46";
   const reviewer = "45";
-  const wiki = "38";
+  const wiki = "42";
   const packageLimits = new Map([
-    ["skills/software-development/AGENTS.md", delivery],
-    ["skills/autonomous-ai-agents/AGENTS.md", reviewer],
-    ["skills/delivery-operations/AGENTS.md", wiki],
+    ["skills/software-development/AGENTS.md", [delivery]],
+    ["skills/autonomous-ai-agents/AGENTS.md", [reviewer]],
+    ["skills/delivery-operations/AGENTS.md", [wiki, "23", "25"]],
   ]);
   const required = new Map([
     ["AGENTS.md", [`OpenSpec Delivery at ${delivery} packaged files`, `reviewer package at ${reviewer} packaged files`,
@@ -65,18 +65,24 @@ function checkAgentLimits(repo, fail, read) {
     for (const limit of required.get(file) ?? []) {
       if (!new RegExp(limit + "\\b", "i").test(source)) fail(`${file}: missing required limit ${limit}`);
     }
-    const stale = source.match(/\b(?:42,000|41,500|37,500|38,500)\b/);
-    if (stale) fail(`${file}: stale cap ${stale[0]}`);
     const counts = /\b(?:(\d+) packaged files|at most (\d+) files)\b/gi;
-    const allowed = packageLimits.has(file) ? [packageLimits.get(file)] : [...packageLimits.values()];
+    const allowed = packageLimits.get(file) ?? [delivery, reviewer, wiki];
     for (const [phrase, packaged, plain] of source.matchAll(counts)) {
       const count = packaged ?? plain;
       if (!allowed.includes(count)) fail(`${file}: invalid package limit "${phrase}", expected ${allowed.join(" or ")}`);
     }
-    const thresholds = /\b(warn(?:ing)? at|fail above|scripts? (?:is )?at(?: most)?) (\d+(?:,\d{3})?)\b/gi;
-    for (const [, label, value] of source.matchAll(thresholds)) {
-      const expected = /^warn/i.test(label) ? warning : maximum;
-      if (value !== expected) fail(`${file}: ${label} ${value}, expected script limit ${expected}`);
+    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:,\d{3})?)\b/gi;
+    for (const clause of source.split(/[.;]\s+/)) {
+      // Standalone directives and legacy caps also occur without a script subject.
+      if (!/\bscripts?\b/i.test(clause) && !/^(?:[-*] )?(?:warn|fail|legacy cap)/i.test(clause)) continue;
+      const stale = clause.match(/\b(?:42,?000|(?:41|37|38),?500|42\s*KB|(?:41|37|38)\.5\s*KB)\b/i);
+      if (stale) fail(`${file}: stale cap ${stale[0]}`);
+      for (const [, label, value] of clause.matchAll(thresholds)) {
+        const expected = /^warn/i.test(label) ? scriptWarning : scriptMaximum;
+        if (Number(value.replace(",", "")) !== expected) {
+          fail(`${file}: ${label} ${value}, expected script limit ${expected}`);
+        }
+      }
     }
   }
 }
