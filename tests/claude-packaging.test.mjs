@@ -127,6 +127,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   for (const pkg of packages) {
     const entry = catalog.skills.find(({ name }) => name === pkg.name);
     const archive = unzipSync(await readFile(path.join(output, "downloads", entry.file)));
+    if (pkg.name === "wiki-delivery-sync") assert.ok(Object.keys(archive).length <= 42);
     assert.deepEqual(Object.keys(archive).sort(), pkg.files.map((file) => `${pkg.name}/${file}`).sort());
     for (const file of pkg.files) {
       assert.deepEqual(Buffer.from(archive[`${pkg.name}/${file}`]), await readFile(path.join(pkg.directory, file)));
