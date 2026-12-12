@@ -193,7 +193,7 @@ Sharded, targeted and full macOS CI runs SHALL emit one final JSON summary sorte
 
 ### Requirement: Duration-weighted test-file partitioning with hotspot separation
 
-The CLI SHALL first assign whole files to the lightest eligible shard and infer missing weights from fixtures. Windows and macOS SHALL enforce named separations. Shards SHALL be deterministic, disjoint and nonempty. The CLI SHALL reject invalid selections pre-run and list files or JSON without tests. Regression tests SHALL independently check named placements. Paired layouts mean eight Windows shards and four-shard macOS replay.
+The CLI SHALL first assign whole files to the lightest eligible shard and infer missing weights from fixtures. Windows and macOS SHALL enforce named separations. Shards SHALL be deterministic, disjoint and nonempty. The CLI SHALL reject invalid selections pre-run and list files or JSON without running tests. Regression tests SHALL check named placements independently of the scheduler. Paired layouts mean eight Windows shards and four-shard macOS replay.
 
 #### Scenario: Inspect weighted shards
 

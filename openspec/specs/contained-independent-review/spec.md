@@ -15,7 +15,7 @@ Review exact approved exports independently with supported installed CLIs in dis
 Versioned requests SHALL pin manifest, fresh independent session and exact plan/candidate. Only trusted local pins set executable/settings.
 #### Scenario: Prepare/check
 - **WHEN** preparing/checking offline
-- **THEN** check candidate/closure diff, exact base/plan/candidate IDs, assignments and approved gates/attachments. For approach check full plan inventory, pinned charter, packet and ledger
+- **THEN** check candidate/closure diff, exact base/plan/candidate IDs, assignments and approved gates/attachments. For approach review, check the full plan inventory, pinned charter, packet and ledger instead of the candidate/closure diff.
 #### Scenario: Unsafe export
 - **WHEN** invalid/stale/unapproved/suspect/symlinked/unsafe input
 - **THEN** stop prelaunch. Report failure without leaking suspect bytes
@@ -355,7 +355,7 @@ Reviewer SHALL allow pinned fallback within original grant/ledger. Verify each r
 - **THEN** bar fallback or receipt
 
 ### Requirement: Approach containment limitation classification
-Charter review SHALL classify read-only shell/external rehash restrictions as declared containment limits without packet gaps.
+Charter review SHALL classify read-only shell/external rehash restrictions as a declared containment limit, not a packet gap.
 #### Scenario: Read-only sandbox
 - **WHEN** declared read-only sandbox bars shell or external files
 - **THEN** log containment without packet repair
