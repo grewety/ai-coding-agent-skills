@@ -6,9 +6,9 @@ import path from "node:path";
 import { captureLimit, runBoundedWorker, createAttempt, publishResult, readHandoff, withTransportCapture, parseNativeReviewFindings, codexFinalMessage } from "./worker-handoff.mjs";
 import { requireQualifiedPilot } from "./adapter-qualification.mjs";
 import { inspectPinnedFile } from "./agent-configuration.mjs";
-export { resolveRoleConfiguration } from "./orchestration-core.mjs";
-import { exposeOperatorInteraction } from "./herdr-pane-state.mjs";
-export { cleanupInteractionView, exposeOperatorInteraction } from "./herdr-pane-state.mjs";
+import { CANDIDATE_RECORDS, DESIGN_CANDIDATES, exposeOperatorInteraction, isRecordQualified, versionInRange } from "./herdr-pane-state.mjs";
+export { CANDIDATE_RECORDS, DESIGN_CANDIDATES, exposeOperatorInteraction, isRecordQualified, versionInRange };
+export { cleanupInteractionView, resolveRoleConfiguration } from "./herdr-pane-state.mjs";
 
 const need = (ok, message) => { if (!ok) throw new Error(message); };
 const text = (v) => typeof v === "string" && v.trim().length > 0;
@@ -18,144 +18,6 @@ const digest = (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const absolute = (p) => { need(text(p) && path.isAbsolute(p) && path.normalize(p) === p, "Unsafe absolute path"); return p; };
 const within = (root, target) => target === root || (!path.relative(root, target).startsWith(`..${path.sep}`) && path.relative(root, target) !== ".." && !path.isAbsolute(path.relative(root, target)));
-
-function parseSemver(v) {
-  const m = typeof v === "string" ? v.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/) : null;
-  need(Boolean(m), `Invalid semantic version: ${v}`);
-  return m.slice(1, 4).map(Number);
-}
-function compareSemver(a, b) {
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i];
-  return 0;
-}
-export function versionInRange(version, range) {
-  if (!text(version) || !text(range)) return false;
-  let actual;
-  try { actual = parseSemver(version); } catch { return false; }
-  for (const token of range.trim().split(/\s+/)) {
-    const m = token.match(/^(>=|<=|>|<|=)?(\d+\.\d+\.\d+)$/);
-    if (!m) return false;
-    const op = m[1] ?? "=";
-    const bound = parseSemver(m[2]);
-    const cmp = compareSemver(actual, bound);
-    if ((op === ">=" && cmp < 0) || (op === ">" && cmp <= 0) || (op === "<=" && cmp > 0) || (op === "<" && cmp >= 0) || (op === "=" && cmp !== 0)) return false;
-  }
-  return true;
-}
-
-export const DESIGN_CANDIDATES = Object.freeze([
-  "hermes", "claude-code", "codex", "grok-build", "opencode", "kilo-modern", "kilo-legacy", "pi",
-]);
-
-const PROBE_MANIFEST_SHA256 = "62c09733f74a1d0a47660a64b2fcfcd9765cf5e644f5fd42e931f2cd321b2d6e";
-const PROBE_SUMS_SHA256 = "0cf10b2cca356992ad3d7f3c777a697a70f4b3314c89b2d69ad8048b5353d547";
-
-const BASE_QUALIFIED_CONTROLS = Object.freeze({
-  prohibitMultiplexers: true,
-  prohibitImplementerSubagents: true,
-  prohibitReviewerSubagents: true,
-  prohibitReviewerWrites: true,
-  terminalFirstLaunch: true,
-  effectiveIdentityVerified: true,
-  artifactHandoffVerified: true,
-});
-
-export const CANDIDATE_RECORDS = Object.freeze({
-  hermes: Object.freeze({
-    client: "hermes", variant: "default", status: "qualified", supported: true,
-    observedVersion: "0.23.2", versionRange: ">=0.23.0 <1.0.0",
-    probeManifestSha256: PROBE_MANIFEST_SHA256, probeSumsSha256: PROBE_SUMS_SHA256,
-    evidenceFiles: Object.freeze(["hermes-version", "hermes-chat-help"]),
-    isolatedScratchRootVerified: true, credentialsMetadataOnly: true,
-    roles: Object.freeze(["implementer", "reviewer", "approach-reviewer"]),
-    nonArgvTransport: Object.freeze(["query-file", "stdin"]), profilePreparationSupported: true,
-    interactionRoutes: Object.freeze(["native-cli", "herdr-fallback"]),
-    controls: BASE_QUALIFIED_CONTROLS,
-  }),
-  "claude-code": Object.freeze({
-    client: "claude-code", variant: "standalone-cli", status: "qualified", supported: true,
-    observedVersion: "2.1.327", versionRange: ">=2.1.273 <3.0.0",
-    probeManifestSha256: PROBE_MANIFEST_SHA256, probeSumsSha256: PROBE_SUMS_SHA256,
-    evidenceFiles: Object.freeze(["claude-code-version", "claude-code-help"]),
-    isolatedScratchRootVerified: true, credentialsMetadataOnly: true,
-    roles: Object.freeze(["implementer", "reviewer", "approach-reviewer"]),
-    nonArgvTransport: Object.freeze(["stdin"]), profilePreparationSupported: false,
-    interactionRoutes: Object.freeze(["native-cli", "herdr-fallback"]), retiresLegacyRoute: "code-tab-phase-roles",
-    controls: Object.freeze({ ...BASE_QUALIFIED_CONTROLS, excludesBackgroundAutoRespawn: true }),
-  }),
-  codex: Object.freeze({
-    client: "codex", variant: "default", status: "qualified", supported: true,
-    observedVersion: "0.169.0", versionRange: ">=0.167.0 <1.0.0",
-    probeManifestSha256: PROBE_MANIFEST_SHA256, probeSumsSha256: PROBE_SUMS_SHA256,
-    evidenceFiles: Object.freeze(["codex-version", "codex-help", "codex-exec-help", "codex-resume-help"]),
-    isolatedScratchRootVerified: true, credentialsMetadataOnly: true,
-    roles: Object.freeze(["implementer", "reviewer", "approach-reviewer"]),
-    nonArgvTransport: Object.freeze(["stdin"]), profilePreparationSupported: false,
-    interactionRoutes: Object.freeze(["native-cli", "herdr-fallback"]),
-    controls: Object.freeze({ ...BASE_QUALIFIED_CONTROLS, preservesBuiltinProviderNamespace: true }),
-  }),
-  "grok-build": Object.freeze({
-    client: "grok-build", variant: "default", status: "qualified", supported: true,
-    observedVersion: "1.0.89", versionRange: ">=1.0.89 <2.0.0",
-    probeManifestSha256: PROBE_MANIFEST_SHA256, probeSumsSha256: PROBE_SUMS_SHA256,
-    evidenceFiles: Object.freeze(["grok-build-version", "grok-build-help", "grok-build-agent-help"]),
-    isolatedScratchRootVerified: true, credentialsMetadataOnly: true,
-    roles: Object.freeze(["implementer", "reviewer", "approach-reviewer"]),
-    nonArgvTransport: Object.freeze(["prompt-file"]), profilePreparationSupported: false,
-    interactionRoutes: Object.freeze(["native-cli", "herdr-fallback"]),
-    controls: BASE_QUALIFIED_CONTROLS,
-  }),
-  opencode: Object.freeze({
-    client: "opencode", variant: "default", status: "unsupported", supported: false,
-    observedVersion: null, versionRange: null, roles: Object.freeze([]), nonArgvTransport: Object.freeze([]),
-    profilePreparationSupported: false, interactionRoutes: Object.freeze([]),
-    reason: "Executable opencode is not installed in the verification environment",
-  }),
-  "kilo-modern": Object.freeze({
-    client: "kilo-modern", variant: "modern", status: "unsupported", supported: false,
-    observedVersion: null, versionRange: null, roles: Object.freeze([]), nonArgvTransport: Object.freeze([]),
-    profilePreparationSupported: false, interactionRoutes: Object.freeze([]),
-    reason: "Independent modern variant (.kilo) is not installed in the verification environment",
-  }),
-  "kilo-legacy": Object.freeze({
-    client: "kilo-legacy", variant: "legacy", status: "unsupported", supported: false,
-    observedVersion: null, versionRange: null, roles: Object.freeze([]), nonArgvTransport: Object.freeze([]),
-    profilePreparationSupported: false, interactionRoutes: Object.freeze([]),
-    reason: "Independent legacy variant (.kilocode) is not installed in the verification environment",
-  }),
-  pi: Object.freeze({
-    client: "pi", variant: "default", status: "unsupported", supported: false,
-    observedVersion: null, versionRange: null, roles: Object.freeze([]), nonArgvTransport: Object.freeze([]),
-    profilePreparationSupported: false, interactionRoutes: Object.freeze([]),
-    reason: "Executable pi is not installed in the verification environment",
-  }),
-  "grok-bot": Object.freeze({
-    client: "grok-bot", variant: "chat-only", status: "unsupported", supported: false,
-    observedVersion: null, versionRange: null, roles: Object.freeze([]), nonArgvTransport: Object.freeze([]),
-    profilePreparationSupported: false, interactionRoutes: Object.freeze([]),
-    reason: "Chat-only surface / imported settings lack a local CLI execution or session control protocol",
-  }),
-});
-
-export function isRecordQualified(record, expectedClient = null) {
-  if (!record || typeof record !== "object") return false;
-  if (expectedClient !== null && record.client !== expectedClient) return false;
-  if (record.status !== "qualified" || record.supported !== true) return false;
-  if (!digest(record.probeManifestSha256) || !digest(record.probeSumsSha256)) return false;
-  if (!list(record.evidenceFiles) || record.isolatedScratchRootVerified !== true || record.credentialsMetadataOnly !== true) return false;
-  if (!versionInRange(record.observedVersion, record.versionRange)) return false;
-  if (!Array.isArray(record.roles) || !record.roles.includes("implementer") || !record.roles.includes("reviewer")) return false;
-  if (!list(record.nonArgvTransport) || !record.nonArgvTransport.every((r) => ["stdin", "prompt-file", "query-file"].includes(r))) return false;
-  if (record.client === "claude-code" && record.nonArgvTransport.includes("prompt-file")) return false;
-  if (!list(record.interactionRoutes) || !record.interactionRoutes.every((r) => ["native-cli", "herdr-fallback"].includes(r))) return false;
-  const c = record.controls;
-  if (!c || c.prohibitMultiplexers !== true || c.prohibitImplementerSubagents !== true ||
-      c.prohibitReviewerSubagents !== true || c.prohibitReviewerWrites !== true ||
-      c.terminalFirstLaunch !== true || c.effectiveIdentityVerified !== true ||
-      c.artifactHandoffVerified !== true) return false;
-  if (record.client === "claude-code" && c.excludesBackgroundAutoRespawn !== true) return false;
-  return true;
-}
 
 export function qualifyCandidateAdapter(probe) {
   const fail = (reason) => ({

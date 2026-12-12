@@ -6,17 +6,19 @@ import { verifyHarnessSeal } from "./harness-result.mjs";
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { homedir, userInfo } from "node:os";
-import { directAdapter, extractCostTelemetry, extractTokenTelemetry, installedReviewer, invocation, staticAgyArgv, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
+import { extractCostTelemetry, extractTokenTelemetry, installedReviewer, invocation, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
   reviewerMetadataEnvironment, reviewerProvider } from "./review-direct-adapters.mjs";
-import { admitReceipt, classifyNativeOutputError, describeFile, directPacketPrompt, packetBytes, packetIdentity, receiptContext, sanitizeNative } from "./review-direct-receipt.mjs";
+import { admitReceipt, classifyNativeOutputError, describeFile, directPacketPrompt, checkPacketInputs, checkStaticAgyPackets, packetIdentity, receiptContext, sanitizeNative } from "./review-direct-receipt.mjs";
 import { randomUUID } from "node:crypto";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand, unavailableProcess } from "./review-direct-supervisor.mjs";
 import { observeWorktree } from "./review-direct-worktree.mjs";
-import { checkExport, digest, equal, fields, fileLimit, hash, jsonBytes, need, prepareExport, readJson, separate, text, totalLimit, utf8, uuid, validateReviewRequest } from "./review-inputs.mjs";
+import { checkExport, digest, equal, fields, fileLimit, hash, jsonBytes, need, prepareExport, readJson, separate, totalLimit, uuid, validateReviewRequest } from "./review-inputs.mjs";
 import { legacyReviewFields, legacyReviewIdentity, readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import { inspectPinnedFile, privatePath, privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { auditVersion, reportedVersion } from "./runtime-version.mjs";
 export { extractCostTelemetry, extractTokenTelemetry } from "./review-direct-adapters.mjs";
+export { checkPacketInputs, checkStaticAgyPackets };
+export { checkConcurrencyQualification, qualifiedTokenLimits } from "./review-preflight.mjs";
 
 const upstreamSignals = {
   "upstream-rate-limited": /rate.limit|\b429\b/i,
@@ -520,115 +522,5 @@ export function inspectPacket(observation, request, context, prepared, index, re
     if (request.mode === "approach") return { report, failure: "invalid-receipt" };
     return { report, failure: "receipt-invalid", rejection: { packet: index, packetSha256: hash(jsonBytes(packet)),
       target: context.target, session: observation.runtime.session } };
-  }
-}
-
-const positive = (value) => Number.isSafeInteger(value) && value > 0;
-const separateGrant = (admission, reference) =>
-  ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference].includes(reference);
-
-export function checkConcurrencyQualification(request, expect, config, qualification, admission = {}) {
-  if (request.reviewProtocol !== "incremental-v1" || config.packetConcurrency < 3) {
-    need(qualification === undefined, "Unexpected concurrency qualification");
-    return;
-  }
-  fields(qualification, ["schemaVersion", "kind", "verified", "reference", "configurationSha256", "runtimeSha256",
-    "packetConcurrency", "containmentReference", "rateLimitsReference"], "review concurrency qualification");
-  const references = [qualification.reference, qualification.containmentReference, qualification.rateLimitsReference];
-  need(qualification.schemaVersion === 1 && qualification.kind === "review-concurrency-qualification" &&
-    qualification.verified === true && references.every(text) && new Set(references).size === 3 &&
-    separateGrant(admission, qualification.reference) &&
-    qualification.configurationSha256 === expect.configurationSha256 && qualification.runtimeSha256 === hash(jsonBytes(expect.runtime)) &&
-    qualification.packetConcurrency === config.packetConcurrency, "Review concurrency qualification differs from the pinned host or runtime");
-}
-
-export function qualifiedTokenLimits(admission, expect, budget) {
-  if (budget?.mode !== "tokens") {
-    need(admission.tokenQualification === undefined, "Unexpected token runtime qualification");
-    return;
-  }
-  const qualification = admission.tokenQualification;
-  fields(qualification, ["schemaVersion", "kind", "reference", "enforcementReference", "verified",
-    "configurationSha256", "runtimes"], "token runtime qualification");
-  const runtime = [expect.runtime, ...(expect.fallbackRuntime ? [expect.fallbackRuntime] : [])];
-  need(qualification.schemaVersion === 1 && qualification.kind === "bounded-review-tokens" &&
-    qualification.verified === true && text(qualification.reference) && text(qualification.enforcementReference) &&
-    separateGrant(admission, qualification.reference) &&
-    qualification.configurationSha256 === expect.configurationSha256 && Array.isArray(qualification.runtimes) &&
-    qualification.runtimes.length === runtime.length, "Token invocation bound lacks independent runtime enforcement evidence");
-  return runtime.map((binding, index) => {
-    const limits = qualification.runtimes[index];
-    fields(limits, ["runtimeSha256", "maxInputTokens", "maxOutputTokens", "maxRequests", "overheadTokens", "tokensPerByte"],
-      "token runtime limits");
-    const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limits;
-    // The pinned enforcement limits every provider request, including tool
-    // turns, retries, repeated context and all generated/reasoning output.
-    const total = maxRequests * (maxInputTokens + maxOutputTokens);
-    need(binding && limits.runtimeSha256 === hash(jsonBytes(binding)) &&
-      [maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte, total].every(positive) &&
-      overheadTokens < maxInputTokens && total <= budget.maxInvocationTokens,
-    "Verified runtime usage exceeds the invocation token cap");
-    return limits;
-  });
-}
-
-function claudeReadTurnBytes(files) {
-  let total = 0;
-  for (const [name, bytes] of files) {
-    const filePath = "/review/" + name;
-    const content = utf8(bytes);
-    const lines = content.split("\n");
-    const width = Math.max(6, String(lines.length).length);
-    const numbered = lines.map((line, index) => String(index + 1).padStart(width) + "\t" + line).join("\n");
-    const id = "toolu_" + "0".repeat(64);
-    total += Buffer.byteLength(JSON.stringify([
-      { role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: filePath } }] },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: numbered }],
-        tool_use_result: { type: "text", file: { filePath, content, startLine: 1, numLines: lines.length, totalLines: lines.length } } },
-    ]));
-  }
-  return total;
-}
-
-export function checkPacketInputs(request, prepared, config, limits) {
-  const context = receiptContext(request, prepared);
-  const { maxBudgetUsd, proofLevel, reviewer: primary, fallbackReviewer } = config;
-  const { session } = request;
-  const reviewers = [primary, ...(fallbackReviewer ? [{ ...primary, ...fallbackReviewer }] : [])];
-  for (const [ordinal, reviewer] of reviewers.entries()) {
-    const options = { ...config, ...reviewer, reviewer };
-    for (const [index] of prepared.manifest.packets.entries()) {
-      const prompt = directPacketPrompt(request, context, prepared, index, session, reviewer, maxBudgetUsd, proofLevel);
-      const files = packetBytes(prepared, index);
-      const command = invocation({ config: options, session, prompt, files, cwd: "packet", promptFile: "packet-prompt.txt" });
-      if (!limits) continue;
-      const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limits[ordinal];
-      const input = command.input || (command.attachment ? command.attachment + "Review the supplied packet and follow its output contract." : prompt);
-      const claudeRead = reviewer.client === "claude" && proofLevel !== "receipt-only";
-      const argumentRead = directAdapter(reviewer, session, maxBudgetUsd, proofLevel).transport === "argument";
-      const fileBytes = argumentRead ? Buffer.byteLength(JSON.stringify([...files].map(([name, bytes]) =>
-        [name, utf8(bytes)]))) : 0;
-      // Prior requests can each read the packet in parallel. The last request
-      // can carry every prior Read result and the earlier assistant output.
-      const priorTurns = claudeRead ? Math.min(128, maxRequests) - 1 : 0;
-      const readContext = claudeRead ? priorTurns * (claudeReadTurnBytes(files) * tokensPerByte + maxOutputTokens) : 0;
-      const required = overheadTokens + (Buffer.byteLength(input) + fileBytes) * tokensPerByte + readContext;
-      need(Number.isSafeInteger(required) && required <= maxInputTokens, "Packet input exceeds the qualified invocation token cap");
-      need(!claudeRead || files.size === 0 || priorTurns >= 1, "Qualified invocation token cap allows no Read round trip");
-    }
-  }
-}
-
-export function checkStaticAgyPackets({ request, prepared, config, executable, settings, qualification }) {
-  const context = receiptContext(request, prepared);
-  const { packets, ...denial } = qualification;
-  need(Array.isArray(packets) && packets.length === prepared.manifest.packets.length,
-    "Static AgY qualification does not cover the exact packet inventory");
-  for (const [index, packet] of packets.entries()) {
-    const instructions = directPacketPrompt(request, context, prepared, index, request.session,
-      config.reviewer, config.maxBudgetUsd, config.proofLevel);
-    const prompt = instructions + "\n\nAssigned files encoded as JSON data:\n" +
-      JSON.stringify([...packetBytes(prepared, index)].map(([name, bytes]) => ({ name, text: utf8(bytes) })));
-    staticAgyArgv({ config, executable, settings, prompt, qualification: { ...denial, promptSha256: packet } });
   }
 }

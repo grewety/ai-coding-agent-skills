@@ -1,8 +1,9 @@
-import { changeName, charterReadOnlyBoundary } from "./review-schemas.mjs";
+import { hashBytes as hash, parseStrictJson } from "./agent-configuration.mjs";
+import { changeName, charterReadOnlyBoundary, equal as reviewEqual, maxPackets, utf8 } from "./review-schemas.mjs";
 export { charterReadOnlyBoundary, createReviewValidation } from "./review-schemas.mjs";
 import { directReviewClients } from "./agent-role-adapters.mjs";
 import { validatePlanningInputs } from "./planning-inventory.mjs";
-import { CANDIDATE_RECORDS, isRecordQualified, versionInRange } from "./terminal-adapters.mjs";
+import { CANDIDATE_RECORDS, isRecordQualified } from "./terminal-adapters.mjs";
 // Pure packet/evidence checks plus re-exported adapter handoff/supervision helpers.
 // Pure core functions do no client launch or process control; adapter execution lives in terminal-adapters.mjs.
 // No Git or task-progress writes; inputs are retained observations, not authenticated grants.
@@ -24,6 +25,7 @@ export {
   superviseWorkerLaunch,
   verifyHermesProfilePreparation,
   versionInRange,
+  resolveRoleConfiguration,
 } from "./terminal-adapters.mjs";
 const need = (condition, message) => { if (!condition) throw new Error(message); };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
@@ -306,82 +308,134 @@ export function convergenceDecision({ record, authority, preflight, launchFailur
   return { action: decision.action, cumulativeCycles: decision.cumulativeCycles, authority: authorityResult };
 }
 
-export function resolveRoleConfiguration({
-  role, orchestratorSession, implementerSession = null, session,
-  perRunOverride = null, projectDefault = null, clientDefault = null,
-  restrictions = {}, records = CANDIDATE_RECORDS, effectiveReadback,
-  hermesFrontmatter = null,
-}) {
-  const stop = (reason) => ({ action: "stop", reason, fallbackUsed: false });
-  if (!["orchestrator", "implementer", "reviewer", "approach-reviewer"].includes(role)) return stop("Invalid role");
-  if (!text(session) || (role !== "orchestrator" && (!text(orchestratorSession) || session === orchestratorSession))) {
-    return stop("Worker role requires a fresh session distinct from the orchestrator");
+export function fixInputValidators(git, { planningPrefix, tree, blob, reviewBlobs, normalizeTasks, changedPathsBetween }) {
+  function fixPaths(w, oldTree, newTree, entries, impacted, scopeMessage, impactedMessage) {
+    const prefix = planningPrefix(w.identity.change);
+    const names = changedPathsBetween(oldTree, newTree).sort();
+    need(names.length >= 1 && names.length <= 3 && reviewEqual(entries.map(({ after }) => after).sort(), names) &&
+      entries.every(({ status, after }) => status === "M" && oldTree.get(after)?.mode === newTree.get(after)?.mode &&
+        !after.startsWith(prefix) && after !== "openspec/config.yaml" &&
+        w.scope.some((scope) => after === scope || after.startsWith(scope + "/"))), scopeMessage);
+    need(impacted.every((name) => !names.includes(name) && !name.startsWith(prefix)), impactedMessage);
+    return names;
   }
-  if (role === "reviewer" && (!text(implementerSession) || session === implementerSession)) {
-    return stop("Reviewer session must be distinct from the implementer session");
+
+  const fixPostimages = (names, impacted, tree) =>
+    Object.fromEntries([...names, ...impacted].map((name) => [name, tree.get(name)]));
+
+  function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
+    const { snapshot: s, worker: w } = request;
+    const { workspace, change } = w.identity;
+    const { prFix, target, plan } = s;
+    const { acceptance: { reviewedParent, acceptanceChild, taskIds }, impacted } = prFix;
+    const parents = (revision) => utf8(git(workspace, "rev-list", "--parents", "-n", "1", revision)).trim().split(" ");
+    need(reviewEqual(parents(target), [target, acceptanceChild]) &&
+      reviewEqual(parents(acceptanceChild), [acceptanceChild, reviewedParent]), "Targeted PR-fix lineage differs from Git");
+    git(workspace, "merge-base", "--is-ancestor", plan, reviewedParent);
+    const task = planningPrefix(change) + "tasks.md";
+    const reviewedTree = tree(workspace, reviewedParent);
+    need(reviewEqual(changedPathsBetween(reviewedTree, oldTree).sort(), [task]) && reviewedTree.get(task)?.mode === oldTree.get(task)?.mode,
+      "Acceptance child changed more than native checkboxes");
+    const inventory = reviewBlobs(workspace, [reviewedTree.get(task), oldTree.get(task)]);
+    const before = blob(workspace, reviewedTree.get(task), task, inventory);
+    const accepted = blob(workspace, oldTree.get(task), task, inventory);
+    const states = (bytes) => {
+      const values = new Map();
+      const normalized = normalizeTasks(utf8(bytes), (id, checked, state) => {
+        need(id && !values.has(id), "Ambiguous accepted task ID");
+        values.set(id, state);
+      });
+      return { values, normalized };
+    };
+    const original = states(before);
+    const child = states(accepted);
+    const checked = [...original.values.keys()].filter((id) => original.values.get(id) !== child.values.get(id));
+    need(original.normalized.equals(child.normalized) && reviewEqual(checked, taskIds) &&
+      checked.every((id) => original.values.get(id) === " " && child.values.get(id) === "x") &&
+      [...child.values.values()].every((state) => state.toLowerCase() === "x"), "Acceptance child task states differ");
+
+    const names = fixPaths(w, oldTree, newTree, entries, impacted, "Targeted PR-fix changed an unapproved path, mode or topology",
+      "Targeted PR-fix impacted inventory conflicts with the diff");
+    const declaration = parseStrictJson(files.get("context/" + prFix.declaration));
+    need(declaration.schemaVersion === 2 && declaration.change === change && declaration.plan === plan &&
+      declaration.sourceSha256 === request.attachments[prFix.source] && reviewEqual(declaration.range, {
+        reviewedAncestor: reviewedParent, acceptanceChild, head: target, files: names,
+        edges: [{ revision: target, files: names, patch: diff }],
+      }) && reviewEqual(declaration.impacted, impacted) &&
+      reviewEqual(declaration.postimages, fixPostimages(names, impacted, newTree)),
+    "Targeted PR-fix declaration or postimages differ from the packet");
+    return [["base/" + task, accepted], ["plan/reviewed-parent-tasks.md", before]];
   }
-  const sources = [
-    ["per-run-override", perRunOverride],
-    ["project-default", projectDefault],
-    ["client-default", clientDefault],
-  ].filter(([, v]) => v !== null && v !== undefined);
-  if (sources.length === 0) return stop("Missing role client/model configuration");
-  if (perRunOverride && projectDefault && perRunOverride.contradictsAuthority === true) {
-    return stop("Contradictory role configuration binding");
-  }
-  const [configurationSource, selected] = sources[0];
-  if (!selected || !text(selected.client) || !text(selected.model) || !text(selected.provider)) {
-    return stop("Incomplete role client/provider/model binding");
-  }
-  const record = records?.[selected.client];
-  if (!isRecordQualified(record, selected.client)) {
-    return stop(`Selected client ${selected.client} lacks a verified qualified adapter record; no fallback permitted`);
-  }
-  if (role !== "orchestrator" && (!Array.isArray(record.roles) || !record.roles.includes(role))) {
-    return stop(`Client ${selected.client} is not qualified for role ${role}`);
-  }
-  if (Array.isArray(restrictions.allowedClients) && !restrictions.allowedClients.includes(selected.client)) {
-    return stop("Selected client violates project client restrictions");
-  }
-  if (Array.isArray(restrictions.allowedModels) && !restrictions.allowedModels.includes(selected.model)) {
-    return stop("Selected model violates project model restrictions");
-  }
-  if (Array.isArray(restrictions.allowedProviders) && !restrictions.allowedProviders.includes(selected.provider)) {
-    return stop("Selected provider violates project provider restrictions");
-  }
-  if (restrictions.requireDistinctModels === true && role === "reviewer" && text(restrictions.implementerModel) &&
-      selected.model === restrictions.implementerModel) {
-    return stop("Project policy requires distinct implementer and reviewer models");
-  }
-  if (!effectiveReadback || effectiveReadback.verified !== true ||
-      effectiveReadback.credentialsRead !== false || effectiveReadback.aliasOnly !== false ||
-      effectiveReadback.entitlementOnly !== false || effectiveReadback.globalDefaultsModified !== false ||
-      effectiveReadback.client !== selected.client || !versionInRange(effectiveReadback.version, record.versionRange) ||
-      effectiveReadback.provider !== selected.provider || effectiveReadback.model !== selected.model ||
-      effectiveReadback.session !== session) {
-    return stop("Unverified or mismatched effective client/version/provider/model/session identity");
-  }
-  if (selected.client === "hermes") {
-    if (!text(selected.profile) || !text(selected.cliMode) || hermesFrontmatter?.selectsProfileImplicitly === true) {
-      return stop("Hermes role requires explicit launch-bound profile and CLI mode; frontmatter is declarative only");
-    }
-  } else if (selected.usesHermesProfile === true || effectiveReadback.usesHermesProfile === true) {
-    return stop("External CLI role must not claim to use, configure or inherit a Hermes profile");
-  }
-  return {
-    action: "bound",
-    role,
-    client: selected.client,
-    version: effectiveReadback.version,
-    provider: effectiveReadback.provider,
-    model: effectiveReadback.model,
-    session,
-    configurationSource,
-    configurationScope: "launch-scoped",
-    readOnly: role !== "implementer" && role !== "orchestrator",
-    usesHermesProfile: selected.client === "hermes",
-    profile: selected.client === "hermes" ? selected.profile : null,
-    herdrRequired: false,
-    fallbackUsed: false,
+
+  return { targetedFixInputs, fixPaths, fixPostimages };
+}
+
+export function createCandidatePlanExporter({ planFiles, relocatedPlan, git, sha, tree, blob }) {
+  return ({ request, workspace, change, w, s, frozenTree, newTree, oldTree, common, remember, custom }) => {
+    for (const [name, bytes] of planFiles(w, frozenTree, true, undefined, custom)) common.push(remember("plan/" + name, bytes));
+    const logicalTree = relocatedPlan({ change, targetTree: newTree, baseTree: oldTree, frozenTree,
+      predecessor: () => {
+        const { target, plan, base } = s;
+        const [commit, ...parents] = utf8(git(workspace, "rev-list", "--parents", "-n", "1", target)).trim().split(" ");
+        need(commit === target && parents.length === 1 && sha(parents[0]), "Archive requires one verified immediate parent");
+        for (const ref of [plan, base]) git(workspace, "merge-base", "--is-ancestor", ref, parents[0]);
+        const parent = tree(workspace, parents[0]);
+        planFiles(w, parent, false, undefined, custom);
+        return parent;
+      },
+      additions: (name, entry) => {
+        const expected = custom ? s.archiveEvidence : request.attachments;
+        return expected && Object.hasOwn(expected, name) && expected[name] === hash(blob(workspace, entry, name));
+      },
+    });
+    planFiles(w, logicalTree, false, undefined, custom);
   };
+}
+
+export function deduplicateAttachments(request, files, common) {
+  const protectedPaths = new Set([...(request.snapshot.gates ?? []).map((gate) => gate.evidence),
+    request.snapshot.prFix?.declaration, request.snapshot.prFix?.source, request.snapshot.localFix?.declaration,
+    request.snapshot.citationPrior?.declaration, request.snapshot.harness]);
+  const removed = [];
+  for (const name of Object.keys(request.attachments).sort()) {
+    const context = `context/${name}`;
+    const covered = ['target/', 'base/', 'plan/'].map((prefix) => prefix + name).find((candidate) => files.has(candidate) &&
+      files.get(context)?.equals(files.get(candidate)));
+    if (!protectedPaths.has(name) && covered) {
+      const index = common.indexOf(context);
+      need(index >= 0, "Deduplication target is missing from the common inventory");
+      common.splice(index, 1, covered); files.delete(context); removed.push(name);
+    }
+  }
+  return removed;
+}
+
+export function packetize(diff, entries, limit, fits = () => true) {
+  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
+  need(sections.length === entries.length && sections.every((section) => section.startsWith("diff --git ")), "Unmatched diff entry");
+  const result = [];
+  const emptyPacket = () => ({ diff: "", paths: [], units: [] });
+  let current = emptyPacket();
+  for (const [file, section] of sections.entries()) {
+    const { paths } = entries[file];
+    const [header, ...hunks] = section.split(/(?=^@@ )/m);
+    need(!section.includes("\nBinary files ") && !section.includes("\nGIT binary patch"), "Unsupported binary diff");
+    const units = Buffer.byteLength(section) <= limit || !hunks.length ? [section] : hunks.map((hunk) => header + hunk);
+    for (const [part, unit] of units.entries()) {
+      need(Buffer.byteLength(unit) <= limit, "Diff hunk exceeds packet limit");
+      const combinedPaths = () => [...new Set([...current.paths, ...paths])];
+      if (current.units.length && (Buffer.byteLength(current.diff) + Buffer.byteLength(unit) > limit ||
+        !fits(combinedPaths(), current.diff + unit))) {
+        result.push(current);
+        current = emptyPacket();
+      }
+      need(fits(combinedPaths(), current.diff + unit), "Whole packet Read budget exceeded");
+      current.diff += unit;
+      current.paths = combinedPaths().sort();
+      current.units.push({ file, part, parts: units.length, sha256: hash(unit) });
+    }
+  }
+  result.push(current);
+  need(result.length <= maxPackets, "Diff packet count limit exceeded");
+  return result;
 }

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reduce reviewer script sizes and remove import cycles in `autonomous-implementation-review`
+  0.38.19 (`autonomous-orchestration` 1.28.19). All 44 files remain packaged.
+
 - Split worktree, spend and runtime checks in `autonomous-implementation-review`
   0.38.18 (`autonomous-orchestration` 1.28.18) while retaining all 44 files.
 

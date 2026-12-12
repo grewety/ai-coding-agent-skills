@@ -15,6 +15,15 @@ export const jsonBytes = (v) => Buffer.from(canonical(v) + "\n");
 export const utf8 = (bytes) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 export const replyLimit = 64 * 1024;
 
+// Legacy fields are reserved for historical contained review captures.
+export const legacyReviewFields = ["containmentTier", "osDriver"];
+export function legacyReviewIdentity(record) {
+  if (!legacyReviewFields.some((field) => Object.hasOwn(record, field))) return {};
+  const { containmentTier, osDriver } = record;
+  need(containmentTier === "a" && osDriver === "linux-bwrap", "Unsupported legacy review transport metadata");
+  return { containmentTier, osDriver };
+}
+
 export function fields(value, allowed, label, optional = []) {
   need(plain(value) && allowed.every((key) => Object.hasOwn(value, key)) &&
     Object.keys(value).every((key) => allowed.includes(key) || optional.includes(key)), `Invalid ${label} schema`);
@@ -416,4 +425,19 @@ export function checkRetryPackets(verified, prepared, request, expect, binding) 
       item.receipt?.findings?.length === 0 && item.receipt?.coverageLimitations?.length === 0 &&
       (expect.proofLevel === "receipt-only" || item.coverage === "whole-file")),
   "Prior packets are incomplete, unclean, or failed for a reason other than framing");
+}
+
+export const sha = (s) => typeof s === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s);
+export const fileLimit = 128 * 1024;
+export const totalLimit = 8 * 1024 * 1024;
+export const maxPackets = 32;
+
+export function scanExport(name, bytes) {
+  need(relative(name) && !/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.aws$|\.ssh$|\.claude$|(?:credentials|secrets)(?:\.|$)|id_(?:rsa|ed25519))/i.test(name),
+    "Suspect export path");
+  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
+  const source = utf8(bytes);
+  need(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source) &&
+    !/-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[\w-]{12,}|gh[pousr]_[\w]{16,}|AKIA[A-Z0-9]{16}|(?:password|secret|api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9_+/=-]{16,}/i.test(source),
+    "Suspect export content");
 }

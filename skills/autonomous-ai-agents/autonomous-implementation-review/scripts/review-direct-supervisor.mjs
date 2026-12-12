@@ -1,13 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { inspectPinnedFile } from "./agent-configuration.mjs";
+import { inspectPinnedFile, parseStrictJson } from "./agent-configuration.mjs";
 import { resolveNativePython } from "./agent-discovery.mjs";
-import { fields, jsonBytes, need, parseStrictJson, relative, replyLimit, scanExport, sha, utf8, uuid } from "./review-inputs.mjs";
-import { planningPrefix } from "./review-schemas.mjs";
-import { snapshotGitBytes } from "./worker-handoff.mjs";
+import { need } from "./role-config.mjs";
+import { fields, jsonBytes, planningPrefix, relative, replyLimit, scanExport, sha, utf8, uuid } from "./review-schemas.mjs";
 import { auditClaudeStream, boundModel, evidenceForReport, jsonl, nonnegativeInteger, reviewAnswer } from "./review-stream-audit.mjs";
 export { auditClaudeStream, boundModel, codexFinalMessage, codexThread, evidenceForReport, jsonl, nativeEvents,
   nonnegativeInteger, reviewAnswer, worktreeReviewReceipt } from "./review-stream-audit.mjs";
@@ -338,7 +338,6 @@ export function sanitizeNative({ stdout, format, cwd, files, redactions = [], la
   return projected;
 }
 
-export { parseNativeReviewFindings } from "./worker-handoff.mjs";
 
 export function zeroRecords(bytes) {
   const source = utf8(bytes);
@@ -449,4 +448,165 @@ export function relocatedPlan({ change, targetTree, baseTree, frozenTree, predec
   }
   return new Map([...targetTree].map(([name, entry]) =>
     [name.startsWith(archive) ? active + name.slice(archive.length) : name, entry]));
+}
+
+export function parseNativeReviewFindings(lines) {
+  const parsed = [];
+  for (const line of lines) {
+    const m = line.match(/^(critical|high|medium|low)\s+([^\s:]+):(\d+)\s+([^;]+);\s*([^;]+);\s*(.+)$/i);
+    if (!m) continue;
+    const [, severity, file, lineNumber, impact, trigger, remedy] = m;
+    parsed.push({ severity: severity.toLowerCase(), path: file.trim(), line: Number(lineNumber),
+      impact: impact.trim(), trigger: trigger.trim(), remedy: remedy.trim() });
+  }
+  return parsed;
+}
+
+const reviewSnapshots = new AsyncLocalStorage();
+
+export function withReviewGitSnapshot(operation) {
+  if (reviewSnapshots.getStore()) return operation();
+  const snapshot = { roots: new Map(), reads: new Map(), bytes: 0 };
+  return reviewSnapshots.run(snapshot, async () => {
+    try { return await operation(); }
+    finally { snapshot.roots.clear(); snapshot.reads.clear(); snapshot.bytes = 0; }
+  });
+}
+
+export const reviewGitRoots = () => reviewSnapshots.getStore()?.roots;
+
+export function snapshotGitBytes(key, bytes) {
+  const snapshot = reviewSnapshots.getStore();
+  if (!snapshot || !key) return;
+  const { reads } = snapshot;
+  const previous = reads.get(key);
+  const keyBytes = Buffer.byteLength(key);
+  if (bytes === undefined) return previous && Buffer.from(previous);
+  const charge = keyBytes + bytes.length;
+  if (charge > 32 * 1024 * 1024) return;
+  if (previous) snapshot.bytes -= keyBytes + previous.length;
+  reads.delete(key);
+  reads.set(key, Buffer.from(bytes));
+  snapshot.bytes += charge;
+  while (reads.size > 4096 || snapshot.bytes > 32 * 1024 * 1024) {
+    const [oldest, value] = reads.entries().next().value;
+    snapshot.bytes -= Buffer.byteLength(oldest) + value.length;
+    reads.delete(oldest);
+  }
+}
+
+export function readReviewBlobBatch(requests, format, run, recheck, byteLimit) {
+  const oidLength = format === "sha1" ? 40 : format === "sha256" ? 64 : 0;
+  const results = new Map();
+  let remaining = byteLimit;
+  need(remaining >= 0, "Export byte or file limit exceeded");
+  const oidPattern = /^[0-9a-f]+$/;
+  for (const [oid, limit] of requests) {
+    need(oid.length === oidLength && oidPattern.test(oid) && Number.isSafeInteger(limit) &&
+      limit >= 0,
+      "Expected bounded literal Git blob identity");
+  }
+  const oids = [...requests.keys()];
+  for (let start = 0; start < oids.length; start += 512) {
+    const chunk = oids.slice(start, start + 512);
+    recheck();
+    const input = chunk.join("\n") + "\n";
+    const headerLimit = chunk.length * 128;
+    const headers = run("--batch-check", Buffer.from(input), headerLimit);
+    let offset = 0;
+    let total = 0;
+    const inventory = chunk.map(oid => {
+      const end = headers.indexOf(10, offset);
+      need(end >= offset && end - offset < 128, "Malformed Git batch inventory");
+      const line = headers.subarray(offset, end);
+      offset = end + 1;
+      const match = /^([0-9a-f]+) blob (0|[1-9][0-9]*)$/.exec(line.toString("latin1"));
+      need(match?.[1] === oid && match[0].length === line.length, "Invalid Git batch object");
+      const size = Number(match[2]);
+      need(Number.isSafeInteger(size) && size <= requests.get(oid), "Whole-file export limit exceeded");
+      remaining -= size;
+      need(remaining >= 0, "Export byte or file limit exceeded");
+      total += size;
+      return { oid, size, line };
+    });
+    need(offset === headers.length, "Unexpected Git batch inventory");
+    recheck();
+    const body = run("--batch", Buffer.from(input), total + headerLimit);
+    recheck();
+    let position = 0;
+    for (const { oid, size, line } of inventory) {
+      const end = position + line.length;
+      need(body.subarray(position, end).equals(line) && body[end] === 10, "Invalid Git batch body header");
+      const bytes = body.subarray(end + 1, end + 1 + size);
+      position = end + 1 + size;
+      need(body[position++] === 10, "Incomplete Git batch object");
+      need(createHash(format).update(`blob ${size}\0`).update(bytes).digest("hex") === oid,
+        "Git batch object content differs");
+      results.set(oid, Buffer.from(bytes));
+    }
+    need(position === body.length, "Unexpected Git batch output");
+  }
+  return results;
+}
+
+const simpleGitKeys = { core: ["hookspath"], user: null, commit: [], remote: ["url", "fetch"], branch: ["remote", "merge"] };
+const gitBooleanKeys = {
+  core: ["filemode", "logallrefupdates", "ignorecase", "symlinks", "precomposeunicode"],
+  commit: ["gpgsign"],
+};
+
+export function simpleGitConfig(config) {
+  let section = "", format = false;
+  for (const raw of config.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    const header = /^\[([A-Za-z][A-Za-z0-9.-]*)(?: "[A-Za-z0-9._/-]+")?\]$/.exec(line);
+    if (header) { section = header[1].toLowerCase(); if (!Object.hasOwn(simpleGitKeys, section)) return false; continue; }
+    const item = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*([^\\"#;]*)$/.exec(line);
+    if (!section || !item || /[\x00-\x1f\u007f]/.test(item[2])) return false;
+    const key = item[1].toLowerCase(), value = item[2].trim().toLowerCase();
+    const boolean = value === "true" || value === "false";
+    if (section === "core" && key === "repositoryformatversion") {
+      if (value !== "0") return false;
+      format = true;
+    } else if (section === "core" && key === "bare") {
+      if (value !== "false") return false;
+    } else if (section !== "user" && !simpleGitKeys[section].includes(key) &&
+      !(boolean && gitBooleanKeys[section]?.includes(key))) return false;
+  }
+  return format;
+}
+
+// Canonical frozen plan digest uses the same length framing as change-guard.
+// Once frozen, task progress may change only real task checkboxes.
+export function normalizeTasks(source, onTask = () => {}) {
+  let fence = null;
+  let comment = false;
+  let count = 0;
+  const bom = source.startsWith("\ufeff") ? "\ufeff" : "";
+  const normalized = (source.slice(bom.length).match(/[^\n]*\n|[^\n]+$/g) ?? []).map((line) => {
+    const body = line.replace(/\r?\n$/, "");
+    const quote = /^(?: {0,3}> ?)*/.exec(body)[0];
+    const content = body.slice(quote.length);
+    const marker = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(content);
+    if (fence) {
+      if (marker && marker[2][0] === fence[0] && marker[2].length >= fence.length && !marker[3].trim()) fence = null;
+      return line;
+    }
+    if (marker && !(marker[2][0] === "`" && marker[3].includes("`"))) { fence = marker[2]; return line; }
+    if (comment) { if (content.includes("-->")) comment = false; return line; }
+    if (content.startsWith("<!--")) { comment = !content.slice(4).includes("-->"); return line; }
+    need(!/^(?: {4,}|\t)/.test(content) || !/^(?:[-*+]|\d{1,9}[.)])[ \t]+\[/.test(content.trimStart()), "Ambiguous task line");
+    const task = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([^\]]*)\](.*)$/.exec(content);
+    if (!task) return line;
+    const [, indent, bullet, spacing, state, rest] = task;
+    const checkbox = /^[ xX]$/.test(state);
+    if (!checkbox && state.trim().length > 1 && /^[([]/.test(rest)) return line;
+    need(checkbox && (!rest || /^[ \t]/.test(rest)), "Invalid task checkbox");
+    count++;
+    onTask(/^[ \t]+(\d+\.\d+)(?=\s|$)/.exec(rest)?.[1] ?? null, state.toLowerCase() === "x", state);
+    return `${quote}${indent}${bullet}${spacing}[ ]${rest}${line.slice(body.length)}`;
+  }).join("");
+  need(!fence && !comment && count > 0, "Invalid frozen task file");
+  return Buffer.from(bom + normalized);
 }

@@ -5,6 +5,7 @@ import * as adapters from "../skills/autonomous-ai-agents/autonomous-implementat
 import * as supervisor from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import * as preflight from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import * as runtime from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
+import { directPacketPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import childProcess, { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, realpathSync } from "node:fs";
@@ -63,6 +64,19 @@ test("qualified static AgY uses literal argv and rejects overlong escaped input"
   assert.throws(() => staticAgyArgv({ ...input, qualification: { ...qualification, commandStarted: true } }), /not verified/);
   assert.throws(() => staticAgyArgv({ ...input, qualification: { ...qualification, maxCommandLine: 32 } }),
     /qualified command-line bound/);
+
+  const request = { mode: "candidate", session: sessionId, snapshot: { target: "a".repeat(40) } };
+  const name = "target/file.txt";
+  const prepared = { manifest: { files: [{ name }], packets: [{ paths: [name] }] },
+    files: new Map([[name, Buffer.from("body")]]) };
+  const instructions = directPacketPrompt(request, request.snapshot, prepared, 0, sessionId, reviewer, undefined, config.proofLevel);
+  const packet = instructions + "\n\nAssigned files encoded as JSON data:\n" + JSON.stringify([{ name, text: "body" }]);
+  const { promptSha256, ...denial } = qualification;
+  const check = packets => runtime.checkStaticAgyPackets({ request, prepared, config, executable, settings,
+    qualification: { ...denial, packets } });
+  assert.doesNotThrow(() => check([hash(Buffer.from(packet))]));
+  assert.throws(() => check([]), /exact packet inventory/);
+  assert.throws(() => check([promptSha256]), /prompt approval/);
 });
 
 const nativeNoFork = process.platform === "darwin";

@@ -1,103 +1,24 @@
 import os from "node:os";
-import { privatePath, recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine } from "./agent-configuration.mjs";
-import { absolute as reviewAbsolute, digest, fileLimit, git, hash, jsonBytes as reviewJsonBytes, need, parseStrictJson, relative as reviewRelative, reviewRepositoryRoots, separate, sha, utf8, verifiedGitRoot, within } from "./review-inputs.mjs";
-import { validatePlanningInputs } from "./planning-inventory.mjs";
 // Artifact I/O requires retained bindings and protected publisher roots.
-import { createHash, randomUUID } from "node:crypto";
-import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, open, link, realpath, statfs, unlink } from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { validateExportHostPaths } from "./review-direct-receipt.mjs";
+import { hashBytes as hash, parseStrictJson, privatePath, recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine } from "./agent-configuration.mjs";
+import { validatePlanningInputs } from "./planning-inventory.mjs";
+import { need } from "./role-config.mjs";
+import { sha256Value as digest } from "./low-touch-policy.mjs";
+import { absolute as reviewAbsolute, fileLimit, jsonBytes as reviewJsonBytes, relative as reviewRelative,
+  legacyReviewIdentity, separate, sha, utf8, validateExportHostPaths, within } from "./review-schemas.mjs";
+export { legacyReviewFields, legacyReviewIdentity } from "./review-schemas.mjs";
+export { codexFinalMessage, normalizeTasks, parseNativeReviewFindings, readReviewBlobBatch,
+  reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./review-direct-supervisor.mjs";
 
-const reviewSnapshots = new AsyncLocalStorage();
-
-export function withReviewGitSnapshot(operation) {
-  if (reviewSnapshots.getStore()) return operation();
-  const snapshot = { roots: new Map(), reads: new Map(), bytes: 0 };
-  return reviewSnapshots.run(snapshot, async () => {
-    try { return await operation(); }
-    finally { snapshot.roots.clear(); snapshot.reads.clear(); snapshot.bytes = 0; }
-  });
-}
-
-export const reviewGitRoots = () => reviewSnapshots.getStore()?.roots;
-
-export function snapshotGitBytes(key, bytes) {
-  const snapshot = reviewSnapshots.getStore();
-  if (!snapshot || !key) return;
-  const { reads } = snapshot;
-  const previous = reads.get(key);
-  const keyBytes = Buffer.byteLength(key);
-  if (bytes === undefined) return previous && Buffer.from(previous);
-  const charge = keyBytes + bytes.length;
-  if (charge > 32 * 1024 * 1024) return;
-  if (previous) snapshot.bytes -= keyBytes + previous.length;
-  reads.delete(key);
-  reads.set(key, Buffer.from(bytes));
-  snapshot.bytes += charge;
-  while (reads.size > 4096 || snapshot.bytes > 32 * 1024 * 1024) {
-    const [oldest, value] = reads.entries().next().value;
-    snapshot.bytes -= Buffer.byteLength(oldest) + value.length;
-    reads.delete(oldest);
-  }
-}
-
-export function readReviewBlobBatch(requests, format, run, recheck, byteLimit) {
-  const oidLength = format === "sha1" ? 40 : format === "sha256" ? 64 : 0;
-  const results = new Map();
-  let remaining = byteLimit;
-  need(remaining >= 0, "Export byte or file limit exceeded");
-  const oidPattern = /^[0-9a-f]+$/;
-  for (const [oid, limit] of requests) {
-    need(oid.length === oidLength && oidPattern.test(oid) && Number.isSafeInteger(limit) &&
-      limit >= 0,
-      "Expected bounded literal Git blob identity");
-  }
-  const oids = [...requests.keys()];
-  for (let start = 0; start < oids.length; start += 512) {
-    const chunk = oids.slice(start, start + 512);
-    recheck();
-    const input = chunk.join("\n") + "\n";
-    const headerLimit = chunk.length * 128;
-    const headers = run("--batch-check", Buffer.from(input), headerLimit);
-    let offset = 0;
-    let total = 0;
-    const inventory = chunk.map(oid => {
-      const end = headers.indexOf(10, offset);
-      need(end >= offset && end - offset < 128, "Malformed Git batch inventory");
-      const line = headers.subarray(offset, end);
-      offset = end + 1;
-      const match = /^([0-9a-f]+) blob (0|[1-9][0-9]*)$/.exec(line.toString("latin1"));
-      need(match?.[1] === oid && match[0].length === line.length, "Invalid Git batch object");
-      const size = Number(match[2]);
-      need(Number.isSafeInteger(size) && size <= requests.get(oid), "Whole-file export limit exceeded");
-      remaining -= size;
-      need(remaining >= 0, "Export byte or file limit exceeded");
-      total += size;
-      return { oid, size, line };
-    });
-    need(offset === headers.length, "Unexpected Git batch inventory");
-    recheck();
-    const body = run("--batch", Buffer.from(input), total + headerLimit);
-    recheck();
-    let position = 0;
-    for (const { oid, size, line } of inventory) {
-      const end = position + line.length;
-      need(body.subarray(position, end).equals(line) && body[end] === 10, "Invalid Git batch body header");
-      const bytes = body.subarray(end + 1, end + 1 + size);
-      position = end + 1 + size;
-      need(body[position++] === 10, "Incomplete Git batch object");
-      need(createHash(format).update(`blob ${size}\0`).update(bytes).digest("hex") === oid,
-        "Git batch object content differs");
-      results.set(oid, Buffer.from(bytes));
-    }
-    need(position === body.length, "Unexpected Git batch output");
-  }
-  return results;
-}
+// Only detached workspace preparation needs Git. Load it after handoff initialization
+// because review inputs use the sealed artifact readers below.
+const loadReviewGit = () => import("./review-inputs.mjs");
 
 const text = (v) => typeof v === "string" && v.trim().length > 0;
 const list = (v) => Array.isArray(v) && v.every(text);
@@ -239,14 +160,6 @@ function descriptor(d, expected) {
   absolute(file);
   need(expected.request.evidenceRoots.some((root) => within(root, file)) && !["request.md", "result.json"].includes(path.basename(file)), "Unsafe evidence reference");
   need(digest(sha256) && Number.isSafeInteger(bytes) && bytes >= 0, "Invalid complete evidence hash/size");
-}
-// Legacy fields are reserved for historical contained review captures.
-export const legacyReviewFields = ["containmentTier", "osDriver"];
-export function legacyReviewIdentity(record) {
-  if (!legacyReviewFields.some((field) => Object.hasOwn(record, field))) return {};
-  const { containmentTier, osDriver } = record;
-  need(containmentTier === "a" && osDriver === "linux-bwrap", "Unsupported legacy review transport metadata");
-  return { containmentTier, osDriver };
 }
 
 function validateResult(result, expected, runtime) {
@@ -519,6 +432,7 @@ export async function autoDetachedWorkspace(request, source, layout) {
   need(mode === "candidate" && reviewAbsolute(source) && reviewAbsolute(workspace) && /^[a-f0-9]{40}$/.test(target) &&
     separate(source, workspace) && evidenceRoots.every((p) => separate(p, workspace)), "Invalid automatic workspace identity");
   const managed = layout && parent === layout.worktrees && path.basename(workspace) === change + "-candidate";
+  const { git, verifiedGitRoot, reviewRepositoryRoots } = await loadReviewGit();
   await verifiedGitRoot(source);
   if (managed) recordsPath(parent, { create: true, privateDirectory: true });
   await safePath(parent);
@@ -610,51 +524,3 @@ export function checkExportHostPaths(prepared, protectedRoots) {
 
 const ownerPrivate = (name, info) => process.platform === "win32" ? privatePath(name, info) :
   info.uid === process.getuid() && (info.mode & 0o077) === 0;
-
-export { codexFinalMessage } from "./review-direct-supervisor.mjs";
-
-export function parseNativeReviewFindings(lines) {
-  const parsed = [];
-  for (const line of lines) {
-    const m = line.match(/^(critical|high|medium|low)\s+([^\s:]+):(\d+)\s+([^;]+);\s*([^;]+);\s*(.+)$/i);
-    if (!m) continue;
-    const [, severity, file, lineNumber, impact, trigger, remedy] = m;
-    parsed.push({ severity: severity.toLowerCase(), path: file.trim(), line: Number(lineNumber),
-      impact: impact.trim(), trigger: trigger.trim(), remedy: remedy.trim() });
-  }
-  return parsed;
-}
-
-// Canonical frozen plan digest uses the same length framing as change-guard.
-// Once frozen, task progress may change only real task checkboxes.
-export function normalizeTasks(source, onTask = () => {}) {
-  let fence = null;
-  let comment = false;
-  let count = 0;
-  const bom = source.startsWith("\ufeff") ? "\ufeff" : "";
-  const normalized = (source.slice(bom.length).match(/[^\n]*\n|[^\n]+$/g) ?? []).map((line) => {
-    const body = line.replace(/\r?\n$/, "");
-    const quote = /^(?: {0,3}> ?)*/.exec(body)[0];
-    const content = body.slice(quote.length);
-    const marker = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(content);
-    if (fence) {
-      if (marker && marker[2][0] === fence[0] && marker[2].length >= fence.length && !marker[3].trim()) fence = null;
-      return line;
-    }
-    if (marker && !(marker[2][0] === "`" && marker[3].includes("`"))) { fence = marker[2]; return line; }
-    if (comment) { if (content.includes("-->")) comment = false; return line; }
-    if (content.startsWith("<!--")) { comment = !content.slice(4).includes("-->"); return line; }
-    need(!/^(?: {4,}|\t)/.test(content) || !/^(?:[-*+]|\d{1,9}[.)])[ \t]+\[/.test(content.trimStart()), "Ambiguous task line");
-    const task = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([^\]]*)\](.*)$/.exec(content);
-    if (!task) return line;
-    const [, indent, bullet, spacing, state, rest] = task;
-    const checkbox = /^[ xX]$/.test(state);
-    if (!checkbox && state.trim().length > 1 && /^[([]/.test(rest)) return line;
-    need(checkbox && (!rest || /^[ \t]/.test(rest)), "Invalid task checkbox");
-    count++;
-    onTask(/^[ \t]+(\d+\.\d+)(?=\s|$)/.exec(rest)?.[1] ?? null, state.toLowerCase() === "x", state);
-    return `${quote}${indent}${bullet}${spacing}[ ]${rest}${line.slice(body.length)}`;
-  }).join("");
-  need(!fence && !comment && count > 0, "Invalid frozen task file");
-  return Buffer.from(bom + normalized);
-}

@@ -1,5 +1,5 @@
-import { relocatedPlan, reviewDiff } from "./review-direct-supervisor.mjs";
-export { deduplicateAttachments, relocatedPlan, scanExport, packetize };
+import { relocatedPlan, reviewDiff, simpleGitConfig } from "./review-direct-supervisor.mjs";
+export { createCandidatePlanExporter, deduplicateAttachments, relocatedPlan, scanExport, packetize };
 import { hashBytes as hash, parseStrictJson, privatePath } from "./agent-configuration.mjs";
 import { need, object as plain } from "./role-config.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
@@ -11,16 +11,17 @@ import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readF
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { normalizeTasks, readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
-import { createReviewValidation, createFixInputValidators, createCandidatePlanExporter, deduplicateAttachments, simpleGitConfig, scanExport, packetize } from "./review-preflight.mjs";
+import { fixInputValidators, createCandidatePlanExporter, deduplicateAttachments, packetize } from "./orchestration-core.mjs";
 export { normalizeTasks } from "./worker-handoff.mjs";
 
 export { need, hash, digest, plain, parseStrictJson };
-import { planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
+import { createReviewValidation, fileLimit, maxPackets, scanExport, sha, totalLimit, planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
 export { planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within };
-export const sha = (s) => typeof s === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s);
-export const fileLimit = 128 * 1024;
-export const totalLimit = 8 * 1024 * 1024;
-export const maxPackets = 32;
+export { fileLimit, maxPackets, sha, totalLimit };
+
+export function createFixInputValidators(options) {
+  return fixInputValidators(git, options);
+}
 
 export async function readJson(filename, limit = totalLimit, sealed = false) {
   return parseStrictJson(await readClosed(filename, limit, sealed));
