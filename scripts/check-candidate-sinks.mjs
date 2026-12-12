@@ -43,9 +43,11 @@ function runtimeBindings(tokens, namespaces, callbacks) {
 
   function lookup(index) {
     const name = at(index);
+    let crossedFunction = false;
     for (let current = scopes[index]; current; current = current.parent) {
       const binding = current.bindings.get(name);
-      if (binding) return binding.start < index ? binding : {};
+      if (binding) return crossedFunction || binding.start < index ? binding : {};
+      if (current.functionScope) crossedFunction = true;
     }
     return undefined;
   }
@@ -88,13 +90,15 @@ function runtimeBindings(tokens, namespaces, callbacks) {
     for (let key = start; key < end;) {
       const next = cleanupExpressionEnd(tokens, key);
       const method = unquote(at(key));
-      const binding = at(key + 1) === ":" ? key + 2 : key;
-      if (at(binding) === "{" && ["promises", "default"].includes(method)) {
+      const binding = at(key) === "." ? key + 3 : at(key + 1) === ":" ? key + 2 : key;
+      if (at(binding) === "[" && source === undefined) {
+        collect(binding + 1, cleanupExpressionEnd(tokens, binding + 1, /^\]$/), owner);
+      } else if (at(binding) === "{" && (source === undefined || ["promises", "default"].includes(method))) {
         collect(binding + 1, cleanupExpressionEnd(tokens, binding + 1, /^}$/), owner, source);
       } else if (identifier.test(at(binding))) {
         const local = { start: binding };
         owner.bindings.set(at(binding), local);
-        if (blockingMethods.has(method)) aliases.push({ local, method, source });
+        if (source !== undefined && blockingMethods.has(method)) aliases.push({ local, method, source });
       }
       key = next + 1;
     }
@@ -102,6 +106,18 @@ function runtimeBindings(tokens, namespaces, callbacks) {
 
   // Index declarations before resolving sources so a later local shadows its parent.
   for (let index = 0; index < tokens.length; index++) {
+    while (scope.end === index) scope = scope.parent;
+    // Keep head bindings visible through the body, even for a single statement.
+    const loop = at(index) === "for";
+    const open = loop && at(index + 1) === "await" ? index + 2 : index + 1;
+    if ((loop || at(index) === "catch") && at(open) === "(" && ![".", "?."].includes(at(index - 1))) {
+      const body = cleanupExpressionEnd(tokens, open + 1, /^\)$/) + 1;
+      const end = at(body) === "{"
+        ? cleanupExpressionEnd(tokens, body + 1, /^}$/) + 1
+        : cleanupExpressionEnd(tokens, body, /^[;}]$/);
+      scope = { parent: scope, bindings: new Map(), end };
+      if (!loop) collect(open + 1, body - 1, scope);
+    }
     if (at(index) === "{") {
       const parameters = functions.get(index);
       scope = { parent: scope, bindings: new Map(), functionScope: !!parameters };
@@ -120,9 +136,10 @@ function runtimeBindings(tokens, namespaces, callbacks) {
       const namespace = at(index + 2) === "=" && filesystemSource(index + 3, true);
       owner.bindings.set(local, { start: index + 1, namespace });
     }
+    if (local === "[") collect(index + 2, cleanupExpressionEnd(tokens, index + 2, /^\]$/), owner);
     if (local !== "{") continue;
     const end = cleanupExpressionEnd(tokens, index + 2, /^}$/);
-    if (at(end + 1) === "=") collect(index + 2, end, owner, end + 2);
+    collect(index + 2, end, owner, at(end + 1) === "=" ? end + 2 : undefined);
   }
   for (const { local, method, source } of aliases) {
     if (filesystemSource(source)) local.sink = method;

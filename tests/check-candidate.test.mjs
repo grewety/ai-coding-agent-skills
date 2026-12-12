@@ -1607,6 +1607,54 @@ test("script_sast_sinks resolves runtime namespaces and aliases at the added cal
   }
 });
 
+test("runtime sink lookup distinguishes captured bindings from straight-line TDZ uses", () => {
+  const call = "const { writeFile: w } = fs; w(p);";
+  const later = 'const fs = require("node:fs");';
+  for (const [source, expected] of [
+    [`function b(p) { ${call} }\n${later}`, 1],
+    [`function a() { function b(p) { ${call} }\n${later} }`, 1],
+    [`function b(p) { { ${call} }\n${later} }`, 0],
+  ]) {
+    const failures = [];
+    lintScriptSinks(source, "skills/example/scripts/io.mjs", message => failures.push(message), false, line => line === 1);
+    assert.equal(failures.length, expected, source);
+  }
+});
+
+test("loop and catch bindings shadow filesystem namespaces only within their statement", () => {
+  const call = "const { open: o } = fs; o(p);";
+  for (const [head, inside] of [
+    ["for (const fs of list)", false],
+    ["for (let fs in obj)", false],
+    ["for (let fs = first; fs; fs = next())", false],
+    ["for (const { value: fs } of list)", false],
+    ["for (const [fs] of list)", false],
+    ["try {} catch (fs)", false],
+    ["try {} catch ({ cause: fs })", false],
+    ["try {} catch ([fs])", false],
+    ["try {} catch (err)", true],
+    ["for (const item of list)", true],
+  ]) {
+    const source = `const fs = require("fs"); ${head} {\n${call}\n}\n${call}`;
+    const failures = [];
+    lintScriptSinks(source, "skills/example/scripts/io.mjs", message => failures.push(message), false, () => true);
+    assert.deepEqual(failures.map(message => Number(message.split(":")[1])), inside ? [2, 4] : [4], head);
+  }
+});
+
+test("braceless loop aliases respect lexical and function scope", () => {
+  for (const [kind, expected] of [["let", 1], ["const", 1], ["var", 0]]) {
+    const source = `const { open: o } = require("fs");
+      function f() { for (${kind} o of list) o(p);
+        o(p);
+      }`;
+    const failures = [];
+    lintScriptSinks(source, "skills/example/scripts/io.mjs", message => failures.push(message), false, () => true);
+    assert.equal(failures.length, expected, kind);
+    if (expected) assert.match(failures[0], /:3: open/);
+  }
+});
+
 test("destructured sink aliases require a filesystem source and an added call", () => {
   const script = "skills/workflows/example/scripts/io.mjs";
   for (const [binding, expected] of [
