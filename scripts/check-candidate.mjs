@@ -32,6 +32,11 @@ export { checkHostPaths, probeHostPaths } from "./candidate-subprocess.mjs";
 
 const reviewer = "autonomous-implementation-review";
 const delivery = "openspec-delivery";
+const skillByteLimit = 24_000;
+const skillByteRatchets = new Map([
+  // Delivery already exceeds the default. Freeze its size until the instructions can be split.
+  [delivery, 30_154],
+]);
 const preflightFileCaps = new Map([[delivery, 49], [reviewer, 50]]);
 const sharedScripts = ["agent-discovery.mjs", "agent-configuration.mjs", "low-touch-policy.mjs", "record-io.mjs"];
 const version = "(\\d+\\.\\d+\\.\\d+)";
@@ -110,8 +115,12 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
       if (size > maximum) fail(message);
       else if (size >= headroom) warn(message);
     };
-    const skill = read(repo, label("SKILL.md"));
-    record({ skill: name, files: files.size, skillChars: skill.length });
+    const skillBytes = read(repo, label("SKILL.md"), null);
+    const skill = skillBytes.toString("utf8");
+    record({ skill: name, files: files.size, skillChars: skill.length, skillBytes: skillBytes.length });
+    const ratchet = skillByteRatchets.get(name);
+    cap(label("SKILL.md"), skillBytes.length, ratchet ?? skillByteLimit,
+      ratchet === undefined ? skillByteLimit * 0.85 : Infinity, "bytes");
     const preflightFileCap = preflightFileCaps.get(name);
     cap(prefix, files.size, preflightFileCap ?? 50, 46, "files");
     if (name === reviewer) {

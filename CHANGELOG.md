@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Check every packaged `SKILL.md` for size during candidate preflight. Warn at
+  20,400 bytes and fail above 24,000 bytes, with a fail-only ceiling of
+  30,154 bytes for `openspec-delivery`.
+
 - Split pure checks across existing modules in `autonomous-implementation-review`
   0.38.22 (`autonomous-orchestration` 1.28.22), retaining all 44 files.
 

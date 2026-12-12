@@ -1347,6 +1347,28 @@ test("Pages parity source passes the sink check and a direct dynamic read fails"
   assert.match(failures[0].message, /^scripts\/verify-pages-parity\.mjs:\d+: readFile uses a dynamic path\./);
 });
 
+test("SKILL.md caps count UTF-8 bytes and keep the Delivery ratchet silent", async t => {
+  const { repo, put } = await fixture(t);
+  for (const [name, size, outcome] of [
+    ["example", 20_399, "pass"],
+    ["example", 20_400, "warn"],
+    ["example", 24_000, "warn"],
+    ["example", 24_001, "fail"],
+    ["openspec-delivery", 30_154, "pass"],
+    ["openspec-delivery", 30_155, "fail"],
+  ]) {
+    const file = `skills/workflows/${name}/SKILL.md`;
+    const start = `---\nname: ${name}\ndescription: Fixture.\nversion: 1.0.0\n---\nCafé\n`;
+    await put(file, start + "x".repeat(size - Buffer.byteLength(start)));
+    const result = report();
+    const packages = await discoverSkillPackages({ root: repo });
+    await inspectPackages(repo, packages.filter(pkg => pkg.name === name), result);
+    const message = `${file}: ${size}/${name === "example" ? 24000 : 30154} bytes`;
+    assert.deepEqual(result.warnings, outcome === "warn" ? [message] : []);
+    assert.deepEqual(result.failures, outcome === "fail" ? [message] : []);
+  }
+});
+
 test("package checks enforce file, character and byte boundaries and resolve transitive loads", async t => {
   const { repo, put } = await fixture(t);
   const reviewer = "skills/agents/autonomous-implementation-review";
@@ -1382,7 +1404,7 @@ test("package checks enforce file, character and byte boundaries and resolve tra
   await put(companion + "/scripts/record-io.mjs", "export {};\r\n");
   const broken = report();
   await inspectPackages(repo, await discoverSkillPackages({ root: repo }), broken);
-  for (const expected of [/51\/50 files/, /SKILL.md: 6500\//, /herdr: 6500\//, /55001\/55000 bytes/,
+  for (const expected of [/51\/50 files/, /SKILL.md: 6500\/6499 characters/, /herdr: 6500\//, /55001\/55000 bytes/,
     /missing-guide\.mjs/, /missing-dep\.mjs/, /differs byte-for-byte/]) {
     assert.ok(broken.failures.some(failure => expected.test(failure)), String(expected));
   }
@@ -2215,6 +2237,9 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
     writeFileSync(path.join(out, "build-proof.txt"), "fixture");
   `);
   await put(".gitattributes", "* text=auto eol=lf\n");
+  const entry = "skills/software-development/openspec-next/SKILL.md";
+  const original = await readFile(path.join(repo, entry), "utf8");
+  await put(entry, original + "x".repeat(20_400 - Buffer.byteLength(original)));
   git("init", "--quiet");
   git("add", "--", ".");
   git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Fixture");
@@ -2228,6 +2253,8 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
   ], { cwd: root, env: { ...env, TEMP: outputRoot, TMP: outputRoot, TMPDIR: outputRoot }, encoding: "utf8" }));
   assert.equal(result.ok, true, JSON.stringify(result.failures));
   assert.deepEqual(result.headroomAlerts, result.warnings.filter(({ check }) => ["packages", "byte_caps"].includes(check)));
+  assert.ok(result.headroomAlerts.some(({ check, message }) =>
+    check === "packages" && message === `${entry}: 20400/24000 bytes`));
   assert.equal(result.checks.find(({ name }) => name === "build").status, "passed");
   assert.equal(result.checks.find(({ name }) => name === "static_contracts").status, "passed");
   assert.equal(result.checks.find(({ name }) => name === "doc_test_paths").status, "passed");
