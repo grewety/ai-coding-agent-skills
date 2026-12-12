@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  testChildEnvironment,
   assertBlacksmithWindowsReplayConfig, assertBlacksmithWindowsSeedGroups, assertShippedBlacksmithWindowsSeedGroups,
   blacksmithWindowsReplayCeilings, estimateShardFileDuration as shardDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
@@ -868,6 +869,35 @@ const targetedFiles = [shardSuite, references, metadata];
 test("the shard CLI lists comma-separated targeted files in caller order", () => {
   const files = `${shardSuite}, ./tests/${references},.\\tests\\${metadata}`;
   deepEqual(listedFiles("--files", files), targetedFiles);
+});
+
+test("Windows shard children find Git's shell without changing the parent environment", () => {
+  const root = path.win32.join("C:", "Mock Git");
+  const tools = path.win32.join("C:", "tools");
+  const bin = path.win32.join(root, "usr", "bin");
+  for (const dir of ["cmd", "bin", "mingw64\\bin"]) {
+    const git = path.win32.join(root, dir);
+    for (const key of ["Path", "PATH", "pAtH"]) {
+      const original = tools + ';"' + git + '"';
+      const env = Object.freeze({ [key]: original, KEEP: "yes" });
+      const files = new Set([git + "\\git.exe", bin + "\\sh.exe"]);
+      const exists = file => files.has(file);
+      deepEqual(testChildEnvironment(env, "win32", exists), { [key]: original + ";" + bin, KEEP: "yes" });
+      deepEqual(testChildEnvironment(env, "linux", exists), env);
+      files.add(tools + "\\sh.exe");
+      deepEqual(testChildEnvironment(env, "win32", exists), env);
+      files.clear();
+      files.add(git + "\\git.exe");
+      deepEqual(testChildEnvironment(env, "win32", exists), env);
+    }
+  }
+});
+
+test("targeting helpers rejects them and identifies registered importing suites", () => {
+  assertRejectedCli(["--files", "tests/delivery-operations-wave-train.mjs"],
+    /Unknown test filename: .*--files tests\/delivery-operations-supervisor\.test\.mjs/);
+  assertRejectedCli(["--files", "tests/wiki-issue-intake.mjs"],
+    /Unknown test filename: .*--files tests\/delivery-operations-briefs\.test\.mjs/);
 });
 
 test("the shard CLI combines repeated --file and --files options and emits JSON without execution", () => {

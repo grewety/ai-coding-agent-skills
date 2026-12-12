@@ -1,5 +1,7 @@
+import { lstatSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../tests/test-shards.mjs";
 
 import shardWeights from "./shard-weights.json" with { type: "json" };
@@ -494,13 +496,52 @@ function selectShard(inventory, shard) {
   return partitionTestFiles(inventory, total)[index - 1];
 }
 
-function selectTestFiles(inventory, requested) {
+function regularFile(file) {
+  try {
+    return lstatSync(file, { throwIfNoEntry: false })?.isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function testChildEnvironment(env, platform = process.platform, exists = regularFile) {
+  if (platform !== "win32") return env;
+  const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
+  if (!key || !env[key]) return env;
+  const win = path.win32;
+  const dirs = env[key].split(";").map(dir => dir.trim().replace(/^"(.*)"$/, "$1")).filter(win.isAbsolute);
+  if (dirs.some(dir => exists(win.join(dir, "sh.exe")))) return env;
+  const git = dirs.find(dir => exists(win.join(dir, "git.exe")));
+  if (!git) return env;
+  const root = win.normalize(git).replace(/\\(?:(?:mingw(?:32|64)\\)?bin|cmd)\\?$/i, "");
+  const bin = win.join(root, "usr", "bin");
+  if (!exists(win.join(bin, "sh.exe"))) return env;
+  return { ...env, [key]: env[key] + ";" + bin };
+}
+
+async function suiteHint(inventory, name) {
+  if (!/^[\w.-]+\.mjs$/.test(name)) return "";
+  const suites = [];
+  for (const suite of inventory) {
+    const file = fileURLToPath(new URL("../tests/" + suite, import.meta.url));
+    try {
+      const source = (await readClosed(file)).toString("utf8");
+      const imports = source.matchAll(/^\s*import\s+(?:[\w$*,{}\s]+?\s+from\s+)?["']\.\/([^"']+)["']/gm);
+      if (Array.from(imports).some(match => match[1] === name)) suites.push("tests/" + suite);
+    } catch {
+      // An unreadable suite must not mask the selection error.
+    }
+  }
+  return suites.length ? ". Try --files " + suites.join(",") : "";
+}
+
+async function selectTestFiles(inventory, requested) {
   const discovered = new Set(inventory);
   const selected = new Set();
   for (const file of requested) {
     const name = file.trim().replaceAll("\\", "/").replace(/^(?:\.\/)?tests\//, "");
     if (!name) throw new Error("Empty test filename in targeted selection");
-    if (!discovered.has(name)) throw new Error(`Unknown test filename: ${file}`);
+    if (!discovered.has(name)) throw new Error("Unknown test filename: " + file + await suiteHint(inventory, name));
     if (selected.has(name)) throw new Error(`Duplicate test filename: ${name}`);
     selected.add(name);
   }
@@ -537,12 +578,12 @@ async function main(args) {
   if (shard !== undefined && requested.length) throw new Error("Cannot mix --shard with --files or --file");
   if (shard === undefined && !requested.length) throw new Error(usage);
   const inventory = discoverTestFiles();
-  const filenames = shard === undefined ? selectTestFiles(inventory, requested) : selectShard(inventory, shard);
+  const filenames = shard === undefined ? await selectTestFiles(inventory, requested) : selectShard(inventory, shard);
   if (flags.has("--json") || flags.has("--list")) {
     console.log(flags.has("--json") ? JSON.stringify(filenames) : filenames.join("\n"));
     return 0;
   }
-  return runTestFiles(filenames, [], { timings: true });
+  return runTestFiles(filenames, [], { timings: true, childEnvironment: testChildEnvironment });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

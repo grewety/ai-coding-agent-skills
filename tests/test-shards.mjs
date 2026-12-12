@@ -360,7 +360,7 @@ function unlockDirectory(dir) {
   }
 }
 
-async function runNativeFixtures(filenames, args, { serial = false, sharded = false, timings } = {}) {
+async function runNativeFixtures(filenames, args, { serial = false, sharded = false, timings, childEnvironment } = {}) {
   const root = privateTemporaryDirectory("st-");
   try {
     const config = path.join(root, "gitconfig");
@@ -412,7 +412,8 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
       ].join("\n"));
       return file;
     });
-    const status = await runTests([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env: isolatedRunnerEnvironment() });
+    const env = childEnvironment(isolatedRunnerEnvironment());
+    const status = await runTests([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env });
     if (timings) printTimings(timings, root);
     return status;
   } finally {
@@ -422,10 +423,11 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
 }
 
 export async function runTestFiles(filenames, args = [], {
+  childEnvironment = env => env,
   serial = false, portable = false, timings: reportTimings = process.env.TEST_SHARD_TIMINGS === "1",
 } = {}) {
   const timings = reportTimings ? new Map([...filenames].sort().map(name => [name, []])) : undefined;
-  const native = (sharded = false) => runNativeFixtures(filenames, args, { serial, sharded, timings });
+  const native = (sharded = false) => runNativeFixtures(filenames, args, { serial, sharded, timings, childEnvironment });
   if (portable || serial || args.length || availableParallelism() < 2) return native();
   if (process.platform !== "linux") return native(true);
 
