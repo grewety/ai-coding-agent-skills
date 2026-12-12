@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -1301,11 +1301,26 @@ fixtureTest("wave-recap scopes drift to shipped specs and stages only unique con
     results[0].findings[0] = { ...finding, ...invalid };
     await assert.rejects(submit("--write-briefs"), error);
   }
-  for (const summary of ["/home/example/file", "See /opt/build", "C:\\work\\file", "~/notes",
-    "User: fixture-account", "@fixture-account", "OneDrive/private", "Address 192.0.2.1"]) {
+  const prose = ["A / B", "~5 items", "returns /api/x", "see docs/delivery-operations.md",
+    "A \\ B", "Use ~ here", "See /opt/build", "node admin dev"];
+  try {
+    prose.push("Ordinary word " + userInfo().username);
+  } catch (error) {
+    if (error.code !== "ERR_SYSTEM_ERROR") throw error;
+    t.diagnostic("No OS account entry available for the account-name example");
+  }
+  results[0].findings = prose.map((summary) => ({ ...finding, confirmed: false, summary }));
+  assert.deepEqual((await submit()).drift.findings.map((item) => item.summary), prose);
+  results[0].findings = [];
+  for (const summary of [
+    "C:\\fixture\\file", "d:/fixture/file", "\\\\server", "/Users/example", "/home/example", "/root/",
+    "~/notes", "~\\notes", "$HOME", "${HOME}", "$env:USERPROFILE", "%USERPROFILE%", "%HOMEPATH%", "$USER", "%USERNAME%",
+    "User: fixture-account", "@fixture-account", "OneDrive/private", "Address 192.0.2.1",
+  ]) {
     results[0].findings[0] = { ...finding, confirmed: false, summary };
     await assert.rejects(submit("--write-recap", "--write-briefs"), (error) =>
-      /Unsafe drift summary/.test(error.message) && !error.message.includes(summary));
+      error.message.includes("Unsafe drift summary. Remove private paths, usernames and sensitive data.") &&
+      !error.message.includes(summary));
   }
   assert.equal(await exists(path.join(vault, "logs/wave-recaps/alpha/audit.json")), false);
   results[0].findings[0] = finding;

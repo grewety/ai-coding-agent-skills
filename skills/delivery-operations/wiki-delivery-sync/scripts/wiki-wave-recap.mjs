@@ -1,6 +1,5 @@
 import { constants, closeSync, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { userInfo } from "node:os";
 import { scanHygiene } from "./wiki-check.mjs";
 import { atomicWrite, briefIdClaims, generateChangeId, git, lanes, matchesBriefIdentity,
   parseFrontmatter, projectRepository, readText, safeVaultPath, sha256Hex, slugPattern,
@@ -183,15 +182,12 @@ function driftRequest(snapshot, capability, waveDigest, allSpecs) {
 function checkDriftSummary(summary) {
   const violations = [];
   scanHygiene("summary", summary, violations);
-  const absolute = /(?:^|[^\w.-])\/|\\|[a-z]:\/|~[\w.-]*\//i;
-  const home = /\$\{?(?:env:)?(?:HOME|USERPROFILE|USERNAME|USER)\b|%(?:USERPROFILE|HOMEPATH|USERNAME)%/i;
+  const windowsPath = /[A-Za-z]:[\\/]|\\\\[^\\/\s]+/;
+  const homePath = /(?<![\w.-])\/(?:(?:Users|home)\/[^/\s]+|root\/)|~[\\/]/;
+  const homeVariable = /\$(?:HOME\b|\{HOME\}|env:USERPROFILE\b|USER\b)|%(?:USERPROFILE|HOMEPATH|USERNAME)%/i;
   const account = /@[\w.-]+|\b(?:user(?:name)?|login|account)\s*[:=]|\busername\s+\S/i;
-  const names = [userInfo().username, process.env.USER, process.env.USERNAME].filter(Boolean);
-  const localUser = names.some((name) => {
-    const literal = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp("(?<![\\p{L}\\p{N}_])" + literal + "(?![\\p{L}\\p{N}_])", "iu").test(summary);
-  });
-  if (violations.length || absolute.test(summary) || home.test(summary) || account.test(summary) || localUser) {
+  if (violations.length || windowsPath.test(summary) || homePath.test(summary) ||
+      homeVariable.test(summary) || account.test(summary)) {
     throw new Error("Unsafe drift summary. Remove private paths, usernames and sensitive data.");
   }
 }
