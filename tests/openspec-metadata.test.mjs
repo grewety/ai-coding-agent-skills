@@ -37,15 +37,16 @@ function invoke(repo, ...args) {
 
 const currentSpecs = path.join(root, "openspec", "specs");
 
-function modifiedSpecFailures(before, after) {
-  const file = `openspec/changes/${change}/specs/example/spec.md`;
+function modifiedSpecFailures(before, after, {
+  file = `openspec/changes/${change}/specs/example/spec.md`, ...options
+} = {}) {
   const requirement = "\n\n### Requirement: Example\n\n";
   const failures = [];
   const clean = checkModifiedSpecSemantics(
     "## Requirements" + requirement + before,
     "## MODIFIED Requirements" + requirement + after,
     file,
-    { fail: message => failures.push(message) },
+    { fail: message => failures.push(message), ...options },
   );
   assert.equal(clean, failures.length === 0);
   return failures.map(message => message.replace(file + ": Example: ", ""));
@@ -74,6 +75,42 @@ test("modified scenarios preserve the blank line after the heading when present"
   const comment = "<!-- Fixture setup -->\n";
   assert.deepEqual(modifiedSpecFailures(heading + "\n\n" + comment + steps, heading + "\n" + comment + steps),
     ["Removed blank line after scenario heading: Preserve the label"]);
+});
+
+test("modified requirement formatting is enabled by default even at date-prefixed relative paths", () => {
+  const file = "2026-12-12-active-change/specs/example/spec.md";
+  const heading = "#### Scenario: Preserve the label";
+  const before = heading + "\n\n- **THEN** the system SHALL keep the label.\n";
+  const after = heading + "\n- **THEN** the system SHALL keep the \u201Clabel\u201D.\n";
+  const expected = [
+    "Introduced typographic quote: \u201C",
+    "Introduced typographic quote: \u201D",
+    "Removed blank line after scenario heading: Preserve the label",
+  ];
+  assert.deepEqual(modifiedSpecFailures(before, after, { file }), expected);
+  assert.deepEqual(modifiedSpecFailures(before, after, { file, formatting: true }), expected);
+});
+
+test("explicit formatting opt-out keeps modified requirement semantics enforced", () => {
+  const heading = "#### Scenario: Refresh the label";
+  const dropped = "\n#### Scenario: Recover the label\n\n- **THEN** the system SHALL recover the label.\n";
+  const before = heading + "\n\n- **THEN** the system SHALL refresh the label at least every 5 minutes.\n" + dropped;
+  const unformatted = heading + "\n- **THEN** the system SHALL refresh the user\u2019s label at least every 5 minutes.\n";
+  const options = { formatting: false };
+  assert.deepEqual(modifiedSpecFailures(before, unformatted + dropped, options), []);
+  assert.deepEqual(modifiedSpecFailures(before, unformatted.replace("at least every 5 minutes", ">= 5 minutes"), options), [
+    "Dropped scenario: Recover the label",
+    "Cadence inversion: 5m",
+  ]);
+});
+
+test("modified requirements check spacing only for scenarios with matching base headings", () => {
+  const step = "- **THEN** the system SHALL keep the label.\n";
+  const retained = "#### Scenario: Retained\n\n" + step;
+  const before = retained + "\n#### Scenario: Old name\n\n" + step;
+  const after = retained + "\n#### Scenario: New name\n" + step + "\n#### Scenario: New case\n" + step;
+  assert.deepEqual(modifiedSpecFailures(before, after), ["Dropped scenario: Old name"]);
+  assert.deepEqual(modifiedSpecFailures(before, "<!-- drop-scenario: Old name -->\n\n" + after), []);
 });
 
 test("promotion checks added and modified requirements against synthetic current specs", () => {

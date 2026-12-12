@@ -26,11 +26,8 @@ const preservesUncertain = text => text.split(/;|[.!?]\s+|\n(?=\s*[-*+] |\n)/).s
   /\buncertain\b/i.test(clause) && !conflation.test(clause) &&
   /\b(?:intact|no-op|unchanged|preserv\w*|refus\w*|fail(?:s|ed)?[- ]closed|keep\w*)\b/i.test(clause));
 
-export function checkModifiedSpecSemantics(base, delta, path, { fail }) {
+export function checkModifiedSpecSemantics(base, delta, path, { fail, formatting = true }) {
   const prior = specRequirements(base, /^##[ \t]+Requirements[ \t#]*$/im);
-  // Archive replays compare historical deltas with today's specs, which may
-  // already contain formatting repairs. Accept full and archive-relative paths.
-  const archived = /^(?:openspec[/\\]changes[/\\]archive[/\\])?\d{4}-\d{2}-\d{2}-[^/\\]+[/\\]specs[/\\]/.test(path);
   let clean = true;
   for (const [name, body] of specRequirements(delta, /^##[ \t]+MODIFIED Requirements[ \t#]*$/im)) {
     if (!name || !prior.has(name)) continue;
@@ -39,7 +36,7 @@ export function checkModifiedSpecSemantics(base, delta, path, { fail }) {
       fail(path + ': ' + name + ': ' + message);
     };
     const baseBody = prior.get(name);
-    if (!archived) {
+    if (formatting !== false) {
       for (const quote of "\u2018\u2019\u201C\u201D") {
         if (body.includes(quote) && !baseBody.includes(quote)) reject("Introduced typographic quote: " + quote);
       }

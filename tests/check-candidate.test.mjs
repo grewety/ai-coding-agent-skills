@@ -873,7 +873,8 @@ test("archived modified specs replay cleanly against comparable current requirem
     const base = "## Requirements\n\n" + [...blocks.keys()]
       .map(name => `### Requirement: ${name}${spec.get(name)}`).join("\n");
     const start = performance.now();
-    checkModifiedSpecSemantics(base, delta, file, result);
+    // Historical deltas may predate formatting repairs in the current specs.
+    checkModifiedSpecSemantics(base, delta, file, { fail: result.fail, formatting: false });
     lintMs += performance.now() - start;
     replays++;
   }
@@ -1492,9 +1493,15 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     'for (const k of { [sym](file) { return readFileSync(file); } }) {}',
     // The brace follows < or > for strict comparisons and = for inclusive comparisons.
     '0 < { if(file) { return readFileSync(file); } };',
+    '0 < { "k"(file) { return readFileSync(file); } };',
+    '0 < { [sym](file) { return readFileSync(file); } };',
     '0 > { if(file) { return readFileSync(file); } };',
+    '0 > { "k"(file) { return readFileSync(file); } };',
+    '0 > { [sym](file) { return readFileSync(file); } };',
     '0 <= { if(file) { return readFileSync(file); } };',
     '0 >= { if(file) { return readFileSync(file); } };',
+    '0 >= { "k"(file) { return readFileSync(file); } };',
+    '0 >= { [sym](file) { return readFileSync(file); } };',
     'class FieldASI {',
     '  x = 1',
     '  if(file) { return readFileSync(file); }',
@@ -1511,6 +1518,16 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     '  name(file) { return readFileSync(file); } }',
     'class FieldProperty { x = file?.of',
     '  if(file) { return readFileSync(file); } }',
+    'class FieldOfQuoted { y = of',
+    '  "k"(file) { return readFileSync(file); } }',
+    'class FieldOfComputed { y = of',
+    '  [sym](file) { return readFileSync(file); } }',
+    'class FieldAsyncQuoted { y = async',
+    '  "k"(file) { return readFileSync(file); } }',
+    'class FieldAsyncComputed { y = async',
+    '  [sym](file) { return readFileSync(file); } }',
+    'for await (const k of',
+    '  { [sym](file) { return readFileSync(file); } }) {}',
     '',
   ].join("\n"));
   git("add", script);
@@ -1530,9 +1547,12 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     [19, "readFileSync"], [20, "readFileSync"], [22, "readFileSync"], [23, "readFileSync"],
     [24, "readFileSync"], [25, "writeFileSync"], [26, "readFileSync"],
     [28, "readFileSync"], [29, "readFileSync"], [30, "readFileSync"], [31, "readFileSync"],
-    [32, "readFileSync"], [33, "readFileSync"], [36, "readFileSync"], [38, "readFileSync"],
-    [40, "readFileSync"], [42, "readFileSync"], [44, "readFileSync"], [45, "readFileSync"],
-    [47, "readFileSync"], [49, "readFileSync"],
+    [32, "readFileSync"], [33, "readFileSync"], [34, "readFileSync"], [35, "readFileSync"],
+    [36, "readFileSync"], [37, "readFileSync"], [38, "readFileSync"], [39, "readFileSync"],
+    [42, "readFileSync"], [44, "readFileSync"], [46, "readFileSync"], [48, "readFileSync"],
+    [50, "readFileSync"], [51, "readFileSync"], [53, "readFileSync"], [55, "readFileSync"],
+    [57, "readFileSync"], [59, "readFileSync"], [61, "readFileSync"], [63, "readFileSync"],
+    [65, "readFileSync"],
   ].map(([offset, sink]) => `${script}:${firstWrapperLine + offset}: ${sink}`);
   expected.push(`${skill}/scripts/untracked.mjs:2: readFile`);
   assert.deepEqual(sinkWarnings(result).map(({ message }) => message),
