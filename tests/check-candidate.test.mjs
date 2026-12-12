@@ -1583,6 +1583,30 @@ test("runtime filesystem namespaces expose only supported nested sinks on added 
   }
 });
 
+test("script_sast_sinks resolves runtime namespaces and aliases at the added call", () => {
+  const script = "skills/workflows/example/scripts/io.mjs";
+  const open = "const { open: o } = fs; o(dynamic);";
+  const runtime = 'const fs = require("node:fs");';
+  for (const [source, expected] of [
+    ['const fs = await import("node:fs"); ' + open, 1],
+    ['const fs = require("fs"); const { writeFile: w } = fs; w(dynamic);', 1],
+    [`function a() { ${runtime} { ${open} } }`, 1],
+    [`function a() { ${runtime} } function b() { const fs = customObj; ${open} }`, 0],
+    [`function a() { ${runtime} } function b() { ${open} }`, 0],
+    [`${open} ${runtime}`, 0],
+    [`${runtime} { ${open} const fs = customObj; }`, 0],
+    [`${runtime} function b(fs) { ${open} }`, 0],
+    [`${runtime} { const { fs } = customObj; ${open} }`, 0],
+    [`import fs from "node:fs"; { const fs = customObj; ${open} } ${open}`, 1],
+    [`${runtime} { const fs = customObj; ${open} } ${open}`, 1],
+    [`function a() { ${runtime} ${open} } function b() { const fs = customObj; ${open} }`, 1],
+  ]) {
+    const failures = [];
+    lintScriptSinks(source, script, message => failures.push(message), false, line => line === 1);
+    assert.equal(failures.length, expected, source);
+  }
+});
+
 test("destructured sink aliases require a filesystem source and an added call", () => {
   const script = "skills/workflows/example/scripts/io.mjs";
   for (const [binding, expected] of [

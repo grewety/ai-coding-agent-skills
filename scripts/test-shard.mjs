@@ -524,8 +524,10 @@ function referencesHelper(source, name) {
   const tokens = scriptTokens(source);
   const at = index => tokens[index]?.value;
   return tokens.some(({ value }, index) => {
-    if (unquote(value) !== "./" + name) return false;
-    if (at(index - 1) === "from" || at(index - 1) === "import") return true;
+    const specifier = "./" + name;
+    const quoted = unquote(value) === specifier;
+    if (at(index - 1) === "from" || at(index - 1) === "import") return quoted;
+    if (!quoted && value !== "`" + specifier + "`") return false;
     return at(index - 2) === "import" && at(index - 1) === "(" && [")", ","].includes(at(index + 1));
   });
 }
