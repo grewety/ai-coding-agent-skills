@@ -264,6 +264,9 @@ test("Pi whole-file replay validates parallel reads and fails closed on damaged 
     auditPiStream(processResult(rows), runtime, assigned, false, files, requiredParallel);
   assert.equal(audit(events), "Both synthetic fixtures were read completely.");
   assert.equal(audit(events, [...files.keys()], false), "Both synthetic fixtures were read completely.");
+  const nullEvent = [...events];
+  nullEvent[2] = null;
+  assert.throws(() => audit(nullEvent), { message: "Unexpected Pi native stream event" });
   for (const mutate of [
     rows => { rows[0].cwd = "/other"; },
     rows => { rows[3].message.sections.preamble = "changed"; },
@@ -485,6 +488,8 @@ test("Claude proves an assigned empty regular file with an exact zero-line Read"
 
 test("probe requires matching native runtime, empty tool activity and terminal result", () => {
   assert.equal(auditClaudeStream(proc([init, assistant([{ type: "text", text: answer }]), end]), runtime, [], true), answer);
+  assert.throws(() => auditClaudeStream(proc([init, assistant([{ type: "text", text: answer }]), null]), runtime, [], true),
+    { message: "Native stream identity mismatch" });
   assert.equal(auditClaudeStream(proc([init, assistant([{ type: "text", text: answer }]),
     { ...end, total_cost_usd: 0.123456789 }]), runtime, [], true), answer);
   for (const cost of [-0.01, 1.000001, "0.1"]) {

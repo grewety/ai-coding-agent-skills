@@ -12,6 +12,13 @@ import { directAdapter, directReviewHost, installedReviewer, reviewerAuthVariabl
 import { launchWorktreeReview, reviewWorktree, worktreeGitArgs, worktreeReviewReceipt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
 import { prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
+import { simpleGitConfig } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+
+test("review Git configuration rejects bare stores", () => {
+  const config = "[core]\nrepositoryformatversion = 0\nbare = ";
+  assert.equal(simpleGitConfig(config + "false\n"), true);
+  assert.equal(simpleGitConfig(config + "true\n"), false);
+});
 
 test("worktree adapters keep long prompts outside argv and preserve client restrictions", () => {
   const prompt = "request ".repeat(8192);
