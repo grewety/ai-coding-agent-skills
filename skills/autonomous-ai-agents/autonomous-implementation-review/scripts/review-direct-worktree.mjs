@@ -1,3 +1,4 @@
+import { checkRetryIdentity, checkRetryPackets } from "./review-schemas.mjs";
 import { constants, lstatSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises";
@@ -5,13 +6,14 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { absolute, checkExport, digest, equal, git, hash, jsonBytes, need, parseStrictJson, planningPrefix, relative, separate, totalLimit, utf8, validateReviewRequest, verifiedGitRoot } from "./review-inputs.mjs";
+import { absolute, checkExport, digest, equal, git, hash, jsonBytes, need, parseStrictJson, relative, separate, totalLimit, utf8, validateReviewRequest, verifiedGitRoot } from "./review-inputs.mjs";
 import { readClosed, safePath } from "./worker-handoff.mjs";
 import { privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { authenticationInputs, reviewerEnvironmentRoots, worktreeReviewAdapter, worktreeReviewerFamily } from "./review-direct-adapters.mjs";
-import { launchSource, superviseReview, worktreeReviewReceipt, supervisorCommand, supervisorExecutablePath, supervisorWorkingDirectory, worktreeGitArgs, zeroRecords } from "./review-direct-supervisor.mjs";
-export { worktreeReviewReceipt, worktreeGitArgs };
+import { checkCitationCoverage, citationPatchMatches, launchSource, superviseReview, worktreeReviewReceipt, supervisorCommand, supervisorExecutablePath, supervisorWorkingDirectory, worktreeGitArgs, zeroRecords } from "./review-direct-supervisor.mjs";
+export { citationPacket, citationPostimage, relocatedPlan } from "./review-direct-supervisor.mjs";
+export { checkCitationCoverage, worktreeReviewReceipt, worktreeGitArgs };
 
 const maximumBytes = 512 * 1024 * 1024;
 const maximumFiles = 32768;
@@ -317,32 +319,11 @@ export async function retainedPacketRetry(request, expect, exportDirectory, veri
   need(binding && expect.proofLevel && digest(expect.exportSha256), "Packet retry requires pinned proof and export");
   const prior = await pinnedRequest(binding.priorRequestPath, binding.priorRequestSha256,
     "Prior request changed after its independent pin");
-  const strip = (value) => {
-    const copy = structuredClone(value);
-    delete copy.packetRetry;
-    delete copy.session;
-    delete copy.worker.identity.attempt;
-    delete copy.worker.identity.predecessor;
-    delete copy.worker.evidenceRoots;
-    return copy;
-  };
-  need(!prior.packetRetry && prior.reviewProtocol === "incremental-v1" &&
-    equal(strip(prior), strip(request)) && prior.worker.evidenceRoots.includes(binding.priorDirectory) &&
-    request.worker.identity.predecessor === prior.worker.identity.attempt && request.session !== prior.session,
-  "Packet retry differs from its original review identity");
+  checkRetryIdentity(prior, request, binding);
   const priorExpect = { ...withoutRetry(expect), requestSha256: binding.priorRequestSha256, statusSha256: binding.priorStatusSha256 };
   const prepared = await checkExport(exportDirectory, expect.exportSha256, prior);
   const verified = await verifyDirect(binding.priorDirectory, prior, priorExpect, prepared, true);
-  const observations = verified.replay.observations;
-  const nativeSessions = observations.flatMap((item) => item.nativeSession ? [item.nativeSession] : []);
-  need(verified.phase === "receipt-invalid" && observations.length === prepared.manifest.packets.length &&
-    !verified.sessions.includes(request.session) && !nativeSessions.includes(request.session) &&
-    new Set(nativeSessions).size === nativeSessions.length &&
-    equal(observations.flatMap((item, index) => item.failure ? [index + 1] : []), binding.packets) &&
-    observations.every((item) => item.failure ? item.failure === "receipt-invalid" && item.reason === "receipt-framing" :
-      item.receipt?.findings?.length === 0 && item.receipt?.coverageLimitations?.length === 0 &&
-      (expect.proofLevel === "receipt-only" || item.coverage === "whole-file")),
-  "Prior packets are incomplete, unclean, or failed for a reason other than framing");
+  checkRetryPackets(verified, prepared, request, expect, binding);
   return { prior, priorExpect, prepared, verified };
 }
 
@@ -438,56 +419,7 @@ export function citationDispositionMatches(workspace, origin, target, finding, c
   }
   const patch = diff("--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
     "--text", "--diff-algorithm=myers", "--no-indent-heuristic", "--unified=0", "--inter-hunk-context=0");
-  let mapped = originalLine;
-  for (const [, oldAt, oldLength = "1", newAt, newLength = "1"] of patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
-    const oldCount = Number(oldLength), newCount = Number(newLength);
-    const oldStart = Number(oldAt) + (oldCount === 0 ? 1 : 0), newStart = Number(newAt);
-    if (originalLine < oldStart) break;
-    if (originalLine >= oldStart + oldCount) {
-      mapped += newCount - oldCount;
-      continue;
-    }
-    if (disposition !== "fixed") return false;
-    if (newCount === 0) return line === newStart || line === newStart + 1;
-    const replacement = utf8(image).split("\n").slice(newStart - 1, newStart - 1 + newCount);
-    return line >= newStart && line < newStart + newCount &&
-      !replacement.includes(original);
-  }
-  return disposition === "unfounded" && line === mapped && evidence === original.trim() &&
-    utf8(image).split("\n")[mapped - 1] === original;
-}
-
-export function citationPacket(packets, name) {
-  return packets.findIndex((packet) => packet.paths.includes(name));
-}
-
-export function citationPostimage(prepared, file) {
-  const target = "target/" + file;
-  return prepared.files.has(target) ? target : "base/" + file;
-}
-
-export function checkCitationCoverage(pending, prepared, observations, dispositionMatches) {
-  const warnings = new Map(pending.map((entry) => [entry.warning.id, entry]));
-  const checked = new Set();
-  for (const [index, item] of observations.entries()) {
-    for (const check of item.receipt?.citationChecks ?? []) {
-      const entry = warnings.get(check.id);
-      const finding = entry?.warning.finding;
-      const original = finding?.path;
-      const canonical = original?.startsWith("/review/target/") ? original.slice("/review/target/".length) : original;
-      const name = citationPostimage(prepared, check.path);
-      const image = prepared.files.get(name);
-      const deletion = name.startsWith("base/");
-      need(canonical === check.path && !checked.has(check.id) && image &&
-        (!deletion || check.disposition === "fixed") &&
-        citationPacket(prepared.manifest.packets, name) === index, "Citation check is not backed by its assigned postimage or deletion preimage");
-      checked.add(check.id);
-      const excerpt = utf8(image).split("\n")[check.line - 1]?.trim();
-      if (excerpt === check.evidence &&
-          dispositionMatches(entry.origin, { ...finding, path: canonical }, check, image, deletion)) warnings.delete(check.id);
-    }
-  }
-  return [...warnings.values()];
+  return citationPatchMatches(patch, originalLine, original, image, { line, disposition, evidence });
 }
 
 export function createReviewCommands({ loadDirectInputs, loadInputs, packetConcurrency, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, sealDirectories }) {
@@ -586,56 +518,4 @@ export function createReviewCommands({ loadDirectInputs, loadInputs, packetConcu
   }
 
   return { checkPrior, directProbe };
-}
-
-const archiveRoot = "openspec/changes/archive/";
-const same = (a, b) => Boolean(a && b && a.oid === b.oid && a.mode === b.mode);
-const regular = (entry) => ["100644", "100755"].includes(entry?.mode);
-const under = (entries, prefix) => [...entries.keys()].filter((name) => name.startsWith(prefix));
-
-function archivePrefixes(entries, change) {
-  const prefixes = new Set();
-  for (const name of under(entries, archiveRoot)) {
-    const directory = name.slice(archiveRoot.length).split("/", 1)[0];
-    if (directory !== change && (directory.length !== change.length + 11 || directory.slice(10) !== "-" + change)) continue;
-    const date = directory.slice(0, -(change.length + 1));
-    const parsed = new Date(date + "T00:00:00.000Z");
-    const prefix = archiveRoot + directory + "/";
-    need(/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(+parsed) &&
-      parsed.toISOString().slice(0, 10) === date && name.startsWith(prefix), "Noncanonical archive change path");
-    prefixes.add(prefix);
-  }
-  return [...prefixes];
-}
-
-// Logically map to the active coordinates only after verifying the exact move.
-export function relocatedPlan({ change, targetTree, baseTree, frozenTree, predecessor, additions }) {
-  const active = planningPrefix(change);
-  const archives = archivePrefixes(targetTree, change);
-  if (!archives.length) return targetTree;
-  need(archives.length === 1 && !under(targetTree, active).length &&
-    !archivePrefixes(frozenTree, change).length, "Ambiguous active/archive planning inventory");
-  const archive = archives[0];
-  const before = predecessor();
-  for (const source of [before, baseTree]) {
-    need(!archivePrefixes(source, change).length && under(source, active).length > 0,
-      "Missing verified active archive predecessor");
-    for (const name of new Set([...source.keys(), ...targetTree.keys()])) {
-      if (same(source.get(name), targetTree.get(name))) continue;
-      need(relative(name), "Unsafe archive diff path");
-      if (name.startsWith(active)) {
-        const entry = source.get(name);
-        need(regular(entry) && same(entry, targetTree.get(archive + name.slice(active.length))),
-          "Archive move changed or omitted a file's bytes or mode");
-      } else if (name.startsWith(archive)) {
-        const suffix = name.slice(archive.length);
-        const entry = targetTree.get(name);
-        need(same(source.get(active + suffix), entry) ||
-          (entry?.mode === "100644" && /^evidence\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.json$/.test(suffix) && additions(name, entry)),
-          "Unexpected archive addition or changed bytes or mode");
-      } else throw new Error("Archive target is not a record-only diff");
-    }
-  }
-  return new Map([...targetTree].map(([name, entry]) =>
-    [name.startsWith(archive) ? active + name.slice(archive.length) : name, entry]));
 }

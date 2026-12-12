@@ -5,7 +5,10 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
 import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, text } from "./review-inputs.mjs";
-import { reviewAuthority, reviewBudget, reviewPacketCount, reviewPacketLimit, reviewRunTokenReservation, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
+import { reviewAuthority, reviewPacketCount, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
+import { reservationFields, sameScope, validReservation, verifyGrant, withinPacketAllowance, samePhase, tokenCharge, unused,
+  checkReservationCaps, reviewSpendScope } from "./review-schemas.mjs";
+export { reviewSpendScope };
 import { checkConcurrencyQualification, qualifiedTokenLimits } from "./review-runtime.mjs";
 export { checkConcurrencyQualification } from "./review-runtime.mjs";
 import { verifyAgyCommandDenial } from "./review-direct-adapters.mjs";
@@ -22,65 +25,13 @@ const privateDirectory = (directory) => mkdir(directory, { mode: 0o700 });
 const ensureDirectory = (directory) => privateDirectory(directory).catch((error) => {
   if (error.code !== "EEXIST") throw error;
 });
-const scopeFields = ["change", "phase", "purpose", "target", "requestSha256", "exportSha256", "configurationSha256",
-  "attempt", "scopeSha256", "invocations"];
-const accountingFields = (scope) => scope.budget
-  ? ["budget", "citationPriorStatus", ...(scope.budget.mode === "tokens" ? ["upperTokens"] : []),
-    ...(scope.tokenInvocations === undefined ? [] : ["tokenInvocations"])]
-  : ["upperUsdMicros"];
-const reservationFields = (scope) => [...scopeFields, ...accountingFields(scope)];
-const sameScope = (left, right) => reservationFields(right).every((name) => equal(left[name], right[name]));
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const jsonHash = (value) => hash(jsonBytes(value));
 const runMarker = (root, change) => path.join(root, ".direct-review-" + jsonHash(change));
 const recoveryFields = ["kind", "priorAttempt", "diagnostic", "statusSha256", "verified"];
 const retryable = ({ kind, diagnostic }) => ["framing-retry", "transport-retry"].includes(kind) &&
   ["invalid-receipt", "invalid-native-output", "timeout", "upstream-rate-limited", "upstream-overloaded", "client-failed"].includes(diagnostic);
-const unused = (records, reference) => !records.some(({ grantReference, retryReference }) =>
-  grantReference === reference || retryReference === reference);
-const tokenCharge = (entry, settlements) =>
-  (entry.tokenInvocations ? settlements.get(entry.attempt)?.chargedTokens : undefined) ?? entry.upperTokens;
-const samePhase = (a, b) => a.phase === b.phase && a.purpose === b.purpose;
 const recoveryPrior = (records, recovery) => records.find(({ attempt }) => attempt === recovery.priorAttempt);
-const validReservation = (record) => record.budget
-  ? record.schemaVersion === 2 && (record.citationPriorStatus === null || digest(record.citationPriorStatus)) && equal(reviewBudget(record.budget), record.budget) &&
-    reviewRunTokenReservation(record.budget, record.invocations, reviewPacketCount(record)) === record.upperTokens
-  : record.schemaVersion === 1 && positive(record.upperUsdMicros);
-const withinPacketAllowance = (policy, count) => {
-  const cap = reviewPacketLimit(policy);
-  return cap === undefined || count <= cap;
-};
-
-export function reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin) {
-  const { identity, authority, acceptance, scope, nonGoals } = request.worker;
-  const { schemaVersion, requestSha256, exportSha256, configurationSha256, explicit, generator, runtime, proofLevel } = expect;
-  const packets = (budget && request.packetRetry?.packets) || prepared.manifest.packets.map((_packet, index) => index + 1);
-  const fallback = Boolean(config.fallbackReviewer);
-  const invocations = packets.length * (fallback ? 2 : 1) + (schemaVersion === 2 ? 0 : 1);
-  const target = request.mode === "candidate" ? request.snapshot.target :
-    jsonHash({ inputs: identity.inputs, modes: request.policy?.planningModes });
-  const reservation = budget ? {
-    budget, citationPriorStatus: request.snapshot?.citationPrior?.statusSha256 ?? null,
-    ...(budget.mode === "tokens" || fallback ? { tokenInvocations: { packets, fallback } } : {}),
-    ...(budget.mode === "tokens" ? { upperTokens: reviewRunTokenReservation(budget, invocations, packets.length) } : {}),
-  } : { upperUsdMicros: invocations * usdMicros(config.maxBudgetUsd) };
-  need(budget || positive(reservation.upperUsdMicros), "Unproved full review cost");
-  const qualifications = Object.fromEntries(["tokenQualification", "nativeQualification", "concurrencyQualification"]
-    .filter((key) => admission[key]).map((key) => [key + "Sha256", jsonHash(admission[key])]));
-  return { change: identity.change, phase: admission.phase, purpose: request.mode, target,
-    requestSha256, exportSha256, configurationSha256,
-    attempt: identity.attempt, scopeSha256: jsonHash({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
-      ...(identityPin ? { ledgerIdentity: identityPin, budget } : {}),
-      ...qualifications, ...(explicit ? { explicit, generator } : {}),
-      ...(schemaVersion === 2 ? { reviewer: runtime, ...(proofLevel ? { proofLevel } : {}) } : {}) }),
-    ...reservation, invocations };
-}
-
-function verifyGrant(grant, kind, scope) {
-  fields(grant, ["kind", "reference", "verified", "runs", ...reservationFields(scope)], "single-run review grant");
-  need(grant.kind === kind && grant.verified === true && grant.runs === 1 && text(grant.reference) &&
-    sameScope(grant, scope), "Missing distinct exact single-run review or retry authority");
-}
 
 async function protectedLedger(root, excluded) {
   need(absolute(root) && excluded.every((name) => separate(root, name)), "Review ledger overlaps protected inputs");
@@ -363,49 +314,7 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
     const reservedAt = new Date().toISOString();
     need(Boolean(policy.budget) === Boolean(budget), "Reservation accounting differs from authority");
     const effective = extensionCaps(policy, extension, retained, identity, reservedAt);
-    if (reviewPacketLimit(effective) !== undefined) {
-      const packets = records.reduce((sum, entry) => sum + reviewPacketCount(entry), reviewPacketCount(scope));
-      need(Number.isSafeInteger(packets) && withinPacketAllowance(effective, packets), "Review packet cap exceeded");
-    }
-    if (budget) {
-      const priorRuns = records.filter((entry) => entry.purpose === purpose);
-      const superseded = new Set(priorRuns.filter(({ attempt }) => {
-        const settlement = settlements.get(attempt);
-        return settlement?.openCitations || settlement?.citationResolved;
-      }).map(({ citationPriorStatus }) => citationPriorStatus));
-      const unresolved = priorRuns.map(({ attempt }) => settlements.get(attempt))
-        .filter((entry) => entry?.openCitations && !superseded.has(entry.statusSha256));
-      need(unresolved.length ? unresolved.every(({ statusSha256 }) => statusSha256 === scope.citationPriorStatus) :
-        scope.citationPriorStatus === null,
-        "An unresolved citation requires a review bound to its retained evidence");
-      need((budget.mode !== "tokens" || scope.tokenInvocations) && equal(budget, policy.budget) && validReservation({ ...scope, schemaVersion }),
-        "Review reservation differs from authorized budget");
-      const rounds = records.filter((entry) => !entry.recovery && samePhase(entry, scope));
-      need(recovery || rounds.length < effective.budget.maxRounds,
-        "Review round cap reached. Seek a cross-family second opinion or an operator Decision Card for unresolved findings.");
-      const recoveries = records.filter((entry) => entry.recovery).length;
-      need(recovery ? recoveries < effective.maxAutoRecoveries : records.length - recoveries < effective.maxReviews,
-        "Review count cap exceeded");
-      if (budget.mode === "tokens") {
-        const used = records.reduce((sum, entry) => sum + tokenCharge(entry, settlements), scope.upperTokens);
-        need(positive(used) && used <= Math.min(effective.budget.maxChangeTokens, briefLedger?.maxChangeTokens ?? Infinity), "Review change token cap exceeded");
-      }
-    }
-    if (mode === "explicit") {
-      verifyGrant(explicitGrant, "contained-review-single-run", scope);
-      need(unused(records, explicitGrant.reference), "Single-run authority was already consumed");
-    } else if (!budget) {
-      const automatic = records.filter(({ mode }) => mode === "auto-approved");
-      let total = scope.upperUsdMicros;
-      for (const entry of automatic) {
-        total += settlements.get(entry.attempt)?.settledUsdMicros ?? entry.upperUsdMicros;
-        need(Number.isSafeInteger(total), "Review ledger cost overflow");
-      }
-      const retries = automatic.filter((entry) => entry.recovery).length;
-      need((recovery ? retries < (effective.maxAutoRecoveries ?? 3) : automatic.length - retries < effective.maxReviews) &&
-        total <= effective.limitMicros,
-      "Automatic review count or cost cap exceeded");
-    }
+    checkReservationCaps({ scope, policy, effective, records, settlements, recovery, briefLedger, explicitGrant, schemaVersion });
     const record = { schemaVersion, mode, ...scope, reservedAt,
       grantReference: explicitGrant?.reference ?? null, retryReference: retryGrant?.reference ?? null,
       ...(recovery ? { recovery } : {}) };

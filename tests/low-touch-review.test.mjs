@@ -17,9 +17,67 @@ import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { execFixtureSync } from "./test-shards.mjs";
 import { fileURLToPath } from "node:url";
 
+import * as schemas from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-schemas.mjs";
+import * as supervisor from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
+import * as worktree from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
+import * as adapters from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import * as preflight from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+
 const optIn = (fields) => readLowTouchPolicy(`<!-- openspec-low-touch: ${JSON.stringify(fields)} -->`);
 const digest = "a".repeat(64);
 const sha = "b".repeat(40);
+
+test("review entrypoints preserve helper identity", () => {
+  assert.equal(reviewSpendScope, schemas.reviewSpendScope);
+  for (const name of ["citationPacket", "citationPostimage", "checkCitationCoverage", "relocatedPlan"]) {
+    assert.equal(typeof supervisor[name], "function");
+    assert.equal(worktree[name], supervisor[name]);
+  }
+  for (const name of ["directRuntime", "mixedReviewerExecution", "pinnedFallbackRuntime", "collectFallbackSession",
+    "createDirectPacket", "createRuntimeSettingsValidator", "createDirectInputLoader"]) {
+    assert.equal(typeof adapters[name], "function");
+    assert.equal(preflight[name], adapters[name]);
+  }
+});
+
+test("archive relocation preserves the active entry and rejects a mode change", () => {
+  const active = "openspec/changes/demo/tasks.md";
+  const archive = "openspec/changes/archive/2026-12-12-demo/tasks.md";
+  const entry = { mode: "100644", oid: sha };
+  const baseTree = new Map([[active, entry]]);
+  const targetTree = new Map([[archive, entry]]);
+  const relocate = () => supervisor.relocatedPlan({ change: "demo", baseTree, frozenTree: baseTree,
+    targetTree, predecessor: () => baseTree });
+  assert.deepEqual(relocate(), baseTree);
+  targetTree.set(archive, { ...entry, mode: "100755" });
+  assert.throws(relocate, /changed or omitted a file's bytes or mode/);
+});
+
+test("reservation caps retain the worst case until verified settlement", () => {
+  const input = { scope: { invocations: 1, upperUsdMicros: 6 }, policy: { mode: "auto-approved" },
+    effective: { maxReviews: 2, limitMicros: 10 }, settlements: new Map(),
+    records: [{ attempt: "first", mode: "auto-approved", upperUsdMicros: 5 }] };
+  assert.throws(() => schemas.checkReservationCaps(input), /Automatic review count or cost cap exceeded/);
+  input.settlements.set("first", { settledUsdMicros: 4 });
+  assert.doesNotThrow(() => schemas.checkReservationCaps(input));
+});
+
+test("packet retry accepts only the retained framing failure", () => {
+  const item = { failure: "receipt-invalid", reason: "receipt-framing" };
+  const verify = () => schemas.checkRetryPackets({ phase: "receipt-invalid", sessions: [],
+    replay: { observations: [item] } }, { manifest: { packets: [{}] } }, { session: "new" }, {}, { packets: [1] });
+  assert.doesNotThrow(verify);
+  item.reason = "packet-proof";
+  assert.throws(verify, /other than framing/);
+});
+
+test("pinned fallback replaces primary reasoning and requires native home", () => {
+  const primary = { client: "agy", model: "claude-opus-5-5-medium", authenticationMode: "native-home", reasoningEffort: "high" };
+  const fallback = { client: "agy", model: "gemini-4-carbon-medium" };
+  assert.deepEqual(adapters.pinnedFallbackRuntime(primary, fallback), { ...fallback, authenticationMode: "native-home" });
+  assert.throws(() => adapters.pinnedFallbackRuntime({ ...primary, authenticationMode: undefined }, fallback),
+    /Invalid pinned fallback runtime/);
+});
 
 test("only tracked synthetic test paths receive an export exception", () => {
   const fixture = Buffer.from('path = "C:\\\\fixture\\\\synthetic.txt"');
