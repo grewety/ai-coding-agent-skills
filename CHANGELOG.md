@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Bring protected finish, delivery preflight, and delivery CLI below 40,000 bytes
+  through in-file consolidation. Update OpenSpec Delivery and its Claude
+  development bundle to 1.24.17.
+
 - Bring orchestration core, review runtime, and terminal adapter scripts below
   40,000 bytes through in-file consolidation. Update
   `autonomous-implementation-review` to 0.38.14 and
