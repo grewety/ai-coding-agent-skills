@@ -491,101 +491,101 @@ export function checkCitationCoverage(pending, prepared, observations, dispositi
 }
 
 export function createReviewCommands({ loadDirectInputs, loadInputs, packetConcurrency, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, sealDirectories }) {
-async function checkPrior(request, expect, prepared) {
-  const { mode, snapshot, worker, session } = request;
-  if (mode !== "approach" || !snapshot.priorLaunches.length) return;
-  const [prior] = snapshot.priorLaunches;
-  const direct = expect.schemaVersion === 2;
-  const { request: old, expect: pin } = await (direct ? loadDirectInputs : loadInputs)(prior.request, prior.expect);
-  const { identity, authority } = worker;
-  need(old.mode === "approach" && old.snapshot.priorLaunches.length === 0 &&
-    sameFields(pin, expect, ["configurationSha256", "model"]) &&
-    packetConcurrency(pin.packetConcurrency) === packetConcurrency(expect.packetConcurrency) &&
-    equalFields(pin, expect, ["explicit", "generator", "runtime"]) &&
-    sameFields(pin, expect, ["maxBudgetUsd", "proofLevel"]) && equal(old.policy, request.policy) &&
-    equal(old.worker.identity.inputs, identity.inputs) && equalFields(old, request, ["attachments", "limits"]) &&
-    equalFields(old.snapshot, snapshot, ["record", "correction", "authority"]) &&
-    old.worker.authority.authorSession === authority.authorSession &&
-    old.worker.identity.workspace === identity.workspace && identity.predecessor === old.worker.identity.attempt,
-    "Retry binding differs from retained launch");
-  const oldExport = await checkExport(prior.export, pin.exportSha256, old);
-  need(equal(prepared.manifest.files, oldExport.manifest.files), "Retry export bytes changed");
-  const readback = await (direct ? verifyDirect : verify)(prior.output, old, pin, oldExport);
-  need(readback.phase === "invalid-receipt" && !readback.sessions.includes(session), "Prior launch does not authorize receipt retry");
-  const { record } = snapshot;
-  const decision = convergenceDecision({ record, authority: snapshot.authority,
-    preflight: true, launchFailures: 1, priorAttempt: { verified: true, reference: prior.output,
-      binding: record.binding, inputs: identity.inputs },
-    currentInputs: identity.inputs, drift: false, repeated: false, contradictory: false, validation: "pass" });
-  need(decision.action === "retry-launch", "Existing convergence decision stopped the retry");
-}
+  async function checkPrior(request, expect, prepared) {
+    const { mode, snapshot, worker, session } = request;
+    if (mode !== "approach" || !snapshot.priorLaunches.length) return;
+    const [prior] = snapshot.priorLaunches;
+    const direct = expect.schemaVersion === 2;
+    const { request: old, expect: pin } = await (direct ? loadDirectInputs : loadInputs)(prior.request, prior.expect);
+    const { identity, authority } = worker;
+    need(old.mode === "approach" && old.snapshot.priorLaunches.length === 0 &&
+      sameFields(pin, expect, ["configurationSha256", "model"]) &&
+      packetConcurrency(pin.packetConcurrency) === packetConcurrency(expect.packetConcurrency) &&
+      equalFields(pin, expect, ["explicit", "generator", "runtime"]) &&
+      sameFields(pin, expect, ["maxBudgetUsd", "proofLevel"]) && equal(old.policy, request.policy) &&
+      equal(old.worker.identity.inputs, identity.inputs) && equalFields(old, request, ["attachments", "limits"]) &&
+      equalFields(old.snapshot, snapshot, ["record", "correction", "authority"]) &&
+      old.worker.authority.authorSession === authority.authorSession &&
+      old.worker.identity.workspace === identity.workspace && identity.predecessor === old.worker.identity.attempt,
+      "Retry binding differs from retained launch");
+    const oldExport = await checkExport(prior.export, pin.exportSha256, old);
+    need(equal(prepared.manifest.files, oldExport.manifest.files), "Retry export bytes changed");
+    const readback = await (direct ? verifyDirect : verify)(prior.output, old, pin, oldExport);
+    need(readback.phase === "invalid-receipt" && !readback.sessions.includes(session), "Prior launch does not authorize receipt retry");
+    const { record } = snapshot;
+    const decision = convergenceDecision({ record, authority: snapshot.authority,
+      preflight: true, launchFailures: 1, priorAttempt: { verified: true, reference: prior.output,
+        binding: record.binding, inputs: identity.inputs },
+      currentInputs: identity.inputs, drift: false, repeated: false, contradictory: false, validation: "pass" });
+    need(decision.action === "retry-launch", "Existing convergence decision stopped the retry");
+  }
 
-async function directProbe(command, options) {
-  const { "host-config": hostFile, expect: expectFile, admission, output: directory } = options;
-  const excluded = [expectFile, admission, directory].filter(Boolean);
-  const { value, configurationSha256 } = await trustedJson(hostFile, excluded);
-  const config = directReviewHost(value);
-  const { client, proofLevel, maxBudgetUsd, reviewer, timeoutMs } = config;
-  const runTimeoutMs = config.runTimeoutMs ?? timeoutMs;
-  const nativeCap = client === "claude";
-  const outerTimeoutMs = 30_000;
-  need(proofLevel && (nativeCap || proofLevel === "receipt-only" &&
-    ["grok", "codex", "pi", "agy"].includes(client)) && maxBudgetUsd <= 0.01 &&
-    timeoutMs <= outerTimeoutMs && runTimeoutMs <= outerTimeoutMs &&
-    config.packetConcurrency === 1 && !config.localHarness,
-  "Probe requires an eligible reviewer and proof level, one packet and bounds of $0.01 and 30 seconds");
-  const deadline = performance.now() + outerTimeoutMs;
-  const { runtime, executable, python } = await observeDirectRuntime(config, [...excluded, hostFile], { probe: true, deadline });
-  const pin = { schemaVersion: 1, kind: "standalone-review-probe", proofLevel, runtime, configurationSha256, maxBudgetUsd,
-    costControl: nativeCap ? "native-dollar-and-turn-caps" : "external-bound-required",
-    outerTimeoutMs, timeoutMs: Math.min(timeoutMs, runTimeoutMs) };
-  const explicitRuntimeSha256 = hash(jsonBytes(pin));
-  need(performance.now() < deadline, "Standalone probe metadata deadline exhausted");
-  if (command === "--probe-check") return { ...pin, explicitRuntimeSha256 };
-  const protectedPaths = [hostFile, executable, python, ...excluded];
-  const except = (file) => protectedPaths.filter((item) => item !== file);
-  need(except(directory).every((file) => separate(directory, file)),
-    "Probe output overlaps protected inputs");
-  const expectation = await trustedJson(expectFile, except(expectFile), true);
-  need(equal(expectation.value, pin), "Standalone probe expectation differs from the exact runtime or bounds");
-  const spend = await checkProbeSpend({ file: admission, configurationSha256, maxBudgetUsd, explicitRuntimeSha256,
-    nativeCap, excluded: except(admission) });
-  await protectedParent(directory);
-  await newAttemptPath(directory);
-  const launchRoots = [...protectedPaths, spend.grant.ledger];
-  reviewerAuthHome(config, { excluded: launchRoots });
-  return withProbeSettlement(spend, async () => {
-    await mkdir(directory, { mode: 0o700 });
-    const session = randomUUID();
-    const name = "target/smoke.txt";
-    const bytes = Buffer.from("Synthetic compatibility fixture.\n");
-    const manifest = { files: [{ name, bytes: bytes.length, sha256: hash(bytes) }], packets: [{ paths: [name] }] };
-    const prepared = { manifest, files: new Map([[name, bytes]]) };
-    const request = { mode: "candidate", session, snapshot: { target: hash(bytes).slice(0, 40) } };
-    const context = receiptContext(request, prepared);
-    const prompt = directPacketPrompt(request, context, prepared, 0, session, reviewer, maxBudgetUsd, proofLevel);
-    const expect = { ...pin, exportSha256: hash(jsonBytes(manifest)) };
-    const { launch, stdout } = await runDirectPacket({ request, expect, prepared, config, executable, python,
-      excluded: launchRoots, index: 0, session, prompt, begin: () => pin.timeoutMs, probe: true, deadline });
-    const packet = directPacket(request, expect, prepared, 0, launch, stdout);
-    const expired = performance.now() >= deadline;
-    const compatible = !expired && !packet.failure && packet.receipt.verdict === "Verdict: No findings" &&
-      packet.receipt.coverageLimitations.length === 0 &&
-      packet.coverage === (proofLevel === "whole-file-read" ? "whole-file" : "receipt-only");
-    const result = { ...pin, costControl: nativeCap ? pin.costControl : spend.grant.costControl.class,
-      explicitRuntimeSha256, compatible, session, packetSha256: launch.inventorySha256,
-      classification: expired ? "timeout" : packet.failure ?? (compatible ? "compatible" : "review-incomplete"),
-      ...(packet.reason ? { reason: packet.reason } : {}),
-      settled: launch.process.quiescent === true, qualification: false, deliveryAccepted: false };
-    await writeJson(directory, "launch.json", launch);
-    await writeClosed(path.join(directory, "stdout.jsonl"), stdout, true);
-    await writeJson(directory, "result.json", result);
-    await sealDirectories(directory);
-    return { ...result, resultSha256: hash(jsonBytes(result)) };
-  });
-}
+  async function directProbe(command, options) {
+    const { "host-config": hostFile, expect: expectFile, admission, output: directory } = options;
+    const excluded = [expectFile, admission, directory].filter(Boolean);
+    const { value, configurationSha256 } = await trustedJson(hostFile, excluded);
+    const config = directReviewHost(value);
+    const { client, proofLevel, maxBudgetUsd, reviewer, timeoutMs } = config;
+    const runTimeoutMs = config.runTimeoutMs ?? timeoutMs;
+    const nativeCap = client === "claude";
+    const outerTimeoutMs = 30_000;
+    need(proofLevel && (nativeCap || proofLevel === "receipt-only" &&
+      ["grok", "codex", "pi", "agy"].includes(client)) && maxBudgetUsd <= 0.01 &&
+      timeoutMs <= outerTimeoutMs && runTimeoutMs <= outerTimeoutMs &&
+      config.packetConcurrency === 1 && !config.localHarness,
+    "Probe requires an eligible reviewer and proof level, one packet and bounds of $0.01 and 30 seconds");
+    const deadline = performance.now() + outerTimeoutMs;
+    const { runtime, executable, python } = await observeDirectRuntime(config, [...excluded, hostFile], { probe: true, deadline });
+    const pin = { schemaVersion: 1, kind: "standalone-review-probe", proofLevel, runtime, configurationSha256, maxBudgetUsd,
+      costControl: nativeCap ? "native-dollar-and-turn-caps" : "external-bound-required",
+      outerTimeoutMs, timeoutMs: Math.min(timeoutMs, runTimeoutMs) };
+    const explicitRuntimeSha256 = hash(jsonBytes(pin));
+    need(performance.now() < deadline, "Standalone probe metadata deadline exhausted");
+    if (command === "--probe-check") return { ...pin, explicitRuntimeSha256 };
+    const protectedPaths = [hostFile, executable, python, ...excluded];
+    const except = (file) => protectedPaths.filter((item) => item !== file);
+    need(except(directory).every((file) => separate(directory, file)),
+      "Probe output overlaps protected inputs");
+    const expectation = await trustedJson(expectFile, except(expectFile), true);
+    need(equal(expectation.value, pin), "Standalone probe expectation differs from the exact runtime or bounds");
+    const spend = await checkProbeSpend({ file: admission, configurationSha256, maxBudgetUsd, explicitRuntimeSha256,
+      nativeCap, excluded: except(admission) });
+    await protectedParent(directory);
+    await newAttemptPath(directory);
+    const launchRoots = [...protectedPaths, spend.grant.ledger];
+    reviewerAuthHome(config, { excluded: launchRoots });
+    return withProbeSettlement(spend, async () => {
+      await mkdir(directory, { mode: 0o700 });
+      const session = randomUUID();
+      const name = "target/smoke.txt";
+      const bytes = Buffer.from("Synthetic compatibility fixture.\n");
+      const manifest = { files: [{ name, bytes: bytes.length, sha256: hash(bytes) }], packets: [{ paths: [name] }] };
+      const prepared = { manifest, files: new Map([[name, bytes]]) };
+      const request = { mode: "candidate", session, snapshot: { target: hash(bytes).slice(0, 40) } };
+      const context = receiptContext(request, prepared);
+      const prompt = directPacketPrompt(request, context, prepared, 0, session, reviewer, maxBudgetUsd, proofLevel);
+      const expect = { ...pin, exportSha256: hash(jsonBytes(manifest)) };
+      const { launch, stdout } = await runDirectPacket({ request, expect, prepared, config, executable, python,
+        excluded: launchRoots, index: 0, session, prompt, begin: () => pin.timeoutMs, probe: true, deadline });
+      const packet = directPacket(request, expect, prepared, 0, launch, stdout);
+      const expired = performance.now() >= deadline;
+      const compatible = !expired && !packet.failure && packet.receipt.verdict === "Verdict: No findings" &&
+        packet.receipt.coverageLimitations.length === 0 &&
+        packet.coverage === (proofLevel === "whole-file-read" ? "whole-file" : "receipt-only");
+      const result = { ...pin, costControl: nativeCap ? pin.costControl : spend.grant.costControl.class,
+        explicitRuntimeSha256, compatible, session, packetSha256: launch.inventorySha256,
+        classification: expired ? "timeout" : packet.failure ?? (compatible ? "compatible" : "review-incomplete"),
+        ...(packet.reason ? { reason: packet.reason } : {}),
+        settled: launch.process.quiescent === true, qualification: false, deliveryAccepted: false };
+      await writeJson(directory, "launch.json", launch);
+      await writeClosed(path.join(directory, "stdout.jsonl"), stdout, true);
+      await writeJson(directory, "result.json", result);
+      await sealDirectories(directory);
+      return { ...result, resultSha256: hash(jsonBytes(result)) };
+    });
+  }
 
-return { checkPrior, directProbe };
+  return { checkPrior, directProbe };
 }
 
 const archiveRoot = "openspec/changes/archive/";

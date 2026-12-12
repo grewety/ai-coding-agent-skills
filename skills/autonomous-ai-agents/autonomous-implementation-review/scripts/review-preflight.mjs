@@ -236,65 +236,65 @@ export function replayPacketSchedule(events, concurrency, packets, probePassed) 
 export { auditClaudeStream, auditPiStream } from "./review-direct-adapters.mjs";
 
 export function createFixInputValidators({ planningPrefix, tree, blob, reviewBlobs, normalizeTasks, changedPathsBetween }) {
-function fixPaths(w, oldTree, newTree, entries, impacted, scopeMessage, impactedMessage) {
-  const prefix = planningPrefix(w.identity.change);
-  const names = changedPathsBetween(oldTree, newTree).sort();
-  need(names.length >= 1 && names.length <= 3 && equal(entries.map(({ after }) => after).sort(), names) &&
-    entries.every(({ status, after }) => status === "M" && oldTree.get(after)?.mode === newTree.get(after)?.mode &&
-      !after.startsWith(prefix) && after !== "openspec/config.yaml" &&
-      w.scope.some((scope) => after === scope || after.startsWith(scope + "/"))), scopeMessage);
-  need(impacted.every((name) => !names.includes(name) && !name.startsWith(prefix)), impactedMessage);
-  return names;
-}
+  function fixPaths(w, oldTree, newTree, entries, impacted, scopeMessage, impactedMessage) {
+    const prefix = planningPrefix(w.identity.change);
+    const names = changedPathsBetween(oldTree, newTree).sort();
+    need(names.length >= 1 && names.length <= 3 && equal(entries.map(({ after }) => after).sort(), names) &&
+      entries.every(({ status, after }) => status === "M" && oldTree.get(after)?.mode === newTree.get(after)?.mode &&
+        !after.startsWith(prefix) && after !== "openspec/config.yaml" &&
+        w.scope.some((scope) => after === scope || after.startsWith(scope + "/"))), scopeMessage);
+    need(impacted.every((name) => !names.includes(name) && !name.startsWith(prefix)), impactedMessage);
+    return names;
+  }
 
-const fixPostimages = (names, impacted, tree) =>
-  Object.fromEntries([...names, ...impacted].map((name) => [name, tree.get(name)]));
+  const fixPostimages = (names, impacted, tree) =>
+    Object.fromEntries([...names, ...impacted].map((name) => [name, tree.get(name)]));
 
-function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
-  const { snapshot: s, worker: w } = request;
-  const { workspace, change } = w.identity;
-  const { prFix, target, plan } = s;
-  const { acceptance: { reviewedParent, acceptanceChild, taskIds }, impacted } = prFix;
-  const parents = (revision) => utf8(git(workspace, "rev-list", "--parents", "-n", "1", revision)).trim().split(" ");
-  need(equal(parents(target), [target, acceptanceChild]) &&
-    equal(parents(acceptanceChild), [acceptanceChild, reviewedParent]), "Targeted PR-fix lineage differs from Git");
-  git(workspace, "merge-base", "--is-ancestor", plan, reviewedParent);
-  const task = planningPrefix(change) + "tasks.md";
-  const reviewedTree = tree(workspace, reviewedParent);
-  need(equal(changedPathsBetween(reviewedTree, oldTree).sort(), [task]) && reviewedTree.get(task)?.mode === oldTree.get(task)?.mode,
-    "Acceptance child changed more than native checkboxes");
-  const inventory = reviewBlobs(workspace, [reviewedTree.get(task), oldTree.get(task)]);
-  const before = blob(workspace, reviewedTree.get(task), task, inventory);
-  const accepted = blob(workspace, oldTree.get(task), task, inventory);
-  const states = (bytes) => {
-    const values = new Map();
-    const normalized = normalizeTasks(utf8(bytes), (id, checked, state) => {
-      need(id && !values.has(id), "Ambiguous accepted task ID");
-      values.set(id, state);
-    });
-    return { values, normalized };
-  };
-  const original = states(before);
-  const child = states(accepted);
-  const checked = [...original.values.keys()].filter((id) => original.values.get(id) !== child.values.get(id));
-  need(original.normalized.equals(child.normalized) && equal(checked, taskIds) &&
-    checked.every((id) => original.values.get(id) === " " && child.values.get(id) === "x") &&
-    [...child.values.values()].every((state) => state.toLowerCase() === "x"), "Acceptance child task states differ");
+  function targetedFixInputs(request, oldTree, newTree, entries, diff, files) {
+    const { snapshot: s, worker: w } = request;
+    const { workspace, change } = w.identity;
+    const { prFix, target, plan } = s;
+    const { acceptance: { reviewedParent, acceptanceChild, taskIds }, impacted } = prFix;
+    const parents = (revision) => utf8(git(workspace, "rev-list", "--parents", "-n", "1", revision)).trim().split(" ");
+    need(equal(parents(target), [target, acceptanceChild]) &&
+      equal(parents(acceptanceChild), [acceptanceChild, reviewedParent]), "Targeted PR-fix lineage differs from Git");
+    git(workspace, "merge-base", "--is-ancestor", plan, reviewedParent);
+    const task = planningPrefix(change) + "tasks.md";
+    const reviewedTree = tree(workspace, reviewedParent);
+    need(equal(changedPathsBetween(reviewedTree, oldTree).sort(), [task]) && reviewedTree.get(task)?.mode === oldTree.get(task)?.mode,
+      "Acceptance child changed more than native checkboxes");
+    const inventory = reviewBlobs(workspace, [reviewedTree.get(task), oldTree.get(task)]);
+    const before = blob(workspace, reviewedTree.get(task), task, inventory);
+    const accepted = blob(workspace, oldTree.get(task), task, inventory);
+    const states = (bytes) => {
+      const values = new Map();
+      const normalized = normalizeTasks(utf8(bytes), (id, checked, state) => {
+        need(id && !values.has(id), "Ambiguous accepted task ID");
+        values.set(id, state);
+      });
+      return { values, normalized };
+    };
+    const original = states(before);
+    const child = states(accepted);
+    const checked = [...original.values.keys()].filter((id) => original.values.get(id) !== child.values.get(id));
+    need(original.normalized.equals(child.normalized) && equal(checked, taskIds) &&
+      checked.every((id) => original.values.get(id) === " " && child.values.get(id) === "x") &&
+      [...child.values.values()].every((state) => state.toLowerCase() === "x"), "Acceptance child task states differ");
 
-  const names = fixPaths(w, oldTree, newTree, entries, impacted, "Targeted PR-fix changed an unapproved path, mode or topology",
-    "Targeted PR-fix impacted inventory conflicts with the diff");
-  const declaration = parseStrictJson(files.get("context/" + prFix.declaration));
-  need(declaration.schemaVersion === 2 && declaration.change === change && declaration.plan === plan &&
-    declaration.sourceSha256 === request.attachments[prFix.source] && equal(declaration.range, {
-      reviewedAncestor: reviewedParent, acceptanceChild, head: target, files: names,
-      edges: [{ revision: target, files: names, patch: diff }],
-    }) && equal(declaration.impacted, impacted) &&
-    equal(declaration.postimages, fixPostimages(names, impacted, newTree)),
-  "Targeted PR-fix declaration or postimages differ from the packet");
-  return [["base/" + task, accepted], ["plan/reviewed-parent-tasks.md", before]];
-}
+    const names = fixPaths(w, oldTree, newTree, entries, impacted, "Targeted PR-fix changed an unapproved path, mode or topology",
+      "Targeted PR-fix impacted inventory conflicts with the diff");
+    const declaration = parseStrictJson(files.get("context/" + prFix.declaration));
+    need(declaration.schemaVersion === 2 && declaration.change === change && declaration.plan === plan &&
+      declaration.sourceSha256 === request.attachments[prFix.source] && equal(declaration.range, {
+        reviewedAncestor: reviewedParent, acceptanceChild, head: target, files: names,
+        edges: [{ revision: target, files: names, patch: diff }],
+      }) && equal(declaration.impacted, impacted) &&
+      equal(declaration.postimages, fixPostimages(names, impacted, newTree)),
+    "Targeted PR-fix declaration or postimages differ from the packet");
+    return [["base/" + task, accepted], ["plan/reviewed-parent-tasks.md", before]];
+  }
 
-return { targetedFixInputs, fixPaths, fixPostimages };
+  return { targetedFixInputs, fixPaths, fixPostimages };
 }
 
 export function createRuntimeSettingsValidator({ digest, directReviewSettings, reviewerProvider, reviewerHelp, reviewBackends }) {
@@ -350,23 +350,23 @@ export function createDirectInputLoader({ readJson, validateReviewRequest, diges
 
 export function createCandidatePlanExporter({ planFiles, relocatedPlan, git, sha, tree, blob }) {
   return ({ request, workspace, change, w, s, frozenTree, newTree, oldTree, common, remember, custom }) => {
-  for (const [name, bytes] of planFiles(w, frozenTree, true, undefined, custom)) common.push(remember("plan/" + name, bytes));
-  const logicalTree = relocatedPlan({ change, targetTree: newTree, baseTree: oldTree, frozenTree,
-    predecessor: () => {
-      const { target, plan, base } = s;
-      const [commit, ...parents] = utf8(git(workspace, "rev-list", "--parents", "-n", "1", target)).trim().split(" ");
-      need(commit === target && parents.length === 1 && sha(parents[0]), "Archive requires one verified immediate parent");
-      for (const ref of [plan, base]) git(workspace, "merge-base", "--is-ancestor", ref, parents[0]);
-      const parent = tree(workspace, parents[0]);
-      planFiles(w, parent, false, undefined, custom);
-      return parent;
-    },
-    additions: (name, entry) => {
-      const expected = custom ? s.archiveEvidence : request.attachments;
-      return expected && Object.hasOwn(expected, name) && expected[name] === hash(blob(workspace, entry, name));
-    },
-  });
-  planFiles(w, logicalTree, false, undefined, custom);
+    for (const [name, bytes] of planFiles(w, frozenTree, true, undefined, custom)) common.push(remember("plan/" + name, bytes));
+    const logicalTree = relocatedPlan({ change, targetTree: newTree, baseTree: oldTree, frozenTree,
+      predecessor: () => {
+        const { target, plan, base } = s;
+        const [commit, ...parents] = utf8(git(workspace, "rev-list", "--parents", "-n", "1", target)).trim().split(" ");
+        need(commit === target && parents.length === 1 && sha(parents[0]), "Archive requires one verified immediate parent");
+        for (const ref of [plan, base]) git(workspace, "merge-base", "--is-ancestor", ref, parents[0]);
+        const parent = tree(workspace, parents[0]);
+        planFiles(w, parent, false, undefined, custom);
+        return parent;
+      },
+      additions: (name, entry) => {
+        const expected = custom ? s.archiveEvidence : request.attachments;
+        return expected && Object.hasOwn(expected, name) && expected[name] === hash(blob(workspace, entry, name));
+      },
+    });
+    planFiles(w, logicalTree, false, undefined, custom);
   };
 }
 

@@ -530,16 +530,16 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   const scope = reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin);
   need(!expect.explicit || authority.mode === "explicit", "Explicit reviewer binding requires an exact single-run grant");
   if (!standalone) {
-  fields(grant, ["kind", "verified", "reference", "change", "phase", "policyRevision", "requestSha256", "authorityReference",
-    ...(identityPin ? ["ledgerIdentity"] : [])], "review phase grant");
-  need(!identityPin || grant.ledgerIdentity === identityPin, "Review phase grant ledgerIdentity differs from retained inputs");
-  need(grant.kind === "contained-review-phase" && grant.verified === true && text(grant.reference) &&
-    grant.change === scope.change && grant.phase === scope.phase && grant.policyRevision === request.policy.parent &&
-    grant.requestSha256 === scope.requestSha256 &&
-    grant.authorityReference === (mode === "approach" ? request.snapshot.authority.reference :
-      phase === "execution" ? executionReference : request.policy.finishReference) &&
-    text(grant.authorityReference) && grant.reference !== grant.authorityReference,
-  "Review is outside the authorized phase or its exact scope");
+    fields(grant, ["kind", "verified", "reference", "change", "phase", "policyRevision", "requestSha256", "authorityReference",
+      ...(identityPin ? ["ledgerIdentity"] : [])], "review phase grant");
+    need(!identityPin || grant.ledgerIdentity === identityPin, "Review phase grant ledgerIdentity differs from retained inputs");
+    need(grant.kind === "contained-review-phase" && grant.verified === true && text(grant.reference) &&
+      grant.change === scope.change && grant.phase === scope.phase && grant.policyRevision === request.policy.parent &&
+      grant.requestSha256 === scope.requestSha256 &&
+      grant.authorityReference === (mode === "approach" ? request.snapshot.authority.reference :
+        phase === "execution" ? executionReference : request.policy.finishReference) &&
+      text(grant.authorityReference) && grant.reference !== grant.authorityReference,
+    "Review is outside the authorized phase or its exact scope");
   }
   if (authority.mode === "explicit") {
     verifyGrant(explicitGrant, "contained-review-single-run", scope);
