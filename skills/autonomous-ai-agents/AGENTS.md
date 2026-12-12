@@ -77,7 +77,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 ## Verification
 
-Autonomous Implementation Review 0.38.12 ships in `autonomous-orchestration` 1.28.12. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
+Autonomous Implementation Review 0.38.13 ships in `autonomous-orchestration` 1.28.13. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
 
 Run `npm test` and `npm run build`. Verify that the reviewer ships at most 42
 files, every script is at most 41,500 bytes, and `SKILL.md` is at most 5,800 characters.

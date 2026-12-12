@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Recover byte headroom in worker handoff, Direct-CLI adapters, review
+  preflight and native reviewer supervision. Update
+  `autonomous-implementation-review` to 0.38.13 and
+  `autonomous-orchestration` to 1.28.13.
+
 - Recover byte headroom in PR-fix lineage, change guard, and finish readiness.
   Update `openspec-delivery` and `openspec-development` to 1.24.16.
 
