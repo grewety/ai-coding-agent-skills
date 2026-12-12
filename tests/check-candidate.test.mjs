@@ -1421,11 +1421,18 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     'switch (file) { default: readFileSync(file); }',
     'try {} catch (file) { readFileSync(file); }',
     'for await (file of []) { readFileSync(file); }',
+    'function quiet() { if (file) { readFileSync(file); } }',
+    '{ void 0; if (file) { readFileSync(file); } }',
+    '{ {} if (file) { readFileSync(file); } else if (file) { readFileSync(file); } }',
+    'label: { if (file) { readFileSync(file); } }',
+    'switch (file) { case "x": { if (file) { readFileSync(file); } } }',
+    'class Quiet { static { if (file) { readFileSync(file); } } }',
     '',
   ].join("\n");
   await put(script, safeChange);
   assert.deepEqual(sinkWarnings(await run()), []);
 
+  const firstWrapperLine = safeChange.split("\n").length;
   await put(script, safeChange + [
     'export function read(file) { return readFileSync(file); }',
     'const persist = async (file, value) => write(file, value);',
@@ -1441,6 +1448,20 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     '  get contents() { return readFileSync(file); }',
     '  set contents(file) { fs.writeFileSync(file, ""); }',
     '}',
+    'const sym = Symbol();',
+    'const methods = { catch(file) { return readFileSync(file); },',
+    '  ["read"](file) { return readFileSync(file); },',
+    '  async [sym](file) { return readFileSync(file); },',
+    '  "readQuoted"(file) { return readFileSync(file); },',
+    "  'readSingle'(file) { return readFileSync(file); },",
+    '  *readGenerator(file) { yield readFileSync(file); } };',
+    'class Methods extends (class {}) {',
+    '  if(file) { return readFileSync(file); }',
+    '  static async *[sym](file) { yield readFileSync(file); }',
+    '  #read(file) { return readFileSync(file); }',
+    '  set "quoted"(file) { fs.writeFileSync(file, ""); }',
+    '  static marker; while(file) { return readFileSync(file); }',
+    '}',
     '',
   ].join("\n"));
   git("add", script);
@@ -1452,12 +1473,17 @@ test("candidate preflight warns only for added packaged script path wrappers", a
   assert.equal(sinkCheck?.status, "passed");
   t.diagnostic(`Packaged wrapper sink check took ${sinkCheck.durationMs} ms`);
   const guidance = "Avoid adding dynamic-path filesystem wrappers or use the skill package's validated path or file helper.";
-  assert.deepEqual(sinkWarnings(result).map(({ message }) => message), [
-    `${script}:15: readFileSync`, `${script}:16: writeFile`, `${script}:17: writeFileSync`,
-    `${script}:18: open`, `${script}:19: openSync`, `${script}:20: createReadStream`,
-    `${script}:21: readFileSync`, `${script}:22: readFile`, `${script}:24: readFileSync`,
-    `${script}:25: readFile`, `${script}:27: writeFileSync`, `${skill}/scripts/untracked.mjs:2: readFile`,
-  ].map(location => `${location} uses a dynamic path. ${guidance}`));
+  const expected = [
+    [0, "readFileSync"], [1, "writeFile"], [2, "writeFileSync"], [3, "open"],
+    [4, "openSync"], [5, "createReadStream"], [6, "readFileSync"], [7, "readFile"],
+    [9, "readFileSync"], [10, "readFile"], [12, "writeFileSync"],
+    [15, "readFileSync"], [16, "readFileSync"], [17, "readFileSync"], [18, "readFileSync"],
+    [19, "readFileSync"], [20, "readFileSync"], [22, "readFileSync"], [23, "readFileSync"],
+    [24, "readFileSync"], [25, "writeFileSync"], [26, "readFileSync"],
+  ].map(([offset, sink]) => `${script}:${firstWrapperLine + offset}: ${sink}`);
+  expected.push(`${skill}/scripts/untracked.mjs:2: readFile`);
+  assert.deepEqual(sinkWarnings(result).map(({ message }) => message),
+    expected.map(location => `${location} uses a dynamic path. ${guidance}`));
 });
 
 test("script sink inspection warns for unsafe packaged script postimages and fails for root scripts", async t => {

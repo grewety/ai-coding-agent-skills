@@ -24,11 +24,85 @@ export function cleanupExpressionEnd(tokens, start, stop = /^[,)}\]]$/) {
   return tokens.length;
 }
 
+const callbackIdentifier = /^[A-Za-z_$][\w$]*$/;
+const methodModifiers = new Set(["async", "static", "get", "set", "*"]);
+const objectExpressionPrefixes = new Set([
+  "(", "[", "=", ",", "?", "&&", "||", "!", "~", "+", "-", "*", "/", "%", "&", "|", "^",
+  "void", "typeof", "delete", "new", "in", "instanceof",
+]);
+const sameLineExpressionPrefixes = new Set(["return", "throw", "yield", "await"]);
+
+// Record property positions within balanced delimiters. A brace after a
+// method or control head starts a block, including inside a class or object.
+function callbackMethodStarts(tokens) {
+  const methods = new Map();
+  const frames = [{ kind: "block", classes: 0, conditionals: 0 }];
+  const at = index => tokens[index]?.value;
+  let closedBracket;
+  for (let index = 0; index < tokens.length; index++) {
+    const value = at(index);
+    const previous = at(index - 1);
+    const frame = frames.at(-1);
+    const interpolation = value.endsWith("${") && /^[`}]/.test(value);
+    const templateContinuation = value.length > 1 && value.startsWith("}");
+    if (templateContinuation && frame.kind === "interpolation") frames.pop();
+
+    if (value === "class" && ![".", "?.", "#"].includes(previous) &&
+        (["{", "extends"].includes(at(index + 1)) ||
+         (callbackIdentifier.test(at(index + 1) ?? "") && ["{", "extends"].includes(at(index + 2))))) {
+      frame.classes++;
+    }
+    if (value === "(" && (frame.kind === "object" || frame.kind === "class")) {
+      let start = previous === "]" ? closedBracket : index - 1;
+      if (start !== undefined && (previous === "]" || /^[\"']/.test(previous ?? "") ||
+          callbackIdentifier.test(previous ?? ""))) {
+        if (at(start - 1) === "#") start--;
+        while (methodModifiers.has(at(start - 1))) start--;
+        const boundary = at(start - 1);
+        if (boundary === "{" || (frame.kind === "object" && boundary === ",") ||
+            (frame.kind === "class" && (boundary === "}" || boundary === ";"))) {
+          methods.set(index, start);
+        }
+      }
+    }
+
+    closedBracket = undefined;
+    if (interpolation) {
+      frames.push({ kind: "interpolation", classes: 0, conditionals: 0 });
+    } else if (expressionClosers.has(value)) {
+      let kind = value;
+      if (value === "{") {
+        kind = "block";
+        if (frame.classes) {
+          frame.classes--;
+          kind = "class";
+        } else if (objectExpressionPrefixes.has(previous) ||
+                   (sameLineExpressionPrefixes.has(previous) && tokens[index - 1].line === tokens[index].line) ||
+                   (previous === "default" && at(index - 2) === "export") ||
+                   (previous === ":" && (frame.kind === "object" || frame.conditionalColon)) ||
+                   (frame.kind === "interpolation" && previous?.endsWith("${"))) {
+          kind = "object";
+        }
+      }
+      frames.push({ kind, close: expressionClosers.get(value), start: index, classes: 0, conditionals: 0 });
+    } else if (value === frame.close) {
+      frames.pop();
+      if (value === "]") closedBracket = frame.start;
+    } else if (value === "?" && previous !== "?" && at(index + 1) !== "?") {
+      frame.conditionals++;
+    } else if (value === ":") {
+      frame.conditionalColon = frame.conditionals > 0;
+      if (frame.conditionalColon) frame.conditionals--;
+    }
+  }
+  return methods;
+}
+
 // Find arrow and inline function parameters, optionally including declarations and methods.
 export function scriptCallbackRanges(tokens, includeFunctions = false) {
   const at = index => tokens[index]?.value;
-  const identifier = /^[A-Za-z_$][\w$]*$/;
   const controlHeads = new Set(["if", "for", "while", "switch", "catch", "with"]);
+  const methodStarts = includeFunctions ? callbackMethodStarts(tokens) : undefined;
   const ranges = [];
   const parentheses = [];
   function bindings(start, end, parameters, object = false) {
@@ -39,7 +113,7 @@ export function scriptCallbackRanges(tokens, includeFunctions = false) {
         const keyEnd = at(slot) === "[" ? cleanupExpressionEnd(tokens, slot + 1, /^\]$/) + 1 : slot + 1;
         if (at(keyEnd) === ":") slot = keyEnd + 1;
       }
-      if (identifier.test(at(slot) ?? "")) parameters.add(at(slot));
+      if (callbackIdentifier.test(at(slot) ?? "")) parameters.add(at(slot));
       if (at(slot) === "{" || at(slot) === "[") {
         const close = at(slot) === "{" ? /^}$/ : /^\]$/;
         bindings(slot + 1, cleanupExpressionEnd(tokens, slot + 1, close), parameters, at(slot) === "{");
@@ -54,15 +128,19 @@ export function scriptCallbackRanges(tokens, includeFunctions = false) {
     const arrow = at(index) === "=>" || at(index + 1) === "=>";
     if (at(index) === "=>" && at(index - 1) === ")") continue;
     let start = open ?? index - 1;
-    if (open === undefined && !identifier.test(at(start))) continue;
+    if (open === undefined && !callbackIdentifier.test(at(start))) continue;
     if (!arrow) {
       if (open === undefined || at(index + 1) !== "{") continue;
       const name = at(open - 1);
-      if (identifier.test(name) && name !== "function") start--;
-      if (at(start - 1) === "function") {
-        start--;
+      const methodStart = methodStarts?.get(open);
+      if (methodStart !== undefined) {
+        start = methodStart;
+      } else if (name === "function" || (callbackIdentifier.test(name) && at(open - 2) === "function")) {
+        start = name === "function" ? open - 1 : open - 2;
       } else {
-        if (!includeFunctions || start === open || controlHeads.has(name) ||
+        if (!callbackIdentifier.test(name)) continue;
+        start--;
+        if (!includeFunctions || controlHeads.has(name) ||
             [".", "?.", "new", "return", "throw"].includes(at(start - 1)) ||
             (name === "await" && at(start - 1) === "for")) continue;
         while (["async", "static", "get", "set"].includes(at(start - 1))) start--;
