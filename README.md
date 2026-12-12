@@ -920,9 +920,9 @@ state and detached scratch in separate OS-specific roots. A dry-run prune shows
 which shipped records and quarantined scratch have aged past seven days.
 [Records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.24.24 and its affected
-`openspec-development` plugin 1.24.24; `openspec-next` is 0.11.3 and
-`autonomous-orchestration` is 1.28.22 (core skill 0.38.22). The `delivery-operations`
+Current source versions are delivery 1.24.25 and its affected
+`openspec-development` plugin 1.24.25; `openspec-next` is 0.11.3 and
+`autonomous-orchestration` is 1.28.23 (core skill 0.38.23). The `delivery-operations`
 bundle is 1.24.0, wiki sync is 1.17.0, and Supervisor is 1.15.0. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's

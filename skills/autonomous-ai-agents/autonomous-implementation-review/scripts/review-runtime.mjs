@@ -1,3 +1,4 @@
+import { planningRubric } from "./review-schemas.mjs";
 import { checkRoleIndependence, validatePin } from "./role-config.mjs";
 import { piReviewer } from "./agent-role-adapters.mjs";
 import { checkExportHostPaths, checkPacketTurns, packetConcurrency, trustedJson, auditClaudeStream, auditPiStream, upstreamClasses } from "./review-preflight.mjs";
@@ -179,6 +180,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
   const promptFile = path.join(scratch, "prompt.txt");
   const maxTurns = client === "claude" && config.maxRequests !== undefined ? Math.min(128, config.maxRequests) : undefined;
   const launch = { schemaVersion: 1, packet: index + 1, ...packetIdentity(prepared, index, session), invocationSha256: null,
+    ...(request.mode === "approach" ? { planningRubric } : {}),
     ...(config.schemaVersion === 4 ? { canonicalCitations: true } : {}),
     ...(maxTurns === undefined ? {} : { maxTurns }),
     backend: reviewBackends[process.platform], runtime, timeoutMs: 0,

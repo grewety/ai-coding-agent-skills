@@ -14,7 +14,9 @@ import assert from "node:assert/strict";
 import { packetize, parseStrictJson } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { auditClaudeStream, auditPiStream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { piReviewer } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-role-adapters.mjs";
-import { admitReceipt, reviewPrompt, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import { admitReceipt, reviewPrompt, receiptContext, directPacketPrompt, packetIdentity, verifyDirectPacket }
+  from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import { invocation } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { convergencePacket, startConvergenceReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 import { autoDetachedWorkspace, deduplicateAttachments } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { ledgerIdentity, reviewSpendScope, writeReviewAdmission } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
@@ -446,6 +448,44 @@ test("candidate prompt ends with the exact clean packet template", () => {
   assert.match(instructions, /nothing after END_REVIEW_RECEIPT/);
   assert.match(instructions, /Do not use lines beginning with Verdict: outside the block, even if indented/);
   assert.ok(instructions.includes(`Packet: 2 of 3\nNative reference: candidate-ref\n${JSON.stringify(context)}\n`));
+});
+
+test("planning lenses preserve pre-rubric bytes, candidate prompts and receipt framing", () => {
+  const prompt = (mode, options) => reviewPrompt({ mode }, {}, { paths: ["a"] }, 0, 1, "ref", options);
+  const previous = prompt("approach", { legacyPlanning: true });
+  const current = prompt("approach");
+  assert.equal(hash(previous), "ef8ee2d71c6084f5ffad72ea25cff4a92ec14268bc84ecff4bdc5b2f259c7979");
+  assert.equal(hash(prompt("candidate")), "20a1d7fe2833fa1736ccbad32fe1f7b011a72664172faf2a3af0e2433cecdc2a");
+  assert.match(current, /Zoom-Out.*YAGNI.*reuse/s);
+  assert.match(current, /Comprehension.*undefined.*SHALL/s);
+  assert.match(current, /charter drift.*prevents implementation.*Low/s);
+  assert.deepEqual(current.split("\n").slice(-5), previous.split("\n").slice(-5));
+});
+
+test("offline approach replay binds the rubric version to the invocation digest", () => {
+  const session = randomUUID();
+  const request = { mode: "approach", session };
+  const reviewer = { client: "codex", model: "fixture", timeoutMs: 1000 };
+  const runtime = { ...reviewer, supervisor: { backend: "fixture" }, environmentRootsSha256: hash("roots") };
+  const files = new Map([["plan/a", Buffer.from("plan")]]);
+  const prepared = { manifest: { packets: [{ paths: ["plan/a"] }], files: [{ name: "plan/a" }] }, files };
+  const proofLevel = "receipt-only";
+  const replay = (legacy, marker) => {
+    const prompt = directPacketPrompt(request, {}, prepared, 0, session, reviewer, undefined, proofLevel, false, legacy);
+    const { fingerprint } = invocation({ config: { reviewer, proofLevel }, session, prompt, files,
+      cwd: "packet", promptFile: "packet-prompt.txt", environmentRootsSha256: runtime.environmentRootsSha256 });
+    const launch = { schemaVersion: 1, packet: 1, ...packetIdentity(prepared, 0, session), runtime,
+      invocationSha256: fingerprint, backend: "fixture", timeoutMs: 1000, ...marker,
+      before: null, after: null, exportBefore: false, exportAfter: false, copyBefore: false, copyAfter: false,
+      process: { code: 1, signal: null, outcome: "exit", quiescent: true }, diagnostic: "client-failed" };
+    return verifyDirectPacket({ request, context: {}, prepared, index: 0, launch, stdout: Buffer.alloc(0), runtime, proofLevel });
+  };
+  const marker = { planningRubric: "lenses-v1" };
+  assert.deepEqual(replay(true, {}), { failure: "client-failed" });
+  assert.deepEqual(replay(false, marker), replay(true, {}));
+  assert.throws(() => replay(true, marker), /invocation differs/);
+  assert.throws(() => replay(false, {}), /invocation differs/);
+  assert.throws(() => replay(false, { planningRubric: "unknown" }), /Invalid planning rubric/);
 });
 
 test("approach prompt ends with the exact clean charter template", () => {
