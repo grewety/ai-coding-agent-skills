@@ -1400,14 +1400,21 @@ test("callback ranges preserve named function expressions in multiline class fie
   }
 });
 
-test("callback ranges preserve method parameters after a class field ending in async", () => {
-  const tokens = scriptTokens("class X { y = async\n function(file) { return readFileSync(file); } }");
-  assert.deepEqual(scriptCallbackRanges(tokens, true), [{
-    start: tokens.findIndex(token => token.value === "async"),
-    body: tokens.findIndex(token => token.value === "return") - 1,
-    end: tokens.length - 2,
-    parameters: new Set(["file"]),
-  }]);
+test("callback ranges distinguish class field ASI from same-line async modifiers", () => {
+  for (const [head, start] of [
+    ["y = async\n function", "function"],
+    ["y = async\n method", "method"],
+    ["async method", "async"],
+    ["y = async function", "async"],
+  ]) {
+    const tokens = scriptTokens(`class X { ${head}(file) { return readFileSync(file); } }`);
+    assert.deepEqual(scriptCallbackRanges(tokens, true), [{
+      start: tokens.findIndex(token => token.value === start),
+      body: tokens.findIndex(token => token.value === "return") - 1,
+      end: tokens.length - 2,
+      parameters: new Set(["file"]),
+    }], head);
+  }
 });
 
 test("callback ranges exclude member access from the for-of brace heuristic", () => {

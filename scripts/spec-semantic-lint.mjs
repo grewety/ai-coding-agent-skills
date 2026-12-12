@@ -1,8 +1,8 @@
-function specBlocks(text, heading) {
+function specBlocks(text, heading, normalizeName = name => name) {
   const parts = text.split(heading);
   const blocks = new Map([[null, parts[0]]]);
   for (let i = 1; i < parts.length; i += 2) {
-    blocks.set(parts[i].trim().replace(/\s+#+$/, ""), parts[i + 1]);
+    blocks.set(normalizeName(parts[i]).trim().replace(/\s+#+$/, ""), parts[i + 1]);
   }
   return blocks;
 }
@@ -15,9 +15,11 @@ function specRequirements(source, section) {
 }
 
 const prose = (text, comment = " ") => text.replace(/<!--[\s\S]*?-->/g, comment);
-const scenarios = text => specBlocks(text, /^####[ \t]*Scenario:[ \t]*(.+)$/gim);
+const scenarios = (text, normalizeName) => specBlocks(text, /^####[ \t]*Scenario:[ \t]*(.+)$/gim, normalizeName);
 const startsWithBlankLine = /^\n[ \t]*\n/;
-const inlineMarkup = /<!--[\s\S]*?-->|(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
+const inlineMarkup = /<!--[\s\S]*?-->|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g;
+const formattingBlocks = text => scenarios(text.replace(inlineMarkup, markup =>
+  markup.startsWith("<!--") && markup.includes("\n") ? "<!---->" : markup), name => prose(name, "<!---->"));
 const normativeKeywords = text => text.replace(inlineMarkup, " ").match(/\b(?:SHALL|MUST)\b/g) ?? [];
 const countOnly = text => (text.replace(inlineMarkup, " ").match(/\bonly\b/gi) ?? []).length;
 const spans = text => [...text.matchAll(/(?<!`)`([^`\n]+)`(?!`)/g)].map(match => match[1]);
@@ -43,23 +45,28 @@ export function checkModifiedSpecSemantics(base, delta, path, { fail, formatting
       for (const quote of "\u2018\u2019\u201C\u201D") {
         if (body.includes(quote) && !baseBody.includes(quote)) reject("Introduced typographic quote: " + quote);
       }
-      const baseFormatted = scenarios(prose(baseBody, "<!---->"));
-      const formatted = scenarios(prose(body, "<!---->"));
+      const baseFormatted = formattingBlocks(baseBody);
+      const formatted = formattingBlocks(body);
+      const annotations = body.match(inlineMarkup) ?? [];
       const baseKeywords = new Set(normativeKeywords(baseFormatted.get(null)));
       const introduced = baseKeywords.has("SHALL") ? "MUST" : "SHALL";
-      if (baseKeywords.size === 1 && normativeKeywords(formatted.get(null)).includes(introduced)) {
+      const switchAnnotation = "<!-- switch-normative: " + name + " -->";
+      if (baseKeywords.size === 1 && normativeKeywords(formatted.get(null)).includes(introduced) &&
+          !annotations.includes(switchAnnotation)) {
         reject("Introduced normative keyword " + introduced +
-          "; use " + [...baseKeywords][0] + " as in the base requirement");
+          "; use " + [...baseKeywords][0] + " as in the base requirement or add " + switchAnnotation);
       }
-      const annotations = body.match(inlineMarkup) ?? [];
       for (const [scenario, text] of baseFormatted) {
         const next = formatted.get(scenario);
         if (next === undefined) continue;
         if (scenario && startsWithBlankLine.test(text) && /\S/.test(text) && !startsWithBlankLine.test(next)) {
           reject("Removed blank line after scenario heading: " + scenario);
         }
-        const annotation = "<!-- drop-only: " + (scenario ?? name) + " -->";
-        if (countOnly(next) < countOnly(text) && !annotations.includes(annotation)) {
+        const target = scenario ?? name;
+        const annotation = "<!-- drop-only: " + target + " -->";
+        // A shared name requires the annotation in the block whose count drops.
+        const scope = target === name && formatted.has(name) ? next.match(inlineMarkup) ?? [] : annotations;
+        if (countOnly(next) < countOnly(text) && !scope.includes(annotation)) {
           reject("Dropped 'only' in " + (scenario ? "scenario " + scenario : "requirement body") +
             "; restore it or add " + annotation);
         }
