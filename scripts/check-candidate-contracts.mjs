@@ -115,9 +115,9 @@ function checkAgentLimits(repo, fail, read) {
         }
         const expected = /^warn/i.test(label) ? scriptWarning : scriptMaximum;
         const scale = bytes ? byteScales[bytes[1].toLowerCase()] : 1;
-        const valid = /^(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)$/.test(value);
+        const valid = /^(?:0\.\d+|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*(?:\.\d+)?)$/.test(value);
         const scaled = Number(value.replaceAll(",", "")) * scale;
-        if (!valid || Math.abs(scaled - expected) > Number.EPSILON * expected) {
+        if (!valid || Math.abs(scaled - expected) > 1e-6) {
           fail(`${file}: ${label} ${value}, expected script limit ${expected}`);
         }
       }

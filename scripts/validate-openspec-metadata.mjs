@@ -104,7 +104,10 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
   async function readText(file, relative) {
     try { return decodeText(await readClosed(file), relative); }
     catch (error) {
-      if (!error.message.includes(relative)) error.message = `${relative}: ${error.message}`;
+      if (error instanceof Error && error.code !== "ENOENT" &&
+          typeof error.message === "string" && !error.message.includes(relative)) {
+        error.message = `${relative}: ${error.message}`;
+      }
       throw error;
     }
   }
@@ -114,7 +117,7 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
       requireThat((await lstat(file)).isFile(), `Not a regular file: ${relative}`);
       return await readText(file, relative);
     } catch (error) {
-      if (error.code === "ENOENT") return null;
+      if (error?.code === "ENOENT") return null;
       throw error;
     }
   }

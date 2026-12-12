@@ -1106,8 +1106,10 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
     "-c", "commit.gpgsign=false", ...args,
   ], { cwd: repo, windowsHide: true });
   const baseline = 'import fs from "node:fs";\nfs.readFileSync(dynamicPath);\n';
+  const distribution = "scripts/build-distribution.mjs";
   const legacy = baseline + "fs.openSync(path.join(\n  root, oldName));\n";
-  await put("scripts/legacy.mjs", legacy);
+  await put(distribution, legacy);
+  await put("scripts/legacy.mjs", baseline);
   const metadata = "scripts/validate-openspec-metadata.mjs";
   const original = 'import { readFile, writeFile } from "node:fs/promises";\nawait readFile(oldPath);\n';
   await put(metadata, original);
@@ -1116,7 +1118,7 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
   const base = git("rev-parse", "HEAD").toString().trim();
-  await put("scripts/legacy.mjs", legacy.replace("oldName", "newName"));
+  await put("scripts/legacy.mjs", baseline + "const unrelated = true;\n");
   await put(metadata, original.replace("oldPath", "dynamicPath") + "await writeFile(dynamicPath, data);\n");
   await put("scripts/committed.mjs", 'import { readFileSync as read } from "node:fs";\nread(dynamicPath);\n');
   git("add", "scripts/committed.mjs");
@@ -1133,7 +1135,7 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
     '} and ${({ braces: true }).braces}`;',
   ].join("\n"));
   await rm(path.join(repo, "scripts/removed.mjs"));
-  await put("scripts/build-distribution.mjs", baseline);
+  await put(distribution, legacy.replace("oldName", "newName"));
   await put("scripts/check-candidate.mjs", [
     'import fs from "node:fs";',
     'import { readFile as load } from "node:fs/promises";',
@@ -1175,9 +1177,10 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   assert.equal(result.checks.find(check => check.name === "script_sast_sinks")?.status, "failed");
   assert.deepEqual(result.failures.filter(failure => failure.check === "script_sast_sinks")
     .map(({ message }) => message.split(": ")[0]), [
+    `${distribution}:3`,
     "scripts/check-candidate.mjs:3", "scripts/check-candidate.mjs:4", "scripts/check-candidate.mjs:5",
-    "scripts/check-candidate.mjs:11",
-    "scripts/committed.mjs:2", "scripts/legacy.mjs:3", "scripts/staged.mjs:2", "scripts/template.mjs:3",
+    "scripts/check-candidate.mjs:9", "scripts/check-candidate.mjs:11",
+    "scripts/committed.mjs:2", "scripts/legacy.mjs:2", "scripts/staged.mjs:2", "scripts/template.mjs:3",
     "scripts/unstaged.mjs:2", "scripts/untracked.mjs:2",
     `${metadata}:2`, `${metadata}:3`,
   ]);
@@ -1185,7 +1188,8 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   assert.deepEqual(git("status", "--porcelain=v1", "--untracked-files=all"), before);
 
   await put(metadata, original + "await readClosed(dynamicPath);\n");
-  await put("scripts/legacy.mjs", legacy + "const unrelated = true;\n");
+  await put(distribution, legacy + "const unrelated = true;\n");
+  await put("scripts/legacy.mjs", baseline);
   for (const name of ["check-candidate", "committed", "staged", "template", "unstaged", "untracked"]) {
     await put(`scripts/${name}.mjs`, 'import { readClosed } from "./guarded.mjs";\nawait readClosed(dynamicPath);\n');
   }
@@ -1220,7 +1224,6 @@ test("release manifest read exemption covers only its original call", async t =>
     "-c", "commit.gpgsign=false", ...args,
   ], { cwd: repo, windowsHide: true });
   git("init", "--quiet");
-  git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const script = "scripts/build-release-notes.mjs";
   const helper = '  const readJson = async (file) => JSON.parse(await readFile(file, "utf8"));';
   const releaseSource = await readFile(path.join(root, script), "utf8");
@@ -1236,6 +1239,9 @@ test("release manifest read exemption covers only its original call", async t =>
   assert.match(messages[0], /^scripts\/build-release-notes\.mjs:\d+: readFile uses a dynamic path\./);
 
   await put(script, releaseSource);
+  git("add", script);
+  git("commit", "--quiet", "-m", "Base");
+  await put(script, releaseSource + "\n// Unrelated edit\n");
   const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
   assert.equal((await run()).checks.find(check => check.name === "script_sast_sinks")?.status, "passed");
 
@@ -1753,6 +1759,7 @@ test("the static gate checks root and category AGENTS.md package and script limi
     "Fail above 48.828125KiB.",
     "Fail above 0.05 MB.",
     "Warn at 0.046 megabytes.",
+    "Warn at 0.04600000000001 megabytes.",
     "Fail above 0.05 megabytes.",
     "Fail above 0.0476837158203125MiB.",
     "Scripts warn at 46 and fail above 50 kilobytes.",
@@ -1787,6 +1794,7 @@ test("the static gate checks root and category AGENTS.md package and script limi
       [other, "No numeric limits here.", `Legacy script cap of ${cap}.`]),
     ...["Scripts warn at 42,000 bytes.", "Warn at 34,000 bytes.", "Headroom warning at 34,000 bytes.",
       "Script runs warn at 46,0000 bytes.", "Warn at 46,0000 bytes.", "Warn at 4,6000 bytes.",
+      "Warn at 046 KB.", "Warn at 046,000 bytes.", "Warn at 00.046 MB.",
       "Warn at 46.0001 KB.", "Warn at 0.047 megabytes.",
       "Every script is at most 42,000 bytes.", "Every script is at most 50,000 bytes (warn at 34,000).",
       "Warn at 46 KB and fail above 49 KB.", "Warn at 34 KB.",

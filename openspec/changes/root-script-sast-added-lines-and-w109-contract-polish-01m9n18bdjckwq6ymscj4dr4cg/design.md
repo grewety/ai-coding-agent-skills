@@ -7,9 +7,9 @@ change: root-script-sast-added-lines-and-w109-contract-polish-01m9n18bdjckwq6yms
 
 ## Decisions
 
-Use the base tree to distinguish existing scripts from new files. Inspect changed tokens from the filesystem call through the first argument, including nested expressions. Keep callback checks, manifest and descriptor exemptions, and packaged script warnings separate.
+Scan new and non-exempt root scripts in full. Only exempt root scripts present in the base tree use changed tokens from the filesystem call through the first argument, including nested expressions. Keep callback checks, manifest and descriptor exemptions, and packaged script warnings separate.
 
-Capture the entire numeric token before checking its format. Scale valid values to bytes and allow a relative tolerance of one machine epsilon. Use one reviewer character limit for matching and diagnostics.
+Capture the entire numeric token before checking grouping and rejecting redundant leading zeros. Scale valid values to bytes and allow an absolute tolerance of 0.000001 bytes for floating-point rounding. Use one reviewer character limit for matching and diagnostics.
 
 Route optional and required metadata reads through one helper that preserves the original error code and adds missing path context.
 

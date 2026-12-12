@@ -374,11 +374,12 @@ async function checkScriptSinks(repo, base, timeout, { fail, warn }, readScript,
       report(`${name}: ${detail}`);
       continue;
     }
+    const exempt = sinkExemptions.has(path.posix.basename(name)) && existing.has(name);
     let isAddedLine;
-    if (packaged || existing.has(name)) {
+    if (packaged || exempt) {
       isAddedLine = untracked.has(name) ? () => true : addedScriptLines(repo, base, timeout, name);
     }
-    lintScriptSinks(source.toString("utf8"), name, report, sinkExemptions.has(path.posix.basename(name)), isAddedLine);
+    lintScriptSinks(source.toString("utf8"), name, report, exempt, isAddedLine);
   }
   return { durationMs: Math.round(performance.now() - start) };
 }
