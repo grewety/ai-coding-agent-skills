@@ -14,8 +14,9 @@ function specRequirements(source, section) {
   return specBlocks(body ?? "", /^###[ \t]*Requirement:[ \t]*(.+)$/gim);
 }
 
-const prose = text => text.replace(/<!--[\s\S]*?-->/g, " ");
+const prose = (text, comment = " ") => text.replace(/<!--[\s\S]*?-->/g, comment);
 const scenarios = text => specBlocks(text, /^####[ \t]*Scenario:[ \t]*(.+)$/gim);
+const startsWithBlankLine = /^\n[ \t]*\n/;
 const spans = text => [...text.matchAll(/(?<!`)`([^`\n]+)`(?!`)/g)].map(match => match[1]);
 const cadence = (text, prefix = String.raw`\bat\s+least\s+every`) => [...text.matchAll(RegExp(prefix +
   "\\s*(\\d+(?:\\.\\d+)?)(?:\\s*([smhdw]|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|weeks?))?\\b", "gi"))]
@@ -27,6 +28,9 @@ const preservesUncertain = text => text.split(/;|[.!?]\s+|\n(?=\s*[-*+] |\n)/).s
 
 export function checkModifiedSpecSemantics(base, delta, path, { fail }) {
   const prior = specRequirements(base, /^##[ \t]+Requirements[ \t#]*$/im);
+  // Archive replays compare historical deltas with today's specs, which may
+  // already contain formatting repairs. Accept full and archive-relative paths.
+  const archived = /^(?:openspec[/\\]changes[/\\]archive[/\\])?\d{4}-\d{2}-\d{2}-[^/\\]+[/\\]specs[/\\]/.test(path);
   let clean = true;
   for (const [name, body] of specRequirements(delta, /^##[ \t]+MODIFIED Requirements[ \t#]*$/im)) {
     if (!name || !prior.has(name)) continue;
@@ -34,7 +38,21 @@ export function checkModifiedSpecSemantics(base, delta, path, { fail }) {
       clean = false;
       fail(path + ': ' + name + ': ' + message);
     };
-    const before = prose(prior.get(name));
+    const baseBody = prior.get(name);
+    if (!archived) {
+      for (const quote of "\u2018\u2019\u201C\u201D") {
+        if (body.includes(quote) && !baseBody.includes(quote)) reject("Introduced typographic quote: " + quote);
+      }
+      const formatted = scenarios(prose(body, "<!---->"));
+      for (const [scenario, text] of scenarios(prose(baseBody, "<!---->"))) {
+        if (!scenario || !startsWithBlankLine.test(text) || !/\S/.test(text)) continue;
+        const next = formatted.get(scenario);
+        if (next !== undefined && !startsWithBlankLine.test(next)) {
+          reject("Removed blank line after scenario heading: " + scenario);
+        }
+      }
+    }
+    const before = prose(baseBody);
     const after = prose(body);
     const inversions = new Set();
     const compareCadence = (old, next) => {
