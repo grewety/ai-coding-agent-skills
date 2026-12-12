@@ -8,7 +8,7 @@ import { digest, equal, fields, hash, jsonBytes, need, parseStrictJson, relative
 import { citationPacket, citationPostimage } from "./review-direct-worktree.mjs";
 import { auditClaudeStream, boundModel, evidenceForReport, jsonl, reviewAnswer, safeReport } from "./review-direct-supervisor.mjs";
 import { directRuntime, mixedReviewerExecution, packetConcurrency } from "./review-preflight.mjs";
-import { beginReceipt, clean, endReceipt, reviewPrompt } from "./review-schemas.mjs";
+import { beginReceipt, clean, endReceipt, planningRubric, reviewPrompt } from "./review-schemas.mjs";
 export { sanitizeNative } from "./review-direct-supervisor.mjs";
 export { classifyNativeOutputError, nativeOutputReasons } from "./review-direct-adapters.mjs";
 export { reviewPrompt, validateExportHostPaths } from "./review-schemas.mjs";
@@ -21,7 +21,8 @@ export function admitDirectReceipt(request, context, report, index, reference, p
   return admitReceipt(request, context, report, index, reference, packet, options);
 }
 
-export function directPacketPrompt(request, context, prepared, index, session, settings, maxBudgetUsd, proofLevel, legacyCitations = false) {
+export function directPacketPrompt(request, context, prepared, index, session, settings, maxBudgetUsd, proofLevel,
+  legacyCitations = false, legacyPlanning = false) {
   const adapter = directAdapter(settings, session, maxBudgetUsd, proofLevel);
   return reviewPrompt(request, context, prepared.manifest.packets[index], index, prepared.manifest.packets.length,
     "direct-cli:" + request.session, { binding: packetIdentity(prepared, index, session), assigned: "",
@@ -31,7 +32,7 @@ export function directPacketPrompt(request, context, prepared, index, session, s
           return (legacyCitations ? name.startsWith("target/") : /^(target|base)\//.test(name) &&
             citationPostimage(prepared, file) === name) && citationPacket(prepared.manifest.packets, name) === index;
         }).map((name) => name.slice(name.indexOf("/") + 1)),
-      legacyCitations,
+      legacyCitations, legacyPlanning,
       inline: ["inline", "file", "agy"].includes(adapter.transport) ||
         settings.client === "claude" && proofLevel === "receipt-only" });
 }
@@ -44,7 +45,9 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   requireUpstreamProof = false, versioned = false }) {
   fields(launch, ["schemaVersion", "packet", "session", "runtime", "inventorySha256", "invocationSha256", "backend", "timeoutMs",
     "before", "after", "exportBefore", "exportAfter", "copyBefore", "copyAfter", "process", "diagnostic"],
-  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence", "canonicalCitations", "maxTurns"]);
+  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence", "canonicalCitations", "maxTurns", "planningRubric"]);
+  need(launch.planningRubric === undefined || request.mode === "approach" && launch.planningRubric === planningRubric,
+    "Invalid planning rubric");
   need(launch.canonicalCitations === undefined || versioned && launch.canonicalCitations === true, "Invalid citation path policy");
   need(launch.maxTurns === undefined || versioned && runtime.client === "claude" &&
     Number.isSafeInteger(launch.maxTurns) && launch.maxTurns > 0 && launch.maxTurns <= 128, "Invalid Claude turn bound");
@@ -58,7 +61,8 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
     .filter((field) => Object.hasOwn(runtime, field)).map((field) => [field, runtime[field]]));
   const files = packetBytes(prepared, index);
   const legacyCitations = launch.canonicalCitations === undefined;
-  const prompt = directPacketPrompt(request, context, prepared, index, launch.session, settings, maxBudgetUsd, proofLevel, legacyCitations);
+  const prompt = directPacketPrompt(request, context, prepared, index, launch.session, settings, maxBudgetUsd, proofLevel,
+    legacyCitations, launch.planningRubric === undefined);
   const { format, fingerprint } = invocation({ config: { reviewer: settings, maxBudgetUsd, proofLevel,
     ...(runtime.authenticationMode ? { authentication: { mode: runtime.authenticationMode } } : {}) }, session: launch.session,
     prompt, files, cwd: "packet", promptFile: "packet-prompt.txt", environmentRootsSha256: runtime.environmentRootsSha256, maxTurns: launch.maxTurns });

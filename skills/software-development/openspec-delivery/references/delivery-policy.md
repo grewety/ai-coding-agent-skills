@@ -485,6 +485,14 @@ budget; native `tasks.md` remains the only mutable progress authority.
 
 ### Planning review
 
+In the existing pre-freeze review, use Zoom-Out to challenge speculative
+work and find reuse opportunities. Use Comprehension to check that someone
+without the conversation can implement the plan. Under charter-v1, only
+charter drift or ambiguity that prevents implementation can block on these
+grounds. Retain Low findings and outside-charter observations in the review
+record and summarize them for the operator at finish. Neither lens grants
+freeze, approval, execution or remote authority.
+
 Read the generated task instructions as well as the complete proposed outcome.
 Map every agreed requirement and acceptance scenario to an outcome. Check both
 unnecessary fragmentation and harmful over-merging: every split needs a material
