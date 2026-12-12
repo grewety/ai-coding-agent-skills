@@ -23,7 +23,7 @@ const releaseReadOffset = releaseManifestRead.indexOf("readFile");
 const blockingMethods = new Set(["open", "openSync", "writeFile"]);
 
 function touchesAddedLine(tokens, start, close, isAddedLine) {
-  // Comments have no tokens. A single template or continued string can span lines.
+  // Include multiline literals.
   for (let index = start; index <= close && index < tokens.length; index++) {
     const { line, value } = tokens[index];
     if (isAddedLine(line)) return true;
@@ -36,25 +36,25 @@ function touchesAddedLine(tokens, start, close, isAddedLine) {
 }
 
 function runtimeBindings(tokens, namespaces, callbacks) {
-  const at = index => tokens[index]?.value;
+  const at = i => tokens[i]?.value;
   const functions = new Map(callbacks.map(range => [range.body, range.parameters]));
   const scopes = [];
   let scope = { bindings: new Map(), functionScope: true };
 
-  function lookup(index) {
-    const name = at(index);
+  function lookup(i) {
+    const name = at(i);
     let crossedFunction = false;
-    for (let current = scopes[index]; current; current = current.parent) {
+    for (let current = scopes[i]; current; current = current.parent) {
       const binding = current.bindings.get(name);
-      if (binding) return crossedFunction || binding.start < index ? binding : {};
+      if (binding) return crossedFunction || binding.start < i ? binding : {};
       if (current.functionScope) crossedFunction = true;
     }
     return undefined;
   }
 
-  function isNamespace(index) {
-    const binding = lookup(index);
-    return binding ? binding.namespace : namespaces.has(at(index));
+  function isNamespace(i) {
+    const binding = lookup(i);
+    return binding ? binding.namespace : namespaces.has(at(i));
   }
 
   function filesystemSource(start, runtimeOnly = false) {
@@ -91,55 +91,85 @@ function runtimeBindings(tokens, namespaces, callbacks) {
       const next = cleanupExpressionEnd(tokens, key);
       const method = unquote(at(key));
       const binding = at(key) === "." ? key + 3 : at(key + 1) === ":" ? key + 2 : key;
-      if (at(binding) === "[" && source === undefined) {
-        collect(binding + 1, cleanupExpressionEnd(tokens, binding + 1, /^\]$/), owner);
-      } else if (at(binding) === "{" && (source === undefined || ["promises", "default"].includes(method))) {
-        collect(binding + 1, cleanupExpressionEnd(tokens, binding + 1, /^}$/), owner, source);
-      } else if (identifier.test(at(binding))) {
+      const name = at(binding);
+      if ((source === undefined && name === "[") ||
+          (name === "{" && (source === undefined || ["promises", "default"].includes(method)))) {
+        collect(binding + 1, after(binding) - 1, owner, source);
+      } else if (identifier.test(name)) {
         const local = { start: binding };
-        owner.bindings.set(at(binding), local);
+        owner.bindings.set(name, local);
         if (source !== undefined && blockingMethods.has(method)) aliases.push({ local, method, source });
       }
       key = next + 1;
     }
   }
 
-  // Index declarations before resolving sources so a later local shadows its parent.
-  for (let index = 0; index < tokens.length; index++) {
-    while (scope.end === index) scope = scope.parent;
-    // Keep head bindings visible through the body, even for a single statement.
-    const loop = at(index) === "for";
-    const open = loop && at(index + 1) === "await" ? index + 2 : index + 1;
-    if ((loop || at(index) === "catch") && at(open) === "(" && ![".", "?."].includes(at(index - 1))) {
-      const body = cleanupExpressionEnd(tokens, open + 1, /^\)$/) + 1;
-      const end = at(body) === "{"
-        ? cleanupExpressionEnd(tokens, body + 1, /^}$/) + 1
-        : cleanupExpressionEnd(tokens, body, /^[;}]$/);
-      scope = { parent: scope, bindings: new Map(), end };
+  const after = i => Math.min(tokens.length, cleanupExpressionEnd(tokens, i + 1, /^[)}\]]$/) + 1);
+
+  function statementEnd(i) {
+    const kind = at(i);
+    if (kind === "{") return after(i);
+    if (/^(for|while|with|if|switch)$/.test(kind)) {
+      const end = statementEnd(after(i + (at(i + 1) === "await" ? 2 : 1)));
+      return kind === "if" && at(end) === "else" ? statementEnd(end + 1) : end;
+    }
+    if (kind === "try") {
+      let end = after(i + 1);
+      if (at(end) === "catch") end = after(at(end + 1) === "(" ? after(end + 1) : end + 1);
+      return at(end) === "finally" ? after(end + 1) : end;
+    }
+    if (kind === "do") {
+      const end = after(statementEnd(i + 1) + 1);
+      return at(end) === ";" ? end + 1 : end;
+    }
+    for (let j = i; j < tokens.length;) {
+      const value = at(j);
+      if (value === ";") return j + 1;
+      if (value === "}") return j;
+      const prev = at(j - 1);
+      // Allow ASI only between a completed expression and a new statement.
+      if (j > i && tokens[j].template === tokens[i].template && tokens[j].line > tokens[j - 1].line &&
+          (/[\w$)"'\]}`]$/.test(prev) || (/^[+-]$/.test(prev) && at(j - 2) === prev)) &&
+          !/^(await|new|typeof|void|delete|throw|in|instanceof)$/.test(prev) &&
+          /^[\w$"'{!~]/.test(value) && !/^(in|instanceof)$/.test(value) &&
+          !(value === "!" && at(j + 1) === "=")) return j;
+      j = /^[({\[]$/.test(value) ? after(j) : j + 1;
+    }
+    return tokens.length;
+  }
+
+  // Index declarations before resolving sources.
+  for (let i = 0; i < tokens.length; i++) {
+    while (scope.end <= i) scope = scope.parent;
+    const loop = at(i) === "for";
+    const open = loop && at(i + 1) === "await" ? i + 2 : i + 1;
+    if ((loop || at(i) === "catch") && at(open) === "(" && ![".", "?."].includes(at(i - 1))) {
+      const body = after(open);
+      scope = { parent: scope, bindings: new Map(), end: statementEnd(body) };
       if (!loop) collect(open + 1, body - 1, scope);
     }
-    if (at(index) === "{") {
-      const parameters = functions.get(index);
+    if (at(i) === "{") {
+      const parameters = functions.get(i);
       scope = { parent: scope, bindings: new Map(), functionScope: !!parameters };
-      for (const name of parameters ?? []) scope.bindings.set(name, { start: index });
-    } else if (at(index) === "}" && scope.parent) {
+      for (const name of parameters ?? []) scope.bindings.set(name, { start: i });
+    } else if (at(i) === "}" && scope.parent) {
       scope = scope.parent;
     }
     scopes.push(scope);
-    if (!["const", "let", "var"].includes(at(index))) continue;
+    if (!["const", "let", "var"].includes(at(i))) continue;
     let owner = scope;
-    if (at(index) === "var") {
+    if (at(i) === "var") {
       while (!owner.functionScope) owner = owner.parent;
     }
-    const local = at(index + 1);
+    const local = at(i + 1);
     if (identifier.test(local)) {
-      const namespace = at(index + 2) === "=" && filesystemSource(index + 3, true);
-      owner.bindings.set(local, { start: index + 1, namespace });
+      const namespace = at(i + 2) === "=" && filesystemSource(i + 3, true);
+      owner.bindings.set(local, { start: i + 1, namespace });
     }
-    if (local === "[") collect(index + 2, cleanupExpressionEnd(tokens, index + 2, /^\]$/), owner);
-    if (local !== "{") continue;
-    const end = cleanupExpressionEnd(tokens, index + 2, /^}$/);
-    collect(index + 2, end, owner, at(end + 1) === "=" ? end + 2 : undefined);
+    if (local === "[" || local === "{") {
+      const end = after(i + 1);
+      collect(i + 2, end - 1, owner, local === "{" && at(end) === "=" ? end + 1 : undefined);
+    }
   }
   for (const { local, method, source } of aliases) {
     if (filesystemSource(source)) local.sink = method;
@@ -166,8 +196,7 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAdd
   const releaseReadToken = releaseDeclaration < 0 ? -1 : releaseDeclaration + releaseReadOffset;
   const namespaces = new Set();
   const direct = new Map();
-  // Resolve direct ESM imports. This check is lexical and does not infer
-  // bindings through user-defined wrappers or runtime property lookups.
+  // Resolve direct ESM imports.
   for (let index = 0; index < tokens.length; index++) {
     if (at(index) !== "import" || !/^[{*A-Za-z_$]/.test(at(index + 1) ?? "")) continue;
     let end = index + 1;
@@ -273,6 +302,7 @@ export async function checkScriptSinks(repo, base, timeout, { fail, warn }, { re
   const roots = changedRootScripts(repo, base, timeout, git, list);
   const start = performance.now();
   const maxBytes = 55_000;
+  const limit = `Script exceeds the inspection size limit (limit ${maxBytes} bytes)`;
   const skills = [...paths].filter(name => skillScript.test(name));
   const existing = new Set(roots.length
     ? list(git(repo, ["ls-tree", "-z", "--name-only", base, "--", "scripts/"], timeout))
@@ -282,20 +312,15 @@ export async function checkScriptSinks(repo, base, timeout, { fail, warn }, { re
     const report = packaged ? warn : fail;
     const file = safePath(repo, name);
     let source;
-    let stat;
     try {
-      stat = lstatSync(file, { throwIfNoEntry: false });
+      const stat = lstatSync(file, { throwIfNoEntry: false });
       if (!stat) continue;
-      if (!stat.isFile() || stat.size > maxBytes) throw new Error("Unsafe or oversized artifact");
+      if (!stat.isFile()) throw new Error("Expected a regular file");
+      if (stat.size > maxBytes) throw new Error(limit);
       source = await readScript(name);
-      if (source.length > maxBytes) throw new Error(`Script exceeds the inspection size limit (limit ${maxBytes} bytes)`);
+      if (source.length > maxBytes) throw new Error(limit);
     } catch (error) {
-      let detail = error.message;
-      if (detail === "Unsafe or oversized artifact" && stat) {
-        if (!stat.isFile()) detail = "Expected a regular file";
-        else if (stat.size > maxBytes) detail = `Script exceeds the inspection size limit (limit ${maxBytes} bytes)`;
-      }
-      report(`${name}: ${detail}`);
+      report(`${name}: ${error.message}`);
       continue;
     }
     const exempt = sinkExemptions.has(path.posix.basename(name)) && existing.has(name);

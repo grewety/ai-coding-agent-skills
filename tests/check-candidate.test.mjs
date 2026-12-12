@@ -1642,6 +1642,31 @@ test("loop and catch bindings shadow filesystem namespaces only within their sta
   }
 });
 
+test("braceless loops release bindings after the entire nested statement", () => {
+  const fs = 'const fs = require("node:fs");';
+  const loop = "for (const a of x)";
+  const write = "const { writeFile: w } = fs; w(p);";
+  for (const [source, sink] of [
+    [`${fs} ${loop} for (const b of y) { use(a, b); } ${write}`, "writeFile"],
+    [`${loop} if (cond) { use(a); } else { use(a); } ${fs} ${write}`, "writeFile"],
+    [`${fs} ${loop} try { use(a); } catch (e) { use(e); } const { open: o } = fs; o(p);`, "open"],
+    [`${fs} ${loop} while (cond) switch (a) { default: break; } ${write}`, "writeFile"],
+    [`${fs} ${loop} for await (const b of y) try {} catch {} finally { use(b); } ${write}`, "writeFile"],
+    [`${fs} ${loop} do { use(a); } while (cond)\n${write}`, "writeFile"],
+    ['const fs = require("fs")\nfor (const fs of l) use(fs)\nconst { open: o } = fs\no(p)', "open"],
+    ['const fs = require("fs")\nfor (const fs of l) { const { open: o } = fs; o(p); }', null],
+    ['const fs = require("fs")\nfor (const fs of l) use(fs)', null],
+    [`${fs} for (const fs of l) use(fs)\n.then(() => { const { open: o } = fs; o(p); })`, null],
+    [`${fs} for (const fs of l) await\nuse(() => { const { open: o } = fs; o(p); })`, null],
+  ]) {
+    const failures = [];
+    lintScriptSinks(source, "skills/example/scripts/io.mjs", message => failures.push(message), false, () => true,
+      assert.fail);
+    assert.equal(failures.length, sink ? 1 : 0, source);
+    if (sink) assert.match(failures[0], new RegExp(`: ${sink} uses a dynamic path`), source);
+  }
+});
+
 test("braceless loop aliases respect lexical and function scope", () => {
   for (const [kind, expected] of [["let", 1], ["const", 1], ["var", 0]]) {
     const source = `const { open: o } = require("fs");
