@@ -26,6 +26,8 @@ export function cleanupExpressionEnd(tokens, start, stop = /^[,)}\]]$/) {
 
 const callbackIdentifier = /^[A-Za-z_$][\w$]*$/;
 const methodModifiers = new Set(["async", "static", "get", "set", "*"]);
+const isAsyncModifier = (tokens, index) =>
+  tokens[index]?.value === "async" && tokens[index].line === tokens[index + 1].line;
 const objectExpressionPrefixes = new Set([
   "(", "[", "=", ",", "?", "&&", "||", "!", "~", "+", "-", "*", "/", "%", "&", "|", "^",
   "<", ">", "void", "typeof", "delete", "new", "in", "instanceof",
@@ -74,7 +76,7 @@ function callbackMethodStarts(tokens) {
           if (boundary === "{" || (frame.kind === "object" && boundary === ",") || classBoundary) {
             methods.set(index, start);
           }
-        } while (methodModifiers.has(at(--start)));
+        } while (methodModifiers.has(at(--start)) && (at(start) !== "async" || isAsyncModifier(tokens, start)));
       }
     }
 
@@ -160,10 +162,10 @@ export function scriptCallbackRanges(tokens, includeFunctions = false) {
         if (!includeFunctions || controlHeads.has(name) ||
             [".", "?.", "new", "return", "throw"].includes(at(start - 1)) ||
             (name === "await" && at(start - 1) === "for")) continue;
-        while (["async", "static", "get", "set"].includes(at(start - 1))) start--;
+        while (["static", "get", "set"].includes(at(start - 1)) || isAsyncModifier(tokens, start - 1)) start--;
       }
     }
-    if (at(start - 1) === "async") start--;
+    if (isAsyncModifier(tokens, start - 1)) start--;
     if (!includeFunctions && !arrow && !["(", ","].includes(at(start - 1))) continue;
     const body = index + (at(index + 1) === "=>" ? 2 : 1);
     const end = at(body) === "{"

@@ -97,13 +97,37 @@ test("modified requirement statements preserve their normative keyword", () => {
   for (const [prior, introduced] of [["SHALL", "MUST"], ["MUST", "SHALL"]]) {
     const before = "The system " + prior + " retain the label `" + introduced + "`.";
     const after = "The system " + introduced + " retain the label.";
-    const expected = ["Introduced normative keyword " + introduced + "; use " + prior + " as in the base requirement"];
+    const annotation = "<!-- switch-normative: Example -->";
+    const expected = ["Introduced normative keyword " + introduced + "; use " + prior +
+      " as in the base requirement or add " + annotation];
     assert.deepEqual(modifiedSpecFailures(before, after), expected);
+    assert.deepEqual(modifiedSpecFailures(before, annotation + "\n\n" + after), []);
+    assert.deepEqual(modifiedSpecFailures(before, after + " <!-- switch-normative: Other -->"), expected);
+    for (const ticks of ["`", "``"]) {
+      assert.deepEqual(modifiedSpecFailures(before, after + " " + ticks + annotation + ticks), expected);
+    }
     assert.deepEqual(modifiedSpecFailures(before, after + " The system " + prior + " log changes.", { formatting: true }), expected);
     assert.deepEqual(modifiedSpecFailures(before, after, { formatting: false }), []);
     assert.deepEqual(modifiedSpecFailures(before, before + "\n\n#### Scenario: Log changes\n\n- **THEN** it " + introduced + " log changes."), []);
     assert.deepEqual(modifiedSpecFailures(before + " It " + introduced + " log changes.", after), []);
     assert.deepEqual(modifiedSpecFailures(before, before + " The label is ``" + introduced + "``."), []);
+  }
+});
+
+test("unclosed backticks cannot hide normative keywords or falsify only counts across lines", () => {
+  const normative = ["Introduced normative keyword MUST; use SHALL as in the base requirement or add <!-- switch-normative: Example -->"];
+  const only = ["Dropped 'only' in requirement body; restore it or add <!-- drop-only: Example -->"];
+  for (const ticks of ["`", "``"]) {
+    for (const gap of ["\n", "\n\n", "\r\n"]) {
+      const code = ticks + "label" + ticks;
+      const unclosed = "See " + ticks + "label." + gap;
+      assert.deepEqual(modifiedSpecFailures("The system SHALL keep the label.",
+        unclosed + "The system MUST keep " + code + "."), normative);
+      assert.deepEqual(modifiedSpecFailures(unclosed + "The system SHALL keep only " + code + ".",
+        "The system SHALL keep " + code + "."), only);
+    }
+    assert.deepEqual(modifiedSpecFailures("The system SHALL keep only the label.",
+      "The system SHALL keep the label " + ticks + "MUST only" + ticks + "."), only);
   }
 });
 
@@ -128,6 +152,21 @@ test("modified requirements preserve standalone only counts in each matched bloc
   assert.deepEqual(modifiedSpecFailures(before, before.replace("ONLY changes", "onlyOnce changes")), [expected[1]]);
   assert.deepEqual(modifiedSpecFailures(before, after + "<!-- only --> and `only`"), expected);
   assert.deepEqual(modifiedSpecFailures(before, after + "`<!-- drop-only: Log changes -->`"), expected);
+});
+
+test("same-named requirements and scenarios each need their own drop-only annotation", () => {
+  const requirement = "The system SHALL keep the label.\n\n";
+  const scenario = "#### Scenario: Example\n\n- **THEN** it logs changes.\n";
+  const before = (requirement + scenario).replace("keep the", "keep only the").replace("logs changes", "logs only changes");
+  const annotation = "<!-- drop-only: Example -->\n";
+  const expected = [
+    "Dropped 'only' in requirement body; restore it or add <!-- drop-only: Example -->",
+    "Dropped 'only' in scenario Example; restore it or add <!-- drop-only: Example -->",
+  ];
+  assert.deepEqual(modifiedSpecFailures(before, annotation + requirement + scenario), [expected[1]]);
+  assert.deepEqual(modifiedSpecFailures(before, requirement + scenario + annotation), [expected[0]]);
+  assert.deepEqual(modifiedSpecFailures(before, annotation + requirement + scenario + annotation), []);
+  assert.deepEqual(modifiedSpecFailures(before, requirement + "#### Scenario: Other\n\n" + annotation + scenario), expected);
 });
 
 test("explicit formatting opt-out keeps modified requirement semantics enforced", () => {
