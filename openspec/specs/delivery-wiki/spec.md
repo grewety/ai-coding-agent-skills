@@ -416,7 +416,7 @@ Expose brief-claim/canonical remote single-branch mirror: explicit coverage/time
 - THEN proved pre-admission publication: already-published 1; else claimed 2, foreign-claim 3, owner-mismatch 4, pending-unverifiable 5, dependency-blocked 6, ttl-invalid 7, cas-conflict 8, claim-lost 9 or needs-operator-card 10. Keep briefs/commits/ledger
 
 ### Requirement: Ship a complete modular wiki runtime
-Include all internal modules in skill/npm/starter vault. Scripts SHALL be <46,000 B each; wiki skill ≤35 files
+Include all internal modules in skill/npm/starter vault. Scripts SHALL be ≤50,000 B (warn at 46,000 B). Wiki skill ≤38 files
 #### Scenario: Exercise a packaged runtime
 - WHEN supported distribution init then wiki command
 - THEN all extracted modules; keep flags/output/exit codes/path validation
