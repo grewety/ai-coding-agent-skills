@@ -3,8 +3,7 @@
 ## Unreleased
 
 - Split delivery and planning checks into reusable helpers in `openspec-delivery`
-  1.24.20 (`openspec-development` 1.24.20). Keep existing entrypoints and move
-  the detailed procedure to the operator workflow reference.
+  1.24.20 (`openspec-development` 1.24.20) while preserving existing entrypoints.
 
 - Extract stream auditing and request schemas in `autonomous-implementation-review`
   0.38.17 (`autonomous-orchestration` 1.28.17). Verify both helpers and retain

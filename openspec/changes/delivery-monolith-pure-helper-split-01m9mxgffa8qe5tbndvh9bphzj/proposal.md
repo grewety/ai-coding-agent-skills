@@ -11,7 +11,7 @@ Three delivery scripts are near 40,000 bytes. Separating decisions from evidence
 
 ## What Changes
 
-Extract delivery evaluation and consolidate planning checks. Preserve the existing CLI and evidence contracts. Publish the new module in the package inventory and keep the full procedure in the operator reference.
+Extract delivery evaluation and consolidate planning checks. Preserve the existing CLI and evidence contracts. Include the new module in the package inventory.
 
 ## Capabilities
 

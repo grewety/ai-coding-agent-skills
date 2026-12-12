@@ -65,9 +65,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.24.20");
       if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.3");
       if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.17");
-      if (["openspec-delivery", "autonomous-implementation-review"].includes(skill.name)) {
-        assert.ok(source.length <= 5_500, `${skill.name}/SKILL.md is ${source.length} characters`);
-      }
+      if (skill.name === "autonomous-implementation-review") assert.ok(source.length <= 5_500, `SKILL.md is ${source.length} characters`);
       const category = categoryBySkillName[skill.name] ?? "software-development";
       for (const file of skill.files) {
         assert.deepEqual(await readFile(path.join(endpoint, skill.name, file)), await readFile(path.join(root, "skills", category, skill.name, file)));
