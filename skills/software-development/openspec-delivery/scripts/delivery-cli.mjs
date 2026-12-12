@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-import { deliveryFeasibility, createPlanningHelpers, nativeGroups, checkedPreflight } from "./delivery-preflight.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
 import { reconcileWorkspace } from "./change-workspace.mjs";
-import { contractChangePaths, resolveDeliveryPolicy } from "./delivery-policy.mjs";
-import { admissionDecision, deliveryDecision, deliveryObservations, goalContractIdentity, readGoalContract } from "./delivery-control.mjs";
+import { deliveryFeasibility, createPlanningHelpers, nativeGroups, checkedPreflight } from "./delivery-preflight.mjs";
+import { admissionDecision, deliveryDecision, deliveryObservations, deliveryPolicyFor, draftGoal, deliveryGrant } from "./delivery-control.mjs";
 import { closeoutStatus, deliveryStatus, proposalStatus } from "./delivery-status.mjs";
 import { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest, evidenceCommand } from "./evidence-cli.mjs";
 import { readBounded, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
@@ -16,7 +15,7 @@ import { inspectPredecessor, readDelegation, verifyPairedReview, verifyWorkerSco
 import { verifyBriefContinuation } from "./operator-planning.mjs";
 import { currentCard, narrowRestrictions, need, observed, privateRecords, readSeparateGrant,
   readShortAuthority, rebindContentAuthority, same, sealedObservation, verifyShortRoles } from "./operator-records.mjs";
-import { checkpointObservation, operatorStatus, relayCheckpoint, resumeCheckpoint } from "./operator-status.mjs";
+import { finishSummary, missingCandidate, checkpointObservation, operatorStatus, relayCheckpoint, resumeCheckpoint } from "./operator-status.mjs";
 import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
 import { protectedFinish, replayDirectEditCustody, verifyReviewHostHarness } from "./protected-finish.mjs";
@@ -24,6 +23,8 @@ import { checkpointPending, delegatedAuthority, gateArgv, verifyFinishLineage, v
   verifyHandoverRequest, verifyHarnessAttachment, verifyReviewLocations, workerStop } from "./delivery-evaluation.mjs";
 import { archiveChange, pruneRecords, repositoryRecords, runDeliveryCli } from "./records-maintenance.mjs";
 
+export { finishSummary, missingCandidate } from "./operator-status.mjs";
+export { deliveryPolicyFor, draftGoal, deliveryGrant } from "./delivery-control.mjs";
 export { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest } from "./evidence-cli.mjs";
 export { verifyChildGatePolicy } from "./evidence-retention.mjs";
 
@@ -36,23 +37,17 @@ function retainedJson({ file, sha256: expected }) {
 }
 
 function inspectPolicy(input) {
-  const { repo, change, plan, parent, target, selection, declaredContractPaths, deliveryBoundary,
-    contractDesignations = [], phase = "execute", legacy, recovery, orchestrationAvailable, reviewAcceptance } = input;
+  const { repo, change, plan, parent, target, phase = "execute", legacy, recovery } = input;
   const draft = ["draft", "freeze"].includes(phase) && !plan;
   const context = draft ? draftPolicyContext({ repo, change, parent, target, draftHead: input.draftHead, unattended: input.unattendedProposal }) :
     policyContext({ repo, change, plan, target }, { allowUnintegratedParent: phase === "execute" && Boolean(legacy || recovery) });
-  const policy = resolveDeliveryPolicy({ phase, context, selection: { ...selection, goalFirst: context.goalFirstOptIn },
-    contractPaths: contractChangePaths({ declared: [], changed: context.changedPaths, designations: contractDesignations }),
-    declaredContractPaths, deliveryBoundary, legacy, recovery, orchestrationAvailable, reviewAcceptance });
+  const policy = deliveryPolicyFor(input, context);
   let goal = null;
   if (policy.mode === "goal-first") {
     if (draft) {
       const relative = `${planningLayout(change).directory}/proposal.md`;
       const proposal = readBounded(path.join(repo, relative), 4 * 1024 * 1024);
-      need(sha256(proposal) === context.inputs[relative], "Draft proposal changed after inventory");
-      const { inputs, taskCount, customPlanning, modes, normalizedTasksSha256 } = context;
-      const fields = { contract: readGoalContract(utf8.decode(proposal)), inputs, taskCount, customPlanning, modes, normalizedTasksSha256 };
-      goal = { ...fields, digest: goalContractIdentity({ change, policyRevision: policy.policyRevision, ...fields }) };
+      goal = draftGoal(change, relative, proposal, context, policy);
     } else goal = goalSnapshot(repo, plan, change, policy.policyRevision);
   }
   return { policy, context, goal, planDigest: draft ? null : goal?.digest ?? context.planDigest };
@@ -250,9 +245,7 @@ async function deliveryEvaluation(input, options) {
     let gateRun;
     try { gateRun = input.gateRun ? retainedJson(input.gateRun) : null; }
     catch (error) { if (!delegated) throw error; }
-    const grant = delegation ? { ...delegation.verifiedGrant,
-      eligibleGroups: groups?.filter(({ taskIds }) => taskIds.some((task) => delegation.grant.eligibleTasks.includes(task)))
-        .map(({ id }) => id) } : input.grant;
+    const grant = deliveryGrant(input, delegation, groups);
     const decisionInput = { phase: input.deliveryPhase, policy, identity, contract: goal,
       approval: delegation?.verifiedApproval ?? input.approval, grant,
       restrictions: input.restrictions, observed: observations, taskGroups: groups, candidate: snapshot,
@@ -289,7 +282,7 @@ async function evaluateFinishReadiness(input, options) {
   const bundle = fix ? readPrFixBundle(fix, input.repo, input.workspace) : null;
   verifyFinishLineage(input, bundle);
   const e = await deliveryEvaluation(input, { ...options, observationsOnly: true, reviewedParent: completion?.reviewedParent ?? bundle?.reviewedAncestor });
-  const { candidateRequest, context, decision, implementation, policy, identity } = e;
+  const { candidateRequest, context, decision } = e;
   if (!candidateRequest) return { e, readiness: null };
   const request = completion ? { ...candidateRequest, "gate-run": completion.childGate.file,
     "gate-run-sha256": completion.childGate.sha256 } : candidateRequest;
@@ -316,13 +309,9 @@ async function evaluateFinishReadiness(input, options) {
     { hostConfigurationSha256: input.hostConfiguration?.sha256, reviewReference, workspace: request.repo,
       remediationEvidence: input.remediationEvidence }) :
     finishReadiness(request, decision, completion);
-  return { e, readiness: { ...checked, plan: context.plan, planDigest: identity.planDigest,
-    mode: policy.mode, policyRevision: policy.policyRevision, workspace: implementation?.workspace,
-    branch: implementation?.branch, targetRevision: context.target, keepWorktree: e.restrictions?.keepWorktree,
-    gateReference: checked.prFixLineage?.finalGate ?? (completion && checked.ready ? retainedJson(completion.childGate).wrapperSha256 : decision.gateReference),
-    reviewReference,
-    ...(checked.taskCompletion ? { reviewedGateReference: decision.gateReference, acceptedTaskIds: decision.acceptedTaskIds,
-      ...(completion.gateInheritance === "checkbox-child" ? { gateInheritance: "checkbox-child", reviewedGateCommands } : {}) } : {}) } };
+  const gateReference = checked.prFixLineage?.finalGate ??
+    (completion && checked.ready ? retainedJson(completion.childGate).wrapperSha256 : decision.gateReference);
+  return { e, readiness: finishSummary(e, checked, completion, gateReference, reviewReference, reviewedGateCommands) };
 }
 
 function decorateStatus(base, input, evaluation, extras = {}) {
@@ -336,9 +325,6 @@ function decorateStatus(base, input, evaluation, extras = {}) {
 function failureStatus(input, detail) {
   return decorateStatus(deliveryStatus({ change: input.change, failure: true }), input, null, { detail });
 }
-
-const missingCandidate = (change, head) => ({ schemaVersion: 1, change, head, ready: false,
-  predicate: "CANDIDATE_IDENTITY_UNVERIFIED", issue: null, promoted: [] });
 
 export async function deliveryCommand(command, input, options) {
   if (command === "finish-readiness" && input.directEdit) return directEditReadiness(input.directEdit, verifyHandover);

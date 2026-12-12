@@ -300,3 +300,17 @@ export function candidateReviewProof({ result, coverage, proofLevel }, expectati
       result.nativeVerdict === "Verdict: No findings" && result.findings.length === 0 &&
       result.coverageLimitations.length === 0 && result.waivers === undefined };
 }
+
+export function finishSummary(e, checked, completion, gateReference, reviewReference, reviewedGateCommands) {
+  const { context, decision, identity, policy, implementation } = e;
+  return { ...checked, plan: context.plan, planDigest: identity.planDigest,
+    mode: policy.mode, policyRevision: policy.policyRevision, workspace: implementation?.workspace,
+    branch: implementation?.branch, targetRevision: context.target, keepWorktree: e.restrictions?.keepWorktree,
+    gateReference,
+    reviewReference,
+    ...(checked.taskCompletion ? { reviewedGateReference: decision.gateReference, acceptedTaskIds: decision.acceptedTaskIds,
+      ...(completion.gateInheritance === "checkbox-child" ? { gateInheritance: "checkbox-child", reviewedGateCommands } : {}) } : {}) };
+}
+
+export const missingCandidate = (change, head) => ({ schemaVersion: 1, change, head, ready: false,
+  predicate: "CANDIDATE_IDENTITY_UNVERIFIED", issue: null, promoted: [] });

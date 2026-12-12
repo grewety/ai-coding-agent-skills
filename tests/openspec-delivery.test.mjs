@@ -14,6 +14,14 @@ const reviewerScripts = "skills/autonomous-ai-agents/autonomous-implementation-r
 
 test("delivery entrypoints retain the same helper bindings", async () => {
   for (const [source, destination, names] of [
+    ["evidence-retention", "adr-guard", ["stableJson", "verifyStrictGateReport", "verifyChildGatePolicy", "portableGateCommands"]],
+    ["pr-fix-lineage", "delivery-control", ["fixCoverage", "verifyFixCandidates", "verifyRemediationFiles"]],
+    ["pr-fix-lineage", "change-workspace", ["verifyRebaseIdentity", "parseRebaseComparison", "rebaseCommitPair", "prFixDiffArgs", "verifyFixPostimages", "samePaths"]],
+    ["finish-readiness", "waived-receipt", ["acceptedFixReadiness", "verifyDirectInputs", "receiptGateRows", "receiptParent", "verifyDirectFix", "verifyDirectAncestor"]],
+    ["change-guard", "delivery-control", ["goalContentPaths", "goalContentDigest"]],
+    ["delivery-cli", "operator-status", ["finishSummary", "missingCandidate"]],
+    ["delivery-cli", "delivery-control", ["deliveryPolicyFor", "draftGoal", "deliveryGrant"]],
+    ["delivery-evaluation", "adr-guard", ["verifyTaskEdits", "parseGuardTree", "parseClosureTree"]],
     ["records-maintenance", "adr-guard", ["checkPromotion", "archivePromotionState", "archivePattern", "archivesIn", "isRegular", "verifyArchiveEdge"]],
     ["external-verification", "operator-status", ["protectedCheckDecision", "uiAcceptanceDecision", "protectedFinishResult", "protectedFinishStop"]],
     ["external-verification", "delivery-status", ["watchSha", "incompleteCheckRollup", "rollupSnapshot", "runSnapshot"]],
@@ -24,9 +32,119 @@ test("delivery entrypoints retain the same helper bindings", async () => {
     const helpers = await import(`../${deliveryScripts}/${destination}.mjs`);
     for (const name of names) {
       assert.ok(Object.hasOwn(helpers, name), name);
-      assert.equal(original[name], helpers[name], name);
+      assert.strictEqual(original[name], helpers[name], name);
     }
   }
+});
+
+test("gate checks distinguish strict reports, portable selectors and adopted requirements", async () => {
+  const guard = await import(`../${deliveryScripts}/adr-guard.mjs`);
+  assert.equal(guard.stableJson({ z: [{ b: 1, a: 2 }] }), '{"z":[{"a":2,"b":1}]}');
+  guard.verifyStrictGateReport('log\n{"mode":"strict"}\n');
+  assert.throws(() => guard.verifyStrictGateReport('{"mode":"parity"}'), /parity report/);
+  assert.throws(() => guard.verifyStrictGateReport('{?}'), /unparseable report/);
+  guard.portableGateCommands([{ argv: ["node", "tests/check.mjs"] }]);
+  assert.throws(() => guard.portableGateCommands([{ argv: ["node", "../check.mjs"] }]), /escaping selector/);
+  const integratedSpec = "### Requirement: Verified checkbox-only gate inheritance";
+  const childArgv = [["openspec", "validate", "--all", "--strict"], ["npm", "run", "validate:openspec", "--", "--require-issue"]];
+  guard.verifyChildGatePolicy({ integratedSpec, childArgv });
+  assert.throws(() => guard.verifyChildGatePolicy({ integratedSpec: "~~~\n" + integratedSpec + "\n~~~", childArgv }), /does not adopt/);
+});
+
+test("tree parsers and checkbox edits preserve exact record boundaries", async () => {
+  const { parseGuardTree, parseClosureTree, verifyTaskEdits } = await import(`../${deliveryScripts}/adr-guard.mjs`);
+  const oid = "a".repeat(40);
+  const row = `100644 blob ${oid}\tfile name\0`;
+  assert.deepEqual(parseGuardTree(row).get("file name"), { mode: "100644", type: "blob", oid });
+  assert.throws(() => parseGuardTree(row.slice(0, -1)), /Incomplete Git tree/);
+  assert.deepEqual(parseClosureTree(Buffer.from(row)).get("file name"), { mode: "100644", oid });
+  assert.throws(() => parseClosureTree(Buffer.from(row + row)), /Duplicate tree paths/);
+  const states = [{ id: "1", state: " ", offset: 1 }];
+  assert.deepEqual(verifyTaskEdits("[ ]", "[x]", states, ["1"]), ["1"]);
+  assert.throws(() => verifyTaskEdits("[ ]", "[X]", states, ["1"]), /lowercase/);
+});
+
+test("rebase mappings retain order and targeted fixes preserve file topology", async () => {
+  const w = await import(`../${deliveryScripts}/change-workspace.mjs`);
+  const a = "a".repeat(40), b = "b".repeat(40);
+  w.verifyRebaseIdentity(a, b, a, b);
+  assert.throws(() => w.verifyRebaseIdentity(a, a, a, b), /comparison identity/);
+  const [line] = w.parseRebaseComparison("1: aaa ! 1: bbb changed\n");
+  assert.deepEqual(w.rebaseCommitPair(line, [a], [b]), { oldCommit: a, newCommit: b });
+  assert.throws(() => w.parseRebaseComparison("1: aaa < -: --- removed"), /unmatched/);
+  assert.throws(() => w.rebaseCommitPair("1: aaa = 2: bbb", [a], [b]), /order differs/);
+  assert.deepEqual(w.prFixDiffArgs(a, b, ["file"]).slice(-3), [a, b, "--"]);
+  assert.throws(() => w.prFixDiffArgs(a, b, ["../file"]), /Unsafe/);
+  const before = { file: { mode: "100644", oid: a } };
+  w.verifyFixPostimages(["file"], before, { file: { mode: "100644", oid: b } });
+  assert.throws(() => w.verifyFixPostimages(["file"], before, before), /mode or topology/);
+  assert.ok(w.samePaths(["a", "b"], ["b", "a", "b"]));
+  assert.ok(!w.samePaths(["a"], ["a", "b"]));
+});
+
+test("fix scope and completion evidence must cover the reserved regression", async () => {
+  const c = await import(`../${deliveryScripts}/delivery-control.mjs`);
+  const range = { files: ["src", "test"] };
+  assert.deepEqual(c.fixCoverage(["docs"], "active/", range), ["docs", "src", "test"]);
+  assert.throws(() => c.fixCoverage(["src"], "active/", range), /impacted postimage/);
+  c.verifyRemediationFiles(range, { ...range, regressionPaths: ["test"] });
+  assert.throws(() => c.verifyRemediationFiles(range, { ...range, regressionPaths: ["other"] }), /regression scope/);
+  const done = { tasksComplete: true, planDigest: "plan" };
+  c.verifyFixCandidates({ lowTouch: true }, false, null, done, done);
+  assert.throws(() => c.verifyFixCandidates({ lowTouch: true }, true, {}, done, done), /completed native tasks/);
+});
+
+test("goal content uses normalized task hashes and rejects missing deltas or non-blobs", async () => {
+  const { goalContentPaths, goalContentDigest } = await import(`../${deliveryScripts}/delivery-control.mjs`);
+  const files = ["proposal.md", "specs/demo/spec.md", "tasks.md"].map(file => "openspec/changes/demo/" + file);
+  const snapshot = { inputs: Object.fromEntries(files.map(file => [file, "raw"])), normalizedTasksSha256: "normalized" };
+  const tree = new Map(files.map(file => [file, { type: "blob", mode: "100644" }]));
+  const digest = () => goalContentDigest("demo", snapshot, {}, {}, files, tree);
+  assert.deepEqual(goalContentPaths("demo", snapshot, {}), files);
+  const before = digest();
+  snapshot.inputs[files[2]] = "checked";
+  assert.equal(digest(), before);
+  tree.delete(files[0]);
+  assert.throws(digest, /Invalid Goal Contract content file/);
+  delete snapshot.inputs[files[1]];
+  assert.throws(() => goalContentPaths("demo", snapshot, {}), /Incomplete Goal Contract/);
+});
+
+test("direct receipt rows exclude bootstrap and retain the accepted ancestor", async () => {
+  const r = await import(`../${deliveryScripts}/waived-receipt.mjs`);
+  const record = { complete: true, revision: "head", argv: ["npm", "test"], exitStatus: 0 };
+  const run = { kind: "disposable-gate-run", bootstrapCount: 1, commands: [{}, record] };
+  const ref = { file: "gate" };
+  assert.deepEqual(r.receiptGateRows(run, ref, "head"), [
+    { command: "npm test", argv: record.argv, commit: "head", exitCode: 0, evidence: "gate" },
+  ]);
+  assert.throws(() => r.receiptGateRows(run, ref, "other"), /incomplete/);
+  const review = { session: "s", reference: "ref" };
+  const proof = { ancestorReview: review, reviewedAncestor: "base", ancestorGate: "parent", finalGate: "child" };
+  const result = { head: "base", gateReference: "parent" };
+  assert.equal(r.acceptedFixReadiness({}, result, { reviewReference: "ref" }, proof).prFixLineage, proof);
+  assert.throws(() => r.acceptedFixReadiness({}, result, {}, proof), /Accepted ancestor/);
+  r.verifyDirectAncestor(proof, { implementationReview: review });
+  assert.throws(() => r.verifyDirectAncestor(proof, { implementationReview: {} }), /retained review/);
+  r.verifyDirectFix(proof, { reference: "child" });
+  assert.throws(() => r.verifyDirectFix(proof, { reference: "parent" }), /final gates/);
+  assert.deepEqual(r.receiptParent({}, {}, { rebase: { reviewedHead: "base", oldGate: ref } }, null),
+    { parent: "base", parentRef: ref });
+});
+
+test("CLI summaries retain only eligible groups and distinguish missing candidates", async () => {
+  const c = await import(`../${deliveryScripts}/delivery-control.mjs`);
+  const status = await import(`../${deliveryScripts}/operator-status.mjs`);
+  const delegation = { grant: { eligibleTasks: ["a"] }, verifiedGrant: { commits: true } };
+  assert.deepEqual(c.deliveryGrant({}, delegation, [{ id: 1, taskIds: ["a"] }, { id: 2, taskIds: ["b"] }]),
+    { commits: true, eligibleGroups: [1] });
+  assert.throws(() => c.draftGoal("demo", "proposal", Buffer.from("changed"), { inputs: {} }, {}), /changed after inventory/);
+  const e = { context: {}, policy: {}, identity: {}, decision: { gateReference: "parent" } };
+  const summary = status.finishSummary(e, { taskCompletion: true }, { gateInheritance: "checkbox-child" }, "child", "review", [["test"]]);
+  assert.equal(summary.gateReference, "child");
+  assert.equal(summary.reviewedGateReference, "parent");
+  assert.deepEqual(summary.reviewedGateCommands, [["test"]]);
+  assert.equal(status.missingCandidate("demo", "head").ready, false);
 });
 
 test("promotion checks compare real requirements and reject conflicting preimages", async () => {

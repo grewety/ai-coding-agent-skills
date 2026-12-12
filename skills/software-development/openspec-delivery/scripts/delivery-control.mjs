@@ -1,7 +1,8 @@
 // Local delivery admission over verified observations. No worker, Git or task mutation.
 import { sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { planningLayout, safePlanningPath, validatePlanningInputs } from "./planning-inventory.mjs";
-import { continuationDecision } from "./delivery-policy.mjs";
+import { same, withinScope } from "./delivery-evaluation.mjs";
+import { continuationDecision, contractChangePaths, resolveDeliveryPolicy } from "./delivery-policy.mjs";
 
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
@@ -10,7 +11,6 @@ const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(val
 const elapsed = (value) => Number.isFinite(value) && value >= 0;
 const nonnegative = (value) => Number.isSafeInteger(value) && value >= 0;
 const keywords = ["schemaVersion", "outcome", "scope", "invariants", "nonGoals", "adaptableAssumptions", "acceptance", "gates", "localAuthority", "budgets"];
-import { withinScope } from "./delivery-evaluation.mjs";
 export { withinScope };
 const distinctList = (value, predicate, min = 1) => Array.isArray(value) && value.length >= min &&
   value.every(predicate) && new Set(value.map(stableJson)).size === value.length;
@@ -283,4 +283,70 @@ export function deliveryObservations({ input, preflightReady, correctionAncestry
     }
   }
   return observations;
+}
+
+export function goalContentPaths(change, snapshot, policy) {
+  const layout = planningLayout(change);
+  const proposal = `${layout.directory}/proposal.md`;
+  const task = `${layout.directory}/tasks.md`;
+  // Preserve legacy content identity before packet-cap adoption.
+  const isDelta = (file) => file.startsWith(`${layout.specs}/`);
+  const paths = Object.keys(snapshot.inputs).filter((file) => policy.intentAdr || policy.lowTouch?.maxPackets !== undefined ||
+    file === proposal || file === task || isDelta(file)).sort();
+  requireThat(paths.includes(proposal) && paths.includes(task) && paths.some(isDelta),
+    "Incomplete Goal Contract content inventory");
+  return paths;
+}
+
+export function goalContentDigest(change, snapshot, policy, contract, paths, tree) {
+  const task = `${planningLayout(change).directory}/tasks.md`;
+  const files = paths.map((file) => {
+    const entry = tree.get(file);
+    requireThat(entry?.type === "blob" && ["100644", "100755"].includes(entry.mode), "Invalid Goal Contract content file");
+    return { path: file, mode: entry.mode, sha256: file === task ? snapshot.normalizedTasksSha256 : snapshot.inputs[file] };
+  });
+  return sha256(stableJson({ domain: "openspec-goal-contract-content-v1", change, files, contract,
+    policy: { goalFirstOptIn: policy.goalFirstOptIn, delegatedRuntime: policy.delegatedRuntime,
+      proposeToFreeze: policy.proposeToFreeze, lowTouch: policy.lowTouch ?? null,
+      directReviewer: policy.directReviewer ?? false, proofLevel: policy.proofLevel ?? null, markers: policy.contractMarkers } }));
+}
+
+export function fixCoverage(impacted, active, range) {
+  requireThat(Array.isArray(impacted) && impacted.length <= 256 && same(impacted, [...new Set(impacted)].sort()) &&
+    impacted.every((file) => safePlanningPath(file) && !file.startsWith(active) && !range.files.includes(file)),
+  "Invalid impacted postimage inventory");
+  return [...range.files, ...impacted].sort();
+}
+
+export function verifyFixCandidates(context, targeted, child, original, final) {
+  requireThat(context.lowTouch && (targeted ? child.tasksComplete : original.tasksComplete) &&
+    final.tasksComplete && original.planDigest === final.planDigest,
+    "PR-fix lineage needs an applicable integrated parent and completed native tasks");
+}
+
+export function verifyRemediationFiles(range, decision) {
+  requireThat(range.files.every((file) => decision.files.includes(file) && !file.startsWith("openspec/changes/") &&
+    file !== "openspec/config.yaml") && decision.regressionPaths.every((file) => range.files.includes(file)),
+  "Remediation differs from its bounded source and regression scope");
+}
+
+export function deliveryPolicyFor(input, context) {
+  const { selection, declaredContractPaths, deliveryBoundary, contractDesignations = [],
+    phase = "execute", legacy, recovery, orchestrationAvailable, reviewAcceptance } = input;
+  return resolveDeliveryPolicy({ phase, context, selection: { ...selection, goalFirst: context.goalFirstOptIn },
+    contractPaths: contractChangePaths({ declared: [], changed: context.changedPaths, designations: contractDesignations }),
+    declaredContractPaths, deliveryBoundary, legacy, recovery, orchestrationAvailable, reviewAcceptance });
+}
+
+export function draftGoal(change, relative, proposal, context, policy) {
+  requireThat(sha256(proposal) === context.inputs[relative], "Draft proposal changed after inventory");
+  const { inputs, taskCount, customPlanning, modes, normalizedTasksSha256 } = context;
+  const fields = { contract: readGoalContract(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(proposal)), inputs, taskCount, customPlanning, modes, normalizedTasksSha256 };
+  return { ...fields, digest: goalContractIdentity({ change, policyRevision: policy.policyRevision, ...fields }) };
+}
+
+export function deliveryGrant(input, delegation, groups) {
+  return delegation ? { ...delegation.verifiedGrant,
+    eligibleGroups: groups?.filter(({ taskIds }) => taskIds.some((task) => delegation.grant.eligibleTasks.includes(task)))
+      .map(({ id }) => id) } : input.grant;
 }

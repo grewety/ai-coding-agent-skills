@@ -3,6 +3,8 @@ import { checkPrFixReview } from "./delivery-policy.mjs";
 import { separate, sha256, stableJson } from "./evidence-retention.mjs";
 import { reviewAuthority, reviewPacketCount, reviewProofMatches, reviewTokenReservation } from "./low-touch-policy.mjs";
 
+export { verifyTaskEdits, parseGuardTree, parseClosureTree } from "./adr-guard.mjs";
+
 const sha = (value) => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const maxWait = 60 * 60 * 1000;
@@ -311,37 +313,6 @@ export function verifyReceiptGates(value, snapshot, verified, replay, gateAuthor
   }
 }
 
-export function verifyTaskEdits(before, after, states, acceptedTaskIds) {
-  need(states.every(({ id }) => id) && new Set(states.map(({ id }) => id)).size === states.length &&
-    acceptedTaskIds.every((id) => states.some((task) => task.id === id)), "Ambiguous or unknown native task ID");
-  const expected = before.split("");
-  const taskIds = [];
-  for (const { id, state, offset } of states) {
-    if (before[offset] === after[offset]) continue;
-    need(state === " " && after[offset] === "x" && acceptedTaskIds.includes(id),
-      "Task completion requires a lowercase unchecked-to-checked edit on an accepted native task");
-    expected[offset] = "x";
-    taskIds.push(id);
-  }
-  need(taskIds.length && expected.join("") === after, "Task completion contains other byte changes");
-  return taskIds;
-}
-
-export function parseGuardTree(output) {
-  const tree = new Map();
-  need(!output || output.endsWith("\0"), "Incomplete Git tree inventory");
-  for (const line of output.split("\0").slice(0, -1)) {
-    const separator = line.indexOf("\t");
-    need(separator > 0, "Malformed tree entry");
-    const [mode, type, oid] = line.slice(0, separator).split(" ");
-    need(/^[0-7]{6}$/.test(mode ?? "") && /^[a-f0-9]{40,64}$/.test(oid ?? ""), "Malformed tree entry");
-    const file = line.slice(separator + 1);
-    need(!tree.has(file), "Duplicate Git planning path");
-    tree.set(file, { mode, type, oid });
-  }
-  return tree;
-}
-
 export function verifyReceiptCustody(value, o, waived) {
   const { schemaVersion, directEditCustody: direct, taskCompletion: completion, prFixLineage: lineage } = value;
   const { finishCheckpoint, finishRemote, directEditCustody, prFixLineage } = o;
@@ -482,17 +453,6 @@ export function verifySealAuthority(value, request, workspace) {
     /^[a-f0-9]{64}$/.test(value.hostConfigurationSha256 ?? '') && /^[a-f0-9]{64}$/.test(value.verifierSha256 ?? '') &&
     Array.isArray(value.closureGates) && value.closureGates.length > 0,
   'Retained direct-edit authority differs from request');
-}
-
-export function parseClosureTree(bytes) {
-  const records = new TextDecoder('utf-8', { fatal: true }).decode(bytes).split('\0').filter(Boolean);
-  const result = new Map(records.map((record) => {
-    const match = /^(100644|100755|120000|160000) (?:blob|commit) ([a-f0-9]{40,64})\t([^\0]+)$/.exec(record);
-    need(match, 'Invalid committed tree entry');
-    return [match[3], { mode: match[1], oid: match[2] }];
-  }));
-  need(result.size === records.length, 'Duplicate tree paths');
-  return result;
 }
 
 export function verifyDirectRows(record, reviewGates, integratedGates) {

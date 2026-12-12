@@ -3,16 +3,21 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { ancestor, candidate, changedFiles, checkoutObservation, committedPostimages, exactTree, goalSnapshot, planning, policyContext, prFixRange, proveTaskCompletion } from "./change-guard.mjs";
-import { withinScope } from "./delivery-control.mjs";
+import { withinScope, fixCoverage, verifyFixCandidates, verifyRemediationFiles } from "./delivery-control.mjs";
 import { maxInput, readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun, verifyRepresentation } from "./evidence-retention.mjs";
 import { claimPrRemediation, completePrRemediation, need, observed, privateRecords, rebindContentAuthority, same, text } from "./operator-records.mjs";
 import { verifyRebaseBundle, verifyRebaseSessions, verifyPrFixScope, verifyRemediationScope,
   checkPrFixReview, hasExactFields, prRemediationAdmission, validatePrFixBundle, validatePrFixSource } from "./delivery-policy.mjs";
-import { safePlanningPath } from "./planning-inventory.mjs";
 import { reviewOutside, reviewPins, verifyPrFixReviews, verifyRemediationGrant, verifyHoldAccounting } from "./delivery-evaluation.mjs";
 import { gitEnvironment } from "./git-environment.mjs";
 import { verifyMechanicalCompanions } from "./delivery-preflight.mjs";
 import { privatePath } from "./agent-configuration.mjs";
+import { verifyRebaseIdentity, parseRebaseComparison, rebaseCommitPair,
+  prFixDiffArgs, verifyFixPostimages, samePaths } from "./change-workspace.mjs";
+
+export { fixCoverage, verifyFixCandidates, verifyRemediationFiles } from "./delivery-control.mjs";
+export { verifyRebaseIdentity, parseRebaseComparison, rebaseCommitPair,
+  prFixDiffArgs, verifyFixPostimages, samePaths } from "./change-workspace.mjs";
 
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -29,9 +34,7 @@ const retained = (ref, limit = 1024 * 1024) => {
 // A clean rebase needs one-to-one commit mapping and matching patches, with
 // a verified mechanical union for any differing companion paths.
 export function compareRebasedPatches({ repo, oldPlan, oldHead, newPlan, newHead, union }) {
-  const oid = (value) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value ?? '');
-  need([oldPlan, oldHead, newPlan, newHead].every(oid) && oldPlan !== oldHead && newPlan !== newHead,
-    'Invalid rebase comparison identity');
+  verifyRebaseIdentity(oldPlan, oldHead, newPlan, newHead);
   ancestor(repo, oldPlan, oldHead); ancestor(repo, newPlan, newHead);
   const git = (...args) => execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', repo, ...args],
     { env: gitEnvironment(process.env), maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -41,9 +44,7 @@ export function compareRebasedPatches({ repo, oldPlan, oldHead, newPlan, newHead
     need(/^[1-9]\d*$/.test(commits) && Number(commits) <= 64, 'Invalid rebase commit count');
   }
   const comparison = git('range-diff', '--no-color', '--no-dual-color', '--no-patch', `${oldPlan}..${oldHead}`, `${newPlan}..${newHead}`);
-  const lines = decoder.decode(comparison).split('\n').filter(Boolean);
-  need(lines.length > 0 && lines.every((line) => /^\s*\d+:\s+[a-f0-9]+\s+[=!]\s+\d+:\s+[a-f0-9]+\s/.test(line)),
-    'Rebase range-diff contains changed or unmatched commits');
+  const lines = parseRebaseComparison(decoder.decode(comparison));
   const patch = (base, head, file) => git('diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames',
     '--no-relative', '--binary', '--full-index', '--src-prefix=a/', '--dst-prefix=b/', base, head, '--', ...(file ? [`:(literal)${file}`] : []));
   const original = patch(oldPlan, oldHead), successor = patch(newPlan, newHead);
@@ -60,10 +61,7 @@ export function compareRebasedPatches({ repo, oldPlan, oldHead, newPlan, newHead
     'Rebase commit mapping differs');
   const parent = (revision) => git('rev-parse', `${revision}^`).toString('utf8').trim();
   for (const line of lines) {
-    const mapping = /^\s*(\d+):\s+[a-f0-9]+\s+[=!]\s+(\d+):/.exec(line);
-    need(mapping && Number(mapping[1]) === Number(mapping[2]), 'Rebase commit order differs');
-    const index = Number(mapping[1]) - 1, oldCommit = oldCommits[index], newCommit = newCommits[index];
-    need(oldCommit && newCommit, 'Rebase commit mapping is incomplete');
+    const { oldCommit, newCommit } = rebaseCommitPair(line, oldCommits, newCommits);
     const oldParent = parent(oldCommit), newParent = parent(newCommit);
     const edgeFiles = [...new Set([...changedFiles(repo, oldParent, oldCommit), ...changedFiles(repo, newParent, newCommit)])];
     need(edgeFiles.filter((file) => !changed.includes(file)).every((file) =>
@@ -188,18 +186,13 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
   const final = candidate(input, false);
   const original = candidate({ ...input, head: range.reviewedAncestor }, false);
   const child = targeted && candidate({ ...input, head: acceptanceChild }, false);
-  need(context.lowTouch && (targeted ? child.tasksComplete : original.tasksComplete) &&
-    final.tasksComplete && original.planDigest === final.planDigest,
-    "PR-fix lineage needs an applicable integrated parent and completed native tasks");
+  verifyFixCandidates(context, targeted, child, original, final);
   const declaration = retained(bundle.declaration, 65536);
   need(hasExactFields(declaration, ["schemaVersion", "change", "plan", "planDigest", "sourceSha256", "pullRequest",
     "range", "findings", "impacted", "postimages"]) && declaration.schemaVersion === schemaVersion, "Invalid PR-fix declaration");
   const pullRequest = verifySource(bundle.source, input, range, declaration, options.pullRequest, options.remediation === true);
   const impacted = declaration.impacted;
-  need(Array.isArray(impacted) && impacted.length <= 256 && same(impacted, [...new Set(impacted)].sort()) &&
-    impacted.every((file) => safePlanningPath(file) && !file.startsWith(active) && !range.files.includes(file)),
-  "Invalid impacted postimage inventory");
-  const coverage = [...range.files, ...impacted].sort();
+  const coverage = fixCoverage(impacted, active, range);
   const postimages = committedPostimages(repo, head, coverage);
   need(same(postimages, declaration.postimages) && impacted.every((file) => postimages[file]),
     "PR-fix postimages are missing or changed");
@@ -246,9 +239,7 @@ export async function verifyRemediationCompletion({ input, reservation, lineage,
   verifyRemediationScope(input, reservation);
   const { repo, head } = input;
   const range = prFixRange(repo, identity.candidate, head);
-  need(range.files.every((file) => decision.files.includes(file) && !file.startsWith("openspec/changes/") &&
-    file !== "openspec/config.yaml") && decision.regressionPaths.every((file) => range.files.includes(file)),
-  "Remediation differs from its bounded source and regression scope");
+  verifyRemediationFiles(range, decision);
   if (requireCheckout) checkoutObservation(identity.workspace, head);
   const gate = verifyGateRun(retained(regressionGate, maxInput), { implementation: identity.workspace, head,
     tree: exactTree(repo, head), mode: identity.mode, change: identity.change, plan: identity.plan,
@@ -430,10 +421,7 @@ function prFixRange(repo, reviewedAncestor, head, acceptanceChild) {
     const parents = commitParents(repo, revision);
     need(parents.length === 1 && parents[0] === previous, "Ambiguous PR-fix ancestry");
     const files = changedFiles(repo, previous, revision);
-    need(files.length > 0 && files.length <= 256 && files.every(safePlanningPath), "Unsafe or empty PR-fix edge");
-    const args = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
-      "--no-relative", "--diff-algorithm=myers", "--no-indent-heuristic", "--full-index",
-      "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", previous, revision, "--"];
+    const args = prFixDiffArgs(previous, revision, files);
     let before, after, store;
     if (fullOid(previous) && fullOid(revision) && inspectImmutableStore(repo, childEnv())) {
       try { before = entries(repo, previous); after = entries(repo, revision); store = inspectAttributeFree(repo, childEnv(), before, after); }
@@ -454,13 +442,9 @@ function prFixRange(repo, reviewedAncestor, head, acceptanceChild) {
     need(files.length <= 3, "Targeted PR-fix requires one to three modified files");
     const before = committedPostimages(repo, fixBase, files);
     const after = committedPostimages(repo, head, files);
-    need(files.every((file) => before[file] && after[file] && before[file].mode === after[file].mode &&
-      before[file].oid !== after[file].oid), "Targeted PR-fix cannot change file mode or topology");
+    verifyFixPostimages(files, before, after);
   }
   return { reviewedAncestor, ...(acceptanceChild === undefined ? {} : { acceptanceChild }), head, files, edges };
-}
-function samePaths(files, all) {
-  return JSON.stringify(files) === JSON.stringify([...new Set(all)].sort());
 }
 
 return prFixRange;

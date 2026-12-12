@@ -417,6 +417,111 @@ export function archivePromotionState({ capability, delta, current, previous }) 
   }
 }
 
+const canonicalize = (value) => {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]));
+  return value;
+};
+export const stableJson = (value) => JSON.stringify(canonicalize(value));
+
+export function verifyChildGatePolicy({ integratedSpec, childArgv }) {
+  // Reject illustrative headings in fenced examples or comments. Adoption must
+  // be a real top-level requirement in the committed current spec.
+  let fence = null;
+  let comment = false;
+  let adopted = false;
+  for (const line of typeof integratedSpec === "string" ? integratedSpec.split(/\r?\n/) : []) {
+    if (comment) { if (line.includes("-->")) comment = false; continue; }
+    if (/^\s*<!--/.test(line)) { comment = !line.includes("-->"); continue; }
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (!fence && line === "### Requirement: Verified checkbox-only gate inheritance") adopted = true;
+  }
+  need(adopted && !fence && !comment, "The integrated parent does not adopt checkbox-child gate inheritance");
+  need(stableJson(childArgv) === stableJson( [["openspec", "validate", "--all", "--strict"],
+    ["npm", "run", "validate:openspec", "--", "--require-issue"]]),
+  "The checkbox child requires strict OpenSpec and issue-required metadata checks");
+}
+
+// Host-private paths are not portable gate evidence and can disclose profile state.
+function privateGatePath(arg, previous) {
+  const selector = arg.replace(/^--[\w-]+[=:]/, "");
+  const inlineCode = previous === "-e" || previous === "--eval";
+  if (/file:\/\//i.test(arg) || /(?:^|[=:+,\s"'])file:/i.test(arg) || /^-[A-Za-z]+file:/i.test(arg)) return true;
+  const networkUrl = /^(?:https?|ssh):\/\//i.test(selector);
+  const nonportable = /^(?:[A-Za-z]:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/;
+  return !inlineCode && !networkUrl && nonportable.test(selector) ||
+    /(?:^|[=:\s"'])(?:\/(?!\/)[^\s"']+|[A-Za-z]:[\\/]|\\\\|\.\.[\\/])|^-[A-Za-z]+\//.test(arg);
+}
+export function portableGateCommands(commands) {
+  need(commands.every(({ argv }) => Array.isArray(argv) && argv.every((arg, index) => typeof arg === "string" &&
+    (index === 0 ? !/(?:^|[=\s"'])(?:\/(?:home|Users|root|tmp|private|mnt|var\/tmp|var\/folders)\/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]|\\\\)/i.test(arg) : !privateGatePath(arg, argv[index - 1])))),
+    "Gate command contains a private absolute host path or escaping selector. Use repository-relative paths such as tests/fixture.json.");
+}
+
+export function verifyTaskEdits(before, after, states, acceptedTaskIds) {
+  need(states.every(({ id }) => id) && new Set(states.map(({ id }) => id)).size === states.length &&
+    acceptedTaskIds.every((id) => states.some((task) => task.id === id)), "Ambiguous or unknown native task ID");
+  const expected = before.split("");
+  const taskIds = [];
+  for (const { id, state, offset } of states) {
+    if (before[offset] === after[offset]) continue;
+    need(state === " " && after[offset] === "x" && acceptedTaskIds.includes(id),
+      "Task completion requires a lowercase unchecked-to-checked edit on an accepted native task");
+    expected[offset] = "x";
+    taskIds.push(id);
+  }
+  need(taskIds.length && expected.join("") === after, "Task completion contains other byte changes");
+  return taskIds;
+}
+
+export function parseGuardTree(output) {
+  const tree = new Map();
+  need(!output || output.endsWith("\0"), "Incomplete Git tree inventory");
+  for (const line of output.split("\0").slice(0, -1)) {
+    const separator = line.indexOf("\t");
+    need(separator > 0, "Malformed tree entry");
+    const [mode, type, oid] = line.slice(0, separator).split(" ");
+    need(/^[0-7]{6}$/.test(mode ?? "") && /^[a-f0-9]{40,64}$/.test(oid ?? ""), "Malformed tree entry");
+    const file = line.slice(separator + 1);
+    need(!tree.has(file), "Duplicate Git planning path");
+    tree.set(file, { mode, type, oid });
+  }
+  return tree;
+}
+
+export function parseClosureTree(bytes) {
+  const records = new TextDecoder('utf-8', { fatal: true }).decode(bytes).split('\0').filter(Boolean);
+  const result = new Map(records.map((record) => {
+    const match = /^(100644|100755|120000|160000) (?:blob|commit) ([a-f0-9]{40,64})\t([^\0]+)$/.exec(record);
+    need(match, 'Invalid committed tree entry');
+    return [match[3], { mode: match[1], oid: match[2] }];
+  }));
+  need(result.size === records.length, 'Duplicate tree paths');
+  return result;
+}
+
+export function verifyStrictGateReport(output) {
+  const start = output.lastIndexOf("\n{");
+  const jsonStart = start >= 0 ? start + 1 : (output.startsWith("{") ? 0 : -1);
+  const end = jsonStart >= 0 ? output.lastIndexOf("}") : -1;
+  const json = jsonStart >= 0 && end > jsonStart ? output.slice(jsonStart, end + 1) : "";
+  let report;
+  if (json) {
+    try { report = JSON.parse(json); } catch {
+      throw new Error("Strict security gate returned unparseable report");
+    }
+  } else {
+    throw new Error("Strict security gate returned no parseable report");
+  }
+  need(report?.mode !== "parity", "Strict security gate returned a parity report");
+  need(report?.mode === "strict", "Strict security gate must report strict mode");
+}
+
 export function archivePattern(change) {
   return new RegExp(`^openspec/changes/archive/\\d{4}-\\d{2}-\\d{2}-${change}/`);
 }

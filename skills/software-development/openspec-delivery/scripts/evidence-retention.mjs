@@ -2,15 +2,12 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { safePlanningPath } from "./planning-inventory.mjs";
+import { stableJson, verifyStrictGateReport } from "./adr-guard.mjs";
+
+export { stableJson, verifyStrictGateReport, verifyChildGatePolicy, portableGateCommands } from "./adr-guard.mjs";
 
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export const storedArtifactSha256 = (content) => sha256(Buffer.from(requireString(content, "content"), "utf8"));
-const canonicalize = (value) => {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]));
-  return value;
-};
-export const stableJson = (value) => JSON.stringify(canonicalize(value));
 const canonicalBytes = (value) => Buffer.from(stableJson(value), "utf8");
 export const maxInput = 64 * 1024 * 1024;
 export const maxCommands = 12;
@@ -420,20 +417,7 @@ function gateOutcome(record, disposition) {
   if (!disposition) {
     if (passed && stableJson(record.argv) === stableJson(["npm", "run", "test:security"])) {
       const output = utf8.decode(verifyRepresentation(record.stdout));
-      const start = output.lastIndexOf("\n{");
-      const jsonStart = start >= 0 ? start + 1 : (output.startsWith("{") ? 0 : -1);
-      const end = jsonStart >= 0 ? output.lastIndexOf("}") : -1;
-      const json = jsonStart >= 0 && end > jsonStart ? output.slice(jsonStart, end + 1) : "";
-      let report;
-      if (json) {
-        try { report = JSON.parse(json); } catch {
-          throw new Error("Strict security gate returned unparseable report");
-        }
-      } else {
-        throw new Error("Strict security gate returned no parseable report");
-      }
-      requireThat(report?.mode !== "parity", "Strict security gate returned a parity report");
-      requireThat(report?.mode === "strict", "Strict security gate must report strict mode");
+      verifyStrictGateReport(output);
     }
     return passed;
   }
@@ -559,43 +543,4 @@ export function verifyGateRun(run, expected) {
   const security = run.securityBaselineDisposition ?? run.commands.find(record => record.baselineDisposition)?.baselineDisposition;
   return { passed: outcomes.every(Boolean), reference: run.wrapperSha256, gateCommands,
     ...(security ? { securityBaselineDisposition: security } : {}) };
-}
-
-export function verifyChildGatePolicy({ integratedSpec, childArgv }) {
-  // Reject illustrative headings in fenced examples or comments. Adoption must
-  // be a real top-level requirement in the committed current spec.
-  let fence = null;
-  let comment = false;
-  let adopted = false;
-  for (const line of typeof integratedSpec === "string" ? integratedSpec.split(/\r?\n/) : []) {
-    if (comment) { if (line.includes("-->")) comment = false; continue; }
-    if (/^\s*<!--/.test(line)) { comment = !line.includes("-->"); continue; }
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (marker) {
-      if (!fence) fence = marker[1];
-      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = null;
-      continue;
-    }
-    if (!fence && line === "### Requirement: Verified checkbox-only gate inheritance") adopted = true;
-  }
-  requireThat(adopted && !fence && !comment, "The integrated parent does not adopt checkbox-child gate inheritance");
-  requireThat(stableJson(childArgv) === stableJson( [["openspec", "validate", "--all", "--strict"],
-    ["npm", "run", "validate:openspec", "--", "--require-issue"]]),
-  "The checkbox child requires strict OpenSpec and issue-required metadata checks");
-}
-
-// Host-private paths are not portable gate evidence and can disclose profile state.
-function privateGatePath(arg, previous) {
-  const selector = arg.replace(/^--[\w-]+[=:]/, "");
-  const inlineCode = previous === "-e" || previous === "--eval";
-  if (/file:\/\//i.test(arg) || /(?:^|[=:+,\s"'])file:/i.test(arg) || /^-[A-Za-z]+file:/i.test(arg)) return true;
-  const networkUrl = /^(?:https?|ssh):\/\//i.test(selector);
-  const nonportable = /^(?:[A-Za-z]:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/;
-  return !inlineCode && !networkUrl && nonportable.test(selector) ||
-    /(?:^|[=:\s"'])(?:\/(?!\/)[^\s"']+|[A-Za-z]:[\\/]|\\\\|\.\.[\\/])|^-[A-Za-z]+\//.test(arg);
-}
-export function portableGateCommands(commands) {
-  requireThat(commands.every(({ argv }) => Array.isArray(argv) && argv.every((arg, index) => typeof arg === "string" &&
-    (index === 0 ? !/(?:^|[=\s"'])(?:\/(?:home|Users|root|tmp|private|mnt|var\/tmp|var\/folders)\/|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/]|\\\\)/i.test(arg) : !privateGatePath(arg, argv[index - 1])))),
-    "Gate command contains a private absolute host path or escaping selector. Use repository-relative paths such as tests/fixture.json.");
 }
