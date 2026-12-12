@@ -318,7 +318,8 @@ recorded main CI signal in place. RECORDS_ROOT supplies the default path.`,
   "wave-recap": `Usage:
   node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--write-recap] [--write-briefs] [--root <dir>]
 
-For shipped_change_ids, preview drift requests first. Add --all-specs only for a full sweep.
+Including shipped_change_ids automatically enables the drift audit without a flag.
+Preview drift requests first. Add --all-specs only for a full sweep.
 Return --findings <relative-json> under the evidence root to complete the audit.
 The write flags separately persist the recap and later briefs.`,
 

@@ -135,8 +135,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.24.0, wiki sync
-  is 1.17.0, and Supervisor is 1.15.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.24.1, wiki sync
+  is 1.17.1, and Supervisor is 1.15.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -406,8 +406,9 @@ observations require human review. Verified operational candidates can be
 promoted when the flag and all delivery gates permit it.
 
 At wiki-backed wave closeout, include the exact full change IDs in
-`shipped_change_ids` on the closed verification record. Legacy records without
-that field retain their friction-only behavior. The following preview reads
+`shipped_change_ids` on the closed verification record. Including this field
+automatically enables the drift audit without a flag, even for an empty array.
+Omit it and all drift options for a friction-only recap. The following preview reads
 the bound product's committed HEAD offline and writes nothing.
 
 ```sh
@@ -437,7 +438,10 @@ with one response per request, substituting the emitted ID and verified data.
 
 Repeat with `--findings results.json` and identical scope. Use `spec-ahead` for
 missing behavior and `code-ahead` for undocumented behavior. Cite both sides
-at the request commit. A clean response uses `"findings": []`. Inspect the
+at the request commit. For missing behavior, cite a line in the tracked module
+where it belongs. Use public summaries free of absolute paths, home directories
+and usernames. Unsafe summaries block both writes, even for unconfirmed findings.
+Later briefs quote the checked summary. A clean response uses `"findings": []`. Inspect the
 completed recap before authorizing the wiki writer. `--write-recap` retains
 the evidence and findings. Independently, `--write-briefs` stages confirmed
 items in Later, skipping existing capability/key pairs in Now, Next or Later.
