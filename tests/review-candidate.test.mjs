@@ -488,6 +488,46 @@ test("Hermes and Pi approach launches retain the rubric and replay earlier inven
   }
 });
 
+test("legacy replay preserves sealed approach evidence before and after lenses-v1", () => {
+  const request = { mode: "approach" };
+  const requestBytes = Buffer.from("request");
+  const identity = { containmentTier: "a", osDriver: "linux-bwrap" };
+  const bound = { schemaVersion: 1, ...identity, requestSha256: hash(requestBytes) };
+  const expect = { ...bound, exportSha256: hash("export"), configurationSha256: hash("config"), model: "fixture" };
+  const sessions = ["probe", "packet"];
+  const receipts = [{ receipt: { verdict: "clean" }, admission: { action: "ready" } }];
+  const native = Buffer.from("report\n");
+  const describe = ([name, bytes]) => ({ path: path.join("attempt", name), sha256: hash(bytes), bytes: bytes.length });
+  const resultBytes = jsonBytes({ ...bound, mode: "approach", phase: "complete", native: receipts[0].receipt,
+    approachAction: "ready", report: describe(["report.md", native]) });
+  for (const client of ["hermes", "pi"]) {
+    const runtime = { client };
+    const observed = { phase: "complete", runtime, sessions, native, receipts, captures: [], upstream: [] };
+    for (const rubric of [{}, { planningRubric: "lenses-v1" }]) {
+      // Construct retained bytes independently of the replay serializers.
+      const files = {
+        "launch.json": jsonBytes({ ...bound, runtime, exportSha256: expect.exportSha256, sessions, ...rubric }),
+        "receipt.json": jsonBytes({ ...bound, configurationSha256: expect.configurationSha256,
+          exportSha256: expect.exportSha256, packets: receipts }),
+        "report.md": native,
+      };
+      const inventory = { ...files, "request.md": requestBytes, "result.json": resultBytes };
+      const statusBytes = jsonBytes({ ...expect, phase: "complete", count: 2, ...rubric, sessions,
+        captures: [], deliveryAccepted: false, files: Object.entries(inventory).map(describe) });
+      const status = JSON.parse(statusBytes);
+      const replay = legacyReviewArtifacts("attempt", request, expect, {}, observed, status);
+      assert.deepEqual(replay.files, files);
+      assert.deepEqual(replay.resultBytes, resultBytes);
+      assert.deepEqual(jsonBytes(legacyReviewStatus("attempt", expect, identity, status.count, replay,
+        replay.resultBytes, requestBytes)), statusBytes);
+      const entries = ["raw", "status.json", ...Object.keys(inventory)];
+      const summary = replayChecks.legacyReplayResult(entries, request, status, replay);
+      assert.equal(summary.phase, "complete");
+      assert.deepEqual(summary.approach, receipts[0].admission);
+    }
+  }
+});
+
 test("offline approach replay binds the rubric version to the invocation digest", () => {
   const session = randomUUID();
   const request = { mode: "approach", session };

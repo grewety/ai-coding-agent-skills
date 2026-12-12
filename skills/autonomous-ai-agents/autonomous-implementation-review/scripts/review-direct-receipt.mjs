@@ -450,6 +450,9 @@ export function checkStaticAgyPackets({ request, prepared, config, executable, s
   }
 }
 
+// Keep retired versions here so retained Hermes and Pi launches replay unchanged.
+const legacyPlanningRubrics = new Set(["lenses-v1"]);
+
 export function legacyReviewArtifacts(directory, request, expect, expected, observed, retainedStatus) {
   const { phase, runtime, native, receipts, sessions, rejection } = observed;
   const { mode } = request;
@@ -457,9 +460,9 @@ export function legacyReviewArtifacts(directory, request, expect, expected, obse
   const bound = { schemaVersion: 1, ...legacyReviewIdentity(expect), requestSha256 };
   const files = {};
   const describe = (name, bytes) => describeFile(directory, name, bytes);
-  const marker = retainedStatus?.planningRubric;
-  need(marker === undefined || mode === "approach" && marker === planningRubric, "Invalid planning rubric");
-  const rubric = mode === "approach" && (!retainedStatus || marker) ? { planningRubric } : {};
+  const marker = retainedStatus ? retainedStatus.planningRubric : mode === "approach" ? planningRubric : undefined;
+  need(marker === undefined || mode === "approach" && legacyPlanningRubrics.has(marker), "Invalid planning rubric");
+  const rubric = marker === undefined ? {} : { planningRubric: marker };
   if (expect.osDriver || rubric.planningRubric) {
     files["launch.json"] = jsonBytes({ ...bound, runtime, exportSha256, sessions, ...rubric });
   }

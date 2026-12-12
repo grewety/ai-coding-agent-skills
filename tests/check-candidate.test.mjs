@@ -1349,21 +1349,26 @@ test("Pages parity source passes the sink check and a direct dynamic read fails"
 
 test("SKILL.md caps count UTF-8 bytes and keep the Delivery ratchet silent", async t => {
   const { repo, put } = await fixture(t);
+  const putSkill = async (name, size) => {
+    const file = `skills/workflows/${name}/SKILL.md`;
+    const start = `---\nname: ${name}\ndescription: Fixture.\nversion: 1.0.0\n---\nCafé\n`;
+    await put(file, start + "x".repeat(size - Buffer.byteLength(start)));
+    return file;
+  };
   for (const [name, size, outcome] of [
+    ["example", 24_000, "warn"],
     ["example", 20_399, "pass"],
     ["example", 20_400, "warn"],
     ["openspec-delivery", 30_154, "pass"],
-    ["example", 24_000, "warn"],
     ["example", 24_001, "fail"],
     ["openspec-delivery", 30_153, "slack"],
     ["openspec-delivery", 30_155, "fail"],
   ]) {
-    const file = `skills/workflows/${name}/SKILL.md`;
-    const start = `---\nname: ${name}\ndescription: Fixture.\nversion: 1.0.0\n---\nCafé\n`;
-    await put(file, start + "x".repeat(size - Buffer.byteLength(start)));
+    const file = await putSkill(name, size);
+    const paired = size === 24_000;
+    if (paired) await putSkill("openspec-delivery", 30_154);
     const result = report();
     const packages = await discoverSkillPackages({ root: repo });
-    const paired = size === 24_000;
     if (paired) assert.ok(packages.some(pkg => pkg.name === "openspec-delivery"));
     await inspectPackages(repo, paired ? packages : packages.filter(pkg => pkg.name === name), result);
     const message = `${file}: ${size}/${name === "example" ? 24000 : 30154} bytes`;
