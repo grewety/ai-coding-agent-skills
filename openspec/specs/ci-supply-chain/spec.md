@@ -214,7 +214,7 @@ Main pushes SHALL select native verification unless verified as eligible for foc
 #### Scenario: Fast verification executes the local checks
 
 - **WHEN** an eligible pull request or main push reaches fast verification
-- **THEN** Ubuntu installs locked repository dependencies, runs OpenSpec 2.3.0 strict validation for all changes and specs, checks repository metadata with issue links required, runs the offline OpenSpec metadata, OpenSpec references, documentation, CI supply-chain, skills, Claude packaging, OpenSpec Delivery, change guard, OpenSpec orchestration core, low-touch review, native installation and terminal adapter suites, and builds the distribution
+- **THEN** Ubuntu installs locked repository dependencies, runs OpenSpec 2.4.0 strict validation for all changes and specs, checks repository metadata with issue links required, runs the offline OpenSpec metadata, OpenSpec references, documentation, CI supply-chain, skills, Claude packaging, OpenSpec Delivery, change guard, OpenSpec orchestration core, low-touch review, native installation and terminal adapter suites, and builds the distribution
 
 ### Requirement: Bounded Pages parity checking
 
