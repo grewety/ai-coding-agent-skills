@@ -1,21 +1,26 @@
-import { relocatedPlan, reviewDiff, simpleGitConfig } from "./review-direct-supervisor.mjs";
-export { createCandidatePlanExporter, deduplicateAttachments, relocatedPlan, scanExport, packetize };
-import { hashBytes as hash, parseStrictJson, privatePath } from "./agent-configuration.mjs";
-import { need, object as plain } from "./role-config.mjs";
-import { resolveInstalledExecutable } from "./agent-discovery.mjs";
-import { customPlanningPath, intentAdrAdopted, planningBudget, planningLayout, validatePlanningInputs, verifyAdrInventory } from "./planning-inventory.mjs";
-import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel, sha256Value as digest } from "./low-touch-policy.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
+import { relocatedPlan, reviewDiff, simpleGitConfig } from "./review-direct-supervisor.mjs";
+import { hashBytes as hash, parseStrictJson, privatePath } from "./agent-configuration.mjs";
+import { need, object as plain } from "./role-config.mjs";
+import { resolveInstalledExecutable } from "./agent-discovery.mjs";
+import { intentAdrAdopted, planningBudget, planningLayout, validatePlanningInputs, verifyAdrInventory } from "./planning-inventory.mjs";
+import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel, sha256Value as digest } from "./low-touch-policy.mjs";
 import { normalizeTasks, readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
 import { fixInputValidators, createCandidatePlanExporter, deduplicateAttachments, packetize } from "./orchestration-core.mjs";
+import { createReviewValidation, fileLimit, maxPackets, scanExport, sha, totalLimit, planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
+import { bytesIn, cacheableGit, changedPathsBetween, exportable, exportPath, reviewManifest,
+  parseReviewDiff, parseReviewTree, parseWorktreeRoots, reviewDiffFilters } from "./run-implementer.mjs";
+
+export { bytesIn, cacheableGit, changedPathsBetween, exportable, exportPath, reviewManifest,
+  parseReviewDiff, parseReviewTree, parseWorktreeRoots, reviewDiffFilters };
+export { createCandidatePlanExporter, deduplicateAttachments, relocatedPlan, scanExport, packetize };
 export { normalizeTasks } from "./worker-handoff.mjs";
 
 export { need, hash, digest, plain, parseStrictJson };
-import { createReviewValidation, fileLimit, maxPackets, scanExport, sha, totalLimit, planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
 export { planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within };
 export { fileLimit, maxPackets, sha, totalLimit };
 
@@ -32,7 +37,6 @@ const gitText = (workspace, ...args) => utf8(git(workspace, ...args));
 const commitText = (workspace, commit) => gitText(workspace, "rev-parse", "--verify", commit + "^{commit}");
 const gitMarker = (workspace) => path.join(workspace, ".git");
 const gitKey = (store, args) => store && `${store}\0${JSON.stringify(args)}`;
-const exportPath = (name) => name.slice(name.indexOf("/") + 1);
 const objectOverrides = ["info/grafts", "objects/info/alternates", "objects/info/http-alternates"];
 function readText(file) {
   const fd = openSync(file, constants.O_RDONLY);
@@ -47,11 +51,6 @@ function readText(file) {
     }
   } finally { closeSync(fd); }
 }
-const changedPathsBetween = (before, after) => [...new Set([...before.keys(), ...after.keys()])].filter((name) => {
-  const left = before.get(name);
-  const right = after.get(name);
-  return left?.oid !== right?.oid || left?.mode !== right?.mode;
-});
 
 let windowsGitVerification;
 
@@ -112,16 +111,6 @@ function simpleRoot(workspace) {
         /\.\.|\/\/|(?:^|\/)\.|\.lock(?:\/|\r?$)|[/.]\r?$/m.test(head)) return null;
     return store;
   } catch { return null; }
-}
-
-function cacheableGit(args) {
-  const [command, flag, first, second] = args;
-  if (command === "ls-tree") { const i = args.indexOf("--full-tree"); return i > 0 && sha(args[i + 1]); }
-  if (command === "rev-parse" && flag === "--verify" && args.length === 3) return /^(?:[a-f0-9]{40}|[a-f0-9]{64})\^\{commit\}$/.test(first);
-  if (command === "merge-base" && flag === "--is-ancestor" && args.length === 4) return sha(first) && sha(second);
-  if (command === "rev-list" && args.length === 5 &&
-      ["--parents -n 1", "-n 1 --parents"].includes(args.slice(1, 4).join(" "))) return sha(args[4]);
-  return false;
 }
 
 function reviewBlobs(workspace, entries, limit = fileLimit) {
@@ -271,20 +260,8 @@ export function reviewRepositoryRoots(workspace) {
     .replace(windows ? /\r?\n$/ : /\n$/, ""));
   need(absolute(common), "Invalid Git common directory");
   const listing = gitText(workspace, "worktree", "list", "--porcelain", "-z");
-  need(listing.endsWith("\0\0"), "Invalid Git worktree listing");
-  const roots = new Set([workspace, common]);
-  for (const record of listing.slice(0, -2).split("\0\0")) {
-    const [header] = record.split("\0", 1);
-    need(header.startsWith("worktree "), "Invalid Git worktree header");
-    const name = header.slice("worktree ".length);
-    const checkout = windows ? name.replaceAll("/", "\\") : name;
-    need(absolute(checkout), "Invalid Git worktree path");
-    roots.add(checkout);
-  }
-  return [...roots];
+  return parseWorktreeRoots(workspace, common, listing, windows);
 }
-
-
 
 export function tree(workspace, ref, paths = []) {
   const args = ["ls-tree", "-r", "-z", "--full-tree", ref, "--"];
@@ -292,15 +269,7 @@ export function tree(workspace, ref, paths = []) {
   const complete = paths.every(name => relative(name) && /^[A-Za-z0-9._/-]+$/.test(name)) &&
     snapshotGitBytes(gitKey(store, args));
   const entries = utf8(complete || git(workspace, ...args, ...paths)).split("\0").filter(Boolean);
-  const result = new Map();
-  for (const entry of entries) {
-    const match = /^(\d{6}) (blob|commit) ([a-f0-9]+)\t([^\n]+)$/.exec(entry);
-    need(match && sha(match[3]), "Invalid Git tree entry");
-    const [, mode, , oid, file] = match;
-    need(!result.has(file), "Duplicate Git review path");
-    if (!complete || paths.some(name => file === name || file.startsWith(name + "/"))) result.set(file, { mode, oid });
-  }
-  return result;
+  return parseReviewTree(entries, complete, paths);
 }
 
 function blob(workspace, entry, name, inventory) {
@@ -312,36 +281,13 @@ function blob(workspace, entry, name, inventory) {
   return bytes;
 }
 
-function exportable(name, change) {
-  const prefix = planningPrefix(change);
-  if (name.startsWith(prefix)) return customPlanningPath(name.slice(prefix.length));
-  const archive = /^openspec\/changes\/archive\/\d{4}-\d{2}-\d{2}-([^/]+)\/(.+)$/.exec(name);
-  return !archive || archive[1] !== change || customPlanningPath(archive[2]);
-}
-
 export function changedEntries(workspace, base, target, oldTree, newTree, change) {
   const options = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--find-renames=50%", "--diff-algorithm=myers", "--no-indent-heuristic"];
-  const excluded = change ? changedPathsBetween(oldTree, newTree).filter((name) => !exportable(name, change)) : [];
-  need(excluded.length <= 512 && excluded.reduce((n, name) => n + Buffer.byteLength(name) + 20, 0) <= 64 * 1024,
-    "Excluded review diff inventory exceeds the bound");
-  const filters = excluded.length ? [".", ...excluded.map((name) => ":(exclude,literal)" + name)] : [];
+  const filters = reviewDiffFilters(oldTree, newTree, change);
   const readDiff = (...flags) => utf8(reviewDiff(workspace, ["diff", ...options, ...flags, base, target, "--", ...filters],
     base, target, oldTree, newTree, verifiedStore, git));
   const raw = readDiff("--raw", "-z").split("\0");
-  const entries = [];
-  for (let i = 0; i < raw.length - 1;) {
-    const header = /^:[0-7]{6} [0-7]{6} [a-f0-9]+ [a-f0-9]+ ([AMDRT])\d*$/.exec(raw[i++]);
-    need(header, "Unsupported diff entry");
-    const status = header[1];
-    const before = raw[i++];
-    const after = status === "R" ? raw[i++] : before;
-    need(relative(before) && relative(after), "Unsafe changed path");
-    entries.push({ status, before, after, paths: [
-      ...(status === "A" ? [] : [`base/${before}`]),
-      ...(status === "D" ? [] : [`target/${after}`]),
-    ] });
-    need((status === "A" || oldTree.has(before)) && (status === "D" || newTree.has(after)), "Diff tree mismatch");
-  }
+  const entries = parseReviewDiff(raw, oldTree, newTree);
   const diff = readDiff("--patch", "--text", "--full-index", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/");
   return { diff, entries };
 }
@@ -528,7 +474,7 @@ export const buildExport = snapshot(buildReviewExport);
 
 async function buildReviewExport(request) {
   validateReviewRequest(request);
-  const { worker: w, standalone, mode, snapshot: s, attachments, fileAcceptance, reviewProtocol } = request;
+  const { worker: w, standalone, mode, snapshot: s, attachments } = request;
   const { workspace, change, inputs } = w.identity;
   await safePath(workspace);
   const policy = standalone ? null : await reviewPolicy(request);
@@ -547,7 +493,6 @@ async function buildReviewExport(request) {
   };
   const addCommon = (name, bytes) => common.push(remember(name, bytes));
   const addContext = (value) => addCommon("review-context.json", jsonBytes(value));
-  const bytesIn = (paths, initial = 0) => paths.reduce((total, name) => total + files.get(name).length, initial);
   for (const name of Object.keys(attachments).sort()) {
     addCommon("context/" + name, await readApproved(workspace, name, attachments[name]));
   }
@@ -587,7 +532,7 @@ async function buildReviewExport(request) {
     addContext({ base, target, plan, planDigest, acceptance, outcome, scope, nonGoals, gates });
     packets = packetize(diff, entries, request.limits.diffBytes, (paths, patch) => {
       const assigned = [...new Set([...common, ...paths])];
-      return assigned.length < 96 && bytesIn(assigned, Buffer.byteLength(patch)) <= 512 * 1024;
+      return assigned.length < 96 && bytesIn(files, assigned, Buffer.byteLength(patch)) <= 512 * 1024;
     }).map((part, index) => ({
       paths: [...new Set([...common, ...part.paths, remember(`diff/packet-${index + 1}.patch`, Buffer.from(part.diff))])].sort(), units: part.units,
     }));
@@ -616,25 +561,7 @@ async function buildReviewExport(request) {
       ...(request.receiptSchemaVersion === 2 ? { correction: s.correction } : {}) });
     packets = [{ paths: common.sort(), units: [] }];
   }
-  for (const entry of fileAcceptance ?? []) {
-    need(packets[entry.packet - 1]?.paths.some((name) =>
-      ["base/", "target/", "plan/"].some((prefix) => name === prefix + entry.path)),
-    "File-specific acceptance is outside its packet");
-  }
-  if (packets.length > 1 && (custom || fileAcceptance)) {
-    const reviewedPaths = new Set(packets.flatMap(({ paths }) => paths.filter((name) => /^(?:base|target|plan)\//.test(name))
-      .map(exportPath)));
-    need(w.acceptance.every((criterion) => criterion.split(/[^a-zA-Z0-9_./@+-]+/).every((token) => !reviewedPaths.has(token))),
-      "File-specific acceptance must name an applicable packet, not global acceptance");
-  }
-  const manifest = { schemaVersion: 1, mode, requestSha256: hash(jsonBytes(request)),
-    ...(candidate ? { deduplicatedAttachments } : {}),
-    ...(reviewProtocol ? { reviewProtocol } : {}),
-    files: [...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([name, bytes]) => ({ name, bytes: bytes.length, sha256: hash(bytes) })), packets };
-  need(packets.every(({ paths }) => paths.length <= 96 && bytesIn(paths) <= 512 * 1024),
-    "Whole packet Read budget exceeded");
-  return { manifest, files };
+  return reviewManifest(request, files, packets, deduplicatedAttachments, custom);
 }
 
 export async function protectedParent(directory) {

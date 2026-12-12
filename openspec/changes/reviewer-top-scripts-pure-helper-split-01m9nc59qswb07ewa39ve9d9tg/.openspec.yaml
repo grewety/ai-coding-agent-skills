@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-12
+x-issue: 843
+skip_specs: true

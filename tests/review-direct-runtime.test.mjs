@@ -1,5 +1,8 @@
 import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
+import * as parsers from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/run-implementer.mjs";
+import * as inputs from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import * as receipts from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import * as audit from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-stream-audit.mjs";
 import * as adapters from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import * as supervisor from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
@@ -26,7 +29,46 @@ import { makePrivateTempDir, withFixtureTempDir } from "./helpers/private-temp.m
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture, qualifyFixture } from "./review-direct-cli-fixture.mjs";
 
+test("review Git parsers preserve rename paths and reject mismatched inventories", () => {
+  for (const name of ["bytesIn", "cacheableGit", "changedPathsBetween", "exportable", "exportPath",
+    "parseReviewDiff", "parseReviewTree", "parseWorktreeRoots", "reviewDiffFilters", "reviewManifest"]) {
+    assert.strictEqual(inputs[name], parsers[name]);
+  }
+  const entry = "100644 blob " + "a".repeat(40) + "\t";
+  const before = parsers.parseReviewTree([entry + "old"], false, []);
+  const after = parsers.parseReviewTree([entry + "new"], false, []);
+  const raw = [":100644 100644 a b R100", "old", "new", ""];
+  assert.deepEqual(parsers.parseReviewDiff(raw, before, after), [
+    { status: "R", before: "old", after: "new", paths: ["base/old", "target/new"] },
+  ]);
+  assert.throws(() => parsers.parseReviewDiff(raw, before, before), /Diff tree mismatch/);
+  assert.throws(() => parsers.parseReviewTree([entry + "old", entry + "old"], false, []), /Duplicate Git review path/);
+  assert.throws(() => parsers.parseWorktreeRoots("root", "common", "worktree bad", false), /Invalid Git worktree listing/);
+  assert.equal(parsers.cacheableGit(["rev-parse", "--verify", "HEAD"]), false);
+  assert.deepEqual(parsers.changedPathsBetween(before, after), ["old", "new"]);
+  assert.deepEqual(parsers.reviewDiffFilters(before, after, "sample"), []);
+});
+
+test("manifest acceptance stays within the assigned packet", () => {
+  const request = { mode: "candidate", fileAcceptance: [{ packet: 1, path: "new" }] };
+  const packets = [{ paths: ["target/new"], units: [] }];
+  const files = new Map([["target/new", Buffer.from("data")]]);
+  assert.equal(parsers.reviewManifest(request, files, packets, [], false).manifest.files[0].bytes, 4);
+  request.fileAcceptance[0].packet = 2;
+  assert.throws(() => parsers.reviewManifest(request, files, packets, [], false), /outside its packet/);
+});
+
+test("receipts use the adapter's closed diagnostic vocabulary", () => {
+  assert.strictEqual(receipts.nativeOutputReasons, adapters.nativeOutputReasons);
+  assert.strictEqual(receipts.classifyNativeOutputError, adapters.classifyNativeOutputError);
+  assert.equal(adapters.classifyNativeOutputError(new Error("Unexpected native Read")), "unassigned-or-partial-read");
+  assert.equal(adapters.classifyNativeOutputError(null), "stream-schema");
+});
+
 test("native stream entry points share audit and session-bound telemetry checks", () => {
+  for (const name of ["codexThread", "nonnegativeInteger", "extractCostTelemetry", "extractTokenTelemetry"]) {
+    assert.strictEqual(audit[name], parsers[name]);
+  }
   for (const name of ["auditClaudeStream", "auditPiStream"]) {
     assert.equal(adapters[name], audit[name]);
     assert.equal(preflight[name], audit[name]);
@@ -40,6 +82,8 @@ test("native stream entry points share audit and session-bound telemetry checks"
   const bytes = jsonBytes({ type: "result", session_id: "native", total_cost_usd: 0.125,
     usage: { input_tokens: 3, output_tokens: 2 } });
   assert.deepEqual(audit.extractCostTelemetry(bytes, "claude-read", 1, "native"), { state: "present", usdMicros: 125000 });
+  assert.equal(parsers.extractCostTelemetry(bytes, "claude-read", 1, "other").state, "malformed");
+  assert.equal(parsers.extractTokenTelemetry(bytes, "claude-read", "native").state, "present");
   assert.equal(audit.extractTokenTelemetry(bytes, "claude-read", "other").state, "malformed");
 });
 

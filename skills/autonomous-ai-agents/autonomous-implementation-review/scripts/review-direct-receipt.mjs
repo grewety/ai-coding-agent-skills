@@ -1,13 +1,14 @@
 import path from "node:path";
 import { legacyReviewIdentity } from "./worker-handoff.mjs";
 import { acceptConvergenceReview, convergencePacket } from "./orchestration-core.mjs";
-import { directAdapter, invocation, staticAgyArgv } from "./review-direct-adapters.mjs";
+import { nativeOutputReasons, directAdapter, invocation, staticAgyArgv } from "./review-direct-adapters.mjs";
 import { digest, equal, fields, hash, jsonBytes, need, parseStrictJson, relative, text, utf8, uuid } from "./review-inputs.mjs";
 import { citationPacket, citationPostimage } from "./review-direct-worktree.mjs";
 import { auditClaudeStream, boundModel, evidenceForReport, jsonl, reviewAnswer, safeReport } from "./review-direct-supervisor.mjs";
-export { sanitizeNative } from "./review-direct-supervisor.mjs";
 import { directRuntime, mixedReviewerExecution, packetConcurrency } from "./review-preflight.mjs";
 import { beginReceipt, clean, endReceipt, reviewPrompt } from "./review-schemas.mjs";
+export { sanitizeNative } from "./review-direct-supervisor.mjs";
+export { classifyNativeOutputError, nativeOutputReasons } from "./review-direct-adapters.mjs";
 export { reviewPrompt, validateExportHostPaths } from "./review-schemas.mjs";
 
 // Only errors emitted by the receipt frame parser qualify for a framing retry.
@@ -44,27 +45,6 @@ export function directPacketPrompt(request, context, prepared, index, session, s
 }
 
 const diagnosticDetailPattern = /^[a-z0-9_/:.-]{1,64}$/;
-
-export const nativeOutputReasons = Object.freeze([
-  "host-path-redaction",
-  "startup-inventory",
-  "unexpected-event",
-  "unassigned-or-partial-read",
-  "read-coverage-or-text",
-  "terminal-result",
-  "stream-schema",
-]);
-
-export function classifyNativeOutputError(error) {
-  const message = String(error?.message ?? "");
-  if (/exposed a host path|secret|disallowed/i.test(message)) return "host-path-redaction";
-  if (/startup inventory|stream identity mismatch/i.test(message)) return "startup-inventory";
-  if (/Unexpected (?:Claude|native) stream event/i.test(message)) return "unexpected-event";
-  if (/whole-file Read|unassigned path|partial Read|Unexpected native Read|Read differs/i.test(message)) return "unassigned-or-partial-read";
-  if (/Read coverage or final stream text mismatch/i.test(message)) return "read-coverage-or-text";
-  if (/Invalid terminal native stream result/i.test(message)) return "terminal-result";
-  return "stream-schema";
-}
 
 const passProcess = (process) => process.quiescent === true && process.code === 0 && process.signal === null && process.outcome === "exit";
 
