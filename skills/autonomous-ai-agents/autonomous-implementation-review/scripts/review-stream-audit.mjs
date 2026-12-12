@@ -1,18 +1,15 @@
 import path from "node:path";
 import { hashBytes as hash, parseStrictJson } from "./agent-configuration.mjs";
 import { piReviewer } from "./agent-role-adapters.mjs";
-import { usdMicros } from "./low-touch-policy.mjs";
 import { need } from "./role-config.mjs";
-import { equal, fields, jsonBytes, relative, replyLimit, text, utf8, uuid } from "./review-schemas.mjs";
+import { equal, fields, relative, replyLimit, text, utf8, uuid } from "./review-schemas.mjs";
+import { codexThread, nonnegativeInteger } from "./run-implementer.mjs";
+export { codexThread, extractCostTelemetry, extractTokenTelemetry, nonnegativeInteger } from "./run-implementer.mjs";
 
 const nonemptyText = (value) => typeof value === "string" && value.trim().length > 0;
 
 const eventType = (type) => (event) => event.type === type;
 const codexAnswer = (event) => event.type === "item.completed" && event.item?.type === "agent_message";
-export const codexThread = (events) => {
-  const started = events.filter(eventType("thread.started"));
-  return started.length === 1 && events[0] === started[0];
-};
 const agyComplete = (first, last) => first.event === "init" && last.event === "result" &&
   last.result?.status === "SUCCESS" && last.result.conversation_id === first.conversation_id;
 
@@ -88,7 +85,6 @@ const builtinPlugin = (plugin) => {
   return keys.length === 3 && keys.every((key) => ["name", "path", "source"].includes(key)) &&
     text(plugin.name) && plugin.path === "builtin" && plugin.source === `${plugin.name}@builtin`;
 };
-export const nonnegativeInteger = (value) => Number.isSafeInteger(value) && value >= 0;
 const normalizedFile = (value) => value.replaceAll("\r\n", "\n").replace(/\n$/, "");
 const blocks = (event) => {
   need(Array.isArray(event.message?.content) && event.message.content.length > 0 && !event.parent_tool_use_id,
@@ -578,74 +574,4 @@ export function auditPiStream(proc, runtime, assigned, probe, files, requirePara
     typeof finalText === "string" && finalText.length > 0 && Buffer.byteLength(finalText) <= replyLimit &&
     (!probe || finalText === "REVIEW_PROBE_OK"), "Pi Read coverage or final stream result mismatch");
   return finalText;
-}
-
-const telemetryLines = (stdout) =>
-  new TextDecoder("utf-8", { fatal: true }).decode(stdout).trimEnd().split(/\r?\n/);
-
-export function extractCostTelemetry(stdout, format, maxBudgetUsd, session) {
-  const malformed = { state: "malformed" };
-  const absent = { state: "absent" };
-  if (format !== "claude-read") return absent;
-  let lines;
-  try { lines = telemetryLines(stdout); }
-  catch { return absent; }
-  let result;
-  for (const line of lines) {
-    let event;
-    try { event = parseStrictJson(Buffer.from(line)); }
-    catch { if (line.includes('"total_cost_usd"')) return malformed; continue; }
-    if (event?.type !== "result") continue;
-    if (result) return malformed;
-    result = { event, line };
-  }
-  if (!result || !Object.hasOwn(result.event, "total_cost_usd")) return absent;
-  const { event, line } = result;
-  const match = /"total_cost_usd"\s*:\s*([^,}\s]+)/.exec(line);
-  const value = event.total_cost_usd;
-  if (event.session_id !== session || !match || !/^\d+(?:\.\d+)?$/.test(match[1]) ||
-      typeof value !== "number" || !Number.isFinite(value) || Number(match[1]) !== value ||
-      value < 0) return malformed;
-  let maxPacketMicros;
-  try { maxPacketMicros = usdMicros(maxBudgetUsd); } catch { return malformed; }
-  if (event.subtype === "error_max_budget_usd" && value >= maxBudgetUsd) return { state: "present", usdMicros: maxPacketMicros };
-  if (value > maxBudgetUsd) return malformed;
-  const cost = Math.min(Math.ceil(value * 1_000_000), maxPacketMicros);
-  return Number.isSafeInteger(cost) ? { state: "present", usdMicros: cost } : malformed;
-}
-
-// Only terminal usage from supported, settled native streams can reduce a hold.
-export function extractTokenTelemetry(stdout, format, session) {
-  const absent = { state: "absent" };
-  const malformed = { state: "malformed" };
-  if (!["codex-json", "claude-read"].includes(format) || !stdout.length) return absent;
-  let events;
-  try {
-    events = telemetryLines(stdout)
-      .map((line) => parseStrictJson(Buffer.from(line)));
-  } catch { return malformed; }
-  if (events.some((event) => !event || typeof event !== "object")) return malformed;
-  const codex = format === "codex-json";
-  const terminalType = codex ? "turn.completed" : "result";
-  const terminal = events.filter(({ type }) => type === terminalType);
-  if (!terminal.length) return absent;
-  if (terminal.length !== 1 || terminal[0] !== events.at(-1)) return malformed;
-  const event = terminal[0];
-  const nativeSession = codex ? events[0].thread_id : session;
-  if (codex ? !codexThread(events) || (typeof nativeSession !== "string" || !nativeSession.trim()) : event.session_id !== session) return malformed;
-  if (!Object.hasOwn(event, "usage")) return absent;
-  const usage = event.usage;
-  if (!usage || Object.getPrototypeOf(usage) !== Object.prototype) return malformed;
-  const { input_tokens, output_tokens } = usage;
-  const tokenKeys = codex ? ["cached_input_tokens", "reasoning_output_tokens"] :
-    ["cache_read_input_tokens", "cache_creation_input_tokens"];
-  if (![input_tokens, output_tokens].every(nonnegativeInteger) ||
-    !tokenKeys.every((key) => !Object.hasOwn(usage, key) || nonnegativeInteger(usage[key]))) return malformed;
-  const [cached, extra] = tokenKeys.map((key) => usage[key] ?? 0);
-  const reasoning = codex ? extra : 0;
-  const input = codex ? input_tokens : input_tokens + cached + extra;
-  const output = output_tokens - reasoning;
-  if (!nonnegativeInteger(output) || !nonnegativeInteger(input + output + reasoning) ||
-      codex && cached > input) return malformed;
-  return { state: "present", format, nativeSession, sha256: hash(jsonBytes({ nativeSession, event })), input, output, reasoning };
 }

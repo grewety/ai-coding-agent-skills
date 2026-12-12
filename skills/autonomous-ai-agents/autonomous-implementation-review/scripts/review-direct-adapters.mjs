@@ -544,3 +544,24 @@ export function createDirectPacket({ verifyDirectPacket, receiptContext, Receipt
     }
   };
 }
+
+export const nativeOutputReasons = Object.freeze([
+  "host-path-redaction",
+  "startup-inventory",
+  "unexpected-event",
+  "unassigned-or-partial-read",
+  "read-coverage-or-text",
+  "terminal-result",
+  "stream-schema",
+]);
+
+export function classifyNativeOutputError(error) {
+  const message = String(error?.message ?? "");
+  if (/exposed a host path|secret|disallowed/i.test(message)) return "host-path-redaction";
+  if (/startup inventory|stream identity mismatch/i.test(message)) return "startup-inventory";
+  if (/Unexpected (?:Claude|native) stream event/i.test(message)) return "unexpected-event";
+  if (/whole-file Read|unassigned path|partial Read|Unexpected native Read|Read differs/i.test(message)) return "unassigned-or-partial-read";
+  if (/Read coverage or final stream text mismatch/i.test(message)) return "read-coverage-or-text";
+  if (/Invalid terminal native stream result/i.test(message)) return "terminal-result";
+  return "stream-schema";
+}
