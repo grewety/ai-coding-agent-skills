@@ -443,8 +443,10 @@ where it belongs. Keep private paths and usernames out of public summaries.
 The check uses vault hygiene rules and explicit patterns for drive and UNC paths,
 home references and username assignments. It accepts API routes, public URLs,
 scoped package names and ordinary mentions of a username field. The host account
-name has no effect. Unsafe summaries block both writes, even for unconfirmed findings.
-Later briefs quote the checked summary. A clean response uses `"findings": []`. Inspect the
+name has no effect. If any summary is unsafe, even for an unconfirmed finding,
+`--findings` fails during the read-only preview and when either write flag is set.
+The command writes no recap or brief. Later briefs quote each line of the checked
+summary. A clean response uses `"findings": []`. Inspect the
 completed recap before authorizing the wiki writer. `--write-recap` retains
 the evidence and findings. Independently, `--write-briefs` stages confirmed
 items in Later, skipping existing capability/key pairs in Now, Next or Later.

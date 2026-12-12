@@ -1285,7 +1285,8 @@ fixtureTest("wave-recap scopes drift to shipped specs and stages only unique con
   const last = results.pop();
   await assert.rejects(submit("--write-briefs"), /Incomplete drift coverage/);
   results.push(last);
-  const finding = { key: "disabled", type: "spec-ahead", confirmed: true, summary: "Missing disable option",
+  const finding = { key: "disabled", type: "spec-ahead", confirmed: true,
+    summary: "Missing disable option\nThe default is active.\r\nNo override exists.",
     citations: [requests[0].spec + ":1", "../src.mjs:1"] };
   results[0].findings.push(finding);
   await assert.rejects(submit("--write-briefs"), /Invalid drift citation/);
@@ -1327,12 +1328,18 @@ fixtureTest("wave-recap scopes drift to shipped specs and stages only unique con
       error.message.includes("Unsafe drift summary. Remove private paths, usernames and sensitive data.") &&
       !error.message.includes(summary));
   }
+  results[0].findings[0] = { ...finding, confirmed: false, summary: "~/notes" };
+  await assert.rejects(submit(), /Unsafe drift summary/);
   assert.equal(await exists(path.join(vault, "logs/wave-recaps/alpha/audit.json")), false);
   results[0].findings[0] = finding;
   for (const lane of ["now", "next", "later"]) {
-    const broken = path.join(later, "..", lane, "broken.md");
+    const relative = `projects/alpha/briefs/${lane}/broken.md`;
+    const broken = path.join(vault, relative);
     await writeFile(broken, lane === "now" ? "No metadata\n" : "---\nunclosed\n");
-    await assert.rejects(submit("--write-briefs"), new RegExp("Cannot verify drift duplicates in " + lane));
+    await assert.rejects(submit("--write-briefs"), (error) => {
+      assert.equal(error.stderr.trim(), `Cannot verify drift duplicates in ${lane}: ${relative}`);
+      return true;
+    });
     await rm(broken);
     assert.deepEqual(await files(), []);
   }
@@ -1344,7 +1351,7 @@ fixtureTest("wave-recap scopes drift to shipped specs and stages only unique con
   assert.deepEqual(JSON.parse(await read(vault, "logs/wave-recaps/alpha/audit.json")), final);
   const [name] = await files();
   assert.match(await read(later, name), /drift_key: alpha\/disabled/);
-  assert.match(await read(later, name), /^> Missing disable option$/m);
+  assert.match(await read(later, name), /^> Missing disable option\n> The default is active\.\n> No override exists\.$/m);
   for (const lane of ["later", "next", "now"]) {
     if (lane !== "later") {
       const target = path.join(later, "..", lane, name);

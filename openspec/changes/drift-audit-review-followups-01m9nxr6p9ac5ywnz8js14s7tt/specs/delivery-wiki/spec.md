@@ -13,16 +13,20 @@ The wiki SHALL prepare deterministic requests for canonical capabilities in the 
 - THEN accept a citation to the requirement and a real line in the tracked module where the behavior belongs
 
 #### Scenario: Reject unsafe evidence
-- WHEN any summary contains a private path, account identifier or vault hygiene violation
-- THEN reject the response before writing a recap or brief and omit the offending text from the error
+- WHEN a confirmed or unconfirmed summary fails a hygiene check
+- THEN reject the findings even in a read-only preview, write no recap or brief and omit the offending text from the error
 
 #### Scenario: Reconcile results
 - WHEN the writer receives confirmed cited findings
-- THEN retain findings in the recap, include the checked summary in each new Later brief and skip duplicates in Now, Next and Later under the writer lock
+- THEN retain findings in the recap, quote each line of the checked summary in each new Later brief and skip duplicates in Now, Next and Later under the writer lock
 
 #### Scenario: Fail closed
-- WHEN scope or product binding is uncertain, responses are incomplete, findings or citations are invalid, or the brief writer cannot read an active lane entry
+- WHEN scope or product binding is uncertain, responses are incomplete, or findings or citations are invalid
 - THEN stop before staging any drift brief
+
+#### Scenario: Identify a malformed brief
+- WHEN the drift writer cannot read or verify a brief in Now, Next or Later
+- THEN stop before staging any drift brief and report the offending file's path relative to the vault root
 
 #### Scenario: Clean audit
 - WHEN every request returns zero findings

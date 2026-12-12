@@ -325,7 +325,8 @@ export function writeWaveRecap(root, recap, { writeRecap, writeBriefs }) {
         if (hasDrift && ["now", "next", "later"].includes(lane)) {
           for (const entry of entries) {
             if (entry.invalid || !matchesBriefIdentity(entry, project, lane)) {
-              throw new Error("Cannot verify drift duplicates in " + lane);
+              const relative = path.relative(root, entry.file).split(path.sep).join("/");
+              throw new Error(`Cannot verify drift duplicates in ${lane}: ${relative}`);
             }
             activeKeys.add(entry.data.drift_key);
           }
