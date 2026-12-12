@@ -1621,6 +1621,19 @@ test("runtime sink lookup distinguishes captured bindings from straight-line TDZ
   }
 });
 
+test("blocking member calls are independent of receiver bindings", () => {
+  for (const source of [
+    'run(fs => fs.writeFile(p)); const fs = require("fs");',
+    'run(fs => { fs.writeFile(p); }); const fs = require("fs");',
+    "run(service => service.writeFile(p));",
+    'for (;;) { fs.open(p); var fs = require("fs"); }',
+  ]) {
+    const failures = [];
+    lintScriptSinks(source, "skills/example/scripts/io.mjs", message => failures.push(message), false, () => true, assert.fail);
+    assert.equal(failures.length, 1, source);
+  }
+});
+
 test("expression arrows capture later filesystem bindings only within their body", () => {
   const later = 'const fs = require("fs");';
   for (const [body, expected] of [
@@ -1629,10 +1642,15 @@ test("expression arrows capture later filesystem bindings only within their body
     ["async p => fs['open'](p)", 1],
     ["async (p) => await fs['open'](p)", 1],
     ["p => q => wrap(fs['open'](q))", 1],
-    ["fs => fs.writeFile(p)", 0],
+    ["fs => fs.writeFile(p)", 1],
+    ["fs => (({ open: o } = fs), o(p))", 0],
+    ["x => (({ open: o } = fs), o(p))", 1],
+    ["a => b => (({ writeFile: w } = fs), w(p))", 1],
+    ["fs => { const { open: o } = fs; o(p); }", 0],
+    ["x => { const { open: o } = fs; o(p); }", 1],
     ["fs => service.fs.writeFile(p)", 1],
     ["p => fs.writeFile(p)", 1],
-    ["p => p; fs.writeFile(p)", 0],
+    ["p => p; fs.writeFile(p)", 1],
     ["(p, fs) => fs['open'](p)", 0],
     ["fs => q => fs['open'](q)", 0],
     ["service => service.writeFile(p)", 1],

@@ -44,17 +44,13 @@ function runtimeBindings(tokens, namespaces, callbacks) {
   function lookup(i) {
     const name = at(i);
     let crossedFunction = false;
-    let parameter = false;
     for (let current = scopes[i]; current; current = current.parent) {
+      const assigned = current.assignments?.get(name);
+      if (assigned?.sink && assigned.start < i) return assigned;
       const binding = current.bindings.get(name);
-      if (binding?.parameter) parameter = true;
-      else if (binding) {
-        if (!parameter && (crossedFunction || binding.start < i)) return binding;
-        return { hiddenNamespace: binding.namespace };
-      }
+      if (binding) return crossedFunction || binding.start < i ? binding : {};
       if (current.functionScope) crossedFunction = true;
     }
-    if (parameter) return { hiddenNamespace: namespaces.has(name) };
   }
 
   function isNamespace(i) {
@@ -91,7 +87,7 @@ function runtimeBindings(tokens, namespaces, callbacks) {
   }
 
   const aliases = [];
-  function collect(start, end, owner, source) {
+  function collect(start, end, bindings, source) {
     for (let key = start; key < end;) {
       const next = cleanupExpressionEnd(tokens, key);
       const method = unquote(at(key));
@@ -99,10 +95,10 @@ function runtimeBindings(tokens, namespaces, callbacks) {
       const name = at(binding);
       if ((source === undefined && name === "[") ||
           (name === "{" && (source === undefined || ["promises", "default"].includes(method)))) {
-        collect(binding + 1, after(binding) - 1, owner, source);
+        collect(binding + 1, after(binding) - 1, bindings, source);
       } else if (identifier.test(name)) {
         const local = { start: binding };
-        owner.bindings.set(name, local);
+        bindings.set(name, local);
         if (source !== undefined && blockingMethods.has(method)) aliases.push({ local, method, source });
       }
       key = next + 1;
@@ -120,13 +116,18 @@ function runtimeBindings(tokens, namespaces, callbacks) {
     if ((loop || at(i) === "catch") && at(open) === "(" && ![".", "?."].includes(at(i - 1))) {
       const body = after(open);
       scope = { parent: scope, bindings: new Map(), end: statementEnd(body) };
-      if (!loop) collect(open + 1, body - 1, scope);
+      if (!loop) collect(open + 1, body - 1, scope.bindings);
+    }
+    // Keep parenthesized assignments local to the concise arrow being scanned.
+    if (scope.expression && at(i) === "{" && at(i - 1) === "(") {
+      const end = after(i);
+      if (at(end) === "=") collect(i + 1, end - 1, scope.assignments ??= new Map(), end + 1);
     }
     const fn = functions.get(i);
     if (fn || at(i) === "{") {
       const expression = at(i) !== "{";
-      scope = { parent: scope, bindings: new Map(), functionScope: !!fn, end: expression ? fn.end : undefined };
-      for (const name of fn?.parameters ?? []) scope.bindings.set(name, { start: i, parameter: expression });
+      scope = { parent: scope, bindings: new Map(), functionScope: !!fn, expression, end: expression ? fn.end : undefined };
+      for (const name of fn?.parameters ?? []) scope.bindings.set(name, { start: i });
     } else if (at(i) === "}" && scope.parent) {
       scope = scope.parent;
     }
@@ -143,7 +144,7 @@ function runtimeBindings(tokens, namespaces, callbacks) {
     }
     if (local === "[" || local === "{") {
       const end = after(i + 1);
-      collect(i + 2, end - 1, owner, local === "{" && at(end) === "=" ? end + 1 : undefined);
+      collect(i + 2, end - 1, owner.bindings, local === "{" && at(end) === "=" ? end + 1 : undefined);
     }
   }
   for (const { local, method, source } of aliases) {
@@ -192,8 +193,6 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAdd
   for (let index = 0; index < tokens.length; index++) {
     const member = [".", "?."].includes(at(index - 1));
     if (member && !(packaged && blockingMethods.has(at(index)))) continue;
-    // Only a direct receiver can be hidden by an arrow parameter or the TDZ.
-    if (member && ![".", "?.", "#"].includes(at(index - 3)) && runtime(index - 2)?.hiddenNamespace) continue;
     let call = index + 1;
     const binding = runtime?.(index);
     let sink = member ? at(index) : binding ? binding.sink : direct.get(at(index));

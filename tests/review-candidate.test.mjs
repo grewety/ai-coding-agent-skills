@@ -64,6 +64,22 @@ test("local fixes and citation predecessors retain scope and independent session
   request.snapshot.citationPrior = { requestSha256: hash(bytes) };
   checkLocalFixBinding(prior, request);
   checkCitationScope(prior, bytes, request);
+  const mismatch = /original review scope/;
+  assert.throws(() => checkCitationScope(prior, bytes, { ...request, standalone: true }), mismatch);
+  const otherBytes = jsonBytes({ ...prior, standalone: true });
+  const withDigest = data => ({
+    ...request, snapshot: { ...request.snapshot, citationPrior: { requestSha256: hash(data) } },
+  });
+  assert.throws(() => checkCitationScope(prior, otherBytes, withDigest(otherBytes)), mismatch);
+  assert.throws(() => checkCitationScope(prior, bytes, withDigest(otherBytes)), mismatch);
+  for (const predecessor of [
+    { ...prior, mode: "charter" },
+    { ...prior, packetRetry: true },
+    { ...prior, snapshot: { ...prior.snapshot, localFix: request.snapshot.localFix } },
+  ]) {
+    const data = jsonBytes(predecessor);
+    assert.throws(() => checkCitationScope(predecessor, data, withDigest(data)), mismatch);
+  }
   for (const field of [
     "snapshot.plan", "snapshot.planDigest", "policy.session.limit", "worker.identity.change",
     "snapshot.localFix.parent", "snapshot.localFix.parentDirectory", "fileAcceptance",
