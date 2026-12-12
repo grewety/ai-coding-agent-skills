@@ -1301,22 +1301,27 @@ fixtureTest("wave-recap scopes drift to shipped specs and stages only unique con
     results[0].findings[0] = { ...finding, ...invalid };
     await assert.rejects(submit("--write-briefs"), error);
   }
-  const prose = ["A / B", "~5 items", "returns /api/x", "see docs/delivery-operations.md",
-    "A \\ B", "Use ~ here", "See /opt/build", "node admin dev"];
+  const accepted = [
+    "A / B", "~5 items", "returns /api/x", "see docs/delivery-operations.md",
+    "see https://example.com/spec", "bump @types/node", "the username field is ignored", "account: missing",
+    "A \\ B", "Use ~ here", "See /opt/build", "node admin dev", "login: missing", "user: missing",
+  ];
   try {
-    prose.push("Ordinary word " + userInfo().username);
+    accepted.push("Ordinary word " + userInfo().username);
   } catch (error) {
     if (error.code !== "ERR_SYSTEM_ERROR") throw error;
     t.diagnostic("No OS account entry available for the account-name example");
   }
-  results[0].findings = prose.map((summary) => ({ ...finding, confirmed: false, summary }));
-  assert.deepEqual((await submit()).drift.findings.map((item) => item.summary), prose);
+  results[0].findings = accepted.map((summary) => ({ ...finding, confirmed: false, summary }));
+  assert.deepEqual((await submit()).drift.findings.map((item) => item.summary), accepted);
   results[0].findings = [];
-  for (const summary of [
-    "C:\\fixture\\file", "d:/fixture/file", "\\\\server", "/Users/example", "/home/example", "/root/",
-    "~/notes", "~\\notes", "$HOME", "${HOME}", "$env:USERPROFILE", "%USERPROFILE%", "%HOMEPATH%", "$USER", "%USERNAME%",
-    "User: fixture-account", "@fixture-account", "OneDrive/private", "Address 192.0.2.1",
-  ]) {
+  const rejected = [
+    path.win32.join("C:", "Users", "x", "repo"), path.posix.join("d:", "work"), "\\\\server\\share",
+    "/Users/alice/x", "/home/bob/x", "/root/.ssh", "~/notes", "~\\notes",
+    "$HOME/x", "${HOME}", "$env:USERPROFILE", "%USERPROFILE%", "%HOMEPATH%", "$USER", "%USERNAME%",
+    "username: alice", "user_name=alice", "OneDrive/private", "Address 192.0.2.1",
+  ];
+  for (const summary of rejected) {
     results[0].findings[0] = { ...finding, confirmed: false, summary };
     await assert.rejects(submit("--write-recap", "--write-briefs"), (error) =>
       error.message.includes("Unsafe drift summary. Remove private paths, usernames and sensitive data.") &&

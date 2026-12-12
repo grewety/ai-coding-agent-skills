@@ -179,15 +179,15 @@ function driftRequest(snapshot, capability, waveDigest, allSpecs) {
   return { request_id, ...packet };
 }
 
+const driftPrivatePath = /(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/]|\/(?:Users|home)\/[^\s/]+|\/root\/|~[\\/]/;
+const driftHomeReference = /\$\{?(?:env:)?(?:HOME|USERPROFILE|USERNAME|USER)\b|%(?:USERPROFILE|HOMEPATH|USERNAME)%/i;
+const driftAccountKey = /\buser[ _-]?name\s*[:=]/i;
+
 function checkDriftSummary(summary) {
   const violations = [];
   scanHygiene("summary", summary, violations);
-  const windowsPath = /[A-Za-z]:[\\/]|\\\\[^\\/\s]+/;
-  const homePath = /(?<![\w.-])\/(?:(?:Users|home)\/[^/\s]+|root\/)|~[\\/]/;
-  const homeVariable = /\$(?:HOME\b|\{HOME\}|env:USERPROFILE\b|USER\b)|%(?:USERPROFILE|HOMEPATH|USERNAME)%/i;
-  const account = /@[\w.-]+|\b(?:user(?:name)?|login|account)\s*[:=]|\busername\s+\S/i;
-  if (violations.length || windowsPath.test(summary) || homePath.test(summary) ||
-      homeVariable.test(summary) || account.test(summary)) {
+  if (violations.length || driftPrivatePath.test(summary) || driftHomeReference.test(summary) ||
+      driftAccountKey.test(summary)) {
     throw new Error("Unsafe drift summary. Remove private paths, usernames and sensitive data.");
   }
 }

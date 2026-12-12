@@ -441,8 +441,9 @@ missing behavior and `code-ahead` for undocumented behavior. Cite both sides
 at the request commit. For missing behavior, cite a line in the tracked module
 where it belongs. Keep private paths and usernames out of public summaries.
 The check uses vault hygiene rules and explicit patterns for drive and UNC paths,
-home references and account identifiers. It accepts API routes and ordinary
-words regardless of the host account name. Unsafe summaries block both writes, even for unconfirmed findings.
+home references and username assignments. It accepts API routes, public URLs,
+scoped package names and ordinary mentions of a username field. The host account
+name has no effect. Unsafe summaries block both writes, even for unconfirmed findings.
 Later briefs quote the checked summary. A clean response uses `"findings": []`. Inspect the
 completed recap before authorizing the wiki writer. `--write-recap` retains
 the evidence and findings. Independently, `--write-briefs` stages confirmed
