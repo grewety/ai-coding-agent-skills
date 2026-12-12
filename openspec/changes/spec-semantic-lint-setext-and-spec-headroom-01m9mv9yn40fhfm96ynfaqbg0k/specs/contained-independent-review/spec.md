@@ -8,10 +8,10 @@ Versioned requests SHALL pin manifest, fresh independent session and exact plan/
 - **THEN** check candidate/closure diff, exact base/plan/candidate IDs, assignments and approved gates/attachments. For approach check full plan inventory, pinned charter, packet and ledger
 #### Scenario: Unsafe export
 - **WHEN** invalid/stale/unapproved/suspect/symlinked/unsafe input
-- **THEN** report failure prelaunch without suspect bytes
+- **THEN** stop prelaunch. Report failure without leaking suspect bytes
 #### Scenario: Oversized diff
 - **WHEN** packets split
-- **THEN** cover all diff entries/required files. Bar missing/failed/inconsistent packets
+- **THEN** cover all diff entries/required files. Missing, failed or inconsistent packets bar acceptance
 #### Scenario: Request authority
 - **WHEN** given commands/args/credentials/env/access overrides/unrelated paths
 - **THEN** reject invalid requests. Trusted settings govern admitted data
@@ -157,11 +157,11 @@ Receipt-only SHALL require verified integrated parent opt-in. Default whole-file
 
 ### Requirement: Review proof provenance through protected finish
 
-Governed status, finish readiness and closeout `evidence/receipt.json` SHALL retain sealed original-parent proof.
+Newly governed status, finish readiness and closeout `evidence/receipt.json` SHALL retain sealed original-parent proof.
 #### Scenario: Proof provenance
 - **WHEN** exact approved identity accepted
 - **THEN** retain `proofLevel` (`receipt-only` or `whole-file-read`), reviewed identity/seal/decision refs
-- **AND** retain reviewed SHA/exact final HEAD/ancestry/gates/proof across task-only/eligible PR-fix lineage and separate exact closure review
+- **AND** retain reviewed SHA/exact final HEAD/ancestry/gates/proof across task-only/eligible PR-fix lineage. Closure keeps its own exact review
 #### Scenario: Unsupported provenance
 - **WHEN** governed proof missing/altered/weaker or contradicts retained evidence
 - **THEN** bar admission/replay. Level 1 claims no whole-file proof and waives nothing
@@ -194,7 +194,7 @@ Offer credential-free and opt-in live probes for pinned Claude and eligible Leve
 - **AND** name controls. Reject unsafe bounds/unsettled processes/unexpected tools/reused grants. Probes grant no further runs/qualification or review/finish credit
 
 ### Requirement: Targeted pull-request fix after an accepted checkbox-only child
-Protected finish SHALL admit one PR-fix commit on 1–3 approved files after a verified checkbox-only child of a zero-waiver reviewed commit. Preserve lineage through finish/integration/replay.
+Protected finish SHALL admit one PR-fix commit on 1–3 approved files after a verified checkbox-only child of a zero-waiver reviewed commit. Keep all three exact SHAs, separate gates and original check-run provenance through finish, integration and replay.
 #### Scenario: Exact fix parent
 - **WHEN** accepted child alone parents fix and full declaration plus changed/impacted postimages fit one targeted packet
 - **THEN** allow one fresh independent zero-waiver review of exact fix vs child. Keep original full review scope/SHA
@@ -206,7 +206,7 @@ Protected finish SHALL admit one PR-fix commit on 1–3 approved files after a v
 ### Requirement: Approach replay distinguishes declared deferrals from coverage gaps
 Offline replay SHALL keep charter-v1 readiness for admitted declared deferrals/containment limits but block coverage gaps/open in-scope ledger items.
 #### Scenario: Declared limitations
-- **WHEN** approach proves selected coverage with only valid charter-bound deferrals/containment limits, no findings or open in-scope items
+- **WHEN** approach review has selected proof, only valid charter-bound deferrals/containment limits, no findings and no open in-scope items
 - **THEN** retain readiness and log limits
 #### Scenario: Unresolved coverage
 - **WHEN** approach has packet or other coverage gaps or open in-scope items
@@ -260,7 +260,7 @@ New token budgets SHALL durably log run/change usage in ledger and conservativel
 - **THEN** count once with provenance. Bar resettlement
 #### Scenario: Invalid telemetry
 - **WHEN** required telemetry missing
-- **THEN** keep conservative hold against same change cap across runs and breaker stops. Report no measured usage
+- **THEN** keep conservative hold against same change cap across runs, even after circuit-breaker stops. Report no measured usage
 - **WHEN** malformed/unverified telemetry
 - **THEN** fail closed. Hold until operator disposition
 #### Scenario: Outstanding hold
@@ -437,7 +437,7 @@ Direct-CLI prep/replay SHALL bound and verify Git reads. Keep export bytes, revi
 Reviewer packages SHALL retain distribution headroom.
 #### Scenario: Package inventory
 - **WHEN** packaging standalone reviewer and orchestration bundle
-- **THEN** cap reviewer at 45 files (distribution cap 50), scripts at 50,000 bytes (warn at 46,000) and `SKILL.md` at 5,800 characters
+- **THEN** cap reviewer at 45 files (distribution cap 50), each script at 50,000 bytes (warn at 46,000) and `SKILL.md` at 5,800 characters
 - **AND** both keep all public CLI entrypoints and byte-identical shared delivery modules
 
 ### Requirement: Windows reviewer launch paths

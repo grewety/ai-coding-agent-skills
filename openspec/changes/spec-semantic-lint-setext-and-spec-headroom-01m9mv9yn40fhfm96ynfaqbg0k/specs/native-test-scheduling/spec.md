@@ -367,14 +367,14 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 - **THEN** separate both PR-fix lineage suites and both Direct-CLI review suites
 - **AND** Protected Finish runs apart from Low-Touch Delivery, and Delivery Operations from its Supervisor suite
 - **AND** place pairs first, then others by estimated load
-- **AND** per shard, median-weight sum ≤ 255 s (max/min ≤ 1.005) and two-lane whole-file peak ≤ 125 s
+- **AND** per shard, median-weight sum ≤ 255 s (max/min ≤ 1.005) and median-weight two-lane whole-file peak ≤ 125 s
 - **AND** two-lane per-shard sum/peak ≤ 270/135 seconds in runs `48717129518`, `48716512369`, `48717735568`, and `48720658192`
 - **AND** two-lane per-shard sum/peak ≤ 277.3/139 seconds in run `48723594760`, whose spans force one shard to reach at least 277.238 seconds
 
 #### Scenario: Credit the hosted performance target
 
 - **WHEN** assessing hosted baselines below, hosted job targets (225/195 s, formerly 270/225 s) or the five-minute matrix target
-- **THEN** credit only with comparable hosted wall times below five minutes for all eleven historical jobs
+- **THEN** credit only with comparable hosted wall times for all required jobs and all eleven historical jobs below five minutes
 - **AND** Windows/macOS ranges for Waves 47 and 48 are 2m19s–4m42s/3m03s–3m43s and 2m09s–5m09s/2m08s–3m43s
 - **AND** Windows/macOS ranges in seconds for Waves 53–55 are 171–241/104–245, 148–253/140–205 and 175–324/197–255
 - **AND** on the same scale, Wave 56 #487 had 151–327/132–221 and Wave 57 #491 and #492 had 181–300/113–230 and 166–272/86–240
