@@ -37,20 +37,52 @@ function touchesAddedLine(tokens, start, close, isAddedLine) {
 
 function collectDestructuredSinks(tokens, namespaces, direct) {
   const at = index => tokens[index]?.value;
+  function filesystemSource(start) {
+    let cursor = start;
+    let groups = 0;
+    while (at(cursor) === "(" || at(cursor) === "await") {
+      if (at(cursor++) === "(") groups++;
+    }
+    if (namespaces.has(at(cursor))) {
+      cursor++;
+    } else if (["require", "import"].includes(at(cursor)) && at(cursor + 1) === "(" &&
+        fsModule.test(at(cursor + 2)) && at(cursor + 3) === ")") {
+      cursor += 4;
+    } else {
+      return false;
+    }
+    while (groups || at(cursor) === ".") {
+      if (groups && at(cursor) === ")") {
+        groups--;
+        cursor++;
+      } else if (at(cursor) === "." && ["promises", "default"].includes(at(cursor + 1))) {
+        cursor += 2;
+      } else {
+        return false;
+      }
+    }
+    return !at(cursor) || [";", ",", "}", ")"].includes(at(cursor)) ||
+      (tokens[cursor].line > tokens[cursor - 1].line && identifier.test(at(cursor)));
+  }
+
+  function collect(start, end) {
+    for (let key = start; key < end;) {
+      const next = cleanupExpressionEnd(tokens, key);
+      const method = unquote(at(key));
+      const binding = at(key + 1) === ":" ? key + 2 : key;
+      if (at(binding) === "{") {
+        collect(binding + 1, cleanupExpressionEnd(tokens, binding + 1, /^}$/));
+      } else if (blockingMethods.has(method) && identifier.test(at(binding))) {
+        direct.set(at(binding), method);
+      }
+      key = next + 1;
+    }
+  }
+
   for (let index = 0; index < tokens.length; index++) {
     if (!["const", "let", "var"].includes(at(index)) || at(index + 1) !== "{") continue;
     const end = cleanupExpressionEnd(tokens, index + 2, /^}$/);
-    if (at(end + 1) !== "=") continue;
-    let source = end + 2;
-    if (at(source) === "await") source++;
-    const loaded = ["require", "import"].includes(at(source)) && at(source + 1) === "(" &&
-      fsModule.test(at(source + 2)) && at(source + 3) === ")";
-    if (!loaded && !namespaces.has(at(source)) && at(source) !== "fs") continue;
-    for (let key = index + 2; key < end; key = cleanupExpressionEnd(tokens, key) + 1) {
-      const method = unquote(at(key));
-      const local = at(key + 1) === ":" ? at(key + 2) : method;
-      if (blockingMethods.has(method) && identifier.test(local)) direct.set(local, method);
-    }
+    if (at(end + 1) === "=" && filesystemSource(end + 2)) collect(index + 2, end);
   }
 }
 

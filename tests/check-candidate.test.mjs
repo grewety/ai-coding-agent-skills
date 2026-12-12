@@ -1550,12 +1550,32 @@ test("packaged sink checks follow filesystem bindings and edits through the clos
     '// o(dynamic);',
     'const text = "writeFile(dynamic)";',
     'const { writeFile: unrelated } = service; unrelated(dynamic);',
+    'const { promises: { writeFile: w, "open": op } } = fs;',
+    'w(dynamic); op(dynamic);',
   ].join("\n"));
   const result = await run();
   assert.equal(result.checks.find(({ name }) => name === "script_sast_sinks")?.status, "failed");
   assert.deepEqual(sinks(result).map(({ message }) => message.split(" uses")[0]), [
     "3: open", "5: writeFile", "9: writeFile", "10: openSync", "11: writeFile",
+    "17: writeFile", "17: open",
   ].map(location => script + ":" + location));
+});
+
+test("destructured sink aliases require a filesystem source and an added call", () => {
+  const script = "skills/workflows/example/scripts/io.mjs";
+  for (const [binding, expected] of [
+    ['const fs = customObj; const { open: localOpen } = fs;', 0],
+    ['import fs from "./service.mjs"; const { open: localOpen } = fs;', 0],
+    ['import * as io from "fs"; const { default: { promises: { open: localOpen } } } = io;', 1],
+    ['import io from "node:fs/promises"; const { open: localOpen } = io;', 1],
+    ['const { open: localOpen } = require("node:fs").promises;', 1],
+    ['const { open: localOpen } = (await import("node:fs")).promises;', 1],
+  ]) {
+    const messages = [];
+    lintScriptSinks(binding + "\nlocalOpen(old);\nlocalOpen(dynamic);", script,
+      message => messages.push(message), false, line => line === 3);
+    assert.equal(messages.length, expected, binding);
+  }
 });
 
 test("candidate preflight warns only for added packaged script path wrappers", async t => {
