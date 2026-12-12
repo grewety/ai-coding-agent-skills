@@ -20,7 +20,7 @@
     },
     {
       "name": "autonomous-orchestration",
-      "version": "1.28.14",
+      "version": "1.28.15",
       "description": "Optional implementation/review orchestration. Requires openspec-development and separately configured execution roles.",
       "source": "./",
       "strict": false,
