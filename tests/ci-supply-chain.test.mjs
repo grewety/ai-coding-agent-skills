@@ -285,8 +285,8 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
   assert.equal(fast["runs-on"], "ubuntu-latest");
   assert.deepEqual(fast.steps.flatMap(({ run }) => run?.trimEnd().split("\n") ?? []), [
     "npm ci",
-    'npm install --prefix "$RUNNER_TEMP/ci-openspec" --no-save --ignore-scripts @fission-ai/openspec@2.3.0',
-    'test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.3.0',
+    'npm install --prefix "$RUNNER_TEMP/ci-openspec" --no-save --ignore-scripts @fission-ai/openspec@2.4.0',
+    'test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.4.0',
     '"$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" validate --all --strict',
     "npm run validate:openspec -- --require-issue",
     "node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs tests/openspec-orchestration-core.test.mjs tests/low-touch-review.test.mjs tests/native-installation.test.mjs tests/terminal-adapters.test.mjs",

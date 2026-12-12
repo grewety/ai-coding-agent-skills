@@ -50,14 +50,16 @@ claim and does not deliver the implementation request.
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.24.17 and next 0.11.2 packages from the
-   `openspec-development` 1.24.17 bundle and the separately selected
+   complete delivery 1.24.18 and next 0.11.3 packages from the
+   `openspec-development` 1.24.18 bundle and the separately selected
    orchestration 0.38.15 package from `autonomous-orchestration` 1.28.15.
    The delivery verifier recognizes the consolidated inventory and continues to
    verify historical packages against their original pins.
    Windows shell shim discovery uses trusted native Python and a Windows Job Object.
    The [Direct-CLI reviewer](claude-reviewer.md) retains separate proof, host
    authentication and qualification evidence.
+   Verify [OpenSpec 2.4.0 on Node 22.20.0+](openspec-installation.md).
+   Dedicated store checkouts cannot substitute for a qualified worker worktree.
    Check the exact CLI and supporting file bytes outside the workspace before
    enabling the project route. Use the normal collision, backup and fresh
    session checks when updating or removing a package.

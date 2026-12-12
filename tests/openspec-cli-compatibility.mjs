@@ -9,27 +9,27 @@ import { lifecycle } from "./openspec-cli-lifecycle.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const packageName = "@fission-ai/openspec";
-const version = "2.3.0";
+const version = "2.4.0";
 const tagRef = `refs/tags/${packageName}@${version}`;
-const commit = "1cd87c4e811dbfe6f3bd380fe111aafa2fee017e";
+const commit = "ba2f20bb44853bdd7a1147ee390c4de89c9338c5";
 const url = `https://registry.npmjs.org/@fission-ai/openspec/-/openspec-${version}.tgz`;
-const sri = "sha512-WhV/S7DBDKW0ukNjfIXV8nNpmUCK6u/1xGvpudWBgztnBNbwMsBCjuwL56InmIwhXQI9iEC8IWo9wrfrcLs6VQ==";
+const sri = "sha512-FJTFweSS7fTSRQkK3wPkQk7j+QbBqHi4RX30uGQMJpJVtffaPyM/sIdTXOKwyiNAYFZVV6lOeqqWO8fQVT7eRQ==";
 // SHA-256 of each independent SKILL.md at the pinned upstream tag commit.
 const workflowSkills = {
-  explore: ["openspec-explore", "e373678f5849044063865dce01d18986cf8bbe876e38bdef84d25bd65c3b5d4a"],
-  propose: ["openspec-propose", "87666f864531a9d4d4bbc8c9aebb76e0f474176c8f5ddacd47ece5ac1137db3b"],
-  update: ["openspec-update-change", "80c7e03c79c206ebf3d8190793226b3bdfe035a7ca15014acfed0d9d4e702c60"],
-  apply: ["openspec-apply-change", "02e0e203f76635d6bd382b6500908ab5ab319eac08dd55c1b5892c58278be5f8"],
-  sync: ["openspec-sync-specs", "e3dceca6227f6b9f014c6f367ecc2cf6df3a8d85ac3e031b49de06878d88b224"],
-  archive: ["openspec-archive-change", "53731ec8352481a6a5173d5fb5d65f11eaf21185a65db69eed01ab095881ed55"],
-  verify: ["openspec-verify-change", "e92b816d2554e29140d167dd5ffc3f7c3c50d0fcc3743e58d4e6e65c4c00a678"],
+  explore: ["openspec-explore", "ac415d02f5f26087426857121e5845f4b7dfc2f8b669c44980b4473fba123c33"],
+  propose: ["openspec-propose", "b293df391b46cc3f8e2de010d87ba6798e6a63bef90436daf6d4469f7b7e9992"],
+  update: ["openspec-update-change", "1351cbf78f8662eeab888848a0f210ebddcb0bb3bbf7a94a978b4f93bff9fa6a"],
+  apply: ["openspec-apply-change", "db257a5123c9552bbc37da1c16bbfd388111d3e11c967d7b734aa05216e08e64"],
+  sync: ["openspec-sync-specs", "282d66a928e6548bb70436e3dee129410a4b4a676a614934da84bda1a054a7e4"],
+  archive: ["openspec-archive-change", "f640747037f784e5efea61d85e6110339035480944513b50ff92301eb97e08c0"],
+  verify: ["openspec-verify-change", "dcb3bf9c19835f269e3df8009dc7c57baa9a5652cea5edef4a65c4b2814f086c"],
 };
 const workflows = Object.keys(workflowSkills);
 const names = Object.values(workflowSkills).map(([name]) => name).sort();
 const coreSkills = Object.fromEntries(Object.entries(workflowSkills).filter(([id]) => id !== "verify"));
 const routerFiles = {
-  "SKILL.md": "1a4ca74d2376103246dfedab0cfa0d852a59d1a9a62d8964c75a59301fbbc4ac",
-  "references/answers.md": "174dda7f6d39aba332e5bc3ef2b8b9ca6a6410f85890588d75e634d07bf99c28",
+  "SKILL.md": "45ffd80e750302e53d659442368de1340ab20997499bd290e3e7c59819064fa4",
+  "references/answers.md": "062cbaaa328e488cee99b3918acda9dd595e827cc04a6a136bd7520f1eb4dd46",
   "references/where-things-stand.md": "7abd5d2b62a3818a7a8e920d2207e609150564b7fd9c26043e922463380f8371",
 };
 const hash = (bytes, algorithm = "sha256", encoding = "hex") =>
@@ -352,7 +352,11 @@ async function main() {
       await putJson(path.join(runRoot, "dependencies.json"), JSON.parse(deps.stdout));
       await emit({ binary, sha256: hash(await fs.readFile(binary)) });
       return async (fixture, argv, expected) => {
-        assert.ok(["--version", "config", "init", "update", "validate", "new", "instructions", "status", "archive", "lifecycle"].includes(argv[0]),
+        const help = ["preset", "store"].includes(argv[0]) && argv.length === 2 && argv[1] === "--help";
+        const update = argv[0] === "update" && (argv.length === 1 ||
+          (argv.length === 3 && argv[1] === "--dry-run" && argv[2] === "--json"));
+        assert.ok(help || update ||
+          ["--version", "config", "init", "validate", "new", "instructions", "status", "archive", "lifecycle"].includes(argv[0]),
           `CLI operation outside probe scope: ${argv[0]}`);
         await regularPath(prefix, binary, "file");
         return run(fixture, process.execPath, [binary, ...argv], expected);
@@ -477,7 +481,16 @@ async function main() {
         for (const [target, scope] of locations) damaged[scope] = await skillTree(target);
         const separateProject = scopeToRepair === "global" ? await inventory(context.cwd) : null;
         if (action === "init") await initialize(scopeToRepair);
-        else await cli(scopeToRepair === "global" ? globalContext : context, ["update"]);
+        else {
+          const target = scopeToRepair === "global" ? globalContext : context;
+          const snapshot = await inventory(context.base);
+          const preview = JSON.parse((await cli(target, ["update", "--dry-run", "--json"])).stdout);
+          assert.equal(typeof preview.asks, "boolean");
+          assert.ok(Array.isArray(preview.changes) && Array.isArray(preview.notes));
+          assert.deepEqual(preview.failures, []);
+          assert.deepEqual(await inventory(context.base), snapshot, "update preview changed the fixture");
+          await cli(target, ["update"]);
+        }
         if (separateProject) {
           assert.deepEqual(await inventory(context.cwd), separateProject, "global repair changed the separate project");
         }

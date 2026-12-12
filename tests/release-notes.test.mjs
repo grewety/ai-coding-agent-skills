@@ -46,11 +46,13 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   const { catalog } = await buildDistribution({ root, output });
   const first = await buildReleaseNotes(config);
   assert.equal(first, await buildReleaseNotes(config));
+  assert.match(first, /OpenSpec 2\.4\.0 on Node 22\.20\.0\+/);
+  assert.match(first, /\| openspec-next \| 0\.11\.3 \|/);
   assert.match(first, /\| release-train-supervisor \| 1\.14\.3 \| 23 \|/);
   assert.match(first, /\| delivery-operations \| 1\.23\.6 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.16\.5 \| 38 \|/);
-  assert.match(first, /\| openspec-delivery \| 1\.24\.17 \| 44 \|/);
-  assert.match(first, /\| openspec-development \| 1\.24\.17 \| 4 \|/);
+  assert.match(first, /\| openspec-delivery \| 1\.24\.18 \| 44 \|/);
+  assert.match(first, /\| openspec-development \| 1\.24\.18 \| 4 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.15 \| 42 \|/);
   assert.match(first, /\| autonomous-orchestration \| 1\.28\.15 \| 1 \|/);
   for (const expectation of ["### Documentation",

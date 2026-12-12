@@ -527,7 +527,7 @@ fixtureTest("serialized publication rebase reconciles a companion and invalidate
 const waveArchiveCli = process.env.OPENSPEC_WAVE_TEST_CLI;
 
 fixtureTest("native wave archive preserves two members and promotes current specs in scratch", {
-  skip: waveArchiveCli ? false : "set OPENSPEC_WAVE_TEST_CLI to the pinned OpenSpec 2.3.0 JavaScript entrypoint",
+  skip: waveArchiveCli ? false : "set OPENSPEC_WAVE_TEST_CLI to the pinned OpenSpec 2.4.0 JavaScript entrypoint",
 }, async t => {
   assert.ok(path.isAbsolute(waveArchiveCli), "use an absolute CLI entrypoint");
   const repo = await scratch(t);
@@ -537,7 +537,7 @@ fixtureTest("native wave archive preserves two members and promotes current spec
     cwd: repo,
     env: { ...process.env, HOME: profile, USERPROFILE: profile, XDG_CONFIG_HOME: profile, DO_NOT_TRACK: "1" },
   });
-  assert.equal(cli("--version"), "2.3.0");
+  assert.equal(cli("--version"), "2.4.0");
   const { stampPromotedSpecs, verifyRecordOnlyClosure } = await import(new URL(
     "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs", import.meta.url));
   gitIn(repo, "init", "-qb", "main");

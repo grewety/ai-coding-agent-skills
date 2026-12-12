@@ -11,7 +11,7 @@ already keep older records leave those records in place.
 OpenSpec's own CLI and native workflows remain a separate prerequisite. Follow
 [Install the upstream OpenSpec prerequisites](openspec-installation.md) for the
 authoritative seven-skill inventory, host-specific installation/enablement and
-loading checks. This repository does not vendor them. Use OpenSpec 2.3.0 through
+loading checks. This repository does not vendor them. Use OpenSpec 2.4.0 through
 its npm package on Node 22.20.0+, with Git. Review upstream packages before
 executing them. Verification is
 a mandatory setup skill but an advisory workflow: `/openspec-verify-change` for
@@ -20,6 +20,14 @@ It is not an `openspec verify` CLI command and does not block archival by itself
 
 The picture and the field-notes walk-through below are unexecuted examples.
 Displaying them grants no Git or GitHub authority.
+
+Follow the [optional configuration checks](openspec-installation.md#optional-presets-and-dedicated-checkouts)
+before using presets or dedicated stores. Older clients silently ignore preset
+links. Require operator-reviewed pins and halt on broken store configuration.
+Parallel checkouts retain Driver-only Git and repository `tasks.md` writes.
+Neither preset rules nor Lifecycle Actions grant Git, GitHub, ticket, spend or
+publication authority. In `openspec update --dry-run --json`, `asks` predicts
+an interactive prompt and cannot authorize an update.
 
 ## Short operator commands
 
@@ -947,8 +955,8 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.24.17 and `openspec-next` 0.11.2 in
-`openspec-development` 1.24.17, and core skill 0.38.15 in
+Current source versions are delivery 1.24.18 and `openspec-next` 0.11.3 in
+`openspec-development` 1.24.18, and core skill 0.38.15 in
 `autonomous-orchestration` 1.28.15. The `delivery-operations` bundle is 1.23.6,
 Supervisor is 1.14.3, and wiki sync is 1.16.5. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)
@@ -1018,8 +1026,8 @@ of the exact candidate. Do not replace retained failures with prototype results.
 Local authority is defined above, not attributed to upstream:
 
 - [OpenSpec skill actions by host](#lifecycle-picture) for the direct-directory Claude Code and Hermes routes and Codex skill mentions.
-- [OpenSpec verification skill](https://github.com/Fission-AI/OpenSpec/blob/1cd87c4e811dbfe6f3bd380fe111aafa2fee017e/skills/openspec-verify-change/SKILL.md)
-- [OpenSpec configuration](https://github.com/Fission-AI/OpenSpec/blob/1cd87c4e811dbfe6f3bd380fe111aafa2fee017e/docs/customization.md)
+- [OpenSpec verification skill](https://github.com/Fission-AI/OpenSpec/blob/ba2f20bb44853bdd7a1147ee390c4de89c9338c5/skills/openspec-verify-change/SKILL.md)
+- [OpenSpec configuration](https://github.com/Fission-AI/OpenSpec/blob/ba2f20bb44853bdd7a1147ee390c4de89c9338c5/docs/customization.md)
 
 ## Exact revision gate bundles
 

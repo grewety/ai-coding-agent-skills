@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.24.17
+version: 1.24.18
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -89,7 +89,7 @@ detached gate snapshot in cache and seal its evidence in state. See
   allowlist, trusted configuration selectors and native-platform acceptance limits.
 - A separately reviewed OpenSpec CLI/native workflow installation; this package
   does not install it or assert host execution support.
-- When the host has the optional OpenSpec 2.3.0 router, apply the adopting
+- When the host has the optional OpenSpec 2.4.0 router, apply the adopting
   project's naming, charter review and frozen approval requirements at each
   routed step. Stop dependent steps when a required workflow skill is missing.
   Router chaining and opt-in `auto` or `suggest` Lifecycle Actions grant no
@@ -98,6 +98,17 @@ detached gate snapshot in cache and seal its evidence in state. See
   `openspec-delivery finish`. Project-scoped `openspec update` repairs project
   packages without updating global skills. Isolate credential-free HOME,
   USERPROFILE and XDG_CONFIG_HOME for compatibility probes.
+- Use optional presets only with operator-reviewed pins. Older CLIs silently
+  ignore preset links. Review `openspec preset add`, `openspec preset update`
+  and `openspec preset extract` before use. Preset rules and Lifecycle Actions
+  grant no Git, GitHub, ticket, spend or publication authority.
+- Use `checkout: dedicated` only for parallel isolation. Verify `--store <id>`
+  and the path before authorized `openspec store bind` or `openspec store unbind`.
+  Stop on broken store configuration. The Driver alone writes Git and the
+  repository's native `tasks.md`, the sole task authority.
+- In `openspec update --dry-run --json`, boolean `asks` predicts an interactive
+  prompt. Stop unattended updates on true, invalid data or failures. A preview
+  grants no writes.
 - Explicit project policy naming target, required gates, evidence retention and
   source/deployment completion boundaries.
 - For a documentation or review record: a real issue or pull request with explicit

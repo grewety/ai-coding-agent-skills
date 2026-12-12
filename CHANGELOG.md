@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Pin OpenSpec 2.4.0 and verify preset and store help plus update previews.
+  Document operator review and Driver ownership in `openspec-delivery` 1.24.18
+  and `openspec-next` 0.11.3, bundled in `openspec-development` 1.24.18.
+
 - Recover byte headroom in reviewer spend, preflight, worktree, and input
   handling through in-file consolidation. Update
   `autonomous-implementation-review` to 0.38.15 and
