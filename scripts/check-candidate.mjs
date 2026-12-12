@@ -246,7 +246,7 @@ const releaseManifestRead = scriptTokens('const readJson = async (file) => JSON.
   .map(({ value }) => value);
 const releaseReadOffset = releaseManifestRead.indexOf("readFile");
 
-export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAddedLine) {
+export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAddedLine, warn = fail) {
   const tokens = scriptTokens(source);
   const at = index => tokens[index]?.value;
   const packaged = isAddedLine !== undefined && skillScript.test(name);
@@ -281,14 +281,19 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAdd
       }
     }
   }
+  const isOpen = method => method === "open" || method === "openSync";
   for (let index = 0; index < tokens.length; index++) {
-    if ([".", "?."].includes(at(index - 1))) continue;
+    const member = [".", "?."].includes(at(index - 1));
+    if (member && !(packaged && (isOpen(at(index)) || at(index) === "writeFile"))) continue;
     let call = index + 1;
-    let sink = direct.get(at(index));
-    if (namespaces.has(at(index))) {
+    let sink = member ? at(index) : direct.get(at(index));
+    if (packaged && !sink && isOpen(at(index))) sink = at(index);
+    if (!member && namespaces.has(at(index))) {
       if ([".", "?."].includes(at(call)) && at(call + 1) === "promises") call += 2;
       if ([".", "?."].includes(at(call)) && at(call + 1) !== "[") {
         sink = at(call + 1);
+        // Inspect these at the method token, including on non-imported receivers.
+        if (packaged && (isOpen(sink) || sink === "writeFile")) continue;
         call += 2;
       } else {
         if (at(call) === "?.") call++;
@@ -312,6 +317,19 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAdd
     const usesParameter = parameter =>
       callbacks.some(({ body, end, parameters }) => index >= body && index < end && parameters.has(parameter));
     if (packaged) {
+      if (isOpen(sink) || (sink === "writeFile" && (member || namespaces.has(at(index))))) {
+        if (directArgument && (literal || (descriptor && first !== "descriptor"))) continue;
+        const pathEnd = cleanupExpressionEnd(tokens, call + 1);
+        // A method definition such as open(file) {} is not a call.
+        if (!member && at(cleanupExpressionEnd(tokens, call + 1, /^\)$/) + 1) === "{") continue;
+        let start = index;
+        if (member) {
+          while (start >= 2 && [".", "?."].includes(at(start - 1))) start -= 2;
+        }
+        if (!tokens.slice(start, pathEnd).some(({ line }) => isAddedLine(line))) continue;
+        fail(`${name}:${tokens[start].line}: ${sink} uses a dynamic path. ${guidance}`);
+        continue;
+      }
       if (!skillSinkMethods.has(sink) || !directArgument || !usesParameter(first) ||
           !tokens.slice(index, argument + 1).some(({ line }) => isAddedLine(line))) continue;
     } else {
@@ -325,7 +343,8 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAdd
         }
       }
     }
-    fail(`${name}:${tokens[index].line}: ${sink} uses a dynamic path. ${guidance}`);
+    const report = packaged ? warn : fail;
+    report(`${name}:${tokens[index].line}: ${sink} uses a dynamic path. ${guidance}`);
   }
 }
 
@@ -379,7 +398,7 @@ async function checkScriptSinks(repo, base, timeout, { fail, warn }, readScript,
     if (packaged || exempt) {
       isAddedLine = untracked.has(name) ? () => true : addedScriptLines(repo, base, timeout, name);
     }
-    lintScriptSinks(source.toString("utf8"), name, report, exempt, isAddedLine);
+    lintScriptSinks(source.toString("utf8"), name, fail, exempt, isAddedLine, warn);
   }
   return { durationMs: Math.round(performance.now() - start) };
 }

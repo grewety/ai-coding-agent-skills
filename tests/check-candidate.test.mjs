@@ -1449,6 +1449,55 @@ test("callback ranges exclude member access from the for-of brace heuristic", ()
   }
 });
 
+test("candidate preflight blocks added packaged opens and receiver writes across lines", async t => {
+  const { repo, put } = await fixture(t);
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: repo, windowsHide: true });
+  const script = "skills/workflows/example/scripts/io.mjs";
+  const baseline = [
+    'import fs, { promises, openSync as acquire } from "node:fs";',
+    'import { open } from "node:fs/promises";',
+    'await open(legacy);',
+    'await handle.writeFile(previous);',
+    'fs.openSync(path.join(',
+    '  root, original));',
+    '',
+  ].join("\n");
+  await put(script, baseline);
+  git("init", "--quiet");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Base");
+  const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+  const safe = baseline + [
+    '// open(file); handle.writeFile(data);',
+    'const text = "fs.openSync(file)";',
+    'await open("literal"); fs.openSync(0); fs.writeFile(2, data);',
+    'await promises.open(`fixed`);',
+    '',
+  ].join("\n");
+  await put(script, safe);
+  const sinks = result => result.failures.filter(({ check }) => check === "script_sast_sinks");
+  assert.deepEqual(sinks(await run()), []);
+  await put(script, safe.replace("original", "changed") + [
+    'await open(file, "r");',
+    'openSync(path.join(root, name), "r");',
+    'await promises.open(',
+    '  filePath, "w");',
+    'await handle.writeFile(data);',
+    'await state.handle',
+    '  .writeFile(',
+    '    bytes);',
+    'acquire("prefix" + suffix);',
+  ].join("\n"));
+  const result = await run();
+  assert.equal(result.checks.find(({ name }) => name === "script_sast_sinks")?.status, "failed");
+  assert.deepEqual(sinks(result).map(({ message }) => message.split(" uses")[0]), [
+    "5: openSync", "11: open", "12: openSync", "13: open", "15: writeFile", "16: writeFile", "19: openSync",
+  ].map(location => script + ":" + location));
+});
+
 test("candidate preflight warns only for added packaged script path wrappers", async t => {
   const { repo, put } = await fixture(t);
   const git = (...args) => execFileSync("git", [
@@ -1577,12 +1626,12 @@ test("candidate preflight warns only for added packaged script path wrappers", a
 
   const result = await run();
   const sinkCheck = result.checks.find(({ name }) => name === "script_sast_sinks");
-  assert.equal(sinkCheck?.status, "passed");
+  assert.equal(sinkCheck?.status, "failed");
   t.diagnostic(`Packaged wrapper sink check took ${sinkCheck.durationMs} ms`);
   const guidance = "Avoid adding dynamic-path filesystem wrappers or use the skill package's validated path or file helper.";
   const expected = [
-    [0, "readFileSync"], [1, "writeFile"], [2, "writeFileSync"], [3, "open"],
-    [4, "openSync"], [5, "createReadStream"], [6, "readFileSync"], [7, "readFile"],
+    [0, "readFileSync"], [1, "writeFile"], [2, "writeFileSync"],
+    [5, "createReadStream"], [6, "readFileSync"], [7, "readFile"],
     [9, "readFileSync"], [10, "readFile"], [12, "writeFileSync"],
     [15, "readFileSync"], [16, "readFileSync"], [17, "readFileSync"], [18, "readFileSync"],
     [19, "readFileSync"], [20, "readFileSync"], [22, "readFileSync"], [23, "readFileSync"],
@@ -1596,6 +1645,8 @@ test("candidate preflight warns only for added packaged script path wrappers", a
     [65, "readFileSync"],
   ].map(([offset, sink]) => `${script}:${firstWrapperLine + offset}: ${sink}`);
   expected.push(`${skill}/scripts/untracked.mjs:2: readFile`);
+  assert.deepEqual(result.failures.filter(({ check }) => check === "script_sast_sinks").map(({ message }) => message),
+    ["open", "openSync"].map((sink, i) => `${script}:${firstWrapperLine + 3 + i}: ${sink} uses a dynamic path. ${guidance}`));
   assert.deepEqual(sinkWarnings(result).map(({ message }) => message),
     expected.map(location => `${location} uses a dynamic path. ${guidance}`));
 });
