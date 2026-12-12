@@ -24,7 +24,6 @@ export function supervisorScriptPath(script, platform = process.platform) {
 
 export function supervisorWorkingDirectory(cwd, platform = process.platform) {
   return windowsLongPath(cwd, platform, 259);
-
 }
 
 export function supervisorExecutablePath(executable, platform = process.platform) {
@@ -336,12 +335,12 @@ export function auditClaudeStream(proc, runtime, assigned, probe, files) {
   const events = nativeEvents(utf8(proc.stdout), 3, 4096, "Partial native stream", "Invalid native stream size");
   const init = events[0];
   const end = events.at(-1);
-  const { session, model: expectedModel, version, maxTurns, maxBudgetUsd, direct, proofLevel, explicit } = runtime;
-  const { result, permission_denials: denials, num_turns: turns, total_cost_usd: cost, is_error: isError } = end;
-  need(events.every((event) => event?.session_id === session && !event.parent_tool_use_id) &&
+  const { session, model: expectedModel, version, maxTurns, maxBudgetUsd, direct, proofLevel, explicit } = runtime ?? {};
+  need(runtime && events.every((event) => event && event.session_id === session && !event.parent_tool_use_id) &&
     init.type === "system" && init.subtype === "init" && init.model === expectedModel &&
     init.claude_code_version === version && init.cwd === "/review" && init.permissionMode === "dontAsk",
     "Native stream identity mismatch");
+  const { result, permission_denials: denials, num_turns: turns, total_cost_usd: cost, is_error: isError } = end;
   need(Array.isArray(init.tools) && init.tools.length === 1 && init.tools[0] === "Read" &&
     [init.mcp_servers, init.skills, init.slash_commands].every(empty) &&
     Array.isArray(init.plugins) && init.plugins.every(builtinPlugin) &&

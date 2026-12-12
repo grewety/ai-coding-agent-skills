@@ -371,7 +371,6 @@ export function invocation({ config, executable, session, prompt, files, cwd, pr
   const scratch = path.dirname(cwd);
   const home = path.join(scratch, "home");
   const agySettingsPath = path.join(home, settingsFile);
-  const isolated = isolatedClients.has(client);
   const authentication = client === "agy" && nativeHome(authBinding) ? [] : authenticationInputs(reviewer);
   const authHome = environmentRoots && reviewerAuthHome(config, { env, excluded, scratch });
   const rootsSha256 = environmentRoots ? reviewerEnvironmentDigest(environmentRoots, config, authHome) : environmentRootsSha256;
@@ -539,6 +538,7 @@ export function auditPiStream(proc, runtime, assigned, probe, files, requirePara
   const payloadFields = ["role", "content", "timestamp"];
 
   for (const event of events.slice(2, -2)) {
+    need(event, "Unexpected Pi native stream event");
     const { message, toolCallId, toolName } = event;
     switch (event.type) {
       case "turn_start":

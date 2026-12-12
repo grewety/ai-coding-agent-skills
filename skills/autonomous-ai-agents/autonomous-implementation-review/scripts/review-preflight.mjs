@@ -88,8 +88,6 @@ export function verifyReviewContainmentPolicy(request, policy, command) {
   }
 }
 
-
-
 export async function trustedJson(file, excluded, privateFile = false) {
   need(absolute(file) && excluded.every((root) => separate(file, root)), "Trusted configuration overlaps the checkout or review records");
   const bytes = await readClosed(file, 65536);
@@ -650,6 +648,7 @@ export function simpleGitConfig(config) {
     const boolean = value === "true" || value === "false";
     switch (section) {
       case "core":
+        if (key === "bare" && value !== "false") return false;
         if (key === "repositoryformatversion") {
           if (value !== "0") return false;
           format = true;
