@@ -37,13 +37,13 @@ function touchesAddedLine(tokens, start, close, isAddedLine) {
 
 function collectDestructuredSinks(tokens, namespaces, direct) {
   const at = index => tokens[index]?.value;
-  function filesystemSource(start) {
+  function filesystemSource(start, runtimeOnly = false) {
     let cursor = start;
     let groups = 0;
     while (at(cursor) === "(" || at(cursor) === "await") {
       if (at(cursor++) === "(") groups++;
     }
-    if (namespaces.has(at(cursor))) {
+    if (!runtimeOnly && namespaces.has(at(cursor))) {
       cursor++;
     } else if (["require", "import"].includes(at(cursor)) && at(cursor + 1) === "(" &&
         fsModule.test(at(cursor + 2)) && at(cursor + 3) === ")") {
@@ -70,7 +70,7 @@ function collectDestructuredSinks(tokens, namespaces, direct) {
       const next = cleanupExpressionEnd(tokens, key);
       const method = unquote(at(key));
       const binding = at(key + 1) === ":" ? key + 2 : key;
-      if (at(binding) === "{") {
+      if (at(binding) === "{" && ["promises", "default"].includes(method)) {
         collect(binding + 1, cleanupExpressionEnd(tokens, binding + 1, /^}$/));
       } else if (blockingMethods.has(method) && identifier.test(at(binding))) {
         direct.set(at(binding), method);
@@ -80,7 +80,12 @@ function collectDestructuredSinks(tokens, namespaces, direct) {
   }
 
   for (let index = 0; index < tokens.length; index++) {
-    if (!["const", "let", "var"].includes(at(index)) || at(index + 1) !== "{") continue;
+    if (!["const", "let", "var"].includes(at(index))) continue;
+    const local = at(index + 1);
+    if (identifier.test(local) && at(index + 2) === "=" && filesystemSource(index + 3, true)) {
+      namespaces.add(local);
+    }
+    if (local !== "{") continue;
     const end = cleanupExpressionEnd(tokens, index + 2, /^}$/);
     if (at(end + 1) === "=" && filesystemSource(end + 2)) collect(index + 2, end);
   }

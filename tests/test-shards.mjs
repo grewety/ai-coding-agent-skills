@@ -454,7 +454,7 @@ export async function runTestFiles(filenames, args = [], {
 
   try {
     // Prevent Node options or preloads from changing test-file process isolation.
-    const env = isolatedRunnerEnvironment();
+    const env = childEnvironment(isolatedRunnerEnvironment());
     const parallelism = availableParallelism();
     const status = await runTests([`--test-concurrency=${parallelism <= 4 ? parallelism * 4 : Math.min(20, parallelism)}`, ...shardFiles], { env });
     if (timings) printTimings(timings, root);

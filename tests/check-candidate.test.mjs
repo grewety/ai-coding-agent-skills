@@ -1561,6 +1561,28 @@ test("packaged sink checks follow filesystem bindings and edits through the clos
   ].map(location => script + ":" + location));
 });
 
+test("runtime filesystem namespaces expose only supported nested sinks on added lines", () => {
+  const script = "skills/workflows/example/scripts/io.mjs";
+  for (const [declaration, pattern, alias, expected] of [
+    ['const fs = await import("node:fs");', "open: o", "o", 1],
+    ['const fs = require("fs");', "writeFile: w", "w", 1],
+    ["let fs = (await import('fs/promises'))", "open: o", "o", 1],
+    ["var fs = (require('node:fs/promises'))", "writeFile: w", "w", 1],
+    ['import fs from "fs";', "constants: { open: o }", "o", 0],
+    ['import fs from "fs";', '"constants": { open: o }', "o", 0],
+    ['import fs from "fs";', "promises: { writeFile: w }", "w", 1],
+    ['import fs from "fs";', '"default": { open: o }', "o", 1],
+    ['const fs = require("./service");', "open: o", "o", 0],
+  ]) {
+    const source = [declaration, "const { " + pattern + " } = fs;", alias + "(dynamic);"].join("\n");
+    for (const added of [false, true]) {
+      const failures = [];
+      lintScriptSinks(source, script, message => failures.push(message), false, line => added && line === 3);
+      assert.equal(failures.length, added ? expected : 0, source);
+    }
+  }
+});
+
 test("destructured sink aliases require a filesystem source and an added call", () => {
   const script = "skills/workflows/example/scripts/io.mjs";
   for (const [binding, expected] of [

@@ -6,11 +6,11 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  testChildEnvironment,
+  suiteHint, testChildEnvironment,
   assertBlacksmithWindowsReplayConfig, assertBlacksmithWindowsSeedGroups, assertShippedBlacksmithWindowsSeedGroups,
   blacksmithWindowsReplayCeilings, estimateShardFileDuration as shardDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
-import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings } from "./test-shards.mjs";
+import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings, runTestFiles } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { buildWindowsReviewFixture, prewarmWindowsReviewFixture, publishWindowsReviewFixture } from "./review-direct-fixture.mjs";
 import packageManifest from "../package.json" with { type: "json" };
@@ -871,6 +871,26 @@ test("the shard CLI lists comma-separated targeted files in caller order", () =>
   deepEqual(listedFiles("--files", files), targetedFiles);
 });
 
+test("native and Linux parallel workers apply childEnvironment after isolation", () => {
+  const stdout = runFixtureCode([
+    "for (const serial of [true, false]) {",
+    "  let calls = 0;",
+    "  const status = await runner.runTestFiles(['openspec-naming.test.mjs'], [], {",
+    "    serial, childEnvironment(env) {",
+    "      if ('GIT_SHARD_PROBE' in env) throw new Error('unfiltered environment');",
+    "      calls++;",
+    "      return env;",
+    "    },",
+    "  });",
+    "  if (status || calls !== 1) throw new Error('worker environment hook failed');",
+    "}",
+    "console.log('both runs passed');",
+  ].join("\n"), { GIT_SHARD_PROBE: "1" });
+  match(stdout, /both runs passed/);
+  // Verify the Linux-only launch even on hosts that take the native fallback.
+  match(runTestFiles.toString(), /const env = childEnvironment\(isolatedRunnerEnvironment\(\)\);[\s\S]*?\.\.\.shardFiles\], \{ env \}\)/);
+});
+
 test("Windows shard children find Git's shell without changing the parent environment", () => {
   const root = path.win32.join("C:", "Mock Git");
   const tools = path.win32.join("C:", "tools");
@@ -891,6 +911,26 @@ test("Windows shard children find Git's shell without changing the parent enviro
       deepEqual(testChildEnvironment(env, "win32", exists), env);
     }
   }
+});
+
+test("suite hints follow re-exports and dynamic imports and skip nonexistent helpers", async () => {
+  const sources = {
+    "star.test.mjs": 'export * from "./test-shards.mjs";',
+    "named.test.mjs": "export { runTestFiles as run } from './test-shards.mjs';",
+    "dynamic.test.mjs": 'const runner = await import("./test-shards.mjs");',
+    "comment.test.mjs": '// import("./test-shards.mjs")',
+  };
+  let reads = 0;
+  const read = file => {
+    reads++;
+    return sources[path.basename(file)];
+  };
+  const suites = Object.keys(sources);
+  equal(await suiteHint(suites, "typo.mjs", read), "");
+  equal(reads, 0);
+  equal(await suiteHint(suites, runnerFile, read),
+    ". Try --files tests/star.test.mjs,tests/named.test.mjs,tests/dynamic.test.mjs");
+  assertRejectedCli(["--file", "scripts/test-shards.mjs"], /^Unknown test filename: scripts\/test-shards\.mjs\s*$/);
 });
 
 test("targeting helpers rejects them and identifies registered importing suites", () => {
