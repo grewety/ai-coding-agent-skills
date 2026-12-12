@@ -8,7 +8,7 @@ Without a valid override, sharded native concurrency SHALL range from one to the
 
 - **WHEN** macOS sharding starts with three available CPUs without an override
 - **THEN** run up to three fixture processes concurrently
-- **AND** fixtures keep private home, temp and Git config paths
+- **AND** each fixture keeps private home, temp and Git config paths
 
 #### Scenario: Sharded macOS run on a larger host
 
@@ -27,7 +27,7 @@ Without a valid override, sharded native concurrency SHALL range from one to the
 
 ### Requirement: Unchanged serial and unsharded paths
 
-The runner SHALL use one fixture process with `--serial` and cap unsharded native runs at the lesser of four and available parallelism. Both SHALL ignore the override. The override SHALL NOT affect shard counts, duration estimates, job order or fixture isolation and applies only to effective per-file shard concurrency.
+The runner SHALL use one fixture process with `--serial` and cap unsharded native runs at the lesser of four and available parallelism. Both SHALL ignore the override. The override SHALL NOT affect configured shard counts, duration estimates, job order or fixture isolation and SHALL apply only to effective per-file shard concurrency.
 
 #### Scenario: Serial inventory
 
@@ -493,7 +493,7 @@ Each supported native matrix SHALL cover discovered `tests/*.test.mjs` files onc
 
 - **WHEN** a pull request or push uses either native route
 - **THEN** the selected matrix covers all files per OS
-- **AND** The required `verify` check fails if any selected job fails
+- **AND** the required `verify` check fails if any selected job fails
 
 #### Scenario: Complete trusted Blacksmith matrix
 
@@ -575,7 +575,7 @@ Each supported native matrix SHALL cover discovered `tests/*.test.mjs` files onc
 
 #### Scenario: Credit the hosted performance target
 
-- **WHEN** assessing hosted baselines (Waves 47, 48, 53–55, 56–59), hosted job targets (225 and 195 seconds, earlier 270 and 225 seconds) or the five-minute matrix target
+- **WHEN** assessing hosted baselines (Waves 47, 48, 53–55, 56–59), prior hosted job targets (225 and 195 seconds, earlier 270 and 225 seconds) or the five-minute matrix target
 - **THEN** credit only with comparable hosted wall timings for all required jobs
 - **AND** Wave 47: 2m19s–4m42s Windows, 3m03s–3m43s macOS
 - **AND** Wave 48: 2m09s–5m09s Windows, 2m08s–3m43s macOS
