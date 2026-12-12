@@ -30,7 +30,7 @@ Both roots MUST use portable AGENTS.md; track only portable instructions/IDs; pr
 ### Requirement: Distil verified closeout
 Wiki MUST verify integration/receipt/archive, keep ID, stamp shipment, promote only durable decisions; OpenSpec owns progress/specs/evidence
 #### Scenario: Verified release
-- WHEN immutable exact ID/commit/receipt/archive proof
+- WHEN immutable closeout proves exact ID/commit/receipt/archive
 - THEN stamp shipped/date/commit/receipt SHA-256; move to `briefs/shipped/YYYY-MM/<change_id>.md`; refresh derived dashboards, warranted durable decisions in decisions/
 #### Scenario: Repeated or interrupted closeout
 - WHEN replay/resume closeout
@@ -70,7 +70,7 @@ Wiki MUST ship portable runtime/hook, previewable init/project-add/upgrade
 - THEN per-project index/train/lanes/private bindings; trains in hot; doctor/reconcile; separate target preview, no silent edits
 #### Scenario: Preview, conflict or repeat
 - WHEN preview/existing files/repeat
-- THEN preview writes, keep unrelated content; explicit per-root consent: existing instructions/project/tracked edits; bar unsafe paths/ID conflicts; matching repeats idempotent
+- THEN preview writes, keep unrelated content; existing instructions/project/tracked edits only on explicit per-root consent; bar unsafe paths/ID conflicts; matching repeats idempotent
 #### Scenario: Upgrade an existing vault
 - WHEN upgrade
 - THEN preview/refresh runtime/adapter runbooks; keep projects/decisions/logs/private settings
@@ -97,7 +97,7 @@ Build MUST ship canonical scaffolder in delivery-wiki-starter.zip
 Starter/guide MUST orient humans/agents: repo/shared wiki/private records/per-stage grants
 #### Scenario: Navigate and choose a stage
 - WHEN starter README/getting-started
-- THEN <250-word intro, architecture/delivery/routing diagrams, relative Markdown links, intent-first routing/link details; copyable prompts mandate per-root preview/confirm (single-repo setup/optional multi-project wiki/reviewer qualification)
+- THEN <250-word intro, architecture/delivery/routing diagrams, relative Markdown links, explain intent-first routing/link details; copyable prompts mandate per-root preview/confirm (single-repo setup/optional multi-project wiki/reviewer qualification)
 #### Scenario: Check navigation and authority
 - WHEN strict static starter doc check
 - THEN check relative Markdown/change-ID wikilinks; mutable task state: OpenSpec tasks only
@@ -142,7 +142,7 @@ Reconcile MUST distinguish host-qualified queries/checkout availability/primary 
 - THEN flag drift despite filter
 #### Scenario: Relevant online references
 - WHEN online: declared active-brief refs & unrelated issues/PRs
-- THEN verify declared repo/ref state/PR branch/relevant HEAD; flag claimed branches' unlinked open PRs; no global issue/PR parity
+- THEN verify declared repo/ref state/PR branch/relevant HEAD; flag claimed branches' unlinked open PRs; no global issue/PR parity required
 
 ### Requirement: Keep hardening portable and verifiable
 CLI hardening MUST keep platform support/security baseline
@@ -154,7 +154,7 @@ CLI hardening MUST keep platform support/security baseline
 Deterministic wave-plan MUST offer project/Driver cap/JSON/prompt/help; check open Next/deps/pairwise overlap/parallel companions; recommend maximal safe disjoint capped waves; stable priorities/exact blockers/separate promotable wiki Later observations
 #### Scenario: Safe parallel wave
 - WHEN eligible Next: full metadata, met deps, no pairwise overlap
-- THEN recommend wave/separate observations per rule
+- THEN recommend wave/separate observations per wave-plan rule
 #### Scenario: Unsafe or incomplete inputs
 - WHEN eligible brief lacks safe pair or full scope/dep metadata
 - THEN option 1: top eligible sequential brief, exact overlap/missing field; no guesses
@@ -298,7 +298,7 @@ Doctor MUST flag missing Git author ID/deps, separate offline auth skip/online c
 - THEN flag missing ID/deps pre-dispatch
 #### Scenario: Conflicting next briefs
 - WHEN doctor/wave-plan lint: dep-independent Next skill/capability overlap
-- THEN warn pair/overlap; absent path vs declared new file with existing parent
+- THEN warn pair/overlap; separate absent path vs declared new file with existing parent
 #### Scenario: Shared category file
 - WHEN disjoint Next briefs share category file (`skills/<domain>/AGENTS.md` example)
 - THEN file overlap only, no skill package overlap
@@ -337,7 +337,7 @@ Wiki MUST store public-identity claim records/authors/committers at `claims/<cha
 - THEN enforce schema/time order/versioned TTLs: 2h working/publication, <=24h blocked. Independent remote clock/15min skew/explicit override if absent; Supervisor checks <=30m apart; failed renewals at risk until expiry
 #### Scenario: A claim needs recovery
 - WHEN claim expiry in Now/after unpublished shipment, revoke or Now end with push/open PR
-- THEN require operator card bound to observed OID/successor/branch/PR; log/recover pushes, reuse open PRs, rebuild local proof; auto-replace/log expired Parked/Later/Next leases only with no in-flight work
+- THEN require operator card bound to observed OID/successor/branch/PR; log/recover pushes, reuse open PRs, rebuild local proof; auto-replace/log only expired Parked/Later/Next leases without in-flight work
 
 ### Requirement: Roster-backed custody and publication
 Wiki MUST verify roster handles/brief owner on canonical default branch; Supervisor renews for holder; Drivers cannot claim
@@ -391,7 +391,7 @@ Wiki MUST check pause/checkout/budgets/circuits pre-advice on eligible Next disp
 - THEN no-op/0 model calls; explicit online authority for network reads
 #### Scenario: An operator requests a digest
 - WHEN daily/weekly digest requested
-- THEN stdout ledger; dated vault log: explicit write authority
+- THEN stdout ledger; dated vault log only with explicit write authority
 
 ### Requirement: Trusted public GitHub issue intake
 Intake MUST offer read-only offline replay/opt-in live; verify project approver account pins; require trusted current label event or unedited approval comment at/after latest issue edit; match supplied hash prefix to canonical title+body SHA-256; issue text: sanitized display data only.
@@ -404,15 +404,15 @@ Intake MUST offer read-only offline replay/opt-in live; verify project approver 
 #### Scenario: Quarantine unverified or sparse intake
 
 - WHEN unverified approval, replay, active trusted hold or absent concrete details and approved scope
-- THEN writes keep new briefs in Later; distinguish missing details from triage
+- THEN writes SHALL keep new briefs in Later; distinguish missing details from triage
 
 #### Scenario: Preserve bindings and reject stale promotion
 
 - WHEN bound issue closed/held or live hash differs from brief pin
-- THEN report condition, keep brief intact
+- THEN intake SHALL report condition and keep brief intact
 - AND promotion/wave selection MUST require current live eligibility
 
 #### Scenario: Bound intake writes
 
 - WHEN eligible issues exceed requested cap
-- THEN <= cap new invariant-named brief files; keep existing issue bindings
+- THEN intake SHALL create <= cap new invariant-named brief files and keep existing issue bindings
