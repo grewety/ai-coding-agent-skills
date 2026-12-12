@@ -1,3 +1,5 @@
+import { claudeReadTurnBytes, packetBytes, packetIdentity } from "./run-implementer.mjs";
+export { packetBytes, packetIdentity };
 import path from "node:path";
 import { legacyReviewIdentity } from "./worker-handoff.mjs";
 import { acceptConvergenceReview, convergencePacket } from "./orchestration-core.mjs";
@@ -17,16 +19,6 @@ export { reviewPrompt, validateExportHostPaths } from "./review-schemas.mjs";
 
 export function admitDirectReceipt(request, context, report, index, reference, packet, options) {
   return admitReceipt(request, context, report, index, reference, packet, options);
-}
-
-export function packetIdentity(prepared, index, session) {
-  const packet = prepared.manifest.packets[index];
-  const inventory = new Map(prepared.manifest.files.map((entry) => [entry.name, entry]));
-  return { session, inventorySha256: hash(jsonBytes(packet.paths.map((name) => inventory.get(name)))) };
-}
-
-export function packetBytes(prepared, index) {
-  return new Map(prepared.manifest.packets[index].paths.map((name) => [name, prepared.files.get(name)]));
 }
 
 export function directPacketPrompt(request, context, prepared, index, session, settings, maxBudgetUsd, proofLevel, legacyCitations = false) {
@@ -408,24 +400,6 @@ export function directReviewArtifacts({ directory, request, expect, launches, sc
     files: [...Object.entries(files), ["request.md", requestBytes], ["result.json", resultBytes]]
       .map(([name, bytes]) => describe(name, bytes)) });
   return { coverage, proof, runtime, reviewerExecution, handoff, approach, result, files, status };
-}
-
-function claudeReadTurnBytes(files) {
-  let total = 0;
-  for (const [name, bytes] of files) {
-    const filePath = "/review/" + name;
-    const content = utf8(bytes);
-    const lines = content.split("\n");
-    const width = Math.max(6, String(lines.length).length);
-    const numbered = lines.map((line, index) => String(index + 1).padStart(width) + "\t" + line).join("\n");
-    const id = "toolu_" + "0".repeat(64);
-    total += Buffer.byteLength(JSON.stringify([
-      { role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: filePath } }] },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: numbered }],
-        tool_use_result: { type: "text", file: { filePath, content, startLine: 1, numLines: lines.length, totalLines: lines.length } } },
-    ]));
-  }
-  return total;
 }
 
 export function checkPacketInputs(request, prepared, config, limits) {

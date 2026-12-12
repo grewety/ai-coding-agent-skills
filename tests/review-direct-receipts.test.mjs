@@ -17,6 +17,25 @@ import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture
 
 const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
 
+import * as packetChecks from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/run-implementer.mjs";
+import { packetIdentity, packetBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+
+test("packet identity and Read cost use only assigned bytes", () => {
+  assert.strictEqual(packetIdentity, packetChecks.packetIdentity);
+  assert.strictEqual(packetBytes, packetChecks.packetBytes);
+  const bytes = Buffer.from("one\ntwo");
+  const entry = { name: "a", bytes: bytes.length, sha256: hash(bytes) };
+  const prepared = { manifest: { files: [{ name: "b" }, entry], packets: [{ paths: ["a"] }] },
+    files: new Map([["b", Buffer.from("excluded")], ["a", bytes]]) };
+  assert.deepEqual(packetIdentity(prepared, 0, "session"), { session: "session", inventorySha256: hash(jsonBytes([entry])) });
+  const assigned = packetBytes(prepared, 0);
+  assert.deepEqual(assigned, new Map([["a", bytes]]));
+  assert.equal(packetChecks.claudeReadTurnBytes(assigned), 484);
+  assert.throws(() => packetIdentity(prepared, 1, "session"), TypeError);
+  assert.throws(() => packetBytes(prepared, 1), TypeError);
+  assert.throws(() => packetChecks.claudeReadTurnBytes(new Map([["a", Buffer.from([255])]])), TypeError);
+});
+
 test("receipt and orchestration exports retain the same schema checks", () => {
   assert.equal(reviewPrompt, schemas.reviewPrompt);
   assert.equal(createReviewValidation, schemas.createReviewValidation);

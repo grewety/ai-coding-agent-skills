@@ -4,7 +4,7 @@ import { piReviewer } from "./agent-role-adapters.mjs";
 import { need } from "./role-config.mjs";
 import { equal, fields, relative, replyLimit, text, utf8, uuid } from "./review-schemas.mjs";
 import { codexThread, nonnegativeInteger } from "./run-implementer.mjs";
-export { codexThread, extractCostTelemetry, extractTokenTelemetry, nonnegativeInteger } from "./run-implementer.mjs";
+export { boundModel, evidenceForReport, codexThread, extractCostTelemetry, extractTokenTelemetry, nonnegativeInteger } from "./run-implementer.mjs";
 
 const nonemptyText = (value) => typeof value === "string" && value.trim().length > 0;
 
@@ -289,37 +289,6 @@ export function reviewAnswer(events, format, { cwd, session } = {}) {
       (event.type !== "text" || typeof event.part?.text === "string") &&
       (event.part?.sessionID === undefined || event.part.sessionID === nativeSession)), "Unexpected OpenCode or Kilo session, tool, or output");
   return { answer: answer.map((event) => event.part.text).join(""), nativeSession, messageId: part.messageID };
-}
-
-export function evidenceForReport(format, { nativeSession: session, model, provider, messageId, answer }) {
-  switch (format) {
-    case "text":
-      return [{ report: answer }];
-    case "codex-json":
-      return [{ type: "thread.started", thread_id: session },
-        { type: "item.completed", item: { type: "agent_message", text: answer } }, { type: "turn.completed" }];
-    case "hermes-json":
-      return [{ type: "system", subtype: "init", session_id: session, model },
-        { type: "result", session_id: session, exit_code: 0, text: answer }];
-    case "agy-json": {
-      const conversation = { conversation_id: session };
-      return [{ event: "init", ...conversation, init: { cwd: "/review", permission_mode: "strict", model } },
-        { event: "step_update", step_update: { ...conversation, step_type: "agent_response", state: "DONE", text_delta: answer } },
-        { event: "result", result: { ...conversation, status: "SUCCESS", num_turns: 1, response: answer } }];
-    }
-    case "pi-json":
-      return [{ type: "session", id: session, cwd: "/review" },
-        { type: "message_end", message: { role: "assistant", stopReason: "stop", model, provider, content: [{ type: "text", text: answer }] } },
-        { type: "agent_settled", aborted: false }];
-    case "opencode-json":
-      return [{ type: "text", sessionID: session, part: { messageID: messageId, text: answer } },
-        { type: "step_finish", sessionID: session, part: { messageID: messageId, reason: "stop" } }];
-  }
-}
-
-export function boundModel(observed, model) {
-  return observed.model === undefined || observed.model === model ||
-    (observed.provider !== undefined && `${observed.provider}/${observed.model}` === model);
 }
 
 export function codexFinalMessage(stdout) {

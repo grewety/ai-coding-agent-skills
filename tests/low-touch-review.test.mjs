@@ -34,6 +34,22 @@ const optIn = (fields) => readLowTouchPolicy(`<!-- openspec-low-touch: ${JSON.st
 const digest = "a".repeat(64);
 const sha = "b".repeat(40);
 
+import { checkReviewGrants } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
+
+test("automatic execution binds the review grant to the request and ledger", () => {
+  const scope = { change: "sample", phase: "execution", requestSha256: "a".repeat(64) };
+  const identityPin = "b".repeat(64);
+  const grant = { ...scope, kind: "contained-review-phase", verified: true, reference: "phase-1",
+    policyRevision: "main", ledgerIdentity: identityPin, authorityReference: "execution-1" };
+  const options = { scope, phase: scope.phase, mode: "candidate", request: { policy: { parent: "main" } },
+    expect: {}, authority: { mode: "auto-approved" }, grant, executionReference: "execution-1", identityPin };
+  assert.equal(checkReviewGrants(options), true);
+  assert.throws(() => checkReviewGrants({ ...options, identityPin: "bad" }), /ledgerIdentity/);
+  assert.throws(() => checkReviewGrants({ ...options, grant: { ...grant, requestSha256: "bad" } }), /exact scope/);
+  assert.throws(() => checkReviewGrants({ ...options, mode: "approach", phase: "planning",
+    standalone: true, extensionFiles: {} }), /automatic candidate execution/);
+});
+
 test("review entrypoints preserve helper identity", () => {
   assert.equal(reviewSpendScope, schemas.reviewSpendScope);
   for (const name of ["citationPacket", "citationPostimage", "checkCitationCoverage", "relocatedPlan"]) {

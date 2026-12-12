@@ -1,3 +1,4 @@
+import { text, verifyGrant } from "./review-schemas.mjs";
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 import { absolute, digest, equal, fields, git, hash, jsonBytes, need, normalizeTasks, parseStrictJson, planFiles,
@@ -315,4 +316,34 @@ export async function loadAuthority(entry, repository) {
     inference.expiresAt <= grant.expiresAt, "Independent single-run inference authority differs");
   await privateDirectory(path.dirname(r.evidenceRoots[0]));
   return { approval, grant, inference, prospective };
+}
+
+export function checkReviewGrants({ expect, authority, standalone, grant, identityPin, scope, request, mode, phase,
+  executionReference, explicitGrant, retryGrant, extensionFiles }) {
+  need(!expect.explicit || authority.mode === "explicit", "Explicit reviewer binding requires an exact single-run grant");
+  if (!standalone) {
+    fields(grant, ["kind", "verified", "reference", "change", "phase", "policyRevision", "requestSha256", "authorityReference",
+      ...(identityPin ? ["ledgerIdentity"] : [])], "review phase grant");
+    need(!identityPin || grant.ledgerIdentity === identityPin, "Review phase grant ledgerIdentity differs from retained inputs");
+    need(grant.kind === "contained-review-phase" && grant.verified === true && text(grant.reference) &&
+      grant.change === scope.change && grant.phase === scope.phase && grant.policyRevision === request.policy.parent &&
+      grant.requestSha256 === scope.requestSha256 &&
+      grant.authorityReference === (mode === "approach" ? request.snapshot.authority.reference :
+        phase === "execution" ? executionReference : request.policy.finishReference) &&
+      text(grant.authorityReference) && grant.reference !== grant.authorityReference,
+    "Review is outside the authorized phase or its exact scope");
+  }
+  if (authority.mode === "explicit") {
+    verifyGrant(explicitGrant, "contained-review-single-run", scope);
+    need(explicitGrant.reference !== grant?.reference && explicitGrant.reference !== grant?.authorityReference,
+      "Single-run authority must be separate from phase authority");
+  } else need(explicitGrant === undefined, "Use the explicit per-run mode for a single-run grant");
+  if (retryGrant !== undefined) {
+    verifyGrant(retryGrant, "contained-review-retry", scope);
+    need(![grant?.reference, grant?.authorityReference, explicitGrant?.reference].includes(retryGrant.reference),
+      "Retry authority must be separate");
+  }
+  const isExecution = scope.phase === "execution" && mode === "candidate" && authority.mode === "auto-approved";
+  need(!extensionFiles || isExecution, "Review extension requires automatic candidate execution");
+  return isExecution;
 }

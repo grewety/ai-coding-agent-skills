@@ -82,7 +82,7 @@ export function scanExport(name, bytes) {
 
 // Handoff paths and literal strings have different constraints from review exports.
 const text = (v) => typeof v === "string" && v.trim().length > 0;
-const list = (v) => Array.isArray(v) && v.every(text);
+const artifactList = (v) => Array.isArray(v) && v.every(text);
 const artifactObject = (v) => v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 function keys(value, names, label) {
   need(artifactObject(value) && Object.keys(value).length === names.length && names.every((n) => Object.hasOwn(value, n)), `Invalid ${label} schema fields`);
@@ -93,7 +93,7 @@ function artifactAbsolute(p) {
   need(clean(p) && path.isAbsolute(p) && path.normalize(p) === p, "Unsafe absolute artifact path");
   return p;
 }
-export { text as artifactText, list as artifactList, artifactObject, keys as artifactKeys, artifactRelative, artifactAbsolute };
+export { text as artifactText, artifactList, artifactObject, keys as artifactKeys, artifactRelative, artifactAbsolute };
 
 function inventory(inputs) {
   need(artifactObject(inputs) && Object.keys(inputs).length > 0 && Object.entries(inputs).every(([p, h]) => artifactRelative(p) && digest(h)), "Invalid input/output hash inventory");
@@ -119,7 +119,7 @@ export function validateRequest(r) {
     catch { validatePlanningInputs(id.change, id.inputs, undefined, true); }
   }
   need(text(r.outcome) && text(r.stop), "Missing outcome/stop");
-  for (const field of ["acceptance", "scope", "nonGoals", "restrictions", "evidenceRoots", "requiredEvidence"]) need(list(r[field]) && r[field].length > 0 && new Set(r[field]).size === r[field].length, `Missing or duplicate ${field}`);
+  for (const field of ["acceptance", "scope", "nonGoals", "restrictions", "evidenceRoots", "requiredEvidence"]) need(artifactList(r[field]) && r[field].length > 0 && new Set(r[field]).size === r[field].length, `Missing or duplicate ${field}`);
   r.evidenceRoots.forEach(artifactAbsolute);
   need(r.requiredEvidence.includes("native.txt") && r.requiredEvidence.includes("lifecycle.jsonl") && r.requiredEvidence.every(artifactRelative), "Missing required native/lifecycle evidence");
   const { authority, budget, restrictions, mutablePaths } = r;
@@ -382,4 +382,108 @@ export function reviewManifest(request, files, packets, deduplicatedAttachments,
   need(packets.every(({ paths }) => paths.length <= 96 && bytesIn(files, paths) <= 512 * 1024),
     "Whole packet Read budget exceeded");
   return { manifest, files };
+}
+
+export const count = (value) => Number.isSafeInteger(value) && value >= 0;
+export const list = (value) => Array.isArray(value) && value.length > 0 && value.every(text);
+export const sameInputs = (a, b) => a && b && JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+
+export function planningCorrection({ goal, frozen, finding, currentInputs, authorizedPaths, cumulativeCycles, repeated, contradictory, cycleAuthorization }) {
+  const result = { action: "operator-disposition", goal, cumulativeCycles, finding: { ...structuredClone(finding), blocking: true } };
+  if (!text(goal) || frozen !== false || finding?.classification !== "routine" || !text(finding.id) ||
+      !sameInputs(finding.inputs, currentInputs) || !text(finding.evidence)) return result;
+  if (repeated !== false || contradictory !== false ||
+      (cumulativeCycles !== null && (!count(cumulativeCycles) || cumulativeCycles >= 8))) return result;
+  if (finding.disposition === "unfounded" && text(finding.reason)) {
+    return { ...result, action: "retain-unfounded", finding: { ...result.finding, blocking: false } };
+  }
+  if (!text(finding.remedy) || !list(finding.paths) || !Array.isArray(authorizedPaths) ||
+      !finding.paths.every((name) => authorizedPaths.includes(name))) return result;
+  if (cumulativeCycles === null) {
+    if (cycleAuthorization?.verified !== true || !text(cycleAuthorization.reference) ||
+        cycleAuthorization.findingId !== finding.id || !sameInputs(cycleAuthorization.inputs, currentInputs)) return result;
+  }
+  return { ...result, action: "apply-validate-review", cumulativeCycles: cumulativeCycles === null ? null : cumulativeCycles + 1,
+    cycleAuthorization: cumulativeCycles === null ? structuredClone(cycleAuthorization) : null };
+}
+
+export function evidenceForReport(format, { nativeSession: session, model, provider, messageId, answer }) {
+  switch (format) {
+    case "text":
+      return [{ report: answer }];
+    case "codex-json":
+      return [{ type: "thread.started", thread_id: session },
+        { type: "item.completed", item: { type: "agent_message", text: answer } }, { type: "turn.completed" }];
+    case "hermes-json":
+      return [{ type: "system", subtype: "init", session_id: session, model },
+        { type: "result", session_id: session, exit_code: 0, text: answer }];
+    case "agy-json": {
+      const conversation = { conversation_id: session };
+      return [{ event: "init", ...conversation, init: { cwd: "/review", permission_mode: "strict", model } },
+        { event: "step_update", step_update: { ...conversation, step_type: "agent_response", state: "DONE", text_delta: answer } },
+        { event: "result", result: { ...conversation, status: "SUCCESS", num_turns: 1, response: answer } }];
+    }
+    case "pi-json":
+      return [{ type: "session", id: session, cwd: "/review" },
+        { type: "message_end", message: { role: "assistant", stopReason: "stop", model, provider, content: [{ type: "text", text: answer }] } },
+        { type: "agent_settled", aborted: false }];
+    case "opencode-json":
+      return [{ type: "text", sessionID: session, part: { messageID: messageId, text: answer } },
+        { type: "step_finish", sessionID: session, part: { messageID: messageId, reason: "stop" } }];
+  }
+}
+
+export function boundModel(observed, model) {
+  return observed.model === undefined || observed.model === model ||
+    (observed.provider !== undefined && `${observed.provider}/${observed.model}` === model);
+}
+
+export function packetIdentity(prepared, index, session) {
+  const packet = prepared.manifest.packets[index];
+  const inventory = new Map(prepared.manifest.files.map((entry) => [entry.name, entry]));
+  return { session, inventorySha256: hash(jsonBytes(packet.paths.map((name) => inventory.get(name)))) };
+}
+
+export function packetBytes(prepared, index) {
+  return new Map(prepared.manifest.packets[index].paths.map((name) => [name, prepared.files.get(name)]));
+}
+
+export function claudeReadTurnBytes(files) {
+  let total = 0;
+  for (const [name, bytes] of files) {
+    const filePath = "/review/" + name;
+    const content = utf8(bytes);
+    const lines = content.split("\n");
+    const width = Math.max(6, String(lines.length).length);
+    const numbered = lines.map((line, index) => String(index + 1).padStart(width) + "\t" + line).join("\n");
+    const id = "toolu_" + "0".repeat(64);
+    total += Buffer.byteLength(JSON.stringify([
+      { role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: filePath } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: numbered }],
+        tool_use_result: { type: "text", file: { filePath, content, startLine: 1, numLines: lines.length, totalLines: lines.length } } },
+    ]));
+  }
+  return total;
+}
+
+export function localFixInputs(request, oldTree, newTree, entries, diff, files, parents, { fixPaths, fixPostimages, text }) {
+  const { snapshot: { target, plan, localFix: { parent, impacted, declaration: attachment } }, worker: w } = request;
+  const { change } = w.identity;
+  need(equal(parents, [target, parent]), "Local fix is not a direct child of its reviewed parent");
+  const names = fixPaths(w, oldTree, newTree, entries, impacted,
+    "Local fix changed an unapproved path, mode, topology or more than three files",
+    "Local fix impacted inventory conflicts with the diff");
+  const declaration = parseStrictJson(files.get("context/" + attachment));
+  fields(declaration, ["schemaVersion", "change", "plan", "parent", "head", "files", "edges", "impacted", "postimages", "dispositions"], "local fix declaration");
+  const { schemaVersion, dispositions, head, edges, postimages } = declaration;
+  need(schemaVersion === 1 && declaration.change === change && declaration.plan === plan &&
+    declaration.parent === parent && head === target && equal(declaration.files, names) &&
+    equal(edges, [{ revision: target, files: names, patch: diff }]) && equal(declaration.impacted, impacted) &&
+    equal(postimages, fixPostimages(names, impacted, newTree)) &&
+    Array.isArray(dispositions) && dispositions.length >= 1 && dispositions.length <= 2 &&
+    dispositions.every((item) => {
+      fields(item, ["finding", "disposition", "evidence"], "local fix disposition");
+      return item.disposition === "fixed" && text(item.evidence);
+    }), "Local fix declaration, postimages or dispositions differ from the packet");
+  return declaration;
 }
