@@ -61,7 +61,10 @@ function checkAgentLimits(repo, fail, read) {
     if (lstatSync(safePath(repo, file), { throwIfNoEntry: false })) files.push(file);
   }
   for (const file of files.sort()) {
-    const source = read(repo, file).replace(/\s+/g, " ");
+    const raw = read(repo, file);
+    const source = raw.replace(/\s+/g, " ");
+    const stale = source.match(/\b(?:42,?000|(?:41|37|38),?500|42\s*KB|(?:41|37|38)\.5\s*KB)\b/i);
+    if (stale) fail(`${file}: stale cap ${stale[0]}`);
     for (const limit of required.get(file) ?? []) {
       if (!new RegExp(limit + "\\b", "i").test(source)) fail(`${file}: missing required limit ${limit}`);
     }
@@ -72,11 +75,11 @@ function checkAgentLimits(repo, fail, read) {
       if (!allowed.includes(count)) fail(`${file}: invalid package limit "${phrase}", expected ${allowed.join(" or ")}`);
     }
     const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:,\d{3})?)\b/gi;
-    for (const clause of source.split(/[.;]\s+/)) {
-      // Standalone directives and legacy caps also occur without a script subject.
-      if (!/\bscripts?\b/i.test(clause) && !/^(?:[-*] )?(?:warn|fail|legacy cap)/i.test(clause)) continue;
-      const stale = clause.match(/\b(?:42,?000|(?:41|37|38),?500|42\s*KB|(?:41|37|38)\.5\s*KB)\b/i);
-      if (stale) fail(`${file}: stale cap ${stale[0]}`);
+    const boundary = /[.;](?:\s+|$)|\r?\n[ \t]*(?:\r?\n|(?=(?:#{1,6}|[-*+]|\d+[.)])\s))/;
+    for (const part of raw.split(boundary)) {
+      const clause = part.replace(/\s+/g, " ");
+      const nonScript = /\b(?:specs?|projected|projection|archive|SKILL\.md|characters?)\b/i.test(clause);
+      if (nonScript && !/\bscripts?\b/i.test(clause)) continue;
       for (const [, label, value] of clause.matchAll(thresholds)) {
         const expected = /^warn/i.test(label) ? scriptWarning : scriptMaximum;
         if (Number(value.replace(",", "")) !== expected) {

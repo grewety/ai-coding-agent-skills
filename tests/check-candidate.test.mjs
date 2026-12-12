@@ -1726,7 +1726,7 @@ test("the static gate checks root and category AGENTS.md package and script limi
   const operations = "skills/delivery-operations/AGENTS.md";
   for (const file of ["AGENTS.md", operations]) {
     const original = await readFile(path.join(repo, file), "utf8");
-    await put(file, original + "\nSpec headroom warning at 38,250 bytes.\n");
+    await put(file, original + "\nSpec headroom warning at 38,250 bytes.\nFail above 36,000 bytes for specs.\n");
   }
   const limits = "Wiki at most 42 files. Supervisor at most 23 files or at most 25 files.";
   await put(operations, (await readFile(path.join(repo, operations), "utf8")) + limits);
@@ -1743,6 +1743,10 @@ test("the static gate checks root and category AGENTS.md package and script limi
     [reviewer, "46,000", "50,000"],
     [reviewer, "50,000", "49,000"],
     [other, "No numeric limits here.", "Warn at 47,000 bytes."],
+    [other, "No numeric limits here.", "Keep OpenSpec Delivery files at most 42,000 bytes."],
+    [other, "No numeric limits here.", "Each helper stays under 42 KB."],
+    [other, "No numeric limits here.", "# Limits\n- Warn at 47,000 bytes."],
+    [other, "No numeric limits here.", "- Spec limits\n- Warn at\n  47,000 bytes."],
     [other, "No numeric limits here.", "Legacy cap of 41,500 bytes."],
     [other, "No numeric limits here.", "Legacy cap of 37,500 bytes."],
     [other, "No numeric limits here.", "Legacy cap of 38,500 bytes."],

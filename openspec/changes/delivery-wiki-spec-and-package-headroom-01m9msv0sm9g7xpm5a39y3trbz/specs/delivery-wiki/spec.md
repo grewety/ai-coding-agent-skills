@@ -16,7 +16,7 @@ Both roots SHALL use portable AGENTS.md; track only portable guidance/IDs; check
 - THEN verify canonical peer root/registration/two-way links; same notes/lane/brief flow; reuse matches
 #### Scenario: Untrusted or conflicting discovery
 - WHEN absent/stale/tracked link or peer repo/project clash
-- THEN keep roots; check pre-write; links grant no authority
+- THEN keep roots; check pre-write; links grant no authority/execution
 
 ### Requirement: Keep release lanes and stable brief identity
 1-page `briefs/{now,next,later,parked}` & `briefs/shipped/YYYY-MM` SHALL keep lowercase ULID name on move/propose/issue/ship
@@ -127,7 +127,7 @@ Overlap SHALL check ID/all proved matching proposals incl. canonical spec paths;
 - THEN reject; no vault-only fallback
 #### Scenario: Multiple matching worktrees
 - WHEN proved proposals differ by tree
-- THEN reject or demand explicit pick regardless of order
+- THEN reject or need explicit authoritative pick; order grants no authority
 #### Scenario: Spec scope and path scope overlap
 - WHEN scope_specs meets `openspec/specs/<capability>/` edit
 - THEN flag overlap
@@ -397,7 +397,7 @@ Wiki SHALL check roster handles/brief owner on canonical default branch; Supervi
 - THEN recheck custody/deps online now; bar lost/unproved custody
 
 ### Requirement: Claim observations and refusals
-Expose brief-claim/canonical remote single-branch mirror with coverage/time. Online paths SHALL use separate network runner
+Expose brief-claim/canonical remote single-branch mirror with explicit coverage/time. Online paths SHALL use separate network runner
 #### Scenario: Read commands inspect custody
 - WHEN reconcile/doctor/overlap-check/recap/wave-plan
 - THEN default mirrors; online opt-in refresh only; ledger/target proof fresh 15min. Separate fresh absence/partial proof; flag foreign path appends/expired wave claims/stale recaps; omit live foreign claims
@@ -415,7 +415,7 @@ Include all internal modules in skill/npm/starter vault. Scripts SHALL be ≤50,
 - THEN accept, preview new managed modules, resolve unowned clashes pre-write
 
 ### Requirement: Offline host discovery
-Wiki/npm CLIs SHALL list local tools/multiplexers/SSH agent/project registry/standalone defaults/private-note compliance/checks. Read-only/offline; bounded direct version calls, sanitized host config summary only
+Wiki/npm CLIs SHALL report versioned local inventory: tools/multiplexers/SSH agent/project registry/standalone defaults/private-note compliance/checks. Read-only/offline; bounded direct version calls, sanitized host config summary only
 #### Scenario: Inspect a local vault
 - WHEN env-probe --json
 - THEN schema v1/null workspace/project worktree policies; no bindings from tracked/linked private notes; prove Worktrunk/Herdr plugins by version; skip WindowsApps aliases
@@ -478,4 +478,4 @@ Intake SHALL offer offline read-only replay/opt-in live; check project approver 
 #### Scenario: Bound intake writes
 
 - WHEN eligible issues exceed cap
-- THEN intake SHALL create <= cap invariant-named briefs, keep bindings
+- THEN intake SHALL create <= cap new invariant-named brief files, keep existing issue bindings
