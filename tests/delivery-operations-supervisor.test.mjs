@@ -1232,6 +1232,73 @@ fixtureTest("linked wiki surfaces private runtime state and gates on both primar
   assert.throws(() => plan("--project", "alpha"), /alpha stale or orphaned worktree registration/);
 });
 
+fixtureTest("wave-recap scopes drift to shipped specs and stages only unique confirmed citations", async (t) => {
+  const { root, repo, vault, invoke, put } = await waveFixture(t);
+  for (const key of ["alpha", "beta", "other"]) {
+    const dir = "openspec/specs/" + key;
+    await mkdir(path.join(repo, dir), { recursive: true });
+    await write(repo, dir + "/spec.md", "See `src.mjs` and guide.md.\n");
+  }
+  await write(repo, "src.mjs", "export const active = true;\n");
+  await write(repo, "guide.md", "Usage\n");
+  gitIn(repo, "add", ".");
+  commitFixture(repo);
+  const ship = (slug, scope_specs) => put(slug, { scope_specs, lane: "shipped", status: "shipped" },
+    { lane: "shipped/2026-01" });
+  const shipped_change_ids = [await ship("one", "beta, none, alpha"), await ship("two", "alpha")];
+  await ship("unrelated", "other");
+  const header = { schema_version: 1, project: "alpha", wave_id: "audit" };
+  const log = JSON.stringify({ ...header, events: [], complete: true });
+  await write(root, "log.json", log);
+  const record = { ...header, date, state: "completed", shipped_change_ids,
+    friction_log: { source: "log.json", sha256: digest(log) } };
+  const save = () => write(root, "wave.json", JSON.stringify(record));
+  await save();
+  const recap = (...args) => JSON.parse(invoke("wave-recap", "--project", "alpha",
+    "--wave-record", "wave.json", "--evidence-root", root, ...args));
+  const { requests } = recap().drift;
+  assert.deepEqual(requests.map((r) => r.capability), ["alpha", "beta"]);
+  assert.deepEqual(requests[0].paths, ["guide.md", "src.mjs"]);
+  assert.equal(recap("--all-specs").drift.requests.length, 3);
+  assert.throws(() => recap("--write-recap"), /Incomplete drift coverage/);
+  const results = requests.map(({ request_id }) => ({ request_id, findings: [] }));
+  const submit = async (...flags) => {
+    await write(root, "results.json", JSON.stringify(results));
+    return recap("--findings", "results.json", ...flags);
+  };
+  const later = path.join(vault, "projects/alpha/briefs/later");
+  const files = async () => (await readdir(later)).filter((name) => name.endsWith(".md"));
+  assert.deepEqual((await submit("--write-briefs")).candidates, []);
+  assert.deepEqual(await files(), []);
+  const finding = { key: "disabled", type: "contradiction", confirmed: true, summary: "Default differs",
+    citations: [requests[0].spec + ":1", "../src.mjs:1"] };
+  results[0].findings.push(finding);
+  await assert.rejects(submit("--write-briefs"), /Invalid drift citation/);
+  finding.citations[1] = "src.mjs:1";
+  results[0].findings.push(finding, { ...finding, key: "maybe", confirmed: false });
+  assert.equal((await submit()).candidates.length, 1);
+  assert.deepEqual(await files(), []);
+  const final = await submit("--write-recap", "--write-briefs");
+  assert.equal(final.provisional_hints.length, 0);
+  assert.deepEqual(JSON.parse(await read(vault, "logs/wave-recaps/alpha/audit.json")), final);
+  const [name] = await files();
+  assert.match(await read(later, name), /drift_key: alpha\/disabled/);
+  for (const lane of ["later", "next", "now"]) {
+    if (lane !== "later") {
+      const target = path.join(later, "..", lane, name);
+      await rename(path.join(later, "..", lane === "next" ? "later" : "next", name), target);
+      await writeFile(target, (await readFile(target, "utf8")).replace(/lane: .*/, "lane: " + lane));
+    }
+    record.wave_id = "audit-" + lane;
+    await save();
+    await assert.rejects(submit("--write-briefs"), /Unexpected drift response/);
+    recap().drift.requests.forEach(({ request_id }, i) => { results[i].request_id = request_id; });
+    await submit("--write-briefs");
+    assert.equal((await files()).length, lane === "later" ? 1 : 0);
+  }
+  assert.equal(gitIn(repo, "status", "--porcelain"), "");
+});
+
 testWaveTrain({
   test: fixtureTest,
   async loadWiki(script) {

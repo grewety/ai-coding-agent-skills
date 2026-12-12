@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add scoped spec drift review at wave closeout in `wiki-delivery-sync` 1.17.0
+  and `release-train-supervisor` 1.15.0 (`delivery-operations` 1.24.0).
+  Confirmed, cited findings can become deduplicated Later briefs.
+
 - Check every packaged `SKILL.md` for size during candidate preflight. Warn at
   20,400 bytes and fail above 24,000 bytes, with a fail-only ceiling of
   30,154 bytes for `openspec-delivery`.
