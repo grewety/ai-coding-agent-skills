@@ -1,5 +1,4 @@
-import { relocatedPlan } from "./review-direct-worktree.mjs";
-import { reviewDiff } from "./review-direct-supervisor.mjs";
+import { relocatedPlan, reviewDiff } from "./review-direct-supervisor.mjs";
 export { deduplicateAttachments, relocatedPlan, scanExport, packetize };
 import { hashBytes as hash, parseStrictJson, privatePath } from "./agent-configuration.mjs";
 import { need, object as plain } from "./role-config.mjs";
@@ -16,8 +15,8 @@ import { createReviewValidation, createFixInputValidators, createCandidatePlanEx
 export { normalizeTasks } from "./worker-handoff.mjs";
 
 export { need, hash, digest, plain, parseStrictJson };
-import { absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
-export { absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within };
+import { planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
+export { planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within };
 export const sha = (s) => typeof s === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s);
 export const fileLimit = 128 * 1024;
 export const totalLimit = 8 * 1024 * 1024;
@@ -284,7 +283,6 @@ export function reviewRepositoryRoots(workspace) {
   return [...roots];
 }
 
-export const planningPrefix = (change) => `openspec/changes/${change}/`;
 
 
 export function tree(workspace, ref, paths = []) {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Split worktree, spend and runtime checks in `autonomous-implementation-review`
+  0.38.18 (`autonomous-orchestration` 1.28.18) while retaining all 44 files.
+
 - Extract and test lineage, receipt and readiness checks in `openspec-delivery`
   1.24.21 (`openspec-development` 1.24.21). The package still ships 45 files.
 

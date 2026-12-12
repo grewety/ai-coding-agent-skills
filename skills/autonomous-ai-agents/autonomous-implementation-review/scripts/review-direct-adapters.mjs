@@ -1,11 +1,12 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
+import { hashBytes as hash, privatePath, trustedHostPath } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { directReviewSettings, validateDirectHost } from "./agent-role-adapters.mjs";
 import { reviewProofLevels } from "./low-touch-policy.mjs";
-import { absolute, hash, jsonBytes, need, separate, utf8, within, fields, text } from "./review-inputs.mjs";
+import { need } from "./role-config.mjs";
+import { absolute, equal, jsonBytes, separate, utf8, within, fields, text, uuid } from "./review-schemas.mjs";
 export { auditClaudeStream, auditPiStream, extractCostTelemetry, extractTokenTelemetry } from "./review-stream-audit.mjs";
 
 const noMcp = '{"mcpServers":{}}';
@@ -422,4 +423,124 @@ export function invocation({ config, executable, session, prompt, files, cwd, pr
 
 export function tokenLaunchIdentity({ packet, session, fallback }) {
   return { packet, session, ...(fallback ? { fallback: fallback.session } : {}) };
+}
+
+export function pinnedFallbackRuntime(runtime, fallback) {
+  need(runtime?.client === "agy" && runtime.model === "claude-opus-5-5-medium" &&
+    runtime.authenticationMode === "native-home" && fallback?.client === "agy" &&
+    fallback.model === "gemini-4-carbon-medium", "Invalid pinned fallback runtime");
+  const { reasoningEffort: discarded, ...primary } = runtime;
+  const { model, reasoningEffort } = fallback;
+  return { ...primary, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) };
+}
+
+export function directRuntime(expect, session, observations) {
+  const reviewer = observations.find((item) => item?.reviewer)?.reviewer;
+  const { client, model, version, provider } = reviewer?.runtime ?? expect.runtime;
+  return { adapter: client, client, model, version, session: reviewer?.session ?? session, provider,
+    configurationSource: expect.configurationSha256, configurationScope: "direct-cli", readOnly: true };
+}
+
+export function mixedReviewerExecution(observations) {
+  const packets = observations.flatMap(({ reviewer }, index) => reviewer ?
+    [{ packet: index + 1, session: reviewer.session, model: reviewer.runtime.model }] : []);
+  const models = [...new Set(packets.map(({ model }) => model))];
+  return models.length > 1 ? { mixedModels: true, models, packets } : undefined;
+}
+
+export function collectFallbackSession(launch, sessions, priorSessions, nativeSessions, request) {
+  if (!launch.fallback) return;
+  const { session } = launch.fallback;
+  const { worker } = request;
+  need(!sessions.includes(session) && !priorSessions.includes(session) && !nativeSessions.has(session) &&
+    ![worker.identity.implementerSession, worker.authority.authorSession, worker.authority.orchestrator]
+      .includes(session), "Reused fallback session");
+  sessions.push(session);
+}
+
+export function createRuntimeSettingsValidator({ digest, directReviewSettings, reviewerProvider, reviewerHelp, reviewBackends }) {
+  return function settingsFromRuntime(runtime, proofLevel) {
+    const { provider, version, executableSha256, capabilitySha256, environmentRootsSha256, supervisor, authenticationMode, ...settings } = runtime;
+    need(authenticationMode === undefined || settings.client === "agy" && authenticationMode === "native-home" && proofLevel === "receipt-only",
+      "Unsupported retained reviewer authentication mode");
+    need(typeof version === "string" && /^\d+\.\d+\.\d+[0-9A-Za-z.+-]*$/.test(version) &&
+      digest(executableSha256) && digest(environmentRootsSha256),
+      "Invalid independently retained Direct-CLI runtime identity");
+    fields(supervisor, ["backend", "executableSha256"], "native supervisor identity");
+    need(Object.values(reviewBackends).includes(supervisor.backend) && digest(supervisor.executableSha256),
+      "Invalid independently retained native supervisor identity");
+    need(equal(settings, directReviewSettings(settings)), "Direct-CLI runtime settings are incomplete");
+    need(provider === reviewerProvider(settings), "Direct-CLI reviewer provider differs from the effective settings");
+    need(capabilitySha256 === hash(jsonBytes(reviewerHelp(settings, version, proofLevel))), "Native CLI capability binding differs");
+    return settings;
+  };
+}
+
+export function createDirectInputLoader({ readJson, validateReviewRequest, digest, settingsFromRuntime, reviewProofLevels, usdMicros }) {
+  return async function loadDirectInputs(requestFile, expectFile) {
+    const request = await readJson(requestFile);
+    validateReviewRequest(request);
+    const expect = await readJson(expectFile);
+    fields(expect, ["schemaVersion", "requestSha256", "exportSha256", "configurationSha256", "model"],
+      "independent Direct-CLI expectation", ["statusSha256", "harness", "runtime", "fallbackRuntime", "maxBudgetUsd", "proofLevel", "packetRetry"]);
+    const { schemaVersion, requestSha256, exportSha256, configurationSha256, model,
+      statusSha256, proofLevel, runtime, fallbackRuntime, packetRetry, maxBudgetUsd } = expect;
+    need(schemaVersion === 2 && requestSha256 === hash(jsonBytes(request)) &&
+      (exportSha256 === null || digest(exportSha256)) && digest(configurationSha256) &&
+      typeof model === "string" && (statusSha256 === undefined || digest(statusSha256)),
+    "Direct-CLI request differs from independently retained binding");
+    need(proofLevel === undefined || reviewProofLevels.includes(proofLevel), "Invalid retained review proof level");
+    need(equal(packetRetry ?? null, request.packetRetry ?? null), "Packet retry differs from independent expectation");
+    need(runtime || maxBudgetUsd === undefined, "Incomplete Direct-CLI runtime expectation");
+    if (runtime) {
+      settingsFromRuntime(runtime, proofLevel);
+      if (maxBudgetUsd !== undefined) usdMicros(maxBudgetUsd);
+      need(runtime.model === model, "Direct-CLI runtime model differs");
+    }
+    if (fallbackRuntime) need(proofLevel === "receipt-only" && runtime &&
+      equal(pinnedFallbackRuntime(runtime, settingsFromRuntime(fallbackRuntime, proofLevel)), fallbackRuntime),
+    "Fallback runtime differs from its pinned primary");
+    if (request.mode === "approach") {
+      const { binding } = request.snapshot.record;
+      need(model === binding.model && (!runtime || runtime.client === binding.client),
+      "Approach reviewer differs from the fixed charter binding");
+    }
+    return { request, expect };
+  };
+}
+
+export function createDirectPacket({ verifyDirectPacket, receiptContext, ReceiptFramingError }) {
+  return function directPacket(request, expect, prepared, index, launch, stdout) {
+    try {
+      const verifyPacket = (launch, stdout, runtime, requireUpstreamProof) =>
+        verifyDirectPacket({ request, context: receiptContext(request, prepared), prepared, index, launch, stdout,
+          runtime, maxBudgetUsd: expect.maxBudgetUsd, proofLevel: expect.proofLevel,
+          reference: "direct-cli:" + request.session, ...(requireUpstreamProof && { requireUpstreamProof }),
+          versioned: expect.maxBudgetUsd === undefined });
+      let runtime = expect.runtime;
+      if (launch.fallback) {
+        const { fallback, ...primary } = launch;
+        const { process, before, after, exportBefore, exportAfter, copyBefore, copyAfter } = primary;
+        const failed = verifyPacket(primary, Buffer.alloc(0), runtime, true);
+        need(expect.fallbackRuntime && ["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(failed.failure) &&
+          process.quiescent === true && process.outcome === "exit" &&
+          Number.isSafeInteger(process.code) && process.code > 0 && process.signal === null &&
+          equal(before, after) && equal(before, fallback.before) &&
+          exportBefore && exportAfter && copyBefore && copyAfter &&
+          uuid(fallback.session) && fallback.session !== primary.session && !fallback.fallback, "Invalid pinned fallback evidence");
+        runtime = expect.fallbackRuntime;
+        launch = fallback;
+      }
+      const result = verifyPacket(launch, stdout, runtime);
+      return expect.fallbackRuntime && !result.failure ? { ...result, reviewer: { runtime, session: launch.session } } : result;
+    } catch (error) {
+      const failure = { failure: request.mode === "approach" ? "invalid-receipt" : "receipt-invalid",
+        ...(request.mode === "candidate" ? { rejection: { packet: index + 1, packetSha256: launch.inventorySha256,
+          target: request.snapshot.target, session: launch.session } } : {}) };
+      return expect.proofLevel ? { ...failure, reason: (request.reviewProtocol === "incremental-v1" ?
+        error instanceof ReceiptFramingError : /framing|markers|preamble/.test(error.message)) ?
+        "receipt-framing" : "packet-proof", ...(error instanceof ReceiptFramingError && error.nativeSession ?
+          { nativeSession: error.nativeSession } : {}) } : failure;
+    }
+  };
 }

@@ -210,7 +210,7 @@ skill/plugin ZIP exports. The evidence command supports authorized exact-SHA gat
 capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
-`autonomous-orchestration` is 1.28.17 (core skill 0.38.17) and `openspec-next` is
+`autonomous-orchestration` is 1.28.18 (core skill 0.38.18) and `openspec-next` is
 0.11.3. The current source version of `delivery-operations` is 1.23.6, wiki sync is
 1.16.5, and Supervisor is 1.14.3. Check the public marketplace and downloads for published versions.
 The wiki skill's [workspace setup playbook](delivery-operations.md#bootstrap-a-new-delivery-wiki)

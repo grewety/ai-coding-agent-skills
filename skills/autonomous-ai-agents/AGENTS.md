@@ -14,7 +14,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 | `autonomous-implementation-review/SKILL.md` | Bounded implementation, review, and verification loop. |
 | `autonomous-implementation-review/references/worker-handoff.md` | Client-neutral outcome, approach-review, review-record continuity and candidate-review procedure. |
 | `autonomous-implementation-review/scripts/orchestration-core.mjs` | Pure packet and retained-observation checks; no launch, progress writes or authority authentication. |
-| `autonomous-implementation-review/scripts/review-schemas.mjs` and `scripts/review-stream-audit.mjs` | Pure request, prompt and export path checks, native stream audits and telemetry extraction. Keep both in the runtime digest. |
+| `autonomous-implementation-review/scripts/review-schemas.mjs` and `scripts/review-stream-audit.mjs` | Pure reservation, packet retry, request, prompt and export path checks, native stream audits and telemetry extraction. Keep both in the runtime digest. |
 | `autonomous-implementation-review/scripts/worker-handoff.mjs` and `references/worker-handoff.md#artifact-first-worker-handoff` | Portable strict request/result schemas, adapter-only local publication, complete retained-artifact admission, and bounded review Git batch verification and snapshots with an injected runner. |
 | `autonomous-implementation-review/scripts/terminal-adapters.mjs`, `references/terminal-adapters.md` and `references/terminal-adapters.md#profile-preparation` | Candidate qualification records, terminal worker adapters (`hermes`, `claude-code`, `codex`, `grok-build`), role/model bindings, non-argv transport, process supervision, same-session interaction exposure, bootstrap-exception expiry, Hermes profile preparation and legacy-route retirement. |
 | `autonomous-implementation-review/scripts/review-candidate.mjs`, `scripts/review-*.mjs` in that package, and `references/worker-handoff.md#direct-cli-candidate-and-approach-review` | Direct-CLI review, exact host admission, candidate and charter-v1 exports, native process settlement, private authentication, bounded compatibility probes and sealed proof replay. |
@@ -36,7 +36,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
   Protected review admission and replay continue to use their pinned packet route.
 - The packaged native review supervisor owns Windows extended-length paths and
   forwards cancellation through the native settlement protocol for every supported
-  review transport and deadline. It also owns native worktree launch input and
+  review transport and deadline. It also owns archive relocation and citation checks, native worktree launch input and
   the attribute-sensitive Git diff cache used by review input preparation.
 
 - Preserve the fixed search order derived from trusted native reviewer, Node and supervisor paths. Windows CLI inventory observes validated shims through the shared native Job Object supervisor. Direct reviewer and worker execution requires native executable qualification. Static AgY review uses a sealed strict settings file denying commands.
@@ -71,14 +71,14 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 - Candidate packet preparation reports byte-matched attachment deduplication without dropping separately required gate or targeted-fix evidence. Preserve the exact manifest and replayed file inventory.
 - `review-candidate.mjs --admit` authors a private schema-2 token admission from retained authority and qualifications, then replays the ordinary offline check. The spend checker validates derived runtime and ledger pins before exclusive publication. Admission authoring never claims a ledger reservation.
 - `review-candidate.mjs --prepare` can derive an admission and cost-control record from a retained authority template. It measures the exact packet inventory against prior reservations and the retained round allowance. Static AgY argv preparation requires an exact read-only settings and prompt qualification.
-- `scripts/review-preflight.mjs` owns pinned concurrency, launch pacing, sibling settlement, review-request validation and probe and retry helpers with packet-bound replay. `scripts/review-spend.mjs` owns atomic reservations, per-change ledger directory custody, invocation-bound token settlement and exact signed extensions within integrated ceilings. Supervisor recovery owns identity-bound timeout settlement and progress evidence. Delivery applies the remaining grant, scope and continuation bounds before a successor can launch.
+- `scripts/review-preflight.mjs` owns pinned concurrency, launch pacing, sibling settlement, review-request validation through review schemas, runtime binding through `scripts/review-direct-adapters.mjs`, and probe and retry helpers with packet-bound replay. `scripts/review-spend.mjs` owns atomic reservations, per-change ledger directory custody, invocation-bound token settlement and exact signed extensions within integrated ceilings. Supervisor recovery owns identity-bound timeout settlement and progress evidence. Delivery applies the remaining grant, scope and continuation bounds before a successor can launch.
 - The review spend ledger retains immutable worst-case holds and append-only reported-cost settlements. Verified eligible automatic recoveries use their own finite count while retaining the shared spend cap and process-settlement boundary.
 - Assigned generated export attachments may be cited as findings against the current review. Git-backed carryover requires repository postimages and excludes those attachments. Windows review probes and packet copies use disposable owner-private directories and enforce ACL custody on long paths.
 - Use the same Windows launch path rules for the native supervisor and worktree launcher. Keep working directories plain through 258 characters, convert longer drive and UNC paths, and preserve plain batch names with mixed case or trailing dots or whitespace.
 
 ## Verification
 
-Autonomous Implementation Review 0.38.17 ships in `autonomous-orchestration` 1.28.17. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
+Autonomous Implementation Review 0.38.18 ships in `autonomous-orchestration` 1.28.18. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
 
 Run `npm test` and `npm run build`. Verify that the reviewer ships at most 45
 files, every script is at most 50,000 bytes (warn at 46,000), and `SKILL.md` is at most 5,500 characters.

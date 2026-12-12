@@ -1,8 +1,10 @@
+import { reviewBudget, reviewPacketCount, reviewPacketLimit, reviewRunTokenReservation, sha256Value as digest, usdMicros } from "./low-touch-policy.mjs";
 import path from "node:path";
 import { hashBytes as hash } from "./agent-configuration.mjs";
 import { need, object as plain } from "./role-config.mjs";
 
 export const charterReadOnlyBoundary = 'Read-only reviewer cannot execute shell commands or rehash external files';
+export const planningPrefix = (change) => `openspec/changes/${change}/`;
 export const changeName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 export const uuid = (s) => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 export const text = (s) => typeof s === "string" && s.trim().length > 0 && s.length <= 8192;
@@ -279,4 +281,139 @@ export function validateExportHostPaths(prepared, protectedRoots, tempDirectory,
         unclassified);
     }
   }
+}
+
+// Reservation identity and accounting are independent of ledger storage.
+const scopeFields = ["change", "phase", "purpose", "target", "requestSha256", "exportSha256", "configurationSha256",
+  "attempt", "scopeSha256", "invocations"];
+const accountingFields = (scope) => scope.budget
+  ? ["budget", "citationPriorStatus", ...(scope.budget.mode === "tokens" ? ["upperTokens"] : []),
+    ...(scope.tokenInvocations === undefined ? [] : ["tokenInvocations"])]
+  : ["upperUsdMicros"];
+const reservationFields = (scope) => [...scopeFields, ...accountingFields(scope)];
+const sameScope = (left, right) => reservationFields(right).every((name) => equal(left[name], right[name]));
+const positive = (value) => Number.isSafeInteger(value) && value > 0;
+const jsonHash = (value) => hash(jsonBytes(value));
+const unused = (records, reference) => !records.some(({ grantReference, retryReference }) =>
+  grantReference === reference || retryReference === reference);
+const tokenCharge = (entry, settlements) =>
+  (entry.tokenInvocations ? settlements.get(entry.attempt)?.chargedTokens : undefined) ?? entry.upperTokens;
+const samePhase = (a, b) => a.phase === b.phase && a.purpose === b.purpose;
+const validReservation = (record) => record.budget
+  ? record.schemaVersion === 2 && (record.citationPriorStatus === null || digest(record.citationPriorStatus)) && equal(reviewBudget(record.budget), record.budget) &&
+    reviewRunTokenReservation(record.budget, record.invocations, reviewPacketCount(record)) === record.upperTokens
+  : record.schemaVersion === 1 && positive(record.upperUsdMicros);
+const withinPacketAllowance = (policy, count) => {
+  const cap = reviewPacketLimit(policy);
+  return cap === undefined || count <= cap;
+};
+
+export function reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin) {
+  const { identity, authority, acceptance, scope, nonGoals } = request.worker;
+  const { schemaVersion, requestSha256, exportSha256, configurationSha256, explicit, generator, runtime, proofLevel } = expect;
+  const packets = (budget && request.packetRetry?.packets) || prepared.manifest.packets.map((_packet, index) => index + 1);
+  const fallback = Boolean(config.fallbackReviewer);
+  const invocations = packets.length * (fallback ? 2 : 1) + (schemaVersion === 2 ? 0 : 1);
+  const target = request.mode === "candidate" ? request.snapshot.target :
+    jsonHash({ inputs: identity.inputs, modes: request.policy?.planningModes });
+  const reservation = budget ? {
+    budget, citationPriorStatus: request.snapshot?.citationPrior?.statusSha256 ?? null,
+    ...(budget.mode === "tokens" || fallback ? { tokenInvocations: { packets, fallback } } : {}),
+    ...(budget.mode === "tokens" ? { upperTokens: reviewRunTokenReservation(budget, invocations, packets.length) } : {}),
+  } : { upperUsdMicros: invocations * usdMicros(config.maxBudgetUsd) };
+  need(budget || positive(reservation.upperUsdMicros), "Unproved full review cost");
+  const qualifications = Object.fromEntries(["tokenQualification", "nativeQualification", "concurrencyQualification"]
+    .filter((key) => admission[key]).map((key) => [key + "Sha256", jsonHash(admission[key])]));
+  return { change: identity.change, phase: admission.phase, purpose: request.mode, target,
+    requestSha256, exportSha256, configurationSha256,
+    attempt: identity.attempt, scopeSha256: jsonHash({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
+      ...(identityPin ? { ledgerIdentity: identityPin, budget } : {}),
+      ...qualifications, ...(explicit ? { explicit, generator } : {}),
+      ...(schemaVersion === 2 ? { reviewer: runtime, ...(proofLevel ? { proofLevel } : {}) } : {}) }),
+    ...reservation, invocations };
+}
+
+function verifyGrant(grant, kind, scope) {
+  fields(grant, ["kind", "reference", "verified", "runs", ...reservationFields(scope)], "single-run review grant");
+  need(grant.kind === kind && grant.verified === true && grant.runs === 1 && text(grant.reference) &&
+    sameScope(grant, scope), "Missing distinct exact single-run review or retry authority");
+}
+
+export { reservationFields, sameScope, validReservation, verifyGrant, withinPacketAllowance, samePhase, tokenCharge, unused };
+
+export function checkReservationCaps({ scope, policy, effective, records, settlements, recovery, briefLedger, explicitGrant, schemaVersion }) {
+  const { budget, purpose } = scope;
+  const { mode } = policy;
+  if (reviewPacketLimit(effective) !== undefined) {
+    const packets = records.reduce((sum, entry) => sum + reviewPacketCount(entry), reviewPacketCount(scope));
+    need(Number.isSafeInteger(packets) && withinPacketAllowance(effective, packets), "Review packet cap exceeded");
+  }
+  if (budget) {
+    const priorRuns = records.filter((entry) => entry.purpose === purpose);
+    const superseded = new Set(priorRuns.filter(({ attempt }) => {
+      const settlement = settlements.get(attempt);
+      return settlement?.openCitations || settlement?.citationResolved;
+    }).map(({ citationPriorStatus }) => citationPriorStatus));
+    const unresolved = priorRuns.map(({ attempt }) => settlements.get(attempt))
+      .filter((entry) => entry?.openCitations && !superseded.has(entry.statusSha256));
+    need(unresolved.length ? unresolved.every(({ statusSha256 }) => statusSha256 === scope.citationPriorStatus) :
+      scope.citationPriorStatus === null,
+      "An unresolved citation requires a review bound to its retained evidence");
+    need((budget.mode !== "tokens" || scope.tokenInvocations) && equal(budget, policy.budget) && validReservation({ ...scope, schemaVersion }),
+      "Review reservation differs from authorized budget");
+    const rounds = records.filter((entry) => !entry.recovery && samePhase(entry, scope));
+    need(recovery || rounds.length < effective.budget.maxRounds,
+      "Review round cap reached. Seek a cross-family second opinion or an operator Decision Card for unresolved findings.");
+    const recoveries = records.filter((entry) => entry.recovery).length;
+    need(recovery ? recoveries < effective.maxAutoRecoveries : records.length - recoveries < effective.maxReviews,
+      "Review count cap exceeded");
+    if (budget.mode === "tokens") {
+      const used = records.reduce((sum, entry) => sum + tokenCharge(entry, settlements), scope.upperTokens);
+      need(positive(used) && used <= Math.min(effective.budget.maxChangeTokens, briefLedger?.maxChangeTokens ?? Infinity), "Review change token cap exceeded");
+    }
+  }
+  if (mode === "explicit") {
+    verifyGrant(explicitGrant, "contained-review-single-run", scope);
+    need(unused(records, explicitGrant.reference), "Single-run authority was already consumed");
+  } else if (!budget) {
+    const automatic = records.filter(({ mode }) => mode === "auto-approved");
+    let total = scope.upperUsdMicros;
+    for (const entry of automatic) {
+      total += settlements.get(entry.attempt)?.settledUsdMicros ?? entry.upperUsdMicros;
+      need(Number.isSafeInteger(total), "Review ledger cost overflow");
+    }
+    const retries = automatic.filter((entry) => entry.recovery).length;
+    need((recovery ? retries < (effective.maxAutoRecoveries ?? 3) : automatic.length - retries < effective.maxReviews) &&
+      total <= effective.limitMicros,
+    "Automatic review count or cost cap exceeded");
+  }
+}
+
+export function checkRetryIdentity(prior, request, binding) {
+  const strip = (value) => {
+    const copy = structuredClone(value);
+    delete copy.packetRetry;
+    delete copy.session;
+    delete copy.worker.identity.attempt;
+    delete copy.worker.identity.predecessor;
+    delete copy.worker.evidenceRoots;
+    return copy;
+  };
+  need(!prior.packetRetry && prior.reviewProtocol === "incremental-v1" &&
+    equal(strip(prior), strip(request)) && prior.worker.evidenceRoots.includes(binding.priorDirectory) &&
+    request.worker.identity.predecessor === prior.worker.identity.attempt && request.session !== prior.session,
+  "Packet retry differs from its original review identity");
+}
+
+export function checkRetryPackets(verified, prepared, request, expect, binding) {
+  const observations = verified.replay.observations;
+  const nativeSessions = observations.flatMap((item) => item.nativeSession ? [item.nativeSession] : []);
+  need(verified.phase === "receipt-invalid" && observations.length === prepared.manifest.packets.length &&
+    !verified.sessions.includes(request.session) && !nativeSessions.includes(request.session) &&
+    new Set(nativeSessions).size === nativeSessions.length &&
+    equal(observations.flatMap((item, index) => item.failure ? [index + 1] : []), binding.packets) &&
+    observations.every((item) => item.failure ? item.failure === "receipt-invalid" && item.reason === "receipt-framing" :
+      item.receipt?.findings?.length === 0 && item.receipt?.coverageLimitations?.length === 0 &&
+      (expect.proofLevel === "receipt-only" || item.coverage === "whole-file")),
+  "Prior packets are incomplete, unclean, or failed for a reason other than framing");
 }
