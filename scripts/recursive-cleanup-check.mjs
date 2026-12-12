@@ -32,8 +32,8 @@ const objectExpressionPrefixes = new Set([
 ]);
 const sameLineExpressionPrefixes = new Set(["return", "throw", "yield", "await"]);
 const classFieldContinuations = new Set([
-  "function", "async", "return", "new", "typeof", "void", "delete", "await", "yield",
-  "in", "instanceof", "of", "throw", "case", "else", "do",
+  "function", "return", "new", "typeof", "void", "delete", "await", "yield",
+  "in", "instanceof", "throw", "case", "else", "do",
 ]);
 const classFieldEnd = /^[\w$"'`\])}]|^\/.+/;
 
