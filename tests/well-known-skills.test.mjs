@@ -49,7 +49,7 @@ test("well-known build publishes every skill and all advertised files", async ()
         assert.ok(skill.files.includes("scripts/waived-receipt.mjs"));
         assert.ok(skill.files.length <= 46);
       }
-      if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 42);
+      if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 44);
       if (skill.name === "wiki-delivery-sync") assert.ok(skill.files.length <= 42);
       for (const file of skill.files) {
         const info = await stat(path.join(endpoint, skill.name, file));
@@ -62,9 +62,9 @@ test("well-known build publishes every skill and all advertised files", async ()
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
-      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.24.18");
+      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.24.19");
       if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.3");
-      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.16");
+      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.17");
       if (skill.name === "autonomous-implementation-review") assert.ok(source.length <= 5_500, `SKILL.md is ${source.length} characters`);
       const category = categoryBySkillName[skill.name] ?? "software-development";
       for (const file of skill.files) {
@@ -166,6 +166,8 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/review-direct-supervisor.mjs",
       "scripts/review-direct-supervisor.py",
       "scripts/review-direct-worktree.mjs",
+      "scripts/review-schemas.mjs",
+      "scripts/review-stream-audit.mjs",
       "scripts/review-inputs.mjs",
       "scripts/review-preflight.mjs",
       "scripts/review-runtime.mjs",

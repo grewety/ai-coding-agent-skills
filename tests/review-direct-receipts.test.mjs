@@ -1,5 +1,8 @@
 import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
+import * as schemas from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-schemas.mjs";
+import { createReviewValidation } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
+import { validateExportHostPaths } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +16,15 @@ import { committedPostimages, prFixRange } from "../skills/software-development/
 import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture, qualifyFixture } from "./review-direct-cli-fixture.mjs";
 
 const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
+
+test("receipt and orchestration exports retain the same schema checks", () => {
+  assert.equal(reviewPrompt, schemas.reviewPrompt);
+  assert.equal(createReviewValidation, schemas.createReviewValidation);
+  assert.equal(validateExportHostPaths, schemas.validateExportHostPaths);
+  assert.throws(() => createReviewValidation({})({}), /Invalid review request schema/);
+  const prepared = { files: new Map([["plan/design.md", Buffer.from("/fixture/protected/source")]]) };
+  assert.throws(() => validateExportHostPaths(prepared, ["/fixture/protected"], "/tmp", "fixture"), /operator host path/);
+});
 
 test("approach containment instructions are prospective and preserve actual packet gaps", () => {
   const request = { mode: "approach", snapshot: {} }, context = { identity: {} }, packet = { paths: [] };

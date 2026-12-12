@@ -268,7 +268,8 @@ test("delivery verifies historical Direct-CLI and consolidated Core runtime inve
   const pin = { verifierSha256: hash(await readFile(path.join(scripts, "run-implementer.mjs"))),
     runtimeSha256: await runtimeIdentity() };
   const inventory = verifyRuntimeInventory(pin, scripts);
-  for (const helper of ["herdr-pane-state.mjs", "review-direct-supervisor.mjs", "review-direct-supervisor.py"]) {
+  const helpers = ["review-stream-audit.mjs", "review-schemas.mjs"];
+  for (const helper of [...helpers, "herdr-pane-state.mjs", "review-direct-supervisor.mjs", "review-direct-supervisor.py"]) {
     assert.equal(inventory[helper], hash(await readFile(path.join(scripts, helper))));
   }
   const { "herdr-pane-state.mjs": _, ...legacyFiles } = inventory;
@@ -279,7 +280,22 @@ test("delivery verifies historical Direct-CLI and consolidated Core runtime inve
   t.after(() => fsPromises.rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const legacyScripts = path.join(scratch, "scripts");
   await cp(scripts, legacyScripts, { recursive: true });
-  const historical = { ...legacyFiles };
+  const prior = { ...inventory };
+  for (const helper of helpers) {
+    const file = path.join(legacyScripts, helper);
+    await writeFile(file, "// altered helper\n");
+    assert.throws(() => verifyRuntimeInventory(pin, legacyScripts), /inventory changed/);
+    await unlink(file);
+    assert.throws(() => verifyRuntimeInventory(pin, legacyScripts), /ENOENT/);
+    await fsPromises.copyFile(path.join(scripts, helper), file);
+    delete prior[helper];
+  }
+  const priorPin = { ...pin, runtimeSha256: hash(jsonBytes(prior)) };
+  assert.throws(() => verifyRuntimeInventory(priorPin, legacyScripts), /inventory changed/);
+  for (const helper of helpers) await unlink(path.join(legacyScripts, helper));
+  assert.throws(() => verifyRuntimeInventory(pin, legacyScripts), /inventory changed/);
+  assert.deepEqual(verifyRuntimeInventory(priorPin, legacyScripts), prior);
+  const { "herdr-pane-state.mjs": pane, ...historical } = prior;
   for (const helper of ["bounded-worker.mjs", "implementer-observations.mjs", "implementer-agy.mjs"]) {
     const bytes = Buffer.from(`// Historical inventory fixture for ${helper}\n`);
     await writeFile(path.join(legacyScripts, helper), bytes);

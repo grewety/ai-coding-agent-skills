@@ -40,6 +40,7 @@ const lowTouchRuntimeSources = [
 
 const directRuntimeSources = ["review-direct-adapters.mjs", "review-direct-receipt.mjs", "review-direct-supervisor.mjs",
   "review-direct-supervisor.py", "review-direct-worktree.mjs"];
+const reviewHelpers = ["review-schemas.mjs", "review-stream-audit.mjs"];
 const consolidatedHelpers = ["bounded-worker.mjs", "implementer-observations.mjs", "implementer-agy.mjs"];
 function historicalTransport(record) {
   if (!Object.hasOwn(record, "containmentTier") && !Object.hasOwn(record, "osDriver")) return {};
@@ -66,6 +67,10 @@ export function verifyRuntimeInventory(selected, scripts) {
     "Mixed legacy and Direct-CLI runtime inventory");
   const names = direct ? [...files.filter((name) => !obsolete.includes(name) &&
     (!consolidated || !consolidatedHelpers.includes(name))), ...directRuntimeSources] : files;
+  if (reviewHelpers.some((name) => existsSync(path.join(scripts, name)))) {
+    need(consolidated, "Mixed historical and split reviewer inventory");
+    names.push(...reviewHelpers);
+  }
   const inventory = Object.fromEntries(names.map((name) => {
     const filename = path.join(scripts, name);
     return [name, sha256(readBounded(filename, 64 * 1024))];

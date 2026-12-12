@@ -16,37 +16,17 @@ import { createReviewValidation, createFixInputValidators, createCandidatePlanEx
 export { normalizeTasks } from "./worker-handoff.mjs";
 
 export { need, hash, digest, plain, parseStrictJson };
+import { absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
+export { absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within };
 export const sha = (s) => typeof s === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s);
-export const uuid = (s) => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
-export const text = (s) => typeof s === "string" && s.trim().length > 0 && s.length <= 8192;
-export const equal = (a, b) => canonical(a) === canonical(b);
-export const canonical = (value) => JSON.stringify(value, (_, v) => plain(v)
-  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
-export const jsonBytes = (v) => Buffer.from(canonical(v) + "\n");
-export const utf8 = (bytes) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 export const fileLimit = 128 * 1024;
-export const replyLimit = 64 * 1024;
 export const totalLimit = 8 * 1024 * 1024;
 export const maxPackets = 32;
-
-export function fields(value, allowed, label, optional = []) {
-  need(plain(value) && allowed.every((key) => Object.hasOwn(value, key)) &&
-    Object.keys(value).every((key) => allowed.includes(key) || optional.includes(key)), `Invalid ${label} schema`);
-}
 
 export async function readJson(filename, limit = totalLimit, sealed = false) {
   return parseStrictJson(await readClosed(filename, limit, sealed));
 }
 
-export const relative = (name) => typeof name === "string" && name.length <= 768 &&
-  name.split("/").every((part) => /^[a-zA-Z0-9_.@+-]+$/.test(part) && ![".", "..", ".git"].includes(part.toLowerCase()));
-export const absolute = (name) => typeof name === "string" && path.isAbsolute(name) &&
-  path.normalize(name) === name && !/[\x00-\x1f\x7f]/.test(name);
-export const within = (root, name) => {
-  const rel = path.relative(root, name);
-  return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
-};
-export const separate = (a, b) => !within(a, b) && !within(b, a);
 const regular = (entry) => ["100644", "100755"].includes(entry?.mode);
 const gitText = (workspace, ...args) => utf8(git(workspace, ...args));
 const commitText = (workspace, commit) => gitText(workspace, "rev-parse", "--verify", commit + "^{commit}");
