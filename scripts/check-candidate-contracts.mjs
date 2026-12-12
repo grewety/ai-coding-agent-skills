@@ -116,8 +116,9 @@ function checkAgentLimits(repo, fail, read) {
         const expected = /^warn/i.test(label) ? scriptWarning : scriptMaximum;
         const scale = bytes ? byteScales[bytes[1].toLowerCase()] : 1;
         const valid = /^(?:0\.\d+|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*(?:\.\d+)?)$/.test(value);
-        const scaled = Number(value.replaceAll(",", "")) * scale;
-        if (!valid || Math.abs(scaled - expected) > 1e-6) {
+        const [whole, fraction = ""] = value.replaceAll(",", "").split(".");
+        // Compare both sides at the literal's decimal precision.
+        if (!valid || BigInt(whole + fraction) * BigInt(scale) !== BigInt(expected) * 10n ** BigInt(fraction.length)) {
           fail(`${file}: ${label} ${value}, expected script limit ${expected}`);
         }
       }

@@ -97,18 +97,14 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
   const files = [];
   const locations = new Map();
   const claim = (identity, relative) => locations.set(identity, [...(locations.get(identity) ?? []), relative]);
-  function decodeText(bytes, relative) {
-    try { return decoder.decode(bytes); }
-    catch { throw new Error(`${relative}: expected valid UTF-8`); }
-  }
   async function readText(file, relative) {
-    try { return decodeText(await readClosed(file), relative); }
+    try { return decoder.decode(await readClosed(file)); }
     catch (error) {
-      if (error instanceof Error && error.code !== "ENOENT" &&
-          typeof error.message === "string" && !error.message.includes(relative)) {
-        error.message = `${relative}: ${error.message}`;
-      }
-      throw error;
+      if (error?.code === "ENOENT") throw error;
+      const message = error.code === "ERR_ENCODING_INVALID_ENCODED_DATA" ? "expected valid UTF-8" : error.message;
+      const qualified = new Error(`${relative}: ${message}`, { cause: error });
+      if (error.code !== undefined) qualified.code = error.code;
+      throw qualified;
     }
   }
   async function optionalText(relative) {

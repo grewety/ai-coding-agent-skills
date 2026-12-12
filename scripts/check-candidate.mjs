@@ -317,7 +317,7 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAdd
     } else {
       const rawCallbackRead = ["readFile", "readFileSync"].includes(sink) && usesParameter(raw);
       if (!rawCallbackRead) {
-        if (callbacksOnly && !(isAddedLine && skillSinkMethods.has(sink))) continue;
+        if (callbacksOnly && !isAddedLine) continue;
         if ((literal || descriptor) && directArgument) continue;
         if (isAddedLine) {
           const pathEnd = cleanupExpressionEnd(tokens, call + 1);

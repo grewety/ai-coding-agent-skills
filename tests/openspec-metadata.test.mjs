@@ -317,7 +317,13 @@ test("oversized configuration and Markdown reads identify the repository path", 
     const file = await open(path.join(repo, relative), "w");
     try { await file.truncate(64 * 1024 * 1024 + 1); }
     finally { await file.close(); }
-    await assert.rejects(validateMetadata({ root: repo }), { message: `${relative}: Unsafe or oversized artifact` });
+    await assert.rejects(validateMetadata({ root: repo }), error => {
+      assert.equal(error.message, `${relative}: Unsafe or oversized artifact`);
+      assert.ok(error.stack.includes(error.message));
+      assert.ok(error.cause instanceof Error);
+      assert.equal(error.cause.message, "Unsafe or oversized artifact");
+      return true;
+    });
   }
 });
 
@@ -325,7 +331,14 @@ test("invalid UTF-8 identifies the active change configuration", async t => {
   const { repo } = await fixture(t);
   const relative = `openspec/changes/${change}/.openspec.yaml`;
   await writeFile(path.join(repo, relative), Buffer.from([0xff]));
-  await assert.rejects(validateMetadata({ root: repo }), { message: `${relative}: expected valid UTF-8` });
+  await assert.rejects(validateMetadata({ root: repo }), error => {
+    assert.equal(error.message, `${relative}: expected valid UTF-8`);
+    assert.ok(error.stack.includes(error.message));
+    assert.ok(error.cause instanceof TypeError);
+    assert.equal(error.cause.code, "ERR_ENCODING_INVALID_ENCODED_DATA");
+    assert.equal(error.code, error.cause.code);
+    return true;
+  });
 });
 
 test("only active top-level issue keys require migration to x-issue", async t => {
