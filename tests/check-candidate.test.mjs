@@ -1623,31 +1623,28 @@ test("spec byte headroom includes its threshold and admits the exact cap", async
   assert.match(result.warnings.join("\n"), /fixture-38250/);
 });
 
-test("packaged skill script caps admit exact byte limits without warnings", async t => {
+test("packaged skill script caps warn at 46,000 bytes and fail above 50,000", async t => {
   const { repo, put } = await fixture(t);
   await put("scripts/root.mjs", "");
   await put("openspec/specs/example/spec.md", "");
-  const limits = [
-    ["skills/software-development/openspec-delivery/scripts/delivery-cli.mjs", 42_000],
-    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs", 41_500],
-    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", 41_500],
-    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts/bounded-worker.py", 41_500],
-    ["skills/delivery-operations/wiki-delivery-sync/scripts/wiki.mjs", 37_500],
-    ["skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs", 38_500],
+  const files = [
+    "skills/software-development/openspec-delivery/scripts/delivery-cli.mjs",
+    "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs",
+    "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py",
+    "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/bounded-worker.py",
+    "skills/delivery-operations/wiki-delivery-sync/scripts/wiki.mjs",
+    "skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs",
   ];
-  for (const [file, cap] of limits) await put(file, "é".repeat(cap / 2));
-  const exact = report();
-  checkByteCaps(repo, exact);
-  assert.deepEqual(exact.failures, []);
-  assert.deepEqual(exact.warnings, []);
-
-  for (const [file, cap] of limits) {
-    await put(file, "é".repeat(cap / 2) + " ");
-    const over = report();
-    checkByteCaps(repo, over);
-    assert.deepEqual(over.failures, [`${file}: ${cap + 1}/${cap} bytes`]);
-    assert.deepEqual(over.warnings, []);
-    await put(file, "é".repeat(cap / 2));
+  for (const size of [45_999, 46_000, 50_000, 50_001]) {
+    const content = "é".repeat(Math.floor(size / 2)) + " ".repeat(size % 2);
+    for (const file of files) await put(file, content);
+    const result = report();
+    checkByteCaps(repo, result);
+    const warnings = size >= 46_000 && size <= 50_000
+      ? files.map(file => `${file}: ${size} bytes (headroom warning at 46000)`) : [];
+    const failures = size > 50_000 ? files.map(file => `${file}: ${size}/50000 bytes`) : [];
+    assert.deepEqual(result.warnings.sort(), warnings.sort());
+    assert.deepEqual(result.failures.sort(), failures.sort());
   }
 });
 

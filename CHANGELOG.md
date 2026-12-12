@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Warn at 46,000 bytes and reject scripts above 50,000 bytes in delivery,
+  reviewer and wiki packages. Allow 46 delivery files and 45 reviewer files.
+  Restore two-space indentation and share strict JSON parsing in
+  `autonomous-implementation-review` 0.38.16 (`autonomous-orchestration` 1.28.16).
+
 - Pin OpenSpec 2.4.0 and verify preset and store help plus update previews.
   Document operator review and Driver ownership in `openspec-delivery` 1.24.18
   and `openspec-next` 0.11.3, bundled in `openspec-development` 1.24.18.

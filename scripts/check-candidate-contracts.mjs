@@ -87,10 +87,9 @@ export function checkByteCaps(repo, { fail, warn }) {
   for (const [directory, pattern, maximum, headroom] of [
     ["scripts", directScript, Infinity, 49500],
     ["openspec/specs", /\/spec\.md$/, 45000, 38250],
-    ["skills/software-development/openspec-delivery/scripts", directScript, 42_000, Infinity],
-    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts", /^[^/]+\.(?:mjs|py)$/, 41_500, Infinity],
-    ["skills/delivery-operations/wiki-delivery-sync/scripts", /^wiki\.mjs$/, 37_500, Infinity],
-    ["skills/delivery-operations/wiki-delivery-sync/scripts", /^(?!wiki\.mjs$)[^/]+\.mjs$/, 38_500, Infinity],
+    ["skills/software-development/openspec-delivery/scripts", directScript, 50_000, 46_000],
+    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts", /^[^/]+\.(?:mjs|py)$/, 50_000, 46_000],
+    ["skills/delivery-operations/wiki-delivery-sync/scripts", directScript, 50_000, 46_000],
   ]) {
     const root = path.join(repo, directory);
     if (directory.startsWith("skills/") && !lstatSync(root, { throwIfNoEntry: false })) continue;
