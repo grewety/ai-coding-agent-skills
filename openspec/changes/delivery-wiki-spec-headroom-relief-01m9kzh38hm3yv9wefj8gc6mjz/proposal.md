@@ -8,7 +8,7 @@ github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/762
 
 ## Why
 
-The current delivery wiki spec occupies 33,013 bytes. Reclaim at least 1,150 bytes to leave room for future requirements.
+The current delivery wiki spec occupies 33,013 bytes. Reclaim at least 1,014 bytes so the projected spec sits strictly below 32,000 bytes.
 
 ## What Changes
 
