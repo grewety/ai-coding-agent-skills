@@ -37,6 +37,44 @@ function claimFixtureProvider(remote, now = Date.now) {
   };
 }
 
+async function checkWikiHelpers() {
+  const [lib, claims, evidence, scaffold, paths, check, runtime, overlap, briefs] = await Promise.all([
+    "lib", "wiki-claims", "wiki-publication-evidence", "scaffold", "scaffold-paths",
+    "wiki-check", "wiki-runtime", "wiki-overlap", "wiki-briefs",
+  ].map(loadWiki));
+  for (const [source, destination, names] of [
+    [lib, evidence, ["githubIdentity", "parseRoster", "parseApiResponse", "parseWorktrees", "validateRuleset", "ClaimRefusal"]],
+    [claims, evidence, ["latestClaim", "validateCheckpoint", "dependencyIds", "claimCard", "projectClaim", "validateCustody"]],
+    [scaffold, paths, ["parseBaselineGeneration", "parseRuntimeOwnership"]],
+    [check, runtime, ["checkAdapters", "checkLogs", "checkHot", "checkOrphans", "extractHeadings", "matchesHeading"]],
+    [overlap, briefs, ["readGoalContract", "normalizeScopePath", "resolveScopeToken", "pathsOverlap"]],
+  ]) {
+    for (const name of names) {
+      assert.equal(typeof destination[name], "function", name);
+      assert.equal(source[name], destination[name], name);
+    }
+  }
+  assert.deepEqual([...lib.parseRoster("one, two")], ["one", "two"]);
+  assert.throws(() => lib.parseRoster("one, ONE"), /roster is missing or malformed/);
+  assert.deepEqual(lib.parseApiResponse({ status: 0, stdout: "[[1],[2]]" }, true).data, [1, 2]);
+  assert.throws(() => lib.parseApiResponse({ status: 0, stdout: "[1]" }, true), /incomplete evidence/);
+  const event = { epoch: 1, seq: 1, state: "released" };
+  assert.equal(claims.latestClaim([event]), event);
+  assert.throws(() => claims.latestClaim([event, { ...event, seq: 2 }]), /history is inconsistent/);
+  assert.deepEqual(claims.dependencyIds("none"), []);
+  assert.throws(() => claims.dependencyIds("partial"), /distinct full change IDs/);
+  const manifest = Object.fromEntries(paths.runtimeNames.map(name => [name, "a".repeat(64)]));
+  assert.deepEqual(scaffold.parseRuntimeOwnership(Buffer.from(JSON.stringify(manifest))).previous, manifest);
+  assert.throws(() => scaffold.parseRuntimeOwnership(Buffer.from("{}")), /Ambiguous runtime ownership/);
+  const headings = check.extractHeadings("# **A title**\n~~~\n# Hidden\n~~~");
+  assert.ok(check.matchesHeading(headings, "a-title"));
+  assert.ok(!check.matchesHeading(headings, "hidden"));
+  assert.equal(overlap.normalizeScopePath("./src\\file.js"), "src/file.js");
+  assert.throws(() => overlap.normalizeScopePath("src/../file.js"), /Unsafe scope path/);
+  assert.equal(overlap.readGoalContract("~~~openspec-goal-contract\n{}\n~~~"), "{}");
+  assert.throws(() => overlap.readGoalContract("~~~openspec-goal-contract"), /Invalid goal contract fence/);
+}
+
 fixtureTest("claim rules require full active GitHub protection and no hidden bypass", async () => {
   const { githubClaimProtection } = await loadWiki("wiki-claims");
   const oid = "a".repeat(40);
@@ -981,6 +1019,7 @@ fixtureTest("parallel wiki lane commits rebase disjoint moves and shipments with
 });
 
 fixtureTest("split overlap helpers retain conflict detection through the public CLI module", async (t) => {
+  await t.test("wiki helper exports retain identity and reject malformed evidence", checkWikiHelpers);
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault } = await loadWiki("scaffold");

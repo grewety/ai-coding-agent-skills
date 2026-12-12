@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { text } from "./wiki-help.mjs";
 import { assertUnlinkedPath, localGitEnv, sameNativePath, slugPattern } from "./lib.mjs";
 
 export function nodeInfo(file) {
@@ -239,4 +240,70 @@ export function canonicalBaseline(entries) {
     .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
   const baseline_revision = createHash("sha256").update(manifest.map(({ path, sha256 }) => `${path}\0${sha256}\n`).join("")).digest("hex");
   return { manifest, baseline_revision };
+}
+
+const hexHash = /^[a-f0-9]{64}$/;
+
+function historicalStarterPath(name) {
+  return name !== ownershipPath && !/(?:^|\/)local\.md$/.test(name) &&
+    (!name.startsWith("_meta/") || name === "_meta/voice.md") &&
+    (!name.startsWith("projects/") || name.startsWith("projects/wiki/")) &&
+    name.split("/").every((part) => !part.startsWith(".") || [".gitignore", ".githooks", ".gitkeep"].includes(part));
+}
+
+export function parseBaselineGeneration(bytes, index, previousHash) {
+  const record = JSON.parse(bytes.toString("utf8"));
+  const { manifest, baseline_revision } = canonicalBaseline(record.manifest);
+  const validDate = (value) => typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value;
+  const event = index === 1 ? ["init", "established"] : ["upgrade"];
+  if (record.schemaVersion !== 1 || typeof record.skill_version !== "string" ||
+      !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(record.skill_version) ||
+      !event.includes(record.event) || !validDate(record.recorded_at) ||
+      record.previous_sha256 !== previousHash ||
+      baseline_revision !== record.baseline_revision ||
+      manifest.length === 0 || manifest.some(({ path }) => !historicalStarterPath(path)) ||
+      !Array.isArray(record.customizations) || record.customizations.some((entry, i, entries) =>
+        !manifest.some(({ path }) => path === entry.path) ||
+        (record.skill_version === "1.6.0" ? runtimeV16 :
+          manifest.some(({ path }) => path === `scripts/${issueIntakeScript}`) ? runtimeNames :
+            manifest.some(({ path }) => path === "scripts/scaffold-paths.mjs") ? runtimePreIssueIntake :
+            manifest.some(({ path }) => path === "scripts/wiki-runtime.mjs") ? runtimePreExtraction :
+              manifest.some(({ path }) => path === claimsPath) ? runtimePreHygiene : runtimePreClaims).includes(entry.path) ||
+        !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i ||
+        (entry.sha256 !== undefined && (entry.status !== "differs" ||
+          typeof entry.sha256 !== "string" || !hexHash.test(entry.sha256))))) {
+    throw new Error("Invalid baseline evidence");
+  }
+  const canonical = { schemaVersion: 1, skill_version: record.skill_version, manifest, baseline_revision,
+    event: record.event, recorded_at: record.recorded_at, previous_sha256: record.previous_sha256,
+    customizations: record.customizations.map(({ path, status, sha256 }) =>
+      ({ path, status, ...(sha256 !== undefined ? { sha256 } : {}) })) };
+  if (!bytes.equals(text(JSON.stringify(canonical, null, 2)))) throw new Error("Noncanonical baseline evidence");
+  return canonical;
+}
+
+export function parseRuntimeOwnership(manifestBytes, recorded) {
+  const previous = JSON.parse(manifestBytes);
+  if (!previous || typeof previous !== "object" || Array.isArray(previous) ||
+      Object.values(previous).some((value) => typeof value !== "string" || !hexHash.test(value)) ||
+      manifestBytes.toString("utf8").replace(/[ \r\n\t]/g, "") !== JSON.stringify(previous)) {
+    throw new Error("Ambiguous runtime ownership");
+  }
+  const owned = Object.keys(previous ?? {}).sort();
+  const owns = (inventory) => {
+    const sorted = [...inventory].sort();
+    return owned.length === sorted.length && owned.every((name, index) => name === sorted[index]);
+  };
+  const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimePreHygiene, runtimePreExtraction,
+    runtimePreEnvProbe, runtimePrePortfolio, runtimePreHeartbeat, runtimePreIssueIntake, runtimeNames];
+  // A reconciled vault can retain its baseline-verified bootstrap while restoring
+  // a pre-wave or pre-recap runtime. Historical manifests never claim it.
+  if (recorded?.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {
+    inventories.push([...runtimePreWave, bootstrapPath], [...runtimePreRecap, bootstrapPath]);
+  }
+  if (!inventories.some(owns)) {
+    throw new Error("Ambiguous runtime ownership");
+  }
+  return { previous, owned };
 }

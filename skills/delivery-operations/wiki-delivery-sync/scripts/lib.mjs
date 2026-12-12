@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   closeSync,
@@ -18,43 +18,26 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  slugPattern, lanes, sha256Hex, wikiGitHubHost, wikiGitObjectId, refuse, requireEvidence, githubIdentity,
+  wikiClaimFreshness, parseRoster, parseApiResponse, parseWorktrees, validateRuleset,
+} from "./wiki-publication-evidence.mjs";
 import { parseFrontmatter, upsertField } from "./wiki-help.mjs";
 
 export {
-  formatYamlScalar, markdownOutsideCode, parseFrontmatter, parseTrustedApprovers, projectPlaybook, resumeLine, upsertField,
+  formatYamlScalar, markdownOutsideCode, parseFrontmatter, parseTrustedApprovers, projectPlaybook, resumeLine,
+  upsertField,
 } from "./wiki-help.mjs";
+export {
+  slugPattern, ulidPattern, datePattern, yearMonthPattern, lanes, validCalendarDate, validChangeId,
+  matchesBriefIdentity, briefIdClaims, sha256Hex, wikiGitHubHost, wikiGitObjectId, ClaimRefusal, refuse,
+  requireEvidence, githubIdentity, wikiClaimFreshness, operatorHandle, parseRoster, parseApiResponse,
+  parseWorktrees, validateRuleset,
+} from "./wiki-publication-evidence.mjs";
 
-export const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-export const ulidPattern = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
-export const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-export const yearMonthPattern = /^\d{4}-\d{2}$/;
-export const lanes = ["now", "next", "later", "parked"];
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
 export const wikiSubcommands = ["init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim", "brief-move", "brief-ship", "issue-intake", "log-new", "runtime-state", "view", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "wave-recap", "heartbeat", "portfolio-digest", "doctor"];
 export const issueBodyHashPattern = /^[a-f0-9]{64}$/;
-
-export function validCalendarDate(value) {
-  if (typeof value !== "string" || !datePattern.test(value)) return false;
-  const timestamp = Date.parse(`${value}T00:00:00Z`);
-  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
-}
-
-export function validChangeId(id) {
-  return typeof id === "string" && slugPattern.test(id.slice(0, -27)) && id.at(-27) === "-" && ulidPattern.test(id.slice(-26));
-}
-
-export function matchesBriefIdentity({ file, data }, project, lane) {
-  return data.type === "brief" && validChangeId(data.change_id) && data.project === project && data.lane === lane &&
-    data.slug === data.change_id.slice(0, -27) && path.basename(file) === `${data.change_id}.md`;
-}
-
-export function briefIdClaims({ file, data }) {
-  return new Set([data.change_id, path.basename(file, ".md")].filter(validChangeId));
-}
-
-export function sha256Hex(content) {
-  return createHash("sha256").update(content).digest("hex");
-}
 
 const alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
 
@@ -427,66 +410,7 @@ export function observeRegisteredWorktree(wt, common) {
 export function discoverWorktrees(repoRoot) {
   const res = git(repoRoot, ["worktree", "list", "--porcelain", "-z"], { allowFailure: true });
   if (res.status !== 0) throw new Error("Worktree inventory unavailable");
-  const blocks = res.stdout.split("\0\0").filter(Boolean);
-  const entries = [];
-  for (const [index, block] of blocks.entries()) {
-    const [location, ...fields] = block.split("\0");
-    const worktreePath = location.slice("worktree ".length);
-    if (!location.startsWith("worktree ") || !path.isAbsolute(worktreePath)) throw new Error("Worktree inventory unavailable");
-    if (fields.includes("bare")) continue;
-    let head;
-    let branch = null;
-    let prunable = false;
-    for (const field of fields) {
-      if (field.startsWith("HEAD ")) {
-        const value = field.slice("HEAD ".length);
-        if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) head = /^0+$/.test(value) ? null : value;
-      }
-      else if (field.startsWith("branch refs/heads/")) branch = field.slice("branch refs/heads/".length);
-      else if (field === "prunable" || field.startsWith("prunable ")) prunable = true;
-    }
-    if (head === undefined) throw new Error("Worktree inventory unavailable");
-    entries.push({
-      path: worktreePath,
-      head,
-      branch,
-      prunable,
-      isPrimary: index === 0,
-    });
-  }
-  if (!entries.length) throw new Error("Worktree inventory unavailable");
-  return entries;
-}
-
-
-export const wikiGitHubHost = /^(?:github\.com|[a-z0-9-]+\.ghe\.com)$/;
-export const wikiGitObjectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-
-const codes = Object.freeze({
-  "already-published": 1, claimed: 2, "foreign-claim": 3, "owner-mismatch": 4,
-  "pending-unverifiable": 5, "dependency-blocked": 6, "ttl-invalid": 7,
-  "cas-conflict": 8, "claim-lost": 9, "needs-operator-card": 10,
-});
-
-export class ClaimRefusal extends Error {
-  constructor(result, detail) {
-    super([result, detail].filter(Boolean).join(" - "));
-    this.result = result;
-    this.exitCode = codes[result];
-  }
-}
-
-export function refuse(result, detail) {
-  throw new ClaimRefusal(result, detail);
-}
-
-export function requireEvidence(ok, detail) {
-  if (!ok) refuse("pending-unverifiable", detail);
-}
-
-export function githubIdentity(value) {
-  const match = /^(?:https:\/\/|ssh:\/\/git@|git@)(github\.com|[a-z0-9-]+\.ghe\.com)(?:\/|:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/i.exec(value ?? "");
-  return match && { host: match[1].toLowerCase(), repository: match[2].toLowerCase() };
+  return parseWorktrees(res.stdout);
 }
 
 export function apiResponse(host, endpoint, { pages = false, missing = false } = {}) {
@@ -498,23 +422,7 @@ export function apiResponse(host, endpoint, { pages = false, missing = false } =
     encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
     env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
   });
-  const output = response.stdout ?? "";
-  if (response.status !== 0) {
-    if (missing && /^HTTP\/\S+ 404\b/.test(output)) return { missing: true };
-    refuse("pending-unverifiable", "GitHub evidence is unavailable");
-  }
-  const divider = /\r?\n\r?\n/.exec(output);
-  requireEvidence(pages || divider, "GitHub response headers are unavailable");
-  const headers = pages ? "" : output.slice(0, divider.index);
-  const text = pages ? output : output.slice(divider.index + divider[0].length);
-  try {
-    const data = JSON.parse(text);
-    if (pages && (!Array.isArray(data) || !data.every(Array.isArray))) throw new Error();
-    const date = /^date:\s*([^\r\n]+)\r?$/im.exec(headers)?.[1];
-    return { data: pages ? data.flat() : data, time: date ? Date.parse(date) : null };
-  } catch {
-    refuse("pending-unverifiable", "GitHub returned incomplete evidence");
-  }
+  return parseApiResponse(response, pages, missing);
 }
 
 export function githubClaimProtection({ host, repository }, api = apiResponse) {
@@ -537,14 +445,7 @@ export function githubClaimProtection({ host, repository }, api = apiResponse) {
   "Exact append-only branch rules could not be verified");
   for (const id of new Set(effective.map((row) => row.ruleset_id))) {
     const rule = read("/rulesets/" + id).data;
-    const matcher = rule?.conditions?.ref_name;
-    requireEvidence(rule?.id === id && rule.target === "branch" && rule.enforcement === "active" &&
-      Array.isArray(matcher?.include) && matcher.include.includes("refs/heads/claims") &&
-      Array.isArray(matcher.exclude) && matcher.exclude.length === 0 &&
-      Array.isArray(rule.bypass_actors) && rule.bypass_actors.length === 0 && rule.current_user_can_bypass === "never" &&
-      Array.isArray(rule.rules) && rule.rules.length > 0 && rule.rules.every((item) => types.includes(item?.type)) &&
-      effective.filter((row) => row.ruleset_id === id).every(({ type }) => rule.rules.some((item) => item.type === type)),
-    "Ruleset applicability, bypass or rules are unverifiable");
+    validateRuleset(rule, id, types, effective);
   }
   if (branch.protection?.enabled !== false) {
     const classic = read("/branches/claims/protection").data;
@@ -558,8 +459,6 @@ export function githubClaimProtection({ host, repository }, api = apiResponse) {
 }
 
 export const wikiClaimBranch = "refs/heads/claims";
-export const wikiClaimFreshness = 15 * 60_000;
-
 export function privateFile(directory, name) {
   const file = path.join(directory, name);
   try {
@@ -634,6 +533,7 @@ export function openLedger(root, fixture = {}) {
   const directory = privateFile(realpathSync.native(common), path.join("wiki-claims", key));
   const namespace = "refs/wiki-claims/" + key;
   return { root, remote, identity, directory, namespace, fixture,
+    gitValue, readPrivate, savePrivate,
     now: fixture.now ?? Date.now, api: fixture.api ?? apiResponse,
     network: (args) => args[0] === "push" && fixture.protection && fixture.push
       ? fixture.push(args) : networkGit(root, args, Boolean(fixture.protection)),
@@ -718,15 +618,7 @@ export function treeEntries(root, oid, prefix) {
   });
 }
 
-export const operatorHandle = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const repositoryName = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-
-function parseRoster(value) {
-  const handles = String(value ?? "").split(",").map((handle) => handle.trim());
-  requireEvidence(handles.every((handle) => operatorHandle.test(handle)) &&
-    handles.length === new Set(handles.map((handle) => handle.toLowerCase())).size, "Shared owner roster is missing or malformed");
-  return new Set(handles);
-}
 
 export function requireCard(options, expected) {
   if (options.confirm !== true || !options.card) refuse("needs-operator-card", "Generate and explicitly confirm a current operator card");

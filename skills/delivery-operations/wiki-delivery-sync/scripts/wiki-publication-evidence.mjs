@@ -1,10 +1,71 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
-import {
-  gitValue, lanes, operatorHandle, readPrivate, refuse, requireEvidence, savePrivate, sha256Hex, validCalendarDate, validChangeId,
-  wikiClaimFreshness as freshness, wikiGitObjectId as objectId,
-} from "./lib.mjs";
 
+export const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+export const ulidPattern = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
+export const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+export const yearMonthPattern = /^\d{4}-\d{2}$/;
+export const lanes = ["now", "next", "later", "parked"];
+
+export function validCalendarDate(value) {
+  if (typeof value !== "string" || !datePattern.test(value)) return false;
+  const timestamp = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+}
+
+export function validChangeId(id) {
+  return typeof id === "string" && slugPattern.test(id.slice(0, -27)) && id.at(-27) === "-" && ulidPattern.test(id.slice(-26));
+}
+
+export function matchesBriefIdentity({ file, data }, project, lane) {
+  return data.type === "brief" && validChangeId(data.change_id) && data.project === project && data.lane === lane &&
+    data.slug === data.change_id.slice(0, -27) && path.basename(file) === `${data.change_id}.md`;
+}
+
+export function briefIdClaims({ file, data }) {
+  return new Set([data.change_id, path.basename(file, ".md")].filter(validChangeId));
+}
+
+export function sha256Hex(content) {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+export const wikiGitHubHost = /^(?:github\.com|[a-z0-9-]+\.ghe\.com)$/;
+export const wikiGitObjectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+const codes = Object.freeze({
+  "already-published": 1, claimed: 2, "foreign-claim": 3, "owner-mismatch": 4,
+  "pending-unverifiable": 5, "dependency-blocked": 6, "ttl-invalid": 7,
+  "cas-conflict": 8, "claim-lost": 9, "needs-operator-card": 10,
+});
+
+export class ClaimRefusal extends Error {
+  constructor(result, detail) {
+    super([result, detail].filter(Boolean).join(" - "));
+    this.result = result;
+    this.exitCode = codes[result];
+  }
+}
+
+export function refuse(result, detail) {
+  throw new ClaimRefusal(result, detail);
+}
+
+export function requireEvidence(ok, detail) {
+  if (!ok) refuse("pending-unverifiable", detail);
+}
+
+export function githubIdentity(value) {
+  const match = /^(?:https:\/\/|ssh:\/\/git@|git@)(github\.com|[a-z0-9-]+\.ghe\.com)(?:\/|:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/i.exec(value ?? "");
+  return match && { host: match[1].toLowerCase(), repository: match[2].toLowerCase() };
+}
+
+export const wikiClaimFreshness = 15 * 60_000;
+
+export const operatorHandle = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+
+const objectId = wikiGitObjectId;
+const freshness = wikiClaimFreshness;
 const minute = 60_000;
 const workingTtl = 120 * minute;
 export const maxTtl = 24 * 60 * minute;
@@ -172,7 +233,7 @@ export function publicationEvidence(ledger, project, item, online) {
   requireEvidence(validShippedBrief(item), "Shipped brief fails validation");
   const key = sha256Hex(project.host + "/" + project.repository.toLowerCase() + "/" + item.data.change_id).slice(0, 40);
   const name = "publication-" + key + ".json";
-  const cache = readPrivate(ledger.directory, name);
+  const cache = ledger.readPrivate(ledger.directory, name);
   if (!online) {
     requireEvidence(cache?.schema === 1 && cache.brief === item.digest && typeof cache.published === "boolean" &&
       typeof cache.branch === "string" && objectId.test(cache.head) && Number.isFinite(cache.observedAt) &&
@@ -209,7 +270,7 @@ export function publicationEvidence(ledger, project, item, online) {
     schema: 1, brief: item.digest, ...target, published, observedAt: ledger.now(),
     ...(published && item.data.stage === "pr-open" && { observation: "stale-pr-open" }),
   };
-  savePrivate(ledger.directory, name, observation);
+  ledger.savePrivate(ledger.directory, name, observation);
   return observation;
 }
 
@@ -220,7 +281,7 @@ export function inFlightEvidence(ledger, project, item) {
   const target = defaultBranchEvidence(ledger, project);
   const branchRefs = new Set(["change/" + id, ...(item.data.head_branch ? [item.data.head_branch] : [])]);
   const branches = [...branchRefs].map((ref) => {
-    requireEvidence(gitValue(ledger.root, ["check-ref-format", "refs/heads/" + ref]) !== null, "Change branch name is invalid");
+    requireEvidence(ledger.gitValue(ledger.root, ["check-ref-format", "refs/heads/" + ref]) !== null, "Change branch name is invalid");
     const branch = repositoryApi(ledger, project, "/branches/" + encodeURIComponent(ref), { missing: true });
     requireEvidence(branch.missing || (branch.data?.name === ref && objectId.test(branch.data.commit?.sha)),
       "Change branch evidence is unverified");
@@ -292,4 +353,172 @@ export function buildRecord(context, owner, current, action, terms) {
     max_ttl: maxTtl, state, lane_at_claim: fresh ? item.lane : prior.lane_at_claim, brief_sha256: item.digest,
     ...(action === "revoke" && { revoked_by: owner }),
   };
+}
+
+export function parseApiResponse(response, pages, missing) {
+  const output = response.stdout ?? "";
+  if (response.status !== 0) {
+    if (missing && /^HTTP\/\S+ 404\b/.test(output)) return { missing: true };
+    refuse("pending-unverifiable", "GitHub evidence is unavailable");
+  }
+  const divider = /\r?\n\r?\n/.exec(output);
+  requireEvidence(pages || divider, "GitHub response headers are unavailable");
+  const headers = pages ? "" : output.slice(0, divider.index);
+  const text = pages ? output : output.slice(divider.index + divider[0].length);
+  try {
+    const data = JSON.parse(text);
+    if (pages && (!Array.isArray(data) || !data.every(Array.isArray))) throw new Error();
+    const date = /^date:\s*([^\r\n]+)\r?$/im.exec(headers)?.[1];
+    return { data: pages ? data.flat() : data, time: date ? Date.parse(date) : null };
+  } catch {
+    refuse("pending-unverifiable", "GitHub returned incomplete evidence");
+  }
+}
+
+export function parseRoster(value) {
+  const handles = String(value ?? "").split(",").map((handle) => handle.trim());
+  requireEvidence(handles.every((handle) => operatorHandle.test(handle)) &&
+    handles.length === new Set(handles.map((handle) => handle.toLowerCase())).size, "Shared owner roster is missing or malformed");
+  return new Set(handles);
+}
+
+export function parseWorktrees(output) {
+  const blocks = output.split("\0\0").filter(Boolean);
+  const entries = [];
+  for (const [index, block] of blocks.entries()) {
+    const [location, ...fields] = block.split("\0");
+    const worktreePath = location.slice("worktree ".length);
+    if (!location.startsWith("worktree ") || !path.isAbsolute(worktreePath)) throw new Error("Worktree inventory unavailable");
+    if (fields.includes("bare")) continue;
+    let head;
+    let branch = null;
+    let prunable = false;
+    for (const field of fields) {
+      if (field.startsWith("HEAD ")) {
+        const value = field.slice("HEAD ".length);
+        if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) head = /^0+$/.test(value) ? null : value;
+      }
+      else if (field.startsWith("branch refs/heads/")) branch = field.slice("branch refs/heads/".length);
+      else if (field === "prunable" || field.startsWith("prunable ")) prunable = true;
+    }
+    if (head === undefined) throw new Error("Worktree inventory unavailable");
+    entries.push({
+      path: worktreePath,
+      head,
+      branch,
+      prunable,
+      isPrimary: index === 0,
+    });
+  }
+  if (!entries.length) throw new Error("Worktree inventory unavailable");
+  return entries;
+}
+
+export function validateRuleset(rule, id, types, effective) {
+  const matcher = rule?.conditions?.ref_name;
+  requireEvidence(rule?.id === id && rule.target === "branch" && rule.enforcement === "active" &&
+    Array.isArray(matcher?.include) && matcher.include.includes("refs/heads/claims") &&
+    Array.isArray(matcher.exclude) && matcher.exclude.length === 0 &&
+    Array.isArray(rule.bypass_actors) && rule.bypass_actors.length === 0 && rule.current_user_can_bypass === "never" &&
+    Array.isArray(rule.rules) && rule.rules.length > 0 && rule.rules.every((item) => types.includes(item?.type)) &&
+    effective.filter((row) => row.ruleset_id === id).every(({ type }) => rule.rules.some((item) => item.type === type)),
+  "Ruleset applicability, bypass or rules are unverifiable");
+}
+
+export function latestClaim(events) {
+  let previous;
+  for (const event of events) {
+    if (!previous || event.epoch !== previous.epoch) {
+      requireEvidence(event.epoch === (previous?.epoch ?? 0) + 1 && event.seq === 1 &&
+        (!previous || event.nonce !== previous.nonce), "Claim epochs are not contiguous");
+    } else {
+      requireEvidence(!terminal.has(previous.state) && event.seq === previous.seq + 1 &&
+        event.owner === previous.owner && event.nonce === previous.nonce &&
+        event.claimed_at === previous.claimed_at && event.lane_at_claim === previous.lane_at_claim &&
+        event.renewed_at >= previous.renewed_at, "Claim history is inconsistent");
+    }
+    previous = event;
+  }
+  return previous ?? null;
+}
+
+export function validateCheckpoint(item) {
+  if (!item) return null;
+  const prior = item.pending_prior;
+  const validPending = item.pending_seq === undefined || (Number.isSafeInteger(item.pending_seq) && item.pending_seq > 0 &&
+    item.pending_nonce === item.nonce && Number.isFinite(item.pending_started_at) && operatorHandle.test(item.pending_actor ?? "") &&
+    typeof item.pending_log === "boolean" && (prior === null ||
+      (noncePattern.test(prior?.nonce ?? "") && Number.isSafeInteger(prior?.epoch) && prior.epoch > 0)));
+  requireEvidence(item.schema === 1 && objectId.test(item.expected_oid) && noncePattern.test(item.nonce) &&
+    Number.isSafeInteger(item.epoch) && item.epoch > 0 &&
+    ((item.pending_target_oid === null && item.pending_op === null) ||
+      (objectId.test(item.pending_target_oid) && ["acquire", "renew", "steal", "release", "revoke", "gc", "ship"].includes(item.pending_op) &&
+        validPending)),
+  "Invalid holder checkpoint");
+  return item;
+}
+
+export function lookupBrief(briefs, id, optional = false) {
+  const matches = briefs.get(id);
+  if (!matches && optional) return null;
+  requireEvidence(matches?.length === 1 && matches[0].valid, "Shared brief identity is missing, invalid or ambiguous: " + id);
+  return matches[0];
+}
+
+export function dependencyIds(value) {
+  if (value === "none") return [];
+  const ids = [...String(value ?? "").matchAll(/(?:\[\[([\w-]+)(?:\|[^\]]+)?\]\]|([a-z0-9-]+))(?:[,\s]+|$)/g)];
+  const tokens = ids.map((match) => match[1] ?? match[2]);
+  requireEvidence(ids.map((match) => match[0]).join("").trim() === String(value ?? "").trim() &&
+    tokens.length > 0 && tokens.every(validChangeId) && new Set(tokens).size === tokens.length,
+  "depends_on requires distinct full change IDs or none");
+  return tokens;
+}
+
+export function claimCard(context, operation, successor, owner, state, evidence, publication) {
+  const { snapshot, item, id, project, briefs } = context;
+  const dependents = [...briefs.entries()].filter(([, entries]) => entries.some((entry) => {
+    try { return dependencyIds(entry.data.depends_on).includes(id); } catch { return false; }
+  })).map(([dependent]) => dependent).sort();
+  return {
+    schema: 1, project: project.project, change_id: id, operation, successor, operator: owner,
+    ledger_oid: snapshot.oid, shared_oid: snapshot.sharedOid, brief_sha256: item.digest,
+    record: state.record, evidence,
+    publication: { published: publication.published, branch: publication.branch ?? null, head: publication.head ?? null },
+    dependents,
+  };
+}
+
+export function validateCustody(context, owner, workingOwner, status, live, allowBootstrap) {
+  const sharedOwner = context.item.data.owner;
+  if ((workingOwner ?? null) !== (sharedOwner ?? null)) refuse("owner-mismatch", "Working brief owner differs from shared ownership");
+  if (allowBootstrap && !sharedOwner && context.item.lane === "later" && !status.record) return { ...status, needsBootstrap: true };
+  if (sharedOwner !== owner) refuse("owner-mismatch", "Shared brief owner does not match the operator");
+  if (status.record?.owner && status.record.owner !== owner) refuse("foreign-claim", "Claim belongs to another operator");
+  if (!status.held || (live && !status.live) || !renewable.has(status.record?.state)) refuse("claim-lost", "Matching renewable holder custody is unavailable");
+  return status;
+}
+
+export function projectClaim(status, dependencies, owner) {
+  const result = !dependencies.ok ? "dependency-blocked" : !status.record ? "available" :
+    status.live ? (status.held && status.record.owner === owner ? "claimed" : "foreign-claim") :
+    renewable.has(status.record.state) ? "expired" : status.record.state;
+  return { ...status, result, dependencies };
+}
+
+export function claimLog(project, id, action, record, oid) {
+  const day = record.renewed_at.slice(0, 10);
+  const file = "logs/" + day.slice(0, 7) + "/" + day + "-" + id + "-" + action + "-" + record.epoch + ".md";
+  const summary = "Brief claim " + action + " for " + id;
+  const content = [
+    "---", "type: log-entry", "date: " + day, "project: " + project, "summary: " + summary, "---", "",
+    "# Brief claim " + action, "", "Change " + id + " has claim event " + oid + " for " + record.owner + ".", "",
+  ].join("\n");
+  return { file, content };
+}
+
+export function confirmedReassignment(card, projectName, id, snapshot, original, data, operator, project, lane) {
+  return card?.operation === "owner" && card.project === projectName && card.change_id === id &&
+    card.shared_oid === snapshot.sharedOid && card.ledger_oid === snapshot.oid && card.brief_sha256 === original.digest &&
+    card.successor === data.owner && card.operator === operator && project.roster?.has(operator) && lane === original.lane;
 }

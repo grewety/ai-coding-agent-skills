@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
+import { datePattern, parseFrontmatter, yearMonthPattern, discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
 const limit = 16 * 1024;
@@ -136,4 +136,186 @@ export function primaryCheckoutProblems({ root, common, worktrees, checkoutPaths
     else if (result.stdout) problems.push(`${label} primary checkout dirty: ${primary.path}; settle tracked and untracked changes`);
   }
   return problems;
+}
+
+export const REQUIRED_ADAPTER_CAPABILITIES = ["Role", "Reactive timer", "Pane control"];
+
+const topLevelEntrypoints = new Set([
+  "README.md",
+  "AGENTS.md",
+  "hot.md",
+  "index.md",
+  "log.md",
+  "GLOSSARY.md",
+]);
+
+export function checkAdapters(markdown, findings) {
+  const indexText = markdown.get("runbooks/adapters/README.md");
+  for (const [file, text] of markdown) {
+    if (!file.startsWith("runbooks/adapters/") || file === "runbooks/adapters/README.md") continue;
+    let data;
+    try {
+      data = parseFrontmatter(text).data;
+    } catch (error) {
+      findings.push(fail(file, 1, "frontmatter", error.message));
+      continue;
+    }
+    if (data.type !== "runbook" || !data.title) {
+      findings.push(fail(file, 1, "adapter-frontmatter", "Adapter file requires type: runbook and title frontmatter"));
+    }
+    const missing = REQUIRED_ADAPTER_CAPABILITIES.filter((cap) => {
+      const rowRe = new RegExp(`^\\|\\s*${escapeRegex(cap)}\\s*\\|.+\\|`, "im");
+      return !rowRe.test(text);
+    });
+    if (missing.length > 0) {
+      findings.push(
+        fail(
+          file,
+          1,
+          "adapter-capabilities",
+          `Adapter is missing required capability row(s): ${missing.join(", ")}`,
+        ),
+      );
+    }
+    if (indexText) {
+      const stem = file.replace(/\.md$/, "");
+      const base = path.basename(file, ".md");
+      const mdLinkRe = new RegExp(`\\]\\((?:\\./)?(?:runbooks/adapters/)?${escapeRegex(base)}\\.md(?:#[^)]*)?\\)`);
+      if (
+        !indexText.includes(`[[${stem}]]`) &&
+        !indexText.includes(`[[${stem}|`) &&
+        !indexText.includes(`[[${base}]]`) &&
+        !mdLinkRe.test(indexText)
+      ) {
+        findings.push(
+          fail(
+            file,
+            1,
+            "adapter-index",
+            `Adapter ${file} is not indexed in runbooks/adapters/README.md`,
+          ),
+        );
+      }
+    }
+  }
+}
+
+export function checkLogs(markdown, findings) {
+  for (const [file, text] of markdown) {
+    if (!file.startsWith("logs/")) continue;
+    const parts = file.slice("logs/".length).split("/");
+    if (parts.length !== 2 || !yearMonthPattern.test(parts[0]) || !/^\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$/.test(parts[1])) {
+      findings.push(fail(file, 1, "log-location", "Log entries must live in logs/YYYY-MM/YYYY-MM-DD-<slug>.md"));
+      continue;
+    }
+    let data;
+    try {
+      data = parseFrontmatter(text).data;
+    } catch (error) {
+      findings.push(fail(file, 1, "frontmatter", error.message));
+      continue;
+    }
+    if (data.type !== "log-entry" || !datePattern.test(String(data.date ?? "")) || !data.project || !data.summary) {
+      findings.push(fail(file, 1, "log-frontmatter", "Log entries need type: log-entry, date, project, and summary"));
+    } else if (String(data.date).slice(0, 7) !== parts[0]) {
+      findings.push(fail(file, 1, "log-month-mismatch", `Log date ${data.date} does not match directory ${parts[0]}`));
+    }
+  }
+}
+
+export function checkHot(text, findings) {
+  if (!text) {
+    findings.push(fail("hot.md", 1, "missing-hot", "Missing hot.md"));
+    return;
+  }
+  const words = text.split(/\s+/).filter(Boolean).length;
+  if (words > 500) findings.push(fail("hot.md", 1, "hot-budget", `hot.md has ${words} words; limit is 500`));
+}
+
+export function checkOrphans(markdown, incomingLinks, findings) {
+  for (const file of markdown.keys()) {
+    if (isEntrypoint(file)) continue;
+    if ((incomingLinks.get(file)?.size ?? 0) === 0) {
+      findings.push(warn(file, 1, "orphan-page", "Orphan page has no incoming wikilinks"));
+    }
+  }
+}
+
+function isEntrypoint(file) {
+  if (topLevelEntrypoints.has(file)) return true;
+  if (file.startsWith("logs/")) return true;
+  if (/^projects\/[^/]+\/(?:PROJECT|TRAIN)\.md$/.test(file)) return true;
+  if (/^projects\/[^/]+\/briefs\//.test(file)) return true;
+  return false;
+}
+
+export function extractHeadings(text) {
+  const headings = new Set();
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  let fenced = false;
+  for (const line of lines) {
+    if (/^(```|~~~)/.test(line.trim())) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    const match = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
+    if (!match) continue;
+    const raw = match[1].trim();
+    const plain = stripInlineMarkdown(raw);
+    headings.add(raw.toLowerCase());
+    headings.add(plain.toLowerCase());
+    headings.add(slugifyHeading(plain));
+    headings.add(githubSlugifyHeading(plain));
+  }
+  return headings;
+}
+
+export function matchesHeading(headings, anchor) {
+  const clean = stripInlineMarkdown(anchor.trim());
+  return (
+    headings.has(anchor.trim().toLowerCase()) ||
+    headings.has(clean.toLowerCase()) ||
+    headings.has(slugifyHeading(clean)) ||
+    headings.has(githubSlugifyHeading(clean))
+  );
+}
+
+function stripInlineMarkdown(text) {
+  return text
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/_([^_]+)_/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .trim();
+}
+
+function slugifyHeading(text) {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .trim()
+    .replace(/\s+/g, "-");
+}
+
+function githubSlugifyHeading(text) {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[^\p{L}\p{N}_ -]/gu, "")
+    .replace(/ /g, "-");
+}
+
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function fail(file, line, rule, message) {
+  return { severity: "fail", file, line, rule, message };
+}
+
+export function warn(file, line, rule, message) {
+  return { severity: "warn", file, line, rule, message };
 }

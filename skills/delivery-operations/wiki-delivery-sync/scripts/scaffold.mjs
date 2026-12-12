@@ -9,20 +9,17 @@ import { checkVault } from "./wiki-check.mjs";
 import { boundRepository, git, nodeInfo, privateSafe, readBindings, safeTarget, sameNode, verifiedProjectBinding, verifyRoot } from "./scaffold-paths.mjs";
 
 import {
-  bootstrapPath, canonicalBaseline, claimsPath, issueIntakeScript, ownershipPath, runtimeNames, runtimePreClaims,
-  runtimePreEnvProbe, runtimePreExtraction, runtimePreHeartbeat, runtimePreHygiene, runtimePreIssueIntake,
-  runtimePrePortfolio, runtimePreRecap, runtimePreWave, runtimeV16, scriptNames,
+  canonicalBaseline, ownershipPath, parseBaselineGeneration, parseRuntimeOwnership, runtimeNames, scriptNames,
 } from "./scaffold-paths.mjs";
 
-export { canonicalBaseline, boundRepositoryState, portableAbsolute, privateSafe, readBindings, validateProject, verifyBoundRepository } from "./scaffold-paths.mjs";
+export { parseBaselineGeneration, parseRuntimeOwnership, canonicalBaseline, boundRepositoryState, portableAbsolute, privateSafe, readBindings, validateProject, verifyBoundRepository } from "./scaffold-paths.mjs";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.16.5";
+const skillVersion = "1.16.6";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const hexHash = /^[a-f0-9]{64}$/;
 export function starterFiles() {
   const files = {
     ...starterDocuments(),
@@ -83,13 +80,6 @@ function verifyTrackedGenerations(root, files) {
   return tracked;
 }
 
-function historicalStarterPath(name) {
-  return name !== ownershipPath && !/(?:^|\/)local\.md$/.test(name) &&
-    (!name.startsWith("_meta/") || name === "_meta/voice.md") &&
-    (!name.startsWith("projects/") || name.startsWith("projects/wiki/")) &&
-    name.split("/").every((part) => !part.startsWith(".") || [".gitignore", ".githooks", ".gitkeep"].includes(part));
-}
-
 function baselineHistory(root) {
   const directory = safeTarget(root, baselineDir);
   const info = nodeInfo(directory);
@@ -112,34 +102,7 @@ function baselineHistory(root) {
         throw new BaselineConflict(`Tracked baseline generation differs from Git: ${name}`);
       }
     }
-    const record = JSON.parse(bytes.toString("utf8"));
-    const { manifest, baseline_revision } = canonicalBaseline(record.manifest);
-    const validDate = (value) => typeof value === "string" &&
-      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value;
-    const event = index === 1 ? ["init", "established"] : ["upgrade"];
-    if (record.schemaVersion !== 1 || typeof record.skill_version !== "string" ||
-        !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(record.skill_version) ||
-        !event.includes(record.event) || !validDate(record.recorded_at) ||
-        record.previous_sha256 !== (sources[`${baselineDir}/${index - 1}.json`] ?? null) ||
-        baseline_revision !== record.baseline_revision ||
-        manifest.length === 0 || manifest.some(({ path }) => !historicalStarterPath(path)) ||
-        !Array.isArray(record.customizations) || record.customizations.some((entry, i, entries) =>
-          !manifest.some(({ path }) => path === entry.path) ||
-          (record.skill_version === "1.6.0" ? runtimeV16 :
-            manifest.some(({ path }) => path === `scripts/${issueIntakeScript}`) ? runtimeNames :
-              manifest.some(({ path }) => path === "scripts/scaffold-paths.mjs") ? runtimePreIssueIntake :
-              manifest.some(({ path }) => path === "scripts/wiki-runtime.mjs") ? runtimePreExtraction :
-                manifest.some(({ path }) => path === claimsPath) ? runtimePreHygiene : runtimePreClaims).includes(entry.path) ||
-          !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i ||
-          (entry.sha256 !== undefined && (entry.status !== "differs" ||
-            typeof entry.sha256 !== "string" || !hexHash.test(entry.sha256))))) {
-      throw new Error("Invalid baseline evidence");
-    }
-    const canonical = { schemaVersion: 1, skill_version: record.skill_version, manifest, baseline_revision,
-      event: record.event, recorded_at: record.recorded_at, previous_sha256: record.previous_sha256,
-      customizations: record.customizations.map(({ path, status, sha256 }) =>
-        ({ path, status, ...(sha256 !== undefined ? { sha256 } : {}) })) };
-    if (!bytes.equals(text(JSON.stringify(canonical, null, 2)))) throw new Error("Noncanonical baseline evidence");
+    const canonical = parseBaselineGeneration(bytes, index, sources[`${baselineDir}/${index - 1}.json`] ?? null);
     sources[name] = hash(bytes);
     recorded = canonical;
   }
@@ -505,27 +468,7 @@ function runtimeOwnership(root, recorded) {
   const stat = nodeInfo(manifestFile);
   if (!stat?.isFile() || stat.size > 16384n) throw new Error("Missing or invalid runtime ownership manifest");
   const manifestBytes = readFileSync(manifestFile);
-  const previous = JSON.parse(manifestBytes);
-  if (!previous || typeof previous !== "object" || Array.isArray(previous) ||
-      Object.values(previous).some((value) => typeof value !== "string" || !hexHash.test(value)) ||
-      manifestBytes.toString("utf8").replace(/[ \r\n\t]/g, "") !== JSON.stringify(previous)) {
-    throw new Error("Ambiguous runtime ownership");
-  }
-  const owned = Object.keys(previous ?? {}).sort();
-  const owns = (inventory) => {
-    const sorted = [...inventory].sort();
-    return owned.length === sorted.length && owned.every((name, index) => name === sorted[index]);
-  };
-  const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimePreHygiene, runtimePreExtraction,
-    runtimePreEnvProbe, runtimePrePortfolio, runtimePreHeartbeat, runtimePreIssueIntake, runtimeNames];
-  // A reconciled vault can retain its baseline-verified bootstrap while restoring
-  // a pre-wave or pre-recap runtime. Historical manifests never claim it.
-  if (recorded?.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {
-    inventories.push([...runtimePreWave, bootstrapPath], [...runtimePreRecap, bootstrapPath]);
-  }
-  if (!inventories.some(owns)) {
-    throw new Error("Ambiguous runtime ownership");
-  }
+  const { previous, owned } = parseRuntimeOwnership(manifestBytes, recorded);
   for (const name of runtimeNames.filter((name) => !owned.includes(name))) {
     if (nodeInfo(safeTarget(root, name))) throw new Error(`Unowned runtime path: ${name}`);
   }
