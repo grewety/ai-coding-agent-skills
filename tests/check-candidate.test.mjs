@@ -1106,12 +1106,18 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
     "-c", "commit.gpgsign=false", ...args,
   ], { cwd: repo, windowsHide: true });
   const baseline = 'import fs from "node:fs";\nfs.readFileSync(dynamicPath);\n';
-  await put("scripts/legacy.mjs", baseline);
+  const legacy = baseline + "fs.openSync(path.join(\n  root, oldName));\n";
+  await put("scripts/legacy.mjs", legacy);
+  const metadata = "scripts/validate-openspec-metadata.mjs";
+  const original = 'import { readFile, writeFile } from "node:fs/promises";\nawait readFile(oldPath);\n';
+  await put(metadata, original);
   await put("scripts/removed.mjs", baseline);
   git("init", "--quiet");
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
   const base = git("rev-parse", "HEAD").toString().trim();
+  await put("scripts/legacy.mjs", legacy.replace("oldName", "newName"));
+  await put(metadata, original.replace("oldPath", "dynamicPath") + "await writeFile(dynamicPath, data);\n");
   await put("scripts/committed.mjs", 'import { readFileSync as read } from "node:fs";\nread(dynamicPath);\n');
   git("add", "scripts/committed.mjs");
   git("commit", "--quiet", "-m", "Candidate");
@@ -1171,10 +1177,15 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
     .map(({ message }) => message.split(": ")[0]), [
     "scripts/check-candidate.mjs:3", "scripts/check-candidate.mjs:4", "scripts/check-candidate.mjs:5",
     "scripts/check-candidate.mjs:11",
-    "scripts/committed.mjs:2", "scripts/staged.mjs:2", "scripts/template.mjs:3", "scripts/unstaged.mjs:2", "scripts/untracked.mjs:2",
+    "scripts/committed.mjs:2", "scripts/legacy.mjs:3", "scripts/staged.mjs:2", "scripts/template.mjs:3",
+    "scripts/unstaged.mjs:2", "scripts/untracked.mjs:2",
+    `${metadata}:2`, `${metadata}:3`,
   ]);
+  assert.ok(result.failures.some(({ message }) => message.startsWith(`${metadata}:2:`) && message.includes("readClosed/writeClosed")));
   assert.deepEqual(git("status", "--porcelain=v1", "--untracked-files=all"), before);
 
+  await put(metadata, original + "await readClosed(dynamicPath);\n");
+  await put("scripts/legacy.mjs", legacy + "const unrelated = true;\n");
   for (const name of ["check-candidate", "committed", "staged", "template", "unstaged", "untracked"]) {
     await put(`scripts/${name}.mjs`, 'import { readClosed } from "./guarded.mjs";\nawait readClosed(dynamicPath);\n');
   }
@@ -1742,6 +1753,7 @@ test("the static gate checks root and category AGENTS.md package and script limi
     "Fail above 48.828125KiB.",
     "Fail above 0.05 MB.",
     "Warn at 0.046 megabytes.",
+    "Fail above 0.05 megabytes.",
     "Fail above 0.0476837158203125MiB.",
     "Scripts warn at 46 and fail above 50 kilobytes.",
     "Scripts warn at 47KBps and fail above 52KiB_total.",
@@ -1774,6 +1786,8 @@ test("the static gate checks root and category AGENTS.md package and script limi
     ...["42000", "42 KB", "42 kb", "41500", "37500", "38500"].map(cap =>
       [other, "No numeric limits here.", `Legacy script cap of ${cap}.`]),
     ...["Scripts warn at 42,000 bytes.", "Warn at 34,000 bytes.", "Headroom warning at 34,000 bytes.",
+      "Script runs warn at 46,0000 bytes.", "Warn at 46,0000 bytes.", "Warn at 4,6000 bytes.",
+      "Warn at 46.0001 KB.", "Warn at 0.047 megabytes.",
       "Every script is at most 42,000 bytes.", "Every script is at most 50,000 bytes (warn at 34,000).",
       "Warn at 46 KB and fail above 49 KB.", "Warn at 34 KB.",
       "Warn at 47KB.", "Warn at 47.5KB.", "Fail above 52 KiB.", "Fail above 52KiB.",

@@ -40,6 +40,8 @@ const byteScales = {
 };
 
 function checkAgentLimits(repo, fail, read) {
+  const reviewerSkillMaxChars = 5_500;
+  const characters = reviewerSkillMaxChars.toLocaleString("en-US");
   const maximum = scriptMaximum.toLocaleString("en-US");
   const warning = scriptWarning.toLocaleString("en-US");
   const delivery = "46";
@@ -57,7 +59,7 @@ function checkAgentLimits(repo, fail, read) {
     ["skills/software-development/AGENTS.md", [`OpenSpec Delivery at ${delivery} packaged files`, `each script at ${maximum} bytes`,
       `headroom warning at ${warning} bytes`]],
     ["skills/autonomous-ai-agents/AGENTS.md", [`reviewer ships at most ${reviewer} files`, `every script is at most ${maximum} bytes`,
-      `warn at ${warning}`, "`SKILL\\.md` is at most 5,500 characters"]],
+      `warn at ${warning}`, "`SKILL\\.md` is at most " + characters + " characters"]],
   ]);
   const files = ["AGENTS.md"];
   for (const entry of readdirSync(path.join(repo, "skills"), { withFileTypes: true })) {
@@ -80,7 +82,7 @@ function checkAgentLimits(repo, fail, read) {
       if (!allowed.includes(count)) fail(`${file}: invalid package limit "${phrase}", expected ${allowed.join(" or ")}`);
     }
     // Check the boundary after the unit so compact forms such as 46KB work.
-    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:,\d{3}|\.\d+)?)/gi;
+    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:[,.]+\d+)*)/gi;
     const boundary = /[.;](?:\s+|$)|\r?\n[ \t]*(?:\r?\n|(?=>|(?:#{1,6}|[-*+]|\d+[.)])\s))/;
     for (const part of raw.split(boundary)) {
       const clause = part.trim().replace(/\s+/g, " ")
@@ -88,8 +90,8 @@ function checkAgentLimits(repo, fail, read) {
         .replace(/\*+|__|`+/g, "");
       if (file === "skills/autonomous-ai-agents/AGENTS.md" && /\bSKILL\.md\b/i.test(clause)) {
         for (const [phrase, count] of clause.matchAll(/\b(\d+(?:,\d{3})*)[ -]characters?\b/gi)) {
-          if (Number(count.replaceAll(",", "")) !== 5_500) {
-            fail(`${file}: invalid SKILL.md limit "${phrase}", expected 5,500 characters`);
+          if (Number(count.replaceAll(",", "")) !== reviewerSkillMaxChars) {
+            fail(`${file}: invalid SKILL.md limit "${phrase}", expected ${characters} characters`);
           }
         }
       }
@@ -113,7 +115,9 @@ function checkAgentLimits(repo, fail, read) {
         }
         const expected = /^warn/i.test(label) ? scriptWarning : scriptMaximum;
         const scale = bytes ? byteScales[bytes[1].toLowerCase()] : 1;
-        if (Number(value.replace(",", "")) * scale !== expected) {
+        const valid = /^(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)$/.test(value);
+        const scaled = Number(value.replaceAll(",", "")) * scale;
+        if (!valid || Math.abs(scaled - expected) > Number.EPSILON * expected) {
           fail(`${file}: ${label} ${value}, expected script limit ${expected}`);
         }
       }
