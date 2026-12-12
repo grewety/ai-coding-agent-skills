@@ -49,6 +49,17 @@ presence does not qualify a terminal adapter or permit fallback to a legacy rout
 
 ## Approach review before the first plan freeze
 
+Apply both lenses in the same planning packet. **Zoom-Out** asks which work
+the charter needs now, what existing infrastructure can replace and whether
+defensive machinery or backlog generation serves a real requirement.
+**Comprehension** asks a reader without the conversation to identify undefined
+terms, missing context and dense requirements with competing interpretations.
+
+Under charter-v1, only charter drift or ambiguity that prevents implementation
+can justify High or Medium lens findings. Cite the exact clause and impact.
+Keep other suggestions Low in scope or record them as outside-charter
+observations. The Driver carries advisory items to the operator at finish.
+
 Only delivery's selected policy or an explicitly authorized bootstrap review
 invokes this procedure. It does not authorize implementation or approve a plan.
 

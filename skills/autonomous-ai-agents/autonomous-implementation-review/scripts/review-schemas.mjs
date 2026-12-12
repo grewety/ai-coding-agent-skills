@@ -157,7 +157,22 @@ export const clean = "Verdict: No findings";
 export const beginReceipt = "BEGIN_REVIEW_RECEIPT";
 export const endReceipt = "END_REVIEW_RECEIPT";
 
-export function reviewPrompt(request, context, packet, index, count, reference, { tool = "Read", argument = "file_path", assigned = "/review/", binding, inline = false, citationPaths = [], legacyCitations = false } = {}) {
+// Adapted for charter review from Google's Elephant-Goldfish Model (Apache-2.0)
+// https://github.com/google/elephant-goldfish-model — agents/zoom_out.md,
+// agents/comprehension.md and resources/document_standards/zoom-out-standard.md.
+export const planningRubric = "lenses-v1";
+const planningLenses = [
+  "Zoom-Out (skeptical architect)",
+  "Which parts can the plan omit and still meet the charter? Flag speculative scope (YAGNI), defensive over-engineering and mechanisms built just to refill the backlog. Identify existing infrastructure the plan could reuse.",
+  "Comprehension (naive reader)",
+  "Read without the original conversation. Flag undefined terms, assumed context and compressed prose, including dense SHALL statements. Cite the passage and explain what decision a reader cannot make.",
+  "For these lenses, use High or Medium only for charter drift or ambiguity that prevents implementation. Cite the affected clause. Otherwise record advisory Low findings or outside-charter observations for the operator at finish.",
+];
+
+export function reviewPrompt(request, context, packet, index, count, reference, {
+  tool = "Read", argument = "file_path", assigned = "/review/", binding, inline = false,
+  citationPaths = [], legacyCitations = false, legacyPlanning = false,
+} = {}) {
   const candidate = request.mode === "candidate";
   const packetNumber = index + 1;
   const fix = request.snapshot?.prFix;
@@ -190,6 +205,7 @@ export function reviewPrompt(request, context, packet, index, count, reference, 
     ...(candidate ? [
       "Inherent read-only, no-shell, no-network constraints and future groups are not coverageLimitations. Use [] for coverageLimitations when all assigned files were read. Report any actual gaps in reading the assigned files.",
     ] : [
+      ...(legacyPlanning ? [] : planningLenses),
       "In the JSON, copy the verdict line exactly. Populate observations and coverageLimitations when warranted, even when findings is empty.",
       ...(request.containmentClassification === "charter-v1" ? [
         "Inability to execute shell commands or rehash external files is the matching declared containment-boundary, not a packet-gap. An unread assigned file remains a packet-gap.",

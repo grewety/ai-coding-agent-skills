@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add Zoom-Out and Comprehension to pre-freeze planning review in
+  `autonomous-implementation-review` 0.38.23 (`autonomous-orchestration` 1.28.23).
+  `openspec-delivery` 1.24.25 (`openspec-development` 1.24.25) carries advisory
+  findings to finish. Earlier review launches retain their original prompts.
+
 - Add scoped spec drift review at wave closeout in `wiki-delivery-sync` 1.17.0
   and `release-train-supervisor` 1.15.0 (`delivery-operations` 1.24.0).
   Confirmed, cited findings can become deduplicated Later briefs.
