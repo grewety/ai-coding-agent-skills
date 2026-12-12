@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Separate PR, UI and spec promotion checks from I/O in `openspec-delivery`
+  1.24.22 (`openspec-development` 1.24.22), retaining all 45 packaged files.
+
 - Reduce reviewer script sizes and remove import cycles in `autonomous-implementation-review`
   0.38.19 (`autonomous-orchestration` 1.28.19). All 44 files remain packaged.
 
