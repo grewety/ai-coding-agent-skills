@@ -116,26 +116,7 @@ export function verifyMechanicalCompanions({ repo, parent, plan, head, scope, pa
       need(changes > 0 && stableJson(old) === stableJson(next), 'Non-mechanical companion catalog edit');
     }
     const diff = companionGit(repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--unified=0', plan, head, '--', `:(literal)${file}`).toString('utf8');
-    const removed = [], added = [];
-    let oldLine = 0, newLine = 0, hunkNumber = 0;
-    for (const line of diff.split('\n')) {
-      if (line.startsWith('--- ') || line.startsWith('+++ ')) continue;
-      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-      if (hunk) { oldLine = Number(hunk[1]); newLine = Number(hunk[2]); hunkNumber++; continue; }
-      if (line.startsWith('-')) removed.push({ line: line.slice(1), number: oldLine++, hunk: hunkNumber });
-      if (line.startsWith('+')) added.push({ line: line.slice(1), number: newLine++, hunk: hunkNumber });
-    }
-    need(removed.length && removed.length === added.length, `Non-mechanical companion edit: ${file}`);
-    const normalize = (line) => {
-      const versioned = /\b(?:version|v\d|plugin|skill|bundle)\b/i.test(line);
-      const counted = file.endsWith('.md') ? /\b(?:count|files|packages|skills|bundles|inventory)\b/i.test(line) :
-        /^\s*assert\.(?:strictEqual|equal|deepEqual)\([^\n]*\.length\s*,\s*\d+\s*\)\s*;?\s*$/.test(line);
-      let output = line;
-      if (versioned) output = output.replace(/\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g, '<VERSION>');
-      if (counted) output = file.endsWith('.md') ? output.replace(/\b\d+(?=\s+(?:files|packages|skills|bundles)\b)/gi, '<COUNT>') :
-        output.replace(/(\.length\s*,\s*)\d+/, '$1<COUNT>');
-      return output;
-    };
+    const changes = companionChanges(file, diff);
     const versions = new Map(), counts = new Map();
     for (const skill of skills) {
       const version = (revision) => {
@@ -153,21 +134,7 @@ export function verifyMechanicalCompanions({ repo, parent, plan, head, scope, pa
       })]);
       counts.set(skill, [count(plan), count(head)]);
     }
-    const matches = (line, pattern) => [...line.matchAll(pattern)].map((match) => match[1] ?? match[2] ?? match[0]);
-    const substitutions = (beforeValues, afterValues, allowed) => beforeValues.length === afterValues.length &&
-      beforeValues.every((value, i) => value === afterValues[i] ||
-        allowed.some(([oldValue, newValue]) => oldValue === value && newValue === afterValues[i]));
-    const versionPattern = /\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g;
-    const countPattern = /\b(\d+)(?=\s+(?:files|packages|skills|bundles)\b)|\.length\s*,\s*(\d+)/gi;
-    const validLine = ({ line, number, hunk }, index) => {
-      const next = added[index];
-      if (hunk !== next.hunk || number !== next.number || line === next.line || normalize(line) !== normalize(next.line)) return false;
-      const skillsAtLine = exactAssertions.filter((entry) => entry.line === number && entry.text === line).map(({ skill }) => skill);
-      return skillsAtLine.length > 0 &&
-        substitutions(matches(line, versionPattern), matches(next.line, versionPattern), skillsAtLine.flatMap((skill) => versions.get(skill))) &&
-        substitutions(matches(line, countPattern), matches(next.line, countPattern), skillsAtLine.map((skill) => counts.get(skill)));
-    };
-    need(removed.every(validLine), 'Non-mechanical companion edit: ' + file);
+    verifyCompanionChanges(file, changes, exactAssertions, versions, counts);
   }
   return true;
 }
@@ -175,7 +142,9 @@ import { ancestor, commit, committedDocument, goalContractContentDigest, integra
 import { reconcileWorkspace, sourceObservation, workspacePreview } from "./change-workspace.mjs";
 import { preflight } from "./delivery-status.mjs";
 export { deliveryFeasibility, pythonProbe, runPrePrHook } from "./delivery-status.mjs";
-import { proposalInput, charterObservation, proposalFreeze } from "./operator-planning.mjs";
+import { approvalSummary, charterObservation, companionChanges, proposalFreeze, proposalInput,
+  taskLines, verifyCompanionChanges } from "./operator-planning.mjs";
+export { approvalSummary, taskLines } from "./operator-planning.mjs";
 import { cardDisplay, narrowRestrictions, observed, privateRecords, readPlanningFeedback, recordCard, recordReply, same, sealBrief, sealedObservation, verifyShortRoles } from "./operator-records.mjs";
 import { stableJson } from "./evidence-retention.mjs";
 import { checkUnattendedProposalRules, stagedDecisions, verifyAdrConfig } from "./adr-guard.mjs";
@@ -255,7 +224,7 @@ async function assessProposal(input) {
 
 function approvalCardCommand(command, input) {
   const evaluation = inspectPolicy({ ...input, phase: "execute" });
-  const { context, goal, policy } = evaluation;
+  const { context, policy } = evaluation;
   need(policy.proposeToFreeze, "Integrated plan parent has not selected short approval cards");
   const { implementation: workspace } = reconcileWorkspace({ ...input, base: context.parent });
   const identity = operatorIdentity(input, evaluation, workspace);
@@ -264,24 +233,7 @@ function approvalCardCommand(command, input) {
     "Working planning inputs differ from the complete frozen bytes");
   if (command === "approval-reply") return recordReply(input.operator, identity, workspace.head);
   const freeze = sealedObservation(input.freeze);
-  need(freeze.action === "freeze-ready" && freeze.change === context.change && freeze.policyRevision === context.parent &&
-    freeze.policy?.mode === policy.mode && freeze.workspace?.workspace === workspace.workspace &&
-    freeze.workspace?.branch === workspace.branch && freeze.workspace?.head === (freeze.proposal?.revision?.plan ?? context.parent) &&
-    freeze.proposal?.draftOnly === false && same(freeze.inputs, context.inputs) && (!context.lowTouch || same(freeze.modes, context.modes)) &&
-    context.changedPaths.length > 0 && context.changedPaths.every((file) => Object.hasOwn(context.inputs, file)),
-  "Frozen commit differs from the validated plan-only freeze observation");
-  const summary = input.cardSummary;
-  if (goal) {
-    need(summary.outcome === goal.contract.outcome && same(summary.gates, goal.contract.gates) &&
-      same(summary.exclusions, goal.contract.nonGoals), "Displayed summary differs from the frozen Goal Contract");
-    if (summary.local) need(summary.local.budgets?.minutes <= goal.contract.budgets.minutes &&
-      summary.local.budgets?.corrections <= goal.contract.budgets.corrections &&
-      summary.local.stop === goal.contract.localAuthority.stop && (!summary.local.commits || goal.contract.localAuthority.commits),
-    "Displayed grant exceeds the frozen Goal Contract");
-  } else {
-    need(observed(input.cardScope) && input.cardScope.planDigest === identity.planDigest &&
-      same(input.cardScope.summary, summary), "Missing verified frozen Task-Guided scope and gate readback");
-  }
+  const summary = approvalSummary(input, evaluation, identity, workspace, freeze);
   if (summary.local) verifyShortRoles(summary.local.roles, input.roleBindings);
   return command === "approval-card" ? cardDisplay(input.operator, identity, summary) :
     recordCard(input.operator, identity, summary, workspace.head, freeze.proposal?.revision?.plan);
@@ -412,54 +364,6 @@ function contributorContracts(repo, ref, tree) {
     budget.add(file, size);
     return [file, planningBlob(repo, entry.oid, size, file)];
   });
-}
-const fenceMark = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const indentedCode = /^(?: {4,}|\t)/;
-const bulletList = /^(?:[-*+]|\d{1,9}[.)])[ \t]+\[/;
-
-// Strict task grammar excludes code and comments and rejects ambiguity.
-function taskLines(source) {
-  const bom = source.startsWith("\ufeff") ? "\ufeff" : "";
-  source = source.slice(bom.length);
-  const tasks = [];
-  let fence = null;
-  let comment = false;
-  let offset = bom.length;
-  const normalized = (source.match(/[^\n]*\n|[^\n]+$/g) ?? []).map((line) => {
-    const start = offset;
-    offset += line.length;
-    const body = line.replace(/\r?\n$/, "");
-    const eol = line.slice(body.length);
-    const quote = /^(?: {0,3}> ?)*/.exec(body)[0];
-    const content = body.slice(quote.length);
-    if (fence) {
-      const close = fenceMark.exec(content);
-      if (close && close[2][0] === fence[0] && close[2].length >= fence.length && !close[3].trim()) fence = null;
-      return line;
-    }
-    const mark = fenceMark.exec(content);
-    if (mark && !(mark[2][0] === "`" && mark[3].includes("`"))) { fence = mark[2]; return line; }
-    if (comment) { if (content.includes("-->")) comment = false; return line; }
-    if (content.startsWith("<!--")) { comment = !content.slice(4).includes("-->"); return line; }
-    need(!(indentedCode.test(content) && bulletList.test(content.trimStart())), "Ambiguous indented task line; task items must start at no more than three spaces");
-    const task = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([^\]]*)\](.*)$/.exec(content);
-    if (!task) return line;
-    const state = task[4];
-    const rest = task[5];
-    if (!/^[ xX]$/.test(state)) {
-      // Explicit Markdown links are ordinary list text, not task checkboxes.
-      if (state.trim().length > 1 && /^[([]/.test(rest)) return line;
-      throw new Error("Unknown task checkbox state");
-    }
-    need(rest === "" || /^[ \t]/.test(rest), "Task text requires whitespace after the checkbox");
-    const id = /^[ \t]+(\d+\.\d+)(?:[ \t]|$)/.exec(rest)?.[1] ?? null;
-    tasks.push({ id, checked: state.toLowerCase() === "x", state, offset: start + quote.length + task[1].length + task[2].length + task[3].length + 1 });
-    return `${quote}${task[1]}${task[2]}${task[3]}[ ]${rest}${eol}`;
-  }).join("");
-  need(!fence, "Unclosed Markdown fence in task file");
-  need(!comment, "Unclosed HTML comment in task file");
-  need(tasks.length > 0, "Expected at least one real OpenSpec task");
-  return { normalized: bom + normalized, complete: tasks.every(({ checked }) => checked), count: tasks.length, states: tasks };
 }
 function lstatOptional(file) {
   try { return lstatSync(file); }

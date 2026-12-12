@@ -5,10 +5,10 @@ import path from "node:path";
 import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
 import { reconcileWorkspace } from "./change-workspace.mjs";
 import { contractChangePaths, resolveDeliveryPolicy } from "./delivery-policy.mjs";
-import { admissionDecision, deliveryDecision, deliveryObservations, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
+import { admissionDecision, deliveryDecision, deliveryObservations, goalContractIdentity, readGoalContract } from "./delivery-control.mjs";
 import { closeoutStatus, deliveryStatus, proposalStatus } from "./delivery-status.mjs";
 import { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest, evidenceCommand } from "./evidence-cli.mjs";
-import { readBounded, separate, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
+import { readBounded, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
 import { directEditReadiness, finishPrFixReadiness, finishReadiness, stampPromotedSpecs } from "./finish-readiness.mjs";
 import { discovery, externalVerificationDecision, pushTriggerDecision, reserveExternalRun, uiAcceptanceDecision } from "./external-verification.mjs";
@@ -20,7 +20,8 @@ import { checkpointObservation, operatorStatus, relayCheckpoint, resumeCheckpoin
 import { runLocalHarness } from "./local-harness.mjs";
 import { readPrFixBundle } from "./pr-fix-lineage.mjs";
 import { protectedFinish, replayDirectEditCustody, verifyReviewHostHarness } from "./protected-finish.mjs";
-import { reviewProofMatches } from "./low-touch-policy.mjs";
+import { checkpointPending, delegatedAuthority, gateArgv, verifyFinishLineage, verifyHandoverIdentity,
+  verifyHandoverRequest, verifyHarnessAttachment, verifyReviewLocations, workerStop } from "./delivery-evaluation.mjs";
 import { archiveChange, pruneRecords, repositoryRecords, runDeliveryCli } from "./records-maintenance.mjs";
 
 export { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest } from "./evidence-cli.mjs";
@@ -75,66 +76,27 @@ function briefAuthority(input, { context, policy, goal }, workspace, message) {
 
 const stopped = (reason, detail) => ({ action: "stop", reason, detail });
 
-async function readDeliveryHandover(input, { context, policy, identity, snapshot, current, delegation }) {
-  const delegated = Boolean(delegation);
-  if (context.lowTouch && input.deliveryPhase !== "correction") {
-    need(input.handover.kind === "review-candidate" && digest(input.handover.expectFileSha256),
-      "Adopted result review requires an independently sealed contained review");
-  }
-  if (delegated) need(input.handover.kind === "review-candidate" && digest(input.handover.expectFileSha256) &&
-    input.handover.verifier === path.join(delegation.scripts, "review-candidate.mjs") &&
-    input.handover.verifierSha256 === delegation.reviewVerifierSha256 && input.handover.reviewSessionBinding,
-  "Delegated delivery requires its pinned contained reviewer");
+async function readDeliveryHandover(input, reviewContext) {
+  const { context, policy, identity, snapshot, delegation } = reviewContext;
+  verifyHandoverRequest(input, reviewContext);
   const handoff = await verifyHandover(input.handover, delegation?.reviewCommand);
-  const id = handoff.request.identity;
-  need(id.change === identity.change && id.plan === identity.plan &&
-    id.planDigest === (handoff.reviewSnapshot && policy.mode === "goal-first" ? context.planDigest : identity.planDigest) &&
-    id.attempt === input.attempt?.id &&
-    handoff.request.authority.approvalReference === input.approval?.reference &&
-    handoff.request.authority.executionReference === input.grant?.reference,
-  "Handover is outside the retained active candidate or authority");
-  if (handoff.reviewSnapshot) {
-    const review = handoff.reviewSnapshot;
-    need((input.deliveryPhase === "result" || delegated && input.deliveryPhase === "correction") &&
-      (policy.mode === "task-guided" || delegated || context.lowTouch) && snapshot &&
-      id.candidate === snapshot.head && review.target === snapshot.head && review.base === context.plan &&
-      review.plan === context.plan && review.planDigest === context.planDigest &&
-      stableJson(id.inputs) === stableJson(context.inputs) &&
-      separate(id.workspace, identity.workspace) && separate(id.workspace, input.repo),
-    "Contained review does not cover the full approved candidate from an isolated checkout");
-    if (context.directReviewer) need(reviewProofMatches(context, handoff),
-      "Candidate review does not establish the integrated Direct-CLI proof level");
+  verifyHandoverIdentity(input, handoff, reviewContext);
+  if (handoff.reviewSnapshot && (delegation || context.lowTouch)) {
     if (context.lowTouch) {
-      need(handoff.reviewPolicyBinding?.parent === context.parent && handoff.reviewPolicyBinding.target === context.target &&
-        handoff.reviewConfigurationSha256 === input.hostConfiguration?.sha256,
-      "Contained review differs from the integrated or host-owned binding");
+      const id = handoff.request.identity;
       const harness = verifyReviewHostHarness(context, { hostConfiguration: input.hostConfiguration, harness: input.harness,
         candidate: snapshot.head, excluded: [input.repo, identity.workspace, id.workspace, input.handover.request,
           input.handover.expect, input.handover.exportDirectory, input.handover.output, ...handoff.request.evidenceRoots,
           delegation?.directory, ...(delegation?.request.evidenceRoots ?? [])].filter(Boolean) });
-      need(harness ? digest(input.handover.expectFileSha256) &&
-        sha256(stableJson(input.harness)) === handoff.reviewHarnessReferenceSha256 &&
-        handoff.reviewAttachments[review.harness] === harness.sha256 :
-        !review.harness && handoff.reviewHarnessReferenceSha256 === undefined,
-        "Contained review omitted the exact host candidate harness result");
+      verifyHarnessAttachment(input, handoff, harness);
     }
-    if (delegated || context.lowTouch) {
-      need([input.handover.request, input.handover.expect, input.handover.exportDirectory, input.handover.output]
-        .every((location) => [input.repo, identity.workspace, id.workspace, delegation?.directory,
-          ...(delegation?.request.evidenceRoots ?? [])].filter(Boolean).every((root) => separate(root, location))),
-      "Reviewer evidence overlaps mutable or protected assignment state");
-      if (delegated) await verifyPairedReview(delegation, handoff, input);
-      if (policy.mode === "goal-first") {
-        need(handoff.request.acceptance.includes(`goal-contract:${identity.planDigest}`),
-          "Contained review is missing the exact Goal Contract binding");
-        handoff.goalContractDigest = identity.planDigest;
-      }
+    verifyReviewLocations(input, handoff, reviewContext);
+    if (delegation) await verifyPairedReview(delegation, handoff, input);
+    if (policy.mode === "goal-first") {
+      need(handoff.request.acceptance.includes(`goal-contract:${identity.planDigest}`),
+        "Contained review is missing the exact Goal Contract binding");
+      handoff.goalContractDigest = identity.planDigest;
     }
-  } else {
-    need(id.workspace === identity.workspace &&
-      (id.role === "reviewer" ? snapshot && id.candidate === snapshot.head && stableJson(id.inputs) === stableJson(current.inputs) :
-        id.role === "implementer" && id.candidate === null && stableJson(id.inputs) === stableJson(context.inputs)),
-    "Portable handover does not match the active checkout or inputs");
   }
   return handoff;
 }
@@ -241,20 +203,7 @@ async function deliveryEvaluation(input, options) {
       input.restrictions?.inspect !== true && (!input.shortDecision || shortAuthority?.grant)) {
     try {
       delegation = await readDelegation(input, { context, policy, identity, implementation, goal, shortAuthority }, options?.registry);
-      if (shortAuthority) {
-        const held = shortAuthority.grant;
-        const runtime = delegation.verifiedGrant;
-        const { group, noCommits } = input.restrictions;
-        const scopeMatches = goal ? delegation.request.scope.every((file) => withinScope(file, goal.contract.scope)) :
-          delegation.grant.eligibleTasks.every((task) => groups?.some(({ id, taskIds, authority }) =>
-            authority === "local" && held.eligibleGroups.includes(id) && (group === null || group === id) && taskIds.includes(task)));
-        const minutes = Math.min(held.budgets.minutes, held.budget?.limit ?? Infinity);
-        need(scopeMatches && runtime.budgets.minutes <= minutes && runtime.budgets.corrections <= held.budgets.corrections &&
-          delegation.request.budget.unit === "minutes" && delegation.request.budget.limit <= minutes &&
-          runtime.stop === held.stop && (!runtime.commits || held.commits && !noCommits),
-        "Delegated runtime grant expands the short-approved local grant");
-        input = { ...input, approval: delegation.verifiedApproval, grant: delegation.verifiedGrant };
-      }
+      if (shortAuthority) input = delegatedAuthority(input, delegation, shortAuthority, goal, groups);
       if (input.deliveryPhase === "dispatch") {
         await inspectPredecessor(input, delegation, implementation, groups, (prior) => deliveryEvaluation(prior, options));
       }
@@ -263,20 +212,12 @@ async function deliveryEvaluation(input, options) {
       delegationFailure = stopped("DELEGATED_RUNTIME_UNVERIFIED", error.message);
     }
     if (delegation && !delegationFailure && input.deliveryPhase !== "dispatch") {
-      if (!delegation.result) {
-        const reasons = { "operator-input": "HUMAN_INPUT_PENDING", running: "ORIGINAL_ATTEMPT_ACTIVE",
-          settling: "ORIGINAL_SETTLEMENT_PENDING", "recovery-pending": "ORIGINAL_RECOVERY_PENDING" };
-        delegationFailure = { action: "stop", reason: reasons[delegation.phase] ?? "OWNERSHIP_UNVERIFIED" };
-      } else {
+      if (delegation.result) {
         try {
           await verifyWorkerScope(delegation, snapshot, implementation, options?.reviewedParent);
         } catch (error) { delegationFailure = stopped("POST_WORKER_SCOPE_UNVERIFIED", error.message); }
-        if (!delegationFailure && delegation.result.status !== "completed") delegationFailure = { action: "stop",
-          reason: delegation.reason === "native-turn-cap" ? "NATIVE_TURN_CAP" :
-            delegation.timeoutProgress ? "SUPERVISOR_TIMEOUT" : "DELEGATED_WORKER_STOPPED", detail: delegation.reason,
-          ...(delegation.timeoutProgress ?
-            { progressSha256: sha256(stableJson(delegation.timeoutProgress) + "\n") } : {}) };
       }
+      if (!delegationFailure) delegationFailure = workerStop(delegation);
     }
   }
   const reviewContext = { context, policy, identity, snapshot, current, delegation };
@@ -346,14 +287,7 @@ async function evaluateFinishReadiness(input, options) {
   const fix = input.prFixLineage;
   need(!(completion && fix), "Task-only and PR-fix lineage are separate finish routes");
   const bundle = fix ? readPrFixBundle(fix, input.repo, input.workspace) : null;
-  if (bundle) need(same(bundle.ancestorReview, input.handover) && same(bundle.ancestorGate, input.gateRun),
-    "PR-fix lineage must replay the original accepted review and gate evidence");
-  if (completion) {
-    need(typeof completion.reviewedParent === "string" &&
-      completion.childGate && completion.reviewedParent !== input.head && input.handover?.kind === "review-candidate" &&
-      input.handover.waivers === undefined && digest(input.handover.expectFileSha256),
-      "A task-completion request requires an independently sealed parent review and exact child gate");
-  }
+  verifyFinishLineage(input, bundle);
   const e = await deliveryEvaluation(input, { ...options, observationsOnly: true, reviewedParent: completion?.reviewedParent ?? bundle?.reviewedAncestor });
   const { candidateRequest, context, decision, implementation, policy, identity } = e;
   if (!candidateRequest) return { e, readiness: null };
@@ -362,8 +296,6 @@ async function evaluateFinishReadiness(input, options) {
   let reviewedGateCommands;
   if (completion && decision.action === "accept-result") {
     need(decision.commits === true, "The accepted local grant did not authorize the task completion commit");
-    const gateArgv = run => run.kind === "exact-gate-bundle" ? run.gates.map(({ argv }) => argv) :
-      run.commands.slice(run.bootstrapCount).map(({ argv }) => argv);
     const parentArgv = gateArgv(retainedJson(input.gateRun));
     const childArgv = gateArgv(retainedJson(completion.childGate));
     if (completion.gateInheritance === "checkbox-child") {
@@ -575,9 +507,7 @@ export async function deliveryCommand(command, input, options) {
       let shortCard;
       let detail = decision.detail;
       try {
-        const pending = ["ORIGINAL_ATTEMPT_ACTIVE", "ORIGINAL_SETTLEMENT_PENDING", "ORIGINAL_RECOVERY_PENDING",
-          "HUMAN_INPUT_PENDING", "OWNERSHIP_UNVERIFIED", "HANDOVER_UNVERIFIED", "DELEGATED_RUNTIME_UNVERIFIED",
-          "SHORT_AUTHORITY_UNVERIFIED", "CANDIDATE_IDENTITY_UNVERIFIED", "DIRECTION_DRIFT_CHOICE"].includes(decision.reason);
+        const pending = checkpointPending(decision);
         if (input.checkpointFile) {
           need(!pending && (!attempt?.id || base.activeAttemptId === attempt.id && !e.handoff?.active && !e.delegation?.active) &&
             implementation && !implementation.dirty, "Checkpoint ownership or original settlement is unresolved");

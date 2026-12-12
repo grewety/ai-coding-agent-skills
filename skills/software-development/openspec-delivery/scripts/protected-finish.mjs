@@ -10,18 +10,19 @@ import { verifyHarnessSeal } from "./harness-result.mjs";
 import { validateDirectHost } from "./agent-role-adapters.mjs";
 import { parseStrictJson } from "./agent-configuration.mjs";
 import { protectedRemediation, verifyPrFixIntegration, verifyPrFixLineage, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
-import { finishObservationBound as bound, finishReadbackWindow as readbackWindow, finishTimestamp as time, prUrl,
+import { finishObservationBound as bound, finishReadbackWindow as readbackWindow, finishTimestamp as time,
   approvedParentGates, closureReviewPass, protectedFinishResult as result, protectedFinishStop as stop, publication } from "./external-verification.mjs";
 import { finishCreditDecision, finishCreditGrant, finishCreditJournal, settleFinishCredit } from "./finish-trigger-credits.mjs";
 import { need, observed, privateRecords, same, sealedObservation, text } from "./operator-records.mjs";
-import { reviewProofMatches } from "./low-touch-policy.mjs";
+import { taskCompletionMatches, verifyCheckpointGrant, verifyCheckpointIdentity, verifyCompletionReview,
+  verifyFinishIssue, verifyPublicationReadiness, verifyReviewBinding } from "./delivery-evaluation.mjs";
+export { taskCompletionMatches } from "./delivery-evaluation.mjs";
 import { verifyWaivedFindings } from "./waived-receipt.mjs";
 
 export { protectedCheckDecision } from "./external-verification.mjs";
 
 const sha = (value) => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-const maxWait = 60 * 60 * 1000;
 
 function retainedPath(records, ref) {
   need(text(ref?.file) && ref.file.startsWith(records + path.sep), "Finish evidence is outside retained records");
@@ -35,10 +36,6 @@ function retainedFile(records, ref) {
 function retainedReview(records, handover) {
   return handover?.kind === "review-candidate" && handover.waivers === undefined && digest(handover.expectFileSha256) &&
     ["request", "expect", "output", "exportDirectory"].every((key) => retainedPath(records, { file: handover[key] }));
-}
-
-function taskCompletionMatches(actual, { reviewedParent, acceptanceChild, taskIds }) {
-  return same(actual, { reviewedParent, acceptanceChild, taskIds });
 }
 
 export function verifyReviewHostHarness(policy, options) {
@@ -99,31 +96,11 @@ async function verifyReadyPublication(chapter, remote, records) {
 function readFinishCheckpoint(input, now, archiveReplay = false) {
   const checkpoint = sealedObservation(input.finishCheckpoint);
   const { records, identity } = checkpoint;
-  const { repo, repository, change, candidate, workspace, target, branch, issue, plan, targetRevision, policyRevision, planDigest } = identity;
-  const issuePrefix = "https://github.com/" + repository + "/issues/";
-  privateRecords(records, [repo, workspace, input.repo]);
+  privateRecords(records, [identity.repo, identity.workspace, input.repo]);
   const read = (ref) => retainedFile(records, ref);
-  need(checkpoint.schemaVersion === 1 && checkpoint.kind === "protected-finish-checkpoint" && observed(checkpoint) &&
-    input.finishCheckpoint.file.startsWith(records + path.sep) &&
-    (archiveReplay || input.repo === repo) && input.change === change && input.head === candidate &&
-    /^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/.test(repository) && !repository.split("/").some((part) => part === "." || part === "..") &&
-    text(target) && text(branch) && sha(candidate) && sha(plan) &&
-    sha(targetRevision) && sha(policyRevision) && digest(planDigest) &&
-    (issue === null || (typeof issue === "string" && issue.startsWith(issuePrefix) && /^[1-9][0-9]*$/.test(issue.slice(issuePrefix.length)))),
-  "Finish checkpoint identity or location mismatch");
+  verifyCheckpointIdentity(input, checkpoint, archiveReplay);
   const grant = read(checkpoint.grant);
-  const started = time(grant.startedAt);
-  const deadline = time(checkpoint.deadline);
-  const observation = time(checkpoint.observedAt);
-  need(grant.schemaVersion === 1 && grant.kind === "protected-finish" && observed(grant) && same(grant.identity, identity) &&
-    typeof grant.keepWorktree === "boolean" && typeof checkpoint.keepWorktree === "boolean" &&
-    (!grant.keepWorktree || checkpoint.keepWorktree) &&
-    started <= observation && observation <= now && deadline > started && deadline - started <= maxWait &&
-    checkpoint.deadline === grant.deadline && (grant.uiDeclaration === null || typeof grant.uiDeclaration === "object") &&
-    checkpoint.prs && ["implementation", "closure"].every((key) =>
-      checkpoint.prs[key] === null || prUrl(repository, checkpoint.prs[key])) &&
-    (!checkpoint.prs.closure || checkpoint.prs.implementation && sha(checkpoint.closureHead)),
-  "Finish grant, retained restrictions or finite deadline mismatch");
+  const { started, observation } = verifyCheckpointGrant(checkpoint, grant, now);
   if (checkpoint.keepWorktree && !grant.keepWorktree) {
     const keep = read(checkpoint.keepDecision);
     need(bound(keep, identity, grant) && keep.kind === "keep-worktree" &&
@@ -150,30 +127,13 @@ function readFinishRemote({ checkpoint, grant, identity, read }, ref, now, archi
   return remote;
 }
 
-async function verifyGovernedReview({ policy, identity, records, readback, handover, head, base, gate, host, verifyHandover,
-  finishReference, requiredAcceptance, waived }) {
+async function verifyGovernedReview(options) {
+  const { records, handover, verifyHandover, waived } = options;
   need(verifyHandover && digest(handover?.requestFileSha256) && retainedReview(records, handover),
   "Missing independently sealed finish review");
   const replay = await verifyHandover(handover);
-  const proof = replay.reviewProof;
-  const { result: reviewed, request, reviewSnapshot: snapshot, reviewPolicyBinding: binding } = replay;
-  need(reviewProofMatches(policy, replay) && replay.phase === "complete" && (waived ? proof?.zeroWaiver === false : proof?.zeroWaiver === true) &&
-    same(proof, readback.reviewProof) && digest(proof.statusSha256) &&
-    proof.reviewedHead === head && proof.reviewedPlan === identity.plan && proof.reviewedPlanDigest === policy.planDigest &&
-    proof.session === readback.session && proof.reference === readback.reference &&
-    reviewed.identity.candidate === head && reviewed.identity.change === identity.change &&
-    [identity.repo, identity.workspace].every((root) => separate(root, reviewed.identity.workspace)) &&
-    same(reviewed.identity.inputs, policy.inputs) && reviewed.runtime.readOnly === true &&
-    snapshot?.target === head && snapshot.base === base && snapshot.plan === identity.plan &&
-    snapshot.planDigest === policy.planDigest && !snapshot.prFix &&
-    binding?.parent === identity.policyRevision && binding.target === identity.targetRevision &&
-    (finishReference === undefined || binding.finishReference === finishReference) &&
-    replay.reviewConfigurationSha256 === host && digest(host) &&
-    request.acceptance.includes(`gate-run:${gate.reference}`) &&
-    (requiredAcceptance === undefined || request.acceptance.includes(requiredAcceptance)) &&
-    (finishReference !== undefined || identity.mode !== "goal-first" ||
-      request.acceptance.includes(`goal-contract:${identity.planDigest}`)),
-  "Finish review lacks matching proof, zero-waiver evidence or exact retained identity");
+  const proof = verifyReviewBinding(replay, options);
+  const reviewed = replay.result;
   if (waived) {
     verifyWaivedFindings(waived, proof, reviewed);
     return { proof, findings: reviewed.findings };
@@ -308,12 +268,7 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
   const approved = candidateSnapshot(request, false);
   need(approved.tasksComplete, "The immutable implementation candidate has incomplete native tasks");
   const proposal = committedDocument(repo, plan, "openspec/changes/" + change + "/proposal.md");
-  const metadata = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(proposal)?.[1];
-  const issueFields = [...(metadata ?? "").matchAll(/^github_issue:[ \t]*(\S+)[ \t]*\r?$/gm)];
-  if (issueFields.length) {
-    need(issueFields.length === 1 && (issueFields[0][1] === "null" ? null : issueFields[0][1]) === identity.issue,
-      "The finish issue differs from the frozen proposal");
-  }
+  verifyFinishIssue(proposal, identity);
   const implementationGate = gatePass(anchor.implementationGate, records, identity, candidate);
   need(implementationGate.passed && implementationGate.reference === anchor.implementationGateSha256,
     "Original implementation gate evidence mismatch");
@@ -341,22 +296,7 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
     const gates = reviewedGates(completion, state, implementationGate);
     const parentGate = gatePass(completion.reviewedGate, records, identity, proof.reviewedParent, gates);
     const parent = await verifyHandover(completion.handover);
-    const reviewed = parent.result;
-    need((!policy.directReviewer || reviewProofMatches(policy, { transport: parent.reviewTransport, coverage: parent.reviewCoverage,
-      proofLevel: parent.proofLevel, proofComplete: parent.proofComplete })) &&
-      parentGate.passed && parentGate.reference === completion.reviewedGateReference &&
-      parent.reviewPolicyBinding?.parent === policyRevision && parent.reviewPolicyBinding.target === targetRevision &&
-      parent.reviewSnapshot?.base === plan && parent.reviewSnapshot.plan === plan &&
-      parent.reviewSnapshot.planDigest === policy.planDigest && same(parent.request.identity.inputs, policy.inputs) &&
-      parent.reviewConfigurationSha256 === hostConfigurationSha256 &&
-      reviewed.identity.candidate === proof.reviewedParent && reviewed.identity.change === change &&
-      completion.acceptedTaskIds.includes(reviewed.identity.task) && reviewed.runtime.readOnly === true &&
-      reviewed.runtime.session === implementationReview.session && reviewed.report.sha256 === implementationReview.reference &&
-      reviewed.status === "completed" && reviewed.verdict === "no_findings" && reviewed.nativeVerdict === "Verdict: No findings" &&
-      reviewed.findings.length === 0 && reviewed.coverageLimitations.length === 0 &&
-      parent.request.acceptance.includes(`gate-run:${parentGate.reference}`) &&
-      (mode !== "goal-first" || parent.request.acceptance.includes(`goal-contract:${planDigest}`)),
-    "Reviewed parent, original gates or zero-waiver result differ");
+    verifyCompletionReview(parent, parentGate, proof, policy, identity, anchor);
     if (!prs.implementation) {
       const readback = finishReadiness({ ...request, repo: workspace }, { action: "accept-result", head: candidate });
       need(readback.ready, "Promoted current specs or exact child checkout are unverified");
@@ -372,17 +312,7 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
       reply.pullRequest && reply.pullRequest === (prs.closure ?? prs.implementation),
     "Continue does not match the retained finish grant and PR checkpoint");
   } else if (!prs.implementation) {
-    need(readiness?.ready === true && readiness.head === candidate && readiness.change === change &&
-      ["plan", "planDigest", "mode", "policyRevision", "workspace", "branch", "targetRevision"].every((key) => readiness[key] === identity[key]) &&
-      (!readiness.gateReference || readiness.gateReference === implementationGate.reference) &&
-      (!readiness.reviewReference || readiness.reviewReference === implementationReview.reference) &&
-      (!policy.proofLevel || same(readiness.reviewProof, reviewProof)) &&
-      (!readiness.keepWorktree || keepWorktree) &&
-      (completion ? readiness.reviewedGateReference === completion.reviewedGateReference &&
-        (readiness.gateInheritance ?? null) === (completion.gateInheritance ?? null) &&
-        (completion.gateInheritance !== "checkbox-child" || same(readiness.reviewedGateCommands, completion.reviewedGateCommands)) &&
-        readiness.taskCompletion && taskCompletionMatches(readiness.taskCompletion, completion) : !readiness.taskCompletion),
-      "Exact candidate finish readiness is required before publication");
+    verifyPublicationReadiness(readiness, checkpoint, policy, anchor, implementationGate, reviewProof);
   }
 
   const remote = readFinishRemote(state, finishRemote, now);
