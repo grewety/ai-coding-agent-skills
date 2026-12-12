@@ -2,10 +2,10 @@
 import { writeSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { hashBytes as hash, parseStrictJson } from "./agent-configuration.mjs";
-import { usdMicros } from "./low-touch-policy.mjs";
-import { customPlanningPath } from "./planning-inventory.mjs";
-import { absolute, fields, jsonBytes, planningPrefix, relative, sha } from "./review-schemas.mjs";
-import { need } from "./role-config.mjs";
+import path from "node:path";
+import { sha256Value as digest, usdMicros } from "./low-touch-policy.mjs";
+import { customPlanningPath, validatePlanningInputs } from "./planning-inventory.mjs";
+import { need, object as plain } from "./role-config.mjs";
 
 // Review parsers can load without initializing the worker that consumes them.
 const loadState = () => import("./implementer-state.mjs");
@@ -44,6 +44,166 @@ async function main() {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) main();
+
+// Shared review schema and export checks used by the inventory parsers.
+export const planningPrefix = (change) => `openspec/changes/${change}/`;
+export const equal = (a, b) => canonical(a) === canonical(b);
+export const canonical = (value) => JSON.stringify(value, (_, v) => plain(v)
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
+export const jsonBytes = (v) => Buffer.from(canonical(v) + "\n");
+export const utf8 = (bytes) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+export const sha = (s) => typeof s === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s);
+export const fileLimit = 128 * 1024;
+
+export function fields(value, allowed, label, optional = []) {
+  need(plain(value) && allowed.every((key) => Object.hasOwn(value, key)) &&
+    Object.keys(value).every((key) => allowed.includes(key) || optional.includes(key)), `Invalid ${label} schema`);
+}
+
+export const relative = (name) => typeof name === "string" && name.length <= 768 &&
+  name.split("/").every((part) => /^[a-zA-Z0-9_.@+-]+$/.test(part) && ![".", "..", ".git"].includes(part.toLowerCase()));
+export const absolute = (name) => typeof name === "string" && path.isAbsolute(name) &&
+  path.normalize(name) === name && !/[\x00-\x1f\x7f]/.test(name);
+export const within = (root, name) => {
+  const rel = path.relative(root, name);
+  return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
+};
+export const separate = (a, b) => !within(a, b) && !within(b, a);
+
+export function scanExport(name, bytes) {
+  need(relative(name) && !/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.aws$|\.ssh$|\.claude$|(?:credentials|secrets)(?:\.|$)|id_(?:rsa|ed25519))/i.test(name),
+    "Suspect export path");
+  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
+  const source = utf8(bytes);
+  need(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source) &&
+    !/-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[\w-]{12,}|gh[pousr]_[\w]{16,}|AKIA[A-Z0-9]{16}|(?:password|secret|api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9_+/=-]{16,}/i.test(source),
+    "Suspect export content");
+}
+
+// Handoff paths and literal strings have different constraints from review exports.
+const text = (v) => typeof v === "string" && v.trim().length > 0;
+const list = (v) => Array.isArray(v) && v.every(text);
+const artifactObject = (v) => v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
+function keys(value, names, label) {
+  need(artifactObject(value) && Object.keys(value).length === names.length && names.every((n) => Object.hasOwn(value, n)), `Invalid ${label} schema fields`);
+}
+const clean = (value) => text(value) && !/[\x00-\x1f\x7f\ud800-\udfff]/.test(value);
+const artifactRelative = (p) => clean(p) && !p.includes("\\") && !p.includes(":") && p.split("/").every((part) => part && part !== "." && part !== "..");
+function artifactAbsolute(p) {
+  need(clean(p) && path.isAbsolute(p) && path.normalize(p) === p, "Unsafe absolute artifact path");
+  return p;
+}
+export { text as artifactText, list as artifactList, artifactObject, keys as artifactKeys, artifactRelative, artifactAbsolute };
+
+function inventory(inputs) {
+  need(artifactObject(inputs) && Object.keys(inputs).length > 0 && Object.entries(inputs).every(([p, h]) => artifactRelative(p) && digest(h)), "Invalid input/output hash inventory");
+}
+export function validateRequest(r) {
+  keys(r, ["schemaVersion", "identity", "outcome", "acceptance", "scope", "nonGoals", "authority", "restrictions", "budget", "stop", "evidenceRoots", "requiredEvidence", "mutablePaths"], "request");
+  need(r.schemaVersion === 1, "Unsupported request schema");
+  const id = r.identity;
+  keys(id, ["attempt", "predecessor", "role", "change", "group", "task", "action", "workspace", "plan", "planDigest", "candidate", "inputs", "implementerSession"], "identity");
+  need([id.attempt, id.role, id.change, id.group, id.task, id.action].every(text), "Invalid literal identity types");
+  need(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(id.attempt) && (id.predecessor === null || (text(id.predecessor) && id.predecessor !== id.attempt)), "Invalid attempt identity");
+  need(["implementer", "reviewer", "approach-reviewer"].includes(id.role), "Invalid role");
+  need(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(id.change) && /^\d+$/.test(id.group) && new RegExp(`^${id.group}\\.\\d+$`).test(id.task) && id.action === id.task, "Invalid native task/action identity");
+  artifactAbsolute(id.workspace);
+  need((sha(id.plan) && digest(id.planDigest)) || (id.role === "approach-reviewer" && id.plan === null && id.planDigest === null), "Invalid plan identity");
+  need(id.role === "reviewer" ? sha(id.candidate) : id.candidate === null, "Invalid candidate identity");
+  need(id.role === "reviewer" ? text(id.implementerSession) : id.implementerSession === null, "Missing or invalid explicit implementer session");
+  const standalone = id.role === "reviewer" && artifactObject(id.inputs) && Object.keys(id.inputs).length === 0 &&
+    id.planDigest === hash(JSON.stringify({ base: id.plan }) + "\n");
+  if (!standalone) {
+    inventory(id.inputs);
+    try { validatePlanningInputs(id.change, id.inputs); }
+    catch { validatePlanningInputs(id.change, id.inputs, undefined, true); }
+  }
+  need(text(r.outcome) && text(r.stop), "Missing outcome/stop");
+  for (const field of ["acceptance", "scope", "nonGoals", "restrictions", "evidenceRoots", "requiredEvidence"]) need(list(r[field]) && r[field].length > 0 && new Set(r[field]).size === r[field].length, `Missing or duplicate ${field}`);
+  r.evidenceRoots.forEach(artifactAbsolute);
+  need(r.requiredEvidence.includes("native.txt") && r.requiredEvidence.includes("lifecycle.jsonl") && r.requiredEvidence.every(artifactRelative), "Missing required native/lifecycle evidence");
+  const { authority, budget, restrictions, mutablePaths } = r;
+  keys(authority, ["orchestrator", "writer", "authorSession", "approvalReference", "executionReference"], "authority");
+  need(Object.entries(authority).every(([k, v]) => k === "approvalReference" && id.role === "approach-reviewer" ? v === null || text(v) : text(v)) && authority.orchestrator === authority.writer, "Missing authority or conflicting writer");
+  keys(budget, ["limit", "unit"], "budget");
+  need(Number.isSafeInteger(budget.limit) && budget.limit > 0 && text(budget.unit), "Invalid finite budget");
+  need(["no Git writes", "no tasks.md writes", "no profile writes", "no subagents", "no multiplexers"].every((p) => restrictions.includes(p)), "Missing worker restrictions");
+  need(Array.isArray(mutablePaths) && new Set(mutablePaths).size === mutablePaths.length && mutablePaths.every((p) =>
+    artifactRelative(p) && !p.split("/").some((part) => part.toLowerCase() === ".git") && !Object.hasOwn(id.inputs, p) &&
+    !p.startsWith("openspec/changes/") && p !== "openspec/config.yaml"), "Unsafe mutable output path");
+  if (id.role !== "implementer") need(mutablePaths.length === 0 && restrictions.includes("read-only"), "Reviewer must remain read-only");
+}
+
+// Retained parent bindings and zero-waiver disposition checks.
+export const sameFields = (left, right, names) => names.every((name) => left[name] === right[name]);
+export const equalFields = (left, right, names) => names.every((name) => equal(left[name], right[name]));
+
+export function checkLocalFixBinding(prior, request) {
+  const fix = request.snapshot.localFix;
+  const w = request.worker;
+  const p = prior.worker;
+  need(prior.mode === "candidate" && prior.reviewProtocol === "incremental-v1" && !prior.packetRetry &&
+    !prior.snapshot.localFix && prior.snapshot.target === fix.parent &&
+    sameFields(prior.snapshot, request.snapshot, ["plan", "planDigest"]) && equal(prior.policy, request.policy) &&
+    sameFields(p.identity, w.identity, ["workspace", "change", "group", "task", "action"]) &&
+    equal(p.identity.inputs, w.identity.inputs) && equalFields(p, w, ["authority", "scope", "acceptance", "outcome", "nonGoals"]) &&
+    equal(prior.fileAcceptance, request.fileAcceptance) &&
+    p.evidenceRoots.includes(fix.parentDirectory), "Local fix parent review binding differs");
+}
+
+export function checkLocalFixFindings(verified, declaration, session) {
+  const findings = verified.result?.findings;
+  need(verified.phase === "complete" && verified.proofComplete === true && verified.result?.verdict === "findings" &&
+    Array.isArray(findings) && findings.length >= 1 && findings.length <= 2 && findings.every((finding) => finding.severity === "low") &&
+    verified.result.coverageLimitations.length === 0 &&
+    equal(declaration.dispositions.map(({ finding }) => finding), findings) &&
+    !verified.sessions.includes(session) &&
+    !verified.replay.observations.some((item) => item.nativeSession === session),
+  "Local fix parent findings, disposition or zero-waiver coverage are unproved");
+}
+
+export function checkCitationScope(old, bytes, request) {
+  const { citationPrior: prior, plan, planDigest, base } = request.snapshot;
+  const { change } = request.worker.identity;
+  const policyScope = ({ finishReference, ...policy } = {}) => policy;
+  need(bytes.equals(jsonBytes(old)) && hash(bytes) === prior.requestSha256 && old.mode === "candidate" &&
+    old.worker.identity.change === change && old.snapshot.plan === plan && old.snapshot.planDigest === planDigest &&
+    old.snapshot.base === base &&
+    equal(policyScope(old.policy), policyScope(request.policy)) && old.standalone === request.standalone &&
+    !old.packetRetry && !old.snapshot.localFix, "Citation predecessor differs from the original review scope");
+}
+
+// Reconstruct the public response only after checking the sealed inventory.
+export const optional = (key, value) => value ? { [key]: value } : {};
+
+export function nativeReviewReport(reports, concurrency) {
+  return reports.length
+    ? Buffer.from(reports.map(({ index, report }) => concurrency === 1 && reports.length === 1 ? report :
+      `Packet ${index}\n${report}`).join("\n\n") + "\n")
+    : Buffer.from("No extracted native report. See the retained raw captures.\n");
+}
+
+export function legacyReplayResult(entries, request, status, reconstructed) {
+  need(equal(entries.toSorted(), ["raw", "status.json", "request.md", "result.json",
+    ...Object.keys(reconstructed.files)].sort()), "Handover inventory mismatch");
+  return {
+    phase: status.phase, ...optional("rejection", status.rejection), result: reconstructed.result, sessions: status.sessions, deliveryAccepted: false,
+    ...(request.mode === "approach" && reconstructed.observed.phase === "complete"
+      ? { approach: reconstructed.observed.receipts[0].admission } : {}),
+  };
+}
+
+export function directReplayResult(entries, replay, internal) {
+  need(equal(entries.toSorted(), ["request.md", "result.json", "status.json", "raw", ...Object.keys(replay.files)].sort()),
+    "Direct-CLI evidence inventory or disposition differs");
+  const { phase, coverage, proof, sessions, result, approach, reviewerExecution, citations } = replay;
+  return { phase, transport: "direct-cli", coverage, ...proof, sessions,
+    ...optional("rejection", replay.failure?.rejection),
+    result, ...optional("approach", approach), deliveryAccepted: false,
+    ...optional("reviewerExecution", reviewerExecution),
+    ...(citations?.pending.length ? { citationWarnings: citations.pending.map(({ warning }) => warning) } : {}),
+    ...(internal ? { replay } : {}) };
+}
 
 // Git snapshot and change inventory validation.
 export const changedPathsBetween = (before, after) => [...new Set([...before.keys(), ...after.keys()])].filter((name) => {

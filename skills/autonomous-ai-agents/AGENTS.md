@@ -20,7 +20,8 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 | `autonomous-implementation-review/scripts/review-candidate.mjs`, `scripts/review-*.mjs` in that package, and `references/worker-handoff.md#direct-cli-candidate-and-approach-review` | Direct-CLI review, exact host admission, candidate and charter-v1 exports, native process settlement, private authentication, bounded compatibility probes and sealed proof replay. |
 | `autonomous-implementation-review/scripts/run-implementer.mjs`, its `implementer-*.mjs`, `implementer-supervisor.py` and `worker-runtime-policy.mjs` helpers, and `references/terminal-adapters.md#packaged-implementer-command` and `references/terminal-adapters.md#worker-runtime` | Exclusive Linux runtime, host assignment and physical slot ownership, pinned role pairs, native Codex and Antigravity preflight, durable supervision and original handover recovery. |
 | `autonomous-implementation-review/scripts/worker-handoff.mjs` and `scripts/bounded-worker.py` in that package | Shared bounded process-tree supervision and stream capture. |
-| `autonomous-implementation-review/scripts/review-inputs.mjs` | Verified Git roots and bounded Git reads. The lightweight `run-implementer.mjs` entry module supplies pure Git inventory, manifest and usage parsers before loading the worker runtime on invocation. Direct adapters classify native diagnostics. Worker handoff owns sealed file I/O. The direct supervisor owns snapshot caching, batch validation and task normalization. |
+| `autonomous-implementation-review/scripts/review-inputs.mjs` | Verified Git roots and bounded Git reads. Direct adapters classify native diagnostics. Worker handoff owns sealed file I/O. The direct supervisor owns snapshot caching, batch validation and task normalization. |
+| `autonomous-implementation-review/scripts/run-implementer.mjs` | Pure Git inventory, manifest and usage parsers, request and export validation, parent review checks and replay summaries. Preserve the original module exports and load the worker runtime only on invocation. |
 | `autonomous-implementation-review/scripts/herdr_panes.py` | Read-only overview and fail-closed validation of supplied operator selection against fresh pane JSON. |
 | `autonomous-implementation-review/scripts/herdr_lifecycle_watch.mjs` | Passive output-based Herdr lifecycle watcher, read-only inspection and arming gate; never sends pane input. |
 | `autonomous-implementation-review/scripts/herdr-pane-state.mjs` | Live-composer/footer parser, executor observation, terminal qualification records and role resolution. |
@@ -79,7 +80,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 ## Verification
 
-Autonomous Implementation Review 0.38.20 ships in `autonomous-orchestration` 1.28.20. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
+Autonomous Implementation Review 0.38.21 ships in `autonomous-orchestration` 1.28.21. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
 
 Run `npm test` and `npm run build`. Verify that the reviewer ships at most 45
 files, every script is at most 50,000 bytes (warn at 46,000), and `SKILL.md` is at most 5,500 characters.

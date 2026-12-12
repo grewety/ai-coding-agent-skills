@@ -7,6 +7,15 @@ import { createHash } from "node:crypto";
 import * as core from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { validateRequest } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
+import * as parsers from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/run-implementer.mjs";
+
+test("handoff shares the request validator and rejects reviewer writes", async (t) => {
+  assert.strictEqual(validateRequest, parsers.validateRequest);
+  const { request } = await fixture(t, "reviewer");
+  validateRequest(request);
+  assert.throws(() => validateRequest({ ...request, mutablePaths: ["src/file"] }), /remain read-only/);
+});
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 async function fixture(t, role = "implementer") {
