@@ -33,6 +33,11 @@ export function filesBelow(directory, prefix = "") {
 
 const scriptMaximum = 50_000;
 const scriptWarning = 46_000;
+const byteScales = {
+  byte: 1, bytes: 1,
+  kb: 1_000, kilobyte: 1_000, kilobytes: 1_000, kib: 1_024,
+  mb: 1_000_000, megabyte: 1_000_000, megabytes: 1_000_000, mib: 1_048_576,
+};
 
 function checkAgentLimits(repo, fail, read) {
   const maximum = scriptMaximum.toLocaleString("en-US");
@@ -52,7 +57,7 @@ function checkAgentLimits(repo, fail, read) {
     ["skills/software-development/AGENTS.md", [`OpenSpec Delivery at ${delivery} packaged files`, `each script at ${maximum} bytes`,
       `headroom warning at ${warning} bytes`]],
     ["skills/autonomous-ai-agents/AGENTS.md", [`reviewer ships at most ${reviewer} files`, `every script is at most ${maximum} bytes`,
-      `warn at ${warning}`]],
+      `warn at ${warning}`, "`SKILL\\.md` is at most 5,500 characters"]],
   ]);
   const files = ["AGENTS.md"];
   for (const entry of readdirSync(path.join(repo, "skills"), { withFileTypes: true })) {
@@ -74,12 +79,20 @@ function checkAgentLimits(repo, fail, read) {
       const count = packaged ?? plain;
       if (!allowed.includes(count)) fail(`${file}: invalid package limit "${phrase}", expected ${allowed.join(" or ")}`);
     }
-    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:,\d{3}|\.\d+)?)\b/gi;
+    // Check the boundary after the unit so compact forms such as 46KB work.
+    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:,\d{3}|\.\d+)?)/gi;
     const boundary = /[.;](?:\s+|$)|\r?\n[ \t]*(?:\r?\n|(?=>|(?:#{1,6}|[-*+]|\d+[.)])\s))/;
     for (const part of raw.split(boundary)) {
       const clause = part.trim().replace(/\s+/g, " ")
         .replace(/^(?:> *)*(?:#{1,6} |[-*+] |\d+[.)] )?/, "")
         .replace(/\*+|__|`+/g, "");
+      if (file === "skills/autonomous-ai-agents/AGENTS.md" && /\bSKILL\.md\b/i.test(clause)) {
+        for (const [phrase, count] of clause.matchAll(/\b(\d+(?:,\d{3})*)[ -]characters?\b/gi)) {
+          if (Number(count.replaceAll(",", "")) !== 5_500) {
+            fail(`${file}: invalid SKILL.md limit "${phrase}", expected 5,500 characters`);
+          }
+        }
+      }
       const script = /\bscripts?\b/i.test(clause);
       if (!script && /\b(?:specs?|projected|projection|archive|SKILL\.md|characters?)\b/i.test(clause)) continue;
       let directiveStart = 0;
@@ -91,7 +104,7 @@ function checkAgentLimits(repo, fail, read) {
         // Paired script limits can share the second threshold's unit.
         const shared = script && next && /^ (?:and|or) $/i.test(clause.slice(end, next.index));
         const suffix = clause.slice(shared ? next.index + next[0].length : end);
-        const bytes = /^ *(bytes?|KB)\b/i.exec(suffix);
+        const bytes = /^ *(bytes?|[KM]i?B|(?:kilo|mega)bytes?)\b/i.exec(suffix);
         if (!bytes && !(script && /^(?:$|[),.]| (?:and|or)\b)/i.test(suffix))) continue;
         if (!script) {
           const prefix = clause.slice(directiveStart, match.index).trimStart();
@@ -99,7 +112,7 @@ function checkAgentLimits(repo, fail, read) {
           directiveStart = end + bytes[0].length;
         }
         const expected = /^warn/i.test(label) ? scriptWarning : scriptMaximum;
-        const scale = bytes?.[1].toLowerCase() === "kb" ? 1000 : 1;
+        const scale = bytes ? byteScales[bytes[1].toLowerCase()] : 1;
         if (Number(value.replace(",", "")) * scale !== expected) {
           fail(`${file}: ${label} ${value}, expected script limit ${expected}`);
         }
