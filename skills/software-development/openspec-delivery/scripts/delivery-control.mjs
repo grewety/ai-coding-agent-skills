@@ -10,7 +10,8 @@ const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(val
 const elapsed = (value) => Number.isFinite(value) && value >= 0;
 const nonnegative = (value) => Number.isSafeInteger(value) && value >= 0;
 const keywords = ["schemaVersion", "outcome", "scope", "invariants", "nonGoals", "adaptableAssumptions", "acceptance", "gates", "localAuthority", "budgets"];
-export const withinScope = (file, scope) => scope.some((root) => file === root || file.startsWith(`${root}/`));
+import { withinScope } from "./delivery-evaluation.mjs";
+export { withinScope };
 const distinctList = (value, predicate, min = 1) => Array.isArray(value) && value.length >= min &&
   value.every(predicate) && new Set(value.map(stableJson)).size === value.length;
 const exactKeys = (value, names) => value && typeof value === "object" && !Array.isArray(value) &&

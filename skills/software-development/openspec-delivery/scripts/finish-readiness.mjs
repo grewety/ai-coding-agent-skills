@@ -13,33 +13,16 @@ import { checkPromotion } from "./records-maintenance.mjs";
 
 export { archivePromotionState, checkPromotion, stampPromotedSpecs } from "./records-maintenance.mjs";
 
-const need = (condition, message) => { if (!condition) throw new Error(message); };
+import { need, parseClosureTree, verifyDirectRows,
+  verifyClosurePaths, verifyLocalReview, verifyDirectCustody, verifyDirectAuthority, verifySealAuthority } from "./delivery-evaluation.mjs";
 
 // Compare both entire trees for exact relocation and the pinned receipt.
 export function verifyRecordOnlyClosure({ repo, change, verified, head, archive, receiptPath, receiptSha256 }) {
-  need(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(verified) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) &&
-    /^[a-z0-9][a-z0-9-]*$/.test(change) && /^[a-f0-9]{64}$/.test(receiptSha256), "Invalid closure identity");
-  const active = `openspec/changes/${change}/`;
-  const prefix = 'openspec/changes/archive/';
-  const date = archive?.slice(prefix.length, prefix.length + 10);
-  const parsed = new Date(`${date}T00:00:00.000Z`);
-  need(archive === `${prefix}${date}-${change}` && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-    !Number.isNaN(+parsed) && parsed.toISOString().slice(0, 10) === date &&
-    receiptPath?.startsWith(`${archive}/evidence/`) && /^evidence\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.json$/.test(receiptPath.slice(archive.length + 1)),
-  "Invalid archive or receipt path");
+  const active = verifyClosurePaths({ change, verified, head, archive, receiptPath, receiptSha256 });
   const git = (...args) => execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', repo, ...args],
     { env: gitEnvironment(process.env), maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
   git('merge-base', '--is-ancestor', verified, head);
-  const tree = (revision) => {
-    const records = new TextDecoder('utf-8', { fatal: true }).decode(git('ls-tree', '-r', '-z', '--full-tree', revision)).split('\0').filter(Boolean);
-    const result = new Map(records.map((record) => {
-      const match = /^(100644|100755|120000|160000) (?:blob|commit) ([a-f0-9]{40,64})\t([^\0]+)$/.exec(record);
-      need(match, 'Invalid committed tree entry');
-      return [match[3], { mode: match[1], oid: match[2] }];
-    }));
-    need(result.size === records.length, 'Duplicate tree paths');
-    return result;
-  };
+  const tree = (revision) => parseClosureTree(git('ls-tree', '-r', '-z', '--full-tree', revision));
   const before = tree(verified), after = tree(head), archivePrefix = `${archive}/`;
   const moved = [...before.keys()].filter((name) => name.startsWith(active));
   need(moved.length > 0 && ![...before.keys()].some((name) => name.startsWith(archivePrefix)) &&
@@ -197,20 +180,7 @@ export async function directEditReadiness(input, verifyHandover) {
     need(goal.digest === input['expect-plan'] && snapshot.tasksComplete, 'Direct-edit candidate identity differs');
     const frozen = planning(repo, plan, change, snapshot.customPlanning);
     const replay = await verifyHandover(review);
-    const proof = replay.reviewProof, parent = proof?.reviewedHead;
-    need(replay.phase === 'complete' && replay.deliveryAccepted === false && proof?.zeroWaiver === true &&
-      proof.reviewedPlan === plan && proof.reviewedPlanDigest === frozen.digest &&
-      replay.result?.identity?.change === change && replay.reviewSnapshot?.target === parent &&
-      replay.reviewSnapshot?.base === plan && replay.reviewSnapshot?.plan === plan && replay.reviewSnapshot?.planDigest === frozen.digest &&
-      stableJson(replay.result.identity.inputs) === stableJson(frozen.inputs) &&
-      replay.reviewPolicyBinding?.parent === base && replay.reviewPolicyBinding?.target === input.target &&
-      /^[a-f0-9]{64}$/.test(input.hostConfigurationSha256 ?? '') && replay.reviewConfigurationSha256 === input.hostConfigurationSha256 &&
-      replay.result?.runtime?.readOnly === true && replay.result.runtime.session !== replay.request?.authority?.authorSession &&
-      replay.result.runtime.session !== replay.request?.authority?.orchestrator &&
-      replay.result?.findings?.length === 0 && replay.result?.coverageLimitations?.length === 0 &&
-      replay.request?.acceptance?.includes(`goal-contract:${goal.digest}`) &&
-      [repo, input.workspace].every((root) => root && separate(root, replay.result.identity.workspace)),
-    'Direct-edit review identity or zero-waiver proof differs');
+    const { proof, parent } = verifyLocalReview(input, replay, frozen, goal);
     const gate = (ref, revision) => {
       need(ref && typeof ref.file === 'string' && separate(repo, ref.file) && separate(input.workspace, ref.file), 'Gate overlaps checkout');
       const bytes = readBounded(ref.file); need(sha256(bytes) === ref.sha256, 'Gate file pin differs');
@@ -255,12 +225,7 @@ function directReceiptGates(custody, request, replay, verified, records) {
 export function verifyDirectReceiptRows(record, custodyRef, request, replay) {
   const custody = sealedObservation(custodyRef);
   const { reviewGates, integratedGates } = directReceiptGates(custody, request, replay, record.verified, custody.records);
-  for (const [actual, rows] of [[record.review?.gates, reviewGates], [record.gates, integratedGates]]) {
-    need(Array.isArray(actual) && actual.length === rows.length && actual.every((item, i) =>
-      item?.command === rows[i].command && item.commit === rows[i].commit && item.exitCode === rows[i].exitCode &&
-      typeof item.evidence === 'string' && item.evidence.trim() &&
-      (item.argv === undefined || stableJson(item.argv) === stableJson(rows[i].argv))), 'Direct-edit receipt gates differ from retained captures');
-  }
+  verifyDirectRows(record, reviewGates, integratedGates);
   return { reviewGates, integratedGates };
 }
 
@@ -286,14 +251,7 @@ export async function sealDirectEdit(input, verifyHandover) {
     need(typeof input.authoritySource?.file === 'string' && input.authoritySource.file.startsWith(records + path.sep),
       'Authority source must be retained in private records');
     value = sealedObservation(input.authoritySource);
-    need(value.schemaVersion === 1 && value.kind === 'direct-edit-authority' && value.authorized === true &&
-      value.identity?.repo === repo && value.identity.workspace === workspace && value.identity.change === change &&
-      value.identity.plan === plan && value.identity.planDigest === request['expect-plan'] &&
-      value.identity.candidate === head && value.identity.policyRevision === base && value.identity.targetRevision === request.target &&
-      typeof value.reference === 'string' && value.reference.trim() && typeof value.orchestrator === 'string' && value.orchestrator.trim() &&
-      /^[a-f0-9]{64}$/.test(value.hostConfigurationSha256 ?? '') && /^[a-f0-9]{64}$/.test(value.verifierSha256 ?? '') &&
-      Array.isArray(value.closureGates) && value.closureGates.length > 0,
-    'Retained direct-edit authority differs from request');
+    verifySealAuthority(value, request, workspace);
   } else if (kind === 'closure' && payload.schemaVersion === 2) {
     value = { schemaVersion: 2, ...closureFields(), receiptPath: payload.receiptPath, archive: payload.archive };
   } else if (kind === 'custody' || kind === 'closure') {
@@ -427,27 +385,13 @@ async function replayDirectEditCustody(request, { directEditCustody, directClosu
   need(directEditCustody && digest(directEditCustody.sha256) && verifyHandover,
     "Missing independently pinned direct-edit custody");
   const custody = sealedObservation(directEditCustody);
-  need(custody.schemaVersion === 1 && custody.kind === "direct-edit-custody" && custody.records && custody.identity &&
-    custody.authority && custody.implementationGate && custody.integratedGate && custody.implementationReview &&
-    custody.handover && custody.mergeReadbacks && digest(custody.hostConfigurationSha256), "Incomplete direct-edit custody");
-  const identity = custody.identity;
+  const identity = verifyDirectCustody(custody, request, issue);
   const { hostConfigurationSha256, handover } = custody;
   const { repo, head, plan, mode, change, base, target } = request;
-  need(identity.repo === repo && identity.change === change && identity.plan === plan &&
-    identity.planDigest === request["expect-plan"] && identity.mode === mode && identity.candidate === head &&
-    identity.policyRevision === base && identity.targetRevision === target && identity.issue === issue &&
-    path.isAbsolute(identity.workspace) && separate(identity.repo, identity.workspace), "Direct-edit identity differs");
   const records = privateRecords(custody.records, [identity.repo, identity.workspace]);
   retainedPath(records, directEditCustody);
   const authority = retainedFile(records, custody.authority);
-  need(authority.schemaVersion === 1 && authority.kind === "direct-edit-authority" && authority.authorized === true &&
-    text(authority.reference) && text(authority.orchestrator) && same(authority.identity, identity) && authority.integrated === integrated &&
-    authority.verified === verified && authority.pullRequest === pullRequest &&
-    authority.hostConfigurationSha256 === hostConfigurationSha256 &&
-    digest(authority.verifierSha256) && authority.verifierSha256 === handover.verifierSha256 &&
-    [identity.repo, identity.workspace, records].every((root) => separate(root, handover.verifier)) &&
-    Array.isArray(authority.closureGates) && authority.closureGates.some((argv) => same(argv, ["npm", "test"])),
-  "Direct-edit authority or exact integration identity differs");
+  verifyDirectAuthority(authority, custody, integrated, verified, pullRequest, records);
   if (waived || authority.waivedReceipt) verifyWaivedReceiptAuthority(waived, authority.waivedReceipt);
   ancestor(repo, head, integrated); ancestor(repo, integrated, verified);
   const policy = policyContext({ repo, change, plan, target });

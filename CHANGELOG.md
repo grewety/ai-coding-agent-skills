@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Extract and test lineage, receipt and readiness checks in `openspec-delivery`
+  1.24.21 (`openspec-development` 1.24.21). The package still ships 45 files.
+
 - Split delivery and planning checks into reusable helpers in `openspec-delivery`
   1.24.20 (`openspec-development` 1.24.20) while preserving existing entrypoints.
 

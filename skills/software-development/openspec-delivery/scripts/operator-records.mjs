@@ -8,10 +8,8 @@ import { safePlanningPath } from "./planning-inventory.mjs";
 import { reviewAuthority, reviewBudget, usdMicros } from "./low-touch-policy.mjs";
 import { privatePath } from "./agent-configuration.mjs";
 
-export const need = (condition, message) => { if (!condition) throw new Error(message); };
-export const text = (value) => typeof value === "string" && value.trim().length > 0;
-export const same = (a, b) => stableJson(a) === stableJson(b);
-export const observed = (value) => value?.verified === true && text(value.reference);
+import { need, observed, same, text } from "./delivery-evaluation.mjs";
+export { need, observed, same, text };
 const id = (value) => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value);
 const instant = (value) => {
   const time = typeof value === "string" ? Date.parse(value) : NaN;

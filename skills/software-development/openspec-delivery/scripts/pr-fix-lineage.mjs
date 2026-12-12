@@ -6,9 +6,10 @@ import { ancestor, candidate, changedFiles, checkoutObservation, committedPostim
 import { withinScope } from "./delivery-control.mjs";
 import { maxInput, readBounded, scopedPath, separate, sha256, stableJson, verifyGateRun, verifyRepresentation } from "./evidence-retention.mjs";
 import { claimPrRemediation, completePrRemediation, need, observed, privateRecords, rebindContentAuthority, same, text } from "./operator-records.mjs";
-import { checkPrFixReview, hasExactFields, prRemediationAdmission, validatePrFixBundle, validatePrFixSource } from "./delivery-policy.mjs";
+import { verifyRebaseBundle, verifyRebaseSessions, verifyPrFixScope, verifyRemediationScope,
+  checkPrFixReview, hasExactFields, prRemediationAdmission, validatePrFixBundle, validatePrFixSource } from "./delivery-policy.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
-import { reviewAuthority, reviewPacketCount, reviewTokenReservation } from "./low-touch-policy.mjs";
+import { reviewOutside, reviewPins, verifyPrFixReviews, verifyRemediationGrant, verifyHoldAccounting } from "./delivery-evaluation.mjs";
 import { gitEnvironment } from "./git-environment.mjs";
 import { verifyMechanicalCompanions } from "./delivery-preflight.mjs";
 import { privatePath } from "./agent-configuration.mjs";
@@ -16,10 +17,8 @@ import { privatePath } from "./agent-configuration.mjs";
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const reviewPaths = (review) => ["request", "expect", "exportDirectory", "output"].map((key) => review?.[key]);
-const reviewPins = (review) => digest(review.expectFileSha256) && digest(review.requestFileSha256) && review.waivers === undefined;
 const inRecords = (file, root) => scopedPath(file).startsWith(root + path.sep);
 const recordedRefs = (refs, root) => refs.every((ref) => typeof ref?.file === "string" && inRecords(ref.file, root));
-const reviewOutside = (review, repo, workspace) => [repo, workspace].every((root) => separate(root, review.result.identity.workspace));
 const reservationPath = (records, reference) => path.join(records, `pr-remediation-${sha256(stableJson(reference))}.json`);
 const retained = (ref, limit = 1024 * 1024) => {
   const bytes = readBounded(ref?.file, limit);
@@ -106,11 +105,7 @@ export async function verifyRebaseReview(input, ref, verifyHandover, options = {
   const { repo, change, plan, head, base, target, mode } = input;
   need(mode === 'goal-first' && typeof verifyHandover === 'function', 'Rebase review requires Goal-First evidence');
   const bundle = retained(ref);
-  const targeted = bundle?.schemaVersion === 2;
-  need([1, 2].includes(bundle?.schemaVersion) && bundle.kind === 'clean-rebase-review' &&
-    hasExactFields(bundle, ['schemaVersion', 'kind', 'workspace', 'oldPlan', 'oldBase', 'oldTarget', 'reviewedHead', 'acceptedHead',
-      'oldGate', 'successorGate', 'authority', 'review', 'completion', ...(targeted ? ['deltaReview'] : [])]) && path.isAbsolute(bundle.workspace) &&
-    (!options.workspace || options.workspace === bundle.workspace), 'Invalid rebase review bundle');
+  const targeted = verifyRebaseBundle(bundle, options);
   const { workspace, oldPlan, oldBase, oldTarget, reviewedHead, acceptedHead,
     oldGate, successorGate, review, deltaReview, completion: taskCompletion } = bundle;
   const records = privateRecords(options.records ?? path.dirname(ref.file), [repo, workspace]);
@@ -172,10 +167,7 @@ export async function verifyRebaseReview(input, ref, verifyHandover, options = {
       rereview.request.acceptance.includes(`goal-contract:${goal.digest}`) &&
       comparison.mechanicalUnion.every((file) => withinScope(file, rereview.request.scope)), 'Mechanical rebase delta scope differs');
     delta = checkPrFixReview(rereview, successor, context, finalGate, plan, host, 'rebase delta');
-    need(Array.isArray(rereview.sessions) && rereview.sessions.length === 1 && rereview.sessions[0] === delta.session &&
-      Array.isArray(handoff.sessions) && handoff.sessions.length > 0 && !handoff.sessions.includes(delta.session) &&
-      reviewed.reference !== delta.reference && delta.reviewProof?.zeroWaiver === true,
-    'Mechanical rebase needs one fresh zero-waiver packet');
+    verifyRebaseSessions(handoff, rereview, reviewed, delta);
   } else need(!comparison.mechanicalUnion, 'Mechanical rebase lacks independent delta review');
   return { schemaVersion: bundle.schemaVersion, bundleSha256: ref.sha256, ...comparison, reviewedHead,
     originalPlanDigest: oldGoal.digest, review: reviewed, ...(delta ? { deltaReview: delta } : {}), originalGate: originalGate.reference,
@@ -192,15 +184,7 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
   const targeted = schemaVersion === 2;
   const range = prFixRange(repo, bundle.reviewedAncestor, head, acceptanceChild);
   const completion = targeted && proveTaskCompletion({ ...input, head: acceptanceChild }, bundle.reviewedAncestor, acceptedTaskIds);
-  if (targeted) {
-    need(context.directReviewer && (!options.requireAcceptedTaskIds || Array.isArray(options.acceptedTaskIds) &&
-      acceptedTaskIds.every((id) => options.acceptedTaskIds.includes(id))) &&
-      (taskGuided || acceptedTaskIds.length === completion.taskIds.length),
-    "Targeted PR-fix task IDs differ from accepted native progress");
-  }
-  const active = `openspec/changes/${change}/`;
-  need(range.files.every((file) => !file.startsWith(active) && file !== "openspec/config.yaml"),
-    "PR-fix lineage cannot change frozen planning inputs or native task progress");
+  const active = verifyPrFixScope(bundle, context, options, completion, taskGuided, change, range);
   const final = candidate(input, false);
   const original = candidate({ ...input, head: range.reviewedAncestor }, false);
   const child = targeted && candidate({ ...input, head: acceptanceChild }, false);
@@ -247,35 +231,8 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
   "PR-fix reviews need matching verifier pins and independent expectation seals");
   const parent = await verifyHandover(ancestorReview);
   const delta = await verifyHandover(deltaReview);
-  if (options.remediation) need(Array.isArray(options.requiredAcceptance) && options.requiredAcceptance.length > 0 &&
-    options.requiredAcceptance.every((item) => delta.request.acceptance.includes(item)),
-  "PR remediation delta review lacks required regression or safeguard coverage");
-  const host = options.hostConfigurationSha256 ?? parent.reviewConfigurationSha256;
-  need(digest(host) && !parent.reviewSnapshot.prFix &&
-    [parent, delta].every((review) => reviewOutside(review, repo, workspace)) &&
-    range.files.every((file) => withinScope(file, parent.request.scope) && (!targeted || withinScope(file, delta.request.scope))) &&
-    ["approvalReference", "executionReference", "authorSession", "orchestrator", "writer"]
-      .every((key) => parent.request.authority[key] === delta.request.authority[key]) &&
-    ["group", "task", "action"].every((key) => parent.result.identity[key] === delta.result.identity[key]) &&
-    (mode !== "goal-first" || [parent, delta].every((review) =>
-      review.request.acceptance.includes(`goal-contract:${final.planDigest}`))),
-  "PR-fix scope, review isolation or retained authority differs");
-  const reviewed = checkPrFixReview(parent, original, context, originalGate, plan, host, "ancestor");
-  const reReview = checkPrFixReview(delta, final, context, finalGate, acceptanceChild ?? original.head, host, "delta");
-  const special = delta.reviewSnapshot.prFix;
-  need(special && same(special.impacted, impacted) &&
-    delta.reviewAttachments[special.declaration] === bundle.declaration.sha256 &&
-    delta.reviewAttachments[special.source] === bundle.source.sha256 &&
-    reviewed.session !== reReview.session && reviewed.session !== delta.result.identity.implementerSession &&
-    reReview.session !== parent.result.identity.implementerSession,
-  "Independent exact-delta scope and impacted postimage determination is missing");
-  if (targeted) {
-    need(same(special.acceptance, completion) && same(delta.sessions, [reReview.session]) &&
-      Array.isArray(parent.sessions) && parent.sessions.includes(reviewed.session) &&
-      !parent.sessions.includes(reReview.session) && reviewed.reference !== reReview.reference &&
-      completion.taskIds.includes(parent.result.identity.task),
-    "Targeted PR-fix lacks one fresh packet or matching accepted task authority");
-  } else need(special.acceptance === undefined, "Historical PR-fix cannot contain a checkbox child");
+  const { reviewed, reReview } = verifyPrFixReviews({ input, bundle, parent, delta, options, range,
+    final, original, context, originalGate, finalGate, completion, impacted });
   const proof = { schemaVersion, bundleSha256: ref.sha256, reviewedAncestor: original.head, head, pullRequest, policyTarget: target,
     ...(targeted ? { acceptanceChild, taskIds: completion.taskIds, acceptanceGate: acceptanceGate.reference } : {}),
     revisions: [...(targeted ? [acceptanceChild] : []), ...range.edges.map(({ revision }) => revision)],
@@ -286,9 +243,7 @@ export async function verifyPrFixLineage(input, ref, verifyHandover, options = {
 
 export async function verifyRemediationCompletion({ input, reservation, lineage, regressionGate, verifyHandover, requireCheckout = true }) {
   const { identity, finding, decision } = reservation;
-  need(reservation.kind === "pr-remediation-reservation" && decision?.action === "reserve-remediation" &&
-    identity.mode === "goal-first" && input.head !== identity.candidate && input.change === identity.change &&
-    input.plan === identity.plan && input["expect-plan"] === identity.planDigest, "Invalid remediation completion identity");
+  verifyRemediationScope(input, reservation);
   const { repo, head } = input;
   const range = prFixRange(repo, identity.candidate, head);
   need(range.files.every((file) => decision.files.includes(file) && !file.startsWith("openspec/changes/") &&
@@ -335,14 +290,7 @@ export async function verifyRemediationEvidence(input, evidence, lineage, verify
   const anchor = retained(checkpoint.anchor);
   const remote = retained(finishRemote);
   const { plan, change, policyRevision, targetRevision } = identity;
-  need(grant.schemaVersion === 1 && grant.kind === "protected-finish" && observed(grant) && grant.reference === grantReference &&
-    same(grant.identity, identity) && checkpoint.deadline === grant.deadline &&
-    checkpoint.prs?.implementation === decision.pullRequest && observed(anchor) && anchor.kind === "finish-readiness-readback" &&
-    anchor.ready === true && same(anchor.identity, identity) && anchor.grantReference === grant.reference && observed(remote) &&
-    same(remote.identity, identity) && remote.grantReference === grant.reference &&
-    anchor.hostConfigurationSha256 === hostConfigurationSha256, "Original remediation grant or readback differs");
-  if (finishGrant) need(same({ ...finishGrant, identity: { ...finishGrant.identity, candidate: identity.candidate } }, grant),
-    "Successor finish grant expands or differs from the original grant");
+  verifyRemediationGrant(reservation, checkpoint, grant, anchor, remote, finishGrant);
   const policy = policyContext({ repo: input.repo, change, plan, target: targetRevision });
   need(policy.parent === policyRevision && policy.lowTouch, "Original remediation policy is not integrated");
   const goal = goalSnapshot(input.repo, plan, change, policyRevision);
@@ -365,13 +313,7 @@ function verifyRemediationHold(spend, identity, records, hostConfigurationSha256
   const heldBytes = readBounded(hold, 4096);
   const held = JSON.parse(decoder.decode(heldBytes));
   const stat = lstatSync(hold);
-  const budget = lowTouch.budget && reviewAuthority(lowTouch, { phase: "finish", budget: held.budget }).budget;
-  const upperTokens = budget && reviewTokenReservation(budget, held.invocations, reviewPacketCount(held));
-  const accountingMatches = budget ? held.schemaVersion === 2 && same(budget, held.budget) &&
-    (budget.mode === "unlimited" ? !Object.hasOwn(held, "upperTokens") :
-      upperTokens === held.upperTokens &&
-      held.upperTokens === spend.upperTokens && spend.heldTokens === held.upperTokens) :
-    held.schemaVersion === 1 && held.upperUsdMicros === spend.upperUsdMicros && spend.heldUsdMicros === held.upperUsdMicros;
+  const accountingMatches = verifyHoldAccounting(held, spend, lowTouch);
   const sealed = process.platform === "win32" ? (stat.mode & 0o200) === 0 && privatePath(hold, stat) :
     (stat.mode & 0o277) === 0 && stat.uid === process.getuid();
   need(stat.isFile() && stat.nlink === 1 && sealed && sha256(heldBytes) === spend.holdSha256 &&
