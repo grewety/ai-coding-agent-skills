@@ -15,6 +15,243 @@ import { approvalSummary, taskLines } from '../skills/software-development/opens
 import * as preflight from '../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs';
 import { taskCompletionMatches, workerStop } from '../skills/software-development/openspec-delivery/scripts/delivery-evaluation.mjs';
 import * as finish from '../skills/software-development/openspec-delivery/scripts/protected-finish.mjs';
+import * as evaluate from '../skills/software-development/openspec-delivery/scripts/delivery-evaluation.mjs';
+import * as policyChecks from '../skills/software-development/openspec-delivery/scripts/delivery-policy.mjs';
+import * as recordsApi from '../skills/software-development/openspec-delivery/scripts/operator-records.mjs';
+import * as external from '../skills/software-development/openspec-delivery/scripts/external-verification.mjs';
+import { withinScope } from '../skills/software-development/openspec-delivery/scripts/delivery-control.mjs';
+import { companionChanges, verifyCompanionChanges } from '../skills/software-development/openspec-delivery/scripts/operator-planning.mjs';
+
+const pin = 'a'.repeat(64), revision = 'b'.repeat(40);
+const location = (name) => path.resolve('evaluation-fixture', name);
+const subject = {
+  repo: location('repo'), workspace: location('work'), repository: 'owner/project', change: 'example',
+  branch: 'change/example', target: 'main', issue: 'https://github.com/owner/project/issues/1',
+  candidate: revision, plan: 'c'.repeat(40), planDigest: pin, mode: 'goal-first',
+  targetRevision: 'd'.repeat(40), policyRevision: 'e'.repeat(40),
+};
+const requestFor = (id) => ({ repo: id.repo, change: id.change, mode: id.mode, head: id.candidate,
+  plan: id.plan, base: id.policyRevision, target: id.targetRevision, 'expect-plan': id.planDigest });
+
+test('evaluation retains public helper identities and mechanical companion boundaries', () => {
+  for (const key of ['need', 'observed', 'same', 'text']) assert.equal(recordsApi[key], evaluate[key]);
+  assert.equal(external.finishTimestamp, evaluate.finishTimestamp);
+  assert.equal(external.prUrl, evaluate.prUrl);
+  assert.equal(withinScope, evaluate.withinScope);
+  const file = 'README.md';
+  const changes = companionChanges(file, '@@ -4 +4 @@\n-skill 1.0.0\n+skill 1.0.1');
+  const assertions = [{ skill: 'demo', line: 4, text: 'skill 1.0.0' }];
+  const verify = (next) => verifyCompanionChanges(file, changes, assertions,
+    new Map([['demo', [['1.0.0', next]]]]), new Map());
+  verify('1.0.1');
+  assert.throws(() => verify('1.0.2'), /Non-mechanical/);
+  assert.throws(() => companionChanges(file, '+new'), /Non-mechanical/);
+});
+
+test('evaluation binds checkpoint paths, deadlines, proposals and publication to the candidate', () => {
+  const identity = subject, records = location('records');
+  const seal = { schemaVersion: 1, verified: true, reference: 'seal', identity, keepWorktree: true,
+    deadline: '2026-01-01T01:00:00.000Z' };
+  const checkpoint = { ...seal, records, kind: 'protected-finish-checkpoint',
+    observedAt: '2026-01-01T00:01:00.000Z', prs: { implementation: null, closure: null } };
+  const input = { ...requestFor(identity), finishCheckpoint: { file: path.join(records, 'state') } };
+  evaluate.verifyCheckpointIdentity(input, checkpoint);
+  assert.throws(() => evaluate.verifyCheckpointIdentity(input, { ...checkpoint, records: records + '2' }), /location/);
+  const grant = { ...seal, kind: 'protected-finish', startedAt: '2026-01-01T00:00:00.000Z', uiDeclaration: null };
+  const now = Date.parse(checkpoint.observedAt);
+  assert.equal(evaluate.verifyCheckpointGrant(checkpoint, grant, now).observation, now);
+  assert.throws(() => evaluate.verifyCheckpointGrant(checkpoint, grant, now - 1), /deadline/);
+  const proposal = '---\ngithub_issue: ' + identity.issue + '\n---\n';
+  evaluate.verifyFinishIssue(proposal, identity);
+  assert.throws(() => evaluate.verifyFinishIssue(proposal, { issue: null }), /finish issue/);
+  const ready = { ...identity, ready: true, head: revision, keepWorktree: true };
+  evaluate.verifyPublicationReadiness(ready, checkpoint, {}, {});
+  assert.throws(() => evaluate.verifyPublicationReadiness(ready, { identity, keepWorktree: false }, {}, {}), /readiness/);
+});
+
+function acceptedReview(head, base, session) {
+  const { change, plan, planDigest, policyRevision, targetRevision } = subject;
+  const identity = { change, candidate: head, inputs: {}, workspace: location(session), task: '1.1', implementerSession: 'worker' };
+  const reviewProof = { reference: session, session, statusSha256: pin, reviewedHead: head, reviewedPlan: plan,
+    reviewedPlanDigest: planDigest, zeroWaiver: true };
+  return {
+    phase: 'complete', deliveryAccepted: false, reviewProof, sessions: [session], reviewConfigurationSha256: pin,
+    reviewSnapshot: { target: head, base, plan, planDigest },
+    reviewPolicyBinding: { parent: policyRevision, target: targetRevision },
+    request: { identity, acceptance: ['gate-run:gate', 'goal-contract:' + pin], authority: {}, scope: ['src'] },
+    result: { identity, runtime: { readOnly: true, session }, report: { sha256: session }, status: 'completed',
+      verdict: 'no_findings', nativeVerdict: 'Verdict: No findings', findings: [], coverageLimitations: [] },
+  };
+}
+
+test('evaluation rejects stale review bindings, failed parent gates and non-independent local review', () => {
+  const identity = subject, gate = { passed: true, reference: 'gate' };
+  const review = acceptedReview(revision, identity.plan, 'reader');
+  const policy = { planDigest: pin, inputs: {} };
+  const readback = { session: 'reader', reference: 'reader', reviewProof: review.reviewProof };
+  const binding = { policy, identity, readback, head: revision, base: identity.plan, gate, host: pin };
+  assert.equal(evaluate.verifyReviewBinding(review, binding), review.reviewProof);
+  assert.throws(() => evaluate.verifyReviewBinding(review, { ...binding, head: identity.plan }), /matching proof/);
+  const anchor = { hostConfigurationSha256: pin, implementationReview: readback,
+    taskCompletion: { acceptedTaskIds: ['1.1'], reviewedGateReference: gate.reference } };
+  const complete = (g) => evaluate.verifyCompletionReview(review, g, { reviewedParent: revision }, policy, identity, anchor);
+  complete(gate);
+  assert.throws(() => complete({ ...gate, passed: false }), /original gates/);
+  const local = () => evaluate.verifyLocalReview({ ...requestFor(identity), workspace: identity.workspace,
+    hostConfigurationSha256: pin }, review, { digest: pin, inputs: {} }, { digest: pin });
+  assert.equal(local().parent, revision);
+  review.request.authority.authorSession = 'reader';
+  assert.throws(local, /zero-waiver/);
+});
+
+test('evaluation confines handover evidence and delegation to sealed scope and budgets', () => {
+  const handover = { kind: 'review-candidate', expectFileSha256: pin, request: location('req'),
+    expect: location('expect'), exportDirectory: location('export'), output: location('output') };
+  const context = { lowTouch: true, inputs: {} };
+  const input = { ...requestFor(subject), handover, restrictions: { group: null } };
+  evaluate.verifyHandoverRequest(input, { context });
+  assert.throws(() => evaluate.verifyHandoverRequest({ handover: {} }, { context }), /sealed/);
+  const id = { ...subject, role: 'implementer', candidate: null, inputs: {} };
+  const handoff = { request: { identity: id, authority: {} } };
+  const binding = { identity: subject, context };
+  evaluate.verifyHandoverIdentity(input, handoff, binding);
+  assert.throws(() => evaluate.verifyHandoverIdentity({ ...input, attempt: { id: 'later' } }, handoff, binding), /authority/);
+  evaluate.verifyReviewLocations(input, handoff, binding);
+  assert.throws(() => evaluate.verifyReviewLocations({ ...input, repo: handover.output }, handoff, binding), /overlaps/);
+  const harness = { sha256: pin };
+  const attached = { reviewSnapshot: { harness: 'run' }, reviewHarnessReferenceSha256: sha256(JSON.stringify(harness)),
+    reviewAttachments: { run: pin } };
+  evaluate.verifyHarnessAttachment({ ...input, harness }, attached, harness);
+  assert.throws(() => evaluate.verifyHarnessAttachment({ ...input, harness }, attached, { sha256: 'other' }), /harness/);
+  const grant = { budgets: { minutes: 5, corrections: 1 }, stop: 'local' };
+  const delegate = (limit) => evaluate.delegatedAuthority(input, { verifiedGrant: grant,
+    request: { scope: ['src/file'], budget: { unit: 'minutes', limit } } }, { grant }, { contract: { scope: ['src'] } });
+  assert.equal(delegate(5).grant, grant);
+  assert.throws(() => delegate(6), /expands/);
+  const lineage = { ancestorReview: handover, ancestorGate: 'gate' };
+  evaluate.verifyFinishLineage({ ...input, gateRun: 'gate' }, lineage);
+  assert.throws(() => evaluate.verifyFinishLineage({ ...input, gateRun: 'other' }, lineage), /original/);
+});
+
+test('evaluation verifies receipt identity, custody, integration and gate rows', () => {
+  const { change, issue, planDigest } = subject;
+  const snapshot = { head: revision, planDigest };
+  const options = { change, issue };
+  const row = { command: 'test', commit: revision, exitCode: 0, evidence: 'log' };
+  const review = { ...snapshot, schemaVersion: 1, change, issueUrl: issue, verdict: 'pass', reviewer: 'reader',
+    reference: 'report', findings: [], gates: [row] };
+  const value = { schemaVersion: 1, review, gates: [row], integrationReference: 'https://github.com/owner/project/pull/2' };
+  evaluate.verifyEvidenceIdentity(review, options);
+  assert.throws(() => evaluate.verifyEvidenceIdentity(review, { ...options, change: 'other' }), /identity/);
+  evaluate.verifyEvidenceReview(review, snapshot, options);
+  assert.throws(() => evaluate.verifyEvidenceReview({ ...review, findings: ['open'] }, snapshot, options), /Unresolved/);
+  evaluate.verifyReceiptCustody(value, options);
+  assert.throws(() => evaluate.verifyReceiptCustody(value, options, true), /Waived/);
+  evaluate.verifyReceiptReview(value, snapshot, options);
+  assert.throws(() => evaluate.verifyReceiptReview({ ...value, integrationReference: issue }, snapshot, options), /integration PR/);
+  evaluate.verifyReceiptGates(value, snapshot, revision);
+  assert.throws(() => evaluate.verifyReceiptGates(value, snapshot, 'other'), /wrong-revision/);
+  evaluate.verifyDirectRows(value, [row], [row]);
+  assert.throws(() => evaluate.verifyDirectRows(value, [row], []), /receipt gates/);
+});
+
+test('evaluation rejects duplicate tree paths, invalid archive dates and edits outside the checkbox', () => {
+  const entry = '100644 blob ' + revision + '\tfile\0';
+  assert.equal(evaluate.parseGuardTree(entry).get('file').oid, revision);
+  assert.throws(() => evaluate.parseGuardTree(entry.repeat(2)), /Duplicate/);
+  assert.equal(evaluate.parseClosureTree(Buffer.from(entry)).get('file').mode, '100644');
+  assert.throws(() => evaluate.parseClosureTree(Buffer.from(entry.repeat(2))), /Duplicate/);
+  const closure = (date) => {
+    const archive = 'openspec/changes/archive/' + date + '-example';
+    return evaluate.verifyClosurePaths({ archive, change: 'example', verified: revision, head: revision,
+      receiptPath: archive + '/evidence/receipt.json', receiptSha256: pin });
+  };
+  assert.equal(closure('2026-02-28'), 'openspec/changes/example/');
+  assert.throws(() => closure('2026-02-29'), /Invalid archive/);
+  const before = '- [ ] 1.1 test\n';
+  const edit = (after) => evaluate.verifyTaskEdits(before, after, taskLines(before).states, ['1.1']);
+  const checked = before.replace('[ ]', '[x]');
+  assert.deepEqual(edit(checked), ['1.1']);
+  assert.throws(() => edit(checked + 'extra'), /other byte changes/);
+});
+
+test('evaluation binds direct custody and authority to the sealed identity and closure commands', () => {
+  const identity = subject, request = requestFor(identity), records = location('records');
+  const authority = { schemaVersion: 1, kind: 'direct-edit-authority', authorized: true, identity, reference: 'seal',
+    orchestrator: 'driver', hostConfigurationSha256: pin, verifierSha256: pin, closureGates: [['npm', 'test']],
+    integrated: 'merged', verified: 'verified', pullRequest: 'pr' };
+  const custody = { schemaVersion: 1, kind: 'direct-edit-custody', identity, records, authority, implementationGate: {},
+    integratedGate: {}, implementationReview: {}, mergeReadbacks: {}, hostConfigurationSha256: pin,
+    handover: { verifier: location('verifier'), verifierSha256: pin } };
+  assert.equal(evaluate.verifyDirectCustody(custody, request, identity.issue), identity);
+  assert.throws(() => evaluate.verifyDirectCustody(custody, request, null), /identity/);
+  evaluate.verifySealAuthority(authority, request, identity.workspace);
+  assert.throws(() => evaluate.verifySealAuthority(authority, request, records), /authority/);
+  const verify = (a) => evaluate.verifyDirectAuthority(a, custody, 'merged', 'verified', 'pr', records);
+  verify(authority);
+  assert.throws(() => verify({ ...authority, closureGates: [['npm', 'build']] }), /authority/);
+});
+
+test('evaluation requires independent PR-fix sessions, pinned attachments and bounded scope', () => {
+  const { plan, change, policyRevision, targetRevision } = subject;
+  const parent = acceptedReview('ancestor', plan, 'first'), delta = acceptedReview(revision, 'child', 'second');
+  const completion = { taskIds: ['1.1'] };
+  const bundle = { schemaVersion: 2, workspace: subject.workspace, acceptanceChild: 'child', acceptedTaskIds: ['1.1'],
+    declaration: { sha256: pin }, source: { sha256: pin } };
+  delta.reviewSnapshot.prFix = { impacted: [], declaration: 'decl', source: 'src', acceptance: completion };
+  delta.reviewAttachments = { decl: pin, src: pin };
+  const context = { change, inputs: {}, planDigest: pin, parent: policyRevision, target: targetRevision };
+  const gate = { reference: 'gate' };
+  const check = () => evaluate.verifyPrFixReviews({ input: requestFor(subject), parent, delta, bundle, context, completion,
+    original: { plan, head: 'ancestor' }, final: { plan, head: revision, planDigest: pin }, range: { files: ['src/a'] },
+    options: {}, originalGate: gate, finalGate: gate, impacted: [] });
+  assert.equal(check().reReview.session, 'second');
+  delta.sessions.push('first');
+  assert.throws(check, /fresh packet/);
+  delta.sessions.pop();
+  delta.reviewAttachments.src = 'changed';
+  assert.throws(check, /exact-delta/);
+  const pins = { requestFileSha256: pin, expectFileSha256: pin };
+  assert.equal(evaluate.reviewPins(pins), true);
+  assert.equal(evaluate.reviewPins({ ...pins, waivers: [] }), false);
+  assert.equal(evaluate.reviewOutside(parent, subject.repo, subject.workspace), true);
+  assert.equal(evaluate.reviewOutside(parent, location('first'), subject.workspace), false);
+  const scope = (file) => policyChecks.verifyPrFixScope(bundle, { directReviewer: true }, {}, completion, false, change, { files: [file] });
+  assert.equal(scope('src/a'), 'openspec/changes/example/');
+  assert.throws(() => scope('openspec/config.yaml'), /frozen planning/);
+});
+
+test('evaluation requires exact rebase fields and a fresh zero-waiver packet', () => {
+  const bundle = { schemaVersion: 2, kind: 'clean-rebase-review', workspace: subject.workspace, oldPlan: 'plan',
+    oldBase: 'base', oldTarget: 'target', reviewedHead: 'parent', acceptedHead: 'child', oldGate: {}, successorGate: {},
+    authority: {}, review: {}, completion: null, deltaReview: {} };
+  assert.equal(policyChecks.verifyRebaseBundle(bundle, {}), true);
+  assert.throws(() => policyChecks.verifyRebaseBundle({ ...bundle, extra: true }, {}), /bundle/);
+  const check = (session) => policyChecks.verifyRebaseSessions({ sessions: ['first'] }, { sessions: [session] },
+    { reference: 'a' }, { session, reference: 'b', reviewProof: { zeroWaiver: true } });
+  check('second');
+  assert.throws(() => check('first'), /fresh/);
+});
+
+test('evaluation rejects remediation grant drift, unchanged heads and mismatched spend holds', () => {
+  const identity = subject, grantReference = 'grant';
+  const reservation = { kind: 'pr-remediation-reservation', identity, grantReference, hostConfigurationSha256: pin,
+    decision: { action: 'reserve-remediation', pullRequest: 'pr' } };
+  const input = requestFor(identity);
+  policyChecks.verifyRemediationScope({ ...input, head: 'fixed' }, reservation);
+  assert.throws(() => policyChecks.verifyRemediationScope(input, reservation), /completion identity/);
+  const observation = { identity, verified: true, reference: grantReference, grantReference };
+  const grant = { ...observation, schemaVersion: 1, kind: 'protected-finish', deadline: 'deadline' };
+  const anchor = { ...observation, kind: 'finish-readiness-readback', ready: true, hostConfigurationSha256: pin };
+  const check = (successor) => evaluate.verifyRemediationGrant(reservation,
+    { deadline: grant.deadline, prs: { implementation: 'pr' } }, grant, anchor, observation, successor);
+  check(grant);
+  assert.throws(() => check({ ...grant, deadline: 'later' }), /Successor/);
+  const matches = (heldUsdMicros) => evaluate.verifyHoldAccounting({ schemaVersion: 1, upperUsdMicros: 10 },
+    { upperUsdMicros: 10, heldUsdMicros }, {});
+  assert.equal(matches(10), true);
+  assert.equal(matches(11), false);
+});
 
 test('finish matches only the exact completion edge and preserves unsettled worker stops', () => {
   assert.equal(finish.taskCompletionMatches, taskCompletionMatches);

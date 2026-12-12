@@ -18,12 +18,12 @@ export { checkoutObservation, standaloneCheckoutObservation } from "./change-wor
 import { archivePattern, archivesIn, isRegular, verifyArchiveEdge } from "./records-maintenance.mjs";
 import { confineAdrDraft, createAdrGuard } from "./adr-guard.mjs";
 
-const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
+import { need as requireThat, text, parseGuardTree, verifyTaskEdits,
+  verifyEvidenceIdentity, verifyEvidenceReview, verifyReceiptCustody, verifyReceiptReview, verifyReceiptGates } from "./delivery-evaluation.mjs";
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const decode = (bytes, message) => {
   try { return decoder.decode(bytes); } catch { throw new Error(message); }
 };
-const text = (value) => typeof value === "string" && value.trim().length > 0;
 const { committedDocument, customPlanningTree, taskLines, planningWorktree, planningObjects, contributorContracts } = createPlanningInventory({ repository, decode, runGit, ignoredOutputs, entries });
 const { verifyPlan, verifyHead, checkCandidateParent, verifyCandidate: verifyCandidateAdrs, verifyIntegrated } = createAdrGuard({ entries, committedDocument });
 export { committedDocument, planningWorktree, verifyCandidateAdrs, verifyIntegrated as verifyIntegratedAdrs };
@@ -46,18 +46,7 @@ function entries(repo, ref, paths, shallow = false) {
     if (paths && error.code === "ENOBUFS") throw new Error("Planning inventory output limit exceeded");
     throw error;
   }
-  const tree = new Map();
-  requireThat(!output || output.endsWith("\0"), "Incomplete Git tree inventory");
-  for (const line of output.split("\0").slice(0, -1)) {
-    const separator = line.indexOf("\t");
-    requireThat(separator > 0, "Malformed tree entry");
-    const [mode, type, oid] = line.slice(0, separator).split(" ");
-    requireThat(/^[0-7]{6}$/.test(mode ?? "") && /^[a-f0-9]{40,64}$/.test(oid ?? ""), "Malformed tree entry");
-    const file = line.slice(separator + 1);
-    requireThat(!tree.has(file), "Duplicate Git planning path");
-    tree.set(file, { mode, type, oid });
-  }
-  return tree;
+  return parseGuardTree(output);
 }
 function root(change) {
   return `${planningLayout(change).directory}/`;
@@ -246,18 +235,7 @@ function proveTaskCompletionImpl(input, reviewedParent, acceptedTaskIds) {
   const before = committedDocument(repo, reviewedParent, file);
   const after = committedDocument(repo, head, file);
   const { states } = taskLines(before);
-  requireThat(states.every(({ id }) => id) && new Set(states.map(({ id }) => id)).size === states.length &&
-    acceptedTaskIds.every((id) => states.some((task) => task.id === id)), "Ambiguous or unknown native task ID");
-  const expected = before.split("");
-  const taskIds = [];
-  for (const { id, state, offset } of states) {
-    if (before[offset] === after[offset]) continue;
-    requireThat(state === " " && after[offset] === "x" && acceptedTaskIds.includes(id),
-      "Task completion requires a lowercase unchecked-to-checked edit on an accepted native task");
-    expected[offset] = "x";
-    taskIds.push(id);
-  }
-  requireThat(taskIds.length && expected.join("") === after, "Task completion contains other byte changes");
+  const taskIds = verifyTaskEdits(before, after, states, acceptedTaskIds);
   return { reviewedParent, acceptanceChild: head, taskIds };
 }
 
@@ -286,24 +264,6 @@ function evidence(file, versions = [1]) {
     requireThat(value && typeof value === "object" && !Array.isArray(value) && versions.includes(value.schemaVersion), "Unsupported evidence schema");
     return { value, bytes, sha256: sha256(bytes) };
   } finally { closeSync(descriptor); }
-}
-function identity(value, o) {
-  requireThat(o.allowIssueAbsent === true && o.issue === null ||
-    /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9][0-9]*$/.test(o.issue ?? ""), "Expected a canonical GitHub issue URL");
-  requireThat(value.change === o.change && value.issueUrl === o.issue, "Evidence change/issue identity mismatch");
-}
-function gates(value, ref) {
-  requireThat(Array.isArray(value) && value.length > 0, "Missing executed gate evidence");
-  for (const gate of value) requireThat(gate && text(gate.command) && gate.commit === ref && gate.exitCode === 0 && text(gate.evidence), "Failed, missing or wrong-revision gate evidence");
-}
-function review(value, snapshot, o) {
-  requireThat(value && typeof value === "object", "Missing review evidence");
-  requireThat(value.schemaVersion === 1, "Unsupported review schema");
-  identity(value, o);
-  requireThat(value.head === snapshot.head && value.planDigest === snapshot.planDigest, "Review names a stale candidate or plan");
-  requireThat(value.verdict === "pass" && Array.isArray(value.findings) && value.findings.length === 0, "Unresolved review findings");
-  requireThat(text(value.reviewer) && text(value.reference), "Missing independent review references");
-  if (!o.directGates) gates(value.gates, snapshot.head);
 }
 // Check every in-range closure edge.
 function fresh(repo, verified, target, change, limit) {
@@ -362,7 +322,7 @@ function receiptPath(value, change) {
 }
 async function receipt(o, requireCheckout = true) {
   const { repo, change, "receipt-path": publishedPath, directEditCustody, finishCheckpoint, finishRemote,
-    prFixLineage, verifyHandover, integrationReference } = o;
+    prFixLineage, verifyHandover } = o;
   const record = evidence(o.receipt, [1, 2, 3]);
   const { value, sha256: receiptSha256 } = record;
   const { historicalWaivedReceipt, replayHistoricalWaivedReceipt, waivedReceiptKind, waivedReceiptProvenance } = await import("./waived-receipt.mjs");
@@ -373,10 +333,10 @@ async function receipt(o, requireCheckout = true) {
   }
   const waived = value.schemaVersion === 3 || value.recordKind === waivedReceiptKind
     ? waivedReceiptProvenance(value) : undefined;
-  identity(value, o);
+  verifyEvidenceIdentity(value, o);
   const mode = value.mode ?? "task-guided";
   const { prFixLineage: lineage, taskCompletion: completion, directEditCustody: direct,
-    review: sealedReview, schemaVersion } = value;
+    review: sealedReview } = value;
   const isArchive = () => archivePattern(change).test(publishedPath ?? "");
   const policyTarget = o.policyTarget ?? o["policy-target"] ?? lineage?.policyTarget ?? o.target;
   if (lineage) {
@@ -386,11 +346,7 @@ async function receipt(o, requireCheckout = true) {
   const snapshot = candidate({ ...o, target: policyTarget, mode, base: value.base, head: value.head, plan: value.plan,
     "expect-plan": value.planDigest }, false);
   requireThat(snapshot.tasksComplete, "Incomplete implementation tasks cannot complete a change");
-  requireThat(schemaVersion === 1 || direct && value.bootstrapDisposition === undefined, "Receipt schema requires direct-edit custody");
-  requireThat(!waived || direct && !completion && !lineage, "Waived receipt requires exact-head custody");
-  requireThat(!(direct && (finishCheckpoint || finishRemote)) &&
-    Boolean(direct) === Boolean(directEditCustody) && (!o.directClosure || direct), "Direct-edit custody conflicts or is missing");
-  requireThat((direct || !(completion && lineage)) && Boolean(lineage) === Boolean(prFixLineage), "Receipt PR-fix custody is missing or conflicts with task completion");
+  verifyReceiptCustody(value, o, waived);
   const [integrated, verified, target] = [value.integrated, value.verified, o.target].map((ref) => commit(repo, ref));
   ancestor(repo, snapshot.head, integrated);
   ancestor(repo, integrated, verified);
@@ -441,29 +397,7 @@ async function receipt(o, requireCheckout = true) {
     requireThat(proof.acceptanceChild === completion.acceptanceChild && JSON.stringify(proof.taskIds) === JSON.stringify(completion.taskIds),
       "Receipt task completion differs from Git proof");
   }
-  const reviewedHead = replay?.rebase?.reviewedHead ?? completion?.reviewedParent ?? fix?.reviewedAncestor ?? snapshot.head;
-  let reviewRecord = sealedReview;
-  if (waived) {
-    requireThat(replay?.waivedFindings && reviewRecord?.verdict === "findings" &&
-      stableJson(reviewRecord.findings) === stableJson(replay.waivedFindings), "Waived receipt differs from sealed findings");
-    reviewRecord = { ...reviewRecord, verdict: "pass", findings: [] };
-  }
-  review(reviewRecord, { ...snapshot, head: reviewedHead, planDigest: replay?.rebase?.originalPlanDigest ?? snapshot.planDigest }, { ...o, directGates: Boolean(direct) });
-  const { reviewProof, closureReviewProof, completion: anchoredCompletion } = replay ?? {};
-  if (replay) {
-    requireThat(Boolean(completion) === Boolean(anchoredCompletion) &&
-      (!completion || completion.reviewedParent === anchoredCompletion.reviewedParent &&
-        completion.acceptanceChild === anchoredCompletion.acceptanceChild && stableJson(completion.taskIds) === stableJson(anchoredCompletion.taskIds)) &&
-      stableJson(reviewProof) === stableJson(value.reviewProof) && reviewProof.reviewedHead === reviewedHead &&
-      sealedReview.reference === reviewProof.reference && sealedReview.reviewer === reviewProof.session,
-    "Receipt review proof differs from the independently sealed review");
-  } else requireThat(value.reviewProof === undefined, "Unexpected review proof for an earlier parent");
-  const { issue } = o;
-  const prPrefix = issue === null ? null : issue.split("/issues/")[0] + "/pull/";
-  requireThat((integrationReference === undefined || pullRequest === integrationReference) &&
-    (prPrefix === null ? text(integrationReference) : typeof pullRequest === "string" &&
-      pullRequest.startsWith(prPrefix) && /^[1-9][0-9]*$/.test(pullRequest.slice(prPrefix.length))),
-  "Missing canonical integration PR reference");
+  const { reviewProof, closureReviewProof } = verifyReceiptReview(value, snapshot, o, replay, fix, waived);
   if (snapshot.intentAdr) verifyIntegrated({ ...snapshot, repo, change }, [integrated, verified]);
   for (const ref of [integrated, verified]) {
     const current = planning(repo, ref, change, snapshot.customPlanning);
@@ -471,19 +405,7 @@ async function receipt(o, requireCheckout = true) {
     requireThat(digest === snapshot.planDigest && current.complete, "Integrated planning content changed or tasks incomplete");
   }
   if (direct) (await import("./finish-readiness.mjs")).verifyDirectReceiptRows(value, directEditCustody, replayRequest, replay);
-  else gates(value.gates, verified);
-  const { hermes } = value;
-  if (replay?.hermes) requireThat(hermes?.command === "npm run test:security" &&
-    hermes.commit === verified && hermes.exitCode === 1 && hermes.baselineDisposition?.baselineSha === snapshot.base &&
-    stableJson(hermes.baselineDisposition) === stableJson(replay.hermes), "Receipt Hermes disposition differs from independently verified gates");
-  else if (direct) requireThat(hermes === undefined, "Unexpected Hermes baseline disposition");
-  if (gateAuthority) {
-    const { gates: approved } = gateAuthority;
-    for (const rows of [sealedReview.gates, value.gates]) {
-      requireThat(stableJson(rows.map(({ argv }) => argv)) === stableJson(approved) &&
-        rows.every(({ command }, index) => command === approved[index].join(" ")), "Receipt gate commands differ from approved acceptance");
-    }
-  }
+  verifyReceiptGates(value, snapshot, verified, replay, gateAuthority);
   fresh(repo, verified, target, change, o.limit);
   if (publishedPath !== undefined) {
     const published = receiptPath(publishedPath, change);
@@ -607,7 +529,7 @@ async function main() {
       const context = policyContext({ repo, change, plan: snapshot.plan, target });
       requireThat(!context.proofLevel, "Use sealed Direct-CLI handover for governed review admission");
     }
-    review(evidence(o.review).value, snapshot, o);
+    verifyEvidenceReview(evidence(o.review).value, snapshot, o);
     return success(snapshot);
   }
   const { limit, prFixLineage, finishCheckpoint, finishRemote, directEditCustody, directClosure } = guardReceiptOptions(o, MAX_CLOSURE_COMMITS);

@@ -1,7 +1,8 @@
 import { validatePlanningInputs } from "./planning-inventory.mjs";
 import path from "node:path";
-import { same } from "./operator-records.mjs";
+import { stableJson } from "./evidence-retention.mjs";
 import { reviewProofMatches } from "./low-touch-policy.mjs";
+const same = (a, b) => stableJson(a) === stableJson(b);
 // Read-only policy decisions from retained observations. No scheduler or authority service.
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
@@ -324,4 +325,42 @@ export function checkPrFixReview(handoff, snapshot, context, gate, base, host, k
     handoff.reviewProof.reference === result.report.sha256 && handoff.reviewProof.session === session,
   "PR-fix review proof does not bind the actual reviewed SHA");
   return { session, reference: result.report.sha256, ...(handoff.reviewProof ? { reviewProof: handoff.reviewProof } : {}) };
+}
+
+
+export function verifyRebaseBundle(bundle, options) {
+  const targeted = bundle?.schemaVersion === 2;
+  requireThat([1, 2].includes(bundle?.schemaVersion) && bundle.kind === 'clean-rebase-review' &&
+    hasExactFields(bundle, ['schemaVersion', 'kind', 'workspace', 'oldPlan', 'oldBase', 'oldTarget', 'reviewedHead', 'acceptedHead',
+      'oldGate', 'successorGate', 'authority', 'review', 'completion', ...(targeted ? ['deltaReview'] : [])]) && path.isAbsolute(bundle.workspace) &&
+    (!options.workspace || options.workspace === bundle.workspace), 'Invalid rebase review bundle');
+  return targeted;
+}
+
+export function verifyRebaseSessions(handoff, rereview, reviewed, delta) {
+  requireThat(Array.isArray(rereview.sessions) && rereview.sessions.length === 1 && rereview.sessions[0] === delta.session &&
+    Array.isArray(handoff.sessions) && handoff.sessions.length > 0 && !handoff.sessions.includes(delta.session) &&
+    reviewed.reference !== delta.reference && delta.reviewProof?.zeroWaiver === true,
+  'Mechanical rebase needs one fresh zero-waiver packet');
+}
+
+export function verifyPrFixScope(bundle, context, options, completion, taskGuided, change, range) {
+  const { acceptedTaskIds } = bundle;
+  if (bundle.schemaVersion === 2) {
+    requireThat(context.directReviewer && (!options.requireAcceptedTaskIds || Array.isArray(options.acceptedTaskIds) &&
+      acceptedTaskIds.every((id) => options.acceptedTaskIds.includes(id))) &&
+      (taskGuided || acceptedTaskIds.length === completion.taskIds.length),
+    "Targeted PR-fix task IDs differ from accepted native progress");
+  }
+  const active = `openspec/changes/${change}/`;
+  requireThat(range.files.every((file) => !file.startsWith(active) && file !== "openspec/config.yaml"),
+    "PR-fix lineage cannot change frozen planning inputs or native task progress");
+  return active;
+}
+
+export function verifyRemediationScope(input, reservation) {
+  const { identity, decision } = reservation;
+  requireThat(reservation.kind === "pr-remediation-reservation" && decision?.action === "reserve-remediation" &&
+    identity.mode === "goal-first" && input.head !== identity.candidate && input.change === identity.change &&
+    input.plan === identity.plan && input["expect-plan"] === identity.planDigest, "Invalid remediation completion identity");
 }

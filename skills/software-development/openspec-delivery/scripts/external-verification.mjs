@@ -282,10 +282,7 @@ export async function discovery(request) {
 }
 
 // Protected check and publication decisions share the external evidence policy.
-const time = (value) => {
-  const when = typeof value === "string" ? Date.parse(value) : NaN;
-  return Number.isFinite(when) && new Date(when).toISOString() === value ? when : NaN;
-};
+import { finishTimestamp as time, prUrl } from "./delivery-evaluation.mjs";
 const readbackWindow = 60_000;
 const result = (action, reason = null, fields = {}) => ({ schemaVersion: 1, action, reason,
   remoteWrites: false, profileWrites: false, ...fields });
@@ -298,10 +295,7 @@ function bound(observation, identity, grant) {
   return observed(observation) && observation.grantReference === grant.reference && same(observation.identity, identity);
 }
 
-export function prUrl(repository, url) {
-  const prefix = "https://github.com/" + repository + "/pull/";
-  return typeof url === "string" && url.startsWith(prefix) && /^[1-9][0-9]*$/.test(url.slice(prefix.length));
-}
+export { prUrl };
 
 function checkIds(entries) {
   return Array.isArray(entries) && entries.every(text) && new Set(entries).size === entries.length;
