@@ -92,18 +92,19 @@ function validateScenarioBullets(source, relative) {
   }
 }
 
-export async function validateMetadata({ root = defaultRoot, requireIssue = false } = {}) {
+export async function validateMetadata({ root = defaultRoot, requireIssue = false, read = readClosed } = {}) {
   const resolvedRoot = await realpath(root);
   const files = [];
   const locations = new Map();
   const claim = (identity, relative) => locations.set(identity, [...(locations.get(identity) ?? []), relative]);
   async function readText(file, relative) {
-    try { return decoder.decode(await readClosed(file)); }
+    try { return decoder.decode(await read(file)); }
     catch (error) {
       if (error?.code === "ENOENT") throw error;
-      const message = error.code === "ERR_ENCODING_INVALID_ENCODED_DATA" ? "expected valid UTF-8" : error.message;
+      const message = error?.code === "ERR_ENCODING_INVALID_ENCODED_DATA"
+        ? "expected valid UTF-8" : error?.message ?? String(error);
       const qualified = new Error(`${relative}: ${message}`, { cause: error });
-      if (error.code !== undefined) qualified.code = error.code;
+      if (error?.code !== undefined) qualified.code = error.code;
       throw qualified;
     }
   }

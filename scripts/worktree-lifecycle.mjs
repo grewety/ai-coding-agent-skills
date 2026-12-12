@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {
   constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync,
-  renameSync, rmSync, symlinkSync, unlinkSync,
+  renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -62,9 +62,13 @@ function lifecyclePaths(repoInput, worktreeInput, creating) {
   return { repo, worktree, common };
 }
 
-function linkedBranch({ repo, worktree, common }, expected) {
+function isRegistered({ repo, worktree }) {
   const registered = git(repo, "worktree", "list", "--porcelain", "-z").split("\0");
-  if (!registered.some(field => field.startsWith("worktree ") && samePath(worktree, field.slice(9))) ||
+  return registered.some(field => field.startsWith("worktree ") && samePath(worktree, field.slice(9)));
+}
+
+function linkedBranch({ repo, worktree, common }, expected) {
+  if (!isRegistered({ repo, worktree }) ||
       checkoutRoot(worktree) !== worktree || !samePath(gitDir(worktree, "--git-common-dir"), common)) {
     throw new Error("Expected a registered linked worktree of the primary checkout");
   }
@@ -385,11 +389,17 @@ function dependencyDirectoryIdentity(target) {
   return `${dev}:${ino}`;
 }
 
-function checkRemovalTree(directory, { link, worktree, copiedRoot, containedLinks }) {
+function removalIdentity(info) {
+  const identity = `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+  return info.isDirectory() ? identity : `${identity}:${info.size}:${info.mtimeNs}`;
+}
+
+function checkRemovalTree(directory, options) {
+  const { link, worktree, copiedRoot, containedLinks, inventory } = options;
   for (const name of readdirSync(directory)) {
     const file = path.join(directory, name);
     if (link && samePath(file, link)) continue;
-    const info = lstatSync(file);
+    const info = lstatSync(file, { bigint: true });
     if (info.isSymbolicLink() && copiedRoot && within(copiedRoot, file)) {
       containedLinkTarget(file, worktree);
       containedLinks.push(file);
@@ -398,13 +408,76 @@ function checkRemovalTree(directory, { link, worktree, copiedRoot, containedLink
     if (info.isSymbolicLink() || !samePath(file, realpathSync(file))) {
       throw new Error(`Refusing to remove a checkout containing another linked path: ${file}`);
     }
-    if (info.isDirectory()) checkRemovalTree(file, { link, worktree, copiedRoot, containedLinks });
+    if (info.isDirectory()) checkRemovalTree(file, options);
+    if (!copiedRoot || !within(copiedRoot, file)) inventory.set(file, removalIdentity(info));
+  }
+}
+
+function waitForRetry(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function removeVerifiedWorktree(paths, branch, inventory, remove, removeDirectory, wait) {
+  const { repo, worktree } = paths;
+  const delays = [50, 100, 200, 400];
+  let residual = false;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (attempt) {
+        const registered = isRegistered(paths);
+        if (residual && registered) throw new Error(`Worktree registration changed: ${worktree}`);
+        residual = !registered;
+        const root = checkedPath(worktree, { allowMissing: residual, bigint: true });
+        if (!root) return;
+        if (!root.isDirectory() || removalIdentity(root) !== inventory.get(worktree)) {
+          throw new Error(`Worktree root changed: ${worktree}`);
+        }
+        if (registered) {
+          linkedBranch(paths, branch);
+          clean(worktree);
+        }
+        // Git may have removed any subset of the original entries, including .git.
+        const remaining = new Map();
+        checkRemovalTree(worktree, { worktree, inventory: remaining });
+        for (const [file, identity] of remaining) {
+          if (inventory.get(file) !== identity) throw new Error(`Worktree contents changed: ${file}`);
+        }
+        if (residual) {
+          // Children precede parents. Never recursively delete an uninspected entry.
+          for (const [file, identity] of remaining) {
+            const info = checkedPath(file, { bigint: true });
+            if (removalIdentity(info) !== identity) throw new Error(`Worktree entry changed: ${file}`);
+            if (info.isDirectory()) removeDirectory(file);
+            else unlinkSync(file);
+          }
+          if (removalIdentity(checkedPath(worktree, { bigint: true })) !== inventory.get(worktree)) {
+            throw new Error(`Worktree root changed: ${worktree}`);
+          }
+          removeDirectory(worktree);
+          return;
+        }
+      }
+      remove(repo, "worktree", "remove", "--", worktree);
+      return;
+    } catch (error) {
+      const detail = error?.stderr?.toString().trim() || error?.message || String(error);
+      const reason = `${error?.code ?? ""} ${detail}`.trim();
+      if (!/\b(?:EACCES|EBUSY|EPERM|ENOTEMPTY|Permission denied|Directory not empty|Device or resource busy)\b/i.test(reason)) {
+        throw error;
+      }
+      if (attempt === delays.length) {
+        const action = residual ? "Residual cleanup" : "Git worktree removal";
+        throw new Error(`${action} for ${worktree} failed after ${attempt + 1} attempts: ${reason}`, { cause: error });
+      }
+      wait(delays[attempt]);
+    }
   }
 }
 
 export function retireWorktree({
   repo: repoInput, worktree: worktreeInput, branch, skipFf = false, deleteBranch, forceBranch = false,
-  removeCopiedNodeModules = false, unlink = unlinkSync, runHooks = false, ...hookOptions
+  removeCopiedNodeModules = false, unlink = unlinkSync, runHooks = false,
+  remove = git, removeDirectory = rmdirSync, wait = waitForRetry, ...hookOptions
 }) {
   const paths = lifecyclePaths(repoInput, worktreeInput, false);
   const { repo, worktree } = paths;
@@ -453,7 +526,8 @@ export function retireWorktree({
   }
   clean(worktree, Boolean(info));
   const containedLinks = [];
-  checkRemovalTree(worktree, { link: copied ? null : link, worktree, copiedRoot: copied ? link : null, containedLinks });
+  const inventory = new Map([[worktree, removalIdentity(checkedPath(worktree, { bigint: true }))]]);
+  checkRemovalTree(worktree, { link: copied ? null : link, worktree, copiedRoot: copied ? link : null, containedLinks, inventory });
   if (copied) {
     for (const file of containedLinks) unlinkSync(file);
     if (!checkedPath(link).isDirectory()) throw new Error("Worktree node_modules changed before removal");
@@ -463,7 +537,7 @@ export function retireWorktree({
     }
   } else if (info) unlink(link);
   if (exists(link)) throw new Error("Worktree node_modules still exists after unlink");
-  git(repo, "worktree", "remove", "--", worktree);
+  removeVerifiedWorktree(paths, branch, inventory, remove, removeDirectory, wait);
   git(repo, "worktree", "prune");
   fastForward();
   if (deleting) {
