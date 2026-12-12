@@ -327,9 +327,18 @@ function runTests(args, options = {}) {
   });
 }
 
-function isolatedRunnerEnvironment() {
-  return Object.fromEntries(Object.entries(process.env)
+function isolatedRunnerEnvironment(parent) {
+  return Object.fromEntries(Object.entries(parent)
     .filter(([name]) => !/^(?:GIT_|NODE_OPTIONS$|LOCALAPPDATA$|APPDATA$|WIKI_OPERATOR$|AI_SKILLS_WINDOWS_FIXTURE_LOCAL$)/i.test(name)));
+}
+
+export function runFixtureWorkers(files, childEnvironment, {
+  args = [], concurrency, linuxParallelism, run = runTests, parent = process.env,
+}) {
+  const workers = linuxParallelism === undefined ? concurrency
+    : linuxParallelism <= 4 ? linuxParallelism * 4 : Math.min(20, linuxParallelism);
+  const env = childEnvironment(isolatedRunnerEnvironment(parent));
+  return run([...args, `--test-concurrency=${workers}`, ...files], { env });
 }
 
 export async function prepareWindowsFixtureCache(prewarm, warn = console.warn, {
@@ -412,8 +421,7 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
       ].join("\n"));
       return file;
     });
-    const env = childEnvironment(isolatedRunnerEnvironment());
-    const status = await runTests([...args, `--test-concurrency=${concurrency}`, ...wrappers], { env });
+    const status = await runFixtureWorkers(wrappers, childEnvironment, { args, concurrency });
     if (timings) printTimings(timings, root);
     return status;
   } finally {
@@ -453,10 +461,7 @@ export async function runTestFiles(filenames, args = [], {
   }
 
   try {
-    // Prevent Node options or preloads from changing test-file process isolation.
-    const env = childEnvironment(isolatedRunnerEnvironment());
-    const parallelism = availableParallelism();
-    const status = await runTests([`--test-concurrency=${parallelism <= 4 ? parallelism * 4 : Math.min(20, parallelism)}`, ...shardFiles], { env });
+    const status = await runFixtureWorkers(shardFiles, childEnvironment, { linuxParallelism: availableParallelism() });
     if (timings) printTimings(timings, root);
     return status;
   } finally {

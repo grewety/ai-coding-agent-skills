@@ -35,15 +35,33 @@ function touchesAddedLine(tokens, start, close, isAddedLine) {
   return false;
 }
 
-function collectDestructuredSinks(tokens, namespaces, direct) {
+function runtimeBindings(tokens, namespaces, callbacks) {
   const at = index => tokens[index]?.value;
+  const functions = new Map(callbacks.map(range => [range.body, range.parameters]));
+  const scopes = [];
+  let scope = { bindings: new Map(), functionScope: true };
+
+  function lookup(index) {
+    const name = at(index);
+    for (let current = scopes[index]; current; current = current.parent) {
+      const binding = current.bindings.get(name);
+      if (binding) return binding.start < index ? binding : {};
+    }
+    return undefined;
+  }
+
+  function isNamespace(index) {
+    const binding = lookup(index);
+    return binding ? binding.namespace : namespaces.has(at(index));
+  }
+
   function filesystemSource(start, runtimeOnly = false) {
     let cursor = start;
     let groups = 0;
     while (at(cursor) === "(" || at(cursor) === "await") {
       if (at(cursor++) === "(") groups++;
     }
-    if (!runtimeOnly && namespaces.has(at(cursor))) {
+    if (!runtimeOnly && isNamespace(cursor)) {
       cursor++;
     } else if (["require", "import"].includes(at(cursor)) && at(cursor + 1) === "(" &&
         fsModule.test(at(cursor + 2)) && at(cursor + 3) === ")") {
@@ -65,30 +83,51 @@ function collectDestructuredSinks(tokens, namespaces, direct) {
       (tokens[cursor].line > tokens[cursor - 1].line && identifier.test(at(cursor)));
   }
 
-  function collect(start, end) {
+  const aliases = [];
+  function collect(start, end, owner, source) {
     for (let key = start; key < end;) {
       const next = cleanupExpressionEnd(tokens, key);
       const method = unquote(at(key));
       const binding = at(key + 1) === ":" ? key + 2 : key;
       if (at(binding) === "{" && ["promises", "default"].includes(method)) {
-        collect(binding + 1, cleanupExpressionEnd(tokens, binding + 1, /^}$/));
-      } else if (blockingMethods.has(method) && identifier.test(at(binding))) {
-        direct.set(at(binding), method);
+        collect(binding + 1, cleanupExpressionEnd(tokens, binding + 1, /^}$/), owner, source);
+      } else if (identifier.test(at(binding))) {
+        const local = { start: binding };
+        owner.bindings.set(at(binding), local);
+        if (blockingMethods.has(method)) aliases.push({ local, method, source });
       }
       key = next + 1;
     }
   }
 
+  // Index declarations before resolving sources so a later local shadows its parent.
   for (let index = 0; index < tokens.length; index++) {
+    if (at(index) === "{") {
+      const parameters = functions.get(index);
+      scope = { parent: scope, bindings: new Map(), functionScope: !!parameters };
+      for (const name of parameters ?? []) scope.bindings.set(name, { start: index });
+    } else if (at(index) === "}" && scope.parent) {
+      scope = scope.parent;
+    }
+    scopes.push(scope);
     if (!["const", "let", "var"].includes(at(index))) continue;
+    let owner = scope;
+    if (at(index) === "var") {
+      while (!owner.functionScope) owner = owner.parent;
+    }
     const local = at(index + 1);
-    if (identifier.test(local) && at(index + 2) === "=" && filesystemSource(index + 3, true)) {
-      namespaces.add(local);
+    if (identifier.test(local)) {
+      const namespace = at(index + 2) === "=" && filesystemSource(index + 3, true);
+      owner.bindings.set(local, { start: index + 1, namespace });
     }
     if (local !== "{") continue;
     const end = cleanupExpressionEnd(tokens, index + 2, /^}$/);
-    if (at(end + 1) === "=" && filesystemSource(end + 2)) collect(index + 2, end);
+    if (at(end + 1) === "=") collect(index + 2, end, owner, end + 2);
   }
+  for (const { local, method, source } of aliases) {
+    if (filesystemSource(source)) local.sink = method;
+  }
+  return lookup;
 }
 
 export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAddedLine, warn = fail) {
@@ -128,14 +167,15 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAdd
       }
     }
   }
-  if (packaged) collectDestructuredSinks(tokens, namespaces, direct);
+  const runtime = packaged ? runtimeBindings(tokens, namespaces, callbacks) : undefined;
   for (let index = 0; index < tokens.length; index++) {
     const member = [".", "?."].includes(at(index - 1));
     if (member && !(packaged && blockingMethods.has(at(index)))) continue;
     let call = index + 1;
-    let sink = member ? at(index) : direct.get(at(index));
+    const binding = runtime?.(index);
+    let sink = member ? at(index) : binding ? binding.sink : direct.get(at(index));
     if (packaged && !sink && blockingMethods.has(at(index))) sink = at(index);
-    if (!member && namespaces.has(at(index))) {
+    if (!member && (binding ? binding.namespace : namespaces.has(at(index)))) {
       if ([".", "?."].includes(at(call)) && at(call + 1) === "promises") call += 2;
       if ([".", "?."].includes(at(call)) && at(call + 1) !== "[") {
         sink = at(call + 1);

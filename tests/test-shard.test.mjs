@@ -10,7 +10,7 @@ import {
   assertBlacksmithWindowsReplayConfig, assertBlacksmithWindowsSeedGroups, assertShippedBlacksmithWindowsSeedGroups,
   blacksmithWindowsReplayCeilings, estimateShardFileDuration as shardDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
-import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings, runTestFiles } from "./test-shards.mjs";
+import { estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings, runFixtureWorkers } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { buildWindowsReviewFixture, prewarmWindowsReviewFixture, publishWindowsReviewFixture } from "./review-direct-fixture.mjs";
 import packageManifest from "../package.json" with { type: "json" };
@@ -887,8 +887,25 @@ test("native and Linux parallel workers apply childEnvironment after isolation",
     "console.log('both runs passed');",
   ].join("\n"), { GIT_SHARD_PROBE: "1" });
   match(stdout, /both runs passed/);
-  // Verify the Linux-only launch even on hosts that take the native fallback.
-  match(runTestFiles.toString(), /const env = childEnvironment\(isolatedRunnerEnvironment\(\)\);[\s\S]*?\.\.\.shardFiles\], \{ env \}\)/);
+});
+
+test("native and Linux worker launches forward only the transformed environment", () => {
+  for (const [options, expected] of [
+    [{ args: ["--test-only"], concurrency: 2 }, ["--test-only", "--test-concurrency=2"]],
+    [{ linuxParallelism: 2 }, ["--test-concurrency=8"]],
+  ]) {
+    const parent = { GIT_SHARD_PROBE: "1", NODE_OPTIONS: "--trace-warnings", KEEP: "yes" };
+    const transform = env => {
+      deepEqual(env, { KEEP: "yes" });
+      return { WORKER: "yes" };
+    };
+    const capture = (args, { env }) => ({ args, env });
+    const launch = hook => runFixtureWorkers(["worker.mjs"], hook, { ...options, run: capture, parent });
+    deepEqual(launch(transform), {
+      args: [...expected, "worker.mjs"], env: { WORKER: "yes" },
+    });
+    throws(() => launch(() => { throw new Error("blocked"); }), /blocked/);
+  }
 });
 
 test("Windows shard children find Git's shell without changing the parent environment", () => {
@@ -931,6 +948,16 @@ test("suite hints follow re-exports and dynamic imports and skip nonexistent hel
   equal(await suiteHint(suites, runnerFile, read),
     ". Try --files tests/star.test.mjs,tests/named.test.mjs,tests/dynamic.test.mjs");
   assertRejectedCli(["--file", "scripts/test-shards.mjs"], /^Unknown test filename: scripts\/test-shards\.mjs\s*$/);
+});
+
+test("suite hints accept complete dynamic template specifiers and ignore interpolation", async () => {
+  const sources = {
+    "plain.test.mjs": 'await import(`./test-shards.mjs`);',
+    "variable.test.mjs": 'await import(`./${name}`);',
+    "suffix.test.mjs": 'await import(`./test-shards.mjs${suffix}`);',
+  };
+  equal(await suiteHint(Object.keys(sources), runnerFile, file => sources[path.basename(file)]),
+    ". Try --files tests/plain.test.mjs");
 });
 
 test("targeting helpers rejects them and identifies registered importing suites", () => {
