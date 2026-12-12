@@ -348,29 +348,29 @@ import { createHash } from "node:crypto";
 import { capabilitySpec, planningBudget, planningLayout, planningLimits, safePlanningPath, verifyAdrInventory } from "./planning-inventory.mjs";
 
 export function createPlanningInventory({ repository, decode, runGit, ignoredOutputs, entries }) {
-function requireThat(condition, message) { if (!condition) throw new Error(message); }
+const regularBlob = (entry) => entry?.type === "blob" && ["100644", "100755"].includes(entry.mode);
 function blobSize(repo, oid) {
   const size = runGit(repo, 128, ["cat-file", "-s", oid]).toString("utf8").trim();
-  requireThat(/^\d+$/.test(size), "Malformed Git blob size");
+  need(/^\d+$/.test(size), "Malformed Git blob size");
   return Number(size);
 }
 function planningBlob(repo, oid, size, file) {
   const bytes = runGit(repo, size + 1, ["cat-file", "blob", oid]);
-  requireThat(bytes.length === size, `Incomplete planning input: ${file}`);
+  need(bytes.length === size, `Incomplete planning input: ${file}`);
   return bytes;
 }
 function planningObjects(repo, ref, tree, layout, budget, custom, checkpoint) {
   const blobs = [...tree].filter(([file, entry]) => layout.includes(file) && entry.type === "blob");
-  requireThat(blobs.length <= planningLimits.files, "Planning inventory file limit exceeded");
+  need(blobs.length <= planningLimits.files, "Planning inventory file limit exceeded");
   const sizes = new Map();
   const account = (sizeFor) => {
     for (const [file, entry] of tree) {
       if (custom && entry.type === "tree" && !layout.required.includes(file)) continue;
       if (!custom && (file === layout.specs || entry.type === "tree" && file.startsWith(`${layout.specs}/`))) {
-        requireThat(entry.type === "tree", "Planning specs must be a directory: " + file);
+        need(entry.type === "tree", "Planning specs must be a directory: " + file);
         budget.add(file, null);
       } else if (layout.includes(file)) {
-        requireThat(entry.type === "blob" && ["100644", "100755"].includes(entry.mode), "Planning inputs must be regular files: " + file);
+        need(regularBlob(entry), "Planning inputs must be regular files: " + file);
         const size = sizeFor(entry.oid);
         budget.add(file, size);
         sizes.set(file, size);
@@ -392,7 +392,7 @@ function contributorContracts(repo, ref, tree) {
   const contracts = [...tree].filter(([file]) => ["AGENTS.md", "CLAUDE.md"].includes(file.split("/").at(-1)));
   const budget = planningBudget();
   for (const [file, entry] of contracts) {
-    requireThat(entry.type === "blob" && ["100644", "100755"].includes(entry.mode), "Contributor contract must be a regular file: " + file);
+    need(regularBlob(entry), "Contributor contract must be a regular file: " + file);
   }
   const ids = [...new Set(contracts.map(([, entry]) => entry.oid))];
   const fast = inspectImmutableStore(repo, childEnv());
@@ -441,7 +441,7 @@ function taskLines(source) {
     if (mark && !(mark[2][0] === "`" && mark[3].includes("`"))) { fence = mark[2]; return line; }
     if (comment) { if (content.includes("-->")) comment = false; return line; }
     if (content.startsWith("<!--")) { comment = !content.slice(4).includes("-->"); return line; }
-    requireThat(!(indentedCode.test(content) && bulletList.test(content.trimStart())), "Ambiguous indented task line; task items must start at no more than three spaces");
+    need(!(indentedCode.test(content) && bulletList.test(content.trimStart())), "Ambiguous indented task line; task items must start at no more than three spaces");
     const task = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([^\]]*)\](.*)$/.exec(content);
     if (!task) return line;
     const state = task[4];
@@ -451,14 +451,14 @@ function taskLines(source) {
       if (state.trim().length > 1 && /^[([]/.test(rest)) return line;
       throw new Error("Unknown task checkbox state");
     }
-    requireThat(rest === "" || /^[ \t]/.test(rest), "Task text requires whitespace after the checkbox");
+    need(rest === "" || /^[ \t]/.test(rest), "Task text requires whitespace after the checkbox");
     const id = /^[ \t]+(\d+\.\d+)(?:[ \t]|$)/.exec(rest)?.[1] ?? null;
     tasks.push({ id, checked: state.toLowerCase() === "x", state, offset: start + quote.length + task[1].length + task[2].length + task[3].length + 1 });
     return `${quote}${task[1]}${task[2]}${task[3]}[ ]${rest}${eol}`;
   }).join("");
-  requireThat(!fence, "Unclosed Markdown fence in task file");
-  requireThat(!comment, "Unclosed HTML comment in task file");
-  requireThat(tasks.length > 0, "Expected at least one real OpenSpec task");
+  need(!fence, "Unclosed Markdown fence in task file");
+  need(!comment, "Unclosed HTML comment in task file");
+  need(tasks.length > 0, "Expected at least one real OpenSpec task");
   return { normalized: bom + normalized, complete: tasks.every(({ checked }) => checked), count: tasks.length, states: tasks };
 }
 function lstatOptional(file) {
@@ -467,24 +467,24 @@ function lstatOptional(file) {
 }
 
 function committedDocument(repo, ref, file) {
-  requireThat(safePlanningPath(file), "Invalid committed document path");
+  need(safePlanningPath(file), "Invalid committed document path");
   const entry = entries(repo, ref, [file]).get(file);
-  requireThat(entry?.type === "blob" && ["100644", "100755"].includes(entry.mode), `Missing or non-regular committed document: ${file}`);
+  need(regularBlob(entry), `Missing or non-regular committed document: ${file}`);
   const size = blobSize(repo, entry.oid);
-  requireThat(Number.isSafeInteger(size) && size >= 0 && size <= planningLimits.fileBytes, `Committed document too large: ${file}`);
+  need(Number.isSafeInteger(size) && size >= 0 && size <= planningLimits.fileBytes, `Committed document too large: ${file}`);
   return decode(planningBlob(repo, entry.oid, size, file), `Invalid UTF-8: ${file}`);
 }
 function customPlanningTree(repo, ref, layout, budget) {
   const tree = entries(repo, ref, ["openspec/config.yaml", layout.directory], true);
   function visit(prefix, entry) {
-    requireThat(entry?.type === "tree", `Planning directory is not regular: ${prefix}`);
+    need(entry?.type === "tree", `Planning directory is not regular: ${prefix}`);
     budget.add(prefix, null);
     for (const [basename, child] of entries(repo, entry.oid, [], true)) {
       budget.visit();
-      requireThat(!basename.includes("/") && safePlanningPath(basename), "Unsafe Git planning tree entry");
+      need(!basename.includes("/") && safePlanningPath(basename), "Unsafe Git planning tree entry");
       const file = prefix + "/" + basename;
       if (!layout.includes(file)) continue;
-      requireThat(!tree.has(file), "Duplicate Git planning path");
+      need(!tree.has(file), "Duplicate Git planning path");
       tree.set(file, child);
       if (child.type === "tree" && !layout.required.includes(file)) visit(file, child);
     }
@@ -496,13 +496,14 @@ function customPlanningTree(repo, ref, layout, budget) {
 function planningWorktree(repo, change, custom = false, adrParent, unattended = false) {
   repository(repo);
   const layout = planningLayout(change, custom);
-  ignoredOutputs(repo, [], ["--", layout.required[0], layout.directory]);
+  const [config, selection] = layout.required;
+  ignoredOutputs(repo, [], ["--", config, layout.directory]);
   const prefix = `${layout.directory}/`;
   const budget = planningBudget(custom);
   const dirs = new Map();
   const recordDirectory = (file, info) => {
     const old = dirs.get(file);
-    if (old) requireThat(old.dev === info.dev && old.ino === info.ino && old.mtimeMs === info.mtimeMs &&
+    if (old) need(old.dev === info.dev && old.ino === info.ino && old.mtimeMs === info.mtimeMs &&
       old.ctimeMs === info.ctimeMs, `Planning directory changed during inventory: ${file}`);
     else dirs.set(file, info);
   };
@@ -512,9 +513,9 @@ function planningWorktree(repo, change, custom = false, adrParent, unattended = 
     for (const [index, part] of parts.entries()) {
       current = path.join(current, part);
       const info = lstatSync(current);
-      requireThat(!info.isSymbolicLink(), `Planning symlink is unsupported: ${relative}`);
+      need(!info.isSymbolicLink(), `Planning symlink is unsupported: ${relative}`);
       if (index < parts.length - 1) {
-        requireThat(info.isDirectory(), `Planning parent must be a directory: ${relative}`);
+        need(info.isDirectory(), `Planning parent must be a directory: ${relative}`);
         recordDirectory(current, info);
       } else return info;
     }
@@ -525,7 +526,7 @@ function planningWorktree(repo, change, custom = false, adrParent, unattended = 
   };
   const files = new Map();
   const add = (file, info) => {
-    requireThat(info.isFile() && (!custom || info.nlink === 1), `Planning input must be a bounded regular file: ${file}`);
+    need(info.isFile() && (!custom || info.nlink === 1), `Planning input must be a bounded regular file: ${file}`);
     budget.add(file, info.size);
     files.set(file, info);
   };
@@ -539,8 +540,8 @@ function planningWorktree(repo, change, custom = false, adrParent, unattended = 
       if (!files.has(relative)) add(relative, info);
       return;
     }
-    requireThat(!layout.required.includes(relative), "Expected regular native planning file");
-    requireThat(!custom || !lstatOptional(path.join(repo, relative, ".git")), "Nested Git repositories are unsupported planning inputs");
+    need(!layout.required.includes(relative), "Expected regular native planning file");
+    need(!custom || !lstatOptional(path.join(repo, relative, ".git")), "Nested Git repositories are unsupported planning inputs");
     budget.add(relative, null);
     recordDirectory(path.join(repo, relative), info);
     const handle = opendirSync(path.join(repo, relative), { encoding: "buffer" });
@@ -552,12 +553,8 @@ function planningWorktree(repo, change, custom = false, adrParent, unattended = 
     } finally { handle.closeSync(); }
   };
   const specs = custom ? null : optional(layout.specs);
-  if (custom) {
-    walk(layout.directory);
-  } else if (specs) {
-    requireThat(specs.isDirectory(), "Planning specs must be a directory");
-    walk(layout.specs);
-  }
+  if (specs) need(specs.isDirectory(), "Planning specs must be a directory");
+  if (custom || specs) walk(custom ? layout.directory : layout.specs);
   const inputs = {};
   const modes = {};
   const adrSources = new Map();
@@ -569,7 +566,7 @@ function planningWorktree(repo, change, custom = false, adrParent, unattended = 
       constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
     try {
       const info = fstatSync(descriptor);
-      requireThat(info.isFile() && info.size === before.size && info.dev === before.dev && info.ino === before.ino &&
+      need(info.isFile() && info.size === before.size && info.dev === before.dev && info.ino === before.ino &&
         info.mtimeMs === before.mtimeMs && info.ctimeMs === before.ctimeMs, `Planning input changed during open: ${file}`);
       const buffer = Buffer.alloc(info.size + 1);
       let total = 0;
@@ -579,19 +576,20 @@ function planningWorktree(repo, change, custom = false, adrParent, unattended = 
         total += length;
       }
       const after = fstatSync(descriptor);
-      requireThat(total === info.size && after.mtimeMs === info.mtimeMs && after.ctimeMs === info.ctimeMs, `Planning input changed during read: ${file}`);
+      need(total === info.size && after.mtimeMs === info.mtimeMs && after.ctimeMs === info.ctimeMs, `Planning input changed during read: ${file}`);
       const bytes = buffer.subarray(0, total);
-      if (!custom || file === `${prefix}tasks.md`) {
+      const isTasks = file === `${prefix}tasks.md`;
+      if (!custom || isTasks) {
         const source = decode(bytes, `Planning input is not valid UTF-8: ${file}`);
-        if (file === `${prefix}tasks.md`) {
+        if (isTasks) {
           const tasks = taskLines(source);
           taskCount = tasks.count;
           normalizedTasksSha256 = sha256(tasks.normalized);
         }
       }
-      if ((adrParent && ([layout.required[0], layout.required[1], layout.design, layout.adr].includes(file) ||
+      if ((adrParent && ([config, selection, layout.design, layout.adr].includes(file) ||
           capabilitySpec(layout.specs, file))) ||
-          unattended && file === layout.required[0]) {
+          unattended && file === config) {
         adrSources.set(file, decode(bytes, `Invalid UTF-8: ${file}`));
       }
       modes[file] = info.mode & 0o100 ? "100755" : "100644";
@@ -600,14 +598,13 @@ function planningWorktree(repo, change, custom = false, adrParent, unattended = 
   }
   for (const [relative, before] of files) {
     const after = inspect(relative);
-    requireThat(after.dev === before.dev && after.ino === before.ino && after.size === before.size &&
+    need(after.dev === before.dev && after.ino === before.ino && after.size === before.size &&
       after.mtimeMs === before.mtimeMs && after.ctimeMs === before.ctimeMs, `Planning input changed during inventory: ${relative}`);
   }
   for (const dir of dirs.keys()) recordDirectory(dir, lstatSync(dir));
-  const [config, selection] = layout.required;
   if (adrParent) verifyAdrConfig(committedDocument(repo, adrParent, config), adrSources.get(config), adrSources.get(selection));
   const intentDriven = adrParent && verifyAdrInventory(layout, Object.keys(inputs), (file) => adrSources.get(file));
-  if (unattended) checkUnattendedProposalRules(adrSources.get(layout.required[0]));
+  if (unattended) checkUnattendedProposalRules(adrSources.get(config));
   if (intentDriven) {
     stagedDecisions(adrSources.get(layout.adr));
     ignoredOutputs(repo, [], ["--", "adr"]);

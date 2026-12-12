@@ -32,8 +32,9 @@ function retainedFile(records, ref) {
   return sealedObservation(ref);
 }
 
-function retainedReviewPaths(records, handover) {
-  return ["request", "expect", "output", "exportDirectory"].every((key) => retainedPath(records, { file: handover[key] }));
+function retainedReview(records, handover) {
+  return handover?.kind === "review-candidate" && handover.waivers === undefined && digest(handover.expectFileSha256) &&
+    ["request", "expect", "output", "exportDirectory"].every((key) => retainedPath(records, { file: handover[key] }));
 }
 
 function taskCompletionMatches(actual, { reviewedParent, acceptanceChild, taskIds }) {
@@ -98,26 +99,26 @@ async function verifyReadyPublication(chapter, remote, records) {
 function readFinishCheckpoint(input, now, archiveReplay = false) {
   const checkpoint = sealedObservation(input.finishCheckpoint);
   const { records, identity } = checkpoint;
-  const { repo, repository, change, candidate, workspace } = identity;
+  const { repo, repository, change, candidate, workspace, target, branch, issue, plan, targetRevision, policyRevision, planDigest } = identity;
+  const issuePrefix = "https://github.com/" + repository + "/issues/";
   privateRecords(records, [repo, workspace, input.repo]);
   const read = (ref) => retainedFile(records, ref);
   need(checkpoint.schemaVersion === 1 && checkpoint.kind === "protected-finish-checkpoint" && observed(checkpoint) &&
     input.finishCheckpoint.file.startsWith(records + path.sep) &&
     (archiveReplay || input.repo === repo) && input.change === change && input.head === candidate &&
     /^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/.test(repository) && !repository.split("/").some((part) => part === "." || part === "..") &&
-    text(identity.target) && text(identity.branch) && sha(candidate) && sha(identity.plan) &&
-    sha(identity.targetRevision) && sha(identity.policyRevision) && digest(identity.planDigest) &&
-    (identity.issue === null || (typeof identity.issue === "string" &&
-      identity.issue.startsWith("https://github.com/" + repository + "/issues/") &&
-      /^[1-9][0-9]*$/.test(identity.issue.split("/").at(-1)) &&
-      identity.issue.split("/").length === 7)),
+    text(target) && text(branch) && sha(candidate) && sha(plan) &&
+    sha(targetRevision) && sha(policyRevision) && digest(planDigest) &&
+    (issue === null || (typeof issue === "string" && issue.startsWith(issuePrefix) && /^[1-9][0-9]*$/.test(issue.slice(issuePrefix.length)))),
   "Finish checkpoint identity or location mismatch");
   const grant = read(checkpoint.grant);
+  const started = time(grant.startedAt);
+  const deadline = time(checkpoint.deadline);
+  const observation = time(checkpoint.observedAt);
   need(grant.schemaVersion === 1 && grant.kind === "protected-finish" && observed(grant) && same(grant.identity, identity) &&
     typeof grant.keepWorktree === "boolean" && typeof checkpoint.keepWorktree === "boolean" &&
     (!grant.keepWorktree || checkpoint.keepWorktree) &&
-    time(grant.startedAt) <= time(checkpoint.observedAt) && time(checkpoint.observedAt) <= now &&
-    time(checkpoint.deadline) > time(grant.startedAt) && time(checkpoint.deadline) - time(grant.startedAt) <= maxWait &&
+    started <= observation && observation <= now && deadline > started && deadline - started <= maxWait &&
     checkpoint.deadline === grant.deadline && (grant.uiDeclaration === null || typeof grant.uiDeclaration === "object") &&
     checkpoint.prs && ["implementation", "closure"].every((key) =>
       checkpoint.prs[key] === null || prUrl(repository, checkpoint.prs[key])) &&
@@ -126,7 +127,7 @@ function readFinishCheckpoint(input, now, archiveReplay = false) {
   if (checkpoint.keepWorktree && !grant.keepWorktree) {
     const keep = read(checkpoint.keepDecision);
     need(bound(keep, identity, grant) && keep.kind === "keep-worktree" &&
-      time(keep.observedAt) >= time(grant.startedAt) && time(keep.observedAt) <= time(checkpoint.observedAt),
+      time(keep.observedAt) >= started && time(keep.observedAt) <= observation,
     "The added keep-worktree restriction is unverified");
   }
   return { checkpoint, grant, records, identity, read };
@@ -151,9 +152,7 @@ function readFinishRemote({ checkpoint, grant, identity, read }, ref, now, archi
 
 async function verifyGovernedReview({ policy, identity, records, readback, handover, head, base, gate, host, verifyHandover,
   finishReference, requiredAcceptance, waived }) {
-  need(verifyHandover && handover?.kind === "review-candidate" && handover.waivers === undefined &&
-    digest(handover.requestFileSha256) && digest(handover.expectFileSha256) &&
-    retainedReviewPaths(records, handover),
+  need(verifyHandover && digest(handover?.requestFileSha256) && retainedReview(records, handover),
   "Missing independently sealed finish review");
   const replay = await verifyHandover(handover);
   const proof = replay.reviewProof;
@@ -224,12 +223,12 @@ async function verifyFinishPrFix(request, { checkpoint, records, identity, grant
       hostConfigurationSha256: anchor.hostConfigurationSha256, pullRequest: checkpoint.prs.implementation,
       gateAuthority: anchor.gateAuthority });
   const { proof } = lineage;
+  const { implementationReview } = anchor;
   if (anchor.remediationEvidence) need(lineage.hostConfigurationSha256 === anchor.hostConfigurationSha256,
     "Remediation finish host pin differs from the original grant");
   need(implementationGate.passed && proof.finalGate === anchor.implementationGateSha256 &&
-    proof.finalGate === implementationGate.reference && proof.reviewedAncestor === anchor.implementationReview.head &&
-    proof.ancestorReview.session === anchor.implementationReview.session &&
-    proof.ancestorReview.reference === anchor.implementationReview.reference && proof.pullRequest === checkpoint.prs.implementation,
+    proof.finalGate === implementationGate.reference && proof.reviewedAncestor === implementationReview.head &&
+    ["session", "reference"].every((key) => proof.ancestorReview[key] === implementationReview[key]) && proof.pullRequest === checkpoint.prs.implementation,
   "PR-fix reviews or final gates differ from finish readiness");
   return lineage;
 }
@@ -284,16 +283,15 @@ export const { replayFinishReviewProvenance, replayDirectEditCustody } = createF
 export async function protectedFinish(input, readiness, now = Date.now(), verifyHandover, triggerCommand) {
   const state = readFinishCheckpoint(input, now);
   const { checkpoint, grant, records, identity, read } = state;
+  const { prs, keepWorktree, closureHead, deadline, triggerGrant: creditRef } = checkpoint;
+  const boundToGrant = (record) => bound(record, identity, grant);
   const { repo, repository, change, candidate, workspace, plan, planDigest, mode, policyRevision, targetRevision } = identity;
   const { finishCheckpoint, finishRemote } = input;
-  const creditRef = checkpoint.triggerGrant;
+  const { file: checkpointFile, sha256: checkpointSha256 } = finishCheckpoint;
   const journal = finishCreditJournal(records, grant, creditRef?.sha256 ?? null);
-  const credits = creditRef && {
-    grant: finishCreditGrant(read(creditRef), checkpoint, grant),
-    journal,
-  };
-  const triggerStatus = { identity, grantReference: grant.reference, checkpoint: finishCheckpoint.file,
-    deadline: checkpoint.deadline, records, keepWorktree: checkpoint.keepWorktree || input.restrictions?.keepWorktree === true };
+  const credits = creditRef && { grant: finishCreditGrant(read(creditRef), checkpoint, grant), journal };
+  const triggerStatus = { identity, grantReference: grant.reference, checkpoint: checkpointFile,
+    deadline, records, keepWorktree: keepWorktree || input.restrictions?.keepWorktree === true };
   if (triggerCommand === "settle") {
     return result("pause", null, { ...triggerStatus,
       ...settleFinishCredit(credits, read(input.finishTriggerOutcome), input.finishTriggerOutcome.sha256, now) });
@@ -303,7 +301,7 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
     return stop(outcome ? "FINISH_TRIGGER_OUTCOME_UNCERTAIN" : "FINISH_TRIGGER_OUTCOME_PENDING", { ...triggerStatus, chapter, head });
   }
   const anchor = readFinishAnchor(state);
-  const { hostConfigurationSha256 } = anchor;
+  const { hostConfigurationSha256, implementationReview } = anchor;
   const policy = policyContext({ repo, change, plan, target: targetRevision });
   need(policy.ok && policy.parent === policyRevision, "The original integrated policy identity differs");
   const request = { repo, change, head: candidate, base: policyRevision, plan, target: targetRevision, mode, "expect-plan": planDigest };
@@ -331,14 +329,12 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
       "PR-fix final head has unverified current-spec promotion");
   }
   if (policy.lowTouch) {
-    need(anchor.implementationReview.head === (completion?.reviewedParent ?? fix?.reviewedAncestor ?? candidate),
+    need(implementationReview.head === (completion?.reviewedParent ?? fix?.reviewedAncestor ?? candidate),
       "Readiness anchor does not identify the actual reviewed SHA");
   }
   if (completion) {
     need(policy.lowTouch && verifyHandover && completion.acceptanceChild === candidate &&
-      completion.handover?.kind === "review-candidate" && digest(completion.handover.expectFileSha256) &&
-      completion.handover.waivers === undefined &&
-      retainedReviewPaths(records, completion.handover),
+      retainedReview(records, completion.handover),
     "Missing independently sealed task-completion provenance");
     const proof = proveTaskCompletion(request, completion.reviewedParent, completion.acceptedTaskIds);
     need(same(proof.taskIds, completion.taskIds), "Task-completion IDs differ from Git");
@@ -355,32 +351,33 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
       parent.reviewConfigurationSha256 === hostConfigurationSha256 &&
       reviewed.identity.candidate === proof.reviewedParent && reviewed.identity.change === change &&
       completion.acceptedTaskIds.includes(reviewed.identity.task) && reviewed.runtime.readOnly === true &&
-      reviewed.runtime.session === anchor.implementationReview.session && reviewed.report.sha256 === anchor.implementationReview.reference &&
+      reviewed.runtime.session === implementationReview.session && reviewed.report.sha256 === implementationReview.reference &&
       reviewed.status === "completed" && reviewed.verdict === "no_findings" && reviewed.nativeVerdict === "Verdict: No findings" &&
       reviewed.findings.length === 0 && reviewed.coverageLimitations.length === 0 &&
       parent.request.acceptance.includes(`gate-run:${parentGate.reference}`) &&
       (mode !== "goal-first" || parent.request.acceptance.includes(`goal-contract:${planDigest}`)),
     "Reviewed parent, original gates or zero-waiver result differ");
-    if (!checkpoint.prs.implementation) {
+    if (!prs.implementation) {
       const readback = finishReadiness({ ...request, repo: workspace }, { action: "accept-result", head: candidate });
       need(readback.ready, "Promoted current specs or exact child checkout are unverified");
     }
   }
   const reviewProof = await verifyGovernedImplementation(state, policy, anchor, implementationGate, fix, verifyHandover);
-  const reply = input.resume === "continue" ? read(input.finishReply) : null;
-  if (input.resume === "continue") {
-    need(bound(reply, identity, grant) && reply.kind === "finish-reply" && reply.reply === "continue" &&
-      reply.checkpointSha256 === finishCheckpoint.sha256 &&
+  const continuing = input.resume === "continue";
+  const reply = continuing ? read(input.finishReply) : null;
+  if (continuing) {
+    need(boundToGrant(reply) && reply.kind === "finish-reply" && reply.reply === "continue" &&
+      reply.checkpointSha256 === checkpointSha256 &&
       time(reply.observedAt) >= time(checkpoint.observedAt) && time(reply.observedAt) <= now &&
-      reply.pullRequest && reply.pullRequest === (checkpoint.prs.closure ?? checkpoint.prs.implementation),
+      reply.pullRequest && reply.pullRequest === (prs.closure ?? prs.implementation),
     "Continue does not match the retained finish grant and PR checkpoint");
-  } else if (!checkpoint.prs.implementation) {
+  } else if (!prs.implementation) {
     need(readiness?.ready === true && readiness.head === candidate && readiness.change === change &&
       ["plan", "planDigest", "mode", "policyRevision", "workspace", "branch", "targetRevision"].every((key) => readiness[key] === identity[key]) &&
       (!readiness.gateReference || readiness.gateReference === implementationGate.reference) &&
-      (!readiness.reviewReference || readiness.reviewReference === anchor.implementationReview.reference) &&
+      (!readiness.reviewReference || readiness.reviewReference === implementationReview.reference) &&
       (!policy.proofLevel || same(readiness.reviewProof, reviewProof)) &&
-      (!readiness.keepWorktree || checkpoint.keepWorktree) &&
+      (!readiness.keepWorktree || keepWorktree) &&
       (completion ? readiness.reviewedGateReference === completion.reviewedGateReference &&
         (readiness.gateInheritance ?? null) === (completion.gateInheritance ?? null) &&
         (completion.gateInheritance !== "checkbox-child" || same(readiness.reviewedGateCommands, completion.reviewedGateCommands)) &&
@@ -390,14 +387,14 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
 
   const remote = readFinishRemote(state, finishRemote, now);
   if (reply) {
-    const current = checkpoint.prs.closure ? remote.closure : remote.implementation;
+    const current = prs.closure ? remote.closure : remote.implementation;
     need(time(remote.observedAt) >= time(reply.observedAt) && time(current?.observedAt) >= time(reply.observedAt),
       "Continue requires a new exact remote PR readback");
   }
   let closureReviewProof;
   const observe = (value) => ({ ...value, identity,
-    ...(policy.proofLevel ? { proofLevel: policy.proofLevel, reviewProof, ...(closureReviewProof ? { closureReviewProof } : {}) } : {}), checkpoint: finishCheckpoint.file, checkpointSha256: finishCheckpoint.sha256,
-    records, grantReference: grant.reference, deadline: checkpoint.deadline,
+    ...(policy.proofLevel ? { proofLevel: policy.proofLevel, reviewProof, ...(closureReviewProof ? { closureReviewProof } : {}) } : {}), checkpoint: checkpointFile, checkpointSha256,
+    records, grantReference: grant.reference, deadline: deadline,
     readback: finishRemote.file, ...(fix ? { prFixLineage: fix } : {}), keepWorktree: triggerStatus.keepWorktree });
   if (input.remediation) {
     need(!triggerCommand, "Trigger reservation cannot start remediation");
@@ -405,10 +402,13 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
       hostConfigurationSha256, verifyHandover }));
   }
   const triggerPolicy = credits ? { standingTriggers: [], ...policy.lowTouch, strictInventory: true } : policy.lowTouch;
+  const report = (action, reason, fields) => observe(result(action, reason, fields));
+  const pause = (reason, fields) => observe(stop(reason, fields));
+  const mergeUnverified = "PROTECTED_MERGE_EVIDENCE_UNVERIFIED";
   const checkedDecision = (decision) => {
     const triggerReady = ["publish-ready", "retry-check-ready"].includes(decision.action);
     if (triggerCommand === "reserve" && !triggerReady) {
-      return observe(stop(decision.reason ?? "FINISH_TRIGGER_SELECTION_UNVERIFIED", { chapter: decision.chapter, head: decision.head }));
+      return pause(decision.reason ?? "FINISH_TRIGGER_SELECTION_UNVERIFIED", { chapter: decision.chapter, head: decision.head });
     }
     if (!triggerReady) return observe(decision);
     const selection = triggerCommand === "reserve" ? input.finishTriggerSelection ?? {} : null;
@@ -424,122 +424,127 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
   const implementation = await publishChapter("implementation", candidate);
   if (implementation.decision) return checkedDecision(implementation.decision);
   const merged = implementation.merged;
-  if (!(await protectedEvidence(merged, records))) return observe(stop("PROTECTED_MERGE_EVIDENCE_UNVERIFIED", { pr: merged.url }));
+  if (!(await protectedEvidence(merged, records))) return pause(mergeUnverified, { pr: merged.url });
   ancestor(repo, candidate, merged.mergeCommit);
   const integrated = remote.integrated;
-  const integratedGate = integratedFinishGate(repo, state, remote, merged, taskGateAuthority, finishCheckpoint.sha256);
+  const integratedGate = integratedFinishGate(repo, state, remote, merged, taskGateAuthority, checkpointSha256);
   if (!integratedGate) {
-    return observe(result("verify-integrated", "INTEGRATED_GATES_PENDING", { head: merged.head, integratedHead: merged.mergeCommit,
-      pr: merged.url, prState: "MERGED" }));
+    return report("verify-integrated", "INTEGRATED_GATES_PENDING", { head: merged.head, integratedHead: merged.mergeCommit,
+      pr: merged.url, prState: "MERGED" });
   }
   if (!integratedGate.passed) {
-    return observe(stop("INTEGRATED_GATE_FAILED", { head: integrated.head, pr: merged.url }));
+    return pause("INTEGRATED_GATE_FAILED", { head: integrated.head, pr: merged.url });
   }
-  if (fix) verifyPrFixIntegration(request, fix, merged.mergeCommit, integrated.head);
-  const closure = remote.closureCandidate;
-  if (!closure && remote.closure?.state === "ABSENT" && bound(remote.closure, identity, grant) &&
-      remote.closure.complete === true && remote.closure.target === identity.target &&
-      remote.closure.url === null && time(remote.closure.observedAt) >= time(checkpoint.observedAt) &&
-      time(remote.closure.observedAt) <= now && !checkpoint.prs.closure) {
-    return observe(result("prepare-closure", "RECORD_ONLY_CLOSURE_PENDING", { head: integrated.head }));
+  const { head: verified } = integrated;
+  if (fix) verifyPrFixIntegration(request, fix, merged.mergeCommit, verified);
+  const { closure: closurePr, closureCandidate: closure } = remote;
+  if (!closure && closurePr?.state === "ABSENT" && boundToGrant(closurePr) &&
+      closurePr.complete === true && closurePr.target === identity.target &&
+      closurePr.url === null && time(closurePr.observedAt) >= time(checkpoint.observedAt) &&
+      time(closurePr.observedAt) <= now && !prs.closure) {
+    return report("prepare-closure", "RECORD_ONLY_CLOSURE_PENDING", { head: verified });
   }
-  if (!bound(closure, identity, grant) || closure.integrated !== integrated.head || !sha(closure.head) ||
-      !digest(closure.receiptSha256)) return observe(stop("CLOSURE_CANDIDATE_UNVERIFIED"));
-  if (checkpoint.prs.closure && checkpoint.closureHead !== closure.head) {
-    return observe(stop("PR_HEAD_CHANGED", { pr: checkpoint.prs.closure, head: checkpoint.closureHead, observedHead: closure.head }));
+  if (!boundToGrant(closure) || closure.integrated !== verified || !sha(closure.head) ||
+      !digest(closure.receiptSha256)) return pause("CLOSURE_CANDIDATE_UNVERIFIED");
+  if (prs.closure && closureHead !== closure.head) {
+    return pause("PR_HEAD_CHANGED", { pr: prs.closure, head: closureHead, observedHead: closure.head });
   }
-  const archive = { repo, change, verified: integrated.head, archive: closure.archive, receiptSha256: closure.receiptSha256,
+  const archive = { repo, change, verified, archive: closure.archive, receiptSha256: closure.receiptSha256,
     receiptFile: retainedPath(records, closure.receipt), committedReceiptPath: closure.receiptPath,
     issue: identity.issue, policyTarget: targetRevision,
     integrationReference: merged.url, prFixLineage: fixRef, verifyHandover,
     ...(taskGateAuthority || policy.proofLevel || fix?.schemaVersion === 2 ? { finishCheckpoint, finishRemote } : {}) };
   need(closure.receipt.sha256 === closure.receiptSha256, "Closure receipt declaration differs");
   const receipt = await verifyArchive({ ...archive, head: closure.head });
-  need(receipt.integrated === merged.mergeCommit && receipt.verified === integrated.head && receipt.head === candidate &&
+  need(receipt.integrated === merged.mergeCommit && receipt.verified === verified && receipt.head === candidate &&
     receipt.planDigest === planDigest && receipt.plan === plan && receipt.base === policyRevision &&
     receipt.receiptSha256 === closure.receiptSha256 && same(receipt.prFixLineage, fix) && same(receipt.reviewProof, reviewProof) &&
     (completion ? taskCompletionMatches(receipt.taskCompletion, completion) : !receipt.taskCompletion),
     "Closure receipt does not bind the accepted implementation and integrated gates");
-  if (!closure.gate) return observe(result("verify-closure", "FULL_ARCHIVE_TEST_PENDING", { head: closure.head }));
+  if (!closure.gate) return report("verify-closure", "FULL_ARCHIVE_TEST_PENDING", { head: closure.head });
   const gates = grant.closureGates;
   need(Array.isArray(gates) && gates.some((argv) => same(argv, ["npm", "test"])), "Full archive npm test must be a declared closure gate");
   const closureGate = gatePass(closure.gate, records, identity, closure.head, gates);
   if (!closureGate.passed) {
-    return observe(stop("CLOSURE_GATE_FAILED", { head: closure.head }));
+    return pause("CLOSURE_GATE_FAILED", { head: closure.head });
   }
   let recordOnly = false;
   if (policy.proposeToFinishReady && closure.recordOnlyProof?.schemaVersion === 2) {
-    try { recordOnly = verifyRecordOnlyClosure({ repo, change, verified: integrated.head, head: closure.head,
+    try { recordOnly = verifyRecordOnlyClosure({ repo, change, verified, head: closure.head,
       archive: closure.archive, receiptPath: closure.receiptPath, receiptSha256: closure.receiptSha256 }); } catch { /* Independent review remains required. */ }
   }
-  const factual = !recordOnly || Boolean(remote.closureReview);
-  if (factual && (!closureReviewPass(remote.closureReview, identity, grant, { ...closure, gateObservedAt: closureGate.observedAt }, anchor.implementationReview) ||
-      !(time(remote.closureReview.observedAt) <= now))) {
-    return observe(result("review-closure", "EXACT_CLOSURE_REVIEW_PENDING", { head: closure.head }));
+  const { closureReview } = remote;
+  const factual = !recordOnly || Boolean(closureReview);
+  if (factual && (!closureReviewPass(closureReview, identity, grant, { ...closure, gateObservedAt: closureGate.observedAt }, implementationReview) ||
+      !(time(closureReview.observedAt) <= now))) {
+    return report("review-closure", "EXACT_CLOSURE_REVIEW_PENDING", { head: closure.head });
   }
   if (policy.proofLevel && factual) {
-    closureReviewProof = await verifyGovernedReview({ policy, identity, records, readback: remote.closureReview,
-      handover: remote.closureReview.handover, head: closure.head, base: integrated.head, gate: closureGate,
+    closureReviewProof = await verifyGovernedReview({ policy, identity, records, readback: closureReview,
+      handover: closureReview.handover, head: closure.head, base: verified, gate: closureGate,
       host: hostConfigurationSha256, finishReference: grant.reference, verifyHandover });
     need(!fix || closureReviewProof.session !== fix.deltaReview.session && closureReviewProof.reference !== fix.deltaReview.reference,
       "Closure review must use independent evidence from the PR-fix review");
   }
-  if (policy.lowTouch && ["ABSENT", "OPEN"].includes(remote.closure?.state)) {
+  if (policy.lowTouch && ["ABSENT", "OPEN"].includes(closurePr?.state)) {
     const harness = verifyReviewHostHarness(policy, { hostConfiguration: input.hostConfiguration, harness: closure.harness,
       candidate: closure.head, excluded: [repo, workspace], now });
     need(input.hostConfiguration.sha256 === hostConfigurationSha256, "Closure host binding differs");
-    if (factual && harness) need(remote.closureReview.harnessSha256 === harness.sha256 &&
-      time(harness.observedAt) <= time(remote.closureReview.observedAt), "Closure review harness binding differs");
+    if (factual && harness) need(closureReview.harnessSha256 === harness.sha256 &&
+      time(harness.observedAt) <= time(closureReview.observedAt), "Closure review harness binding differs");
   }
   const closed = await publishChapter("closure", closure.head);
   if (closed.decision) return checkedDecision(closed.decision);
-  if (!(await protectedEvidence(closed.merged, records))) {
-    return observe(stop("PROTECTED_MERGE_EVIDENCE_UNVERIFIED", { pr: closed.merged.url }));
+  const { merged: closedMerge } = closed;
+  if (!(await protectedEvidence(closedMerge, records))) {
+    return pause(mergeUnverified, { pr: closedMerge.url });
   }
-  ancestor(repo, closure.head, closed.merged.mergeCommit);
-  await verifyArchive({ ...archive, head: closed.merged.mergeCommit });
+  const { mergeCommit: closureMerge, url: closureUrl } = closedMerge;
+  ancestor(repo, closure.head, closureMerge);
+  await verifyArchive({ ...archive, head: closureMerge });
   const issue = remote.issue;
-  const acceptance = { archive: closure.archive, closureMerge: closed.merged.mergeCommit, receiptSha256: closure.receiptSha256 };
-  const archived = { ...acceptance, archiveAccepted: true, pr: closed.merged.url, prState: "MERGED", head: closure.head,
-    required: closed.merged.requiredCheckIds.map((id) => ({ id, state: "passed" })) };
+  const acceptance = { archive: closure.archive, closureMerge, receiptSha256: closure.receiptSha256 };
+  const archived = { ...acceptance, archiveAccepted: true, pr: closureUrl, prState: "MERGED", head: closure.head,
+    required: closedMerge.requiredCheckIds.map((id) => ({ id, state: "passed" })) };
   if (identity.issue !== null) {
-    if (!bound(issue, identity, grant) || issue.url !== identity.issue || !same(issue.acceptance, acceptance) ||
-        !["OPEN", "CLOSED"].includes(issue.state)) return observe(stop("ISSUE_ACCEPTANCE_READBACK_PENDING", archived));
-    if (issue.state === "OPEN") return observe(result("close-issue", null, { ...archived, issue: issue.url, issueState: "OPEN" }));
+    if (!boundToGrant(issue) || issue.url !== identity.issue || !same(issue.acceptance, acceptance) ||
+        !["OPEN", "CLOSED"].includes(issue.state)) return pause("ISSUE_ACCEPTANCE_READBACK_PENDING", archived);
+    if (issue.state === "OPEN") return report("close-issue", null, { ...archived, issue: issue.url, issueState: "OPEN" });
   }
   const settled = { ...archived, issueState: identity.issue === null ? "not-applicable" : issue.state };
-  if (!bound(remote.worktrees, identity, grant) || remote.worktrees.complete !== true) {
-    return observe(stop("WORKTREE_OWNERSHIP_PENDING", settled));
+  const { worktrees: inventory } = remote;
+  if (!boundToGrant(inventory) || inventory.complete !== true) {
+    return pause("WORKTREE_OWNERSHIP_PENDING", settled);
   }
-  if (input.restrictions?.keepWorktree === true && !checkpoint.keepWorktree) {
-    return observe(stop("KEEP_WORKTREE_CHECKPOINT_PENDING", settled));
+  if (input.restrictions?.keepWorktree === true && !keepWorktree) {
+    return pause("KEEP_WORKTREE_CHECKPOINT_PENDING", settled);
   }
   let worktrees;
   try {
-    worktrees = await finishScratch({ repo, source: workspace, repository, change, target: closed.merged.mergeCommit,
-      ownership: remote.worktrees.entries, writers: remote.worktrees.writers,
-      keepWorktree: checkpoint.keepWorktree, recordsLayout: input.recordsLayout,
+    worktrees = await finishScratch({ repo, source: workspace, repository, change, target: closureMerge,
+      ownership: inventory.entries, writers: inventory.writers,
+      keepWorktree, recordsLayout: input.recordsLayout,
       apply: !input.inspectScratch, now });
   } catch (error) {
-    return observe(stop("WORKTREE_OWNERSHIP_UNVERIFIED", { ...settled, detail: error.message }));
+    return pause("WORKTREE_OWNERSHIP_UNVERIFIED", { ...settled, detail: error.message });
   }
   const sync = skillSyncDecision({ proposal: input.skillSync, release: remote.release, identity, acceptance, records,
     finishReference: grant.reference });
   const fields = { ...settled, worktrees, sync };
-  if (worktrees.some(({ state }) => state === "eligible")) return observe(result("retire-worktrees", null, fields));
-  if (worktrees.some(({ state }) => state === "blocked")) return observe(stop("WORKTREE_CLEANUP_BLOCKED", fields));
-  return observe(result("closed", null, fields));
+  if (worktrees.some(({ state }) => state === "eligible")) return report("retire-worktrees", null, fields);
+  if (worktrees.some(({ state }) => state === "blocked")) return pause("WORKTREE_CLEANUP_BLOCKED", fields);
+  return report("closed", null, fields);
 }
 
 export function skillSyncDecision({ proposal, release, identity, acceptance, records, finishReference }) {
-  const acceptedRelease = () => observed(release) && same(release.identity, identity) && same(release.acceptance, acceptance);
-  if (!proposal) return acceptedRelease() &&
-    ["published", "deployment-inapplicable"].includes(release.state) && sha(release.source?.revision) ?
+  const acceptedRelease = () => observed(release) && same(release.identity, identity) && same(release.acceptance, acceptance) &&
+    ["published", "deployment-inapplicable"].includes(release.state);
+  if (!proposal) return acceptedRelease() && sha(release.source?.revision) ?
     result("select-sync", "SYNC_SELECTION_PENDING", { source: release.source }) : null;
   const { client, profile, source, packages } = proposal;
   const pause = (reason) => result("sync-pending", reason);
   if (!acceptedRelease() ||
-      !sha(source?.revision) || !same(release.source, source) || !["published", "deployment-inapplicable"].includes(release.state) ||
+      !sha(source?.revision) || !same(release.source, source) ||
       !["codex", "hermes"].includes(client) || !text(profile) || !Array.isArray(packages) || !packages.length ||
       (client === "codex" ? !path.isAbsolute(profile) || path.normalize(profile) !== profile || /[\u0000-\u001f\u007f]/.test(profile) :
         !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(profile)) ||
@@ -554,13 +559,14 @@ export function skillSyncDecision({ proposal, release, identity, acceptance, rec
   const offer = { ...selection, command: client === "codex" ?
     ["npm", "run", "install:local", "--", "--update", "--client", "codex", "--user-home", profile] : null,
     execution: "operator-controlled-outside-project-session", verification: ["complete-package-bytes", "skill-versions", "fresh-session"] };
-  if (!proposal.authority) return result("offer-sync", "SEPARATE_SYNC_AUTHORITY_PENDING", offer);
+  const authorityPending = "SEPARATE_SYNC_AUTHORITY_PENDING";
+  if (!proposal.authority) return result("offer-sync", authorityPending, offer);
   let authority;
   try { authority = retainedFile(records, proposal.authority); }
-  catch { return pause("SEPARATE_SYNC_AUTHORITY_PENDING"); }
+  catch { return pause(authorityPending); }
   if (!observed(authority) || authority.kind !== "post-release-skill-sync" || [release.reference, finishReference].includes(authority.reference) ||
       !same(authority.selection, selection) || !same(authority.identity, identity) || !same(authority.acceptance, acceptance)) {
-    return pause("SEPARATE_SYNC_AUTHORITY_PENDING");
+    return pause(authorityPending);
   }
   if (proposal.observation) {
     let readback;

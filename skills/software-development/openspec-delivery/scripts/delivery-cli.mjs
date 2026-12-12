@@ -10,7 +10,7 @@ import { closeoutStatus, deliveryStatus, proposalStatus } from "./delivery-statu
 import { captureGateBundle, verifyCheckboxInheritance, verifyHandover, watchPullRequest, evidenceCommand } from "./evidence-cli.mjs";
 import { readBounded, separate, sha256, stableJson, verifyChildGatePolicy } from "./evidence-retention.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
-import { finishPrFixReadiness, finishReadiness, stampPromotedSpecs } from "./finish-readiness.mjs";
+import { directEditReadiness, finishPrFixReadiness, finishReadiness, stampPromotedSpecs } from "./finish-readiness.mjs";
 import { discovery, externalVerificationDecision, pushTriggerDecision, reserveExternalRun, uiAcceptanceDecision } from "./external-verification.mjs";
 import { inspectPredecessor, readDelegation, verifyPairedReview, verifyWorkerScope } from "./delegated-delivery.mjs";
 import { verifyBriefContinuation } from "./operator-planning.mjs";
@@ -142,11 +142,12 @@ async function readDeliveryHandover(input, { context, policy, identity, snapshot
 async function deliveryEvaluation(input, options) {
   const evaluation = inspectPolicy({ ...input, phase: "execute" });
   const { policy, context, goal, planDigest } = evaluation;
-  const workspace = reconcileWorkspace({ ...input, base: context.parent });
+  const { change, parent, plan, target, lowTouch } = context;
+  const workspace = reconcileWorkspace({ ...input, base: parent });
   const implementation = workspace.implementation;
-  if (implementation) ancestor(implementation.workspace, context.plan, implementation.head);
-  const identity = { change: context.change, plan: context.plan, planDigest, workspace: implementation?.workspace ?? null };
-  const rebind = ({ approval, grant }) => rebindContentAuthority({ repo: input.repo, target: context.target,
+  if (implementation) ancestor(implementation.workspace, plan, implementation.head);
+  const identity = { change, plan, planDigest, workspace: implementation?.workspace ?? null };
+  const rebind = ({ approval, grant }) => rebindContentAuthority({ repo: input.repo, target,
     identity, policyRevision: policy.policyRevision, approval, grant });
   let shortFailure;
   let shortAuthority;
@@ -156,7 +157,7 @@ async function deliveryEvaluation(input, options) {
       need(policy.proposeToFreeze, "Integrated plan parent has not selected short approval cards");
       const bound = operatorIdentity(input, evaluation, implementation);
       if (input.deliveryPhase === "dispatch" && !input.shortDecision.resumeCheckpoint) {
-        need(same(planningWorktree(implementation.workspace, bound.change, Boolean(context.lowTouch)).inputs, bound.inputs),
+        need(same(planningWorktree(implementation.workspace, bound.change, Boolean(lowTouch)).inputs, bound.inputs),
           "Working planning inputs differ from the complete frozen bytes");
       }
       const authority = readShortAuthority(input.shortDecision, bound, implementation.head,
@@ -199,9 +200,9 @@ async function deliveryEvaluation(input, options) {
       need(input.approval && input.grant && implementation, "Missing brief authority");
       const basePlan = input.approval.rebase?.plan ?? input.approval.plan;
       const baseRevision = input.approval.rebase?.policyRevision ?? input.approval.policyRevision;
-      const original = basePlan === context.plan ? evaluation : inspectPolicy({ ...input, plan: basePlan,
+      const original = basePlan === plan ? evaluation : inspectPolicy({ ...input, plan: basePlan,
         selection: { ...input.selection, revision: baseRevision }, phase: "execute" });
-      const workspace = basePlan === context.plan && !input.approval.rebase ? implementation :
+      const workspace = basePlan === plan && !input.approval.rebase ? implementation :
         { ...implementation, head: basePlan, dirty: false };
       const base = briefAuthority(input, original, workspace, "Brief evidence outside records");
       const verified = input.approval.rebase ? rebind(base) : base;
@@ -214,8 +215,8 @@ async function deliveryEvaluation(input, options) {
       input = { ...input, ...rebind(input) };
     } catch (error) { shortFailure = stopped("CONTENT_APPROVAL_UNVERIFIED", error.message); }
   }
-  const candidateRequest = implementation && input.head ? { repo: implementation.workspace, base: context.parent,
-    head: input.head, plan: context.plan, change: context.change, mode: policy.mode, target: context.target, "expect-plan": planDigest } : null;
+  const candidateRequest = implementation && input.head ? { repo: implementation.workspace, base: parent,
+    head: input.head, plan, change, mode: policy.mode, target, "expect-plan": planDigest } : null;
   let snapshot = null;
   let current = null;
   let candidateFailure = null;
@@ -224,8 +225,8 @@ async function deliveryEvaluation(input, options) {
       const reviewedParent = options?.reviewedParent;
       if (reviewedParent) checkoutObservation(candidateRequest.repo, candidateRequest.head);
       const verified = reviewedParent ? candidate({ ...candidateRequest, head: reviewedParent }, false) : candidate(candidateRequest);
-      current = planning(implementation.workspace, verified.head, context.change, Boolean(context.lowTouch));
-      snapshot = { ...verified, change: context.change, workspace: implementation.workspace, taskIds: current.taskStates.map(({ id }) => id) };
+      current = planning(implementation.workspace, verified.head, change, Boolean(lowTouch));
+      snapshot = { ...verified, change, workspace: implementation.workspace, taskIds: current.taskStates.map(({ id }) => id) };
     }
   } catch (error) { candidateFailure = error.message; }
   let handoff = null;
@@ -291,7 +292,7 @@ async function deliveryEvaluation(input, options) {
     try {
       const history = input.observed?.correctionHistory;
       if (Array.isArray(history) && history.length <= 200) {
-        let previous = context.plan;
+        let previous = plan;
         for (const entry of history) {
           const rejected = commit(implementation.workspace, entry.rejectedSha);
           const successor = commit(implementation.workspace, entry.successorSha);
@@ -354,19 +355,20 @@ async function evaluateFinishReadiness(input, options) {
       "A task-completion request requires an independently sealed parent review and exact child gate");
   }
   const e = await deliveryEvaluation(input, { ...options, observationsOnly: true, reviewedParent: completion?.reviewedParent ?? bundle?.reviewedAncestor });
-  if (!e.candidateRequest) return { e, readiness: null };
-  const request = completion ? { ...e.candidateRequest, "gate-run": completion.childGate.file,
-    "gate-run-sha256": completion.childGate.sha256 } : e.candidateRequest;
+  const { candidateRequest, context, decision, implementation, policy, identity } = e;
+  if (!candidateRequest) return { e, readiness: null };
+  const request = completion ? { ...candidateRequest, "gate-run": completion.childGate.file,
+    "gate-run-sha256": completion.childGate.sha256 } : candidateRequest;
   let reviewedGateCommands;
-  if (completion && e.decision.action === "accept-result") {
-    need(e.decision.commits === true, "The accepted local grant did not authorize the task completion commit");
+  if (completion && decision.action === "accept-result") {
+    need(decision.commits === true, "The accepted local grant did not authorize the task completion commit");
     const gateArgv = run => run.kind === "exact-gate-bundle" ? run.gates.map(({ argv }) => argv) :
       run.commands.slice(run.bootstrapCount).map(({ argv }) => argv);
     const parentArgv = gateArgv(retainedJson(input.gateRun));
     const childArgv = gateArgv(retainedJson(completion.childGate));
     if (completion.gateInheritance === "checkbox-child") {
       // The integrated parent controls this exception.
-      const policySpec = committedDocument(input.repo, e.context.parent, "openspec/specs/openspec-integration/spec.md");
+      const policySpec = committedDocument(input.repo, context.parent, "openspec/specs/openspec-integration/spec.md");
       verifyChildGatePolicy({ integratedSpec: policySpec, childArgv });
       need(parentArgv.length > 0 && !same(parentArgv, childArgv), "Missing distinct approved parent gates");
       reviewedGateCommands = parentArgv;
@@ -378,25 +380,25 @@ async function evaluateFinishReadiness(input, options) {
     }
   }
   const reviewReference = e.handoff?.result?.report?.sha256;
-  const checked = fix ? await finishPrFixReadiness(request, e.decision, fix, verifyHandover,
+  const checked = fix ? await finishPrFixReadiness(request, decision, fix, verifyHandover,
     { hostConfigurationSha256: input.hostConfiguration?.sha256, reviewReference, workspace: request.repo,
       remediationEvidence: input.remediationEvidence }) :
-    finishReadiness(request, e.decision, completion);
-  return { e, readiness: { ...checked, plan: e.context.plan, planDigest: e.identity.planDigest,
-    mode: e.policy.mode, policyRevision: e.policy.policyRevision, workspace: e.implementation?.workspace,
-    branch: e.implementation?.branch, targetRevision: e.context.target, keepWorktree: e.restrictions?.keepWorktree,
-    gateReference: checked.prFixLineage?.finalGate ?? (completion && checked.ready ? retainedJson(completion.childGate).wrapperSha256 : e.decision.gateReference),
+    finishReadiness(request, decision, completion);
+  return { e, readiness: { ...checked, plan: context.plan, planDigest: identity.planDigest,
+    mode: policy.mode, policyRevision: policy.policyRevision, workspace: implementation?.workspace,
+    branch: implementation?.branch, targetRevision: context.target, keepWorktree: e.restrictions?.keepWorktree,
+    gateReference: checked.prFixLineage?.finalGate ?? (completion && checked.ready ? retainedJson(completion.childGate).wrapperSha256 : decision.gateReference),
     reviewReference,
-    ...(checked.taskCompletion ? { reviewedGateReference: e.decision.gateReference, acceptedTaskIds: e.decision.acceptedTaskIds,
+    ...(checked.taskCompletion ? { reviewedGateReference: decision.gateReference, acceptedTaskIds: decision.acceptedTaskIds,
       ...(completion.gateInheritance === "checkbox-child" ? { gateInheritance: "checkbox-child", reviewedGateCommands } : {}) } : {}) } };
 }
 
 function decorateStatus(base, input, evaluation, extras = {}) {
-  const e = evaluation ?? {};
-  return operatorStatus(base, { policy: e.policy, workspace: e.implementation, identity: e.identity,
-    preflight: checkedPreflight(input, e.policy, e.delegation), restrictions: e.restrictions ?? input.restrictions,
-    alignment: input.observed?.alignment, pullRequest: input.pullRequest, detail: e.decision?.detail,
-    evidence: e.authorityEvidence, ...extras });
+  const { policy, implementation, identity, delegation, restrictions, decision, authorityEvidence } = evaluation ?? {};
+  return operatorStatus(base, { policy, workspace: implementation, identity,
+    preflight: checkedPreflight(input, policy, delegation), restrictions: restrictions ?? input.restrictions,
+    alignment: input.observed?.alignment, pullRequest: input.pullRequest, detail: decision?.detail,
+    evidence: authorityEvidence, ...extras });
 }
 
 function failureStatus(input, detail) {
@@ -407,13 +409,13 @@ const missingCandidate = (change, head) => ({ schemaVersion: 1, change, head, re
   predicate: "CANDIDATE_IDENTITY_UNVERIFIED", issue: null, promoted: [] });
 
 export async function deliveryCommand(command, input, options) {
-  if (command === "records-paths") return repositoryRecords(input);
-  if (command === "prune") return pruneRecords(input);
-  if (command === "finish-readiness" && input.directEdit) return (await import("./finish-readiness.mjs")).directEditReadiness(input.directEdit, verifyHandover);
-  if (command === "gate-capture") return captureGateBundle(input);
-  if (command === "verify-checkbox-inheritance") return verifyCheckboxInheritance(input);
-  if (command === "finish-preflight") return deliveryCommand("finish-readiness", input, options);
+  if (command === "finish-readiness" && input.directEdit) return directEditReadiness(input.directEdit, verifyHandover);
   switch (command) {
+    case "records-paths": return repositoryRecords(input);
+    case "prune": return pruneRecords(input);
+    case "gate-capture": return captureGateBundle(input);
+    case "verify-checkbox-inheritance": return verifyCheckboxInheritance(input);
+    case "finish-preflight": return deliveryCommand("finish-readiness", input, options);
     case "pr-watch": return watchPullRequest(input);
     case "stamp-promoted-specs": return stampPromotedSpecs(input);
     case "archive-change": return archiveChange(input);
@@ -503,7 +505,7 @@ export async function deliveryCommand(command, input, options) {
     }
     case "discovery": return discovery(input);
     case "run-harness": {
-      const policy = policyContext({ repo: input.repo, change: input.change, plan: input.plan, target: input.target });
+      const policy = policyContext(input);
       ancestor(input.repo, policy.plan, commit(input.repo, input.candidate));
       return runLocalHarness(input, policy);
     }
@@ -517,73 +519,74 @@ export async function deliveryCommand(command, input, options) {
     case "init":
     case "status": {
       const statusCommand = command === "status" || command === "init";
-      if (statusCommand && input.finishCheckpoint) {
-        return (await deliveryCommand("finish", input, options)).status;
+      if (statusCommand && (input.finishCheckpoint || !input.plan)) {
+        const route = input.finishCheckpoint ? "finish" : input.proposal ? "proposal" : null;
+        return route ? (await deliveryCommand(route, input, options)).status :
+          decorateStatus(deliveryStatus({ change: input.change }), input);
       }
-      if (statusCommand && !input.plan) {
-        if (input.proposal) return (await deliveryCommand("proposal", input, options)).status;
-        return decorateStatus(deliveryStatus({ change: input.change }), input);
-      }
-      if (command === "finish-readiness" && (input.taskCompletion || input.prFixLineage)) {
+      const hasLineage = input.taskCompletion || input.prFixLineage;
+      if (command === "finish-readiness" && hasLineage) {
         const { readiness } = await evaluateFinishReadiness(input, options);
         return readiness ?? missingCandidate(input.change, input.head);
       }
+      const observationsOnly = statusCommand || command === "checkpoint-relay";
       let e;
       let completionReadiness;
       try {
-        if (statusCommand && (input.taskCompletion || input.prFixLineage)) {
+        if (statusCommand && hasLineage) {
           ({ e, readiness: completionReadiness } = await evaluateFinishReadiness(input,
             { ...options, observationsOnly: true }));
-        } else e = await deliveryEvaluation((statusCommand || command === "checkpoint-relay") && input.restrictions?.inspect === true ?
+        } else e = await deliveryEvaluation(observationsOnly && input.restrictions?.inspect === true ?
           { ...input, restrictions: { ...input.restrictions, inspect: false } } : input,
-        { ...options, observationsOnly: statusCommand || command === "checkpoint-relay" });
+        { ...options, observationsOnly });
       } catch (error) {
         if (statusCommand) return failureStatus(input, error.message);
         throw error;
       }
-      if (command === "decision" && !e.policy.proposeToFreeze) return { schemaVersion: 1, identity: e.identity, ...e.decision };
+      const { identity, decision, implementation } = e;
+      if (command === "decision" && !e.policy.proposeToFreeze) return { schemaVersion: 1, identity, ...decision };
       const finish = completionReadiness ?? (e.candidateRequest &&
-        (command === "finish-readiness" || e.decision.action === "accept-result") ?
-        finishReadiness(e.candidateRequest, e.decision) : null);
-      if (command === "finish-readiness") return finish ?? missingCandidate(e.identity.change, null);
+        (command === "finish-readiness" || decision.action === "accept-result") ?
+        finishReadiness(e.candidateRequest, decision) : null);
+      if (command === "finish-readiness") return finish ?? missingCandidate(identity.change, null);
       let closure;
       let snapshot = completionReadiness?.ready && (completionReadiness.taskCompletion || completionReadiness.prFixLineage) ?
         { ...e.snapshot, head: completionReadiness.head, tasksComplete: true } : e.snapshot;
       const closeout = input.closeout;
       if (closeout && closeout.expectedHead === input.head &&
-          closeout.closureExpected?.archive?.endsWith(`-${e.identity.change}`)) {
+          closeout.closureExpected?.archive?.endsWith(`-${identity.change}`)) {
         try {
           const checked = await evidenceCommand("assert-closeout", closeout);
           if (checked.ok && checked.assertions.some(({ predicate }) => predicate === "CLOSURE_PREDICATES_MET")) {
             const { context, policy } = e;
             // Retired candidates remain readable by ID from shared history.
             snapshot ??= { ...candidate({ repo: input.repo, base: context.parent, plan: context.plan, mode: policy.mode,
-              target: context.target, head: input.head, change: context.change, "expect-plan": e.identity.planDigest }, false), change: context.change };
-            if (snapshot.tasksComplete && !context.proofLevel) closure = { verified: true, change: e.identity.change, candidateSha: snapshot.head };
+              target: context.target, head: input.head, change: context.change, "expect-plan": identity.planDigest }, false), change: context.change };
+            if (snapshot.tasksComplete && !context.proofLevel) closure = { verified: true, change: identity.change, candidateSha: snapshot.head };
           }
         } catch { /* Incomplete retained readback cannot prove closure. */ }
       }
       const context = input.phaseBoundary?.verified === true && input.phaseBoundary.attempt === input.attempt?.id ?
         input.phaseBoundary.contextHint : null;
       const attempt = input.attempt ?? (e.delegation?.id ? { id: e.delegation.id.attempt } : null);
-      let base = deliveryStatus({ ...e, change: e.identity.change, candidate: snapshot, finish, closure, context,
+      let base = deliveryStatus({ ...e, change: identity.change, candidate: snapshot, finish, closure, context,
         handoff: e.handoff ?? e.delegation, attempt: { ...attempt, invalid: e.invalidHandover } });
       let checkpoint;
       let shortCard;
-      let detail = e.decision.detail;
+      let detail = decision.detail;
       try {
         const pending = ["ORIGINAL_ATTEMPT_ACTIVE", "ORIGINAL_SETTLEMENT_PENDING", "ORIGINAL_RECOVERY_PENDING",
           "HUMAN_INPUT_PENDING", "OWNERSHIP_UNVERIFIED", "HANDOVER_UNVERIFIED", "DELEGATED_RUNTIME_UNVERIFIED",
-          "SHORT_AUTHORITY_UNVERIFIED", "CANDIDATE_IDENTITY_UNVERIFIED", "DIRECTION_DRIFT_CHOICE"].includes(e.decision.reason);
+          "SHORT_AUTHORITY_UNVERIFIED", "CANDIDATE_IDENTITY_UNVERIFIED", "DIRECTION_DRIFT_CHOICE"].includes(decision.reason);
         if (input.checkpointFile) {
           need(!pending && (!attempt?.id || base.activeAttemptId === attempt.id && !e.handoff?.active && !e.delegation?.active) &&
-            e.implementation && !e.implementation.dirty, "Checkpoint ownership or original settlement is unresolved");
-          checkpoint = checkpointObservation(input, e.identity, e.implementation, attempt?.id, e.grant);
+            implementation && !implementation.dirty, "Checkpoint ownership or original settlement is unresolved");
+          checkpoint = checkpointObservation(input, identity, implementation, attempt?.id, e.grant);
         }
-        if (e.policy.proposeToFreeze && input.operator && base.state === "approval-pending" && !e.implementation?.dirty) {
-          need(e.implementation && same(planningWorktree(e.implementation.workspace, e.identity.change, Boolean(e.context.lowTouch)).inputs, e.context.inputs),
+        if (e.policy.proposeToFreeze && input.operator && base.state === "approval-pending" && !implementation?.dirty) {
+          need(implementation && same(planningWorktree(implementation.workspace, identity.change, Boolean(e.context.lowTouch)).inputs, e.context.inputs),
             "Working planning inputs differ from the complete frozen bytes");
-          shortCard = currentCard(input.operator, operatorIdentity(input, e, e.implementation), e.implementation.head);
+          shortCard = currentCard(input.operator, operatorIdentity(input, e, implementation), implementation.head);
         }
         if (command === "checkpoint-relay") return relayCheckpoint(input, checkpoint,
           pending || e.handoff?.active || e.delegation?.active, e.grant);
@@ -595,7 +598,7 @@ export async function deliveryCommand(command, input, options) {
       }
       const status = decorateStatus(base, input, e, { checkpoint, shortCard, detail,
         evidence: e.authorityEvidence ?? shortCard?.file ?? input.checkpointFile?.file });
-      return command === "decision" ? { schemaVersion: 1, identity: e.identity, ...e.decision, status } : status;
+      return command === "decision" ? { schemaVersion: 1, identity, ...decision, status } : status;
     }
     default: throw new Error("Unknown delivery command");
   }
