@@ -11,481 +11,481 @@ Markdown release lanes and verified shipping history for Obsidian or text editor
 ## Requirements
 
 ### Requirement: Scaffold a portable vault
-Scaffold SHALL manage lanes/derived views/voice/private settings/nav; keep user content/untracked locals
+Scaffold SHALL manage lanes/views/voice/private settings/nav; keep user data/untracked locals
 #### Scenario: New project vault
-- WHEN operator picks empty vault root/project
-- THEN scaffold index.md, derived hot.md/log.md, _meta/voice.md, ignored _meta/local.md, `projects/<repo>/{PROJECT,TRAIN}.md`, project lanes, navigable decisions/runbooks, monthly logs; synthetic tracked Markdown examples/nav, no private paths
+- WHEN empty vault/project chosen
+- THEN create index.md, derived hot.md/log.md, _meta/voice.md, ignored _meta/local.md, `projects/<repo>/{PROJECT,TRAIN}.md`, lanes, linked decisions/runbooks, monthly logs; synthetic tracked Markdown examples/nav, no private paths
 #### Scenario: Existing or public vault
-- WHEN expected file exists
-- THEN keep unrelated files, flag overwrite clashes, verify ignored/untracked _meta/local.md pre-write; tracked content/templates: no personal paths/credentials/runtime pins
+- WHEN file exists
+- THEN keep unrelated files, flag clashes, check ignored/untracked _meta/local.md pre-write; no personal paths/secrets/runtime pins in tracked files/templates
 
 ### Requirement: Discover the linked wiki and repository
-Both roots SHALL use portable AGENTS.md; track only portable instructions/IDs; pre-intake check ignored _meta/local.md reciprocity
+Both roots SHALL use portable AGENTS.md; track only portable guidance/IDs; check ignored _meta/local.md reciprocity pre-intake
 #### Scenario: Start intake from either root
-- WHEN authorized wiki/opted-in repo intake
-- THEN check canonical peer root/project registration/reciprocal pointers; same notes/lane/brief flow; reuse matches
+- WHEN approved wiki/opted-in repo intake
+- THEN verify canonical peer root/registration/two-way links; same notes/lane/brief flow; reuse matches
 #### Scenario: Untrusted or conflicting discovery
-- WHEN missing/stale/tracked pointer or peer repo/project conflict
-- THEN keep roots, verify pre-write; pointers grant no authority/execution
+- WHEN absent/stale/tracked link or peer repo/project clash
+- THEN keep roots; check pre-write; links grant no authority/execution
 
 ### Requirement: Keep release lanes and stable brief identity
 1-page `briefs/{now,next,later,parked}` & `briefs/shipped/YYYY-MM` SHALL keep lowercase ULID name on move/propose/issue/ship
 #### Scenario: Create and move a brief
-- WHEN operator writes readable-slug brief
-- THEN trusted OpenSpec namer once; exclusive create `briefs/<lane>/<change_id>.md`: stable ID/lane/status/stage/null github_issue/prs/next_action/worktree_head/updated; moves/retries keep ID/lane aligned
+- WHEN readable slug
+- THEN trusted OpenSpec namer once; exclusive `briefs/<lane>/<change_id>.md`: stable ID/lane/status/stage/null github_issue/prs/next_action/worktree_head/updated; align ID/lane on moves/retries
 #### Scenario: Propose from a brief
-- WHEN authorized new pre-minted ID proposal
-- THEN check filename/frontmatter/ULID; reject active/archive conflicts; pass exact name, bind readback-verified issue (null pending); halt ID/issue conflict
+- WHEN proposing approved pre-minted ID
+- THEN check filename/frontmatter/ULID; bar active/archive clashes; use exact name, bind issue verified by readback (null pending); halt ID/issue clash
 
 ### Requirement: Distil verified closeout
-Wiki SHALL verify integration/receipt/archive, keep ID, stamp shipment, promote only durable decisions; OpenSpec owns progress/specs/evidence
+Wiki SHALL verify integration/receipt/archive, keep ID, stamp ship, promote only lasting decisions; OpenSpec owns progress/specs/proof
 #### Scenario: Verified release
-- WHEN immutable closeout proves exact ID/commit/receipt/archive
-- THEN stamp shipped/date/commit/receipt SHA-256; move to `briefs/shipped/YYYY-MM/<change_id>.md`; refresh derived dashboards, warranted durable decisions in decisions/
+- WHEN immutable ID/commit/receipt/archive proof
+- THEN stamp shipped/date/commit/receipt SHA-256; move to `briefs/shipped/YYYY-MM/<change_id>.md`; refresh dashboards and warranted lasting decisions in decisions/
 #### Scenario: Repeated or interrupted closeout
 - WHEN replay/resume
-- THEN reconcile proved placement/frontmatter; no duplicate briefs/ship entries/logs
+- THEN verify placement/frontmatter; no duplicate briefs/ships/logs
 #### Scenario: Stale or conflicting closeout evidence
-- WHEN absent/changed receipt/integration or archive conflict
-- THEN keep active brief/history; flag discrepancy pre-completion claim
+- WHEN missing/changed receipt/integration or archive clash
+- THEN keep active brief/history; flag before claiming success
 
 ### Requirement: Reviewable Change Brief template
-Portable template SHALL use provable outcomes/bounds, standard frontmatter, stable ID
+Portable template SHALL use testable goals/bounds, standard frontmatter, stable ID
 #### Scenario: Author a brief for planning review
-- WHEN bundled template
-- THEN fail-closed option; hard invariants vs adaptable legacy assumptions; separate plan/execution acceptance; native task/evidence links; only needed safety/authority controls
+- WHEN bundled
+- THEN fail-closed option; invariants vs flexible legacy assumptions; separate plan/run acceptance; native task/proof links; only needed safety/authority controls
 
 ### Requirement: Document vault tooling and hygiene
-Guide SHALL cover compatible CLI/read-only views/checks/ID-safe writes/static dashboards/tracked hygiene; progress only in native OpenSpec tasks
+Guide SHALL cover compatible CLI/read-only views/checks/ID-safe writes/static dashboards/hygiene; progress only in OpenSpec tasks
 #### Scenario: Operate the vault from a terminal
 - WHEN brief-new/brief-move/brief-ship/log-new
-- THEN write authority/ID/evidence needs; read-only view/recap/reconcile/doctor; pre-governance reconcile
+- THEN list grants/ID/proof; read-only view/recap/reconcile/doctor; reconcile pre-governance
 #### Scenario: Verify tracked hygiene
-- WHEN documented wiki-check pre-ship/template acceptance
+- WHEN wiki-check pre-ship/template review
 - THEN check filename/frontmatter/uniqueness/placement/ship proof/links/Dataview shape/tracked hygiene
 
 ### Requirement: Route documentation by intent
-Wiki/repo contributor templates SHALL route commit-coupled product docs/cross-project ops; numbered conflict Decision Cards
+Wiki/repo contributor templates SHALL route commit-bound product docs/cross-project ops; numbered conflict Decision Cards
 #### Scenario: Placement conflicts with the request or the intended outcome
-- WHEN ambiguous/intent-conflicting placement
-- THEN explain trade-off; get decision pre-cross-scope edits
+- WHEN unclear/conflicting intent
+- THEN explain trade-off; get decision pre-cross-scope
 
 ### Requirement: Package the vault lifecycle
 Wiki SHALL ship portable runtime/hook, previewable init/project-add/upgrade
 #### Scenario: Initialize a vault
 - WHEN clean init
-- THEN create README/contributor instructions/index/hot/log views/glossary/voice/private settings/wiki project/runbooks/scripts/hook; set hooks, pass strict checks; doctor: Windows long-path config
+- THEN create README/contributor guide/index/hot/log views/glossary/voice/private settings/wiki project/runbooks/scripts/hook; set hooks, pass strict checks; doctor: Windows long-path config
 #### Scenario: Register two projects
-- WHEN distinct slugs with repo IDs/absolute roots
-- THEN per-project index/train/lanes/private bindings; trains in hot; doctor/reconcile; separate target preview, no silent edits
+- WHEN slugs differ, IDs/absolute roots given
+- THEN project indexes/trains/lanes/private bindings; hot lists trains; doctor/reconcile; preview targets separately, no silent edits
 #### Scenario: Preview, conflict or repeat
-- WHEN preview/existing files/repeat
-- THEN preview writes, keep unrelated content; existing instructions/project/tracked edits only on explicit per-root consent; bar unsafe paths/ID conflicts; matching repeats idempotent
+- WHEN preview/clash/rerun
+- THEN preview writes; keep unrelated files; edit existing instructions/projects/tracked files only by explicit per-root grant; bar unsafe paths/ID clashes; idempotent on match
 #### Scenario: Upgrade an existing vault
 - WHEN upgrade
 - THEN preview/refresh runtime/adapter runbooks; keep projects/decisions/logs/private settings
 #### Scenario: Optional tools unavailable
 - WHEN no gh/optional reviewer CLI
-- THEN safe offline scaffold; doctor/reconcile flag unavailable steps, claim no remote proof
+- THEN safe offline scaffold; doctor/reconcile flag gaps, no remote proof
 
 ### Requirement: Preserve private bindings across platforms
-Runtime SHALL accept native absolute Linux/macOS/Windows paths; untracked private values
+Runtime SHALL accept Linux/macOS/Windows absolute paths; private values untracked
 #### Scenario: Local paths and hygiene
-- WHEN register/check project
-- THEN accept drive/UNC; check ignored/untracked _meta/local.md pre-write; flag tracked home/profile/AppData paths; bar ambiguous/unsafe/mismatched bindings
+- WHEN registering/checking
+- THEN allow drive/UNC; verify ignored/untracked _meta/local.md pre-write; flag tracked home/profile/AppData paths; bar unclear/unsafe/wrong bindings
 #### Scenario: Transient rename failure
-- WHEN transient vault rename EPERM/EBUSY
-- THEN bound retries; report exhaustion, no completion
+- WHEN transient EPERM/EBUSY on vault rename
+- THEN cap retries; flag exhaustion, no success
 
 ### Requirement: Distribute a matching starter vault
 Build SHALL ship canonical scaffolder in delivery-wiki-starter.zip
 #### Scenario: Build and compare starter
 - WHEN build
-- THEN advertise ZIP; clean extract = clean scaffold; no private paths/credentials/profile state
+- THEN list ZIP; clean extract = fresh scaffold; no private paths/secrets/profile data
 
 ### Requirement: Explain progressive onboarding
-Starter/guide SHALL orient humans/agents: repo/shared wiki/private records/per-stage grants
+Starter/guide SHALL orient users/agents: repo/shared wiki/private records/stage grants
 #### Scenario: Navigate and choose a stage
-- WHEN starter README/getting-started
-- THEN <250-word intro, architecture/delivery/routing diagrams, relative Markdown links, explain intent-first routing/link details; copyable prompts mandate per-root preview/confirm (single-repo setup/optional multi-project wiki/reviewer qualification)
+- WHEN README/getting-started
+- THEN <250-word intro, architecture/delivery/routing diagrams, relative Markdown links, intent-first routing/link details; copyable prompts need per-root preview/consent (one repo/optional multi-project wiki/reviewer qualification)
 #### Scenario: Check navigation and authority
-- WHEN strict static starter doc check
-- THEN check relative Markdown/change-ID wikilinks; mutable task state: OpenSpec tasks only
+- WHEN strict static doc check
+- THEN check relative Markdown/change-ID wikilinks; edit progress in OpenSpec tasks only
 
 ### Requirement: Preserve checked scaffold content
-Lifecycle writes SHALL check repo ID, keep concurrent edits; migrations keep project customizations
+Writes SHALL check repo ID, keep concurrent edits; migration keeps customizations
 #### Scenario: Snapshot changes before mutation
-- WHEN checked init snapshot or verified upgrade manifest/source hashes drift pre-locked write
+- WHEN checked init snapshot/proved upgrade manifest or source hashes drift pre-lock
 - THEN deterministic error; keep edits through write; proven atomic conditional replace only
 #### Scenario: Distinct host-qualified identities
-- WHEN same owner/name, distinct effective hosts
-- THEN permit both
+- WHEN owner/name match but hosts differ
+- THEN allow both
 #### Scenario: Duplicate host-qualified identity
 - WHEN same effective host/owner/name
-- THEN reject duplicate
+- THEN reject
 #### Scenario: Invalid present repository host
-- WHEN unused identity has null/empty/malformed repository_host
+- WHEN unused ID, null/empty/bad repository_host
 - THEN reject; no default
 #### Scenario: Legacy host migration
-- WHEN host-qualifying hostless private binding
+- WHEN adding host to private binding
 - THEN keep custom PROJECT.md/TRAIN.md bytes
 
 ### Requirement: Detect overlapping work against verified identity
-Overlap SHALL verify ID/all proved matching proposals incl. canonical spec paths; online opt-in checks open PR/head branch scope
+Overlap SHALL check ID/all proved matching proposals incl. canonical spec paths; opt-in online open PR/head branch scope
 #### Scenario: Project identity missing or inconsistent
-- WHEN no PROJECT.md/repo field or binding conflict
+- WHEN PROJECT.md/repo absent or bindings clash
 - THEN reject; no vault-only fallback
 #### Scenario: Multiple matching worktrees
-- WHEN proved worktree proposals differ
+- WHEN proved proposals differ by tree
 - THEN reject or need explicit authoritative pick; order grants no authority
 #### Scenario: Spec scope and path scope overlap
-- WHEN scope_specs overlaps `openspec/specs/<capability>/` edit
-- THEN report overlap
+- WHEN scope_specs meets `openspec/specs/<capability>/` edit
+- THEN flag overlap
 #### Scenario: Remote candidate conflicts
-- WHEN online preflight: open PR edits in file/dir/skill/capability scope
-- THEN PR/head branch/overlap path report; Git/GitHub unchanged
+- WHEN online: open PR in file/dir/skill/capability scope
+- THEN list PR/head branch/path; no Git/GitHub edits
 #### Scenario: Incomplete online overlap evidence
-- WHEN online query denied/partial or unproved PR head/changed paths
-- THEN flag missing proof; no clean verdict
+- WHEN denied/partial query or PR head/paths unproved
+- THEN flag gap; no clean verdict
 #### Scenario: An independent remote claim is compared
-- WHEN online own PR + other claimed branch's independent PR renames
-- THEN exclude only proved own claims; scope-check both independent path versions
+- WHEN online: own PR + other claimed branch's independent PR rename
+- THEN skip only proved own claims; check both rename paths
 
 ### Requirement: Reconcile verified repository and checkout state
-Reconcile SHALL distinguish host-qualified queries/checkout availability/primary HEAD existence. Default local active-brief drift; exact ID/public operator filters protect primary
+Reconcile SHALL separate host queries/checkout access/primary HEAD existence; local active-brief drift default; protect primary under exact ID/public operator filters
 #### Scenario: Remote provider
 - WHEN proved supported GitHub host
-- THEN issue/PR host selector
+- THEN select issue/PR host
 #### Scenario: Unsupported remote provider
-- WHEN proved unsupported provider
-- THEN remote proof pending; skip supported-provider queries
+- WHEN unsupported provider proved
+- THEN skip queries; remote proof pending
 #### Scenario: Unborn primary checkout
-- WHEN proved unborn primary + linked worktrees
-- THEN list worktrees; flag worktree_head mismatch
+- WHEN proved unborn primary + linked trees
+- THEN list trees; flag worktree_head mismatch
 #### Scenario: Independent operators share active briefs
-- WHEN exact change/public operator filter: local work; teammate worktree remote-only
-- THEN verify local ID/selected worktree custody (missing/orphaned/divergent); remote-only teammate brief: view/recap/overlap, no drift
+- WHEN filtered local + remote-only teammate work
+- THEN check local ID/selected tree custody (absent/orphan/divergent); remote-only teammate: view/recap/overlap, no drift
 #### Scenario: Local safety failure
-- WHEN dirty primary, symlink/junction traversal or active selection lacks matching worktree/HEAD
-- THEN flag drift despite filter
+- WHEN dirty primary, link/junction traversal or active tree/HEAD absent/wrong
+- THEN flag drift even filtered
 #### Scenario: Relevant online references
-- WHEN online: declared active-brief refs & unrelated issues/PRs
-- THEN verify declared repo/ref state/PR branch/relevant HEAD; flag claimed branches' unlinked open PRs; no global issue/PR parity required
+- WHEN online: active refs + unrelated issues/PRs
+- THEN check declared repo/refs/PR branch/relevant HEAD; flag claimed branches' unlinked open PRs; no global parity needed
 
 ### Requirement: Report unsafe vault entries without losing findings
-Vault inspection SHALL validate project keys, report tracked symlinks as structured unsafe paths
+Inspection SHALL validate project keys, flag tracked symlinks as structured unsafe paths
 #### Scenario: Invalid project directory name
-- WHEN invalid one-component key incl. POSIX backslash literal
+- WHEN bad single key incl. POSIX backslash
 - THEN reject; no nesting
 #### Scenario: Tracked symlink
-- WHEN symlink tracked
-- THEN flag unsafe path; continue
+- WHEN tracked link
+- THEN flag and continue
 
 ### Requirement: Keep hardening portable and verifiable
-CLI hardening SHALL keep platform support/security baseline
+CLI hardening SHALL keep platforms/security baseline
 #### Scenario: Verify hardened package
-- WHEN checking changes
-- THEN scripts <=55,000 B, focused deterministic regressions, native Linux/macOS/Windows parity, 0 changed-code OpenGrep findings/0 OpenGrep & skills-guard additions vs verified main; sync affected package/bundle version refs/inventory assertions
+- WHEN changed
+- THEN scripts <=55,000 B, focused deterministic tests, native Linux/macOS/Windows parity, 0 changed-code OpenGrep findings/0 new OpenGrep & skills-guard vs verified main; sync affected package/bundle pins/inventory checks
 
 ### Requirement: Read-only wave recommendations
-Deterministic wave-plan SHALL offer project/Driver cap/JSON/prompt/help; check open Next/deps/pairwise overlap/parallel companions; recommend maximal safe disjoint capped waves; stable priorities/exact blockers/separate promotable wiki Later observations
+Deterministic wave-plan SHALL offer project/Driver cap/JSON/prompt/help; check open Next/deps/pairwise overlap/parallel companions; stable priorities/maximal safe disjoint capped waves/exact blockers/separate promotable wiki Later notes
 #### Scenario: Safe parallel wave
-- WHEN eligible Next: full metadata, met deps, no pairwise overlap
-- THEN recommend wave/separate observations per wave-plan
+- WHEN eligible Next: complete, deps met, disjoint
+- THEN propose wave apart from notes
 #### Scenario: Unsafe or incomplete inputs
-- WHEN eligible brief lacks safe pair or full scope/dep metadata
-- THEN option 1: top eligible sequential brief, exact overlap/missing field; no guesses
+- WHEN eligible but no safe pair/full scope/deps
+- THEN option 1: top eligible solo brief, exact clash/missing field; no guesses
 #### Scenario: No eligible brief
 - WHEN Next empty/blocked
 - THEN reason only
 #### Scenario: Unmet dependency
-- WHEN unmet deps incl. among proposed Driver briefs
-- THEN block concurrent launch, name blocker
+- WHEN unmet deps incl. in-wave
+- THEN bar concurrency; cite blocker
 #### Scenario: Read-only operation
-- WHEN supported mode/help incl. errors
-- THEN keep briefs/issues/authoritative Git; opt-in online refresh only for private mirror/cache
+- WHEN any mode/help/error
+- THEN keep briefs/issues/authoritative Git; opt-in online refresh only private mirror/cache
 
 ### Requirement: Priority-aware safe wave planning
-Favor eligible loop improvements in maximal deps/overlap-safe disjoint waves. Planner SHALL give actionable coarse-path decoupling hints, no authority
+Favor eligible loop fixes in maximal dep/overlap-safe disjoint waves. Planner SHALL suggest concrete coarse-path splits, no grants
 #### Scenario: Improvement competes with feature
-- WHEN eligible loop improvement conflicts with feature
-- THEN favor improvement if safely disjoint; report conflict/decoupling hints
+- WHEN eligible loop fix vs feature
+- THEN favor fix if safely disjoint; show clash/split options
 
 ### Requirement: Structured wave handover
-Planner SHALL emit compact structured handover: IDs/evidence/provisional advice; no dispatch/Git writes
+Planner SHALL emit compact structured IDs/proof/tentative advice; no dispatch/Git edits
 #### Scenario: Handover requested
 - WHEN requested
-- THEN recommendation/provisional hints; no authority/waivers
+- THEN hints; no grants/waivers
 
 ### Requirement: Evidence-based wave recap
-Runtime SHALL audit kept verification/friction for structured recaps/scoped improvements; explicit recap/brief write flags
+Runtime SHALL audit saved checks/friction for structured recaps/scoped fixes; explicit recap/brief write flags
 #### Scenario: Friction audit without write flags
-- WHEN evidenced receipt retries/CLI/schema errors/shell startup races/near-cap events/overlaps
-- THEN evidence-linked metrics/candidates; no Git/wiki writes
+- WHEN proved receipt retries/CLI/schema errors/shell startup races/near caps/overlaps
+- THEN link metrics/candidates to proof; no Git/wiki edits
 #### Scenario: Governance and operational observations
-- WHEN audited governance concerns/ops friction
-- THEN human-required governance Later briefs; pair ops advice/Later candidates
+- WHEN governance/ops findings
+- THEN human-required governance Later briefs; pair ops tips/Later candidates
 #### Scenario: Missing friction log distinguishes unavailable from zero
-- WHEN cited closed-wave log missing/unreadable
-- THEN cite source; retry count unavailable
+- WHEN cited closed-wave log lost/unreadable
+- THEN cite log; retry count unknown
 #### Scenario: Complete friction log with zero retries
-- WHEN complete readable closed-wave log: 0 retries
+- WHEN complete readable log: 0 retries
 - THEN measured 0 + source
 
 ### Requirement: Explicit scope and path hygiene
-Valid explicit scope_paths SHALL define path scope; conceptual code tokens aren't unresolved paths. Distinguish generic Windows env/concrete private AppData paths
+Valid scope_paths SHALL set scope; code concepts aren't path gaps. Distinguish Windows env/private AppData paths
 #### Scenario: Explicit scope and generic example
-- WHEN valid scope_paths with conceptual tokens or generic Windows env in docs
-- THEN skip those unresolved-scope/AppData flags; still block unsafe explicit/concrete private paths
+- WHEN valid scope_paths + code concepts/generic Windows env docs
+- THEN skip those scope/AppData flags; bar unsafe explicit/private paths
 
 ### Requirement: Minimal train invocation guidance
-New train guidance SHALL link short Wave-Train invocation, keep manual resume/authority; vault edits need authorized wiki ops
+New trains SHALL link short Wave-Train call, keep manual resume/grants; edits need wiki authority
 #### Scenario: New project scaffold
-- WHEN authorized wiki scaffold
-- THEN link short skill invocation, omit evolving rules; plain resume manual; no authority
+- WHEN approved scaffold
+- THEN link short skill call, omit evolving rules; manual resume; no grants
 #### Scenario: Existing vault
-- WHEN upgrade lacks vault write grant
-- THEN keep project train files
+- WHEN no vault upgrade grant
+- THEN keep project trains
 
 ### Requirement: Record and inspect vault baseline provenance
-Lifecycle SHALL record portable secret-free baseline provenance; report provable baseline/drift offline
+Lifecycle SHALL log portable secret-free provenance; show proved baseline/drift offline
 #### Scenario: Initialize provenance
-- WHEN confirmed clean init
-- THEN record skill version/deterministic baseline rev/init time/package-relative paths; no absolute local/host paths/usernames/hostnames/secrets
+- WHEN clean init approved
+- THEN log skill version/deterministic baseline rev/init time/package-relative paths; no absolute paths/usernames/hosts/secrets
 #### Scenario: Inspect and preview offline
-- WHEN offline vault doctor/upgrade dry-run
-- THEN report recorded/installed baselines, proved drift/customizations, unknown/unavailable history; no writes
+- WHEN offline doctor/upgrade dry-run
+- THEN show logged/installed baselines, proved drift/edits, unknown/unavailable history; no writes
 #### Scenario: Legacy or invalid provenance
-- WHEN provenance absent/bad/unverifiable or evidence conflict
-- THEN show uncertainty; guide manual reconciliation, no verification claim/silent overwrite
+- WHEN absent/bad/unproved provenance or proof clash
+- THEN flag doubt; guide manual fix; no proof claim/silent overwrite
 #### Scenario: Confirm an ordinary legacy upgrade
-- WHEN confirmed manifest-only pre-provenance upgrade
-- THEN upgrade runtime; provenance stays absent
+- WHEN manifest-only legacy upgrade approved
+- THEN update runtime; no provenance
 #### Scenario: Establish a legacy baseline separately
 - WHEN preview pins installed skill version/deterministic manifest/rev, checks runtime-only ownership/hashes/candidate paths vs vault bytes
-- THEN non-runtime starters (README.md/_meta/voice.md etc.) unmanaged/user-owned even on byte match; keep acknowledged customizations. Need separate candidate confirm/resolved runtime and evidence conflicts/locked package/ownership/vault recheck. Cancel/drift/missing evidence/snapshot change: keep metadata, reconcile/re-preview
+- THEN even identical non-runtime starters (README.md/_meta/voice.md etc.) stay unmanaged/user-owned; keep accepted edits. Need separate candidate consent, resolved runtime/proof clashes, locked package/ownership/vault recheck. Cancel/drift/proof gap/snapshot change: keep metadata, reconcile/re-preview
 #### Scenario: Reconcile a customized legacy starter document
-- WHEN proved clean owned runtime/acknowledged README.md edits/separate preview confirm
-- THEN establish baseline; keep unmanaged bytes; cancel/unresolved runtime drift keeps prior metadata
+- WHEN clean owned runtime proved, README.md edits accepted, separate preview consent
+- THEN set baseline; keep unmanaged bytes; cancel/unresolved drift keeps metadata
 #### Scenario: Deterministic baseline revision
-- WHEN same bytes/varied FS order
-- THEN versioned canonical manifest a.txt=alpha+LF, z.txt=zeta+LF gives 8cb41043e24a3c74a0ed7e06e2fdb6af954132fcf5a7770bf7205227f8faa3d5
+- WHEN same bytes, FS order varies
+- THEN versioned canonical a.txt=alpha+LF, z.txt=zeta+LF manifest: 8cb41043e24a3c74a0ed7e06e2fdb6af954132fcf5a7770bf7205227f8faa3d5
 #### Scenario: Upgrade updates provenance
-- WHEN confirmed upgrade/proved provenance/preview + source recheck pass
-- THEN record new proved baseline/upgrade time; failure bars migration success claim
+- WHEN approved upgrade, proved provenance, preview/source recheck pass
+- THEN log proved baseline/upgrade time; failure bars success
 
 ### Requirement: Guide authorized bootstrap and migration
-Wiki skill SHALL ship portable executable bootstrap/migration guidance; ops guide: copyable prompts state authority
+Wiki SHALL ship portable runnable bootstrap/migration guide; copyable ops prompts specify grants
 #### Scenario: Bootstrap multiple projects
-- WHEN via bootstrap guide
-- THEN preview/confirm vault writes, register/opt-in config; separate target preview/Operator grant; local/optional online checks
+- WHEN using setup guide
+- THEN preview/confirm vault edits, register/opt-in config; separate target preview/Operator grant; local/optional online checks
 #### Scenario: Migrate a customized vault
-- WHEN via upgrade guide
-- THEN check baseline/dry-run drift; guide manual merges/checks; keep custom files/briefs/decisions/private bindings
+- WHEN upgrade guide used
+- THEN check baseline/dry-run drift; guide manual merges/tests; keep custom files/briefs/decisions/private bindings
 #### Scenario: Copy a prompt
-- WHEN either prompt copied
-- THEN separate vault/repo previews/Operator grants; display grants no writes
+- WHEN prompt copied
+- THEN separate vault/repo previews/Operator grants; display grants nothing
 
 ### Requirement: Preserve customization in baseline-aware upgrades
-Lifecycle SHALL refuse unsafe upgrades, keep content across preview/write
+Upgrades SHALL bar unsafe edits, keep data through preview/write
 #### Scenario: Modified or unowned content
-- WHEN modified/unowned managed content/unsafe path
-- THEN flag conflict, bar overwrite, keep data, guide reconciliation
+- WHEN edited/unowned managed file or unsafe path
+- THEN flag clash, bar overwrite, keep data, guide repair
 #### Scenario: Changes after preview
 - WHEN proved baseline/source/target drift post-preview/pre-write
-- THEN fail closed; retain changed content/prior provenance
+- THEN fail closed; keep edits/prior provenance
 
 ### Requirement: Verify hosted wiki bootstrap assets
-Static/versioned distributions SHALL ship POSIX/PowerShell installers checking canonical ZIP pre-extraction/execution
+Static/versioned releases SHALL ship POSIX/PowerShell installers checking canonical ZIP pre-extraction/use
 #### Scenario: Install from Pages or a pinned release
-- WHEN supported platform: default source/valid vX.Y.Z pin/explicit base URL
-- THEN Node 22+/Git check; off-target stage delivery-wiki-starter.zip/checksums; one exact SHA-256 match gates private scratch extraction; use canonical runtime
+- WHEN supported OS: default/valid vX.Y.Z pin/explicit base URL
+- THEN check Node 22+/Git; stage delivery-wiki-starter.zip/checksums off-target; one exact SHA-256 match gates private scratch extraction; canonical runtime
 #### Scenario: Reject invalid prerequisites or assets
-- WHEN bad prereqs, missing/bad/ambiguous checksum entry, digest mismatch or unsafe ZIP path
-- THEN actionable error; no target writes/downloaded execution; absent/mismatched checksum: no extraction
+- WHEN bad prereqs, absent/bad/ambiguous checksum, hash mismatch or unsafe ZIP path
+- THEN actionable error; no target edits/download execution; absent/wrong hash bars extraction
 #### Scenario: Preview and authorize a fresh vault
-- WHEN supported flags/env/interactive settings
-- THEN resolve target; canonical init dry-run preview: Git init/hooks/first project. Preview-bound explicit consent/affirmative option gates writes. Dry run/refusal/absent unconfirmed input keeps target
+- WHEN supported flags/env/prompts
+- THEN resolve target; preview canonical init dry-run (Git init/hooks/first project); explicit preview consent/affirmative option gates writes; dry run/refusal/no consent keeps target
 #### Scenario: Configure hooks and register a first project
-- WHEN authorized bootstrap: project key/repo ID/checkout root/optional provider host
-- THEN canonical preview/register; separate target onboarding grant; proved vault-local core.hooksPath only if enabled/compatible; reject incomplete tuple pre-write; no-hooks keeps config
+- WHEN approved: project key/repo ID/checkout root/optional provider host
+- THEN canonical preview/register; separate target grant; proved vault-local core.hooksPath only if enabled/compatible; bar partial tuple pre-write; no-hooks keeps config
 
 ### Requirement: Provide a canonical npm bootstrap entry point
-Workflow SHALL ship self-contained Node 22+ ESM @grewety/delivery-wiki: delivery-wiki executable/exact canonical scaffold/runtime
+Workflow SHALL ship standalone Node 22+ ESM @grewety/delivery-wiki: delivery-wiki CLI/exact canonical scaffold/runtime
 #### Scenario: Run the CLI from a packed tarball
-- WHEN Linux/macOS/Windows npm
-- THEN support init/project-add/upgrade/doctor/reconcile/view/--version/--help; bundle needs no Pages/shell installer/PowerShell; hosted npm-free
+- WHEN npm on Linux/macOS/Windows
+- THEN init/project-add/upgrade/doctor/reconcile/view/--version/--help; no Pages/shell installer/PowerShell needed; hosted npm-free
 #### Scenario: Match the hosted and native scaffolds
-- WHEN hosted installer/npm preview/init equivalent fresh vaults
-- THEN canonical preview/confirm/exclusive create; ignored _meta/local.md, bar unsafe paths/collisions; equal accepted inputs/clocks: byte-identical hosted/npm/standalone vaults/provenance
+- WHEN hosted/npm preview/init matching new vaults
+- THEN canonical preview/consent/exclusive create; ignored _meta/local.md, bar unsafe paths/clashes; same inputs/clocks: byte-identical hosted/npm/standalone vaults/provenance
 
 ### Requirement: Give each wiki onboarding topic a canonical owner
-Repo SHALL document bootstrap routes; wiki skill owns portable standalone flow
+Repo SHALL cover bootstrap routes; wiki skill owns portable standalone flow
 #### Scenario: Choose a bootstrap route and continue onboarding
-- WHEN repo README entry
-- THEN shell/PowerShell/npm quick starts, download-and-inspect/project-add/doctor/reconcile. Getting-started: stages; ops: coordination/authority; wiki runbook: flags/preview/confirm/upgrades/baseline setup/offline checks. Sync package-relative guidance/checked examples/wiki skill/bundle pins; separate local checks/live publication proof
+- WHEN entering via README
+- THEN shell/PowerShell/npm starts, download-inspect/project-add/doctor/reconcile. Getting-started: stages; ops: coordination/grants; wiki runbook: flags/preview/consent/upgrades/baseline setup/offline checks. Sync package-relative guide/tested examples/wiki skill/bundle pins; separate local checks/live release proof
 
 ### Requirement: Verify portable wiki checkout identity
-Wiki SHALL equate canonical Windows aliases, separate access denial/repo mismatch, keep both endpoints on bounded transient rename retries
+Wiki SHALL equate canonical Windows aliases, separate denial/mismatch, keep endpoints on bounded transient rename retries
 #### Scenario: Equivalent registered paths
-- WHEN Windows Git/OS differ: drive case/separators/8.3 vs long paths
-- THEN accept short/long Git/binding canonical equivalents; bar link/junction traversal; check Git root/expected origin
+- WHEN Git/OS vary by drive case/separators/8.3 vs long
+- THEN accept canonical Git/binding aliases; bar links/junctions; check Git root/expected origin
 #### Scenario: Equivalent registered path during project registration
-- WHEN registering Windows 8.3 vault/equivalent checkout alias
-- THEN bar self-binding, accept equivalent binding idempotently; keep private binding bytes
+- WHEN registering 8.3 vault/equivalent alias
+- THEN bar self-binding; accept match without changing private bytes
 #### Scenario: Denied access
-- WHEN FS/Git denies bound checkout access
-- THEN report denial, claim no mismatch
+- WHEN FS/Git denies checkout access
+- THEN report denial, no mismatch
 #### Scenario: Transient or persistent rename failure
-- WHEN Windows untracked move: transient EPERM/EBUSY/EACCES
-- THEN bounded retries; keep collision checks/atomic replace; report persistent failure, claim no completion
+- WHEN Windows untracked move: EPERM/EBUSY/EACCES
+- THEN bounded retries, collision checks/atomic replace; flag exhaustion, no success
 
 ### Requirement: Diagnose pre-dispatch readiness offline
-Doctor SHALL flag missing Git author ID/deps, separate offline auth skip/online checks; opt-in readiness lint: unusable scope/unsequenced Next skill/capability overlap
+Doctor SHALL flag absent Git author/deps, separate offline auth skip/online checks; opt-in lint: bad scope/unsequenced Next skill/capability overlap
 #### Scenario: Fresh host
-- WHEN effective Git name/email unset or declared deps lack node_modules
-- THEN flag missing ID/deps pre-dispatch
+- WHEN effective Git name/email unset or deps lack node_modules
+- THEN flag gaps pre-dispatch
 #### Scenario: Conflicting next briefs
-- WHEN doctor/wave-plan lint: dep-independent Next skill/capability overlap
-- THEN warn pair/overlap; separate absent path vs declared new file with existing parent
+- WHEN doctor/wave-plan lint: independent Next skill/capability clash
+- THEN warn pair/overlap; distinguish absent path vs new file declared under existing parent
 #### Scenario: Shared category file
-- WHEN disjoint Next briefs share category file (`skills/<domain>/AGENTS.md` example)
-- THEN file overlap only, no skill package overlap
+- WHEN disjoint Next share category file (e.g. `skills/<domain>/AGENTS.md`)
+- THEN file overlap only, no package clash
 #### Scenario: No online opt-in
-- WHEN reconcile/doctor/overlap-check lack online opt-in
-- THEN no network; doctor reports auth skip (no gh), suggests --online
+- WHEN reconcile/doctor/overlap-check default
+- THEN no network; doctor flags auth skip (no gh), suggests --online
 #### Scenario: Offline baseline object is missing
-- WHEN offline partial-clone doctor lacks tracked baseline blob
-- THEN unverifiable baseline; no Git transport
+- WHEN partial clone lacks tracked baseline blob
+- THEN offline doctor: unproved baseline; no Git transport
 #### Scenario: Requested GitHub authentication check
 - WHEN doctor --online
-- THEN gh auth status success or actionable error/startup warning
+- THEN gh auth status success/actionable error/startup warning
 #### Scenario: Online option discoverability
 - WHEN doctor/reconcile help
 - THEN list --online
 
 ### Requirement: Distinguish machine paths from prose
-Wiki hygiene SHALL flag machine-local absolute paths, allow slash-separated prose
+Hygiene SHALL flag local absolute paths, allow slash-separated prose
 #### Scenario: Prose and paths
-- WHEN doc: client/home/settings prose & absolute user/home/mount path
+- WHEN client/home/settings prose + absolute user/home/mount path
 - THEN flag only absolute path
 
 ### Requirement: Coordinate parallel changes through Git
-Guide SHALL cover change worktrees/clean primary/Git-proved lane/companion rebases; issues/PRs observational, progress only in OpenSpec tasks
+Guide SHALL cover change trees/clean primary/Git-proved lane/companion rebases; issues/PRs observers, progress only in OpenSpec tasks
 #### Scenario: Concurrent wiki lane updates
-- WHEN disjoint brief moves/shipments on shared remote
-- THEN refresh/rebase pre-lane edit; expected HEAD detects stale updates; ambiguity bars success for either
+- WHEN disjoint moves/ships share remote
+- THEN refresh/rebase pre-edit; expected HEAD catches stale writes; doubt bars either success
 
 ### Requirement: Protected brief claim leases
-Wiki SHALL store public-identity claim records/authors/committers at `claims/<change_id>/<epoch>-<nonce>-<seq>.json` on canonical wiki remote refs/heads/claims; max (epoch, seq) wins
+Wiki SHALL store public-ID claims/authors/committers at `claims/<change_id>/<epoch>-<nonce>-<seq>.json` on canonical remote refs/heads/claims; max (epoch, seq) wins
 #### Scenario: Verify protection
-- WHEN claim pre-write/online protection check
-- THEN gh api proves protected:true, `target: branch`, `enforcement: active` rulesets, matching conditions.ref_name.include/exclude, effective deletion/non_fast_forward, no required checks/PRs, bypass_actors:[], current_user_can_bypass:never; non-GitHub/incomplete proof: pending-unverifiable
+- WHEN pre-claim write/online protection check
+- THEN gh api proves protected:true, `target: branch`, `enforcement: active` rulesets, matching conditions.ref_name.include/exclude, effective deletion/non_fast_forward, no required checks/PRs, bypass_actors:[], current_user_can_bypass:never; non-GitHub/gaps: pending-unverifiable
 #### Scenario: An append competes for the ledger tip
 - WHEN acquire/renew/steal/revoke/release/GC loses remote append CAS
-- THEN bounded jitter retry only on unchanged change path; same-change contention claim-lost; keep records/terminal events
+- THEN bounded jitter retry only if change path unchanged; same-change race: claim-lost; keep records/terminal events
 #### Scenario: A holder resumes after a lost acknowledgment
-- WHEN private Git common-dir checkpoint replay, exact nonce/epoch
-- THEN adopt uncertain push only if observed tip=pending OID; audit intervening change commits; foreign append/rewrite/missing held record: claim-lost
+- WHEN private Git common-dir replay, exact checkpoint nonce/epoch
+- THEN adopt uncertain push only at observed tip=pending OID; audit intervening change commits; foreign append/rewrite/lost record: claim-lost
 #### Scenario: A lease is observed or renewed
-- WHEN record check/eligible renewal, custody unchanged
-- THEN enforce schema/time order/versioned TTLs: 2h working/publication, <=24h blocked. Independent remote clock/15min skew/explicit override if absent; Supervisor checks <=30m apart; failed renewals at risk until expiry
+- WHEN record check/eligible renewal, custody intact
+- THEN check schema/time order/versioned TTLs: 2h working/publication, <=24h blocked. Independent remote clock/15min skew/explicit override if absent; Supervisor checks <=30m apart; failed renewals at risk until expiry
 #### Scenario: A claim needs recovery
-- WHEN claim expiry in Now/after unpublished shipment, revoke or Now end with push/open PR
-- THEN require operator card bound to observed OID/successor/branch/PR; log/recover pushes, reuse open PRs, rebuild local proof; auto-replace/log only expired Parked/Later/Next leases without in-flight work
+- WHEN expiry in Now/after unpublished shipment, revoke or Now end with push/open PR
+- THEN need operator card bound to seen OID/successor/branch/PR; log/recover pushes, reuse open PRs, rebuild local proof; auto-replace/log only expired Parked/Later/Next leases without in-flight work
 
 ### Requirement: Roster-backed custody and publication
-Wiki SHALL verify roster handles/brief owner on canonical default branch; Supervisor renews for holder; Drivers cannot claim
+Wiki SHALL check roster handles/brief owner on canonical default branch; Supervisor renews for holder; no Driver claims
 #### Scenario: Ownership or lane changes
-- WHEN create/move/ship brief or change owner
-- THEN roster-check new owners, skip Shipped/unowned Later; bar direct Next/Now creation. Move/ship need live matching custody/local CAS; Later exit needs operator-confirmed bootstrap. wiki-check/pre-commit compare staged/working owners to `git show <shared-ref>:<path>`; need proved matching custody or bound operator card
+- WHEN create/move/ship/owner edit
+- THEN roster-check new owners except Shipped/unowned Later; bar direct Next/Now creation. Move/ship need matching live custody/local CAS; Later exit needs operator-confirmed bootstrap. wiki-check/pre-commit compare staged/working owners to `git show <shared-ref>:<path>`; need matching custody proof or bound operator card
 #### Scenario: Dependencies and publication change
-- WHEN claim admission/promotion/shipment/dependent dispatch
-- THEN transitive deps: valid shipped brief on shared main, proved merges or proved explicit absence of declared PRs, shipped commit reachable from target default branch. Missing/duplicate/cyclic/unverifiable proof pending, proved regression dependency-blocked; allow renew/release; publication-pending until proved; refuse published-work claims
+- WHEN claim admission/promotion/ship/dependent dispatch
+- THEN transitive deps need valid shipped brief on shared main, proved merges or explicit proof of no declared PRs, shipped commit reachable from target default branch. Missing/duplicate/cyclic/unproved: pending; proved regression: dependency-blocked; allow renew/release; publication-pending until proved; bar published-work claims
 #### Scenario: An authorized publication is imminent
-- WHEN imminent wiki/product push/PR merge
-- THEN recheck custody/deps online now; refuse lost/unverifiable custody
+- WHEN wiki/product push/PR merge due
+- THEN recheck custody/deps online now; bar lost/unproved custody
 
 ### Requirement: Claim observations and refusals
-Expose brief-claim/canonical remote single-branch mirror: explicit coverage/time. Online paths SHALL use separate networked runner
+Expose brief-claim/canonical remote single-branch mirror with explicit coverage/time. Online paths SHALL use separate network runner
 #### Scenario: Read commands inspect custody
 - WHEN reconcile/doctor/overlap-check/recap/wave-plan
-- THEN default mirrors; opt-in online refresh only; ledger/target proof fresh 15min. Separate fresh absence/partial evidence; report foreign path appends/expired wave claims/stale recaps; exclude live foreign claims
+- THEN default mirrors; online opt-in refresh only; ledger/target proof fresh 15min. Separate fresh absence/partial proof; flag foreign path appends/expired wave claims/stale recaps; omit live foreign claims
 #### Scenario: A command refuses
-- WHEN ordered admission/CAS-loss readback refuses
+- WHEN ordered admission/CAS-loss readback fails
 - THEN proved pre-admission publication: already-published 1; else claimed 2, foreign-claim 3, owner-mismatch 4, pending-unverifiable 5, dependency-blocked 6, ttl-invalid 7, cas-conflict 8, claim-lost 9 or needs-operator-card 10. Keep briefs/commits/ledger
 
 ### Requirement: Ship a complete modular wiki runtime
-Include all internal modules in skill/npm/starter vault. Scripts SHALL be ≤50,000 B (warn at 46,000 B). Wiki skill ≤38 files
+Include all internal modules in skill/npm/starter vault. Scripts SHALL be ≤50,000 B (warn at 46,000 B). Wiki skill ≤42 files
 #### Scenario: Exercise a packaged runtime
-- WHEN supported distribution init then wiki command
-- THEN all extracted modules; keep flags/output/exit codes/path validation
+- WHEN packaged init then wiki command
+- THEN all modules present; keep flags/output/exit codes/path checks
 #### Scenario: Preview an upgrade from the previous runtime inventory
-- WHEN proved vault has prior inventory
-- THEN recognize it, preview added managed modules, reconcile unowned conflicts pre-write
+- WHEN prior inventory proved
+- THEN accept, preview new managed modules, resolve unowned clashes pre-write
 
 ### Requirement: Offline host discovery
-Wiki/npm CLIs SHALL report versioned local inventory: tool/multiplexer/SSH agent presence/project registry/standalone defaults/private-note compliance/verification. Read-only/offline; bounded direct version calls, sanitized host config summary only
+Wiki/npm CLIs SHALL report versioned local inventory: tools/multiplexers/SSH agent/project registry/standalone defaults/private-note compliance/checks. Read-only/offline; bounded direct version calls, sanitized host config summary only
 #### Scenario: Inspect a local vault
-- WHEN operator runs env-probe --json
-- THEN schema v1/null workspace/per-project worktree policy; no bindings from tracked/linked private notes; version-proved Worktrunk/Herdr plugin presence; skip WindowsApps aliases
+- WHEN env-probe --json
+- THEN schema v1/null workspace/project worktree policies; no bindings from tracked/linked private notes; prove Worktrunk/Herdr plugins by version; skip WindowsApps aliases
 
 ### Requirement: Agent-guided private onboarding
-Wiki package SHALL guide proposals by observed capabilities, keep binding frontmatter, require body approval; recheck ignore/index/path safety pre-write
+Wiki SHALL guide proposals by observed capabilities, keep binding frontmatter, require body approval; recheck ignore/index/path safety pre-write
 #### Scenario: Review an onboarding proposal
 - WHEN agent proposes private-note edit
-- THEN show operator diff/missing capabilities/pending verification pre-write
+- THEN show operator diff/capability gaps/pending checks pre-write
 
 ### Requirement: Configuration overview
-CLI SHALL summarize confirmed init config; on-demand detail: provenance/hooks/project pointers/local env/note compliance/optional workspaces/offline checks
+CLI SHALL recap confirmed init config; detail on request: provenance/hooks/project links/local env/note compliance/optional workspaces/offline checks
 #### Scenario: Finish initializing a vault
-- WHEN approved init writes
+- WHEN init writes
 - THEN brief Configuration Overview Report + detail command
 
 ### Requirement: Optional workspace onboarding
-Version 1 inventory SHALL show bounded read-only Orca/Herdr observations/product worktree policy. Setup needs operator opt-in, separate target confirmation
+V1 inventory SHALL show bounded read-only Orca/Herdr data/product worktree policy. Setup needs operator opt-in, separate target consent
 #### Scenario: An optional runtime is unavailable
-- WHEN optional runtime absent/offline/inaccessible
-- THEN vault/project evidence; keep runtime state
+- WHEN runtime absent/offline/inaccessible
+- THEN vault/project proof; keep runtime state
 #### Scenario: An operator chooses workspace setup
 - WHEN operator opts in after private binding review
-- THEN keep wiki primary; preview each product owner/hook pre-target edit
+- THEN keep wiki primary; preview each product owner/hook pre-edit
 
 ### Requirement: Private portfolio scheduling
-Portfolio SHALL rank urgency/loop priority/dispatch staleness. Broken main CI: prioritize marked recovery only. Global cap counts Now briefs; keep same-repo overlap checks. Private rolling budgets warn/pause; consecutive failures quarantine until reset/pass
+Portfolio SHALL rank urgency/loop priority/dispatch age. Broken main CI: favor marked recovery only. Global cap counts Now; keep repo overlap checks. Private rolling budgets warn/pause; consecutive failures quarantine until reset/pass
 #### Scenario: An affected project is isolated
-- WHEN invalid ledger/project paused/quarantined
+- WHEN bad ledger/paused/quarantined project
 - THEN exclude affected work; read-only plan healthy repos
 
 ### Requirement: Offline portfolio observations
-Wiki SHALL check pause/checkout/budgets/circuits pre-advice on eligible Next dispatch. Idle: measure/dedupe deterministic signals; only explicit bounded writes MAY stage qualifiers in Later. Digest SHALL show shipped IDs/measured deltas/budgets/circuits/pending decisions, no private text
+Wiki SHALL check pause/checkout/budgets/circuits pre-advice on eligible Next dispatch. Idle: measure/dedupe deterministic signals; only explicit capped writes MAY stage qualifiers in Later. Digest SHALL list shipped IDs/measured deltas/budgets/circuits/pending decisions, no private text
 #### Scenario: An idle scheduler reads the heartbeat
-- WHEN no eligible Next brief
-- THEN no-op/0 model calls; explicit online authority for network reads
+- WHEN no eligible Next
+- THEN no-op/0 model calls; network reads need explicit online grant
 #### Scenario: An operator requests a digest
-- WHEN daily/weekly digest requested
-- THEN stdout ledger; dated vault log only with explicit write authority
+- WHEN daily/weekly digest
+- THEN stdout ledger; dated vault log only by explicit write grant
 
 ### Requirement: Trusted public GitHub issue intake
-Intake SHALL offer read-only offline replay/opt-in live; verify project approver account pins; require trusted current label event or unedited approval comment at/after latest issue edit; match supplied hash prefix to canonical title+body SHA-256; issue text: sanitized display data only.
+Intake SHALL offer offline read-only replay/opt-in live; check project approver account pins; need trusted current label event or unedited approval comment at/after last edit; match hash prefix to canonical title+body SHA-256; issue text: sanitized display data only.
 
 #### Scenario: Approve an actionable issue
 
-- WHEN pinned maintainer approves open actionable issue; live rev matches evidence
-- THEN write MAY create Ready Next brief: issue URL/exact source hash
+- WHEN pinned maintainer approves open actionable issue; live rev matches proof
+- THEN write MAY create Ready Next brief with issue URL/exact hash
 
 #### Scenario: Quarantine unverified or sparse intake
 
-- WHEN unverified approval, replay, active trusted hold or absent concrete details and approved scope
-- THEN writes SHALL keep new briefs in Later; distinguish missing details from triage
+- WHEN approval unproved, replay, active trusted hold or missing details and approved scope
+- THEN writes SHALL keep new briefs in Later; separate detail gaps from triage
 
 #### Scenario: Preserve bindings and reject stale promotion
 
-- WHEN bound issue closed/held or live hash mismatches brief pin
-- THEN intake SHALL report condition, preserve brief
-- AND promotion/wave selection SHALL require current live eligibility
+- WHEN bound issue closed/held or live hash off pin
+- THEN intake SHALL report cause, keep brief
+- AND promotion/wave selection SHALL require live eligibility
 
 #### Scenario: Bound intake writes
 
-- WHEN eligible issues exceed requested cap
+- WHEN eligible issues exceed cap
 - THEN intake SHALL create <= cap new invariant-named brief files, keep existing issue bindings
