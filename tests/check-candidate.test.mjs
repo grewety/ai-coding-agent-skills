@@ -1349,23 +1349,32 @@ test("Pages parity source passes the sink check and a direct dynamic read fails"
 
 test("SKILL.md caps count UTF-8 bytes and keep the Delivery ratchet silent", async t => {
   const { repo, put } = await fixture(t);
-  for (const [name, size, outcome] of [
-    ["example", 20_399, "pass"],
-    ["example", 20_400, "warn"],
-    ["example", 24_000, "warn"],
-    ["example", 24_001, "fail"],
-    ["openspec-delivery", 30_154, "pass"],
-    ["openspec-delivery", 30_155, "fail"],
-  ]) {
+  const putSkill = async (name, size) => {
     const file = `skills/workflows/${name}/SKILL.md`;
     const start = `---\nname: ${name}\ndescription: Fixture.\nversion: 1.0.0\n---\nCafé\n`;
     await put(file, start + "x".repeat(size - Buffer.byteLength(start)));
+    return file;
+  };
+  for (const [name, size, outcome] of [
+    ["example", 24_000, "warn"],
+    ["example", 20_399, "pass"],
+    ["example", 20_400, "warn"],
+    ["openspec-delivery", 30_154, "pass"],
+    ["example", 24_001, "fail"],
+    ["openspec-delivery", 30_153, "slack"],
+    ["openspec-delivery", 30_155, "fail"],
+  ]) {
+    const file = await putSkill(name, size);
+    const paired = size === 24_000;
+    if (paired) await putSkill("openspec-delivery", 30_154);
     const result = report();
     const packages = await discoverSkillPackages({ root: repo });
-    await inspectPackages(repo, packages.filter(pkg => pkg.name === name), result);
+    if (paired) assert.ok(packages.some(pkg => pkg.name === "openspec-delivery"));
+    await inspectPackages(repo, paired ? packages : packages.filter(pkg => pkg.name === name), result);
     const message = `${file}: ${size}/${name === "example" ? 24000 : 30154} bytes`;
     assert.deepEqual(result.warnings, outcome === "warn" ? [message] : []);
-    assert.deepEqual(result.failures, outcome === "fail" ? [message] : []);
+    const slack = message + ". Lower the ratchet to 30153 bytes in the same change.";
+    assert.deepEqual(result.failures, outcome === "slack" ? [slack] : outcome === "fail" ? [message] : []);
   }
 });
 
@@ -1413,7 +1422,7 @@ test("package checks enforce file, character and byte boundaries and resolve tra
 test("Delivery preflight limits include unpublished regular files and all script types", async t => {
   const { repo, put } = await fixture(t);
   const delivery = "skills/workflows/openspec-delivery";
-  await put(delivery + "/SKILL.md", "---\nname: openspec-delivery\ndescription: Delivery fixture.\nversion: 1.0.0\n---\n\nDelivery fixture.\n");
+  await put(delivery + "/SKILL.md", "---\nname: openspec-delivery\ndescription: Delivery fixture.\nversion: 1.0.0\n---\n\nDelivery fixture.\n".padEnd(30_154));
   await put(delivery + "/scripts/change-guard.mjs", " ".repeat(50_000));
   await put(delivery + "/scripts/probe.py", " ".repeat(55_000));
   for (let index = 0; index < 46; index++) await put(delivery + `/assets/file-${index}.txt`, "fixture");

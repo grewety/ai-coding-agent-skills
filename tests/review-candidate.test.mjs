@@ -14,9 +14,10 @@ import assert from "node:assert/strict";
 import { packetize, parseStrictJson } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { auditClaudeStream, auditPiStream } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { piReviewer } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-role-adapters.mjs";
-import { admitReceipt, reviewPrompt, receiptContext, directPacketPrompt, packetIdentity, verifyDirectPacket }
+import { admitReceipt, reviewPrompt, receiptContext, directPacketPrompt, packetIdentity, verifyDirectPacket,
+  legacyReviewArtifacts, legacyReviewStatus, ReceiptFramingError }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
-import { invocation } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { createDirectPacket, invocation } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { convergencePacket, startConvergenceReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 import { autoDetachedWorkspace, deduplicateAttachments } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { ledgerIdentity, reviewSpendScope, writeReviewAdmission } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
@@ -462,6 +463,71 @@ test("planning lenses preserve pre-rubric bytes, candidate prompts and receipt f
   assert.deepEqual(current.split("\n").slice(-5), previous.split("\n").slice(-5));
 });
 
+test("Hermes and Pi approach launches retain the rubric and replay earlier inventories", () => {
+  for (const client of ["hermes", "pi"]) {
+    for (const identity of [{}, { containmentTier: "a", osDriver: "linux-bwrap" }]) {
+      const expect = { ...identity, requestSha256: hash("request"), exportSha256: hash("export") };
+      const observed = { phase: "complete", runtime: { client }, sessions: ["probe", "packet"],
+        native: Buffer.from("report"), receipts: [], captures: [], upstream: [] };
+      const artifacts = (status, mode = "approach") =>
+        legacyReviewArtifacts("attempt", { mode }, expect, {}, observed, status);
+      const current = artifacts();
+      const status = legacyReviewStatus("attempt", expect, identity, 2, current, current.resultBytes, Buffer.from("request"));
+      assert.equal(status.planningRubric, "lenses-v1");
+      assert.equal(JSON.parse(current.files["launch.json"]).planningRubric, "lenses-v1");
+      assert.deepEqual(artifacts(status).files, current.files);
+      const old = artifacts({});
+      assert.deepEqual(old.resultBytes, current.resultBytes);
+      assert.deepEqual(old.files["receipt.json"], current.files["receipt.json"]);
+      assert.deepEqual(old.files["launch.json"], identity.osDriver ? jsonBytes({ schemaVersion: 1, ...identity,
+        requestSha256: expect.requestSha256, runtime: observed.runtime, exportSha256: expect.exportSha256,
+        sessions: observed.sessions }) : undefined);
+      assert.throws(() => artifacts(status, "candidate"), /Invalid planning rubric/);
+      assert.throws(() => artifacts({ planningRubric: "unknown" }), /Invalid planning rubric/);
+    }
+  }
+});
+
+test("legacy replay preserves sealed approach evidence before and after lenses-v1", () => {
+  const request = { mode: "approach" };
+  const requestBytes = Buffer.from("request");
+  const identity = { containmentTier: "a", osDriver: "linux-bwrap" };
+  const bound = { schemaVersion: 1, ...identity, requestSha256: hash(requestBytes) };
+  const expect = { ...bound, exportSha256: hash("export"), configurationSha256: hash("config"), model: "fixture" };
+  const sessions = ["probe", "packet"];
+  const receipts = [{ receipt: { verdict: "clean" }, admission: { action: "ready" } }];
+  const native = Buffer.from("report\n");
+  const describe = ([name, bytes]) => ({ path: path.join("attempt", name), sha256: hash(bytes), bytes: bytes.length });
+  const resultBytes = jsonBytes({ ...bound, mode: "approach", phase: "complete", native: receipts[0].receipt,
+    approachAction: "ready", report: describe(["report.md", native]) });
+  for (const client of ["hermes", "pi"]) {
+    const runtime = { client };
+    const observed = { phase: "complete", runtime, sessions, native, receipts, captures: [], upstream: [] };
+    for (const rubric of [{}, { planningRubric: "lenses-v1" }]) {
+      // Construct retained bytes independently of the replay serializers.
+      const files = {
+        "launch.json": jsonBytes({ ...bound, runtime, exportSha256: expect.exportSha256, sessions, ...rubric }),
+        "receipt.json": jsonBytes({ ...bound, configurationSha256: expect.configurationSha256,
+          exportSha256: expect.exportSha256, packets: receipts }),
+        "report.md": native,
+      };
+      const inventory = { ...files, "request.md": requestBytes, "result.json": resultBytes };
+      const statusBytes = jsonBytes({ ...expect, phase: "complete", count: 2, ...rubric, sessions,
+        captures: [], deliveryAccepted: false, files: Object.entries(inventory).map(describe) });
+      const status = JSON.parse(statusBytes);
+      const replay = legacyReviewArtifacts("attempt", request, expect, {}, observed, status);
+      assert.deepEqual(replay.files, files);
+      assert.deepEqual(replay.resultBytes, resultBytes);
+      assert.deepEqual(jsonBytes(legacyReviewStatus("attempt", expect, identity, status.count, replay,
+        replay.resultBytes, requestBytes)), statusBytes);
+      const entries = ["raw", "status.json", ...Object.keys(inventory)];
+      const summary = replayChecks.legacyReplayResult(entries, request, status, replay);
+      assert.equal(summary.phase, "complete");
+      assert.deepEqual(summary.approach, receipts[0].admission);
+    }
+  }
+});
+
 test("offline approach replay binds the rubric version to the invocation digest", () => {
   const session = randomUUID();
   const request = { mode: "approach", session };
@@ -470,15 +536,19 @@ test("offline approach replay binds the rubric version to the invocation digest"
   const files = new Map([["plan/a", Buffer.from("plan")]]);
   const prepared = { manifest: { packets: [{ paths: ["plan/a"] }], files: [{ name: "plan/a" }] }, files };
   const proofLevel = "receipt-only";
-  const replay = (legacy, marker) => {
+  const makeLaunch = (legacy, marker, session = request.session) => {
     const prompt = directPacketPrompt(request, {}, prepared, 0, session, reviewer, undefined, proofLevel, false, legacy);
     const { fingerprint } = invocation({ config: { reviewer, proofLevel }, session, prompt, files,
       cwd: "packet", promptFile: "packet-prompt.txt", environmentRootsSha256: runtime.environmentRootsSha256 });
-    const launch = { schemaVersion: 1, packet: 1, ...packetIdentity(prepared, 0, session), runtime,
+    return { schemaVersion: 1, packet: 1, ...packetIdentity(prepared, 0, session), runtime,
       invocationSha256: fingerprint, backend: "fixture", timeoutMs: 1000, ...marker,
       before: null, after: null, exportBefore: false, exportAfter: false, copyBefore: false, copyAfter: false,
       process: { code: 1, signal: null, outcome: "exit", quiescent: true }, diagnostic: "client-failed" };
-    return verifyDirectPacket({ request, context: {}, prepared, index: 0, launch, stdout: Buffer.alloc(0), runtime, proofLevel });
+  };
+  const replay = (legacy, marker, mode = "approach") => {
+    const launch = makeLaunch(legacy, marker);
+    return verifyDirectPacket({ request: { ...request, mode }, context: {}, prepared, index: 0, launch,
+      stdout: Buffer.alloc(0), runtime, proofLevel });
   };
   const marker = { planningRubric: "lenses-v1" };
   assert.deepEqual(replay(true, {}), { failure: "client-failed" });
@@ -486,6 +556,18 @@ test("offline approach replay binds the rubric version to the invocation digest"
   assert.throws(() => replay(true, marker), /invocation differs/);
   assert.throws(() => replay(false, {}), /invocation differs/);
   assert.throws(() => replay(false, { planningRubric: "unknown" }), /Invalid planning rubric/);
+  assert.throws(() => replay(false, marker, "candidate"), /Invalid planning rubric/);
+
+  const before = { head: "a".repeat(40), statusSha256: hash("status"), contentSha256: hash("content") };
+  const launch = { ...makeLaunch(false, marker), before, after: before, exportBefore: true, exportAfter: true,
+    copyBefore: true, copyAfter: true, diagnostic: "upstream-rate-limited",
+    diagnosticEvidence: { schemaVersion: 1, kind: "upstream-diagnostic", message: "upstream 429 rate limited" },
+    fallback: { ...makeLaunch(false, marker, randomUUID()), before } };
+  const direct = createDirectPacket({ verifyDirectPacket, ReceiptFramingError, receiptContext: () => ({}) });
+  const fallback = () => direct(request, { runtime, fallbackRuntime: runtime, proofLevel }, prepared, 0, launch, Buffer.alloc(0));
+  assert.deepEqual(fallback(), { failure: "client-failed" });
+  delete launch.fallback.planningRubric;
+  assert.equal(fallback().failure, "invalid-receipt");
 });
 
 test("approach prompt ends with the exact clean charter template", () => {
