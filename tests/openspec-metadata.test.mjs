@@ -127,6 +127,7 @@ test("a named normative switch in the delta preamble stays out of the projected 
   const annotation = "<!-- switch-normative: Example -->";
   const preamble = "# Delta\n\n" + annotation + "\n\n";
   assert.deepEqual(modifiedSpecFailures(before, after, { preamble }), []);
+  assert.deepEqual(modifiedSpecFailures(before, after, { preamble: "<pre>example</pre>\n" + preamble }), []);
   const requirement = "## Requirements\n\n### Requirement: Example\n\n";
   const base = "# Example\n\n" + requirement + before + "\n";
   const delta = preamble + requirement.replace("## Requirements", "## MODIFIED Requirements") + after;
@@ -134,6 +135,9 @@ test("a named normative switch in the delta preamble stays out of the projected 
   for (const invalid of [
     annotation.replace("Example", "Other"), "`" + annotation + "`", "``" + annotation + "``",
     "```md\n" + annotation + "\n```", "~~~\n" + annotation + "\n~~~", "## Purpose\n" + annotation,
+    "    " + annotation, "# Delta\n\n\texample\n    " + annotation,
+    "<pre>" + annotation + "</pre>", '<PRE class="example">\n' + annotation + "\n</PRE>",
+    "<pre\n class='example'>\n" + annotation + "\n</pre>",
   ]) {
     assert.deepEqual(modifiedSpecFailures(before, after, { preamble: invalid + "\n\n" }),
       ["Introduced normative keyword SHALL; use MUST as in the base requirement or add " + annotation]);
@@ -178,6 +182,16 @@ test("modified requirements preserve standalone only counts in each matched bloc
   assert.deepEqual(modifiedSpecFailures(before, before.replace("ONLY changes", "onlyOnce changes")), [expected[1]]);
   assert.deepEqual(modifiedSpecFailures(before, after + "<!-- only --> and `only`"), expected);
   assert.deepEqual(modifiedSpecFailures(before, after + "`<!-- drop-only: Log changes -->`"), expected);
+});
+
+test("renamed scenario comments require an unambiguous match on both sides", () => {
+  const heading = id => "Log <!-- " + id + " -->";
+  const body = ids => ids.map(id => "#### Scenario: " + heading(id) + "\n\n- **THEN** log only changes.\n").join("");
+  const failure = id => "Ambiguous renamed scenario heading: " + heading(id);
+  assert.deepEqual(modifiedSpecFailures(body(["a", "b"]), body(["c", "d"])), [failure("a"), failure("b")]);
+  assert.deepEqual(modifiedSpecFailures(body(["a", "b"]), body(["c"])), [failure("a"), failure("b")]);
+  assert.deepEqual(modifiedSpecFailures(body(["a"]), body(["c", "d"])), [failure("a")]);
+  assert.deepEqual(modifiedSpecFailures(body(["a"]), body(["c"])), []);
 });
 
 test("comment-distinguished scenarios need separate drop-only annotations", () => {

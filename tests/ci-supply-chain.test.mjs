@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { link, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -146,8 +147,22 @@ async function readWorkflow(file) {
   return parseDocument(source).toJS();
 }
 
+function resolveBash() {
+  if (process.platform !== "win32") return "bash";
+  // Git for Windows reports <root>/mingw64/libexec/git-core. Avoid WSL stubs on PATH.
+  const execPath = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
+  const root = path.resolve(execPath, "../../..");
+  for (const dir of ["bin", "usr/bin"]) {
+    const bash = path.join(root, dir, "bash.exe");
+    if (existsSync(bash)) return bash;
+  }
+  throw new Error("Cannot locate Git for Windows Bash relative to " + execPath);
+}
+
+let bash;
 function bashStatus(run, cwd, env) {
-  const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", run], {
+  bash ??= resolveBash();
+  const result = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", run], {
     cwd, env: { ...process.env, ...env }, encoding: "utf8",
   });
   if (result.error) throw result.error;
