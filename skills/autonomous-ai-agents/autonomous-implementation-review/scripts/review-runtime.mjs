@@ -33,7 +33,14 @@ const directDiagnostic = (proc) => {
   return matches.length === 1 ? matches[0][0] : proc.outcome === "exit" ? "client-failed" : proc.outcome;
 };
 
-// Read private cost evidence before receipt projection can reject the stream.
+async function requireUnprivilegedExecutables(executable, python) {
+  const modes = await Promise.all([lstat(executable), lstat(python)]);
+  need(modes.every(({ mode }) => (mode & 0o6000) === 0), "macOS reviewer executables must be unprivileged");
+}
+
+const scratchRemoval = { recursive: true, force: true, maxRetries: 2 };
+const privateScratch = (scratch, excluded) => excluded.every((root) => separate(scratch, root)) && privatePath(scratch);
+
 async function rejectAmbientConfiguration(client, scratch, { SystemRoot }) {
   const names = {
     grok: [".grok", "AGENTS.md"],
@@ -69,24 +76,22 @@ function containedTimeout(limit, deadline) {
 }
 
 export async function observeDirectRuntime(config, excluded, { probe = false, deadline } = {}) {
+  const { client } = config;
   const executable = installedReviewer(config, excluded);
   const python = supervisorCommand(excluded);
   const roots = reviewerEnvironmentRoots(executable, python);
-  if (process.platform === "darwin") {
-    const modes = await Promise.all([lstat(executable), lstat(python)]);
-    need(modes.every(({ mode }) => (mode & 0o6000) === 0), "macOS reviewer executables must be unprivileged");
-  }
+  if (process.platform === "darwin") await requireUnprivilegedExecutables(executable, python);
   const pinFile = () => inspectPinnedFile({ path: executable }, { executable: true, excluded, discover: true });
   const executableSha256 = pinFile().sha256;
   const auth = probe || config.authentication?.home ? null : reviewerAuthVariable(config.reviewer);
-  need(!auth || process.env[auth]?.trim(), `${config.client} requires ${auth ?? "its configured environment credential"} to avoid ambient profile fallback`);
+  need(!auth || process.env[auth]?.trim(), `${client} requires ${auth} to avoid ambient profile fallback`);
   const supervisor = await observeSupervisor(python, excluded);
   const scratch = privateTemporaryDirectory("direct-review-probe-");
   let settled = true;
   try {
-    need(excluded.every((root) => separate(scratch, root)) && privatePath(scratch), "Native CLI help requires a private disposable directory");
+    need(privateScratch(scratch, excluded), "Native CLI help requires a private disposable directory");
     reviewerAuthHome(config, { excluded, scratch });
-    await rejectAmbientConfiguration(config.client, scratch, roots);
+    await rejectAmbientConfiguration(client, scratch, roots);
     const home = path.join(scratch, "home");
     await mkdir(home, { mode: 0o700 });
     const env = reviewerMetadataEnvironment(roots, scratch);
@@ -97,22 +102,22 @@ export async function observeDirectRuntime(config, excluded, { probe = false, de
         { cwd: scratch, timeoutMs, noFork: process.platform === "darwin" });
       settled = proc.quiescent;
       need(proc.outcome === "exit" && proc.quiescent && proc.code === expectedCode,
-        `${config.client} did not settle successfully while reporting native ${label}` +
+        `${client} did not settle successfully while reporting native ${label}` +
         ` (outcome=${proc.outcome ?? "unknown"}, quiescent=${Boolean(proc.quiescent)}, code=${proc.code ?? "null"}` +
         `${proc.signal ? `, signal=${proc.signal}` : ""})`);
       return proc;
     };
-    const label = ({ grok: "grok-build", claude: "claude-code" })[config.client] ?? config.client;
-    const versionArgs = config.client === "grok" ? ["--no-auto-update", "--version"] : ["--version"];
+    const label = ({ grok: "grok-build", claude: "claude-code" })[client] ?? client;
+    const versionArgs = client === "grok" ? ["--no-auto-update", "--version"] : ["--version"];
     const version = reportedVersion((await metadata(versionArgs, "version")).stdout.toString("utf8"), label);
-    need(version, "Unable to bind native version for " + config.client);
+    need(version, "Unable to bind native version for " + client);
     const { args, flags } = reviewerHelp(config.reviewer, version, config.proofLevel);
     const help = (await metadata(args, "help")).stdout.toString("utf8");
     const supported = new Set(help.match(/(?<![\w-])--[\w-]+/g));
-    const claudeProbe = probe && config.client === "claude";
+    const claudeProbe = probe && client === "claude";
     const required = claudeProbe ? [...flags, "--max-budget-usd"] : flags;
     const missing = required.filter((flag) => !supported.has(flag));
-    need(missing.length === 0, `${config.client} native help lacks required options: ${missing.join(", ")}`);
+    need(missing.length === 0, `${client} native help lacks required options: ${missing.join(", ")}`);
     const capabilities = { args, flags };
     if (claudeProbe && !supported.has("--max-turns")) {
       // Claude can report its version even when it ignores an unknown option.
@@ -125,11 +130,11 @@ export async function observeDirectRuntime(config, excluded, { probe = false, de
     }
     need(pinFile().sha256 === executableSha256, "Installed reviewer changed during native capability preflight");
     return { executable, python, runtime: { ...config.reviewer, provider: reviewerProvider(config.reviewer), version, executableSha256,
-      ...(config.client === "agy" && config.authentication?.mode === "native-home" ? { authenticationMode: "native-home" } : {}),
+      ...(client === "agy" && config.authentication?.mode === "native-home" ? { authenticationMode: "native-home" } : {}),
       environmentRootsSha256: reviewerEnvironmentDigest(roots, config),
       capabilitySha256: hash(jsonBytes(capabilities)), supervisor } };
   } finally {
-    if (settled) await rm(scratch, { recursive: true, force: true, maxRetries: 2 });
+    if (settled) await rm(scratch, scratchRemoval);
   }
 }
 
@@ -160,6 +165,8 @@ async function packetCopyStatus(root, files) {
 
 export async function runDirectPacket({ request, expect, prepared, config, executable, python, exportDirectory,
   excluded, index, session, prompt, begin, signal, probe = false, deadline, expectedBefore }) {
+  const { runtime } = expect;
+  const { client, maxBudgetUsd, timeoutMs, tokenAccounting } = config;
   const workspace = probe ? null : request.worker.identity.workspace;
   const checkSource = () => probe ? true : checkExport(exportDirectory, expect.exportSha256, request);
   const observeSource = () => probe ? { head: request.snapshot.target, statusSha256: hash("synthetic"),
@@ -168,11 +175,11 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
   const scratch = privateTemporaryDirectory("direct-review-");
   const cwd = path.join(scratch, "packet");
   const promptFile = path.join(scratch, "prompt.txt");
-  const maxTurns = config.client === "claude" && config.maxRequests !== undefined ? Math.min(128, config.maxRequests) : undefined;
+  const maxTurns = client === "claude" && config.maxRequests !== undefined ? Math.min(128, config.maxRequests) : undefined;
   const launch = { schemaVersion: 1, packet: index + 1, ...packetIdentity(prepared, index, session), invocationSha256: null,
     ...(config.schemaVersion === 4 ? { canonicalCitations: true } : {}),
     ...(maxTurns === undefined ? {} : { maxTurns }),
-    backend: reviewBackends[process.platform], runtime: expect.runtime, timeoutMs: 0,
+    backend: reviewBackends[process.platform], runtime, timeoutMs: 0,
     before: null, after: null, exportBefore: false, exportAfter: false, copyBefore: false, copyAfter: false,
     process: { ...unavailableProcess, outcome: "not-started", quiescent: true }, diagnostic: null };
   let stdout = Buffer.alloc(0);
@@ -185,11 +192,11 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
       need(expectedBefore === undefined || equal(launch.before, expectedBefore), "Fallback workspace differs from primary postflight");
       await checkSource();
       launch.exportBefore = true;
-      need(excluded.every((root) => separate(scratch, root)) && privatePath(scratch), "Disposable workspace is not separate and private");
+      need(privateScratch(scratch, excluded), "Disposable workspace is not separate and private");
       await safePath(scratch);
       const environmentRoots = reviewerEnvironmentRoots(executable, python);
-      need(reviewerEnvironmentDigest(environmentRoots, config) === expect.runtime.environmentRootsSha256, "Native reviewer environment roots changed");
-      await rejectAmbientConfiguration(config.client, scratch, environmentRoots);
+      need(reviewerEnvironmentDigest(environmentRoots, config) === runtime.environmentRootsSha256, "Native reviewer environment roots changed");
+      await rejectAmbientConfiguration(client, scratch, environmentRoots);
       await mkdir(cwd, { mode: 0o700 });
       for (const [name, bytes] of files) {
         const file = path.join(cwd, name);
@@ -212,14 +219,11 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         executable: true, excluded: excluded.filter((root) => root !== file), discover: true,
       });
       const noFork = process.platform === "darwin";
-      if (noFork) {
-        const modes = await Promise.all([lstat(executable), lstat(python)]);
-        need(modes.every(({ mode }) => (mode & 0o6000) === 0), "macOS reviewer executables must be unprivileged");
-      }
-      verifyExecutable(executable, expect.runtime.executableSha256);
-      verifyExecutable(python, expect.runtime.supervisor.executableSha256);
-      need(launch.backend === expect.runtime.supervisor.backend, "Native supervisor backend changed");
-      launch.timeoutMs = Math.min(config.timeoutMs, begin());
+      if (noFork) await requireUnprivilegedExecutables(executable, python);
+      verifyExecutable(executable, runtime.executableSha256);
+      verifyExecutable(python, runtime.supervisor.executableSha256);
+      need(launch.backend === runtime.supervisor.backend, "Native supervisor backend changed");
+      launch.timeoutMs = Math.min(timeoutMs, begin());
       if (launch.timeoutMs <= 0) return null;
       const auth = reviewerAuthHome(config, { excluded, scratch });
       need(Object.entries(auth).every(([name, value]) => command.env[name] === value), "Native authentication home changed before launch");
@@ -231,17 +235,17 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
       } else {
         launch.timeoutMs = remaining;
         const proc = await superviseReview(python, command, { cwd, timeoutMs: remaining, signal, noFork });
-        costTelemetry = config.tokenAccounting && proc.quiescent && proc.outcome === "exit" && proc.code === 0
+        costTelemetry = tokenAccounting && proc.quiescent && proc.outcome === "exit" && proc.code === 0
           ? extractTokenTelemetry(proc.stdout, command.format, session)
-          : config.tokenAccounting ? { state: "absent" } : extractCostTelemetry(proc.stdout, command.format, config.maxBudgetUsd, session);
-        if (config.tokenAccounting && (costTelemetry.state === "malformed" || costTelemetry.state === "present" &&
-            costTelemetry.input + costTelemetry.output + costTelemetry.reasoning > config.tokenAccounting.maxInvocationTokens)) {
+          : tokenAccounting ? { state: "absent" } : extractCostTelemetry(proc.stdout, command.format, maxBudgetUsd, session);
+        if (tokenAccounting && (costTelemetry.state === "malformed" || costTelemetry.state === "present" &&
+            costTelemetry.input + costTelemetry.output + costTelemetry.reasoning > tokenAccounting.maxInvocationTokens)) {
           costTelemetry = { state: "malformed" };
         }
         settlementUncertain = !proc.quiescent;
         const { code, quiescent, signal: processSignal, outcome } = proc;
         launch.process = { code, quiescent, signal: processSignal, outcome };
-        if (config.tokenAccounting && costTelemetry.state === "malformed") launch.diagnostic = "invalid-native-output";
+        if (tokenAccounting && costTelemetry.state === "malformed") launch.diagnostic = "invalid-native-output";
         else if (deadline !== undefined && performance.now() >= deadline) launch.diagnostic = "timeout";
         else if (outcome !== "exit" || code !== 0 || !quiescent) {
           launch.diagnostic = directDiagnostic(proc);
@@ -259,7 +263,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
               ...Object.entries(command.env)
               .filter(([key, value]) => /KEY|TOKEN|CREDENTIAL/.test(key) && value.length >= 8).map(([, value]) => value)];
             stdout = sanitizeNative({ stdout: proc.stdout, format: command.format, cwd, files, redactions,
-              launch, maxBudgetUsd: config.maxBudgetUsd, proofLevel: expect.proofLevel });
+              launch, maxBudgetUsd, proofLevel: expect.proofLevel });
           } catch (error) {
             launch.diagnostic = "invalid-native-output";
             launch.diagnosticReason = classifyNativeOutputError(error);
@@ -268,7 +272,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
       }
     } catch {
       if (launch.timeoutMs === 0) {
-        launch.timeoutMs = Math.min(config.timeoutMs, begin());
+        launch.timeoutMs = Math.min(timeoutMs, begin());
         if (launch.timeoutMs <= 0) return null;
       }
       launch.diagnostic = "preflight-failed";
@@ -291,36 +295,36 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         stdout = Buffer.alloc(0);
       }
     }
-    if (config.tokenAccounting && costTelemetry.state === "present") {
+    if (tokenAccounting && costTelemetry.state === "present") {
       costTelemetry = { ...costTelemetry, packet: launch.packet, session: launch.session, attempt: expectedBefore ? "fallback" : "primary" };
     }
     return { launch, stdout, costTelemetry };
   } finally {
-    if (!settlementUncertain) await rm(scratch, { recursive: true, force: true, maxRetries: 2 });
+    if (!settlementUncertain) await rm(scratch, scratchRemoval);
   }
 }
 
 export async function runDirectWithFallback(options, context, clock) {
   const first = await runDirectPacket(options);
-  if (!first || !options.expect.fallbackRuntime ||
-      !["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(first.launch.diagnostic) ||
-      !first.launch.diagnosticEvidence ||
-      first.launch.process.quiescent !== true || first.launch.process.outcome !== "exit" ||
-      !Number.isSafeInteger(first.launch.process.code) || first.launch.process.code <= 0 || first.launch.process.signal !== null ||
-      !equal(first.launch.before, first.launch.after) ||
-      !first.launch.exportBefore || !first.launch.exportAfter || !first.launch.copyBefore || !first.launch.copyAfter) return first;
-  const runtime = options.expect.fallbackRuntime;
+  const { expect, request, prepared, index } = options;
+  const runtime = expect.fallbackRuntime;
+  if (!first || !runtime) return first;
+  const { launch } = first;
+  const { code, outcome, quiescent, signal } = launch.process;
+  if (!Object.hasOwn(upstreamSignals, launch.diagnostic) || !launch.diagnosticEvidence ||
+      quiescent !== true || outcome !== "exit" || !Number.isSafeInteger(code) || code <= 0 || signal !== null ||
+      !equal(launch.before, launch.after) ||
+      !launch.exportBefore || !launch.exportAfter || !launch.copyBefore || !launch.copyAfter) return first;
   const settings = Object.fromEntries(["client", "model", "reasoningEffort", "timeoutMs", "packetConcurrency"]
     .filter((name) => Object.hasOwn(runtime, name)).map((name) => [name, runtime[name]]));
   const config = { ...options.config, ...settings, reviewer: settings };
   const session = randomUUID();
-  const prompt = directPacketPrompt(options.request, context, options.prepared, options.index, session,
-    settings, config.maxBudgetUsd, options.expect.proofLevel);
-  const second = await runDirectPacket({ ...options, config, session, prompt, expectedBefore: first.launch.after,
-    expect: { ...options.expect, runtime }, begin: () => options.signal?.aborted ? 0 : clock.remaining() });
+  const prompt = directPacketPrompt(request, context, prepared, index, session, settings, config.maxBudgetUsd, expect.proofLevel);
+  const second = await runDirectPacket({ ...options, config, session, prompt, expectedBefore: launch.after,
+    expect: { ...expect, runtime }, begin: () => options.signal?.aborted ? 0 : clock.remaining() });
   if (!second) return first;
-  first.launch.fallback = second.launch;
-  return { launch: first.launch, stdout: second.stdout, costTelemetry: [first.costTelemetry, second.costTelemetry] };
+  launch.fallback = second.launch;
+  return { launch, stdout: second.stdout, costTelemetry: [first.costTelemetry, second.costTelemetry] };
 }
 
 export function reviewExportPreflight({ prepared, command, request, config, expect, options,
@@ -332,12 +336,13 @@ export function reviewExportPreflight({ prepared, command, request, config, expe
   if (config.client === "claude" && proofLevel !== "receipt-only") checkPacketTurns(prepared, 128);
   checkPacketInputs(request, prepared, config);
   if (request.mode !== "candidate") return;
+  const { harness, target } = request.snapshot;
   if (config.localHarness) {
-    const attachment = prepared.files.get("context/" + request.snapshot.harness);
-    need(request.snapshot.harness && attachment, "Missing exact local harness result before candidate review");
-    verifyHarnessSeal({ reference: expect.harness, binding: config.localHarness, configurationSha256: configurationSha256,
-      candidate: request.snapshot.target, attachment, excluded: [...excluded, hostFile, directory, options.admission].filter(Boolean) });
-  } else need(request.snapshot.harness === undefined && expect.harness === undefined, "Unexpected harness result without a host binding");
+    const attachment = prepared.files.get("context/" + harness);
+    need(harness && attachment, "Missing exact local harness result before candidate review");
+    verifyHarnessSeal({ reference: expect.harness, binding: config.localHarness, configurationSha256,
+      candidate: target, attachment, excluded: [...excluded, hostFile, directory, options.admission].filter(Boolean) });
+  } else need(harness === undefined && expect.harness === undefined, "Unexpected harness result without a host binding");
 }
 
 export async function prepareDirectExport({ request, options, expect, hostFile, configurationSha256, exportDirectory,
@@ -454,6 +459,9 @@ export async function loadInputs(requestFile, expectFile) {
 
 const supervisorFields = ["code", "signal", "outcome", "quiescent"];
 const readSealed = (dir, name, limit) => readClosed(path.join(dir, name), limit, true);
+const validateUpstreamStatus = (status) => {
+  need(status === undefined || upstreamClasses.includes(status), "Invalid private upstream status");
+};
 
 export function attemptRuntime(runtime) {
   const client = runtime.explicit?.client ?? "claude-code";
@@ -471,27 +479,27 @@ export async function capture(dir, index, observation) {
   const { runtime, proc } = observation;
   const supervisor = Object.fromEntries(supervisorFields.map((name) => [name, proc[name]]));
   const { upstreamStatus, runtimeFailure } = observation;
-  need(upstreamStatus === undefined || upstreamClasses.includes(upstreamStatus), "Invalid private upstream status");
+  validateUpstreamStatus(upstreamStatus);
   const captures = { [out]: proc.stdout, [err]: proc.stderr, [metadata]: jsonBytes({ runtime, supervisor,
     ...(upstreamStatus ? { upstreamStatus } : {}), ...(runtimeFailure ? { runtimeFailure } : {}) }) };
   for (const [name, bytes] of Object.entries(captures)) await writeClosed(path.join(dir, name), bytes, true);
 }
 
 export async function replayCapture(directory, index, expect) {
-  const [out, err, metadata] = attemptNames(index);
-  const files = await Promise.all([readSealed(directory, out, totalLimit), readSealed(directory, err, 128 * 1024),
-    readSealed(directory, metadata, 4096)]);
-  const value = await readJson(path.join(directory, metadata), 4096, true);
+  const names = attemptNames(index);
+  const limits = [totalLimit, 128 * 1024, 4096];
+  const files = await Promise.all(names.map((name, i) => readSealed(directory, name, limits[i])));
+  const value = await readJson(path.join(directory, names[2]), 4096, true);
   need(files[2].equals(jsonBytes(value)), "Noncanonical capture metadata");
   fields(value, ["runtime", "supervisor"], "capture metadata", ["upstreamStatus", "runtimeFailure"]);
   need(value.runtimeFailure === undefined || packetConcurrency(expect.packetConcurrency) > 1 && value.runtimeFailure === true,
     "Invalid private runtime failure");
-  need(value.upstreamStatus === undefined || upstreamClasses.includes(value.upstreamStatus), "Invalid private upstream status");
+  validateUpstreamStatus(value.upstreamStatus);
   fields(value.supervisor, supervisorFields, "supervisor observation");
   validateRuntime(value.runtime, expect);
   return { runtime: value.runtime, upstreamStatus: value.upstreamStatus, runtimeFailure: value.runtimeFailure,
     proc: { ...value.supervisor, stdout: files[0], stderr: files[1] },
-    descriptors: [out, err, metadata].map((name, i) => describeFile(directory, name, files[i])) };
+    descriptors: names.map((name, i) => describeFile(directory, name, files[i])) };
 }
 
 export function audit(observation, paths, probe, files) {
@@ -516,6 +524,8 @@ export function inspectPacket(observation, request, context, prepared, index, re
 }
 
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
+const separateGrant = (admission, reference) =>
+  ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference].includes(reference);
 
 export function checkConcurrencyQualification(request, expect, config, qualification, admission = {}) {
   if (request.reviewProtocol !== "incremental-v1" || config.packetConcurrency < 3) {
@@ -524,12 +534,10 @@ export function checkConcurrencyQualification(request, expect, config, qualifica
   }
   fields(qualification, ["schemaVersion", "kind", "verified", "reference", "configurationSha256", "runtimeSha256",
     "packetConcurrency", "containmentReference", "rateLimitsReference"], "review concurrency qualification");
+  const references = [qualification.reference, qualification.containmentReference, qualification.rateLimitsReference];
   need(qualification.schemaVersion === 1 && qualification.kind === "review-concurrency-qualification" &&
-    qualification.verified === true && [qualification.reference, qualification.containmentReference,
-      qualification.rateLimitsReference].every(text) &&
-    new Set([qualification.reference, qualification.containmentReference, qualification.rateLimitsReference]).size === 3 &&
-    ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference]
-      .includes(qualification.reference) &&
+    qualification.verified === true && references.every(text) && new Set(references).size === 3 &&
+    separateGrant(admission, qualification.reference) &&
     qualification.configurationSha256 === expect.configurationSha256 && qualification.runtimeSha256 === hash(jsonBytes(expect.runtime)) &&
     qualification.packetConcurrency === config.packetConcurrency, "Review concurrency qualification differs from the pinned host or runtime");
 }
@@ -545,7 +553,7 @@ export function qualifiedTokenLimits(admission, expect, budget) {
   const runtime = [expect.runtime, ...(expect.fallbackRuntime ? [expect.fallbackRuntime] : [])];
   need(qualification.schemaVersion === 1 && qualification.kind === "bounded-review-tokens" &&
     qualification.verified === true && text(qualification.reference) && text(qualification.enforcementReference) &&
-    ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference].includes(qualification.reference) &&
+    separateGrant(admission, qualification.reference) &&
     qualification.configurationSha256 === expect.configurationSha256 && Array.isArray(qualification.runtimes) &&
     qualification.runtimes.length === runtime.length, "Token invocation bound lacks independent runtime enforcement evidence");
   return runtime.map((binding, index) => {
@@ -584,19 +592,20 @@ function claudeReadTurnBytes(files) {
 
 export function checkPacketInputs(request, prepared, config, limits) {
   const context = receiptContext(request, prepared);
-  const reviewers = [config.reviewer, ...(config.fallbackReviewer ? [{ ...config.reviewer, ...config.fallbackReviewer }] : [])];
+  const { maxBudgetUsd, proofLevel, reviewer: primary, fallbackReviewer } = config;
+  const { session } = request;
+  const reviewers = [primary, ...(fallbackReviewer ? [{ ...primary, ...fallbackReviewer }] : [])];
   for (const [ordinal, reviewer] of reviewers.entries()) {
+    const options = { ...config, ...reviewer, reviewer };
     for (const [index] of prepared.manifest.packets.entries()) {
-      const { session } = request;
-      const options = { ...config, ...reviewer, reviewer };
-      const prompt = directPacketPrompt(request, context, prepared, index, session, reviewer, config.maxBudgetUsd, config.proofLevel);
+      const prompt = directPacketPrompt(request, context, prepared, index, session, reviewer, maxBudgetUsd, proofLevel);
       const files = packetBytes(prepared, index);
       const command = invocation({ config: options, session, prompt, files, cwd: "packet", promptFile: "packet-prompt.txt" });
       if (!limits) continue;
       const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limits[ordinal];
       const input = command.input || (command.attachment ? command.attachment + "Review the supplied packet and follow its output contract." : prompt);
-      const claudeRead = reviewer.client === "claude" && config.proofLevel !== "receipt-only";
-      const argumentRead = directAdapter(reviewer, session, config.maxBudgetUsd, config.proofLevel).transport === "argument";
+      const claudeRead = reviewer.client === "claude" && proofLevel !== "receipt-only";
+      const argumentRead = directAdapter(reviewer, session, maxBudgetUsd, proofLevel).transport === "argument";
       const fileBytes = argumentRead ? Buffer.byteLength(JSON.stringify([...files].map(([name, bytes]) =>
         [name, utf8(bytes)]))) : 0;
       // Prior requests can each read the packet in parallel. The last request

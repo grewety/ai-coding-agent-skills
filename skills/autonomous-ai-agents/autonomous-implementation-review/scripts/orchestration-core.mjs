@@ -23,8 +23,11 @@ export {
   verifyHermesProfilePreparation,
   versionInRange,
 } from "./terminal-adapters.mjs";
-const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
+const need = (condition, message) => { if (!condition) throw new Error(message); };
 const text = (value) => typeof value === "string" && value.trim().length > 0;
+const count = (value) => Number.isSafeInteger(value) && value >= 0;
+const changeName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const distinctSessions = (author, reviewer) => text(author) && text(reviewer) && author !== reviewer;
 const list = (value) => Array.isArray(value) && value.length > 0 && value.every(text);
 const sha = (value) => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -47,8 +50,8 @@ const completeNoFindings = (entry) => entry?.verdict === "Verdict: No findings" 
 
 export function approachPacket({ change, workspace, inputs, authorSession, reviewerSession }) {
   inventory(change, inputs);
-  requireThat(text(workspace), "Missing review workspace");
-  requireThat(text(authorSession) && text(reviewerSession) && authorSession !== reviewerSession, "Missing independent reviewer session");
+  need(text(workspace), "Missing review workspace");
+  need(distinctSessions(authorSession, reviewerSession), "Missing independent reviewer session");
   return structuredClone({ change, workspace, inputs, authorSession, reviewerSession,
     forbidden: ["edits", "shell", "git", "profiles", "persistence", "implementation", "subagents", "multiplexers"],
     report: "Severity-ordered path:line findings with impact, trigger and minimal remedy, or literal Verdict: No findings; record coverage limitations",
@@ -58,22 +61,20 @@ export function approachPacket({ change, workspace, inputs, authorSession, revie
 export function acceptApproachReview({ packet, review, currentInputs }) {
   approachPacket(packet);
   inventory(packet.change, currentInputs);
-  requireThat(review?.reviewerSession === packet.reviewerSession, "Wrong reviewer session");
-  requireThat(review.readOnly === true, "Review must remain read-only");
-  requireThat(text(review.reference), "Missing retained review reference");
-  requireThat(sameInputs(packet.inputs, review.inputs) && sameInputs(packet.inputs, currentInputs), "Planning input drift or incomplete review inputs");
-  requireThat(completeNoFindings(review), "Missing complete literal no-findings approach review");
+  need(review?.reviewerSession === packet.reviewerSession, "Wrong reviewer session");
+  need(review.readOnly === true, "Review must remain read-only");
+  need(text(review.reference), "Missing retained review reference");
+  need(sameInputs(packet.inputs, review.inputs) && sameInputs(packet.inputs, currentInputs), "Planning input drift or incomplete review inputs");
+  need(completeNoFindings(review), "Missing complete literal no-findings approach review");
   return { readyForFreeze: true, planApproved: false, executionAuthorized: false, entry: structuredClone(review) };
 }
 
 export function reviewReadiness({ change, inputs, record, recordIntegrityVerified, recovery }) {
   inventory(change, inputs);
-  const count = (value) => Number.isSafeInteger(value) && value >= 0;
   const latest = Array.isArray(record?.entries) ? record.entries.at(-1) : undefined;
   const perCycle = record?.cumulativeCycles === null && record.countDisposition?.mode === "per-cycle" && text(record.countDisposition.reference);
   const validEntry = (entry) => {
-    if (!entry || !text(entry.reference) || !text(entry.authorSession) || !text(entry.reviewerSession) ||
-        entry.authorSession === entry.reviewerSession || entry.readOnly !== true ||
+    if (!entry || !text(entry.reference) || !distinctSessions(entry.authorSession, entry.reviewerSession) || entry.readOnly !== true ||
         typeof entry.automaticCycle !== "boolean" || !Array.isArray(entry.findings)) return false;
     try { inventory(change, entry.inputs); } catch { return false; }
     if (!entry.automaticCycle) return true;
@@ -113,33 +114,33 @@ export function planningCorrection({ goal, frozen, finding, currentInputs, autho
   if (!text(goal) || frozen !== false || finding?.classification !== "routine" || !text(finding.id) ||
       !sameInputs(finding.inputs, currentInputs) || !text(finding.evidence)) return result;
   if (repeated !== false || contradictory !== false ||
-      (cumulativeCycles !== null && (!Number.isSafeInteger(cumulativeCycles) || cumulativeCycles < 0 || cumulativeCycles >= 8))) return result;
+      (cumulativeCycles !== null && (!count(cumulativeCycles) || cumulativeCycles >= 8))) return result;
   if (finding.disposition === "unfounded" && text(finding.reason)) {
     return { ...result, action: "retain-unfounded", finding: { ...result.finding, blocking: false } };
   }
   if (!text(finding.remedy) || !list(finding.paths) || !Array.isArray(authorizedPaths) ||
-      !finding.paths.every((name) => authorizedPaths.includes(name)) || repeated !== false || contradictory !== false) return result;
+      !finding.paths.every((name) => authorizedPaths.includes(name))) return result;
   if (cumulativeCycles === null) {
     if (cycleAuthorization?.verified !== true || !text(cycleAuthorization.reference) ||
         cycleAuthorization.findingId !== finding.id || !sameInputs(cycleAuthorization.inputs, currentInputs)) return result;
-  } else if (!Number.isSafeInteger(cumulativeCycles) || cumulativeCycles < 0 || cumulativeCycles >= 8) return result;
+  }
   return { ...result, action: "apply-validate-review", cumulativeCycles: cumulativeCycles === null ? null : cumulativeCycles + 1,
     cycleAuthorization: cumulativeCycles === null ? structuredClone(cycleAuthorization) : null };
 }
 
 export function outcomePacket({ group, authority, workerSession }) {
-  requireThat(group && authority, "Missing outcome authority");
-  requireThat(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(group.change ?? "") && text(group.group), "Missing outcome identity");
-  for (const field of ["outcome", "workspace", "stop"]) requireThat(text(group[field]), `Missing outcome ${field}`);
-  for (const field of ["acceptance", "scope", "nonGoals"]) requireThat(list(group[field]), `Missing outcome ${field}`);
+  need(group && authority, "Missing outcome authority");
+  need(changeName.test(group.change ?? "") && text(group.group), "Missing outcome identity");
+  for (const field of ["outcome", "workspace", "stop"]) need(text(group[field]), `Missing outcome ${field}`);
+  for (const field of ["acceptance", "scope", "nonGoals"]) need(list(group[field]), `Missing outcome ${field}`);
   const budget = group.budget ?? authority.budget;
-  requireThat(budget && Number.isSafeInteger(budget.limit) && budget.limit > 0 && text(budget.unit), "Missing finite outcome budget");
-  requireThat(authority.change === group.change && authority.group === group.group, "Outcome authority scope mismatch");
-  requireThat(sha(authority.plan) && digest(authority.planDigest), "Missing approved plan identity");
-  requireThat(text(authority.approvalReference) && text(authority.executionReference), "Missing approval or execution authority");
-  requireThat(text(authority.orchestrator) && authority.writer === authority.orchestrator, "Conflicting progress/Git writer");
-  requireThat(authority.ownershipVerified === true, "Unverified ownership");
-  requireThat(text(workerSession) && workerSession !== authority.orchestrator, "Worker must be a distinct session");
+  need(budget && Number.isSafeInteger(budget.limit) && budget.limit > 0 && text(budget.unit), "Missing finite outcome budget");
+  need(authority.change === group.change && authority.group === group.group, "Outcome authority scope mismatch");
+  need(sha(authority.plan) && digest(authority.planDigest), "Missing approved plan identity");
+  need(text(authority.approvalReference) && text(authority.executionReference), "Missing approval or execution authority");
+  need(text(authority.orchestrator) && authority.writer === authority.orchestrator, "Conflicting progress/Git writer");
+  need(authority.ownershipVerified === true, "Unverified ownership");
+  need(text(workerSession) && workerSession !== authority.orchestrator, "Worker must be a distinct session");
   return structuredClone({
     outcome: { ...group, budget }, authority, workerSession,
     taskAuthority: `openspec/changes/${group.change}/tasks.md`,
@@ -168,40 +169,39 @@ export function correctionDecision(request) {
 
 export function acceptSuccessorReview({ change, identity, receipt, currentInputs, currentPackageHashes, chain, validation }) {
   inventory(change, identity?.inputs);
-  requireThat(sha(identity.plan) && sha(identity.tree) && digest(identity.planDigest), "Missing successor identity");
+  need(sha(identity.plan) && sha(identity.tree) && digest(identity.planDigest), "Missing successor identity");
   const hashes = (v) => v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length > 0 && Object.values(v).every(digest);
-  requireThat(chain?.verified === true && chain.preservationVerified === true && text(chain.reference) && hashes(chain.superseded), "Missing verified append-only preservation chain");
-  requireThat(receipt && ["plan", "tree", "planDigest"].every((k) => receipt[k] === identity[k]) &&
+  need(chain?.verified === true && chain.preservationVerified === true && text(chain.reference) && hashes(chain.superseded), "Missing verified append-only preservation chain");
+  need(receipt && ["plan", "tree", "planDigest"].every((k) => receipt[k] === identity[k]) &&
     sameInputs(receipt.inputs, identity.inputs) && sameInputs(currentInputs, identity.inputs), "Successor review identity/input drift");
-  requireThat(hashes(receipt.packageHashes) && sameInputs(receipt.packageHashes, currentPackageHashes), "Review package hash drift");
-  requireThat(text(receipt.model) && text(receipt.reference) && text(receipt.authorSession) && text(receipt.reviewerSession) &&
+  need(hashes(receipt.packageHashes) && sameInputs(receipt.packageHashes, currentPackageHashes), "Review package hash drift");
+  need(text(receipt.model) && text(receipt.reference) && text(receipt.authorSession) && text(receipt.reviewerSession) &&
     receipt.authorSession !== receipt.reviewerSession && receipt.readOnly === true && completeNoFindings(receipt), "Missing complete independent successor verdict");
-  requireThat(validation?.plan === identity.plan && validation.exitCode === 0 && text(validation.reference) &&
+  need(validation?.plan === identity.plan && validation.exitCode === 0 && text(validation.reference) &&
     sameInputs(validation.inputs, identity.inputs), "Missing retained successful successor validation");
   return { action: "freeze-ready", inputs: structuredClone(identity.inputs), reference: receipt.reference,
     plan: identity.plan, planDigest: identity.planDigest, planApproved: false, executionAuthorized: false };
 }
 
 export function candidateReviewPacket({ group, authority, implementerSession, reviewerSession, head, base, gates }) {
-  requireThat(text(implementerSession) && text(reviewerSession) && implementerSession !== reviewerSession, "Missing independent reviewer session");
+  need(distinctSessions(implementerSession, reviewerSession), "Missing independent reviewer session");
   const packet = outcomePacket({ group, authority, workerSession: reviewerSession });
-  requireThat(sha(head) && sha(base), "Missing frozen candidate/base identity");
-  requireThat(Array.isArray(gates) && gates.length > 0 && gates.every((gate) =>
+  need(sha(head) && sha(base), "Missing frozen candidate/base identity");
+  need(Array.isArray(gates) && gates.length > 0 && gates.every((gate) =>
     gate && text(gate.command) && gate.commit === head && gate.exitCode === 0 && text(gate.evidence)), "Missing, failed or wrong-candidate gate evidence");
   return { ...packet, head, base, implementerSession, reviewerSession, gates: structuredClone(gates), forbidden: [...packet.forbidden, "edits", "persistence"] };
 }
 
 export function acceptCandidateReview({ packet, review, currentHead, currentPlanDigest }) {
   candidateReviewPacket({ ...packet, group: packet.outcome });
-  requireThat(review?.reviewerSession === packet.reviewerSession && review.readOnly === true && text(review.reference), "Missing independent read-only review evidence");
-  requireThat(currentHead === packet.head && review.head === packet.head && currentPlanDigest === packet.authority.planDigest &&
+  need(review?.reviewerSession === packet.reviewerSession && review.readOnly === true && text(review.reference), "Missing independent read-only review evidence");
+  need(currentHead === packet.head && review.head === packet.head && currentPlanDigest === packet.authority.planDigest &&
     review.planDigest === packet.authority.planDigest, "Candidate or plan changed after review");
-  requireThat(completeNoFindings(review), "Missing complete literal no-findings candidate review");
+  need(completeNoFindings(review), "Missing complete literal no-findings candidate review");
   return { accepted: true, head: packet.head, planDigest: packet.authority.planDigest, reference: review.reference, publicationAuthorized: false };
 }
 
 // Structural checks over retained observations; never launches or authenticates a reviewer.
-const need = (ok, message) => { if (!ok) throw new Error(message); };
 const strings = (v) => Array.isArray(v) && v.every(text) && new Set(v).size === v.length;
 const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 function canonical(v) {
@@ -217,21 +217,21 @@ function validateFixed(r) {
     (b.route === 'direct-cli' && directReviewClients.includes(b.client) ||
       b.route === 'terminal-adapter' && isRecordQualified(CANDIDATE_RECORDS[b.client], b.client) &&
       CANDIDATE_RECORDS[b.client].roles.includes('approach-reviewer')) && text(b.model) && equal(b.permissions, ['read']), 'Unqualified review binding');
-  need(Number.isSafeInteger(r.cumulativeCycles) && r.cumulativeCycles >= 0 && r.cumulativeCycles <= r.budget && Array.isArray(r.entries) && Array.isArray(r.ledger), 'Invalid continuity record');
+  need(count(r.cumulativeCycles) && r.cumulativeCycles <= r.budget && Array.isArray(r.entries) && Array.isArray(r.ledger), 'Invalid continuity record');
 }
 export const charterReadOnlyBoundary = 'Read-only reviewer cannot execute shell commands or rehash external files';
 export function startConvergenceReview({ change, goal, charter, binding, passRule, budget }) {
   const record = { schemaVersion: 1, change, goal, charter: structuredClone(charter), binding, passRule, budget,
     cumulativeCycles: 0, entries: [], ledger: [] };
   validateFixed(record);
-  need(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(change), 'Invalid change');
+  need(changeName.test(change), 'Invalid change');
   if (!record.charter.boundaries.includes(charterReadOnlyBoundary)) record.charter.boundaries.push(charterReadOnlyBoundary);
   return structuredClone(record);
 }
 export function convergencePacket({ record, inputs, packetHashes, authorSession, reviewerSession, correction }) {
   validateFixed(record); inventory(record.change, inputs);
   need(packetHashes && typeof packetHashes === 'object' && !Array.isArray(packetHashes) && Object.keys(packetHashes).length > 0 && Object.entries(packetHashes).every(([k, v]) => text(k) && /^[a-f0-9]{64}$/.test(v)), 'Missing packet hashes');
-  need(text(authorSession) && text(reviewerSession) && authorSession !== reviewerSession && !record.entries.some((e) => e.reviewerSession === reviewerSession), 'Reviewer session must be fresh and independent');
+  need(distinctSessions(authorSession, reviewerSession) && !record.entries.some((e) => e.reviewerSession === reviewerSession), 'Reviewer session must be fresh and independent');
   need(record.entries.filter((e) => equal(e.inputs, inputs) && e.coverageLimitations.some((l) => l.class === 'packet-gap')).length < 2, 'Packet-gap retry exhausted for planning snapshot');
   const latest = record.entries.at(-1);
   if (latest && !equal(latest.inputs, inputs)) {
@@ -267,10 +267,11 @@ export function acceptConvergenceReview({ record, packet, review, currentInputs,
   }
   for (const f of all) {
     const old = next.ledger.find((x) => x.id === f.id);
+    const scope = review.findings.includes(f) ? 'in-scope' : 'outside-charter';
     if (old) {
-      need(old.severity === f.severity && old.scope === (review.findings.includes(f) ? 'in-scope' : 'outside-charter') && (old.status === 'open' || f.regression === true), 'Finding identity or severity changed');
+      need(old.severity === f.severity && old.scope === scope && (old.status === 'open' || f.regression === true), 'Finding identity or severity changed');
       if (old.status === 'resolved') { old.status = 'open'; old.dispositions.push({ status: 'regression', reference: review.reference }); }
-    } else next.ledger.push({ ...structuredClone(f), scope: review.findings.includes(f) ? 'in-scope' : 'outside-charter', status: 'open', dispositions: [] });
+    } else next.ledger.push({ ...structuredClone(f), scope, status: 'open', dispositions: [] });
   }
   let gap = false, bad = false;
   for (const l of review.coverageLimitations) {
@@ -295,7 +296,7 @@ export function convergenceDecision({ record, authority, preflight, launchFailur
   try { validateFixed(record); } catch { return stop('Invalid retained record'); }
   if (!text(authority?.reference) || !['write', 'validate', 'review'].every((key) => authority[key] === true)) return stop('Missing exact authority');
   if (preflight !== true || drift !== false || repeated !== false || contradictory !== false || validation !== 'pass') return stop('Preflight, drift, repetition, contradiction or validation');
-  if (!Number.isSafeInteger(launchFailures) || launchFailures < 0 || launchFailures >= 2) return stop('Launch retry exhausted');
+  if (!count(launchFailures) || launchFailures >= 2) return stop('Launch retry exhausted');
   if (launchFailures === 1) {
     if (priorAttempt?.verified !== true || !text(priorAttempt.reference) || !equal(priorAttempt.binding, record.binding) || !equal(priorAttempt.inputs, currentInputs)) return stop('Missing matching verified prior launch');
     return { action: 'retry-launch', authority: authorityResult };
@@ -387,6 +388,9 @@ export function resolveRoleConfiguration({
 }
 
 export function createReviewValidation({ plain, digest, maxPackets, validateRequest, validatePlanningInputs, sha, canonical }) {
+const canonicalPaths = (paths) => Array.isArray(paths) && paths.length <= 256 && paths.every(relative) &&
+  equalReviewData(paths, [...new Set(paths)].sort());
+
 function inventory(value) {
   need(plain(value) && Object.keys(value).length <= 256 &&
     Object.entries(value).every(([name, sha256]) => relative(name) && digest(sha256)), "Invalid approved file inventory");
@@ -417,7 +421,7 @@ function validateReviewRequest(request) {
   need(request.schemaVersion === 1 && ["candidate", "approach"].includes(request.mode) && uuid(request.session), "Invalid review request version, mode or session");
   const w = request.worker;
   validateRequest(w);
-  need(plain(w?.identity) && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(w.identity.change) &&
+  need(plain(w?.identity) && changeName.test(w.identity.change) &&
     absolute(w.identity.workspace) && plain(w.authority) && w.identity.role === (request.mode === "candidate" ? "reviewer" : "approach-reviewer") &&
     ![w.identity.implementerSession, w.authority.authorSession, w.authority.orchestrator].includes(request.session), "Invalid independent worker binding");
   inventory(w.identity.inputs);
@@ -467,16 +471,14 @@ function validateReviewRequest(request) {
         separate(fix.parentDirectory, fix.parentRequestPath) && separate(fix.parentDirectory, fix.parentExport) &&
         separate(fix.parentRequestPath, fix.parentExport) &&
         [fix.parentStatusSha256, fix.parentRequestSha256, fix.parentExportSha256].every(digest) &&
-        Array.isArray(fix.impacted) && fix.impacted.length <= 256 && fix.impacted.every(relative) &&
-        equalReviewData(fix.impacted, [...new Set(fix.impacted)].sort()), "Invalid local fix scope");
+        canonicalPaths(fix.impacted), "Invalid local fix scope");
     }
     if (s.prFix !== undefined) {
       fields(s.prFix, ["declaration", "source", "impacted"], "PR-fix review scope", ["acceptance"]);
       need(request.policy && s.base !== s.plan && !s.archiveEvidence && relative(s.prFix.declaration) &&
         relative(s.prFix.source) && s.prFix.source !== s.prFix.declaration &&
-        [s.prFix.declaration, s.prFix.source].every((file) => Object.hasOwn(request.attachments, file)) && Array.isArray(s.prFix.impacted) &&
-        s.prFix.impacted.length <= 256 && s.prFix.impacted.every(relative) &&
-        equalReviewData(s.prFix.impacted, [...new Set(s.prFix.impacted)].sort()), "Invalid PR-fix review scope");
+        [s.prFix.declaration, s.prFix.source].every((file) => Object.hasOwn(request.attachments, file)) &&
+        canonicalPaths(s.prFix.impacted), "Invalid PR-fix review scope");
       if (s.prFix.acceptance !== undefined) {
         const edge = s.prFix.acceptance;
         fields(edge, ["reviewedParent", "acceptanceChild", "taskIds"], "PR-fix acceptance edge");
