@@ -1,0 +1,81 @@
+{
+  "name": "ai-coding-agent-skills",
+  "interface": {
+    "displayName": "AI Coding Agent Skills"
+  },
+  "plugins": [
+    {
+      "name": "openspec-development",
+      "version": "1.26.0",
+      "description": "Delivery, next-step execution, commits and wireframes for OpenSpec changes. Does not install OpenSpec or grant remote authority.",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "skills": [
+        "./skills/software-development/openspec-delivery",
+        "./skills/software-development/openspec-next",
+        "./skills/software-development/git-commit-message",
+        "./skills/software-development/capability-wireframes"
+      ],
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "autonomous-orchestration",
+      "version": "1.28.24",
+      "description": "Optional implementation/review orchestration. Requires openspec-development and separately configured execution roles.",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "skills": [
+        "./skills/autonomous-ai-agents/autonomous-implementation-review"
+      ],
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "delivery-operations",
+      "version": "1.28.0",
+      "description": "Optional wave planning, bounded release trains and evidence-bound wiki friction recaps for adopting projects.",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "skills": [
+        "./skills/delivery-operations/release-train-supervisor",
+        "./skills/delivery-operations/wiki-delivery-sync"
+      ],
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "intent-driven-testing",
+      "version": "1.0.0",
+      "description": "Optional executable OpenSpec scenarios and test-driven development guidance for adopting projects.",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "skills": [
+        "./skills/software-development/openspec-spec-as-source",
+        "./skills/software-development/test-driven-development"
+      ],
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

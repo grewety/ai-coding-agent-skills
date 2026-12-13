@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add portable, Codex and Cursor plugin descriptors, Windsurf and Copilot
+  routes, and a [host installation and isolation guide](docs/harnesses.md).
+
 - Ship session rotation, wave retrospectives, online main CI checks and
   previewed runtime adoption and replacement in wiki-delivery-sync 1.21.0
   and delivery-operations 1.28.0.
