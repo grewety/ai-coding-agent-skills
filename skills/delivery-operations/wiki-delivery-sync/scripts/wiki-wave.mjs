@@ -44,9 +44,11 @@ function diagnostic(error) {
 function assessProject(root, project, next, eligible, excluded, options, claims) {
   let compare;
   let projectError;
+  let configured = true;
   try {
     const ids = next.map(({ data }) => data.change_id).filter(validChangeId);
-    const projection = claimProjectConfigured(root, project) ? claimProjection(root, project, ids, options) : null;
+    configured = claimProjectConfigured(root, project);
+    const projection = configured ? claimProjection(root, project, ids, options) : null;
     if (projection) Object.assign(claims, projection);
     compare = createOverlapCheck(root, project, { wave: true, claimEvidence: projection, listStores: options.listStores ?? options.fixture?.listStores });
   } catch (error) {
@@ -94,6 +96,7 @@ function assessProject(root, project, next, eligible, excluded, options, claims)
       exclude("brief_check_failed", diagnostic(error));
     }
   }
+  return configured;
 }
 
 function comparePair(left, right) {
@@ -222,6 +225,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
   const excluded = [];
   const readiness = [];
   const claims = Object.create(null);
+  let shared = false;
   let nextCount = 0;
   for (const name of projects) {
     if (portfolio) {
@@ -250,7 +254,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
       continue;
     }
     nextCount += next.length;
-    if (next.length) assessProject(root, name, next, eligible, excluded, options, claims);
+    if (next.length && assessProject(root, name, next, eligible, excluded, options, claims)) shared = true;
   }
   let candidates = eligible;
   if (portfolio) {
@@ -285,7 +289,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
     excluded: excluded.sort((a, b) => rank(a.brief, b.brief)),
     decouplingHints,
     ...(Object.keys(claims).length && { claims }),
-    ...(nextCount > 0 && !Object.keys(claims).length && { claimStatus: "pending-unverifiable" }),
+    ...(shared && !Object.keys(claims).length && { claimStatus: "pending-unverifiable" }),
     ...(readinessLint && { readiness }),
     ...readObservations(root),
   };

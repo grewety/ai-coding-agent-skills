@@ -29,6 +29,26 @@ const testFiles = (...names) => names.map(testFile);
 const inventory = readdirSync(testUrl(".")).filter(name => name.endsWith(testSuffix)).sort();
 const timingPrefix = "TEST_SHARD_TIMINGS_MS ";
 
+test("candidate identifies missing and stale calibrated suites per platform", async t => {
+  const { checkShardInventory } = await import("../scripts/check-candidate.mjs");
+  const root = makePrivateTempDir("candidate-shard-", t);
+  for (const dir of ["scripts", "tests"]) mkdirSync(path.join(root, dir));
+  for (const file of ["new.test.mjs", "helper.mjs"]) writeFileSync(path.join(root, "tests", file), "");
+  const weights = path.join(root, "scripts/shard-weights.json");
+  const current = { "new.test.mjs": 10 };
+  writeFileSync(weights, JSON.stringify({ win32: {}, darwin: { ...current, "old.test.mjs": 10 } }));
+  const failures = [];
+  const report = { fail: message => failures.push(message) };
+  deepEqual(checkShardInventory(root, report).platforms, {
+    win32: { uncalibrated: ["new.test.mjs"], stale: [] },
+    darwin: { uncalibrated: [], stale: ["old.test.mjs"] },
+  });
+  match(failures.join(" "), /tests\/new\.test\.mjs.*scripts\/shard-weights\.json/);
+  match(failures.join(" "), /tests\/old\.test\.mjs/);
+  writeFileSync(weights, JSON.stringify({ win32: current, darwin: current }));
+  checkShardInventory(root, { fail: message => { throw Error(message); } });
+});
+
 function runCli(args) {
   return runNode([cli, ...args]);
 }

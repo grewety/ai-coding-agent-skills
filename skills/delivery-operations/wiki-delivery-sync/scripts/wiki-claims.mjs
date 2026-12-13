@@ -590,11 +590,43 @@ export function checkOwnerEdits(root, projectName, files, fixture, operator = pr
   return findings;
 }
 
+function sharedLedger(root) {
+  const branches = ["refs/remotes/origin/claims", "refs/heads/claims"];
+  try {
+    const remote = git(root, ["config", "--get", "wiki.claimRemote"], { allowFailure: true });
+    if (remote.status !== 1) return true;
+    const refs = git(root, ["for-each-ref", "--format=%(refname)", "refs/wiki-claims/", ...branches]);
+    if (refs.stderr) return true;
+    for (const ref of refs.stdout.split("\n").filter(Boolean)) {
+      if (!branches.includes(ref)) return true;
+      // Include directory entries so even an unexpected empty tree blocks solo mode.
+      const tree = git(root, ["--no-replace-objects", "ls-tree", "-rtz", "--full-tree", ref]);
+      if (tree.stderr || !tree.stdout.endsWith("\0")) return true;
+      let scaffold = false;
+      for (const entry of tree.stdout.slice(0, -1).split("\0")) {
+        const file = entry.slice(entry.indexOf("\t") + 1);
+        if (entry.startsWith("040000 tree ") &&
+          (file === "claims" || file === "claims/_probe" || file.startsWith("claims/_probe/"))) continue;
+        if (!/^100(?:644|755) blob /.test(entry) ||
+          (file !== "claims/README.md" && !file.startsWith("claims/_probe/"))) return true;
+        scaffold = true;
+      }
+      if (!scaffold) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 export function claimProjectConfigured(root, project) {
+  if (sharedLedger(root)) return true;
+  if (Array.isArray(project)) return project.some(name => hasRoster(root, name));
+  return hasRoster(root, project);
+}
+
+function hasRoster(root, project) {
   const profile = safeVaultPath(root, "projects/" + project + "/PROJECT.md");
-  return gitValue(root, ["config", "--get", "wiki.claimRemote"]) !== null ||
-    Boolean(gitValue(root, ["for-each-ref", "--count=1", "--format=%(refname)",
-      "refs/wiki-claims/", "refs/remotes/origin/claims", "refs/heads/claims"])) ||
-    ["", "HEAD"].some((revision) => ownerFields(root, revision, "projects/" + project + "/PROJECT.md").owners !== undefined) ||
+  return ["", "HEAD"].some((revision) => ownerFields(root, revision, "projects/" + project + "/PROJECT.md").owners !== undefined) ||
     (existsSync(profile) && parseFrontmatter(readFileSync(profile, "utf8")).data.owners !== undefined);
 }

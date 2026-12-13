@@ -270,6 +270,22 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
   gitIn(repositories.alpha, "add", "--all");
   commitFixture(repositories.alpha);
   await mkdir(path.join(vault, "logs/wave-recaps/alpha"), { recursive: true });
+  const { auditPitfalls } = await loadWiki("wiki-wave-recap");
+  const { checkLogs } = await loadWiki("wiki-check");
+  await t.test("recap recognizes inline external tags outside fences", () => {
+    const audit = auditPitfalls(vault, [
+      "## Active Rules", "1. Keep `[external]`", "2. Keep [external]", "3. Pending",
+      "   ~~~", "   `[external]`", "4. Example [external]", "   ~~~", "4. Fix [fix: [[pending]]]",
+    ].join("\n"));
+    assert.equal(audit.active_count, 4);
+    assert.equal(audit.untracked_count, 1);
+  });
+  await t.test("recap paths require one project and a valid wave slug", () => {
+    const invalid = ["alpha.md", "alpha/sub/wave.md", "alpha/-wave.md", "A/wave.md", "alpha/" + "a".repeat(101) + ".md"];
+    const findings = [];
+    checkLogs(["alpha/wave-1.md", ...invalid].map(name => ["logs/wave-recaps/" + name, "# Wave"]), findings);
+    assert.deepEqual(findings.map(item => item.file), invalid.map(name => "logs/wave-recaps/" + name));
+  });
   for (const [wave_id, date] of [["first", "2026-01-10"], ["second", "2026-01-11"]]) {
     await write(vault, `logs/wave-recaps/alpha/${wave_id}.json`, JSON.stringify({
       schema_version: 1, project: "alpha", wave_id, date, state: "completed",
@@ -1127,7 +1143,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.22.0");
+  assert.equal(upgraded.recorded.skill_version, "1.23.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -1183,6 +1199,7 @@ fixtureTest("doctor skips gh offline and reports requested authentication result
   syncBuiltinESMExports();
   try {
     const check = (online) => doctor(vault, { online }).checks.find(({ name }) => name === "gh");
+    assert.equal(doctor(vault).checks.some(({ name }) => name === "claim-protection"), false);
     assert.deepEqual(check(false), { name: "gh", status: "skip", message: "Skipped offline. Use --online to check GitHub authentication." });
     assert.deepEqual(calls, []);
     assert.equal(check(true).status, "ok");

@@ -12,7 +12,7 @@ import { inspectRelationshipHealth, resolveStore, storeSettings } from "./scaffo
 import { boundRepositoryState, inspectVaultBaseline, readBindings } from "./scaffold.mjs";
 import { findLocalBinding, findLocalWorktreeBindings, localWikiBindings, projectFile } from "./wiki.mjs";
 import { lintNextBriefs } from "./wiki-overlap.mjs";
-import { checkOwnerEdits, claimProjection } from "./wiki-claims.mjs";
+import { checkOwnerEdits, claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
 import { isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
 import {
   datePattern,
@@ -170,12 +170,14 @@ export function checkVault(root, options = {}) {
 export function doctor(root, options = {}) {
   const platform = options.platform ?? process.platform;
   const checks = [];
-  const protection = claimProjection(root, null, [], options);
-  checks.push({
-    name: "claim-protection", status: protection.protection === "verified" ? "ok" : "warn",
-    message: protection.protection === "verified" ? `Verified claims ledger ${protection.head}` :
-      protection.result + " - " + protection.detail,
-  });
+  if (claimProjectConfigured(root, projectNames(root))) {
+    const protection = claimProjection(root, null, [], options);
+    checks.push({
+      name: "claim-protection", status: protection.protection === "verified" ? "ok" : "warn",
+      message: protection.protection === "verified" ? `Verified claims ledger ${protection.head}` :
+        protection.result + " - " + protection.detail,
+    });
+  }
   const baseline = inspectVaultBaseline(root);
   const describe = (record) => record ? `${record.skill_version} ${record.baseline_revision}` : "unknown";
   checks.push({
