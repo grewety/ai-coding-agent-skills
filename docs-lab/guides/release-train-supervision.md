@@ -1,10 +1,10 @@
 # Supervise a release train
 
-At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
-
 Coordinate independent changes without losing track of who may write each checkout.
 
 ## Admit a wave
+
+Run wiki `doctor` and `wave-plan --readiness-lint` on the Supervisor host before claiming work. Resolve [OpenSpec installation](../start/environment-preparation.md#check-openspec), skill drift and personal workset conflicts before dispatch.
 
 Start **release-train-supervisor** in a [registered wiki](../multi-repo/delivery-wiki-and-skills.md). Ask **wiki-delivery-sync** for `wave-plan --project PROJECT --json`. Review dependencies, overlap, claim custody and capacity against live evidence. Confirm the selected briefs and individual phase grants. A plan is advisory.
 

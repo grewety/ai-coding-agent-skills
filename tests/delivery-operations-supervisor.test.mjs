@@ -13,7 +13,7 @@ import {
   privateFixtureDirectory, read, registerProject, removeScratch, repoPair, run, scratch, setupProviderProbe, skills,
   snapshotFiles, write,
 } from "./delivery-operations-fixture.mjs";
-import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
+import { offlineOpenSpec, testWaveTrain } from "./delivery-operations-wave-train.mjs";
 
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
@@ -84,40 +84,75 @@ fixtureTest("Supervisor lifecycle digest matches wiki inspection with and withou
 
 fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant", async () => {
   const { supervisorReadiness } = await loadWiki("wiki-env-probe");
-  const root = await mkdtemp(path.join(tmpdir(), "supervisor-pin-"));
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "supervisor-pin-")));
   try {
     const marker = "<!-- openspec-minimum: 2.5.0 -->";
+    const calls = [];
+    const check = (options = {}, store) => supervisorReadiness(root, offlineOpenSpec(root, { ...options, calls }), store);
+    assert.equal(check().status, "skip");
+    assert.equal(calls.length, 0);
     await write(root, "AGENTS.md", marker);
-    const check = (version, preview = {}) => supervisorReadiness(root, {
-      platform: "linux", env: { PATH: "/bin" },
-      filesystem: { statSync: () => ({ isFile: () => true }), realpathSync: file => file, accessSync() {} },
-      command(file, args, options) {
-        assert.equal(options.shell, false);
-        assert.ok(!args.includes("--check") && !args.includes("--force"));
-        if (args[0] === "version") return { status: 0, stdout: JSON.stringify({
-          schemaVersion: 1, version, install: { scope: "standalone", packageManager: null },
-        }) };
-        assert.deepEqual(args, ["update", "--dry-run", "--json"]);
-        assert.equal(options.cwd, root);
-        return { status: 0, stdout: JSON.stringify({ notes: [], changes: [], failures: [], asks: false, ...preview }) };
-      },
-    });
     assert.match(supervisorReadiness(root, { env: {} }).message, /missing/);
-    assert.match(check("2.4.1").message, /2.5.0/);
-    assert.equal(check("2.10.0").status, "ok");
+    const outdated = check({ version: "2.4.1" });
+    assert.equal(outdated.status, "fail");
+    assert.match(outdated.message, /2.5.0/);
+    assert.equal(check({ version: "2.10.0" }).status, "ok");
+    for (const binary of ["openspec.cmd", "openspec.ps1"]) {
+      const first = calls.length;
+      const result = check({ binary });
+      assert.equal(result.status, "ok");
+      assert.match(result.message, /npm/);
+      assert.equal(calls[first].file, process.execPath);
+      assert.match(calls[first].argv[0], /openspec\.js$/);
+    }
+    for (const report of [{ status: 0, stdout: "not JSON" },
+      { status: 1, stderr: "unknown command 'version'" },
+      { status: 0, stdout: JSON.stringify({ schemaVersion: 1, version: "9.0.0",
+        install: { scope: "global", packageManager: "npm" } }) }]) {
+      assert.equal(check({ report }).status, "fail");
+    }
     for (const preview of [{ asks: true }, { changes: ["global"] }, { failures: [1] }, { asks: null },
       { globalSkills: { changes: [{ edit: "unknown" }] } }, { globalSkills: { changes: [{ edit: "edited" }] } }]) {
-      assert.equal(check("2.5.0", preview).status, "fail");
+      assert.equal(check({ preview }).status, "fail");
+    }
+    gitIn(root, "init", "-qb", "main");
+    commitFixture(root);
+    const personal = path.join(root, "private-member");
+    const linked = path.join(root, "linked");
+    const store = path.join(root, "external-store");
+    await mkdir(personal);
+    await mkdir(store);
+    gitIn(root, "worktree", "add", "-qb", "change/example", linked);
+    const stat = await lstat(personal, { bigint: true });
+    const pin = { path: personal, device: String(stat.dev), inode: String(stat.ino), uid: String(stat.uid) };
+    const inspect = (member, roots) => check({ config: roots ? { worksetRoots: roots } : {},
+      worksets: [{ name: "private-name", members: [{ path: member }] }] }, store);
+    assert.equal(inspect(personal, [pin]).status, "ok");
+    const alias = path.join(root, "alias");
+    await symlink(personal, alias, process.platform === "win32" ? "junction" : "dir");
+    for (const result of [inspect(linked), inspect(store), inspect(root), inspect(alias), inspect(personal, [store]),
+      inspect(personal, [{ ...pin, inode: "999999999999999999999" }]), inspect(personal + path.sep + ".")]) {
+      assert.equal(result.status, "fail");
+      assert.match(result.message, /workset/i);
+      assert.doesNotMatch(JSON.stringify(result), /private-name|private-member|external-store|supervisor-pin-/);
+    }
+    assert.ok(calls.some(({ argv }) => argv.join(" ") === "workset list --json"));
+    for (const { argv, options } of calls) {
+      assert.equal(options.shell, false);
+      assert.equal(options.env.OPENSPEC_NO_UPDATE_CHECK, "1");
+      assert.ok(!argv.includes("--check") && !argv.includes("--force") && !argv.includes("open"));
+      if (argv.includes("update")) assert.equal(options.cwd, root);
     }
     await write(root, "AGENTS.md", marker + "\n" + marker);
-    assert.equal(check("3.0.0").status, "fail");
+    assert.equal(check({ version: "3.0.0" }).status, "fail");
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
   for (const file of ["SKILL.md", "references/driver-safeguards.md"]) {
     const source = await readFile(new URL("release-train-supervisor/" + file, skills), "utf8");
     const rule = source.replace(/\s+/g, " ");
-    assert.match(rule, /worksetRoots.*linked worktree.*store/);
+    if (file === "SKILL.md") assert.match(rule, /driver-safeguards\.md#openspec-admission/);
+    else assert.match(rule, /worksetRoots.*linked worktree.*store/);
     assert.match(rule, /lifecycle:.{0,110}untrusted.{0,100}phase grant/i, file);
     assert.match(rule, /mode: auto.{0,130}trusted_lifecycle_sha256.{0,60}operator Decision Card/, file);
     assert.match(rule, /Never widen .scope_paths.,.{0,120}skip.{0,50}reviews.{0,30}gates.{0,70}remote Git\/GitHub/, file);

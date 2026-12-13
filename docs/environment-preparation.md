@@ -1,7 +1,5 @@
 # Environment preparation
 
-At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
-
 Run checks in the client that will execute Git and OpenSpec. A plugin picker can confirm discovery but cannot verify shell access.
 
 1. Check Node, Git and the CLI with the [quickstart](../README.md#environment-setup). Follow [upstream installation](openspec-installation.md) if a version or workflow is missing.
@@ -12,6 +10,8 @@ Run checks in the client that will execute Git and OpenSpec. A plugin picker can
 Jump to [packaging, versions and release verification](#development-and-publishing) or [standalone orchestration](standalone-orchestration.md).
 
 ## SDLC
+
+On the Supervisor host, verify the project’s [OpenSpec minimum and skill freshness](openspec-workflow.md#supervisor-openspec-admission) from the bound checkout before scheduling Drivers.
 
 The process is [OpenSpec plus these companion skills](openspec-workflow.md).
 

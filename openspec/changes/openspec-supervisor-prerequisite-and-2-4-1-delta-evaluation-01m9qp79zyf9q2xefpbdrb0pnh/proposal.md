@@ -68,6 +68,7 @@ Older or unverifiable hosts need operator remediation. Preserve the existing Nod
     "tests/delivery-operations-supervisor.test.mjs",
     "tests/delivery-operations.test.mjs",
     "tests/delivery-operations-wave-train.mjs",
+    "tests/delivery-operations-briefs.test.mjs",
     "tests/delivery-runtime-setup.mjs",
     "tests/wiki-bootstrap-installers.test.mjs",
     "tests/claude-packaging.test.mjs",

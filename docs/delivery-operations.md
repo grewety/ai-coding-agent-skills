@@ -1,7 +1,5 @@
 # Delivery operations
 
-At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
-
 From any directory, `npx @grewety/delivery-wiki <command> ...` downloads the published package if needed and runs it without a global install. Relative paths still start in your current directory. Inside an initialized or cloned vault, use `node scripts/wiki.mjs <command> ...` from its root for runtime commands. Use bare `delivery-wiki` only if you separately installed the npm package globally.
 
 The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
@@ -279,6 +277,8 @@ also sync the containing directory. Windows flushes the file before atomic
 publication and reports persistent rename or custody failures.
 
 ## Run the Supervisor
+
+Run wiki `doctor` and `wave-plan --readiness-lint` at startup and before claim or dispatch. Follow [Supervisor OpenSpec admission](openspec-workflow.md#supervisor-openspec-admission) to resolve version, skill or personal workset blockers. Prompt, handover and rotation output also check readiness.
 
 If you select Herdr on native Windows, explicitly choose Core or standalone. The
 Core 0.1.23 pilot on PowerShell 7.6.10 verified disposable terminal launch,

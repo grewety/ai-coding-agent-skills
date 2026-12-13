@@ -6,8 +6,6 @@ version: 1.25.0
 
 # Maintain a Markdown delivery wiki
 
-At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
-
 Respect OpenSpec 2.4.1 `skillsScope` during setup. For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
 
 Use plain Markdown links and one authorized writer for affected vault records. The adopting project's instructions and OpenSpec records govern scope, tasks, evidence and authority. A wiki lane, a pointer, or installation grants no authority to edit either root, run delivery or write to GitHub.
@@ -76,6 +74,8 @@ and Git evidence before retrying a conflict on the same brief.
 OpenSpec `tasks.md` remains the task authority.
 
 ### Plan a Driver wave
+
+Use `doctor` and `wave-plan --readiness-lint` before claim or dispatch. Resolve [local OpenSpec prerequisites](references/local-environment-onboarding.md) first. Prompt and handover output exclude blocked projects.
 
 Use `wave-plan --all-projects --portfolio --json` with an owner-private
 `RECORDS_ROOT` outside Git to plan across registered repositories. Prioritize

@@ -7,8 +7,6 @@ version: 1.20.0
 
 # Supervise a release train
 
-At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
-
 Respect OpenSpec 2.4.1 `skillsScope` during setup. For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
 
 Verify the adopter's OpenSpec policy and grants. Each Driver owns its phase
@@ -49,6 +47,8 @@ authenticated GitHub CLI read access and `--repo OWNER/REPO --pr NUMBER [--json]
 for advisory exact-head JSON.
 
 ## 1. Reconcile startup
+
+Before claim or dispatch, run wiki `doctor` and `wave-plan --readiness-lint`. Follow [OpenSpec admission](references/driver-safeguards.md#openspec-admission) for project minimums, skill drift and workset conflicts.
 
 Read [`hot.md`](templates/hot.md), `_meta/voice.md`, `_meta/local.md`, `PROJECT.md`
 and `TRAIN.md`. Resolve a selected brief by exact `change_id` across `briefs/{now,next,later,parked}/`

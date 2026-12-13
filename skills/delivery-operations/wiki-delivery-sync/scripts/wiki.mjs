@@ -187,6 +187,12 @@ function main() {
     if (command === "brief-claim") {
       if (positionals.length !== 2) throw new Error("Select one brief-claim action");
       const options = { ...values, action: positionals[1] };
+      if (["acquire", "steal"].includes(options.action)) {
+        const project = requireProject(root, options.project, command);
+        const checks = assertWaveCheckouts(root, project, undefined, { readinessLint: true });
+        const prerequisite = checks.get(project);
+        if (prerequisite?.status === "fail") throw new Error(prerequisite.message);
+      }
       if (options.action === "watch") {
         watchClaim(root, options, { onEvent: (event) => console.log(JSON.stringify(event)) }).catch((error) => {
           console.error(error.message);

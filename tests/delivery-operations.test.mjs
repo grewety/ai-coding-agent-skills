@@ -11,6 +11,7 @@ import {
   privateFixtureDirectory, read, registerProject, removeScratch, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wiki, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
+import { offlineOpenSpec } from "./delivery-operations-wave-train.mjs";
 
 async function portfolioFixture(t, { prepare, listStores } = {}) {
   const { root, vault: primary, repo } = await repoPair(t);
@@ -1807,9 +1808,19 @@ fixtureTest("starter vault initializes and registers two isolated repositories",
     const { checkVault } = await loadWiki("wiki-check");
     const { heartbeat } = await loadWiki("wiki-heartbeat");
     const { envProbe } = await loadWiki("wiki-env-probe");
-    const options = { project: "alpha", listStores };
+    const options = { project: "alpha", listStores, ...offlineOpenSpec(primary) };
     assert.deepEqual(checkVault(primary), []);
     assert.deepEqual(wavePlan(primary, { ...options, readinessLint: true }).readiness, []);
+    assert.equal(doctor(primary, { ...options, relationships: false }).checks
+      .find(check => check.name === "local:alpha:openspec").status, "ok");
+    const unsafe = { ...options, relationships: false, worksetRoots: [path.join(primary, "private-missing-member")] };
+    const diagnosis = doctor(primary, unsafe).checks.find(check => check.name === "local:alpha:openspec");
+    assert.equal(diagnosis.status, "fail");
+    assert.match(diagnosis.message, /workset/);
+    assert.doesNotMatch(JSON.stringify(diagnosis), /private-missing-member/);
+    const held = wavePlan(primary, { ...unsafe, readinessLint: true });
+    assert.ok(held.readiness.some(item => item.type === "openspec_prerequisite"));
+    assert.doesNotMatch(JSON.stringify(held), /private-missing-member/);
     assert.equal(heartbeat(primary, { project: "alpha", "records-root": records }, { listStores }).action, "noop");
     assert.equal(calls, 0);
     const missing = /Unavailable OpenSpec reference: other-store/;

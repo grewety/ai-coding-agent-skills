@@ -1,5 +1,6 @@
 import { fixtureTest } from "./test-shards.mjs";
 import "./wiki-issue-intake.mjs";
+import { offlineOpenSpec } from "./delivery-operations-wave-train.mjs";
 import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -830,7 +831,28 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     const { lintNextBriefs } = await loadWiki("wiki-overlap");
     boot(initVault, vault);
     commitFixture(repo);
-    const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault]);
+    const hooks = offlineOpenSpec(root);
+    const bin = path.join(root, "fixture-bin");
+    const windows = process.platform === "win32";
+    const entry = path.join(bin, windows ? "node_modules/@fission-ai/openspec/bin/openspec.js" : "openspec");
+    await mkdir(path.dirname(entry), { recursive: true });
+    if (windows) await write(bin, "openspec.cmd", "@exit /b 1\n");
+    await writeFile(entry, [
+      "#!/usr/bin/env node",
+      "if (process.env.OPENSPEC_NO_UPDATE_CHECK !== '1') process.exit(1);",
+      "const reports = " + JSON.stringify({
+        "version --json": { schemaVersion: 1, version: "2.4.1", install: windows ?
+          { scope: "global", packageManager: "npm" } : { scope: "standalone", packageManager: null } },
+        "config list --json": {}, "workset list --json": { worksets: [], status: [] },
+        "update --dry-run --json": { notes: [], asks: false, changes: [], failures: [] },
+      }) + ";",
+      "const report = reports[process.argv.slice(2).join(' ')];",
+      "if (!report) process.exit(1);",
+      "console.log(JSON.stringify(report));",
+    ].join("\n"), { mode: 0o755 });
+    const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault], {
+      env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH },
+    });
     const flags = ["--openspec-store", "fork-one", "--openspec-store-root", store];
     await registerProject(root, vault, () => invoke("project-add", "--project", "alpha", "--repository", "team/alpha",
       "--repository-root", repo, ...flags, "--confirm"));
@@ -865,11 +887,11 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     const setBinding = entry => write(vault, privateNote, local.replace(JSON.stringify(original), JSON.stringify([entry])));
     await setBinding(binding);
     const registry = stores => () => ({ status: 0, stdout: JSON.stringify({ stores, status: [] }) });
-    const { checks } = doctor(vault, { listStores: registry([]) });
+    const { checks } = doctor(vault, { ...hooks, listStores: registry([]) });
     assert.ok(checks.some(check => check.name === "local:alpha:store" && check.status === "fail" && /fork-one/.test(check.message)));
     assert.ok(checks.some(check => check.name === "gh"));
     const listStores = registry([{ id: "fork-one", root: store }]);
-    const planned = wavePlan(vault, { project: "alpha", readinessLint: true, listStores });
+    const planned = wavePlan(vault, { ...hooks, project: "alpha", readinessLint: true, listStores });
     assert.equal(planned.topSingle?.changeId, id);
     assert.deepEqual(planned.readiness, []);
     await setBinding({ ...binding, repository_root: path.join(root, "absent") });
@@ -942,7 +964,7 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), e => /spec_overlap/.test(e.stdout));
     const { reconcile } = await loadWiki("wiki");
     const verify = pattern => {
-      assert.match(JSON.stringify(doctor(vault, { listStores }).checks), pattern);
+      assert.match(JSON.stringify(doctor(vault, { ...hooks, listStores }).checks), pattern);
       assert.match(reconcile(vault, { listStores }).messages.join(), pattern);
       const observation = envProbe(vault, { listStores, command: (file, args, options) =>
         args.includes("-C") ? childProcess.spawnSync(file, args, options) : {} });
@@ -951,7 +973,7 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     await configure("store: { id: fork-one, checkout: dedicated }\n");
     gitIn(vault, "add", "--all");
     commitFixture(vault);
-    assert.deepEqual(wavePlan(vault, { project: "alpha", readinessLint: true }).readiness, []);
+    assert.deepEqual(wavePlan(vault, { ...hooks, project: "alpha", readinessLint: true }).readiness, []);
     await configure("store: [");
     verify(/root_pointer_invalid/);
     const pointer = "store: fork-one\nskillsScope: project\ngithubCopilot: { cloudAgent: false }\n";
@@ -970,7 +992,7 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     ].join("\n"));
     verify(/untrusted mode: auto/);
     assert.match(lintNextBriefs(vault, "alpha", { listStores }).join(), /untrusted mode: auto/);
-    const summary = doctor(vault, { listStores }).checks.find(check => check.name === "local:alpha:lifecycle").lifecycle;
+    const summary = doctor(vault, { ...hooks, listStores }).checks.find(check => check.name === "local:alpha:lifecycle").lifecycle;
     assert.match(summary.lifecycle_sha256, /^[a-f0-9]{64}$/);
     const probe = JSON.parse(invoke("env-probe", ...flags, "--json"));
     const lifecycle = probe.projects.find(entry => entry.project_key === "alpha").lifecycle;

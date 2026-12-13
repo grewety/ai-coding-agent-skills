@@ -259,6 +259,7 @@ export function doctor(root, options = {}) {
       const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
       const repo = projectRepository(profile, project);
       const repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null, repo);
+      const worktrees = findLocalWorktreeBindings(local, project, repoProjects.length === 1, repoProjects);
       const state = repoRoot ? boundRepositoryState(repoRoot, repo, bindings.find((entry) => entry.project_key === project)?.repository_host ?? "github.com") :
         "unconfigured in _meta/local.md";
       if (state !== "verified") {
@@ -273,7 +274,8 @@ export function doctor(root, options = {}) {
           const binding = bindings.find(entry => entry.project_key === project);
           const store = resolveStore(root, profile, binding, options.listStores);
           checks.push({ name: "local:" + project + ":openspec",
-            ...supervisorReadiness(repoRoot, options, store.openspecStoreRoot) });
+            ...supervisorReadiness(repoRoot, { ...options, activeWorktrees: worktrees.map(item => item.path) },
+              store.openspecStoreRoot) });
           if (options.relationships !== false) {
             const { lifecycle, findings } = inspectPlanning(store.openspecStoreRoot ?? binding.repository_root, profile, binding);
             checks.push({ name: "local:" + project + ":lifecycle", lifecycle,
@@ -304,7 +306,6 @@ export function doctor(root, options = {}) {
           }
         }
       }
-      const worktrees = findLocalWorktreeBindings(local, project, repoProjects.length === 1, repoProjects);
       worktrees.forEach((binding, index) => {
         const checkName = worktrees.length === 1 ? `local:${project}:worktree` : `local:${project}:worktree:${index + 1}`;
         if (!existsSync(binding.path) || git(binding.path, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {

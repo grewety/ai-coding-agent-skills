@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { assertUnlinkedPath, parseFrontmatter, sameNativePath } from "./lib.mjs";
+import { assertUnlinkedPath, discoverWorktrees, parseFrontmatter, sameNativePath } from "./lib.mjs";
 import { assertContainedPath, readBytes } from "./record-io.mjs";
 import { inspectVaultBaseline } from "./scaffold.mjs";
 import { boundRepositoryState, privateSafe, readBindings, mergeStoreOptions, inspectRelationshipHealth, resolveStore, verifyRoot } from "./scaffold-paths.mjs";
@@ -50,10 +50,12 @@ function probeContext(options) {
     "TMPDIR", "TEMP", "TMP", "HC_SESSION", "HC_SOCKET", "HERDR_SESSION", "HERDR_SOCKET_PATH",
     "CLAUDE_CONFIG_DIR", "CODEX_HOME", "HERMES_HOME", "ORCA_USER_DATA_PATH", "ORCA_DEV_REPO_ROOT",
   ]) };
-  const run = (file, args, { cwd, git = false, runtime = false, core = false, captureStderr = false } = {}) => attempt(() => command(file, args, {
+  const run = (file, args, { cwd, git = false, runtime = false, core = false, captureStderr = false,
+    offlineOpenSpec = false } = {}) => attempt(() => command(file, args, {
     // On Windows Core resolves its named pipe independently of its state directory.
     // Point state at an existing file so even an autostart attempt cannot create state.
-    cwd, env: core ? { ...runtimeEnv, XDG_STATE_HOME: file } : runtime ? runtimeEnv : git ? localEnv : childEnv,
+    cwd, env: offlineOpenSpec ? { ...(runtime ? runtimeEnv : childEnv), OPENSPEC_NO_UPDATE_CHECK: "1" } :
+      core ? { ...runtimeEnv, XDG_STATE_HOME: file } : runtime ? runtimeEnv : git ? localEnv : childEnv,
     shell: false, windowsHide: true, timeout, maxBuffer: runtime ? limit : 16 * 1024, encoding: "utf8",
     stdio: ["ignore", "pipe", captureStderr ? "pipe" : "ignore"],
   }), {});
@@ -136,7 +138,7 @@ function openSpecCommand(file, context) {
     if (entry) prefix.push(entry);
   }
   return { origin, run: (args, options) => program && resolved ?
-    context.run(program, [...prefix, ...args], options) : {} };
+    context.run(program, [...prefix, ...args], { ...options, offlineOpenSpec: !args.includes("--check") }) : {} };
 }
 
 function openSpecRecord(file, context, online = false) {
@@ -154,11 +156,63 @@ function openSpecRecord(file, context, online = false) {
     const value = fallback.stdout?.trim().replace(/^(?:openspec\s+)?v?/i, "");
     if (fallback.status === 0 && !fallback.error && stableVersion.test(value)) version = value;
   }
-  const ready = satisfies(version, "2.4.1");
+  // Legacy --version is diagnostic only. It cannot attest to the installation.
+  const ready = Boolean(matches && satisfies(version, "2.4.1"));
   const update = report?.update?.status;
   return { command: "openspec", status: file ? "found" : "missing", path: file, version, origin,
     ...(online && { update: ["available", "current"].includes(update) ? update : "unknown" }),
     ready, capabilities: { store: ready, doctor: ready, context: ready } };
+}
+
+function canonicalDirectory(directory) {
+  assertUnlinkedPath(directory);
+  const actual = fs.realpathSync.native(directory);
+  if (!sameNativePath(actual, directory) || !fs.statSync(actual).isDirectory()) throw new Error("Invalid workset root");
+  return actual;
+}
+
+function containsDirectory(parent, child) {
+  const relative = path.relative(parent, child);
+  return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
+}
+
+function verifyWorksets(run, root, storeRoot, hooks) {
+  const read = args => {
+    const result = run(args, { runtime: true, cwd: root });
+    if (result.status !== 0 || result.error) throw new Error("Unavailable workset evidence");
+    const data = JSON.parse(result.stdout);
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid workset evidence");
+    return data;
+  };
+  const pins = hooks.worksetRoots ?? read(["config", "list", "--json"]).worksetRoots;
+  const { worksets, status } = read(["workset", "list", "--json"]);
+  if (!Array.isArray(worksets) || !Array.isArray(status) || status.length ||
+      (pins !== undefined && (!Array.isArray(pins) || !pins.length))) return false;
+  if (!pins && !worksets.length) return true;
+  const protectedRoots = discoverWorktrees(root).filter(wt => !wt.isPrimary).map(wt => canonicalDirectory(wt.path));
+  for (const active of hooks.activeWorktrees ?? []) protectedRoots.push(canonicalDirectory(active));
+  if (!sameNativePath(root, storeRoot)) protectedRoots.push(canonicalDirectory(storeRoot));
+  const approved = new Set();
+  const safe = dir => protectedRoots.every(other => !containsDirectory(dir, other) && !containsDirectory(other, dir));
+  for (const pin of pins ?? []) {
+    const dir = canonicalDirectory(typeof pin === "string" ? pin : pin.path);
+    if (!safe(dir) || approved.has(dir)) return false;
+    if (typeof pin !== "string") {
+      const stat = fs.lstatSync(dir, { bigint: true });
+      if (pin.device !== String(stat.dev) || pin.inode !== String(stat.ino) || pin.uid !== String(stat.uid)) return false;
+    }
+    approved.add(dir);
+  }
+  for (const { members } of worksets) {
+    if (!Array.isArray(members) || !members.length) return false;
+    const seen = new Set();
+    for (const member of members) {
+      const dir = canonicalDirectory(member.path);
+      if (seen.has(dir) || !safe(dir) || (pins && !approved.has(dir))) return false;
+      seen.add(dir);
+    }
+  }
+  return true;
 }
 
 export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
@@ -185,8 +239,12 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
   const file = executable("openspec", context);
   const record = openSpecRecord(file, context);
   const summary = record.origin + " " + (record.version ?? (file ? "unverified" : "missing")) + ", requires " + minimum + "+";
-  if (!satisfies(record.version, minimum)) return fail(summary + ". Verify PATH and installation.");
-  const result = openSpecCommand(file, context).run(["update", "--dry-run", "--json"], { cwd: root, runtime: true });
+  if (!record.ready || !satisfies(record.version, minimum)) return fail(summary + ". Verify PATH and installation.");
+  const { run } = openSpecCommand(file, context);
+  if (!attempt(() => verifyWorksets(run, root, storeRoot, hooks))) {
+    return fail("Personal workset conflict or unverifiable roots. Check approved identities, linked worktrees and store.");
+  }
+  const result = run(["update", "--dry-run", "--json"], { cwd: root, runtime: true });
   const preview = result.status === 0 && !result.error && attempt(() => JSON.parse(result.stdout));
   if (!preview || preview.asks !== false || !Array.isArray(preview.notes) || !Array.isArray(preview.failures) ||
       preview.failures.length || !Array.isArray(preview.changes) || preview.changes.length ||

@@ -1,8 +1,12 @@
 # OpenSpec SDLC
 
+Follow the adopting project's policy for planning, local delivery and protected integration.
+
 ## Supervisor OpenSpec admission
 
 At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
+
+Offline probes set `OPENSPEC_NO_UPDATE_CHECK=1`. A legacy `--version` result alone cannot establish origin. The Supervisor reads `config list --json` and `workset list --json` locally without opening a session. An optional `worksetRoots` list supplies canonical directories or identity records with path, device, inode and uid. When configured, members must match those roots exactly. Reject aliases, changed identities and overlaps with linked checkouts or external stores. Share only the blocker, never the member list. The delivery opener still requires its own approved role pins.
 
 Use one standalone line in the product root AGENTS.md, for example `<!-- openspec-minimum: 2.5.0 -->`. Reserve the token openspec-minimum for this declaration. Match the exact lowercase spelling, spaces and delimiters. Each decimal component has one to eight digits without leading zeros. Duplicate, malformed, prerelease and build suffixes block admission. Compare numeric triples and never lower the 2.4.1 floor. In the absence of a marker, the delivery-mode declaration or an OpenSpec config in the project or bound store selects the baseline.
 
