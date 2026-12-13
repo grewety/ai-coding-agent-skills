@@ -562,7 +562,7 @@ The wiki SHALL honor config-only store pointers, preserve local planning and vau
 
 #### Scenario: CLI readiness
 - **WHEN** environment inspection finds OpenSpec
-- **THEN** it reports origin and store, doctor and context readiness from 2.4.0 onward without a shell
+- **THEN** it reports origin and store, doctor and context readiness only for 2.4.1+ without a shell
 
 ### Requirement: Offline OpenSpec 2.4 inspection
 The wiki SHALL preserve nested capability identity, verify drift against the governing Git revisions and inspect planning declarations without fetching presets or executing actions.
