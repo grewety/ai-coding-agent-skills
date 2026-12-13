@@ -65,10 +65,24 @@ export function hindsightSnippet(root, role, project) {
   const tracked = git(target, ["ls-files", "--stage", "--", directory]);
   const ignored = git(target, ["check-ignore", "--quiet", "--", directory + "/"]);
   if (tracked.status !== 0 || tracked.stdout || ignored.status !== 0) throw new Error("Memory directory must be ignored and untracked");
-  for (const name of ["mcp_config.json", ".mcp.json"]) privateSafe(target, directory + "/" + name);
+  for (const name of ["mcp_config.json", ".mcp.json", "config.toml", "config.yaml"]) {
+    privateSafe(target, directory + "/" + name);
+  }
+  const codex = [
+    "[mcp_servers.hindsight]",
+    `url = "${url}"`,
+    'bearer_token_env_var = "HINDSIGHT_API_KEY"',
+  ];
+  if (role === "supervisor") codex.push('http_headers = { "X-Bank-Id" = "wiki-shared" }');
   return {
     memory_mode: "tools", auto_recall: false, auto_retain: false,
     mcpServers: { hindsight: { url, headers } },
+    hosts: {
+      claudeCode: { mcpServers: { hindsight: { type: "http", url, headers } } },
+      antigravity: { mcpServers: { hindsight: { url, headers } } },
+      codex: codex.join("\n"),
+      hermes: { mcp_servers: { hindsight: { url, headers } } },
+    },
   };
 }
 
@@ -618,6 +632,13 @@ function applyLifecycle(root, options, hooks, operation) {
   const recordPath = baselineAction ? `${baselineDir}/${Object.keys(history).length + 1}.json` : null;
   const result = { dryRun, baseline, conflicts, previewId, baselineAction,
     recordPath, changes: establish ? [] : changes, ...(baselineAction ? { customizations } : {}) };
+  if (operation !== "adopt") {
+    const ignore = safeTarget(root, ".gitignore");
+    const rule = "/.agents/plugins/local-memory/";
+    if (!nodeInfo(ignore)?.isFile() || !readFileSync(ignore, "utf8").split(/\r?\n/).includes(rule)) {
+      result.hindsightNotice = `Before opting into Hindsight, review and add ${rule} to .gitignore or local Git excludes. Verify ignored and untracked status.`;
+    }
+  }
   if (dryRun && (reportConflicts || preview.runtimeVerified)) return result;
   if (conflicts.length) throw new Error(`${conflicts.join("; ")}. Reconcile manually and preview again.`);
   const confirmation = establish ? options.confirmEstablishment : options.confirm;

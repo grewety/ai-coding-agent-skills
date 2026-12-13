@@ -18,7 +18,7 @@ Wiki SHALL gate opt-in tools-only Hindsight onboarding by role, fail closed and 
 - THEN reject missing, unknown or unsupported roles. No memory plugins/mounts for autonomous Drivers or Independent Reviewers. Ban dialectic Honcho and global agy flat memory mounts
 #### Scenario: Detect leaks
 - WHEN wiki-check finds tracked HINDSIGHT_API_KEY, private memory origins, raw auth headers or .agents/plugins/local-memory/ files
-- THEN reject and redact. Pass clean starters
+- THEN reject and redact, including .toml/.ini/.conf/.jsonc/.env. Pass clean starters
 
 ### Requirement: External OpenSpec evidence
 Wiki SHALL resolve portable store IDs via verified private root or unique local registry entry. Both paths SHALL require exactly one valid id in .openspec-store/store.yaml matching any openspec_store. Wiki SHALL reject linked paths and stores overlapping product or vault.

@@ -35,6 +35,7 @@ test("Hindsight starter and upgrade keep tools opt-in and private notes local", 
   const custom = original + "\nLocal preferences\n";
   await writeFile(local, custom);
   const preview = upgradeVault(vault, { dryRun: true });
+  assert.equal(preview.hindsightNotice, undefined);
   upgradeVault(vault, { confirm: true, previewId: preview.previewId });
   const before = await inventory(vault);
   const snippet = hindsightSnippet(vault, "supervisor");
@@ -43,12 +44,24 @@ test("Hindsight starter and upgrade keep tools opt-in and private notes local", 
   assert.equal(snippet.auto_retain, false);
   assert.equal(snippet.mcpServers.hindsight.url, "<hindsight-origin>/mcp/");
   assert.equal(snippet.mcpServers.hindsight.headers["X-Bank-Id"], "wiki-shared");
+  const { claudeCode, antigravity, codex, hermes } = snippet.hosts;
+  assert.deepEqual(claudeCode.mcpServers.hindsight, { type: "http", ...snippet.mcpServers.hindsight });
+  assert.deepEqual(antigravity.mcpServers.hindsight, snippet.mcpServers.hindsight);
+  assert.deepEqual(hermes.mcp_servers.hindsight, snippet.mcpServers.hindsight);
+  assert.match(codex, /^\[mcp_servers\.hindsight\]\nurl = "<hindsight-origin>\/mcp\/"/);
+  assert.match(codex, /http_headers = .*"X-Bank-Id" = "wiki-shared"/);
   assert.throws(() => hindsightSnippet(vault, "supervisor", "alpha"));
   for (const role of [undefined, "driver", "reviewer", "honcho", "agy", "unknown", "toString"]) {
     assert.throws(() => hindsightSnippet(vault, role), /role/);
   }
   assert.equal(await readFile(local, "utf8"), custom);
   assert.deepEqual(await inventory(vault), before);
+  const ignore = path.join(vault, ".gitignore");
+  const legacy = (await readFile(ignore, "utf8")).replace("/.agents/plugins/local-memory/", "");
+  await writeFile(ignore, legacy);
+  const upgrade = upgradeVault(vault, { dryRun: true });
+  assert.match(upgrade.hindsightNotice, /\/\.agents\/plugins\/local-memory\//);
+  assert.equal(await readFile(ignore, "utf8"), legacy);
   for (const name of ["repository-local", "vault-local", "vault-agents", "repository-agents"]) {
     assert.match(await readFile(path.join(root, skillPath, "templates", name + ".md"), "utf8"), /Hindsight/);
   }

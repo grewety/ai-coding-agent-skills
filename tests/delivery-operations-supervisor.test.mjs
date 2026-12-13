@@ -35,6 +35,10 @@ fixtureTest("Hindsight pairing locks verified banks and rejects unsafe local set
     const snippet = hindsightSnippet(vault, "pairing", project);
     assert.equal(snippet.mcpServers.hindsight.url, "<hindsight-origin>/mcp/" + project + "/");
     assert.deepEqual(snippet.mcpServers.hindsight.headers, { Authorization: "Bearer <local-secret>" });
+    for (const host of Object.values(snippet.hosts)) {
+      assert.ok(JSON.stringify(host).includes(snippet.mcpServers.hindsight.url));
+      assert.doesNotMatch(JSON.stringify(host), /X-Bank-Id/);
+    }
     assert.doesNotMatch(JSON.stringify(snippet), /wiki-shared|https?:|repository_root/);
     assert.equal(await exists(path.join(repositoryRoot, ".agents")), false);
   }
@@ -64,6 +68,14 @@ fixtureTest("Hindsight hygiene catches indexed secrets and plugin paths without 
   await mkdir(path.dirname(path.join(vault, plugin)), { recursive: true });
   await write(vault, plugin, "{}");
   await write(vault, "_meta/local.md", "\nHINDSIGHT_API_KEY=private-value\n", "a");
+  await write(vault, "runbook.md", [
+    "Set `HINDSIGHT_API_KEY` locally. Example http://localhost:8888/mcp/<repo-slug>/",
+    "Authorization: Bearer token",
+    "X-Hindsight-API-Key: sample",
+    "HINDSIGHT_API_KEY=<placeholder>",
+    'HINDSIGHT_API_KEY = "${VAR}"',
+    '{"HINDSIGHT_API_KEY":"<local-secret>"}',
+  ].join("\n"));
   gitIn(vault, "add", "--all");
   const leaks = () => checkVault(vault).filter(item => item.rule === "hindsight");
   assert.deepEqual(leaks(), []);
@@ -72,10 +84,14 @@ fixtureTest("Hindsight hygiene catches indexed secrets and plugin paths without 
   await write(vault, "notes.md", "[[https://private-value.internal/mcp/alpha/]]");
   await write(vault, "agent.toml", 'HINDSIGHT_API_URL = "https://private-value.internal"');
   await write(vault, "headers", "X-API-Key: private-value");
-  gitIn(vault, "add", "-f", plugin, ".env", "config.json", "notes.md", "agent.toml", "headers");
+  await write(vault, "key.ini", 'HINDSIGHT_API_KEY = "private-value"');
+  await write(vault, "basic.conf", "Authorization: Basic private-value");
+  await write(vault, "server.jsonc", '{"url":"https://private-value.internal/mcp/"}');
+  const expected = [plugin, ".env", "config.json", "notes.md", "agent.toml", "headers", "key.ini", "basic.conf", "server.jsonc"];
+  gitIn(vault, "add", "-f", ...expected);
   await write(vault, ".env", "clean working copy");
   const findings = leaks();
-  assert.deepEqual(findings.map(item => item.file).sort(), [plugin, ".env", "config.json", "notes.md", "agent.toml", "headers"].sort());
+  assert.deepEqual(findings.map(item => item.file).sort(), expected.sort());
   assert.ok(findings.every(item => item.severity === "fail"));
   assert.doesNotMatch(JSON.stringify(checkVault(vault)), /private-value/);
 });

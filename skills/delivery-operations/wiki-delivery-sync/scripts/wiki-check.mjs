@@ -64,12 +64,14 @@ const textExtensions = new Set([
 // Keep expressions compatible with both Git ERE and JavaScript. Only request
 // filenames from the index, including when a staged secret was edited away.
 const memoryPatterns = [
-  "HINDSIGHT_" + "API_KEY",
-  "https?://[^/ \"'<>]+/mcp(/|[ \"']|$)",
+  "HINDSIGHT_API_KEY[\"' \t]*[:=][ \"'\t]*[^<${ \t\"'\r]",
+  "https?://[^/ \"'<>]+/mcp(/([a-z0-9._-]+/?)?)?([\"' \t\r)`?#]|\\]|$)",
   "hindsight[_-]?((api|base)[_-]?)?(url|origin|endpoint)[\"' \t]*[:=][ \"'\t]*https?://",
-  "(authorization[\"' \t]*[:=][ \"'\t]*(bearer|basic)[ \t]+|x-(hindsight-)?api-key[\"' \t]*[:=][ \"'\t]*)[a-z0-9._~+/-]+",
+  "(authorization[\"' \t]*[:=][ \"'\t]*(bearer|basic)[ \t]+|x-(hindsight-)?api-key[\"' \t]*[:=][ \"'\t]*)[a-z0-9._~+/-]{12,}",
 ];
-const memoryLeak = new RegExp(memoryPatterns.join("|"), "i");
+// Git grep matches one line at a time. Keep a blank assignment from matching
+// the newline itself in the JavaScript worktree scan.
+const memoryLeak = new RegExp(memoryPatterns.join("|").replaceAll("\r", "\r\n"), "im");
 
 function stagedMemoryLeaks(root) {
   const result = git(root, ["grep", "--cached", "-ilzE", ...memoryPatterns.flatMap(pattern => ["-e", pattern]), "--"],
