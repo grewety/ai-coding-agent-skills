@@ -23,6 +23,8 @@ Audit the repository guides against the message map. Teach each workflow once in
 
 Documentation, contributor navigation and offline assertions change together. The distribution, generated site routes, installation mechanisms and permissions stay unchanged.
 
+The current local-skill-installation spec is 17,420 UTF-8 bytes before promotion. The additional test shard checks consumers of the repository guides without expanding the allowed edit paths.
+
 ## Goal Contract
 
 ```openspec-goal-contract
@@ -33,6 +35,7 @@ Documentation, contributor navigation and offline assertions change together. Th
   "invariants": [
     "Keep 21 pages, one source line per paragraph, plain headings, relative links and valid anchors, CSP-safe output and README limits of 300 lines and 16000 UTF-8 bytes.",
     "Preserve contributor contracts, security disclosures, mechanical companions, release and CI assertions, test anchors and all pins including wiki-delivery-sync 1.25.0 and delivery-operations 1.32.0.",
+    "Keep every contract anchor and required text in docs/*.md consumed by unchanged tests and scripts/check-candidate-contracts.mjs, including docs/delivery-operations.md, docs/package-installation.md, docs/openspec-workflow.md and docs/openspec-installation.md.",
     "Keep the projected local-skill-installation spec below 45000 UTF-8 bytes. Preserve explicit write authority, PR exclusion and memory isolation."
   ],
   "nonGoals": ["No skill, script, manifest, version, runtime, scheduler or PR intake changes.", "No live memory mounts, host setup, publication, PR, merge or archive."],
@@ -44,6 +47,7 @@ Documentation, contributor navigation and offline assertions change together. Th
   ],
   "gates": [
     ["node", "--test", "tests/documentation.test.mjs", "tests/release-notes.test.mjs", "tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs"],
+    ["node", "scripts/test-shard.mjs", "--files", "tests/documentation.test.mjs,tests/release-notes.test.mjs,tests/delivery-operations-supervisor.test.mjs,tests/native-installation.test.mjs,tests/openspec-references.test.mjs,tests/operator-workflow.test.mjs,tests/openspec-orchestration-core.test.mjs,tests/low-touch-review.test.mjs,tests/openspec-delivery.test.mjs,tests/openspec-policy.test.mjs,tests/review-direct-receipts.test.mjs,tests/check-candidate.test.mjs,tests/claude-packaging.test.mjs,tests/well-known-skills.test.mjs"],
     ["npm", "run", "build"],
     ["openspec", "validate", "--all", "--strict"],
     ["npm", "run", "validate:openspec", "--", "--require-issue"],

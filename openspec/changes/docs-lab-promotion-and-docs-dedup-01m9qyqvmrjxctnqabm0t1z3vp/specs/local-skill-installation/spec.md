@@ -21,7 +21,8 @@ The distribution SHALL teach each user and operator workflow once in the existin
 
 #### Scenario: Isolate optional episodic memory
 - **WHEN** a host operator considers Hindsight
-- **THEN** the site distinguishes Single-Bank URL locking at /mcp/<repo-slug>/ from Multi-Bank wiki-shared access and describes tools-only use, host-local _meta/local.md and secret handling
+- **THEN** the site describes Single-Bank URL locking at `/mcp/<repo-slug>/` and Multi-Bank `wiki-shared` access as tools-only external MCP configurations supplied by the host, with no runtime shipped by this documentation change
+- **AND** it explicitly excludes host-local `_meta/local.md`, credentials including `HINDSIGHT_API_KEY` and private records from both memory access and ingestion
 - **AND** it excludes Driver and Reviewer mounts and automatic auto_recall or auto_retain injection
 
 #### Scenario: Resume after an interruption
