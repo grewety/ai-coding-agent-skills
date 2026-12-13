@@ -1,6 +1,6 @@
 import {
   constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
-  realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { readFile } from "node:fs/promises";
 import os from "node:os";
@@ -72,6 +72,28 @@ export const checkMatrixParity = createMatrixParity({
   read,
   parseYaml,
 });
+
+export function checkShardInventory(repo, { fail }) {
+  const tests = safePath(repo, "tests");
+  if (!lstatSync(tests).isDirectory()) throw Error("Expected a tests directory");
+  const suites = new Set(readdirSync(tests).filter(name => name.endsWith(".test.mjs")).sort());
+  const weights = JSON.parse(read(repo, "scripts/shard-weights.json"));
+  const platforms = {};
+  for (const platform of ["win32", "darwin"]) {
+    const table = weights[platform];
+    if (!table || typeof table !== "object" || Array.isArray(table)) {
+      throw Error(`Invalid ${platform} table in scripts/shard-weights.json`);
+    }
+    const uncalibrated = [...suites].filter(name => !Object.hasOwn(table, name));
+    const stale = Object.keys(table).filter(name => !suites.has(name)).sort();
+    platforms[platform] = { uncalibrated, stale };
+    const issues = Object.entries(platforms[platform]).flatMap(([kind, names]) =>
+      names.map(name => `${kind} tests/${name}`));
+    if (issues.length) fail(`${platform}: ${issues.join(", ")}. Import tests/<module>.mjs from an existing ` +
+      "calibrated tests/*.test.mjs suite or recalibrate scripts/shard-weights.json.");
+  }
+  return { platforms };
+}
 
 function scriptReader(repo) {
   // Share one promise for the raw bytes per path and per candidate run.
@@ -453,6 +475,7 @@ export async function checkCandidate({
     await check("main_spec_edits", ({ fail }) => checkMainSpecEdits(repo, changed().paths, fail));
     await check("archive_projection", report => checkArchiveProjection(repo, report));
     await check("matrix_parity", report => checkMatrixParity(repo, report));
+    await check("shard_inventory", report => checkShardInventory(repo, report));
     await check("fixture_duration_parity", () => checkFixtureDurationParity(repo, { read, run, timeoutMs }));
     await check("export_host_paths", async ({ fail }) => {
       const readExport = async name => name.endsWith(".mjs") ? readScript(name) : read(repo, name, null);

@@ -2261,6 +2261,9 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
     "tests/documentation.test.mjs", "tests/review-direct-receipts.test.mjs", "tests/review-direct-runtime.test.mjs"]) {
     await cp(path.join(root, file), path.join(repo, file), { recursive: true });
   }
+  const suites = await readdir(path.join(repo, "tests"));
+  const weights = Object.fromEntries(suites.map(name => [name, 100]));
+  await put("scripts/shard-weights.json", JSON.stringify({ win32: weights, darwin: weights }));
   const wikiManifest = "packages/delivery-wiki-cli/package.json";
   await put(wikiManifest, await readFile(path.join(root, wikiManifest)));
   await mkdir(outputRoot);
@@ -2291,6 +2294,13 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
     "--skip-openspec", "--skip-hermes",
   ], { cwd: root, env: { ...env, TEMP: outputRoot, TMP: outputRoot, TMPDIR: outputRoot }, encoding: "utf8" }));
   assert.equal(result.ok, true, JSON.stringify(result.failures));
+  assert.deepEqual(result.checks.find(check => check.name === "shard_inventory"), {
+    name: "shard_inventory", status: "passed",
+    platforms: {
+      win32: { uncalibrated: [], stale: [] },
+      darwin: { uncalibrated: [], stale: [] },
+    },
+  });
   assert.deepEqual(result.headroomAlerts, result.warnings.filter(({ check }) => ["packages", "byte_caps"].includes(check)));
   assert.ok(result.headroomAlerts.some(({ check, message }) =>
     check === "packages" && message === `${entry}: 20400/24000 bytes`));

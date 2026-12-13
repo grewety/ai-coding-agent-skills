@@ -2,8 +2,10 @@
 
 ## Unreleased
 
+- Check Windows and macOS suite calibration before CI. Wiki delivery sync
+  1.23.0 (delivery-operations 1.30.0) ignores probe-only claim scaffolds
+  for solo operators, recognizes inline external tags and validates recap paths.
 - Streamline the [quickstart](README.md) and move version checks, installation recipes and launch controls into [linked technical guides](docs/environment-preparation.md).
-
 - Add a 21-page documentation site, raw Markdown guides and a linked
   llms.txt index to the Pages distribution and parity checks.
 - Support OpenSpec 2.4.1 checkout settings, effective store diagnostics and

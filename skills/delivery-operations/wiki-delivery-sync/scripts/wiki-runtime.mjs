@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { text } from "./wiki-help.mjs";
 import { existsSync, linkSync, renameSync, unlinkSync, lstatSync, mkdirSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { githubIdentity, gitValue, projectNames, projectRepository, safeVaultPath, readText, datePattern, parseFrontmatter, yearMonthPattern, discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
+import { githubIdentity, gitValue, projectNames, projectRepository, safeVaultPath, readText, datePattern, slugPattern, parseFrontmatter, yearMonthPattern, discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
 const limit = 16 * 1024;
@@ -233,8 +233,10 @@ export function checkLogs(markdown, findings) {
   for (const [file, text] of markdown) {
     if (!file.startsWith("logs/")) continue;
     const parts = file.slice("logs/".length).split("/");
+    if (parts.length === 3 && parts[0] === "wave-recaps" && slugPattern.test(parts[1]) &&
+      parts[2].endsWith(".md") && parts[2].length <= 103 && slugPattern.test(parts[2].slice(0, -3))) continue;
     if (parts.length !== 2 || !yearMonthPattern.test(parts[0]) || !/^\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$/.test(parts[1])) {
-      findings.push(fail(file, 1, "log-location", "Log entries must live in logs/YYYY-MM/YYYY-MM-DD-<slug>.md"));
+      findings.push(fail(file, 1, "log-location", "Expected logs/YYYY-MM/YYYY-MM-DD-<slug>.md or logs/wave-recaps/<project>/<wave>.md"));
       continue;
     }
     let data;

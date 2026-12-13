@@ -55,7 +55,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.22.0");
+    assert.equal(recorded?.skill_version, "1.23.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -148,6 +148,8 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       await write(root, "answers.json", JSON.stringify(answers));
       assert.deepEqual(recap("--retrospective", "answers.json", "--prune-pitfalls", "--write-recap").retrospective, answers);
       assert.equal(await read(vault, pitfalls), "## Active Rules\n1. Pending\n2. Keep [external]\n");
+      const { checkVault } = await loadWiki("wiki-check");
+      assert.deepEqual(checkVault(vault).filter(item => item.file.includes("wave-retro.md")), []);
       assert.match(await read(vault, "logs/wave-recaps/alpha/wave-retro.md"), /## Retrospective[\s\S]*### 7/);
     });
     const { invoke, put, plan, repo, vault } = await waveFixture(t);
@@ -162,6 +164,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const snapshot = await Promise.all([snapshotFiles(vault), snapshotFiles(repo)]);
     const result = plan();
     assert.deepEqual(recommendedIds(result), expected);
+    assert.equal(result.claimStatus, undefined);
     assert.equal(result.topSingle.changeId, improvement);
     assert.match(blockersFor(result, unsafe)[0].detail, /Unsafe scope path/);
     assert.equal(blockersFor(result, governance)[0].type, "human_required");
