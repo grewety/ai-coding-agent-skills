@@ -11,12 +11,15 @@ Use a fresh clean checkout for each. Native OpenSpec commands run in STORE.
 Never bind the product checkout or add product-side OpenSpec files.
 
 Pin the product `base` and `storeParentSha` before drafting. STORE must already
-track `openspec/config.yaml`. Optional tracked `.openspec-store/store.yaml`
-uses a literal top-level `id: fork-store` with lowercase alphanumeric segments
-separated by single hyphens. Without it, the ID is derived from the canonical
-store path. Moving either root requires fresh approval.
+track `openspec/config.yaml` and `.openspec-store/store.yaml`. Require one
+literal top-level `id: fork-store` with lowercase alphanumeric segments
+separated by single hyphens. Pass `--store-target SHA_OR_REF` (JSON
+`storeTarget`) on every external operation. Use the independently verified
+integrated commit or branch such as `refs/remotes/origin/main`. The store
+parent must be its ancestor. Clean clones at the same revisions share the
+same plan digest.
 
-Run `delivery-cli.mjs proposal --input INPUT --openspec-store STORE` to inspect
+Run `delivery-cli.mjs proposal --input INPUT --openspec-store STORE --store-target SHA_OR_REF` to inspect
 the draft. The authorized Driver commits only the new change in STORE, leaving
 the product at base. Add `--store-plan SHA` (JSON `storePlan`) to `freeze` to
 verify this single-parent commit. Retain the returned digest independently.

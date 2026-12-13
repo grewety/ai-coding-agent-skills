@@ -3,7 +3,11 @@
 ## Zero-footprint forks
 
 An adopting fork can explicitly select a separate Git-backed OpenSpec checkout
-with `--openspec-store STORE`. Pin both parents and keep native planning,
+with `--openspec-store STORE --store-target SHA_OR_REF`. Require a tracked
+`.openspec-store/store.yaml` with one kebab-case ID. Verify that the store
+parent is an ancestor of the explicit integrated store target before reading
+policy. Plan digests and receipts replay across clean clones without local
+checkout paths. Pin both parents and keep native planning,
 task progress, promoted specs and evidence in that checkout. After the Driver
 commits the store plan, use `--store-plan SHA` for freeze, status, evaluation
 and finish. The product needs no AGENTS.md or openspec directory. Approval,

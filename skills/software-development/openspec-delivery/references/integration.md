@@ -2,7 +2,7 @@
 
 ## External store closeout
 
-Keep `--openspec-store STORE --store-plan SHA` and the approved product and
+Keep `--openspec-store STORE --store-plan SHA --store-target SHA_OR_REF` and the approved product and
 store pins from [workspace setup](workspace.md#external-git-store). These
 offline checks require separate protected integration authority and live
 readback by the Driver. They do not authenticate the reviewer or remote.
@@ -16,16 +16,21 @@ readback by the Driver. They do not authenticate the reviewer or remote.
    strict and metadata gates in STORE at the checkbox child. The store must
    provide its metadata verification command. Commit the relocation and
    promoted specs together, then supply that direct child's `storeArchiveSha`.
-3. Run `delivery-cli.mjs finish --input INPUT` with both selectors. Retain
+3. Run `delivery-cli.mjs finish --input INPUT` with all three selectors. Retain
    the returned receipt bytes after serializing once. The receipt binds
-   product and store roots, code parent and head, store ID, parent, plan,
+   code parent and head, store ID, parent, plan,
    archive and digest. Commit only those bytes at the returned `receiptPath`
-   in the next store commit. A receipt cannot include its own commit SHA.
+   in the next store commit. Keep local paths out of review and gate evidence.
+   A receipt cannot include its own commit SHA.
 4. Replay `finish` with absolute retained `receipt` and relative `receipt-path`
    or use guard `receipt` with `--store-archive SHA --code-head CODE_HEAD`,
    both planning pins, `--expect-plan DIGEST`, issue, target and both receipt
    paths. Stop on a dirty checkout, missing commit, altered promotion,
    nonidentical relocation or receipt drift. Retain both checkouts on failure.
+   For direct `verifyArchive` replay in clean clones, supply the evaluation
+   pins, `issue`, `verified`, product `target` (defaults to `verified`), integrated
+   `storeTarget`, `storeArchiveSha`, `archive`, `receiptSha256`, `receiptFile`
+   and `committedReceiptPath`. Check out the receipt child in the store.
 
 This procedure is operator-controlled; the package supplies no GitHub writer,
 merge queue, distributed fencing or default mutation authority.

@@ -2,21 +2,23 @@
 
 ## External planning
 
-With `--openspec-store STORE`, read the integrated store parent and its
-`openspec/config.yaml`. Use Goal-First by default when no root contributor
+With `--openspec-store STORE`, require `--store-target SHA_OR_REF` and verify
+the store parent's ancestry against that integrated store commit or branch
+before reading contributor policy or `openspec/config.yaml`. Use Goal-First by default when no root contributor
 contract exists. An explicit store AGENTS.md or CLAUDE.md must adopt Goal-First.
 An optional literal `openspec-delivery-mode: goal-first` in config agrees with
 that policy. Stop on unsupported modes, delegated runtime, staged ADR, automatic
 proposal or governed review requirements. Preserve any stricter product rules.
 
 The proposal contains one native Goal Contract and one unchecked numbered task.
-The digest binds canonical roots, store ID, change, product base, store parent,
+The path-independent digest binds the mandatory store ID, change, product base, store parent,
 `--store-plan SHA`, contract and normalized planning inventory including modes.
 Use full commit IDs. The guard accepts `--base CODE_PARENT --store-parent STORE_PARENT`
 and `--change NAME` alongside the roots. Use `planning-worktree` for drafts,
 `planning --head CODE_PARENT` for freeze and `candidate --head CODE_HEAD --expect-plan DIGEST`
 for admission. Supply the store plan after drafting. Each product commit must
-stay in scope. Only the Driver may commit the single task checkbox child in
+stay in scope and exclude `openspec`, `.openspec.yaml`, `AGENTS.md` and `_meta`
+at every depth. Only the Driver may commit the single task checkbox child in
 STORE after acceptance. No command issues approval, a grant or a Git commit.
 
 Delivery owns policy selection, freeze stops, contract alignment and continuation. The optional
