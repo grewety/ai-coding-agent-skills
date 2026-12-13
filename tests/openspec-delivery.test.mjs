@@ -466,3 +466,13 @@ test("Candidate admission rejects ignored inputs and binds gates to a fresh disp
   await writeFile(moved, changed);
   assert.match(inspect("--gate-run", moved, "--gate-run-sha256", sha256(changed)).error, /seal mismatch/);
 });
+
+test("contribution commands never fall back to operator finish", async () => {
+  const { deliveryCommand } = await import(`../${deliveryScripts}/delivery-cli.mjs`);
+  for (const command of ["contribute", "renew-contribution"]) {
+    for (const integrationMode of ["operator", undefined]) {
+      await assert.rejects(deliveryCommand(command, { integrationMode, openspecStore: "store", storeTarget: "main" }),
+        /requires external-upstream/);
+    }
+  }
+});

@@ -2,6 +2,13 @@
 
 ## Contract
 
+Downstream two-root projects selecting `--integration-mode external-upstream`
+can freeze an explicit `github_issue: null` with matching JSON `issue: null`.
+The guard checks literal proposal identity at freeze. Supply a canonical
+upstream PR at submission and closeout. Keep PR metadata out of the proposal.
+Operator and single-repository projects retain their existing issue requirements,
+including this distribution's `--require-issue` gate.
+
 YAML frontmatter describes identity and navigation, not workflow state. Native
 `tasks.md` remains the sole mutable task authority. GitHub owns issue/PR state;
 committed evidence owns approval and verification. Do not add status, progress,

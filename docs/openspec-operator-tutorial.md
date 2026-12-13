@@ -280,3 +280,26 @@ The selected integrated parent still governs delivery mode, exact approval,
 task authority, scoped implementation, independent review and protected
 closeout. The [configuration guide](openspec-review-configuration.md) shows
 the adoption marker, offline review bounds and optional local harness.
+
+## Hand a fork PR to upstream maintainers
+
+For a downstream fork, keep the product and OpenSpec store in separate Git
+histories. Select `--integration-mode external-upstream` before freeze. Use
+the [foreign contribution inputs](../skills/software-development/openspec-delivery/references/integration.md#foreign-contributions)
+to bind the original upstream base, approved digest and canonical PR.
+
+After separately authorized publication and fresh PR readback, verify the
+submission offline. This example only evaluates retained inputs.
+
+```sh
+node "$delivery_cli" contribute --integration-mode external-upstream --openspec-store STORE --store-plan PLAN_SHA --store-target STORE_REF --input SUBMISSION_JSON
+```
+
+Persist the checkpoint and stop at contributed. Each upstream rebase or
+maintainer-feedback renewal costs another complete gate run and a fresh full
+independent read-only review of the new `codeHeadSha` with zero waivers. Use
+`renew-contribution` with the previous seal and the refreshed input. Preserve
+the original plan digest. For a squash, compare the entire landing against
+the submitted delta before running integrated gates at the containing target.
+After verified archive and receipt replay, give the authorized wiki writer
+the actual integrated commit and receipt digest.

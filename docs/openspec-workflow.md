@@ -33,6 +33,10 @@ review and publication authority remain separate. Follow the
 [workspace procedure](../skills/software-development/openspec-delivery/references/workspace.md#external-git-store)
 and [archive and receipt procedure](../skills/software-development/openspec-delivery/references/integration.md#external-store-closeout).
 Omitting the store keeps the single-repository workflow.
+For foreign maintainers, select `--integration-mode external-upstream` throughout
+the [two-root lifecycle](../skills/software-development/openspec-delivery/references/integration.md#foreign-contributions).
+Stop at contributed until independent integration readback and target gates
+permit a separately authorized store archive. This distribution uses operator mode.
 
 The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
 
@@ -955,8 +959,8 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.28.0 and `openspec-next` 0.11.4 in
-`openspec-development` 1.28.0, and core skill 0.38.25 in
+Current source versions are delivery 1.29.0 and `openspec-next` 0.11.4 in
+`openspec-development` 1.29.0, and core skill 0.38.25 in
 `autonomous-orchestration` 1.28.25. The `delivery-operations` bundle is 1.35.0,
 Supervisor is 1.21.0, and wiki sync is 1.28.0. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)

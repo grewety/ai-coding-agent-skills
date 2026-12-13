@@ -3,6 +3,8 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { foreignMode, foreignPlan } from "./delivery-evaluation.mjs";
+import { foreignSnapshot, foreignDraft } from "./external-verification.mjs";
 import { childEnv, fullOid, git, immutableReads, inspectAttributeFree, inspectImmutableStore,
   rememberImmutable, repositoryTopology, runGit, scopedGit, verifyCommit as commit } from "./git-environment.mjs";
 import { planningBudget, planningLayout, planningLimits, safePlanningPath } from "./planning-inventory.mjs";
@@ -169,7 +171,8 @@ function externalParent(o, storeHead, draft) {
   const policy = externalStorePolicy(integrated, committedDocument(store, parent, "openspec/config.yaml"));
   const storeId = externalStoreId(store, parent, committedDocument);
   requireThat(o.storeId === undefined || o.storeId === storeId, "External store ID mismatch");
-  const identity = { codeParentSha, storeId, storeParentSha: parent, change };
+  const original = foreignMode(o) ? commit(repo, o.originalCodeParentSha ?? codeParentSha) : codeParentSha;
+  const identity = { codeParentSha: original, storeId, storeParentSha: parent, change };
   const roots = { codeRepo: repo, openspecStore: store };
   const prefix = root(change);
   const parentTree = entries(store, parent);
@@ -184,6 +187,7 @@ function externalParent(o, storeHead, draft) {
     const proposal = prefix + "proposal.md";
     requireThat(inventory.proposal, "Missing external draft proposal");
     const goal = draftGoal(change, proposal, inventory.proposal, draft, { policyRevision: parent });
+    if (foreignMode(o)) foreignPlan(o, decode(inventory.proposal, "Invalid proposal"), original);
     return { ...draft, ...policy, ...roots, ...identity, goal };
   }
   const plan = commit(store, storePlan);
@@ -196,12 +200,16 @@ function externalParent(o, storeHead, draft) {
   const deltas = Object.keys(approved.inputs).filter(file => file.startsWith(specs + "/") && file.endsWith("/spec.md"));
   requireThat(deltas.length && deltas.every(file => capabilitySpec(specs, file)), "Expected canonical external delta specs");
   const goal = goalSnapshot(store, plan, change, parent, approved);
-  const planDigest = sha256(stableJson({ ...identity, storePlanSha: plan, goal: goal.digest, inventory: approved.digest }));
-  return { ...policy, ...roots, ...identity, plan, storePlanSha: plan, planDigest, goal, approved, inputs: approved.inputs,
+  let planDigest = sha256(stableJson({ ...identity, storePlanSha: plan, goal: goal.digest, inventory: approved.digest }));
+  if (foreignMode(o)) {
+    planDigest = foreignPlan(o, committedDocument(store, plan, prefix + "proposal.md"), original, planDigest);
+    ancestor(repo, original, codeParentSha);
+  }
+  return { ...policy, ...roots, ...identity, codeParentSha, plan, storePlanSha: plan, planDigest, goal, approved, inputs: approved.inputs,
     modes: approved.modes, inventory: approved.inventory };
 }
 
-export const externalDraft = scopedGit(o => externalParent(o, externalRoots(o), true));
+export const externalDraft = scopedGit(o => foreignDraft(o, () => externalParent(o, externalRoots(o), true)));
 
 function checkCodeRange(repo, base, head, scope) {
   ancestor(repo, base, head);
@@ -214,7 +222,10 @@ function checkCodeRange(repo, base, head, scope) {
   }
 }
 
-export const externalSnapshot = scopedGit(function externalSnapshot(o, phase = "candidate") {
+export const externalSnapshot = scopedGit((o, phase = "candidate") =>
+  foreignSnapshot(o, phase, () => snapshotImpl(o, phase)));
+
+function snapshotImpl(o, phase) {
   const { repo, change, openspecStore: store, storePlan: plan } = o;
   const storeHead = externalRoots(o);
   clean(store, storeHead, false);
@@ -238,7 +249,7 @@ export const externalSnapshot = scopedGit(function externalSnapshot(o, phase = "
   const tree = exactTree(repo, head);
   let progress = storeHead;
   let archive;
-  if (integrated) {
+  if (integrated && !foreignMode(o)) {
     ancestor(repo, head, target);
     checkCodeRange(repo, head, target, goal.contract.scope);
     requireThat(exactTree(repo, target) === tree, "Verified product tree differs from reviewed candidate");
@@ -304,11 +315,13 @@ export const externalSnapshot = scopedGit(function externalSnapshot(o, phase = "
   const binding = { storeId, storeParentSha, storePlanSha: plan, storeArchiveSha: o.storeArchiveSha ?? null, planDigest };
   return { ok: true, change, mode: "goal-first", base, head, plan, planDigest, tree, gates, codeRepo: repo, codeParentSha: base,
     codeHeadSha: head, openspecStore: store, store: binding, storeHead, progress, tasksComplete: current.complete,
+    ...(foreignMode(o) ? { scope: goal.contract.scope, integrationMode: o.integrationMode } : {}),
     ...(closing ? { archive } : {}), ...(phase === "freeze" ? { context } : {}) };
-});
+}
 
 export const candidate = scopedGit(candidateImpl);
 function candidateImpl(o, requireCheckout = true) {
+  foreignMode(o);
   if (externalSelection(o)) return externalSnapshot(o);
   const { repo, change, target } = o;
   repository(repo);
@@ -434,6 +447,7 @@ function fresh(repo, verified, target, change, limit) {
   if (archives.length) requireThat(![...after.keys()].some((file) => file.startsWith(root(change))), "Both active and archived canonical change exist");
 }
 export const verifyArchive = scopedGit(async options => {
+  foreignMode(options);
   if (!externalSelection(options)) return verifyArchiveImpl(options);
   const { target = options.verified, storeTarget, storeArchiveSha, receiptFile, committedReceiptPath } = options;
   const result = await receipt({ ...options, target, storeTarget, storeArchiveSha,
@@ -480,10 +494,12 @@ async function receipt(o, requireCheckout = true) {
     const { externalFinish } = await import("./protected-finish.mjs");
     return externalFinish(o, true);
   }
+  foreignMode(o);
   const { repo, change, "receipt-path": publishedPath, directEditCustody, finishCheckpoint, finishRemote,
     prFixLineage, verifyHandover } = o;
   const record = evidence(o.receipt, [1, 2, 3]);
   const { value, sha256: receiptSha256 } = record;
+  requireThat(value.integrationMode !== "external-upstream", "Foreign receipt requires explicit external-upstream custody");
   const { historicalWaivedReceipt, replayHistoricalWaivedReceipt, waivedReceiptKind, waivedReceiptProvenance } = await import("./waived-receipt.mjs");
   if (historicalWaivedReceipt(value, receiptSha256)) {
     const archived = replayHistoricalWaivedReceipt(record, o);
@@ -609,6 +625,7 @@ function commitParents(repo, ref) {
 
 export const policyContext = scopedGit(policyContextImpl);
 function policyContextImpl(o, { allowUnintegratedParent = false } = {}) {
+  foreignMode(o);
   if (externalSelection(o)) return externalSnapshot(o, "freeze").context;
   const { repo, target, change } = o;
   repository(repo);
@@ -624,6 +641,7 @@ function policyContextImpl(o, { allowUnintegratedParent = false } = {}) {
 }
 export const draftPolicyContext = scopedGit(o => draftPolicyContextImpl(o));
 function draftPolicyContextImpl(o, externalInventory) {
+  foreignMode(o);
   if (externalSelection(o)) return externalDraft(o);
   const { repo, target, change } = o;
   const context = integratedPolicyContext(repo, o.parent, target);
@@ -655,7 +673,7 @@ async function main() {
     if (command === "review") {
       const snapshot = candidate(o);
       const review = evidence(o.review).value;
-      verifyEvidenceReview(review, snapshot, o);
+      verifyEvidenceReview(review, snapshot, { ...o, allowIssueAbsent: foreignMode(o) });
       verifyReceiptGates({ review, gates: review.gates }, snapshot, snapshot.head, undefined, snapshot);
       return success(snapshot);
     }

@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
 import { reconcileWorkspace } from "./change-workspace.mjs";
+import { foreignMode } from "./delivery-evaluation.mjs";
+import { contribute, integratedGateSnapshot } from "./external-verification.mjs";
 import { externalSelection } from "./delivery-preflight.mjs";
 import { externalSnapshot, externalDraft } from "./change-guard.mjs";
 import { scopedPath } from "./evidence-retention.mjs";
@@ -333,6 +335,9 @@ function externalCommand(command, input) {
   need(input.storeTarget, "Explicit --store-target is required");
   const request = { ...input, repo: input.repo ?? scopedPath(process.cwd()) };
   switch (command) {
+    case "contribute":
+    case "renew-contribution":
+      return contribute(request, command === "renew-contribution");
     case "proposal":
     case "preflight":
       return externalDraft(request);
@@ -347,10 +352,11 @@ function externalCommand(command, input) {
       return { ...repositoryRecords(request), store: snapshot.store, codeHeadSha: snapshot.head };
     }
     case "gate-capture": {
-      const snapshot = externalSnapshot(request);
+      const integrated = foreignMode(request) && request.verified !== undefined;
+      const snapshot = integrated ? integratedGateSnapshot(request) : externalSnapshot(request);
       need(Array.isArray(request.gates) && same(request.gates.map(gate => gate.argv), snapshot.gates),
         "External gates differ from approved commands");
-      return captureGateBundle({ ...request, plan: snapshot.plan, mode: snapshot.mode, planDigest: snapshot.planDigest });
+      return captureGateBundle({ ...request, head: snapshot.head, plan: snapshot.plan, mode: snapshot.mode, planDigest: snapshot.planDigest });
     }
     case "archive-change":
       return archiveChange(request);
@@ -362,6 +368,7 @@ function externalCommand(command, input) {
 }
 
 export async function deliveryCommand(command, input, options) {
+  foreignMode(input);
   if (externalSelection(input)) return externalCommand(command, input);
   if (command === "finish-readiness" && input.directEdit) return directEditReadiness(input.directEdit, verifyHandover);
   switch (command) {

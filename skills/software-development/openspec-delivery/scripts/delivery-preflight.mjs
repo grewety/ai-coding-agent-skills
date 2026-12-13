@@ -6,7 +6,38 @@ import { repositoryTopology, git } from "./git-environment.mjs";
 export const externalSelection = o => o.openspecStore !== undefined || o.storePlan !== undefined ||
   o.storeParentSha !== undefined || o.storeArchiveSha !== undefined || o.storeTarget !== undefined;
 
+import { parseStrictJson } from "./agent-configuration.mjs";
+import { readBounded } from "./evidence-retention.mjs";
+
 export function parseExternalGuardArguments(argv) {
+  const modeArgs = argv.filter(arg => /^--integration-mode(?:=|$)/.test(arg));
+  need(modeArgs.length <= 1, "Duplicate integration mode");
+  if (modeArgs.length) {
+    const pos = argv.indexOf(modeArgs[0]);
+    const inline = modeArgs[0].includes("=");
+    const mode = inline ? modeArgs[0].slice("--integration-mode=".length) : argv[pos + 1];
+    need(["operator", "external-upstream"].includes(mode), "Invalid integration mode");
+    const rest = argv.slice();
+    rest.splice(pos, inline ? 1 : 2);
+    if (mode === "operator") return parseExternalGuardArguments(rest);
+    const index = rest.indexOf("--foreign-input");
+    need(index > 0 && rest[index + 1] && rest.some(arg => /^--openspec-store(?:=|$)/.test(arg)),
+      "Foreign guard requires --openspec-store and --foreign-input");
+    const extra = parseStrictJson(readBounded(rest[index + 1]));
+    rest.splice(index, 2);
+    const parsed = parseExternalGuardArguments(rest);
+    const allowed = ["upstreamRepository", "upstreamBranch", "forkRepository", "originalCodeParentSha",
+      "upstreamPrUrl", "integrationReference", "issue", "contributionAuthority", "evidenceDirectory", "receiptSha256"];
+    if (parsed.options.issue === "null") parsed.options.issue = null;
+    for (const [key, value] of Object.entries(extra)) {
+      need(allowed.includes(key) && (!Object.hasOwn(parsed.options, key) || parsed.options[key] === value),
+        "Conflicting foreign guard selectors");
+      parsed.options[key] = value;
+    }
+    parsed.options.integrationMode = mode;
+    if (parsed.options.base) parsed.options.codeParentSha = parsed.options.base;
+    return parsed;
+  }
   if (!argv.some(arg => /^--(?:openspec-store|store-plan|store-parent|store-archive|store-target)(?:=|$)/.test(arg))) {
     return parseSingleGuard(argv);
   }

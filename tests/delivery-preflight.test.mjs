@@ -864,3 +864,12 @@ test('record-only proof binds the complete trees, relocation and new receipt', (
   git('add', '.'); git('commit', '-qm', 'altered relocation');
   assert.throws(() => verifyRecordOnlyClosure({ ...proof, head: git('rev-parse', 'HEAD') }), /Relocated|archive content/);
 });
+
+test("foreign integration is explicit and bound to a separate store", async () => {
+  const { deliveryCommand } = await import("../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs");
+  for (const integrationMode of ["external-upstream", null, "", "upstream"]) {
+    await assert.rejects(deliveryCommand("status", { integrationMode }), /integration mode|external store/i);
+  }
+  assert.throws(() => preflight.parseExternalGuardArguments(["planning", "--integration-mode", "external-upstream",
+    "--integration-mode", "operator"]), /duplicate/i);
+});

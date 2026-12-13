@@ -130,3 +130,27 @@ test("bounded upgrade discovery uses disposable cwd, home, configuration and cac
   assert.equal(await readFile(path.join(repository, "product.txt"), "utf8"), "unchanged");
   assert.equal(sealed.eligibleAsAcceptance, false);
 });
+
+test("foreign offline verification disables lazy Git transports only inside its scope", async () => {
+  const { gitEnvironment, offlineGit } = await import("../skills/software-development/openspec-delivery/scripts/git-environment.mjs");
+  const before = gitEnvironment(process.env);
+  await offlineGit(async () => {
+    await Promise.resolve();
+    const env = gitEnvironment(process.env);
+    assert.equal(env.GIT_NO_LAZY_FETCH, "1");
+    assert.equal(env.GIT_ALLOW_PROTOCOL, "");
+    assert.equal(env.GIT_TERMINAL_PROMPT, "0");
+  });
+  assert.deepEqual(gitEnvironment(process.env), before);
+});
+
+test("portable contribution records reject nested checkout references on every platform", async () => {
+  const { portableRecord } = await import("../skills/software-development/openspec-delivery/scripts/delivery-evaluation.mjs");
+  const unix = path.posix.resolve("/", "proof");
+  const windows = path.win32.join("C:", "work", "capture");
+  const share = path.win32.join("\\\\host", "share");
+  for (const item of [unix, windows, share, "file://" + unix, "--out=" + unix]) {
+    assert.throws(() => portableRecord({ gates: [{ argv: ["node", item] }] }), /Local path/);
+  }
+  assert.equal(portableRecord({ url: "https://github.com/acme/demo/pull/42" }).at(-1), 10);
+});

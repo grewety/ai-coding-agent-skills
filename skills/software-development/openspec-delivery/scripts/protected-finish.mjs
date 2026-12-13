@@ -20,6 +20,8 @@ import { taskCompletionMatches, verifyCheckpointGrant, verifyCheckpointIdentity,
 export { taskCompletionMatches } from "./delivery-evaluation.mjs";
 import { verifyWaivedFindings } from "./waived-receipt.mjs";
 import { commit, externalSnapshot } from "./change-guard.mjs";
+import { foreignMode } from "./delivery-evaluation.mjs";
+import { foreignFinish } from "./external-verification.mjs";
 import { externalSelection } from "./delivery-preflight.mjs";
 import { verifyEvidenceIdentity, verifyReceiptCustody, verifyReceiptReview, verifyReceiptGates } from "./delivery-evaluation.mjs";
 
@@ -247,8 +249,10 @@ export const { replayFinishReviewProvenance, replayDirectEditCustody } = createF
 // Offline closeout only. The Driver commits the returned receipt as a separate
 // child so its archive SHA never depends on the receipt's own bytes.
 export function externalFinish(input, replay = false, beforeArchive = false) {
+  if (foreignMode(input)) return foreignFinish(input, replay, beforeArchive);
   const receiptBytes = replay ? readBounded(input.receipt, 1024 * 1024) : undefined;
   const retained = replay ? parseStrictJson(receiptBytes) : input;
+  need(retained.integrationMode !== "external-upstream", "Foreign receipt requires explicit integration mode");
   const { integrated, verified, integrationReference, review, gates } = retained;
   const snapshot = externalSnapshot({ ...input, receiptBytes },
     replay ? "receipt" : beforeArchive ? "integrated" : "archive");
@@ -279,6 +283,7 @@ export function externalFinish(input, replay = false, beforeArchive = false) {
 }
 
 export async function protectedFinish(input, readiness, now = Date.now(), verifyHandover, triggerCommand) {
+  foreignMode(input);
   if (externalSelection(input)) return externalFinish(input, input.receipt !== undefined);
   const state = readFinishCheckpoint(input, now);
   const { checkpoint, grant, records, identity, read } = state;

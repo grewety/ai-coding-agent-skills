@@ -8,6 +8,8 @@ Write a short brief with the desired result, allowed files, invariants, exclusio
 
 Use **openspec-delivery** to coordinate native planning. Choose Goal-First for a reversible outcome with freedom to adapt the method. Put acceptance checks, budget and local authority in the Goal Contract and use one native outcome checkbox. Choose Task-Guided when order, ownership or staged authority matters. Use the fewest tasks that preserve those boundaries.
 
+For a [foreign fork](../multi-repo/zero-footprint-fork-contributions.md), select `--integration-mode external-upstream` with a separate store before freezing. Keep the approved digest through feedback. A new head requires new gates and full independent review.
+
 ## Review a screen before building it
 
 For a primary user-facing change, give **capability-wireframes** the stable capability and screen keys, existing navigation and the states to compare. For example, show a guide sidebar expanded on desktop and collapsed on mobile. Review the static sketch with the Operator. Keep observable keyboard behavior in the spec and tests.

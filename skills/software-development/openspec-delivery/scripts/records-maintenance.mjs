@@ -7,8 +7,9 @@ import { disjoint, parseStrictJson, privatePath, recordsComponent, recordsPath, 
   scratchQuarantine } from "./agent-configuration.mjs";
 import { retirementInventory } from "./change-workspace.mjs";
 import { git as guardedGit, gitEnvironment } from "./git-environment.mjs";
-import { readBounded, readJson, scopedPath, sha256, verifyRepresentation } from "./evidence-retention.mjs";
+import { readBounded, scopedPath, sha256, verifyRepresentation } from "./evidence-retention.mjs";
 import { repository, commit, committedDocument } from "./change-guard.mjs";
+import { foreignMode } from "./delivery-evaluation.mjs";
 import { externalSelection, externalRoots } from "./delivery-preflight.mjs";
 import { capabilitySpec, planningLayout } from "./planning-inventory.mjs";
 import { captureCommand } from "./evidence-cli.mjs";
@@ -96,11 +97,14 @@ function archiveSpecTree(root) {
   return JSON.stringify(visit(root));
 }
 
+const nullableForeignIssue = Symbol("validated foreign null issue");
 export async function archiveChange(input, run = captureCommand) {
+  const foreign = foreignMode(input);
   if (externalSelection(input)) {
     const { externalFinish } = await import("./protected-finish.mjs");
     const snapshot = externalFinish(input, false, true);
     const result = await archiveChange({ repo: snapshot.openspecStore, change: snapshot.change,
+      [nullableForeignIssue]: foreign && input.issue === null,
       base: snapshot.progress, promotionBase: snapshot.store.storeParentSha }, run);
     return { ...result, store: snapshot.store, codeRepo: snapshot.codeRepo, codeHeadSha: snapshot.head };
   }
@@ -161,7 +165,7 @@ export async function archiveChange(input, run = captureCommand) {
   need(root?.source === "nearest" && root.role === "openspec_root" && scopedPath(path.normalize(root.path)) === repo,
     "OpenSpec archive must resolve to the pinned local checkout");
   const strict = ["openspec", "validate", "--all", "--strict"];
-  const metadata = ["npm", "run", "validate:openspec", "--", "--require-issue"];
+  const metadata = ["npm", "run", "validate:openspec", ...(input[nullableForeignIssue] ? [] : ["--", "--require-issue"])];
   await execute(strict);
   await execute(metadata);
   assertClean();
@@ -452,6 +456,7 @@ export async function runDeliveryCli(deliveryCommand, argv) {
     const pathOptions = ["repo", "target", "project", "change", "config-root", "records-root", "cache-root", "host-config", "ttl-days"];
     const { values } = parseArgs({ args, options: { input: { type: "string", multiple: true }, json: { type: "boolean" },
       "openspec-store": { type: "string", multiple: true }, "store-plan": { type: "string", multiple: true },
+      "integration-mode": { type: "string", multiple: true },
       "store-target": { type: "string", multiple: true },
       "settle-all": { type: "boolean" }, ...(watchCommand ? { repo: { type: "string", multiple: true }, help: { type: "boolean" } } : {}),
       ...(recordsCommand ? { "dry-run": { type: "boolean" },
@@ -464,8 +469,8 @@ export async function runDeliveryCli(deliveryCommand, argv) {
     }
     need(values.input ? values.input.length === 1 : recordsCommand, "Expected one --input JSON file");
     need(!values["settle-all"] || command === "pr-watch", "--settle-all is only valid for pr-watch");
-    const input = values.input ? readJson(values.input[0]) : {};
-    for (const [option, key] of [["openspec-store", "openspecStore"], ["store-plan", "storePlan"], ["store-target", "storeTarget"]]) {
+    const input = values.input ? parseStrictJson(readBounded(values.input[0])) : {};
+    for (const [option, key] of [["integration-mode", "integrationMode"], ["openspec-store", "openspecStore"], ["store-plan", "storePlan"], ["store-target", "storeTarget"]]) {
       const selection = values[option];
       if (!selection) continue;
       need(selection.length === 1 && selection[0] && (input[key] === undefined || input[key] === selection[0]),

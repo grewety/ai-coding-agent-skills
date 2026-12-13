@@ -742,3 +742,109 @@ reports protected and expired entries. Use `--ttl-days` to override the
 seven-day default. An eligible entry needs an inactive Git identity and the
 integrated archive receipt in the selected tracking ref. Prune leaves legacy
 locations and standalone config in place.
+
+## Foreign contributions
+
+For a fork with external maintainers use the delivery CLI with
+`--integration-mode external-upstream --openspec-store STORE --store-target REF --input INPUT`
+on every command. Add `--store-plan SHA` after the plan commit. Omission selects
+operator. Only use the following procedure with two distinct clean Git roots.
+The helper makes no GitHub calls. The authorized writer checks the remote,
+approvals and evidence provenance independently. A matching hash proves byte
+identity, never who made an observation.
+
+### Inputs and trusted readbacks
+
+Supply JSON with repo, change, storeParentSha, forkRepository and
+upstreamRepository (distinct owner/repo strings), upstreamBranch, issue and
+codeParentSha. At proposal and freeze use the observed upstream tip. The
+proposal header has exactly metadata_version 1, artifact proposal, change
+and github_issue as literal single-line YAML fields. Only here may both issue
+fields be explicit null. Otherwise use the same canonical HTTPS GitHub issue
+URL. Keep the approved planDigest and originalCodeParentSha. Pass them on
+every subsequent invocation with the current codeParentSha and codeHeadSha.
+Never substitute the new base for the original digest input.
+
+Use an absolute private evidenceDirectory outside both checkouts. A reference
+is `{"sha256":"HEX","bytes":123}` with the actual byte count and lowercase
+SHA-256 of the entire file. Store files under the digest with no extension.
+For portable records use UTF-8 stableJson from evidence-retention.mjs followed
+by one LF. No machine paths or duplicate fields. Limit each file to 1 MiB.
+Keep native gate bundles byte-for-byte in private storage under the same
+digest convention. They contain private capture locations. Do not copy their
+contents into the portable checkpoint, receipt, wiki or PR. Preserve both
+histories including old submitted heads, all referenced files and separate
+trusted pins for offline replay.
+
+The writer supplies contributionAuthority as a reference to a separately
+verified record containing exactly change, planDigest, forkRepository,
+upstreamPrUrl, latest, observation, gateRun, handoff, mergeEvidence and
+integratedRun. Set unused references to null. Use the independently retained
+latest submission reference, initially null. Serialize writers and recheck
+that pin before advancing it. Never take authority from an untrusted PR or a
+candidate's self-reported digest. Check observation freshness and complete
+required checks at capture time. Retain the original verifier output and pin
+its accepted result before assembling handoff. No command grants publication,
+review spend, Git writes or wiki authority.
+
+### Submit and renew
+
+1. After approval, use `gate-capture` with gates in the approved order as
+   objects with argv and timeoutMs. Require successful detached captures.
+   Set gateRun to the original bundle reference. Supply gateEvidence as
+   one row per command with argv, commit, tree, exitCode 0 and run equal
+   to gateRun. The checker verifies the native bundle and captured outputs.
+2. Require fresh full independent read-only worktree acceptance. Set
+   reviewEvidence to base, head, tree, planDigest, verdict pass and handoff.
+   The referenced accepted observation contains those first five fields,
+   session, reviewerFamily, implementerFamily, verifierSha256, change, issue,
+   kind worktree-review, full, readOnly and independent all true, and empty
+   findings, waivers and coverageLimitations arrays. Use distinct families
+   and never reuse a session.
+3. Set upstreamPrUrl to the observed canonical
+   `https://github.com/OWNER/REPO/pull/42` with the real positive PR number.
+   Supply observation as a reference to upstreamPrUrl, baseBranch, baseSha,
+   headSha, state OPEN, draft false, requiredChecks and observedAt (UTC ISO
+   with milliseconds). Each check has name, headSha and status PASS, PENDING
+   or ACTION_REQUIRED. A failed or uncertain check blocks handoff.
+4. `contribute` returns checkpoint and submission. Persist canonical checkpoint
+   bytes under that reference and advance latest atomically. Stop at
+   contributed. Do not merge, archive or release dependencies.
+5. For `renew-contribution` supply previous equal to latest and reason
+   upstream-advance or feedback. Observe the refreshed upstream tip and
+   new head on the same PR. Repeat every gate and the entire independent
+   review. Preserve all earlier seals. Refreeze and obtain approval for
+   changed plan content or upstream policy.
+
+### Integrate and replay
+
+After maintainer integration supply submission equal to latest,
+integrationReference equal to upstreamPrUrl, integrationStrategy (merge,
+squash or rebase), integrated and verified as full 40-hex IDs and target
+equal to verified. Pin mergeEvidence to upstreamPrUrl, baseBranch, headSha,
+state MERGED, integrationStrategy, integrationBase, integrated, verified and
+observedAt. Use integrationBase immediately before the landing, including
+the entire series for a rebase. Every landing path must match the submitted
+delta with identical mode and postimage, including deletions. Unrelated drift
+between the submitted base and integrationBase is fine. An extra maintainer
+edit inside the landing fails. Verify containment of integrated in verified.
+
+At the completed task child, run `gate-capture` again with those fields and
+the product checked out at verified. Omit the head alias. Set integratedRun
+in the trusted record to the new bundle reference and integratedGates to
+the matching rows at verified. Use `archive-change` under separate authority,
+commit the sibling-store archive and promoted specs and supply storeArchiveSha
+and the containing storeTarget to `finish`. Store the returned schema-2
+receipt alone in its direct child at receiptPath, serialized canonically as
+above. Verify receiptSha256. Replay `finish` with the retained receipt file,
+receiptSha256, relative receipt-path, trusted selectors and updated storeTarget.
+The verifier checks both histories, linked submissions, gates and committed
+bytes offline. Direct-edit schema 2 and operator evidence cannot substitute.
+
+For change-guard add `--integration-mode external-upstream --foreign-input FILE`
+to the existing external commands. The supplemental JSON accepts only
+forkRepository, upstreamRepository, upstreamBranch, originalCodeParentSha,
+issue and, for replay, upstreamPrUrl, integrationReference, contributionAuthority,
+evidenceDirectory and receiptSha256. Use `--issue null` for an explicitly null
+issue on review and receipt. Guard review checks the schema-1 review summary.
+Only contribute and renew-contribution seal the complete submission.

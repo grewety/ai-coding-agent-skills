@@ -1363,3 +1363,14 @@ test("Supervisor observes Herdr with a mock and supervises one native-session re
   assert.deepEqual(wake(unblockWake), finishBinding);
   assert.equal(pending, undefined);
 });
+
+test("foreign fork guides require full review on each renewal and separate shipment evidence", async () => {
+  for (const file of ["docs/openspec-operator-tutorial.md", "docs-lab/multi-repo/zero-footprint-fork-contributions.md"]) {
+    const source = (await guide(file)).replace(/\s+/g, " ");
+    for (const term of ["--integration-mode external-upstream", "renew-contribution", "fresh full independent read-only review",
+      "codeHeadSha", "zero waivers", "receipt"]) assert.ok(source.includes(term), file + " lacks " + term);
+  }
+  const fork = await guide("docs-lab/multi-repo/zero-footprint-fork-contributions.md");
+  assert.match(fork, /brief-ship --shipped-commit/);
+  assert.match(fork, /leave the brief in Contributed/);
+});

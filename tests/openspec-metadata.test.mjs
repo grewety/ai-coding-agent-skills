@@ -828,3 +828,15 @@ test("OpenSpec 2.4 validates every current capability segment", async t => {
     await rm(file);
   }
 });
+
+test("only explicit foreign plans can bind a literal null issue", async () => {
+  const { proposalIssue } = await import("../skills/software-development/openspec-delivery/scripts/delivery-evaluation.mjs");
+  const source = issue => "---\nmetadata_version: 1\nartifact: proposal\nchange: demo\ngithub_issue: " + issue + "\n---\n";
+  assert.equal(proposalIssue(source("null"), "demo"), null);
+  const issue = "https://github.com/acme/demo/issues/2";
+  assert.equal(proposalIssue(source(issue), "demo"), issue);
+  for (const input of ["", "false", '"null"', issue + "?x", "null\ngithub_issue: " + issue]) {
+    assert.throws(() => proposalIssue(source(input), "demo"));
+  }
+  assert.throws(() => proposalIssue(source("null"), "other"));
+});

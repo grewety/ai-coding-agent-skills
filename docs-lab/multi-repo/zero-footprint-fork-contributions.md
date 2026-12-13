@@ -75,6 +75,12 @@ gh pr create --repo maintainers/widget --base main --head example:change/FULL_NA
 
 Assume GitHub returned PR 42. With read permission, run `node scripts/pr-watch-snapshot.mjs --repo maintainers/widget --pr 42 --merge-authority external` from the Supervisor package. Check that the open non-draft PR targets the selected branch and that the fork head matches the full SHA that passed local gates and independent review. Pending checks, maintainer ACTION_REQUIRED and review-only BLOCKED can wait. A failed required check stops handoff. Skip Refinery.
 
+## Seal the submission
+
+Select `--integration-mode external-upstream` with `--openspec-store` from proposal through replay. Keep the original base and plan digest. Run `contribute` with the canonical PR URL, independently retained open PR observation, exact contributor gate bundle and full independent read-only review. Store the returned checkpoint under its digest before moving the brief.
+
+Each rebase or maintainer-feedback renewal requires fresh contributor gates and a fresh full independent read-only review of the new `codeHeadSha` with zero waivers. Use `renew-contribution` with the prior seal and refreshed upstream tip. A changed plan requires refreeze and approval.
+
 ## Wait for maintainers
 
 In the vault, preview this move. Replace SUBMITTED_SHA and the example UTC date with the verified values. The authorized writer repeats the command without `--dry-run` and verifies the tracked move before committing the vault checkpoint.
@@ -91,7 +97,9 @@ Verify the sole copy in `briefs/contributed/FULL_NAME.md` and retire active Driv
 
 ## Audit both revisions
 
-After verified integration and separate closure authority, promote accepted specs and use the adopting store’s archive procedure, for example `openspec archive FULL_NAME --store fork-plans`. Verify the archive and resulting clean store commit. From the vault preview `node scripts/wiki.mjs brief-ship --project widget --change-id FULL_NAME --summary "Merged upstream" --shipped-commit INTEGRATED_SHA --receipt RECEIPT_SHA256 --dry-run`. After verifying permissions and evidence, repeat without the preview flag. On a shared lease ledger, include `--online` with live custody authority. Check the single copy in `briefs/shipped/YYYY-MM/`, retained PR URL and actual integrated SHA before releasing dependencies. Record the full ID in `shipped_change_ids` on the closed wave record. Return to the vault root and set `EVIDENCE_ROOT` to the absolute directory holding that record.
+For merge, squash or rebase, verify the exact landing and run integrated gates on the containing target. Archive the completed change in the sibling store, commit the receipt separately and replay it offline. A verified external-upstream receipt and matching archive supply the writer's integration custody evidence. Use the actual `integrated` SHA for `brief-ship --shipped-commit` and the committed receipt digest for `--receipt`. The wiki command does not ingest the proof bundle. If verification fails or the wiki's own checks refuse the move, leave the brief in Contributed and dependencies blocked.
+
+After verified integration and separate closure authority, check the clean store and retained archive. From the vault preview `node scripts/wiki.mjs brief-ship --project widget --change-id FULL_NAME --summary "Merged upstream" --shipped-commit INTEGRATED_SHA --receipt RECEIPT_SHA256 --dry-run`. After verifying permissions and evidence, repeat without the preview flag. On a shared lease ledger, include `--online` with live custody authority. Check the single copy in `briefs/shipped/YYYY-MM/`, retained PR URL and actual integrated SHA before releasing dependencies. Record the full ID in `shipped_change_ids` on the closed wave record. Return to the vault root and set `EVIDENCE_ROOT` to the absolute directory holding that record.
 
 ```sh
 node scripts/wiki.mjs wave-recap --project widget --evidence-root "$EVIDENCE_ROOT" --wave-record wave.json
