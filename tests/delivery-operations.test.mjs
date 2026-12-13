@@ -1013,6 +1013,108 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
 });
 
 fixtureTest("env-probe preserves private YAML and projects only allowed host configuration fields", async (t) => {
+  await t.test("Hermes bindings preserve projects-only grammar and reject ambiguous profile names", async t => {
+    const { readBindings, wikiHermesProfile } = await loadWiki("scaffold-paths");
+    const { repo } = await repoPair(t);
+    const entry = { project_key: "web", project_path: "projects/web", repository: "team/alpha", repository_root: repo };
+    const note = value => `---\nprojects: ${JSON.stringify([{ ...entry, hermes_profile: value }])}\n---\n`;
+    assert.deepEqual(readBindings(note("web-lead")), [{ ...entry, hermes_profile: "web-lead" }]);
+    assert.equal(readBindings(`---\nprojects:\n  - project_key: web\n    project_path: projects/web\n    repository: team/alpha\n    repository_root: ${JSON.stringify(repo)}\n    hermes_profile: web_lead\n---`)[0].hermes_profile, "web_lead");
+    for (const value of ["default", "Default", "--all", "a/b", "a\\b", "a b", "a\n", "", null, 2, "a".repeat(65)]) {
+      assert.throws(() => readBindings(note(value)));
+    }
+    assert.throws(() => readBindings("---\nprojects: []\nextra: bad\n---"));
+    const heading = "## Async Decision Gate & Orchestrator\n";
+    assert.equal(wikiHermesProfile(heading + "- wiki: lead\n## Other\n- wiki: ignored"), "lead");
+    assert.equal(wikiHermesProfile("## Other\n- wiki: ignored"), undefined);
+    assert.equal(wikiHermesProfile(heading + "```md\n- wiki: example\n```"), undefined);
+    for (const bad of ["- wiki:", "- wiki: default", "- wiki: a\n- wiki: b", "- wiki: a b"]) {
+      assert.throws(() => wikiHermesProfile(heading + bad));
+    }
+  });
+
+  await t.test("Hermes director checks exact vault, project and repository before returning a profile", async t => {
+    const { verifyHermes } = await loadWiki("scaffold-paths");
+    const { vault, repo } = await repoPair(t);
+    const local = path.join(vault, privateNote);
+    await mkdir(path.dirname(local));
+    await writeFile(path.join(vault, ".gitignore"), privateNote + "\n");
+    const row = { project_key: "web", project_path: "projects/web", repository: "team/alpha", repository_root: repo };
+    const configure = (entry, body = "") => writeFile(local, `---\nprojects: ${JSON.stringify([entry])}\n---\n${body}`);
+    await configure(row);
+    const calls = [];
+    const expected = `vault=${vault} project=web repo=team/alpha`;
+    const check = (project, stdout, extra = {}) => verifyHermes(vault, project, (args, options) => {
+      assert.equal(options.shell, false);
+      assert.ok(options.timeout > 0 && options.maxBuffer <= 65536);
+      calls.push(args);
+      return { status: 0, stdout, ...extra };
+    });
+    assert.deepEqual(check("web", expected + "\r\n"), { status: "pass", profile: "alpha-supervisor" });
+    assert.deepEqual(calls.pop(), ["profile", "describe", "alpha-supervisor"]);
+    for (const bad of ["", expected + "x", expected.replace("team/", "other/"), expected.replace("web", "web2"),
+      expected.replace(vault, vault + "-other"), expected.split(" repo")[0], expected + "\n" + expected,
+      "warning: " + expected, "[auto] " + expected]) {
+      assert.equal(check("web", bad).status, "fail");
+    }
+    for (const result of [{ status: 1 }, { signal: "SIGTERM" }, { error: new Error("timeout") }]) {
+      assert.equal(check("web", expected, result).status, "fail");
+    }
+    const wikiText = `vault=${vault} project=wiki`;
+    assert.equal(check("wiki", wikiText).profile, "wiki-supervisor");
+    assert.equal(check("wiki", expected).status, "fail");
+    await configure({ ...row, hermes_profile: "web-lead" }, "## Async Decision Gate & Orchestrator\n- wiki: vault-lead");
+    assert.equal(check("web", expected).profile, "web-lead");
+    assert.equal(check("wiki", wikiText).profile, "vault-lead");
+    calls.length = 0;
+    assert.equal(check("missing", expected).status, "fail");
+    await configure({ ...row, project_key: "wiki", project_path: "projects/wiki" });
+    assert.equal(check("wiki", wikiText).status, "fail");
+    await configure({ ...row, repository: "other/alpha" });
+    assert.equal(check("web", expected).status, "fail");
+    await configure({ ...row, hermes_profile: "default" });
+    assert.equal(check("web", expected).status, "fail");
+    assert.deepEqual(calls, []);
+  });
+
+  await t.test("Hermes env-probe keeps version inventory separate from configured supervision", async t => {
+    const { envProbe } = await loadWiki("wiki-env-probe");
+    const { root, vault, repo } = await repoPair(t);
+    const local = path.join(vault, privateNote);
+    await mkdir(path.dirname(local));
+    await writeFile(path.join(vault, ".gitignore"), privateNote + "\n");
+    const binary = name => path.join(root, process.platform === "win32" ? name + ".exe" : name);
+    for (const name of ["git", "hermes"]) await writeFile(binary(name), "", { mode: 0o755 });
+    const calls = [];
+    const row = { project_key: "web", project_path: "projects/web", repository: "team/alpha", repository_root: repo };
+    const configure = (entry, body = "") => writeFile(local, `---\nprojects: ${JSON.stringify([entry])}\n---\n${body}`);
+    const observe = hermesProject => envProbe(vault, {
+      env: { PATH: root }, home: root, hermesProject, baseline: () => ({}), wikiCheck: () => [],
+      command(file, args) {
+        if (file === binary("git")) return { status: 0, stdout: "" };
+        calls.push(args);
+        if (args[0] === "--version") return { status: 0, stdout: "Hermes 1.0.3" };
+        return { status: 0, stdout: args[2] === "vault-lead" ? `vault=${vault} project=wiki` :
+          args[2] === "wrong" ? "private-error-data" : `vault=${vault} project=web repo=team/alpha` };
+      },
+    });
+    await configure(row);
+    const idle = observe();
+    assert.equal(idle.tools.hermes.version, "1.0.3");
+    assert.deepEqual(idle.projects.map(p => p.hermesSupervisor.status), ["skip", "skip"]);
+    assert.deepEqual(calls, [["--version"]]);
+    assert.equal(observe("web").projects[1].hermesSupervisor.profile, "alpha-supervisor");
+    await configure({ ...row, hermes_profile: "wrong" }, "## Async Decision Gate & Orchestrator\n- wiki: vault-lead");
+    const failed = observe();
+    assert.deepEqual(failed.projects.map(p => p.hermesSupervisor.status), ["pass", "fail"]);
+    assert.ok(failed.verification.pendingActions.some(action => /web.*Hermes/.test(action)));
+    assert.doesNotMatch(JSON.stringify(failed), /private-error-data/);
+    await rename(binary("hermes"), binary("unavailable"));
+    assert.deepEqual(observe().projects.map(p => p.hermesSupervisor.status), ["fail", "fail"]);
+    await configure({ ...row, hermes_profile: "default" });
+    assert.equal(observe().projects[0].hermesSupervisor.status, "fail");
+  });
+
   const { root, vault, repo } = await repoPair(t, "https://github.com/example/app.git");
   const { envProbe } = await loadWiki("wiki-env-probe");
   boot((await loadWiki("scaffold")).initVault, vault);
@@ -1163,7 +1265,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.28.0");
+  assert.equal(upgraded.recorded.skill_version, "1.29.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });

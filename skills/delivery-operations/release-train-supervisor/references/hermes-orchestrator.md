@@ -1,8 +1,8 @@
 # Hermes Supervisor profile
 
 Select Hermes explicitly as a Supervisor. Use a dedicated host-local
-`hermes-supervisor` profile and provision
-`~/.hermes/profiles/hermes-supervisor/SOUL.md` before qualification. Include
+`<repo-slug>-supervisor` or `wiki-supervisor` profile (or a verified private override) and provision
+`~/.hermes/profiles/<profile>/SOUL.md` before qualification. Include
 the following governance override in the profile.
 
 > This rule overrides every default-picking heuristic in SOUL.md. At protected
@@ -19,14 +19,34 @@ the following governance override in the profile.
 Same-user processes share access to the private ledger, so channelBinding and
 responderBinding match gateway-verified metadata and carry no cryptographic
 signature. The authenticated transport verifies external operator identity
-and the `hermes-supervisor` SOUL.md override requires that verification.
+and the selected profile’s SOUL.md override requires that verification.
 
 ## Heartbeat and Driver handoff
 
 Run the zero-token pre-check in a local scheduler with
 `node "$wiki" heartbeat --root "$vault" --records-root "$records" --all-projects --json`.
-Parse a successful result as JSON. Invoke
-`hermes -p hermes-supervisor --query-file <path> --oneshot` using an argument
+Parse a successful result as JSON. Keep B2.2 analysts out of both the
+`default` director and all Supervisor profiles.
+
+For configured projects inspect `node "$wiki" env-probe --json` in the
+vault. This private inventory uses `hermes_profile` per product or a body line
+`- wiki: <profile>` under `## Async Decision Gate & Orchestrator` in
+`_meta/local.md`. A failure blocks dispatch. A skip leaves conventions unverified.
+Immediately before any authorized launch, explicitly verify the selected pair
+with the read-only wiki runtime command, including when using conventions.
+Use the approved vault runtime directory containing `wiki.mjs` as `$wikiScripts`.
+
+`node "$wikiScripts/scaffold-paths.mjs" verify-hermes --root "<vault>" --project "<key>" --json`
+
+Require exit zero and JSON `status` equal to `pass`. Use only the returned
+`profile` with that same canonical vault and requested project. The complete
+`hermes profile describe <profile>` line must match
+`vault=<canonical-root> project=<key> repo=<owner/repository>` or
+`vault=<canonical-root> project=wiki`. Never infer a key from cwd or a model.
+A check grants no authority. Recheck on retries and binding changes.
+
+Only with separate launch authority invoke
+`hermes -p <profile> chat --in <vault> --query-file <path> --oneshot` using an argument
 vector and an owner-private query file only on `action: "dispatch"`. A
 qualified `hermes cron` script can wrap the same pre-check without starting an
 agent on idle, held, malformed or failed results. Reconcile a prior invocation

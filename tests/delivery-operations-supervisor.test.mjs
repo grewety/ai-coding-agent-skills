@@ -754,8 +754,11 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
   assert.equal(JSON.parse(closed).card.status, "cancelled");
   assert.ok(!closed.includes(channelBinding) && !closed.includes(responderBinding));
   const reference = await readFile(new URL("release-train-supervisor/references/hermes-orchestrator.md", skills), "utf8");
-  assert.match(reference, /hermes-supervisor\/SOUL\.md[\s\S]*overrides every default-picking heuristic/);
-  assert.match(reference, /--query-file --oneshot/);
+  assert.match(reference, /<profile>\/SOUL\.md[\s\S]*overrides every default-picking heuristic/);
+  assert.match(reference, /scaffold-paths\.mjs.*verify-hermes --root .* --project .* --json/);
+  assert.match(reference, /hermes -p <profile> chat --in <vault> --query-file <path> --oneshot/);
+  assert.match(reference, /B2\.2[\s\S]*default[\s\S]*Supervisor profiles/);
+  assert.doesNotMatch(reference, /hermes-supervisor/);
   assert.match(reference, /wiki-shared` memory in tools-only mode[\s\S]*_meta\/local\.md[\s\S]*external memory disabled/);
   assert.match(reference, /ADR 001 sealed Direct-CLI independent review[\s\S]*`claude`, `codex`, or `agy`/);
   const template = await readFile(new URL("wiki-delivery-sync/templates/vault-local.md", skills), "utf8");

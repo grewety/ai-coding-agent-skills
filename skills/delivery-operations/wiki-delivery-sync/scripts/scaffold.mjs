@@ -19,7 +19,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.28.0";
+const skillVersion = "1.29.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -492,7 +492,11 @@ function previewInit(root, { skipHooks = false, initialProject } = {}) {
     files["_meta/local.md"] = text(`---\nprojects: ${JSON.stringify(bindings)}\n---\n\n# Private bindings
 
 Optional Hindsight is off. Only a wiki Supervisor may use <hindsight-origin>/mcp/ with X-Bank-Id: wiki-shared.
-Keep the credential in a local secret store. Use explicit tools only, with automatic recall and retention off.`);
+Keep the credential in a local secret store. Use explicit tools only, with automatic recall and retention off.
+
+## Async Decision Gate & Orchestrator
+
+Hermes supervision is optional. Configure hermes_profile per product or add a separate line here matching "- wiki: <profile>" for the vault.`);
   } else if (initialProject) throw new Error("Existing private bindings require a separate project registration");
   // Initialization never replaces unrelated pre-existing content; an incomplete .gitignore requires manual merge.
   const expectedChanges = inspect(root, files);

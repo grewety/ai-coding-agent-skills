@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Wiki delivery sync and CLI 1.29.0 and Supervisor 1.21.1 in delivery-operations 1.36.0 verify private Hermes Supervisor profiles against the vault, project and repository before dispatch.
+
 - OpenSpec Delivery 1.29.0 in openspec-development 1.29.0 seals foreign PR submissions, renews reviews and verifies merge, squash and rebase receipts offline in a separate store.
 
 - Wiki delivery sync and CLI 1.28.0 and Supervisor 1.21.0 in delivery-operations 1.35.0 track reviewed fork PRs in Contributed, check upstream CI and leave integration to external maintainers.
