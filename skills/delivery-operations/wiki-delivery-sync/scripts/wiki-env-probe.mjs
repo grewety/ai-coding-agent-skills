@@ -1,3 +1,4 @@
+import { inspectPlanning } from "./wiki-briefs.mjs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -527,9 +528,15 @@ export function envProbe(root, hooks = {}) {
       ? parseFrontmatter(readLocalFile(vault.root, profilePath, context)).data : {};
     const relationships = [];
     let store;
+    let lifecycle;
     try {
       store = wiki ? {} : resolveStore(vault.root, profile, binding, hooks.listStores);
       if (!wiki) {
+        if (checkoutVerified) {
+          const planning = inspectPlanning(store.openspecStoreRoot ?? repository_root, profile, binding);
+          lifecycle = planning.lifecycle;
+          relationships.push(...planning.findings);
+        }
         const issues = inspectRelationshipHealth(vault.root, binding, store, hooks.listStores);
         relationships.push(...issues.map(issue => issue.message));
       }
@@ -550,7 +557,7 @@ export function envProbe(root, hooks = {}) {
     if (policy.linkedWorktreeWarning) {
       verification.pendingActions.push("Use the delivery wiki's primary checkout. Linked wiki worktrees omit gitignored _meta/local.md.");
     }
-    return { project_key, repository, repository_root, reciprocalPointerStatus, relationships, ...(store.externalStore && store), ...roots,
+    return { project_key, repository, repository_root, reciprocalPointerStatus, relationships, ...(lifecycle && { lifecycle }), ...(store.externalStore && store), ...roots,
       hostConfig: hostSummary(roots.configRoot, context), worktreePolicy: policy };
   });
   return { schemaVersion: 1, platform: { os: context.platform, arch: context.arch, shell: shellName(context) },
@@ -572,6 +579,9 @@ export function renderOverview({ vault, localConfig, projects, tools, multiplexe
     `- core.hooksPath: ${display(vault.hooksPath ?? "unset")}.`,
     "## Registered Projects",
     ...projects.map((entry) => `- ${entry.project_key}: ${display(entry.repository ?? "vault")} at ${display(entry.repository_root)}. Reciprocal pointer: ${entry.reciprocalPointerStatus}.`),
+    ...projects.filter(entry => entry.lifecycle).map(({ project_key, lifecycle }) =>
+      "- " + project_key + " lifecycle " + lifecycle.status + ", SHA-256 " + (lifecycle.lifecycle_sha256 ?? "unavailable") +
+      ", automatic triggers " + lifecycle.auto_triggers.length + "."),
     "## Local Environment & _meta/local.md",
     `- ${platform.os}/${platform.arch}, shell: ${platform.shell ?? "unknown"}, SSH agent: ${ssh.transport ?? "unavailable"}.`,
     `- Private note: ${localConfig.bodyState}, ${localConfig.frontmatterFormat}, ${localConfig.safe ? "ignored and untracked" : "safety unverified"}.`,

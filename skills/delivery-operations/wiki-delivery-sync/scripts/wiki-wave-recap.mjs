@@ -1,3 +1,4 @@
+import { validSpecKey } from "./wiki-briefs.mjs";
 import { constants, closeSync, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { scanHygiene } from "./wiki-check.mjs";
@@ -5,7 +6,7 @@ import { atomicWrite, briefIdClaims, generateChangeId, git, lanes, matchesBriefI
   parseFrontmatter, projectRepository, readText, safeVaultPath, sha256Hex, slugPattern,
   validCalendarDate, validChangeId, withLock } from "./lib.mjs";
 import { localWikiBindings, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki.mjs";
-import { boundRepositoryState, readBindings } from "./scaffold-paths.mjs";
+import { boundRepositoryState, parseConfig, readBindings, resolveStore, verifyRoot } from "./scaffold-paths.mjs";
 import { privateRecordsRoot, readPrivateJson } from "./record-io.mjs";
 import { portfolioState } from "./wiki-portfolio.mjs";
 import { managedProjects, observationClock, readObservationEvidence, vaultWriteNextAction } from "./wiki-heartbeat.mjs";
@@ -121,7 +122,7 @@ function shippedCapabilities(root, { project, shipped_change_ids: ids }) {
     throw new Error("Expected unique shipped_change_ids");
   }
   const shipped = readShippedBriefs(root, project);
-  const capabilities = new Set();
+  const capabilities = new Map();
   for (const id of ids) {
     const matches = shipped.filter((brief) => briefIdClaims(brief).has(id));
     const { data, file } = matches[0] ?? {};
@@ -130,11 +131,11 @@ function shippedCapabilities(root, { project, shipped_change_ids: ids }) {
       throw new Error("Missing or ambiguous shipped scope for " + id);
     }
     for (const key of data.scope_specs.split(",").map((part) => part.trim())) {
-      if (!slugPattern.test(key) || key === "null") throw new Error("Invalid shipped scope_specs");
-      if (key !== "none") capabilities.add(key);
+      if (!validSpecKey(key) || key === "null") throw new Error("Invalid shipped scope_specs");
+      if (key !== "none") capabilities.set(key, id);
     }
   }
-  return [...capabilities].sort();
+  return capabilities;
 }
 
 function productSnapshot(root, project) {
@@ -145,12 +146,26 @@ function productSnapshot(root, project) {
     throw new Error("Unverified drift audit repository");
   }
   const repo = local.repository_root;
-  const head = git(repo, ["rev-parse", "--verify", "HEAD"]).stdout.trim();
+  const store = resolveStore(root, profile, local);
+  const product = snapshotTree(repo);
+  if (!store.externalStore) return { ...product, planning: product };
+  const checkout = verifyRoot(store.openspecStoreRoot);
+  if (git(checkout, ["status", "--porcelain", "--untracked-files=all"]).stdout) {
+    throw new Error("Drift audit requires a clean OpenSpec store");
+  }
+  return { ...product, planning: snapshotTree(checkout) };
+}
+
+function snapshotTree(repo) {
+  const head = git(repo, ["rev-parse", "--verify", "HEAD^{commit}"]).stdout.trim();
+  if (!/^[a-f0-9]{40}$/.test(head)) throw new Error("Invalid drift audit revision");
   const tree = git(repo, ["ls-tree", "-rz", head], { maxBuffer: 64 * 1024 * 1024 }).stdout;
   const files = new Map();
+  const unsafe = new Set();
   for (const entry of tree.split("\0")) {
     const match = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)$/.exec(entry);
     if (match) files.set(match[2], match[1]);
+    else if (entry) unsafe.add(entry.slice(entry.indexOf("\t") + 1));
   }
   const lines = new Map();
   function read(file) {
@@ -162,19 +177,34 @@ function productSnapshot(root, project) {
     if (!lines.has(file)) read(file);
     return lines.get(file);
   }
-  return { head, files, read, lineCount };
+  return { head, files, unsafe, read, lineCount };
+}
+
+function retired(tree, id, key) {
+  const suffix = "-" + id + "/specs/" + key + "/spec.md";
+  const prefix = "openspec/changes/archive/";
+  const deltas = [...tree.files.keys()].filter(file => file.startsWith(prefix) && file.endsWith(suffix) &&
+    validCalendarDate(file.slice(prefix.length, prefix.length + 10)) && file.slice(prefix.length + 10) === suffix);
+  if (deltas.length !== 1) return false;
+  const delta = deltas[0];
+  const metadata = delta.split("/specs/")[0] + "/.openspec.yaml";
+  if (!tree.files.has(metadata) || parseConfig(tree.read(metadata)).retire_capabilities !== true) return false;
+  const text = tree.read(delta);
+  return /^## REMOVED Requirements\s+### Requirement: \S/m.test(text) &&
+    !/^## (?:ADDED|MODIFIED|RENAMED) Requirements/m.test(text);
 }
 
 function driftRequest(snapshot, capability, waveDigest, allSpecs) {
   const spec = `openspec/specs/${capability}/spec.md`;
-  if (!snapshot.files.has(spec)) throw new Error("Missing canonical spec " + spec);
-  const text = snapshot.read(spec);
+  if (!snapshot.planning.files.has(spec)) throw new Error("Missing canonical spec " + spec);
+  const text = snapshot.planning.read(spec);
   const paths = new Set();
   for (const [token] of text.matchAll(/[\w.@+-]+(?:\/[\w.@+-]+)*/g)) {
     const file = token.replace(/^\.\//, "").replace(/\.$/, "");
     if (file !== spec && snapshot.files.has(file)) paths.add(file);
   }
   const packet = { capability, head: snapshot.head, spec, paths: [...paths].sort() };
+  if (snapshot.planning.files !== snapshot.files) packet.store_head = snapshot.planning.head;
   const request_id = sha256Hex(JSON.stringify([waveDigest, allSpecs, packet]));
   return { request_id, ...packet };
 }
@@ -193,6 +223,14 @@ function checkDriftSummary(summary) {
 }
 
 function validateDivergence(snapshot, request, item) {
+  if (item && (item.code_citations !== undefined || item.spec_citations !== undefined)) {
+    const { code_citations: code, spec_citations: specs } = item;
+    if (item.citations !== undefined || !Array.isArray(code) || !Array.isArray(specs) ||
+        code.some(line => /^openspec\//.test(line)) || specs.some(line => !/^openspec\//.test(line))) {
+      throw new Error("Invalid drift citation groups");
+    }
+    item = { ...item, citations: [...specs, ...code] };
+  }
   if (!["spec-ahead", "code-ahead", "contradiction"].includes(item?.type) ||
       typeof item.key !== "string" || !slugPattern.test(item.key) || item.key.length > 80 ||
       typeof item.confirmed !== "boolean" || typeof item.summary !== "string" ||
@@ -203,7 +241,8 @@ function validateDivergence(snapshot, request, item) {
   const cited = new Set();
   for (const citation of item.citations) {
     const match = typeof citation === "string" && /^([\w.@+/-]+):([1-9]\d*)$/.exec(citation);
-    if (!match || !snapshot.files.has(match[1]) || Number(match[2]) > snapshot.lineCount(match[1])) {
+    const tree = match && match[1].startsWith("openspec/") ? snapshot.planning : snapshot;
+    if (!match || !tree.files.has(match[1]) || Number(match[2]) > tree.lineCount(match[1])) {
       throw new Error("Invalid drift citation");
     }
     cited.add(match[1]);
@@ -216,18 +255,30 @@ function validateDivergence(snapshot, request, item) {
 }
 
 function auditDrift(root, record, waveDigest, evidenceRoot, allSpecs, source) {
-  let capabilities = allSpecs ? [] : shippedCapabilities(root, record);
+  const shipped = allSpecs ? new Map() : shippedCapabilities(root, record);
+  let capabilities = [...shipped.keys()].sort();
   const snapshot = allSpecs || capabilities.length ? productSnapshot(root, record.project) : null;
   if (allSpecs) {
-    capabilities = [...snapshot.files.keys()].flatMap((file) => {
-      const match = /^openspec\/specs\/([^/]+)\/spec\.md$/.exec(file);
+    capabilities = [...snapshot.planning.files.keys(), ...snapshot.planning.unsafe].flatMap((file) => {
+      const match = /^openspec\/specs\/(.+)\/spec\.md$/.exec(file);
       if (!match) return [];
-      if (!slugPattern.test(match[1])) throw new Error("Invalid canonical capability");
+      if (!validSpecKey(match[1])) throw new Error("Invalid canonical capability");
       return [match[1]];
     }).sort();
   }
+  const retiredKeys = [];
+  capabilities = capabilities.filter(key => {
+    const file = "openspec/specs/" + key + "/spec.md";
+    const tree = snapshot.planning;
+    if (allSpecs || tree.files.has(file) || tree.unsafe.has(file) ||
+        [...tree.files.keys()].some(path => path.startsWith(file + "/")) ||
+        !retired(tree, shipped.get(key), key)) return true;
+    retiredKeys.push(key);
+    return false;
+  });
   const requests = capabilities.map((key) => driftRequest(snapshot, key, waveDigest, allSpecs));
   const audit = { scope: allSpecs ? "all" : "shipped", requests, findings: [], complete: !requests.length };
+  if (retiredKeys.length) audit.retired_capabilities = retiredKeys;
   if (source === undefined) return audit;
   const { bytes, record: results } = readVerificationRecord(evidenceRoot, source);
   const pending = new Map(requests.map((request) => [request.request_id, request]));

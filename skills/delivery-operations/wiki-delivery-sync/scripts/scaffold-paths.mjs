@@ -114,9 +114,8 @@ function checkStorePath(root, ...parents) {
   }
 }
 
-// Read the block and flow forms used by OpenSpec without loading project
-// dependencies. Reject duplicate keys, aliases and ambiguous scalar types.
-function parseConfig(source) {
+// Parse OpenSpec block and flow YAML without loading project dependencies.
+export function parseConfig(source) {
   function invalid() {
     throw new Error("Invalid OpenSpec YAML");
   }
@@ -172,12 +171,25 @@ function parseConfig(source) {
     return result;
   }
 
+  function literal(marker, lines) {
+    const indent = lines.find(line => line.trim())?.search(/\S/);
+    if (indent === undefined) return "";
+    const body = lines.map(line => {
+      if (line.trim() && line.search(/\S/) < indent) invalid();
+      return line.slice(indent);
+    }).join("\n");
+    return marker.startsWith(">") ? body.replace(/(\S)\n(?=\S)/g, "$1 ") : body;
+  }
   const rows = [];
   let literalIndent = -1;
   let depth = 0;
   for (const line of source.replace(/^\uFEFF/, "").split(/\r?\n/)) {
     const indent = line.match(/^ */)[0].length;
-    if (!line.trim() || (literalIndent >= 0 && indent > literalIndent)) continue;
+    if (literalIndent >= 0 && (!line.trim() || indent > literalIndent)) {
+      rows.at(-1).literal.push(line);
+      continue;
+    }
+    if (!line.trim()) continue;
     literalIndent = -1;
     if (line[indent] === "\t") invalid();
     let raw = line.trim();
@@ -204,7 +216,7 @@ function parseConfig(source) {
     const item = /^- +(?=[\w'".-]+:(?:\s|$))/.exec(raw);
     if (item) rows.push({ indent, raw: "-" });
     const offset = item?.[0].length ?? 0;
-    rows.push({ indent: indent + offset, raw: raw.slice(offset), continued: depth > 0 });
+    rows.push({ indent: indent + offset, raw: raw.slice(offset), continued: depth > 0, literal: [] });
   }
   if (depth) invalid();
   let index = 0;
@@ -224,7 +236,9 @@ function parseConfig(source) {
       const text = match[2].trim();
       const child = next && (next.indent > indent ||
         (!list && next.indent === indent && /^-(?: |$)/.test(next.raw)));
-      const value = !text && child ? block(next.indent) :
+      if (/^[|>]/.test(text) && !/^[|>][+-]?$/.test(text)) invalid();
+      const value = /^[|>]/.test(text) ? literal(text, rows[index - 1].literal) :
+        !text && child ? block(next.indent) :
         /^[{[]/.test(text) ? flow(text) : scalar(text);
       if (list) result.push(value);
       else put(result, scalar(match[1].trim()), value);
@@ -238,16 +252,21 @@ function parseConfig(source) {
   return result;
 }
 
-// Leave nested prose, block scalars and rule lists outside the declaration parser.
-function configFields(source, health) {
+// Select declarations independently of prose and rules.
+export function configFields(source, health) {
+  const planning = health === "planning";
+  if (planning && /^\s*\{/.test(source)) return parseConfig(source);
   if (!health && !/\bstore\b/.test(source)) return {};
   const rows = [];
   let keep = false;
   let found = false;
   for (const line of source.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-    if (!line.trim() || /^\s*#/.test(line)) continue;
+    if (!line.trim() || /^\s*#/.test(line)) {
+      if (keep && planning) rows.push(line);
+      continue;
+    }
     if (health && /^ *\t/.test(line)) throw new Error("Invalid indentation");
-    if (!/^\s/.test(line)) {
+    if (!/^\s/.test(line) && !(found && /^- /.test(line))) {
       if (!found && /^---(?:\s+#.*)?$/.test(line)) continue;
       const match = /^(?:([\w-]+)|"([\w-]+)"|'([\w-]+)')\s*:(.*)$/.exec(line);
       if (!match) {
@@ -259,15 +278,16 @@ function configFields(source, health) {
       }
       found = true;
       const key = match[1] ?? match[2] ?? match[3];
-      keep = key === "store" || (health && key === "references");
-      if (health && ["presets", "lifecycle"].includes(key)) rows.push(key + ":");
+      const selected = ["presets", "lifecycle"].includes(key);
+      keep = planning ? selected : key === "store" || (health && key === "references");
+      if (selected && health === true) rows.push(key + ":");
     } else if (!found) throw new Error("Invalid top-level indentation");
     if (keep) rows.push(line);
   }
   return parseConfig(rows.join("\n"));
 }
 
-function readConfig(root, health = false) {
+export function readConfig(root, health = false) {
   for (const name of ["openspec/config.yaml", "openspec/config.yml"]) {
     const file = safeTarget(root, name);
     const info = nodeInfo(file);
@@ -484,7 +504,7 @@ export function readBindings(contents, vault) {
     if (lines.shift() !== "projects:") throw new Error("Private bindings have an unsupported or ambiguous format");
     projects = [];
     for (const line of lines) {
-      const match = /^(  - |    )([a-z_]+):\s*(.+)$/.exec(line);
+      const match = /^(  - |    )([a-z_][a-z_0-9]*):\s*(.+)$/.exec(line);
       if (!match) throw new Error("Invalid private bindings YAML");
       if (match[1] === "  - ") projects.push({});
       const entry = projects.at(-1);
@@ -500,7 +520,7 @@ export function readBindings(contents, vault) {
       entry[match[2]] = value;
     }
   }
-  const optional = new Set(["openspec_store", "openspec_store_root", "repository_host"]);
+  const optional = new Set(["openspec_store", "openspec_store_root", "repository_host", "trusted_lifecycle_sha256", "lifecycle_policy"]);
   if (!Array.isArray(projects) || projects.some(entry => !entry ||
       Object.keys(entry).filter(key => !optional.has(key)).sort().join(",") !== "project_key,project_path,repository,repository_root")) {
     throw new Error("Invalid private bindings");

@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import {
-  extractBriefDependencies, readGoalContract, extractMarkdownSection, extractBacktickSpans, resolveScopeToken,
+  changeMetadata, inspectPlanning, extractBriefDependencies, readGoalContract, extractMarkdownSection, extractBacktickSpans, resolveScopeToken,
   normalizeScopePath, validSpecKey, extractSpecNamesFromText, collapseRedundantPaths, pathsOverlap,
 } from "./wiki-briefs.mjs";
 import { briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
@@ -419,6 +419,7 @@ function loadProjectRepoContext(root, project, listStores, wave = false) {
     repository,
     host,
     ...store,
+    projData, binding,
     dedicatedCheckout,
     hasExternalRepo: Boolean(repository),
     repoRoot,
@@ -434,10 +435,9 @@ function loadProjectRepoContext(root, project, listStores, wave = false) {
 
 export function lintNextBriefs(root, project, options = {}) {
   const next = readLaneBriefs(root, project, "next", { includeInvalid: true });
-  if (!next.length) return [];
   const repo = loadProjectRepoContext(root, project, options.listStores ?? options.fixture?.listStores);
   if (!repo.repoRoot) throw new Error("Missing verified repository for readiness lint");
-  const findings = [];
+  const { findings } = inspectPlanning(repo.openspecStoreRoot ?? repo.repoRoot, repo.projData, repo.binding);
   const scopes = [];
   for (const item of next) {
     if (!matchesBriefIdentity(item, project, "next")) {
@@ -546,7 +546,7 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
         const reference = normalizeScopePath(span.split("#", 1)[0]);
         const coveredSpec = [...capabilities].some((capability) => {
           const specPath = `openspec/specs/${capability}`;
-          return reference === specPath || reference === `${specPath}/spec.md`;
+          return reference === specPath || reference === `${specPath}/spec.md` || reference === `specs/${capability}/spec.md`;
         });
         if (!coveredPath && !coveredSpec) unresolvedScope.add(span);
       }
@@ -595,8 +595,13 @@ function readOpenSpecChangeScope(changeId, repoContext) {
     const paths = [];
     const specs = [];
     const proposalFile = safeVaultPath(candidateRoot, `openspec/changes/${changeId}/proposal.md`);
-    if (!existsSync(proposalFile) || !lstatSync(proposalFile).isFile()) throw new Error("Missing or invalid proposal file");
-    const proposalText = readText(proposalFile);
+    const proposal = lstatSync(proposalFile, { throwIfNoEntry: false });
+    if (proposal ? !proposal.isFile() : !changeMetadata(changeDir)) throw new Error("Missing or invalid proposal file");
+    const proposalText = proposal ? readText(proposalFile) : customArtifacts(changeDir);
+    if (!proposal) {
+      for (const span of extractBacktickSpans(proposalText)) paths.push(...resolveScopeToken(span, repoContext));
+      specs.push(...extractSpecNamesFromText(proposalText));
+    }
     const contract = readGoalContract(proposalText);
     if (contract !== null) {
       let parsed;
@@ -620,6 +625,21 @@ function readOpenSpecChangeScope(changeId, repoContext) {
     evidence ??= { proposalText, paths, specs, planningRoot: candidateRoot };
   }
   return { paths: evidence?.paths ?? [], specs: evidence?.specs ?? [], planningRoot: evidence?.planningRoot ?? repoContext.openspecStoreRoot ?? repoContext.repoRoot };
+}
+
+function customArtifacts(dir) {
+  const texts = [];
+  for (const name of readdirSync(dir).sort()) {
+    const file = path.join(dir, name);
+    const info = lstatSync(file);
+    if (info.isSymbolicLink()) throw new Error("Symbolic link in change artifacts");
+    if (info.isDirectory()) texts.push(customArtifacts(file));
+    else if (name.endsWith(".md")) {
+      if (!info.isFile() || info.size > 1048576) throw new Error("Invalid change artifact");
+      texts.push(readText(file));
+    }
+  }
+  return texts.join("\n");
 }
 
 function discoverSpecKeys(root, prefix = "") {

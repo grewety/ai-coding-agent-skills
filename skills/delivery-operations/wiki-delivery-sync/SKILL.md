@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.19.0
+version: 1.20.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -41,6 +41,11 @@ Use `reconcile --owner <handle>`, `WIKI_OPERATOR`, or `reconcile --change-id <id
 to check local custody. Use explicit `--online` for declared GitHub issue
 and PR verification or a commit-pinned remote `overlap-check`. Readiness lint
 is opt-in through `doctor --readiness-lint` and `wave-plan --readiness-lint`.
+
+Use slash-separated kebab-case capability keys such as `auth/oauth-token`.
+Check lifecycle pins and preset links with [local onboarding](references/local-environment-onboarding.md).
+Drift audits require a clean Git store for external specs. Verify code at
+`head` and planning citations at `store_head` when present.
 
 Before an authorized lane move or shipment, fetch the verified shared wiki
 branch and immediately record its full tracking-ref commit, for example

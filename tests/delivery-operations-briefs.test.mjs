@@ -637,6 +637,109 @@ fixtureTest("publication-pending custody survives transitive prerequisite regres
 });
 
 fixtureTest("spec-only brief scopes remain comparable", async (t) => {
+  await t.test("OpenSpec 2.4 lifecycle pins and change diagnostics stay offline", async t => {
+    const { repo } = await repoPair(t);
+    const { inspectPlanning, validSpecKey, extractSpecNamesFromText } = await loadWiki("wiki-briefs");
+    for (const key of ["a//b", "/a", "auth/../b", "auth/o--b", "b/", "a".repeat(201)]) assert.ok(!validSpecKey(key));
+    assert.deepEqual([...extractSpecNamesFromText("specs/a/b/spec.md openspec/specs/auth/oauth-token/spec.md")],
+      ["a/b", "auth/oauth-token"]);
+    await mkdir(path.join(repo, "openspec/packs/presets"), { recursive: true });
+    const config = text => write(repo, "openspec/config.yaml", text);
+    const trigger = "{ on: change.apply.before, action: verify, mode: auto }";
+    const source = ["lifecycle:", "  actions:", "    verify:", "      instructions: |", "        Review the build",
+      "  triggers: [" + trigger + "]"].join("\n");
+    const inspect = () => inspectPlanning(repo).lifecycle;
+    await config(source);
+    const summary = inspect();
+    assert.equal(summary.status, "ok");
+    assert.equal(summary.auto_triggers.length, 1);
+    assert.match(summary.issues.join(), /untrusted mode: auto/);
+    const pin = { trusted_lifecycle_sha256: summary.lifecycle_sha256 };
+    assert.deepEqual(inspectPlanning(repo, {}, pin).findings, []);
+    assert.deepEqual(inspectPlanning(repo, pin, { lifecycle_policy: "hold" }).findings, summary.issues);
+    await config(source.replace("build", "tests"));
+    assert.match(inspectPlanning(repo, pin).findings.join(), /untrusted/);
+    for (const bad of [source + "\nlifecycle: {}", source.replace("verify:", "verify: &unsafe"),
+      source.replace("instructions:", "title: one\n      title: two\n      instructions:"),
+      source.replace("auto", "always"), source.replace("action: verify", "action: missing"),
+      source.replace(trigger, trigger + ", " + trigger), "lifecycle: *alias", "lifecycle: { policy: auto }",
+      "presets: [{ path: C:foo, use: [demo] }]", "presets: [{ repo: remote, use: [demo] }]"]) {
+      await config(bad);
+      assert.equal(inspect().status, "invalid", bad);
+    }
+    await write(repo, "openspec/packs/presets/demo.yaml", source);
+    await config("presets: [{ path: packs, use: [demo] }, { repo: org/repo, sha: " + "a".repeat(40) + ", use: [remote] }]");
+    assert.equal(inspect().lifecycle_sha256, summary.lifecycle_sha256);
+    await mkdir(path.join(repo, "openspec/changes/area/sub"), { recursive: true });
+    await mkdir(path.join(repo, "openspec/changes/demo/specs/area"), { recursive: true });
+    await write(repo, "openspec/changes/area/sub/proposal.md", "# Proposal");
+    await write(repo, "openspec/changes/demo/specs/area/notes.md", "# Delta");
+    await write(repo, "openspec/changes/demo/.openspec.yaml", "preset: absent\nissue: 3\nx-extra: ok\nskip_specs: true");
+    const findings = inspectPlanning(repo).findings.join();
+    for (const pattern of [/nested change/, /unlinked preset/, /skip_specs/, /unknown .*issue/]) assert.match(findings, pattern);
+    assert.doesNotMatch(findings, /x-extra/);
+  });
+  await t.test("nested drift binds clean pointer store and product commits and verifies retirement", async t => {
+    const { root, vault, repo } = await repoPair(t);
+    const { initVault, addProject } = await loadWiki("scaffold");
+    const { auditWave } = await loadWiki("wiki-wave-recap");
+    boot(initVault, vault);
+    const store = path.join(root, "store");
+    const spec = "openspec/specs/auth/token/spec.md";
+    const archive = "openspec/changes/archive/2026-01-01-" + exampleId;
+    for (const folder of [".openspec-store", "openspec/specs/auth/token", archive + "/specs/auth/old"]) {
+      await mkdir(path.join(store, folder), { recursive: true });
+    }
+    gitIn(store, "init", "-qb", "main");
+    await write(store, ".openspec-store/store.yaml", "id: fork-one\n");
+    await write(store, spec, "See src.mjs\nSecond line\n");
+    await write(store, archive + "/specs/auth/old/spec.md", "## REMOVED Requirements\n\n### Requirement: Old\n");
+    await write(store, archive + "/.openspec.yaml", "schema: spec-driven\nretire_capabilities: true\n");
+    await mkdir(path.join(repo, "openspec"));
+    await write(repo, "openspec/config.yaml", "store: fork-one\n");
+    await write(repo, "src.mjs", "export const test = true;\n");
+    for (const dir of [repo, store]) {
+      gitIn(dir, "add", ".");
+      commitFixture(dir);
+    }
+    await registerProject(root, vault, () => addProject(vault, { project: "alpha", repository: "team/alpha",
+      repositoryRoot: repo, openspecStore: "fork-one", openspecStoreRoot: store, confirm: true }));
+    const lane = "projects/alpha/briefs/shipped/2026-01";
+    await mkdir(path.join(vault, lane), { recursive: true });
+    await write(vault, lane + "/" + exampleId + ".md", markdown({ data: {
+      type: "brief", project: "alpha", slug: exampleId.slice(0, -27), change_id: exampleId, lane: "shipped",
+      status: "shipped", updated: date, scope_specs: "auth/token, auth/old" }, body: "# Shipped\n" }));
+    const header = { schema_version: 1, project: "alpha", wave_id: "audit" };
+    const log = JSON.stringify({ ...header, events: [], complete: true });
+    await write(root, "log.json", log);
+    await write(root, "wave.json", JSON.stringify({ ...header, date, state: "completed", shipped_change_ids: [exampleId],
+      friction_log: { source: "log.json", sha256: digest(log) } }));
+    const audit = options => auditWave(vault, { project: "alpha", waveRecord: "wave.json", evidenceRoot: root, ...options }).drift;
+    const { requests, retired_capabilities } = audit();
+    assert.deepEqual(retired_capabilities, ["auth/old"]);
+    assert.equal(audit({ allSpecs: true }).requests[0].capability, "auth/token");
+    const [request] = requests;
+    assert.equal(request.head, gitIn(repo, "rev-parse", "HEAD").trim());
+    assert.equal(request.store_head, gitIn(store, "rev-parse", "HEAD").trim());
+    assert.deepEqual(request.paths, ["src.mjs"]);
+    const record = lines => write(root, "results.json", JSON.stringify([{ request_id: request.request_id,
+      findings: [{ key: "missing", confirmed: true, type: "spec-ahead", summary: "Check token", citations: lines }] }]));
+    await record([spec + ":2", "src.mjs:1"]);
+    assert.ok(audit({ findings: "results.json" }).complete);
+    await write(root, "results.json", JSON.stringify([{ request_id: request.request_id,
+      findings: [{ key: "missing", confirmed: true, type: "spec-ahead", summary: "Check token",
+        spec_citations: [spec + ":2"], code_citations: ["src.mjs:1"] }] }]));
+    assert.ok(audit({ findings: "results.json" }).complete);
+    await record([spec + ":2", "src.mjs:2"]);
+    assert.throws(() => audit({ findings: "results.json" }), /Invalid drift citation/);
+    commitFixture(store);
+    assert.notEqual(audit().requests[0].request_id, request.request_id);
+    await write(store, archive + "/.openspec.yaml", "schema: spec-driven\n");
+    assert.throws(() => audit(), /clean OpenSpec store/);
+    gitIn(store, "add", ".");
+    commitFixture(store);
+    assert.throws(() => audit(), /Missing canonical spec/);
+  });
   await t.test("external store separates clean product worktrees from proposal and capability evidence", async t => {
     const { root, vault, repo } = await repoPair(t);
     const store = path.join(root, "store");
@@ -711,6 +814,17 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     const change = "openspec/changes/" + id;
     await mkdir(path.join(store, change, "specs/billing"), { recursive: true });
     assert.match(lintNextBriefs(vault, "alpha").join(), /Missing or invalid proposal/);
+    await write(store, change + "/.openspec.yaml", "schema: custom\n");
+    assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    await mkdir(path.join(store, change, "docs"));
+    await write(store, change + "/docs/plan.md", "See specs/auth/oauth/spec.md");
+    await mkdir(path.join(store, change, "specs/auth/token"), { recursive: true });
+    await write(store, change + "/specs/auth/token/spec.md", "# Token");
+    await write(store, change + "/.openspec.yaml", "preset: demo\n");
+    assert.match(lintNextBriefs(vault, "alpha").join(), /unlinked preset demo/);
+    await write(store, change + "/.openspec.yaml", "schema: [");
+    assert.match(lintNextBriefs(vault, "alpha").join(), /invalid .openspec.yaml/);
+    await rm(path.join(store, change, ".openspec.yaml"));
     await write(store, change + "/proposal.md", "# Proposal\n");
     await write(store, change + "/specs/billing/spec.md", "# Billing\n");
     const other = await seedExistingBrief(vault, "alpha", "other", "Other");
@@ -770,6 +884,19 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     await configure("store: fork-one\n");
     await write(store, "openspec/config.yml", "references: [fork-one, { id: missing, remote: https://example.invalid }]");
     verify(/Unavailable OpenSpec reference: missing/);
+    await write(store, "openspec/config.yml", [
+      "lifecycle:", "  actions: { check: { instructions: Review } }",
+      "  triggers: [{ on: custom.review, action: check, mode: auto }]",
+    ].join("\n"));
+    verify(/untrusted mode: auto/);
+    assert.match(lintNextBriefs(vault, "alpha", { listStores }).join(), /untrusted mode: auto/);
+    const summary = doctor(vault, { listStores }).checks.find(check => check.name === "local:alpha:lifecycle").lifecycle;
+    assert.match(summary.lifecycle_sha256, /^[a-f0-9]{64}$/);
+    const previous = await read(vault, privateNote);
+    const [active] = readBindings(previous);
+    await setBinding({ ...active, trusted_lifecycle_sha256: summary.lifecycle_sha256 });
+    assert.deepEqual(lintNextBriefs(vault, "alpha", { listStores }), []);
+    await write(vault, privateNote, previous);
     await mkdir(path.join(repo, "openspec/changes"));
     verify(/root_pointer_ignored/);
     await configure("store: [");

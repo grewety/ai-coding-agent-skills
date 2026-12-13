@@ -5,7 +5,8 @@ import {
   assertFileSnapshot, atomicWrite, fileSnapshot, generateChangeId, git, lanes, monthUtc,
   moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, todayUtc, ulidPattern, upsertField, validCalendarDate, validChangeId,
 } from "./lib.mjs";
-import { readBindings } from "./scaffold-paths.mjs";
+import { assertUnlinkedPath, sha256Hex } from "./lib.mjs";
+import { configFields, nodeInfo, parseConfig, readBindings, readConfig, safeTarget } from "./scaffold-paths.mjs";
 import { checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
@@ -602,14 +603,14 @@ export function normalizeScopePath(raw) {
 }
 
 export function validSpecKey(key) {
-  return key.split("/").every((component) => /^[a-z0-9][a-z0-9-]*$/.test(component));
+  return typeof key === "string" && key.length <= 200 && key.split("/").every(component => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(component));
 }
 
 export function extractSpecNamesFromText(text) {
   const specs = new Set();
   if (!text) return specs;
-  for (const m of text.matchAll(/\bopenspec\/specs\/([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)*?)(?:\/spec\.md|\/)?(?:\.)?(?=$|[#`\s"'“”‘’()[\]{}<>,;:!?*_~])/g)) {
-    specs.add(m[1]);
+  for (const m of text.matchAll(/(?<![\w/.-])(?:openspec\/)?specs\/([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)*?)(?:\/spec\.md|\/)?(?:\.)?(?=$|[#`\s"'“”‘’()[\]{}<>,;:!?*_~])/g)) {
+    if (validSpecKey(m[1])) specs.add(m[1]);
   }
   return specs;
 }
@@ -629,4 +630,143 @@ export function collapseRedundantPaths(paths) {
 export function pathsOverlap(left, right) {
   if (left === "." || right === ".") return true;
   return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+}
+
+const mapping = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const nonempty = value => typeof value === "string" && Boolean(value.trim());
+const kebab = value => nonempty(value) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
+const only = (value, names) => mapping(value) && Object.keys(value).every(key => names.includes(key));
+
+function collectLifecycle(block, actions, triggers) {
+  if (!only(block, ["actions", "triggers"])) throw new Error("Invalid lifecycle mapping");
+  const { actions: definitions = {}, triggers: entries = [] } = block;
+  if (!mapping(definitions) || !Array.isArray(entries)) throw new Error("Invalid lifecycle actions or triggers");
+  for (const [id, action] of Object.entries(definitions)) {
+    if (!kebab(id) || Object.hasOwn(actions, id) || !only(action, ["instructions", "description", "title"]) ||
+        !nonempty(action.instructions) || !Object.values(action).every(nonempty)) {
+      throw new Error("Invalid or conflicting lifecycle action");
+    }
+    actions[id] = Object.fromEntries(Object.keys(action).sort().map(key => [key, action[key]]));
+  }
+  const seen = new Set();
+  for (const entry of entries) {
+    if (!only(entry, ["on", "action", "mode"])) throw new Error("Invalid lifecycle trigger fields");
+    const { on, action, mode } = entry;
+    if (!nonempty(on) || !/^(?:change\.(?:create|apply|archive)\.(?:before|completed)|custom\.[a-z0-9]+(?:[.-][a-z0-9]+)*)$/.test(on) ||
+        !kebab(action) || !Object.hasOwn(definitions, action) || !["suggest", "auto"].includes(mode) ||
+        seen.has(on + ":" + action)) throw new Error("Invalid or duplicate lifecycle trigger");
+    seen.add(on + ":" + action);
+    triggers.push({ action, mode, on });
+  }
+}
+
+function presetBlocks(root, links, names) {
+  if (!Array.isArray(links)) throw new Error("Invalid presets list");
+  const blocks = [];
+  for (const link of links) {
+    const local = mapping(link) && Object.hasOwn(link, "path");
+    if (!only(link, local ? ["path", "use"] : ["repo", "sha", "use"]) ||
+        !Array.isArray(link.use) || !link.use.length || !link.use.every(kebab) ||
+        (local ? !nonempty(link.path) || /^(?:~|[a-z]:(?![\\/])|[\\/]{2})/i.test(link.path) :
+          !nonempty(link.repo) || typeof link.sha !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(link.sha))) {
+      throw new Error("Invalid presets link");
+    }
+    for (const name of link.use) {
+      if (names.has(name)) throw new Error("Duplicate preset name");
+      names.add(name);
+      if (!local) continue;
+      if (link.path.trim() !== link.path || /[\0\r\n]/.test(link.path)) throw new Error("Invalid presets path");
+      const file = path.resolve(root, "openspec", link.path.replaceAll("\\", "/"), "presets", name + ".yaml");
+      try { assertUnlinkedPath(file); }
+      catch (error) {
+        if (error.code === "ENOENT") continue;
+        throw new Error("Unsafe local preset path");
+      }
+      const info = nodeInfo(file);
+      if (!info?.isFile() || info.size > 1048576) throw new Error("Unsafe local preset file");
+      const preset = configFields(readText(file), "planning");
+      if (Object.hasOwn(preset, "lifecycle")) blocks.push(preset.lifecycle);
+    }
+  }
+  return blocks;
+}
+
+export function inspectPlanning(root, profile = {}, binding = {}) {
+  const names = new Set();
+  const issues = [];
+  const summary = { status: "unconfigured", lifecycle_sha256: null, auto_triggers: [], issues };
+  try {
+    const { presets = [], lifecycle } = readConfig(root, "planning");
+    const blocks = presetBlocks(root, presets, names);
+    if (lifecycle !== undefined) blocks.push(lifecycle);
+    if (blocks.length) {
+      const actions = Object.create(null);
+      const triggers = [];
+      for (const block of blocks) collectLifecycle(block, actions, triggers);
+      const ordered = Object.fromEntries(Object.keys(actions).sort().map(id => [id, actions[id]]));
+      summary.status = "ok";
+      summary.lifecycle_sha256 = sha256Hex(JSON.stringify({ actions: ordered, triggers }));
+      summary.auto_triggers = triggers.filter(entry => entry.mode === "auto");
+      const pins = [profile, binding].flatMap(data => Object.hasOwn(data, "trusted_lifecycle_sha256") ? [data.trusted_lifecycle_sha256] : []);
+      const policies = [profile, binding].map(data => data.lifecycle_policy).filter(value => value !== undefined);
+      const trusted = policies.every(value => value === "trusted") &&
+        (pins.length ? pins.every(pin => typeof pin === "string" && pin.toLowerCase() === summary.lifecycle_sha256) : policies.length > 0);
+      if (summary.auto_triggers.length && !trusted) issues.push("untrusted mode: auto lifecycle triggers; pin trusted_lifecycle_sha256 after review");
+    }
+  } catch (error) {
+    summary.status = "invalid";
+    issues.push(/^Invalid |^Duplicate |^Unsafe local/.test(error.message) ? error.message : "Invalid lifecycle or presets YAML");
+  }
+  const findings = [...issues];
+  try { inspectChanges(root, names, findings); }
+  catch { findings.push("Unsafe or inaccessible OpenSpec changes directory"); }
+  return { lifecycle: summary, findings };
+}
+
+export function changeMetadata(dir) {
+  const file = safeTarget(dir, ".openspec.yaml");
+  const info = nodeInfo(file);
+  if (!info) return null;
+  if (!info.isFile() || info.size > 1048576) throw new Error("Invalid .openspec.yaml file");
+  const data = parseConfig(readText(file));
+  if ((!nonempty(data.schema) && !kebab(data.preset)) || ("preset" in data && !kebab(data.preset)) ||
+      ("schema" in data && !nonempty(data.schema))) throw new Error("Expected schema or preset in .openspec.yaml");
+  return data;
+}
+
+function hasFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).some(entry =>
+    !entry.isDirectory() || hasFiles(path.join(dir, entry.name)));
+}
+
+function inspectChanges(root, names, findings) {
+  const base = safeTarget(root, "openspec/changes");
+  if (!nodeInfo(base)) return;
+  const known = ["schema", "created", "goal", "affected_areas", "initiative", "skip_specs", "retire_capabilities", "preset"];
+  for (const entry of readdirSync(base, { withFileTypes: true })) {
+    const id = entry.name;
+    if (id === "archive" || id.startsWith(".")) continue;
+    if (entry.isSymbolicLink()) throw new Error("Unsafe change directory");
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(base, id);
+    try {
+      for (const child of readdirSync(dir, { withFileTypes: true })) {
+        if (child.isSymbolicLink()) throw new Error("Unsafe change entry");
+        if (["specs", "archive"].includes(child.name) || !child.isDirectory()) continue;
+        if ([".openspec.yaml", "proposal.md"].some(file => nodeInfo(path.join(dir, child.name, file)))) {
+          findings.push(id + "/" + child.name + " unsupported nested change namespace");
+        }
+      }
+      const data = changeMetadata(dir);
+      if (!data) continue;
+      for (const key of Object.keys(data)) {
+        if (!known.includes(key) && !/^x-\S+$/.test(key)) findings.push(id + " unknown .openspec.yaml key " + key);
+      }
+      if (data.preset && !names.has(data.preset)) findings.push(id + " unlinked preset " + data.preset);
+      const specs = safeTarget(dir, "specs");
+      if (data.skip_specs === true && nodeInfo(specs) && hasFiles(specs)) findings.push(id + " skip_specs contradicts present specs");
+    } catch (error) {
+      findings.push(id + " invalid .openspec.yaml or change layout" + (error.message.startsWith("Expected schema") ? " (missing schema or preset)" : ""));
+    }
+  }
 }
