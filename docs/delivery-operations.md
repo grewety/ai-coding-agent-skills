@@ -135,12 +135,29 @@ oversized inventories and a changed PR head
 produce a nonzero exit. The snapshot performs read operations and supplies
 advisory evidence for the existing protected settlement procedure.
 
+## Supervisor readiness
+
+For a verified external store, read the product's `AGENTS.md` first. Only a
+missing file selects the store's policy. An empty product file retains
+precedence. Reject unsafe files, files over 1 MiB and invalid or repeated
+`openspec-minimum` pins. The minimum is at least 2.4.1. Independently, run
+the skill preview in the store if the product lacks `openspec/`.
+
+OpenSpec 2.4.1 flags `.windsurf/workflows/openspec-*.md` as legacy commands.
+Read-only readiness can accept a sole `legacy-artifacts` prompt with empty
+changes and failures and no global changes. Every workflow must match the
+committed route format and reference its own local `skills/.../SKILL.md`.
+The probe checks bounded regular files without following links. Other legacy
+markers, possible command directories or a global Codex prompts directory
+block this exception pending inspection. Other CLI versions need separate
+inventory verification. Keep the routes intact. Setup still stops on prompts.
+
 ## Install and verify
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.33.0, wiki sync
-  is 1.26.0, and Supervisor is 1.20.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.34.0, wiki sync
+  is 1.27.0, and Supervisor is 1.20.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
