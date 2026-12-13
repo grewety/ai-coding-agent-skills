@@ -18,6 +18,14 @@ const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
 const guide = file => readFile(new URL("../" + file, import.meta.url), "utf8");
 
+test("root instructions fit the Codex byte limit and retain both closing sections", async () => {
+  const source = await guide("AGENTS.md");
+  const bytes = Buffer.byteLength(source, "utf8");
+  assert.ok(bytes <= 32_768, `AGENTS.md: ${bytes}/32768 bytes`);
+  assert.match(source, /^## Verification$/m);
+  assert.match(source, /^## Child DOX Index$/m);
+});
+
 test("published intake and scheduling separate observations from grants", async () => {
   const supervision = await guide("docs-lab/guides/release-train-supervision.md");
   for (const token of ["trusted_approvers", "wave:approved", "/wave-approve", "wave:hold", "/hold",

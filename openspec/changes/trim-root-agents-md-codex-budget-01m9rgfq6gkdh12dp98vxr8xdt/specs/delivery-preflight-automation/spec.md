@@ -9,6 +9,11 @@ The local candidate gate SHALL measure the regular repository root `AGENTS.md` i
 - **WHEN** a valid byte-cap fixture has no root `AGENTS.md`
 - **THEN** the check emits no root diagnostic and continues checking the remaining files
 
+#### Scenario: Root instructions are a non-regular entry
+
+- **WHEN** root `AGENTS.md` exists as a symlink, directory or other non-regular entry
+- **THEN** `byte_caps` SHALL fail with `AGENTS.md: expected a regular repository file` without following links
+
 #### Scenario: Root below the warning threshold
 
 - **WHEN** root instructions occupy fewer than 30,720 UTF-8 bytes, including exactly 30,719 bytes
