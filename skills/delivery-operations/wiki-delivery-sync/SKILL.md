@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.28.0
+version: 1.29.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -13,6 +13,8 @@ For read-only Supervisor readiness, missing product `AGENTS.md` selects the veri
 Use plain Markdown links and one authorized writer for affected vault records. The adopting project's instructions and OpenSpec records govern scope, tasks, evidence and authority. A wiki lane, a pointer, or installation grants no authority to edit either root, run delivery or write to GitHub.
 
 ## 1. Scaffold and read back the vault
+
+For Hermes supervision, [verify the private profile](references/local-environment-onboarding.md#hermes-supervision) for the vault and project before dispatch.
 
 Hindsight is optional and disabled by default. Follow [private memory setup](references/local-environment-onboarding.md#optional-hindsight) for Antigravity (agy), Hermes, Codex or Claude Code. Only interactive pairing on a verified product bank and wiki Supervisors on `wiki-shared` may opt in. Require `memory_mode: "tools"`, `auto_recall: false` and `auto_retain: false`. Exclude dialectic Honcho and global agy flat memory mounts. Give autonomous Drivers and Independent Reviewers clean sessions without memory plugins or mounts. Stop if isolation is uncertain.
 

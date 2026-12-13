@@ -1,6 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { readBytes } from "./record-io.mjs";
 import { assertUnlinkedPath, readText, localGitEnv, sameNativePath, slugPattern } from "./lib.mjs";
 
 export function nodeInfo(file) {
@@ -526,6 +529,161 @@ export function mergeStoreOptions(binding, { openspecStore, openspecStoreRoot })
   }
 }
 
+export function standaloneRoots(project, { paths, windows, get, absolute, home }) {
+  const profile = get("USERPROFILE") ?? home;
+  const join = (...parts) => paths.join(...parts);
+  const namespace = (base, ...suffix) => absolute(base) ? join(base, "openspec-delivery", project, ...suffix) : null;
+  const defaultRoot = (xdg, fallback, ...suffix) => absolute(get(xdg)) ? namespace(get(xdg)) : namespace(fallback, ...suffix);
+  const local = get("LOCALAPPDATA") ?? join(profile, "AppData", "Local");
+  const configRoot = defaultRoot("XDG_CONFIG_HOME", windows ?
+    get("APPDATA") ?? join(profile, "AppData", "Roaming") : join(home, ".config"));
+  const recordsRoot = windows ? defaultRoot("XDG_STATE_HOME", local, "state") :
+    defaultRoot("XDG_STATE_HOME", join(home, ".local", "state"));
+  const cacheDefault = windows ? defaultRoot("XDG_CACHE_HOME", local, "cache") : defaultRoot("XDG_CACHE_HOME", join(home, ".cache"));
+  const override = (key, fallback) => {
+    const value = get(key) || fallback;
+    return absolute(value) ? paths.normalize(value) : null;
+  };
+  const cache = override("OPENSPEC_DELIVERY_CACHE_ROOT", cacheDefault);
+  return {
+    configRoot: override("OPENSPEC_DELIVERY_CONFIG_ROOT", configRoot),
+    recordsRoot: override("OPENSPEC_DELIVERY_RECORDS_ROOT", recordsRoot),
+    worktreesRoot: cache ? join(cache, "worktrees") : null,
+  };
+}
+
+function profileId(value) {
+  if (typeof value !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(value) || value === "default") {
+    throw new Error("Invalid Hermes Supervisor profile");
+  }
+  return value;
+}
+
+export function wikiHermesProfile(body) {
+  let section = false;
+  let fence;
+  let profile;
+  for (const line of body.split(/\r?\n/)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (marker?.startsWith(fence) && line.trim() === marker) fence = undefined;
+      continue;
+    }
+    if (marker) {
+      fence = marker;
+      continue;
+    }
+    if (/^ {0,3}#{1,6}\s/.test(line)) section = line.trimEnd() === "## Async Decision Gate & Orchestrator";
+    if (!section || !/^\s*-\s*wiki\s*:/i.test(line)) continue;
+    if (profile) throw new Error("Duplicate wiki Supervisor profile");
+    profile = profileId(/^- wiki: (.+)$/.exec(line)?.[1]);
+  }
+  return profile;
+}
+
+export function hermesExecutable(searchPath = process.env.PATH ?? "") {
+  const windows = process.platform === "win32";
+  for (const raw of searchPath.split(path.delimiter)) {
+    const dir = raw.replace(/^"(.*)"$/, "$1");
+    if (!path.isAbsolute(dir) || (windows && /[\\/]WindowsApps(?:[\\/]|$)/i.test(path.normalize(dir)))) continue;
+    const file = path.join(dir, windows ? "hermes.exe" : "hermes");
+    try {
+      if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+      if (!windows) accessSync(file, constants.X_OK);
+      return file;
+    } catch {
+      // Continue searching past inaccessible PATH entries.
+    }
+  }
+  throw new Error("Hermes unavailable");
+}
+
+function matchesDescription(stdout, expected, profile) {
+  if (typeof stdout !== "string") return false;
+  const text = stdout.replace(/\r?\n$/, "");
+  if (text === expected) return true;
+  const lines = text.split(/\r?\n/);
+  const descriptions = lines.filter(line => /^[ \t]*Description[ \t]*:/i.test(line));
+  if (descriptions.length !== 1 || /^[ \t]*Description:[ \t]+(.*)$/.exec(descriptions[0])?.[1] !== expected) return false;
+  return lines.every(line => {
+    const identity = /^[ \t]*Profile:[ \t]*(.*)$/i.exec(line);
+    return !identity || identity[1] === profile;
+  });
+}
+
+export function hermesReadiness({ vault, project, projects, body, verified, explicit, run }) {
+  try {
+    const wiki = project === "wiki";
+    const binding = projects.find(row => row.project_key === project);
+    if (!wiki && !binding) return { status: "fail" };
+    const override = binding?.hermes_profile ?? (wiki ? wikiHermesProfile(body) : undefined);
+    if (!explicit && override === undefined) return { status: "skip" };
+    if (wiki && binding) return { status: "fail" };
+    if (!verified || !vault || /[\x00-\x1f\x7f]/.test(vault)) return { status: "fail" };
+    const slug = wiki ? "wiki" : binding.repository.split("/")[1];
+    const profile = profileId(override ?? `${slug}-supervisor`);
+    const expected = `vault=${vault} project=${project}` + (wiki ? "" : ` repo=${binding.repository}`);
+    const result = run(["profile", "describe", profile]);
+    if (result.status === 0 && !result.error && !result.signal &&
+        matchesDescription(result.stdout, expected, profile)) return { status: "pass", profile };
+  } catch {
+    // Never echo private descriptions or process errors in a readiness report.
+  }
+  return { status: "fail" };
+}
+
+function runHermes(args, options) {
+  return spawnSync(hermesExecutable(), args, options);
+}
+
+export function verifyHermes(root, project, command = runHermes) {
+  try {
+    const vault = verifyRoot(root);
+    privateSafe(vault);
+    const note = readBytes(safeTarget(vault, "_meta/local.md"), 1024 * 1024).toString("utf8").replace(/\r\n/g, "\n");
+    const projects = readBindings(note, vault);
+    const body = note.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "");
+    const binding = projects.find(row => row.project_key === project);
+    const verified = project === "wiki" || (binding &&
+      verifyBoundRepository(binding.repository_root, binding.repository, binding.repository_host));
+    return hermesReadiness({ vault, project, projects, body, verified, explicit: true,
+      run: args => command(args, {
+        shell: false, windowsHide: true, encoding: "utf8", timeout: 5000, maxBuffer: 16384,
+        stdio: ["ignore", "pipe", "ignore"],
+      }) });
+  } catch {
+    return { status: "fail" };
+  }
+}
+
+export function hermesRequest(argv, command) {
+  try {
+    const { values, tokens } = parseArgs({ args: argv.slice(1), tokens: true,
+      options: { root: { type: "string" }, project: { type: "string" }, json: { type: "boolean" } } });
+    if (argv[0] === "verify-hermes" && values.root && values.project &&
+        tokens.length === Object.keys(values).length) return verifyHermes(values.root, values.project, command);
+  } catch {
+    // Invalid requests are indistinguishable from unavailable bindings.
+  }
+  return { status: "fail" };
+}
+
+function isHermesEntrypoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return sameNativePath(realpathSync.native(path.resolve(process.argv[1])),
+      realpathSync.native(fileURLToPath(import.meta.url)));
+  } catch {
+    return false;
+  }
+}
+
+if (isHermesEntrypoint()) {
+  const result = hermesRequest(process.argv.slice(2));
+  process.stdout.write(JSON.stringify(result) + "\n");
+  if (result.status !== "pass") process.exitCode = 1;
+}
+
 export function readBindings(contents, vault) {
   const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(contents.replace(/\r\n/g, "\n"));
   if (!front) throw new Error("Private bindings have an unsupported or ambiguous format");
@@ -555,7 +713,7 @@ export function readBindings(contents, vault) {
       entry[match[2]] = value;
     }
   }
-  const optional = new Set(["openspec_store", "openspec_store_root", "repository_host", "trusted_lifecycle_sha256", "lifecycle_policy"]);
+  const optional = new Set(["openspec_store", "openspec_store_root", "repository_host", "trusted_lifecycle_sha256", "lifecycle_policy", "hermes_profile"]);
   if (!Array.isArray(projects) || projects.some(entry => !entry ||
       Object.keys(entry).filter(key => !optional.has(key)).sort().join(",") !== "project_key,project_path,repository,repository_root")) {
     throw new Error("Invalid private bindings");
@@ -563,6 +721,7 @@ export function readBindings(contents, vault) {
   const seen = new Set();
   for (const entry of projects) {
     validateProject(entry.project_key, entry.repository, entry.repository_root);
+    if (Object.hasOwn(entry, "hermes_profile")) profileId(entry.hermes_profile);
     if ("openspec_store" in entry) validateStoreId(entry.openspec_store);
     if ("openspec_store_root" in entry) {
       checkStorePath(entry.openspec_store_root, entry.repository_root, vault);

@@ -201,8 +201,8 @@ capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
 `autonomous-orchestration` is 1.28.25 (core skill 0.38.25) and `openspec-next` is
-0.11.4. The current source version of `delivery-operations` is 1.35.0, wiki sync is
-1.28.0, and Supervisor is 1.21.0. Check the public marketplace and downloads for published versions.
+0.11.4. The current source version of `delivery-operations` is 1.36.0, wiki sync is
+1.29.0, and Supervisor is 1.21.1. Check the public marketplace and downloads for published versions.
 The wiki skill's [workspace setup playbook](delivery-operations.md#bootstrap-a-new-delivery-wiki)
 is optional for operators who already use Orca or Herdr.
 After installing the wiki skill, use the [wiki bootstrap and upgrade

@@ -2,12 +2,14 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.21.0
+version: 1.21.1
 ---
 
 # Supervise a release train
 
 Respect OpenSpec 2.4.1 `skillsScope` during setup. For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
+
+For [Hermes supervision](references/hermes-orchestrator.md), verify the selected profile against the vault and project immediately before dispatch. Keep analysts isolated.
 
 Verify the adopter's OpenSpec policy and grants. Each Driver owns its phase
 and native records. A vault note, pane label, timer, or Driver request grants no authority.

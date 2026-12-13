@@ -7,7 +7,7 @@ import path from "node:path";
 import { assertUnlinkedPath, discoverWorktrees, git, parseFrontmatter, sameNativePath } from "./lib.mjs";
 import { assertContainedPath, readBytes } from "./record-io.mjs";
 import { inspectVaultBaseline } from "./scaffold.mjs";
-import { boundRepositoryState, privateSafe, readBindings, mergeStoreOptions, inspectRelationshipHealth, resolveStore, verifyRoot } from "./scaffold-paths.mjs";
+import { standaloneRoots, hermesReadiness, boundRepositoryState, privateSafe, readBindings, mergeStoreOptions, inspectRelationshipHealth, resolveStore, verifyRoot } from "./scaffold-paths.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { noteOwnership, setupHints } from "./wiki-runtime.mjs";
 import { workspaceOverview } from "./wiki-help.mjs";
@@ -418,33 +418,10 @@ function inspectLocal(root, context, git, verifyPrivate) {
     const normalized = bytes.replace(/\r\n/g, "\n");
     state.frontmatterFormat = normalized.startsWith("---\nprojects: [") ? "canonical-json" : "block-yaml";
     state.projectCount = projects.length;
-    body = normalized.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "").trim();
-    state.bodyState = !body || body === "# Private bindings" ? "stub" : "populated";
+    body = normalized.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "");
+    state.bodyState = !body.trim() || body.trim() === "# Private bindings" ? "stub" : "populated";
   }
-  return { state, projects: projects ?? [], ownership: noteOwnership(body) };
-}
-
-function standaloneRoots(project, { paths, windows, get, absolute, home }) {
-  const profile = get("USERPROFILE") ?? home;
-  const join = (...parts) => paths.join(...parts);
-  const namespace = (base, ...suffix) => absolute(base) ? join(base, "openspec-delivery", project, ...suffix) : null;
-  const defaultRoot = (xdg, fallback, ...suffix) => absolute(get(xdg)) ? namespace(get(xdg)) : namespace(fallback, ...suffix);
-  const local = get("LOCALAPPDATA") ?? join(profile, "AppData", "Local");
-  const configRoot = defaultRoot("XDG_CONFIG_HOME", windows ?
-    get("APPDATA") ?? join(profile, "AppData", "Roaming") : join(home, ".config"));
-  const recordsRoot = windows ? defaultRoot("XDG_STATE_HOME", local, "state") :
-    defaultRoot("XDG_STATE_HOME", join(home, ".local", "state"));
-  const cacheDefault = windows ? defaultRoot("XDG_CACHE_HOME", local, "cache") : defaultRoot("XDG_CACHE_HOME", join(home, ".cache"));
-  const override = (key, fallback) => {
-    const value = get(key) || fallback;
-    return absolute(value) ? paths.normalize(value) : null;
-  };
-  const cache = override("OPENSPEC_DELIVERY_CACHE_ROOT", cacheDefault);
-  return {
-    configRoot: override("OPENSPEC_DELIVERY_CONFIG_ROOT", configRoot),
-    recordsRoot: override("OPENSPEC_DELIVERY_RECORDS_ROOT", recordsRoot),
-    worktreesRoot: cache ? join(cache, "worktrees") : null,
-  };
+  return { state, body, projects: projects ?? [], ownership: noteOwnership(body.trim()) };
 }
 
 function hostSummary(configRoot, context) {
@@ -695,12 +672,22 @@ export function envProbe(root, hooks = {}) {
     mergeStoreOptions(selected, hooks);
   }
   const entries = [{ project_key: "wiki", repository: null, repository_root: vault.root }, ...local.projects];
+  if (hooks.hermesProject !== undefined && !entries.some(row => row.project_key === hooks.hermesProject)) {
+    throw new Error("Unknown Hermes project");
+  }
   const projects = entries.map((binding, index) => {
     const { project_key, repository, repository_root, repository_host } = binding;
     const roots = standaloneRoots(project_key, context);
     const wiki = index === 0;
     const checkoutVerified = wiki ? rootVerified : context.absolute(repository_root) &&
       attempt(() => repositoryState(repository_root, repository, repository_host)) === "verified";
+    const explicit = hooks.hermesProject === project_key;
+    const hermesSupervisor = local.state.bodyState === "unverified" ? { status: explicit ? "fail" : "skip" } :
+      hermesReadiness({ vault: vault.root, project: project_key, projects: local.projects, body: local.body,
+        verified: rootVerified && local.state.present && checkoutVerified, explicit,
+        run: args => directExecutable(inventory.hermes.path, context) &&
+          context.run(inventory.hermes.path, args, { runtime: true }) });
+    if (hermesSupervisor.status === "fail") verification.pendingActions.push(project_key + " verify Hermes Supervisor binding.");
     const profilePath = binding.project_path + "/PROJECT.md";
     const profile = !wiki && privateLeaf(context.paths.join(vault.root, profilePath), context)
       ? parseFrontmatter(readLocalFile(vault.root, profilePath, context)).data : {};
@@ -737,7 +724,7 @@ export function envProbe(root, hooks = {}) {
     if (policy.linkedWorktreeWarning) {
       verification.pendingActions.push("Use the delivery wiki's primary checkout. Linked wiki worktrees omit gitignored _meta/local.md.");
     }
-    return { project_key, repository, repository_root, reciprocalPointerStatus, relationships,
+    return { project_key, repository, repository_root, hermesSupervisor, reciprocalPointerStatus, relationships,
       ...(lifecycle && { lifecycle, skillsScope: lifecycle.skillsScope, operations: lifecycle.operations }),
       ...(store.externalStore && store), ...roots,
       hostConfig: hostSummary(roots.configRoot, context), worktreePolicy: policy };

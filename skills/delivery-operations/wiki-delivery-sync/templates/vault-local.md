@@ -45,3 +45,5 @@ Only a wiki Supervisor may opt into `<hindsight-origin>/mcp/` with `X-Bank-Id: w
 - Notification transport: terminal by default; optional qualified transport.
 - Gateway binding: provision privately on the host if enabled.
 - Supervisor profile: optional dedicated host-local profile after live qualification.
+- For a product, optionally add `hermes_profile` to its private projects entry. For the vault, optionally add a standalone line `- wiki: <profile>` here. With explicit selection the conventions are `<repo-slug>-supervisor` and `wiki-supervisor`.
+- Check the single-line description with `hermes profile describe <profile>`. Use `vault=<canonical-root> project=<key> repo=<owner/repository>` for products and `vault=<canonical-root> project=wiki` for the vault.

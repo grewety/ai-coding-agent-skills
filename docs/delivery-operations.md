@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.35.0, wiki sync
-  is 1.28.0, and Supervisor is 1.21.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.36.0, wiki sync
+  is 1.29.0, and Supervisor is 1.21.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -838,6 +838,8 @@ Terminal works by default.
 Orca, webhooks and Hermes require explicit private transport configuration.
 The existing phase grants still control every protected action.
 See the [bridge commands and reply bindings](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#async-governance-decisions).
+
+Use `env-probe --json` for configured profiles. Immediately before authorized dispatch, run the read-only `scaffold-paths.mjs verify-hermes` check for the exact vault and project, including convention-based profiles. Follow [private binding setup](../skills/delivery-operations/wiki-delivery-sync/references/local-environment-onboarding.md#hermes-supervision).
 
 A separately qualified Hermes Supervisor can consume the offline heartbeat,
 coordinate Drivers and route decisions through its dedicated profile. Its

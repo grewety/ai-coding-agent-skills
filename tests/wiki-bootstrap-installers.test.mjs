@@ -20,6 +20,40 @@ const zip = "delivery-wiki-starter.zip";
 const skillPath = "skills/delivery-operations/wiki-delivery-sync";
 const canonical = path.join(root, skillPath, "scripts/wiki.mjs");
 
+test("starter ships the read-only Hermes director check with supervision disabled", async t => {
+  const { initVault } = await import(pathToFileURL(path.join(root, skillPath, "scripts/scaffold.mjs")));
+  const vault = await mkdtemp(path.join(await realpath(tmpdir()), "wiki director "));
+  t.after(() => rm(vault, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
+  await run("git", ["init", "-q", vault]);
+  initVault(vault, { confirm: true, previewId: initVault(vault, { dryRun: true }).previewId });
+  const script = path.join(vault, "scripts/scaffold-paths.mjs");
+  const local = path.join(vault, "_meta/local.md");
+  const contents = await readFile(local, "utf8");
+  assert.match(contents, /hermes_profile/);
+  const helpers = await import(pathToFileURL(script));
+  assert.equal(helpers.wikiHermesProfile(contents), undefined);
+  const args = ["verify-hermes", "--root", vault, "--project", "wiki", "--json"];
+  const calls = [];
+  const result = helpers.hermesRequest(args, argv => {
+    calls.push(argv);
+    return { status: 0, stdout: `vault=${vault} project=wiki\n` };
+  });
+  assert.deepEqual(result, { status: "pass", profile: "wiki-supervisor" });
+  assert.deepEqual(calls, [["profile", "describe", "wiki-supervisor"]]);
+  const alias = path.join(vault, "linked scripts");
+  await symlink(path.dirname(script), alias, process.platform === "win32" ? "junction" : "dir");
+  const linked = spawnSync(process.execPath, [path.join(alias, path.basename(script)), ...args, "--auto"],
+    { encoding: "utf8", env: { PATH: "" } });
+  assert.equal(linked.status, 1);
+  assert.deepEqual(JSON.parse(linked.stdout), { status: "fail" });
+  for (const extra of [["--project", "other"], ["--auto"], ["extra"]]) {
+    const refused = spawnSync(process.execPath, [script, ...args, ...extra], { encoding: "utf8", env: { PATH: "" } });
+    assert.equal(refused.status, 1);
+    assert.deepEqual(JSON.parse(refused.stdout), { status: "fail" });
+  }
+  assert.equal(await readFile(local, "utf8"), contents);
+});
+
 test("Hindsight starter and upgrade keep tools opt-in and private notes local", async t => {
   const { initVault, upgradeVault, hindsightSnippet } = await import(pathToFileURL(path.join(root, skillPath, "scripts/scaffold.mjs")));
   const vault = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-memory-"));
@@ -161,7 +195,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.28\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.29\.0\s*$/);
   assert.match((await cli("project-add", "--help")).stdout, /--merge-authority.*--upstream-repository.*--upstream-branch/);
   assert.match((await cli("brief-new", "--help")).stdout, /contributed.*--upstream-pr.*--contributed-commit/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*env-probe.*doctor.*reconcile.*view.*brief-claim/);
