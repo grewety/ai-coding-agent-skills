@@ -62,7 +62,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
-      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.25.0");
+      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.26.0");
       if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.3");
       if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.24");
       if (skill.name === "autonomous-implementation-review") assert.ok(source.length <= 5_500, `SKILL.md is ${source.length} characters`);
@@ -78,7 +78,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.17.0");
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.18.0");
     assert.equal(supervisor.files.length, 23);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
