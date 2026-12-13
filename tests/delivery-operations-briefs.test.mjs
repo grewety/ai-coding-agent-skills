@@ -1244,6 +1244,32 @@ fixtureTest("wiki readiness lint checks scope and reports missing dependencies o
 });
 
 fixtureTest("parallel wiki lane commits rebase disjoint moves and shipments with stale brief detection", async (t) => {
+  await t.test("single operator on GitHub can move and ship but staged and HEAD rosters retain custody", async (t) => {
+    const { vault } = await repoPair(t);
+    const { briefNew, briefMove, briefShip } = await loadWiki("wiki");
+    const { claimProjectConfigured } = await loadWiki("wiki-claims");
+    gitIn(vault, "remote", "add", "origin", "https://github.com/team/wiki.git");
+    await mkdir(path.join(vault, "projects/alpha"), { recursive: true });
+    const profile = "projects/alpha/PROJECT.md";
+    const project = "alpha";
+    await write(vault, profile, "# Local\n");
+    assert.throws(() => run(process.execPath, [wikiCli, "brief-new", "--root", vault, "--project", project,
+      "--slug", "assigned", "--title", "Assigned", "--lane", "later", "--owner", "amy"]), /--owner requires/);
+    const id = briefNew(vault, { project, slug: "solo", title: "Solo", lane: "later" });
+    assert.doesNotMatch(await read(vault, "projects/alpha/briefs/later/" + id + ".md"), /^owner:/m);
+    const values = { project, "change-id": id, lane: "now" };
+    assert.throws(() => briefMove(vault, { ...values, "expected-sha": "0".repeat(64) }), /CAS conflict/);
+    assert.equal(briefMove(vault, values), "brief-move ok");
+    assert.equal(briefShip(vault, { ...values, commit: "a".repeat(40), summary: "Done" }), "brief-ship ok");
+    await write(vault, profile, "---\nowners: amy\n---\n");
+    gitIn(vault, "add", profile);
+    await write(vault, profile, "# Local\n");
+    assert.equal(claimProjectConfigured(vault, project), true);
+    commitFixture(vault);
+    gitIn(vault, "add", profile);
+    assert.equal(claimProjectConfigured(vault, project), true);
+    assert.throws(() => briefNew(vault, { project, slug: "shared", title: "Shared", lane: "later" }));
+  });
   const { root, vault } = await repoPair(t);
   const { initVault } = await loadWiki("scaffold");
   boot(initVault, vault);

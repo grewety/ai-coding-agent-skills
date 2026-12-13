@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Ship session rotation, wave retrospectives, online main CI checks and
+  previewed runtime adoption and replacement in wiki-delivery-sync 1.21.0
+  and delivery-operations 1.28.0.
+
+
 - Inspect nested and retired specs across Git roots, custom change metadata,
   presets and lifecycle trust offline in wiki-delivery-sync 1.20.0 and
   delivery-operations 1.27.0.

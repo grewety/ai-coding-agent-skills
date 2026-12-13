@@ -2,7 +2,7 @@ import { validSpecKey } from "./wiki-briefs.mjs";
 import { constants, closeSync, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { scanHygiene } from "./wiki-check.mjs";
-import { atomicWrite, briefIdClaims, generateChangeId, git, lanes, matchesBriefIdentity,
+import { assertFileSnapshot, fileSnapshot, markdownOutsideCode, projectNames, atomicWrite, briefIdClaims, generateChangeId, git, lanes, matchesBriefIdentity,
   parseFrontmatter, projectRepository, readText, safeVaultPath, sha256Hex, slugPattern,
   validCalendarDate, validChangeId, withLock } from "./lib.mjs";
 import { localWikiBindings, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki.mjs";
@@ -308,7 +308,149 @@ function driftCandidates(record, drift) {
   return [...unique.values()];
 }
 
-export function auditWave(root, { project, evidenceRoot, waveRecord, allSpecs = false, findings }) {
+const maxPitfallsTarget = 15;
+const pitfallsPath = "runbooks/pitfalls.md";
+
+function shippedPitfallIds(root) {
+  const ids = new Set();
+  for (const project of projectNames(root)) {
+    for (const brief of readShippedBriefs(root, project)) {
+      if (matchesBriefIdentity(brief, project, "shipped")) ids.add(brief.data.change_id);
+    }
+  }
+  return ids;
+}
+
+export function auditPitfalls(root, pitfallsContent) {
+  let text = pitfallsContent?.toString("utf8");
+  try {
+    text ??= readRegular(safeVaultPath(root, pitfallsPath)).toString("utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return { active_count: 0, target_max: maxPitfallsTarget, untracked_count: 0, shipped_fix_links: [], needs_pruning: false };
+    }
+    throw error;
+  }
+  const { rules } = parsePitfallRules(text, shippedPitfallIds(root));
+  let active_count = 0;
+  let untracked_count = 0;
+  const shippedFixSet = new Set();
+  for (const { ids, external, prunable } of rules) {
+    active_count += 1;
+    if (!external && ids.length === 0) untracked_count += 1;
+    if (prunable) for (const id of ids) shippedFixSet.add(id);
+  }
+  const shipped_fix_links = [...shippedFixSet].sort();
+  return {
+    active_count,
+    target_max: maxPitfallsTarget,
+    untracked_count,
+    shipped_fix_links,
+    needs_pruning: active_count > maxPitfallsTarget || untracked_count > 0 || shipped_fix_links.length > 0,
+  };
+}
+
+function parsePitfallRules(text, shippedIds) {
+  const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const markdown = markdownOutsideCode(text).slice(0, lines.length);
+  const heading = markdown.findIndex((line) => /^## Active Rules\s*$/.test(line));
+  // Older runbooks have a single numbered list beneath the title.
+  const start = heading < 0 ? 0 : heading + 1;
+  const nextHeading = markdown.findIndex((line, index) => index >= start && /^#{1,2}\s/.test(line) &&
+    (heading >= 0 || /^##\s/.test(line)));
+  const end = nextHeading < 0 ? lines.length : nextHeading;
+  const rules = [];
+  for (let index = start; index < end;) {
+    const first = index++;
+    const match = markdown[first] && /^(\d+)\.[ \t]+\S/.exec(lines[first]);
+    if (!match) continue;
+
+    for (let next = index; next < end; next += 1) {
+      const line = lines[next];
+      if (!line.trim()) continue;
+      const visible = markdown[next].trimEnd();
+      if (/^[ \t]*#{1,6}(?:[ \t]|$)/.test(visible)) break;
+      if (!/^[ \t]/.test(line)) {
+        // Lazy continuations end at a blank line or a new Markdown block.
+        const listMarker = markdown[next] && /^(?:\d+[.)]|[-+*])[ \t]/.test(line);
+        if (next !== index || /^(?:`{3}|~{3})/.test(line) ||
+          listMarker || /^(?:>|<[A-Za-z/!?]|([-*_])(?:[ \t]*\1){2,}$)/.test(visible) ||
+          /^(?:=+|-+)$/.test(markdown[next + 1]?.trimEnd() ?? "")) break;
+      }
+      index = next + 1;
+    }
+    const rule = markdown.slice(first, index).join("\n");
+    const ids = [...new Set([...rule.matchAll(/\[fix:\s*\[\[([^\]|]+)(?:\|[^\]]+)?\]\]\]/g)]
+      .map((match) => match[1].trim()))];
+    const external = rule.includes("[external]");
+    const prunable = !external && ids.length > 0 && ids.every((id) => shippedIds.has(id));
+    rules.push({ first, end: index, number: Number(match[1]), rule: rule.trimEnd(), ids, external, prunable });
+  }
+  return { lines, rules };
+}
+
+export function preparePitfallsPrune(root) {
+  const file = safeVaultPath(root, pitfallsPath);
+  let original;
+  try {
+    original = fileSnapshot(file);
+  } catch (error) {
+    if (error.code === "ENOENT") return { pruned_rules: [], commit_paths: [] };
+    throw error;
+  }
+  const shippedIds = shippedPitfallIds(root);
+  const { lines, rules } = parsePitfallRules(original.bytes.toString("utf8"), shippedIds);
+  const pruned_rules = [];
+  let remaining = 0;
+  const retained = [];
+  let cursor = 0;
+  for (const { first, end, number, rule, ids, prunable } of rules) {
+    retained.push(...lines.slice(cursor, first));
+    if (prunable) {
+      pruned_rules.push({ number, change_ids: ids, rule });
+    } else {
+      retained.push(lines[first].replace(/^\d+/, String(++remaining)), ...lines.slice(first + 1, end));
+    }
+    cursor = end;
+  }
+  const content = pruned_rules.length ? Buffer.from(retained.concat(lines.slice(cursor)).join("")) : original.bytes;
+  if (!pruned_rules.length) return { pruned_rules, commit_paths: [], content, shippedIds };
+  return {
+    pruned_rules, commit_paths: [pitfallsPath], content, shippedIds,
+    apply() {
+      const current = shippedPitfallIds(root);
+      if (pruned_rules.some(({ change_ids }) => change_ids.some((id) => !current.has(id)))) {
+        throw new Error("Shipped fix evidence changed before pruning");
+      }
+      atomicWrite(file, content, { beforeAttempt() {
+        safeVaultPath(root, pitfallsPath);
+        assertFileSnapshot(file, original);
+      } });
+    },
+  };
+}
+
+export const RETROSPECTIVE_KEYS = [
+  "speed_critical_path",
+  "preventable_roundtrips",
+  "token_efficiency",
+  "unexpected_footguns",
+  "headroom_pressure",
+  "unnecessary_interruptions",
+  "plan_overhaul_actions",
+];
+
+export function validateRetrospective(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.keys(input).length !== RETROSPECTIVE_KEYS.length) throw new Error("Expected seven retrospective answers");
+  return Object.fromEntries(RETROSPECTIVE_KEYS.map((key) => {
+    const value = input[key];
+    if (typeof value !== "string" || !value.trim()) throw new Error("Invalid retrospective answer: " + key);
+    return [key, value.trim()];
+  }));
+}
+
+export function auditWave(root, { project, evidenceRoot, waveRecord, allSpecs = false, findings, retrospective, pitfallsContent }) {
   requireProject(root, project, "wave-recap");
   if (!path.isAbsolute(evidenceRoot ?? "")) throw new Error("An absolute --evidence-root is required");
   const { bytes, record } = readVerificationRecord(evidenceRoot, waveRecord);
@@ -324,7 +466,13 @@ export function auditWave(root, { project, evidenceRoot, waveRecord, allSpecs = 
   const provisional_hints = candidates.filter(({ status }) => status === "brief")
     .map(({ change_id, kind, count, evidence }) => ({ change_id, kind, count, evidence }));
   const recap = { schema_version: 1, project, wave_id: record.wave_id, date: record.date, state: record.state,
-    authority: "none", evidence, friction, candidates, provisional_hints };
+    authority: "none", evidence, friction, candidates, provisional_hints, pitfalls_audit: auditPitfalls(root, pitfallsContent) };
+  if (record.retrospective !== undefined) recap.retrospective = validateRetrospective(record.retrospective);
+  if (retrospective !== undefined) {
+    const input = typeof retrospective === "string" ?
+      JSON.parse(readRegular(path.isAbsolute(retrospective) ? retrospective : safeVaultPath(evidenceRoot, retrospective))) : retrospective;
+    recap.retrospective = validateRetrospective(input);
+  }
   if (record.shipped_change_ids !== undefined || allSpecs || findings !== undefined) {
     recap.drift = auditDrift(root, record, evidence.sha256, evidenceRoot, allSpecs, findings);
     candidates.push(...driftCandidates(record, recap.drift));
@@ -350,8 +498,8 @@ function laterBrief(recap, item) {
   ].join("\n");
 }
 
-export function writeWaveRecap(root, recap, { writeRecap, writeBriefs }) {
-  if (!writeRecap && !writeBriefs) return;
+export function writeWaveRecap(root, recap, { writeRecap, writeBriefs, prune }) {
+  if (!writeRecap && !writeBriefs && !prune) return;
   if (recap.drift && !recap.drift.complete) throw new Error("Incomplete drift coverage");
   withLock(root, () => {
     const { project, wave_id: wave } = recap;
@@ -367,6 +515,18 @@ export function writeWaveRecap(root, recap, { writeRecap, writeBriefs }) {
       }
     };
     if (writeRecap) add(`logs/wave-recaps/${project}/${wave}.json`, `${JSON.stringify(recap, null, 2)}\n`);
+    if (writeRecap && recap.retrospective !== undefined) {
+      const answers = validateRetrospective(recap.retrospective);
+      const questions = [
+        "What determined the critical path?", "Which round trips were preventable?",
+        "How efficiently did we use tokens?", "What unexpected problems did we encounter?",
+        "Which limits are approaching?", "Which interruptions were unnecessary?",
+        "How should the plan change?",
+      ];
+      const sections = RETROSPECTIVE_KEYS.map((key, index) =>
+        `### ${index + 1}. ${questions[index]}\n\n${answers[key]}`);
+      add(`logs/wave-recaps/${project}/${wave}.md`, ["# Wave " + wave, "## Retrospective", ...sections].join("\n\n") + "\n");
+    }
     if (writeBriefs && recap.candidates.length) {
       const occupied = new Map();
       const activeKeys = new Set();
@@ -401,6 +561,7 @@ export function writeWaveRecap(root, recap, { writeRecap, writeBriefs }) {
         add(relative, laterBrief(recap, item));
       }
     }
+    prune?.apply?.();
     for (const [file, content] of pending) atomicWrite(file, content, { createOnly: true });
   });
 }

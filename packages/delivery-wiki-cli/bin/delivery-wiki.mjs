@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 
 const [command, ...args] = process.argv.slice(2);
-const commands = ["init", "project-add", "upgrade", "env-probe", "doctor", "reconcile", "view", "brief-claim",
-  "brief-new", "brief-move", "brief-ship", "log-new", "runtime-state", "wave-plan", "budget-status", "circuit-record", "circuit-reset",
+const commands = ["init", "project-add", "adopt", "upgrade", "env-probe", "doctor", "reconcile", "view", "brief-claim",
+  "brief-new", "brief-move", "brief-ship", "log-new", "runtime-state", "wave-plan", "wave-recap", "budget-status", "circuit-record", "circuit-reset",
   "heartbeat", "portfolio-digest"];
 
 try {

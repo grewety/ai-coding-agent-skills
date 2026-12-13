@@ -1,6 +1,9 @@
-import { lstatSync, mkdirSync, readSync, realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { text } from "./wiki-help.mjs";
+import { existsSync, linkSync, renameSync, unlinkSync, lstatSync, mkdirSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { datePattern, parseFrontmatter, yearMonthPattern, discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
+import { githubIdentity, gitValue, projectNames, projectRepository, safeVaultPath, readText, datePattern, parseFrontmatter, yearMonthPattern, discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
 const limit = 16 * 1024;
@@ -344,4 +347,204 @@ export function fail(file, line, rule, message) {
 
 export function warn(file, line, rule, message) {
   return { severity: "warn", file, line, rule, message };
+}
+
+const scriptsV16 = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs"];
+export const claimsPath = "scripts/wiki-claims.mjs";
+const hygieneScripts = ["record-io.mjs", "wiki-help.mjs", "wiki-runtime.mjs", "wiki-transition.mjs"];
+const extractedScripts = ["scaffold-paths.mjs", "wiki-briefs.mjs", "wiki-publication-evidence.mjs"];
+const envProbeScript = "wiki-env-probe.mjs";
+const portfolioScript = "wiki-portfolio.mjs";
+const heartbeatScript = "wiki-heartbeat.mjs";
+export const issueIntakeScript = "wiki-issue-intake.mjs";
+export const scriptNames = [...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts, ...extractedScripts, envProbeScript, portfolioScript, heartbeatScript, issueIntakeScript, "session-rotation.mjs"];
+export const bootstrapPath = "scripts/bootstrap.mjs";
+export const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
+export const runtimePreClaims = [...runtimeV16, bootstrapPath];
+export const runtimePreHygiene = [...runtimePreClaims, claimsPath];
+export const runtimePreExtraction = [...runtimePreHygiene, ...hygieneScripts.map((name) => `scripts/${name}`)];
+export const runtimePreEnvProbe = [...runtimePreExtraction, ...extractedScripts.map((name) => `scripts/${name}`)];
+export const runtimePrePortfolio = [...runtimePreEnvProbe, `scripts/${envProbeScript}`];
+export const runtimePreHeartbeat = [...runtimePrePortfolio, `scripts/${portfolioScript}`];
+export const runtimePreIssueIntake = [...runtimePreHeartbeat, `scripts/${heartbeatScript}`];
+export const runtimePreSessionRotation = [...runtimePreIssueIntake, `scripts/${issueIntakeScript}`];
+export const runtimeNames = [...runtimePreSessionRotation, "scripts/session-rotation.mjs"];
+export const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
+export const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
+export const ownershipPath = "scripts/runtime-manifest.json";
+
+const portablePath = (name) => typeof name === "string" &&
+  Buffer.from(name).toString("utf8") === name &&
+  name.split("/").every((part) => part && part !== "." && part !== ".." && !/[\\:\x00-\x1f\x7f]/.test(part));
+
+export function canonicalBaseline(entries) {
+  const seen = new Set();
+  for (const { path: name, sha256 } of entries) {
+    if (!portablePath(name) || typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) || seen.has(name)) {
+      throw new Error("Invalid or duplicate baseline entry");
+    }
+    seen.add(name);
+  }
+  // UTF-8 byte order preserves Unicode code point order for well-formed strings.
+  const manifest = entries.map(({ path, sha256 }) => ({ path, sha256 }))
+    .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
+  const baseline_revision = createHash("sha256").update(manifest.map(({ path, sha256 }) => `${path}\0${sha256}\n`).join("")).digest("hex");
+  return { manifest, baseline_revision };
+}
+
+const hexHash = /^[a-f0-9]{64}$/;
+
+function historicalStarterPath(name) {
+  return name !== ownershipPath && !/(?:^|\/)local\.md$/.test(name) &&
+    (!name.startsWith("_meta/") || name === "_meta/voice.md") &&
+    (!name.startsWith("projects/") || name.startsWith("projects/wiki/")) &&
+    name.split("/").every((part) => !part.startsWith(".") || [".gitignore", ".githooks", ".gitkeep"].includes(part));
+}
+
+export function parseBaselineGeneration(bytes, index, previousHash) {
+  const record = JSON.parse(bytes.toString("utf8"));
+  const { manifest, baseline_revision } = canonicalBaseline(record.manifest);
+  const validDate = (value) => typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value;
+  const event = index === 1 ? ["init", "established"] : ["upgrade"];
+  if (record.schemaVersion !== 1 || typeof record.skill_version !== "string" ||
+      !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(record.skill_version) ||
+      !event.includes(record.event) || !validDate(record.recorded_at) ||
+      record.previous_sha256 !== previousHash ||
+      baseline_revision !== record.baseline_revision ||
+      manifest.length === 0 || manifest.some(({ path }) => !historicalStarterPath(path)) ||
+      !Array.isArray(record.customizations) || record.customizations.some((entry, i, entries) =>
+        !manifest.some(({ path }) => path === entry.path) ||
+        (record.skill_version === "1.6.0" ? runtimeV16 :
+          manifest.some(({ path }) => path === "scripts/session-rotation.mjs") ? runtimeNames :
+            manifest.some(({ path }) => path === `scripts/${issueIntakeScript}`) ? runtimePreSessionRotation :
+              manifest.some(({ path }) => path === "scripts/scaffold-paths.mjs") ? runtimePreIssueIntake :
+                manifest.some(({ path }) => path === "scripts/wiki-runtime.mjs") ? runtimePreExtraction :
+                  manifest.some(({ path }) => path === claimsPath) ? runtimePreHygiene : runtimePreClaims).includes(entry.path) ||
+        !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i ||
+        (entry.sha256 !== undefined && (entry.status !== "differs" ||
+          typeof entry.sha256 !== "string" || !hexHash.test(entry.sha256))))) {
+    throw new Error("Invalid baseline evidence");
+  }
+  const canonical = { schemaVersion: 1, skill_version: record.skill_version, manifest, baseline_revision,
+    event: record.event, recorded_at: record.recorded_at, previous_sha256: record.previous_sha256,
+    customizations: record.customizations.map(({ path, status, sha256 }) =>
+      ({ path, status, ...(sha256 !== undefined ? { sha256 } : {}) })) };
+  if (!bytes.equals(text(JSON.stringify(canonical, null, 2)))) throw new Error("Noncanonical baseline evidence");
+  return canonical;
+}
+
+export function parseRuntimeOwnership(manifestBytes, recorded) {
+  const previous = JSON.parse(manifestBytes);
+  if (!previous || typeof previous !== "object" || Array.isArray(previous) ||
+      Object.values(previous).some((value) => typeof value !== "string" || !hexHash.test(value)) ||
+      manifestBytes.toString("utf8").replace(/[ \r\n\t]/g, "") !== JSON.stringify(previous)) {
+    throw new Error("Ambiguous runtime ownership");
+  }
+  const owned = Object.keys(previous ?? {}).sort();
+  const owns = (inventory) => {
+    const sorted = [...inventory].sort();
+    return owned.length === sorted.length && owned.every((name, index) => name === sorted[index]);
+  };
+  const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimePreHygiene, runtimePreExtraction,
+    runtimePreEnvProbe, runtimePrePortfolio, runtimePreHeartbeat, runtimePreIssueIntake, runtimePreSessionRotation, runtimeNames];
+  // A reconciled vault can retain its baseline-verified bootstrap while restoring
+  // a pre-wave or pre-recap runtime. Historical manifests never claim it.
+  if (recorded?.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {
+    inventories.push([...runtimePreWave, bootstrapPath], [...runtimePreRecap, bootstrapPath]);
+  }
+  if (!inventories.some(owns)) {
+    throw new Error("Ambiguous runtime ownership");
+  }
+  return { previous, owned };
+}
+
+export function installRuntime(changes, files, { stage, target, verify, hold, begin, hash }) {
+  const staged = [];
+  let published = 0;
+  try {
+    for (const item of changes) {
+      const temporary = item.path + "." + randomUUID() + ".tmp";
+      stage(temporary, files[item.path], item);
+      staged.push({ temporary, item });
+    }
+    verify();
+    for (const { temporary, item } of staged) {
+      hold({ [temporary]: hash(files[item.path]), [item.path]: item.beforeSha256 ?? null });
+      begin();
+      if (item.action === "replace") {
+        renameSync(target(temporary), target(item.path));
+      } else {
+        linkSync(target(temporary), target(item.path));
+        unlinkSync(target(temporary));
+      }
+      published += 1;
+    }
+  } finally {
+    for (const { temporary, item } of staged.slice(published)) {
+      try {
+        hold({ [temporary]: hash(files[item.path]) });
+        unlinkSync(target(temporary));
+      } catch {
+        // Never remove an unverifiable path.
+      }
+    }
+  }
+}
+
+function actionsApi(host, endpoint) {
+  return JSON.parse(execFileSync("gh", ["api", "--hostname", host, "--method", "GET", endpoint], {
+    encoding: "utf8", timeout: 45_000, shell: false, stdio: ["ignore", "pipe", "pipe"],
+  }));
+}
+
+export function mainHealthChecks(root, bindings, options) {
+  if (!options.online || (options.githubApi && !options.mainCiApi && !options.checkMainCi)) return [];
+  const checks = [];
+  const api = options.mainCiApi ?? options.githubApi ?? actionsApi;
+  const warn = (message) => checks.push({ name: "main_ci", status: "warn", message });
+  const origin = gitValue(root, ["remote", "get-url", "origin"]);
+  const wiki = githubIdentity(origin);
+  const repos = new Map();
+  if (wiki) repos.set(wiki.host + "/" + wiki.repository, wiki);
+  else warn(origin ? "Wiki origin is not a GitHub repository" : "Wiki origin remote is missing");
+  for (const project of projectNames(root)) {
+    const file = safeVaultPath(root, "projects/" + project + "/PROJECT.md");
+    if (!existsSync(file)) continue;
+    const repository = projectRepository(parseFrontmatter(readText(file)).data, project);
+    if (!repository) continue;
+    const binding = bindings.find((item) => item.project_key === project);
+    const host = binding?.repository_host ?? "github.com";
+    if ((binding && binding.repository !== repository) || !/^(?:github\.com|[a-z0-9-]+\.ghe\.com)$/.test(host) ||
+        !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repository) || /\/\.{1,2}$/.test(repository)) {
+      warn(project + " has an unsupported repository");
+      continue;
+    }
+    repos.set(host + "/" + repository.toLowerCase(), { host, repository });
+  }
+  for (const { host, repository } of repos.values()) {
+    const label = host + "/" + repository;
+    try {
+      const runs = api(host, "repos/" + repository + "/actions/runs?branch=main&per_page=30").workflow_runs;
+      if (!Array.isArray(runs)) throw new Error();
+      const seen = new Set();
+      let failed = false;
+      for (const run of runs) {
+        const id = run.workflow_id ?? run.name;
+        if (run.status !== "completed" || seen.has(id)) continue;
+        if (!id || !run.conclusion) throw new Error();
+        seen.add(id);
+        if (!["success", "neutral", "skipped"].includes(run.conclusion)) {
+          failed = true;
+          checks.push({ name: "ci_failure", status: "fail",
+            message: label + " main workflow " + (run.name ?? id) + ": " + run.conclusion });
+        }
+      }
+      if (!seen.size) warn(label + " has no completed main workflows");
+      else if (!failed) checks.push({ name: "main_ci", status: "ok", message: label + " main CI passed" });
+    } catch {
+      warn(label + " main CI verification pending");
+    }
+  }
+  return checks;
 }

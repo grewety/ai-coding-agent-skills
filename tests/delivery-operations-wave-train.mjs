@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { date, digest, exists, gitIn, note, privateFixtureDirectory, read, removeScratch, run, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
 
 export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommendedIds, blockersFor }) {
+
+
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
     const { vault, repo, put, plan } = await waveFixture(t);
     const category = "skills/delivery-operations";
@@ -53,14 +55,14 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.20.0");
+    assert.equal(recorded?.skill_version, "1.21.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
     const manifest = JSON.parse(await read(root, manifestFile));
     for (const file of [claims, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
       "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
-      "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs"]) {
+      "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs"]) {
       delete manifest[file];
       await rm(path.join(root, file));
     }
@@ -89,6 +91,65 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
   });
 
   test("wave-plan favors eligible improvements, suggests narrower paths and emits advisory JSON", async (t) => {
+    await t.test("rotation and recap carry bounds, audit shipped fixes and validate seven answers", async (t) => {
+      const { vault, root, invoke, put } = await waveFixture(t);
+      const handover = path.join(root, "handover.md");
+      const prompt = path.join(root, "rotation.md");
+      const args = ["wave-plan", "--project", "alpha", "--emit-rotation", "--handover-file", handover,
+        "--rotation-file", prompt, "--pause-file", path.join(root, "pause"), "--hold", "one", "--hold", "two", "--pointer"];
+      assert.throws(() => invoke(...args), /empty next lane/);
+      assert.equal(await exists(prompt), false);
+      const next = await put("next-item");
+      const pointer = invoke(...args);
+      assert.ok(pointer.length <= 500 && !pointer.includes("\n"));
+      assert.match(pointer, /one \| two/);
+      const { renderRotationPrompt } = await loadWiki("wiki-wave");
+      const advisory = JSON.parse(await read(root, "handover.md"));
+      const bounds = { pointer: true, holds: ["one", "two"], rotationFile: "r".repeat(350) };
+      const compact = renderRotationPrompt(advisory, bounds);
+      assert.ok(compact.length <= 500 && compact.includes("one | two") && compact.includes(bounds.rotationFile));
+      const overlong = "a".repeat(260);
+      assert.throws(() => renderRotationPrompt(advisory, {
+        ...bounds, rotationFile: overlong, handoverFile: overlong,
+      }), /500/);
+      assert.match(await read(root, "rotation.md"), /one \| two/);
+      assert.equal(JSON.parse(await read(root, "handover.md")).recommendation.briefs[0].changeId, next);
+      gitIn(vault, "add", "--", "projects/alpha/briefs/next/" + next + ".md");
+      gitIn(vault, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "record recommendation");
+      const rotate = (...flags) => run(process.execPath, [path.join(vault, "scripts/session-rotation.mjs"),
+        "rotate", "--wave", "test", "--records-root", root, "--deadline", new Date(Date.now() + 600000).toISOString(),
+        "--project", "alpha", "--waves-remaining", "2", "--dry-run", "--json", ...flags]);
+      assert.throws(() => rotate(), /--adapter/);
+      assert.throws(() => rotate("--adapter", "orca"), /--max-wall-hours/);
+      assert.throws(() => rotate("--adapter", "orca", "--max-wall-hours", "1"), /--auto-promote/);
+      const rotated = JSON.parse(rotate("--adapter", "orca", "--max-wall-hours", "1", "--auto-promote", "false",
+        "--hold", "one", "--hold=--effort high"));
+      assert.match(rotated.pointer, /one \| --effort high/);
+      assert.equal(await exists(rotated.rotationFile), false);
+      const shipped = await put("fix", {}, { lane: "shipped/2026-01" });
+      const file = "projects/alpha/briefs/shipped/2026-01/" + shipped + ".md";
+      await write(vault, file, (await read(vault, file)).replace("lane: shipped/2026-01", "lane: shipped"));
+      const pitfalls = "runbooks/pitfalls.md";
+      await write(vault, pitfalls, "## Active Rules\n1. Done [fix: [[" + shipped + "]]]\n2. Pending\n3. Keep [external]\n");
+      const record = { schema_version: 1, project: "alpha", wave_id: "wave-retro", date, state: "completed",
+        friction_log: { source: "log.json", sha256: "a".repeat(64) } };
+      const recap = (...flags) => JSON.parse(invoke("wave-recap", "--project", "alpha", "--evidence-root", root,
+        "--wave-record", "wave.json", ...flags));
+      await write(root, "wave.json", JSON.stringify(record));
+      assert.deepEqual(recap().pitfalls_audit, { active_count: 3, target_max: 15, untracked_count: 1,
+        shipped_fix_links: [shipped], needs_pruning: true });
+      const { RETROSPECTIVE_KEYS, validateRetrospective } = await loadWiki("wiki-wave-recap");
+      const answers = Object.fromEntries(RETROSPECTIVE_KEYS.map((key) => [key, "answer"]));
+      assert.equal(RETROSPECTIVE_KEYS.length, 7);
+      assert.throws(() => validateRetrospective({ ...answers, speed_critical_path: " " }));
+      await write(root, "wave.json", JSON.stringify({ ...record, retrospective: {} }));
+      assert.throws(() => recap("--prune-pitfalls"), /seven retrospective/);
+      await write(root, "wave.json", JSON.stringify(record));
+      await write(root, "answers.json", JSON.stringify(answers));
+      assert.deepEqual(recap("--retrospective", "answers.json", "--prune-pitfalls", "--write-recap").retrospective, answers);
+      assert.equal(await read(vault, pitfalls), "## Active Rules\n1. Pending\n2. Keep [external]\n");
+      assert.match(await read(vault, "logs/wave-recaps/alpha/wave-retro.md"), /## Retrospective[\s\S]*### 7/);
+    });
     const { invoke, put, plan, repo, vault } = await waveFixture(t);
     const improvement = await put("improve", { track: "loop-improvement", scope_paths: "src/one", priority: 1 }, {
       body: "## Scope\n- `phase/guard?`\n- `scope.concept`\n",
@@ -212,6 +273,121 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
   });
 
   test("wave-recap audits closed evidence, classifies feedback and independently gates writes", async (t) => {
+    await t.test("session thresholds and visible successor verification use synthetic transcripts and adapters", async (t) => {
+      const root = await scratch(t);
+      const { checkSessionSize, buildAgentLaunchCommand, executeRotation, resolveExecutable } = await loadWiki("session-rotation");
+      await write(root, "log", '{"type":"compaction"}');
+      assert.equal(checkSessionSize({ transcript: path.join(root, "log") }).status, "rotate_required");
+      assert.equal(checkSessionSize({ usedPct: 90 }).status, "rotate_required");
+      for (const agent of ["pi", "opencode", "gemini", "kilo"]) {
+        assert.throws(() => buildAgentLaunchCommand({ agent, pointer: "Continue" }), /fail-closed/);
+      }
+      assert.ok(buildAgentLaunchCommand({ agent: "codex", pointer: "Continue", wikiRoot: root })
+        .args.includes("--dangerously-bypass-approvals-and-sandbox"));
+      const recordsRoot = path.join(root, "records");
+      await mkdir(recordsRoot, { mode: 0o700 });
+      privateFixtureDirectory(recordsRoot);
+      const base = { adapter: "orca", wikiRoot: root, recordsRoot, wave: "next", wavesRemaining: 2,
+        maxWallHours: 1.5, autoPromote: false, holds: ["defer billing", "--effort high"],
+        deadline: new Date(Date.now() + 600000).toISOString(), currentTerminal: "old" };
+      const noRun = () => assert.fail("Refused rotation must not launch commands");
+      for (const [field, value, error] of [
+        ["adapter", undefined, /--adapter/], ["adapter", "other", /--adapter/],
+        ["maxWallHours", undefined, /--max-wall-hours/], ["maxWallHours", Infinity, /--max-wall-hours/],
+        ["maxWallHours", 0, /--max-wall-hours/], ["autoPromote", undefined, /--auto-promote/],
+        ["autoPromote", "yes", /--auto-promote/], ["deadline", "bad", /--deadline/],
+      ]) assert.throws(() => executeRotation({ ...base, [field]: value }, noRun), error);
+      assert.equal(executeRotation({ ...base, pauseFile: path.join(root, "log") }, noRun).halted, true);
+      assert.match(executeRotation(base, () => ({ status: 0, stdout: " M file" })).reason, /dirty/);
+      const stray = executeRotation({ ...base, repoRoot: root }, (_, args) => ({
+        status: 0, stdout: args.includes("worktree") ? "worktree primary\nworktree stray" : "",
+      }));
+      assert.match(stray.reason, /linked worktree/);
+      const empty = executeRotation(base, (command, args) => {
+        if (command === "git") return { status: 0, stdout: "" };
+        assert.equal(command, process.execPath);
+        const recommendation = { mode: "empty", briefs: [] };
+        return { status: 0, stdout: JSON.stringify(args.includes("--readiness-lint") ?
+          { recommendation, excluded: [], readiness: [] } : { rotation_prompt: "empty", handover: { recommendation } }) };
+      });
+      assert.match(empty.reason, /empty next/);
+      assert.equal(empty.safeToRetirePredecessor, false);
+      const env = { PATH: recordsRoot + ";" + root, ORCA_CLI_COMMAND: path.join(root, "missing.exe") };
+      await write(root, "orca.exe", "fixture");
+      await write(root, "herdr.exe", "fixture");
+      const resolve = (command) => resolveExecutable(command, { platform: "win32", env });
+      assert.equal(resolve("orca"), path.join(root, "orca.exe"));
+      assert.equal(resolve("herdr"), path.join(root, "herdr.exe"));
+      env.ORCA_CLI_COMMAND = path.join(root, "override.exe");
+      await write(root, "override.exe", "fixture");
+      assert.equal(resolve("orca"), env.ORCA_CLI_COMMAND);
+      const ambient = process.env.ORCA_CLI_COMMAND;
+      try {
+        process.env.ORCA_CLI_COMMAND = env.ORCA_CLI_COMMAND;
+        assert.equal(resolveExecutable("orca", { platform: "win32", env: { PATH: root } }), path.join(root, "orca.exe"));
+      } finally {
+        if (ambient === undefined) delete process.env.ORCA_CLI_COMMAND;
+        else process.env.ORCA_CLI_COMMAND = ambient;
+      }
+      if (process.platform === "win32") {
+        const originalPath = process.env.PATH;
+        try {
+          process.env.PATH = recordsRoot;
+          const missingGit = executeRotation({ ...base, dryRun: true });
+          assert.equal(missingGit.safeToRetirePredecessor, false);
+          assert.match(missingGit.reason, /Failed to inspect wiki Git status: Cannot locate Windows executable for git/);
+        } finally {
+          process.env.PATH = originalPath;
+        }
+      }
+      const { emitWave, renderRotationPrompt } = await loadWiki("wiki-wave");
+      const advisory = { recommendation: { mode: "sequential", briefs: [{ project: "alpha", changeId: "id" }] } };
+      const short = { rotationFile: "r.md", handoverFile: "h.md", pauseFile: "p", holds: base.holds };
+      assert.match(renderRotationPrompt(advisory, { ...short, pointer: true }), /Holds: defer billing \| --effort high/);
+      const dir = "C:\\fixture\\" + "a".repeat(109) + "\\";
+      const long = {
+        rotationFile: dir + "rotation-prompt.md", handoverFile: dir + "handover.md", pauseFile: dir + "wave-train.pause",
+        holds: ["defer " + "x".repeat(400), "--effort high"],
+      };
+      const pointer = renderRotationPrompt(advisory, { ...long, pointer: true });
+      assert.ok(pointer.length <= 500);
+      assert.doesNotMatch(pointer, /Holds:/);
+      for (const file of [long.rotationFile, long.handoverFile, long.pauseFile]) assert.ok(pointer.includes(file));
+      assert.ok(renderRotationPrompt(advisory, long).includes("holds: " + long.holds.join(" | ")));
+      for (const adapter of ["orca", "herdr"]) {
+        const options = { ...base, adapter, wave: adapter };
+        const runner = (command, args) => {
+          let stdout = "";
+          if (command === process.execPath) {
+            assert.ok(args.includes("--dry-run"));
+            const holds = args.filter((arg) => arg.startsWith("--hold=")).map((arg) => arg.slice("--hold=".length));
+            assert.deepEqual(holds, base.holds);
+            const value = (key) => args[args.indexOf("--" + key) + 1];
+            assert.equal(value("auto-promote"), "false");
+            assert.equal(value("max-wall-hours"), "1.5");
+            stdout = emitWave(advisory,
+              { "emit-rotation": true, "dry-run": true, pointer: args.includes("--pointer"), json: args.includes("--json"),
+                "pause-file": value("pause-file"), "handover-file": value("handover-file"),
+                "rotation-file": value("rotation-file"), hold: holds });
+          } else if (args[1] === "create") stdout = JSON.stringify({ result: { handle: "new" } });
+          else if (args[1] === "split") stdout = "new";
+          else if (args[1] === "read") stdout = "Working";
+          else if (args[1] === "list") {
+            const panes = ["new", "old", "stale", "driver"].map((id) => ({ id, handle: id, worktreePath: root,
+              cwd: root, status: "idle", title: id === "driver" ? "Driver" : "Supervisor" }));
+            stdout = JSON.stringify(adapter === "orca" ? { result: { terminals: panes } } : panes);
+          }
+          return { status: 0, stdout };
+        };
+        assert.equal(executeRotation({ ...options, dryRun: true }, runner).safeToRetirePredecessor, false);
+        assert.equal(await exists(path.join(recordsRoot, "waves", adapter)), false);
+        const result = executeRotation(options, runner);
+        assert.equal(result.safeToRetirePredecessor, true);
+        assert.deepEqual(result.closedStaleHandles, ["stale"]);
+        assert.match(await readFile(result.rotationFile, "utf8"), /defer billing \| --effort high/);
+        assert.ok(result.pointer.length <= 500);
+      }
+    });
     const { root, vault, repo, invoke, put } = await waveFixture(t);
     const records = path.join(root, "records");
     await mkdir(records);

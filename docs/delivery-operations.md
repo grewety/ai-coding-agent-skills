@@ -158,8 +158,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.27.0, wiki sync
-  is 1.20.0, and Supervisor is 1.18.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.28.0, wiki sync
+  is 1.21.0, and Supervisor is 1.18.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -182,6 +182,38 @@ Repository CI runs the complete suite with `npm test` on `ubuntu-latest`,
 including legacy Linux-only POSIX and containment fixtures. On `macos-latest`
 and `windows-latest`, CI runs the declared cross-OS suite with
 `npm test -- --portable`. All three runners also run `npm run build`.
+
+## Managed wiki upgrades and wave handovers
+
+For a fork without baseline records, preview with
+`delivery-wiki adopt --root <git-vault> --dry-run` or
+`node "$WIKI_SKILL/scripts/wiki.mjs" adopt --root <git-vault> --dry-run`. Review managed
+replacements and acknowledge any reported customizations on confirmation.
+For verified ownership, preview `delivery-wiki upgrade --replace-runtime`
+with `--root <git-vault> --dry-run`. Each operation requires its own
+`--confirm --preview-id <id>`. The [migration runbook](../skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md)
+covers backups, preservation of unmanaged files and recovery.
+
+An ownerless brief in a vault without a roster, claim remote or claim refs
+uses local revision checks. Such projects reject `brief-new --owner`. GitHub hosting alone does not enable leases.
+Online doctor and reconcile inspect the latest completed main run per
+workflow for the wiki and registered GitHub projects. Failures cause drift.
+
+Use `session-rotation.mjs check` for context thresholds. With a nonempty
+recommendation, `wave-plan --emit-rotation` can write explicit handover and
+rotation paths. Add `--pointer` and a pause path for a single-line pointer.
+Only an authorized Supervisor may run `session-rotation.mjs rotate` with
+an explicit qualified `--adapter orca` or `--adapter herdr`. Carry the existing
+`--deadline`, `--waves-remaining`, `--max-wall-hours` and `--auto-promote`
+values and repeat `--hold` for each active hold. Preview with `--dry-run`.
+Live rotation defaults to zero-touch permissions and stale Supervisor cleanup.
+Keep the predecessor until successor activity is verified.
+
+`delivery-wiki wave-recap` reports a 15-rule pitfalls budget. Explicit
+`--prune-pitfalls` removes rules whose tracked fixes have shipped.
+Supply all seven text answers in the wave record's `retrospective` or via
+`--retrospective <json-file>`. With answers, `--write-recap` writes Markdown
+alongside JSON. Legacy evidence may omit answers.
 
 ## Parallel operators and runtimes
 
@@ -736,7 +768,7 @@ published work. Custody refusals are `claimed` 2, `foreign-claim` 3,
    conflicting identity as reconciliation stops. Scaffold creates new files
    exclusively using Node.js on Linux, macOS and Windows. Confirmed registration
    stages private binding changes outside the Git worktree for a manual merge.
-   `init` and `upgrade` stop before writing if a checked file would need
+   `init` and default `upgrade` stop before writing if a checked file would need
    replacement. When a known baseline needs updating, reconcile the verified
    runtime and ownership manifest together, then preview and confirm the new
    provenance record. `reconcile --online`

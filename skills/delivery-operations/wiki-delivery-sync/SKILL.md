@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.20.0
+version: 1.21.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -20,8 +20,18 @@ Check propagation and `--store <id>` against the selected checkout before dispat
 
 Use the [bootstrap and migration runbook](references/bootstrap-and-migration.md) for entry points, vault previews, project registration, upgrades, baseline establishment and offline checks. Obtain separate confirmation for each affected root. [Runtime provenance](references/runtime-provenance.md) describes the portable baseline and ownership records.
 
+For a fork without a baseline, preview `delivery-wiki adopt` or
+`node "$WIKI_SKILL/scripts/wiki.mjs" adopt` with `--root <git-vault> --dry-run`.
+For owned scripts, preview `upgrade --replace-runtime`. Review the file list
+and confirm that exact preview before replacing runtime files. Keep a backup.
+
 Use [local environment onboarding](references/local-environment-onboarding.md) to inventory this host offline, refine the private note with the operator and report the resulting configuration.
 Offer [Workspace setup and portable lifecycle hooks](references/workspace-multiplexer-onboarding.md) when a runtime is detected and the operator opts in after reviewing the private note.
+
+Single operators can create, move and ship ownerless briefs with local revision
+checks when no roster, claim configuration or ledger refs exist. GitHub hosting
+alone leaves this mode available. Reserve `brief-new --owner` for shared projects. Online doctor and reconcile check the latest
+completed main runs for the wiki and registered GitHub repositories.
 
 Shared brief writers need an operator-confirmed `owner:` on the shared
 project roster and a live protected lease. Run `node scripts/wiki.mjs brief-claim --help`

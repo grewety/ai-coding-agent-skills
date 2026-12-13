@@ -27,21 +27,29 @@ import {
   wikiSubcommands,
   withLock,
 } from "./lib.mjs";
-import { doctor } from "./wiki-check.mjs";
+import { doctor as localDoctor } from "./wiki-check.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
-import { canonicalCheckoutRoot, checkoutInventory, primaryCheckoutProblems, readRuntime, storeRuntime } from "./wiki-runtime.mjs";
+import { mainHealthChecks, canonicalCheckoutRoot, checkoutInventory, primaryCheckoutProblems, readRuntime, storeRuntime } from "./wiki-runtime.mjs";
 import { claimProjectConfigured, claimProjection, runClaim } from "./wiki-claims.mjs";
-export { doctor } from "./wiki-check.mjs";
+export function doctor(root, options = {}) {
+  const report = localDoctor(root, options);
+  if (options.online) {
+    const local = localWikiBindings(root);
+    report.checks.push(...mainHealthChecks(root, local ? readBindings(local) : [], options));
+    report.ok &&= report.checks.every((check) => check.status !== "fail");
+  }
+  return report;
+}
 import { overlapCheck, renderOverlapCheck, verifyRemoteClaims } from "./wiki-overlap.mjs";
-import { planWave, renderRecap, renderView, renderWavePlan, waveHandover, watchClaim } from "./wiki-wave.mjs";
+import { planWave, renderRecap, renderView, renderWavePlan, runWaveCommand, watchClaim } from "./wiki-wave.mjs";
 export { DEFAULT_RECAP_MAX_CHARS, renderRecap } from "./wiki-wave.mjs";
-import { auditWave, portfolioDigest, renderPortfolioDigest, writeWaveRecap } from "./wiki-wave-recap.mjs";
+import { preparePitfallsPrune, auditWave, portfolioDigest, renderPortfolioDigest, writeWaveRecap } from "./wiki-wave-recap.mjs";
 import { heartbeat, observationArgs, validateObservationArgs } from "./wiki-heartbeat.mjs";
 import { runIssueIntake } from "./wiki-issue-intake.mjs";
 export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./lib.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
 import { inspectRelationshipHealth, resolveStore } from "./scaffold-paths.mjs";
-import { addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
+import { adoptVault, addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
 
 import {
   briefMove, briefNew, briefShip, findLocalBinding, findLocalWorktreeBindings, locateActiveBrief, projectFile, readLaneBriefs,
@@ -75,7 +83,7 @@ function main() {
     return;
   }
 
-  if (handleCommandHelp(positionals, values.help, wikiSubcommands)) return;
+  if (handleCommandHelp(positionals, values.help, [...wikiSubcommands, "adopt"])) return;
 
   const usesOption = (names) => names.some((name) => optionNames.includes(name));
   const supplied = (names) => names.some((name) => values[name] !== undefined);
@@ -94,7 +102,7 @@ function main() {
       return print(result, command === "portfolio-digest" && ((digest) =>
         [renderPortfolioDigest(digest).trimEnd(), digest.next_action].filter(Boolean).join("\n\n")));
     }
-    if (optionNames.some((name) => name === "input" || (name !== "online" && Object.hasOwn(observationArgs, name)))) {
+    if (optionNames.some((name) => name === "input" || (name !== "online" && !(command === "wave-plan" && name === "pause-file") && Object.hasOwn(observationArgs, name)))) {
       throw new Error("Observation options require their respective command.");
     }
     if (portfolioCommands.includes(command)) {
@@ -138,10 +146,11 @@ function main() {
     requireCommand(supplied(["card", "new-owner", "owners", "operation", "state", "ttl"]), ["brief-claim"],
       "Claim transition options require brief-claim");
     requireCommand(values["readiness-lint"], ["doctor", "wave-plan"], "--readiness-lint requires doctor or wave-plan");
-    requireCommand(usesOption(["establish-baseline", "confirm-establishment", "acknowledge-customizations"]), ["upgrade"],
+    requireCommand(usesOption(["establish-baseline", "confirm-establishment", "replace-runtime"]), ["upgrade"],
       "Baseline confirmation options require upgrade");
-    requireCommand(usesOption(["preview-id"]), ["init", "upgrade"], "--preview-id requires init or upgrade");
-    if (["init", "project-add", "upgrade"].includes(command)) {
+    requireCommand(values["acknowledge-customizations"], ["upgrade", "adopt"], "Expected upgrade or adopt");
+    requireCommand(usesOption(["preview-id"]), ["init", "upgrade", "adopt"], "--preview-id requires init, adopt or upgrade");
+    if (["init", "project-add", "upgrade", "adopt"].includes(command)) {
       if (!values.root) throw new Error("An explicit --root is required");
       const options = { dryRun: values["dry-run"], confirm: values.confirm };
       const previewId = values["preview-id"];
@@ -153,11 +162,15 @@ function main() {
       if (command === "init" && !options.dryRun && (!options.confirm || !previewId)) {
         throw new Error("Preview init, then confirm the vault write with its --preview-id");
       }
-      const result = command === "init" ? initVault(root, { ...options, previewId }) : command === "upgrade" ? upgradeVault(root, {
-        ...options, establish, reportConflicts: true, previewId, confirmEstablishment: values["confirm-establishment"],
-        acknowledgeCustomizations: values["acknowledge-customizations"],
-      }) :
-        addProject(root, { ...options, ...storeOptions, project: values.project, repository: values.repository, repositoryRoot: values["repository-root"], repositoryHost: values["repository-host"] });
+      const lifecycle = command === "adopt" ? adoptVault : upgradeVault;
+      const result = command === "init" ? initVault(root, { ...options, previewId }) :
+        command === "project-add" ? addProject(root, {
+          ...options, ...storeOptions, project: values.project, repository: values.repository,
+          repositoryRoot: values["repository-root"], repositoryHost: values["repository-host"],
+        }) : lifecycle(root, {
+          ...options, establish, reportConflicts: true, previewId, confirmEstablishment: values["confirm-establishment"],
+          replaceRuntime: values["replace-runtime"], acknowledgeCustomizations: values["acknowledge-customizations"],
+        });
       if (command === "project-add" && !values["dry-run"]) {
         result.doctor = doctor(root, { relationships: false });
         result.reconcile = reconcile(root, { relationships: false });
@@ -212,34 +225,21 @@ function main() {
       return;
     }
     if (command === "wave-plan") {
-      if (positionals.length !== 1) throw new Error("wave-plan takes no positional arguments. Use --help for usage.");
-      const supported = new Set(["project", "root", "max-drivers", "json", "emit-prompt", "emit-handover", "wave-record", "evidence-root", "readiness-lint", "online", "owner", "clock-override"]);
-      if (optionNames.some((name) => !supported.has(name))) {
-        throw new Error("Unsupported wave-plan option. Use --help for usage.");
-      }
-      if (values["emit-handover"] && values["emit-prompt"]) throw new Error("Select one of --emit-handover and --emit-prompt.");
-      const result = wavePlan(root, { ...values, maxDrivers: values["max-drivers"], readinessLint: values["readiness-lint"] });
-      if (values["emit-handover"]) {
-        const hasEvidence = usesOption(["evidence-root", "wave-record"]);
-        const recap = hasEvidence && auditWave(root, {
-          project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
-        });
-        return console.log(JSON.stringify(waveHandover(result, recap)));
-      }
-      const card = renderWavePlan(result, { prompt: values["emit-prompt"] });
-      return print(values.json && values["emit-prompt"] ? { ...result, prompt: card } : result, () => card);
+      return runWaveCommand(root, command, values, positionals, optionNames, { wavePlan, auditWave });
     }
     if (command === "wave-recap") {
       const supported = new Set(["project", "root", "json", "wave-record", "evidence-root",
-        "write-recap", "write-briefs", "all-specs", "findings"]);
+        "prune-pitfalls", "retrospective", "write-recap", "write-briefs", "all-specs", "findings"]);
       if (positionals.length !== 1 || optionNames.some((name) => !supported.has(name))) {
         throw new Error("Unsupported wave-recap argument. Use --help for usage.");
       }
+      const prune = values["prune-pitfalls"] && preparePitfallsPrune(root);
       const recap = auditWave(root, {
+        retrospective: values.retrospective, pitfallsContent: prune?.content,
         allSpecs: values["all-specs"], findings: values.findings,
         project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
       });
-      writeWaveRecap(root, recap, { writeRecap: values["write-recap"], writeBriefs: values["write-briefs"] });
+      writeWaveRecap(root, recap, { prune, writeRecap: values["write-recap"], writeBriefs: values["write-briefs"] });
       return print(recap);
     }
     if (command === "overlap-check") {
@@ -388,6 +388,13 @@ export function reconcile(root, options = {}) {
   let pending = unresolvedSelection;
   let online = options.online && projects.length ? "verified" : "incomplete";
 
+  const health = mainHealthChecks(root, bindings, options);
+  for (const check of health) {
+    messages.push(check.name + ": " + check.message);
+    if (check.status === "fail") drift = true;
+    if (check.status === "warn") online = "incomplete";
+  }
+  if (!projects.length && health.some((check) => check.status === "ok")) online = "verified";
   const runtime = Object.create(null);
   for (const project of projects) {
     const shared = inventory.get(project);

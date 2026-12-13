@@ -98,11 +98,19 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.20\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.21\.0\s*$/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*env-probe.*doctor.*reconcile.*view.*brief-claim/);
   for (const command of ["project-add", "env-probe"]) {
     assert.match((await cli(command, "--help")).stdout, /--openspec-store <id>.*--openspec-store-root <dir>/);
   }
+  await t.test("npm exposes recap and previews adoption without installing scripts", async () => {
+    assert.match((await cli("wave-recap", "--help")).stdout, /--retrospective/);
+    await run("git", ["init", "-q", "fork"], { cwd: consumer, env });
+    const preview = JSON.parse((await cli("adopt", "--root", "fork", "--dry-run")).stdout);
+    assert.equal(preview.baselineAction, "established");
+    assert.match(preview.previewId, /^[a-f0-9]{64}$/);
+    await assert.rejects(lstat(path.join(consumer, "fork/scripts")), { code: "ENOENT" });
+  });
   assert.match((await cli("brief-claim", "--help")).stdout, /already-published.*lifecycle refusal/);
   assert.match((await cli("budget-status", "--help")).stdout, /--record-dispatch/);
   assert.match((await cli("circuit-record", "--help")).stdout, /--main-ci/);
@@ -121,6 +129,11 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
   assert.equal(report.projects[0].worktreePolicy.mode, "primary-checkout");
   assert.match((await cli("env-probe", "--root", "npm-vault", "--report")).stdout, /Workspace & Multiplexer Setup/);
   await assertVault(path.join(consumer, "npm-vault"), env, reference);
+  const upgradeArgs = ["upgrade", "--root", "npm-vault", "--replace-runtime"];
+  const preview = JSON.parse((await cli(...upgradeArgs, "--dry-run")).stdout);
+  assert.deepEqual(preview.changes, []);
+  assert.equal(JSON.parse((await cli(...upgradeArgs, "--confirm", "--preview-id", preview.previewId)).stdout).dryRun, false);
+  assert.ok(preview.baseline.installed.manifest.some((entry) => entry.path === "scripts/session-rotation.mjs"));
   if (shell) {
     const shellTarget = path.join(scratch, "shell vault");
     await install(shellTarget, "--yes");
@@ -261,7 +274,7 @@ test("upgrade recognizes the 1.6.0 inventory and blocks an unowned bootstrap scr
   const owned = JSON.parse(files[runtime]);
   for (const newer of [bootstrap, claims, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
     "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
-    "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs"]) {
+    "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs"]) {
     delete owned[newer];
     delete files[newer];
   }
