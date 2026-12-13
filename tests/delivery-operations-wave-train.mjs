@@ -8,11 +8,39 @@ import nodeTest from "node:test";
 import { fileURLToPath } from "node:url";
 import { date, digest, exists, gitIn, note, privateFixtureDirectory, read, removeScratch, run, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
 
+export function offlineOpenSpec(home, { version = "2.5.0", binary = "openspec", preview = {}, config = {},
+  worksets = [], report, calls = [] } = {}) {
+  const windows = binary !== "openspec";
+  const paths = windows ? path.win32 : path.posix;
+  const bin = windows ? "C:/fixture" : "/fixture";
+  const executable = paths.join(bin, binary);
+  const entry = paths.join(bin, "node_modules/@fission-ai/openspec/bin/openspec.js");
+  return {
+    platform: windows ? "win32" : "linux", home, env: { PATH: bin },
+    filesystem: { statSync: file => ({ isFile: () => [executable, entry].includes(file) }),
+      realpathSync: file => file, accessSync() {} },
+    command(file, argv, options) {
+      calls.push({ file, argv, options });
+      const args = windows ? argv.slice(1) : argv;
+      const json = data => ({ status: 0, stdout: JSON.stringify(data) });
+      switch (args.join(" ")) {
+        case "version --json": return report ?? json({ schemaVersion: 1, version,
+          install: windows ? { scope: "global", packageManager: "npm" } : { scope: "standalone", packageManager: null } });
+        case "--version": return { status: 0, stdout: version };
+        case "config list --json": return json(config);
+        case "workset list --json": return json({ worksets, status: [] });
+        case "update --dry-run --json": return json({ notes: [], changes: [], failures: [], asks: false, ...preview });
+        default: return { status: 1 };
+      }
+    },
+  };
+}
+
 export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommendedIds, blockersFor }) {
 
 
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
-    const { vault, repo, put, plan } = await waveFixture(t);
+    const { vault, repo, put, plan, invoke } = await waveFixture(t);
     const category = "skills/delivery-operations";
     const categoryFile = `${category}/AGENTS.md`;
     const firstSkill = `${category}/wiki-delivery-sync`;
@@ -33,7 +61,9 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     };
     const first = await putWithCompanion("wiki", `${firstSkill}/wiki.mjs`);
     const second = await putWithCompanion("supervisor", `${secondSkill}/supervisor.mjs`);
-    const ready = () => plan("--project", "alpha", "--readiness-lint");
+    const { doctor, wavePlan } = await loadWiki("wiki");
+    const options = { project: "alpha", readinessLint: true, ...offlineOpenSpec(repo) };
+    const ready = () => wavePlan(vault, options);
     const initial = ready();
     assert.deepEqual(new Set(recommendedIds(initial)), new Set([first, second]), JSON.stringify(initial.excluded));
     assert.ok(initial.readiness.every(({ message }) => !message.includes("unsequenced scope overlap")));
@@ -42,6 +72,22 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.equal(overlaps.length, 1);
     assert.ok([first, third, firstSkill].every((part) => overlaps[0].message.includes(part)));
     assert.doesNotMatch(overlaps[0].message, /AGENTS\.md/);
+    await write(repo, "AGENTS.md", "<!-- openspec-minimum: invalid -->\n");
+    gitIn(repo, "add", "AGENTS.md");
+    gitIn(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "invalid pin");
+    const held = ready();
+    assert.deepEqual(recommendedIds(held), []);
+    assert.ok(held.readiness.some(({ message }) => message.includes("openspec-minimum")));
+    const check = doctor(vault, options).checks.find(item => item.name === "local:alpha:openspec");
+    assert.equal(check.status, "fail");
+    assert.match(check.message, /openspec-minimum/);
+    for (const flag of ["--emit-prompt", "--emit-handover"]) {
+      const blocked = plan("--project", "alpha", flag);
+      assert.deepEqual(recommendedIds(blocked), []);
+      assert.match(JSON.stringify(blocked), /openspec-minimum/);
+    }
+    assert.throws(() => invoke("brief-claim", "acquire", "--project", "alpha", "--change-id", first),
+      error => /openspec-minimum/.test(error.stderr));
   });
 
   test("runtime upgrade recognizes both previous wave inventories and rejects unowned modules", async (t) => {
@@ -55,7 +101,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.24.0");
+    assert.equal(recorded?.skill_version, "1.25.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");

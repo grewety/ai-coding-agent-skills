@@ -1,6 +1,10 @@
 # Driver safeguards
 
-For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval. OpenSpec 2.4.1 stops non-interactive overwrites. Review each `globalSkills.changes` entry for `edited` or `unknown` even if `asks` is false. Keep the checkout's `skillsScope` separate from store guidance.
+## OpenSpec admission
+
+Verify OpenSpec 2.4.1 or the higher project minimum with `version --json`. Treat `--version` alone as diagnostic. Check approved `worksetRoots` against each linked worktree and external store. Stop on collisions, aliases and unverified member identities. Never expose private paths. `workset create`, `list`, `open` and `remove` never authorize delivery.
+
+For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval. OpenSpec 2.4.1 stops non-interactive overwrites. Block admission on any non-empty `globalSkills.changes` entry (including `edited` or `unknown` files) even if `asks` is false. Keep the checkout's `skillsScope` separate from store guidance.
 
 ## Lifecycle guidance
 

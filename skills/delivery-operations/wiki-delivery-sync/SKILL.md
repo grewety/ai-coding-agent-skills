@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.24.0
+version: 1.25.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -34,6 +34,8 @@ Single operators can create, move and ship ownerless briefs with local revision
 checks when no roster, claim configuration or ledger refs exist. GitHub hosting
 alone leaves this mode available. Reserve `brief-new --owner` for shared projects. Online doctor and reconcile check the latest
 completed main runs for the wiki and registered GitHub repositories.
+
+For a locally bound project, `brief-claim acquire` and `brief-claim steal` verify the product checkout, store and OpenSpec readiness. Without a local binding, ledger-only claims still require the protected ledger and all applicable custody checks. A lease never authorizes dispatch. Recheck the clean checkouts before wave admission.
 
 Shared brief writers need an operator-confirmed `owner:` on the shared
 project roster and a live protected lease. Run `node scripts/wiki.mjs brief-claim --help`
@@ -74,6 +76,8 @@ and Git evidence before retrying a conflict on the same brief.
 OpenSpec `tasks.md` remains the task authority.
 
 ### Plan a Driver wave
+
+Use `doctor` and `wave-plan --readiness-lint` before claim or dispatch. Resolve [local OpenSpec prerequisites](references/local-environment-onboarding.md) first. Prompt and handover output exclude blocked projects.
 
 Use `wave-plan --all-projects --portfolio --json` with an owner-private
 `RECORDS_ROOT` outside Git to plan across registered repositories. Prioritize

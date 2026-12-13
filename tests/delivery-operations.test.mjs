@@ -11,6 +11,7 @@ import {
   privateFixtureDirectory, read, registerProject, removeScratch, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wiki, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
+import { offlineOpenSpec } from "./delivery-operations-wave-train.mjs";
 
 async function portfolioFixture(t, { prepare, listStores } = {}) {
   const { root, vault: primary, repo } = await repoPair(t);
@@ -635,19 +636,34 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     const js = paths.join(bin, "node_modules/@fission-ai/openspec/bin/openspec.js");
     const npm = binary.endsWith(".cmd") || platform === "darwin";
     const calls = [];
-    const result = envProbe(bin, { platform, env: { PATH: bin }, home: bin,
+    const observe = online => envProbe(bin, { platform, env: { PATH: bin, OPENSPEC_NO_UPDATE_CHECK: "1" }, home: bin, online,
       filesystem: { statSync: name => ({ isFile: () => [file, js].includes(name) }),
         realpathSync: () => npm ? js : file, accessSync() {} },
       vaultRoot: () => bin, baseline: () => ({}), wikiCheck: () => [], verifyPrivate() {},
       command(program, args, options) {
         calls.push([program, args, options.shell]);
-        return { status: 0, stdout: version };
+        assert.equal(options.env.OPENSPEC_NO_UPDATE_CHECK, online ? undefined : "1");
+        if (version === "2.3.9" && args.includes("version")) return { status: 1, stderr: "unknown command 'version'" };
+        return { status: 0, stdout: args.includes("--version") ? version : JSON.stringify({
+          schemaVersion: 1, version, update: { status: "available", command: "private" },
+          install: npm ? { scope: online ? "global" : "project", packageManager: "npm" } :
+            { scope: "standalone", packageManager: null },
+        }) };
       },
     }).tools.openspec;
+    const result = observe(false);
     assert.equal(result.origin, npm ? "npm" : "standalone");
     assert.deepEqual(result.capabilities, { store: ready, doctor: ready, context: ready });
-    assert.deepEqual(calls, [binary.endsWith(".cmd") ? [process.execPath, [js, "--version"], false] :
-      [file, ["--version"], false]]);
+    const expected = binary.endsWith(".cmd") ? [process.execPath, [js, "version", "--json"], false] :
+      [file, ["version", "--json"], false];
+    assert.deepEqual(calls, version === "2.3.9" ? [expected, [file, ["--version"], false]] : [expected]);
+    if (binary.endsWith(".cmd")) {
+      const online = observe(true);
+      assert.equal(online.update, "available");
+      assert.equal(online.ready, true);
+      assert.deepEqual(calls.at(-1), [process.execPath, [js, "version", "--json", "--check"], false]);
+      assert.equal(JSON.stringify(online).includes("private"), false);
+    }
   }
   for (const platform of ["linux", "darwin", "win32"]) {
     const windows = platform === "win32";
@@ -1144,7 +1160,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.24.0");
+  assert.equal(upgraded.recorded.skill_version, "1.25.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -1793,9 +1809,19 @@ fixtureTest("starter vault initializes and registers two isolated repositories",
     const { checkVault } = await loadWiki("wiki-check");
     const { heartbeat } = await loadWiki("wiki-heartbeat");
     const { envProbe } = await loadWiki("wiki-env-probe");
-    const options = { project: "alpha", listStores };
+    const options = { project: "alpha", listStores, ...offlineOpenSpec(primary) };
     assert.deepEqual(checkVault(primary), []);
     assert.deepEqual(wavePlan(primary, { ...options, readinessLint: true }).readiness, []);
+    assert.equal(doctor(primary, { ...options, relationships: false }).checks
+      .find(check => check.name === "local:alpha:openspec").status, "ok");
+    const unsafe = { ...options, relationships: false, worksetRoots: [path.join(primary, "private-missing-member")] };
+    const diagnosis = doctor(primary, unsafe).checks.find(check => check.name === "local:alpha:openspec");
+    assert.equal(diagnosis.status, "fail");
+    assert.match(diagnosis.message, /workset/);
+    assert.doesNotMatch(JSON.stringify(diagnosis), /private-missing-member/);
+    const held = wavePlan(primary, { ...unsafe, readinessLint: true });
+    assert.ok(held.readiness.some(item => item.type === "openspec_prerequisite"));
+    assert.doesNotMatch(JSON.stringify(held), /private-missing-member/);
     assert.equal(heartbeat(primary, { project: "alpha", "records-root": records }, { listStores }).action, "noop");
     assert.equal(calls, 0);
     const missing = /Unavailable OpenSpec reference: other-store/;

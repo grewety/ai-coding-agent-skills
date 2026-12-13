@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.19.0
+version: 1.20.0
 ---
 
 # Supervise a release train
@@ -47,6 +47,8 @@ authenticated GitHub CLI read access and `--repo OWNER/REPO --pr NUMBER [--json]
 for advisory exact-head JSON.
 
 ## 1. Reconcile startup
+
+Before claim or dispatch, run wiki `doctor` and `wave-plan --readiness-lint`. Follow [OpenSpec admission](references/driver-safeguards.md#openspec-admission) for project minimums, skill drift and workset conflicts.
 
 Read [`hot.md`](templates/hot.md), `_meta/voice.md`, `_meta/local.md`, `PROJECT.md`
 and `TRAIN.md`. Resolve a selected brief by exact `change_id` across `briefs/{now,next,later,parked}/`

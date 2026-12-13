@@ -160,8 +160,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.31.0, wiki sync
-  is 1.24.0, and Supervisor is 1.19.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.32.0, wiki sync
+  is 1.25.0, and Supervisor is 1.20.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -277,6 +277,8 @@ also sync the containing directory. Windows flushes the file before atomic
 publication and reports persistent rename or custody failures.
 
 ## Run the Supervisor
+
+Run wiki `doctor` and `wave-plan --readiness-lint` at startup and before claim or dispatch. Follow [Supervisor OpenSpec admission](openspec-workflow.md#supervisor-openspec-admission) to resolve version, skill or personal workset blockers. Prompt, handover and rotation output also check readiness.
 
 If you select Herdr on native Windows, explicitly choose Core or standalone. The
 Core 0.1.23 pilot on PowerShell 7.6.10 verified disposable terminal launch,

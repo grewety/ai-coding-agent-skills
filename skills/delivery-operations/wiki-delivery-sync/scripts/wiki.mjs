@@ -58,15 +58,30 @@ import {
 } from "./wiki-briefs.mjs";
 export { extractPath, findLocalBinding, findLocalWorktreeBindings, worktreeMatchesBrief } from "./wiki-briefs.mjs";
 import { handleCommandHelp, parseWikiArgs, subcommandHelp, waveOptionError } from "./wiki-help.mjs";
-import { envProbe, initOverview, renderOverview } from "./wiki-env-probe.mjs";
+import { envProbe, initOverview, renderOverview, supervisorReadiness } from "./wiki-env-probe.mjs";
 import { portfolioArgs, portfolioCommands, portfolioPlanOptions, renderPortfolioStatus, runPortfolioCommand } from "./wiki-portfolio.mjs";
 
 export { briefMove, briefNew, briefShip, extractChangeIdToken, locateActiveBrief, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
 
-function main() {
+function checkClaimReadiness(root, project, probe) {
+  const local = localWikiBindings(root);
+  const binding = local && readBindings(local).find(entry => entry.project_key === project);
+  if (!binding) return;
+  requireProject(root, project, "brief-claim");
+  const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
+  const { repository, repository_root: bound, repository_host: host } = binding;
+  if (projectRepository(profile, project) !== repository || boundRepositoryState(bound, repository, host) !== "verified") {
+    throw new Error("Cannot verify the bound product checkout for this claim");
+  }
+  const store = resolveStore(root, profile, binding, probe.listStores);
+  const readiness = supervisorReadiness(bound, probe, store.openspecStoreRoot);
+  if (readiness.status === "fail") throw new Error(readiness.message);
+}
+
+export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
   let parsed;
   try {
-    parsed = parseWikiArgs(process.argv.slice(2), portfolioArgs, observationArgs);
+    parsed = parseWikiArgs(argv, portfolioArgs, observationArgs);
   } catch (error) {
     console.error(`${error.message}\nHint: run "node scripts/wiki.mjs --help" for usage.`);
     process.exitCode = 1;
@@ -125,9 +140,9 @@ function main() {
     requireCommand(supplied(storeFlags), ["project-add", "env-probe"], "Store options require project-add or env-probe");
     const storeOptions = { openspecStore: values["openspec-store"], openspecStoreRoot: values["openspec-store-root"] };
     if (command === "env-probe") {
-      if (positionals.length !== 1 || optionNames.some((name) => !["root", "json", "report", "project", ...storeFlags].includes(name)) ||
+      if (positionals.length !== 1 || optionNames.some((name) => !["root", "json", "report", "project", "online", ...storeFlags].includes(name)) ||
           (values.json && values.report)) throw new Error(subcommandHelp[command]);
-      return print(envProbe(selectedRoot, { ...storeOptions, project: values.project }), renderOverview);
+      return print(envProbe(selectedRoot, { ...storeOptions, project: values.project, online: values.online }), renderOverview);
     }
     if (values.report) throw new Error("--report requires env-probe");
     const root = ["doctor", "reconcile", "wave-plan"].includes(command) ? canonicalCheckoutRoot(selectedRoot) : selectedRoot;
@@ -187,13 +202,16 @@ function main() {
     if (command === "brief-claim") {
       if (positionals.length !== 2) throw new Error("Select one brief-claim action");
       const options = { ...values, action: positionals[1] };
+      if (["acquire", "steal"].includes(options.action)) {
+        checkClaimReadiness(root, options.project, probe);
+      }
       if (options.action === "watch") {
         watchClaim(root, options, { onEvent: (event) => console.log(JSON.stringify(event)) }).catch((error) => {
           console.error(error.message);
           process.exitCode = error.exitCode ?? 1;
         });
       } else {
-        print(runClaim(root, options));
+        print(runClaim(root, options, claimProvider));
       }
       return;
     }
@@ -314,11 +332,12 @@ export function localWikiBindings(root, inventory = checkoutInventory(root)) {
 
 export function wavePlan(root, options = {}) {
   const listStores = options.listStores ?? options.fixture?.listStores;
-  assertWaveCheckouts(root, options.project, listStores);
-  return planWave(root, { ...options, listStores });
+  const prerequisites = assertWaveCheckouts(root, options.project, listStores, options);
+  return planWave(root, { ...options, listStores, prerequisites });
 }
 
-function assertWaveCheckouts(root, selectedProject, listStores) {
+function assertWaveCheckouts(root, selectedProject, listStores, options) {
+  const prerequisites = new Map();
   const inventory = checkoutInventory(root);
   const problems = primaryCheckoutProblems(inventory, "Wiki");
   if (problems.length) throw new Error(problems.join("\n"));
@@ -336,10 +355,12 @@ function assertWaveCheckouts(root, selectedProject, listStores) {
     const binding = bindings.find(({ project_key }) => project_key === project);
     const host = binding?.repository_host;
     if (!bound || boundRepositoryState(bound, repo, host) !== "verified") throw new Error(`${project} primary checkout binding is missing or unverified`);
-    resolveStore(root, profile, binding, listStores);
+    const store = resolveStore(root, profile, binding, listStores);
     const issues = primaryCheckoutProblems(checkoutInventory(bound), project, { product: true });
     if (issues.length) throw new Error(issues.join("\n"));
+    if (options.readinessLint) prerequisites.set(project, supervisorReadiness(bound, options, store.openspecStoreRoot));
   }
+  return prerequisites;
 }
 
 export function reconcile(root, options = {}) {
@@ -662,5 +683,5 @@ function classifyCommitRelation(cwd, expectedHead, actualHead) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  runWikiCli(process.argv.slice(2));
 }
