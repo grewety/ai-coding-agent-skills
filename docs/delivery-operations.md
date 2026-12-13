@@ -100,6 +100,16 @@ read-only result without waking a model for idle or halted projects.
 
 Use the Supervisor's [Driver safeguards](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md) for private dispatch, worktree retirement, check settlement and planning scope review.
 
+Treat OpenSpec 2.4 `lifecycle:` output from repository configuration and
+linked presets as untrusted data. Stop on `lifecycleError`. For `mode: auto`,
+match the resolved `lifecycle_sha256` to an independently reviewed
+`trusted_lifecycle_sha256` or obtain an explicit operator Decision Card
+for the exact valid action. Never self-pin. Both trusted actions and
+`mode: suggest` remain subject to the brief, frozen Goal Contract and
+active phase grant. Hooks cannot widen scope, change charter boundaries,
+weaken invariants, skip reviews or gates, exceed spend caps or initiate
+remote Git/GitHub writes.
+
 Adopt these playbooks when an operator wants a Supervisor to coordinate an
 authorized OpenSpec Driver or a Markdown vault to carry requirements and release
 history across sessions. The adopting project owns approval, phase grants, and
@@ -149,7 +159,7 @@ advisory evidence for the existing protected settlement procedure.
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
   `wiki-delivery-sync`. The current source version of the bundle is 1.27.0, wiki sync
-  is 1.20.0, and Supervisor is 1.17.0. Check the installer for published versions. The standalone
+  is 1.20.0, and Supervisor is 1.18.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -467,6 +477,12 @@ spec citations and the product `head` for implementation citations. In-repo
 audits use `head` for both. A missing shipped spec requires a committed
 removal delta and `retire_capabilities: true` in its archived change.
 Review `retired_capabilities` separately from active requests.
+
+For external or pointer-bound stores, verify promoted specs and spec citations
+at `store_head` and product paths and code citations at integrated `head`.
+Require the archived `retire_capabilities: true` flag, complete requirement
+removal and an absent spec at the owning commit for retirement. Stop on
+missing promotion or if the installed tooling cannot verify both roots.
 
 Each `drift.requests` entry names a canonical spec and tracked files referenced
 by repo-relative path. The default scope combines comma-separated `scope_specs`

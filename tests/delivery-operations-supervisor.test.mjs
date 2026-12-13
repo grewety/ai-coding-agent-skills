@@ -17,6 +17,31 @@ import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
 
+fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant", async () => {
+  for (const file of ["SKILL.md", "references/driver-safeguards.md"]) {
+    const source = await readFile(new URL("release-train-supervisor/" + file, skills), "utf8");
+    const rule = source.replace(/\s+/g, " ");
+    assert.match(rule, /lifecycle:.{0,110}untrusted.{0,100}phase grant/i, file);
+    assert.match(rule, /mode: auto.{0,130}trusted_lifecycle_sha256.{0,60}operator Decision Card/, file);
+    assert.match(rule, /Never widen .scope_paths.,.{0,120}skip.{0,50}reviews.{0,30}gates.{0,70}remote Git\/GitHub/, file);
+    if (file === "SKILL.md") continue;
+    assert.match(rule, /lifecycleError.{0,80}stop/i);
+    assert.match(rule, /Never self-pin/);
+    assert.match(rule, /mode: suggest.{0,90}authorization/);
+    assert.match(rule, /charter\.boundaries.{0,150}spend/);
+  }
+});
+
+fixtureTest("wave audits bind evidence to each root and require complete retirement", async () => {
+  const file = new URL("release-train-supervisor/references/self-improvement-loop.md", skills);
+  const audit = (await readFile(file, "utf8")).split("## Spec drift audit")[1].split("\n## ")[0].replace(/\s+/g, " ");
+  assert.match(audit, /spec_citations.{0,60}store_head.{0,60}Git-backed store/);
+  assert.match(audit, /paths.{0,25}code_citations.{0,50}integrated product .head. in .repository_root/);
+  assert.match(audit, /archived .\.openspec\.yaml.{0,60}retire_capabilities: true/);
+  assert.match(audit, /delta removes every prior requirement.{0,90}absent/);
+  assert.match(audit, /fail closed.{0,80}missing promotion/i);
+});
+
 fixtureTest("scratch cleanup removes nested Git files and enables native filesystem retries", async t => {
   const root = await scratch(t);
   const pack = path.join(root, "vault", ".git", "objects", "pack");

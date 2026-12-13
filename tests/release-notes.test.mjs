@@ -50,7 +50,7 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.equal(first, await buildReleaseNotes(config));
   assert.match(first, /OpenSpec 2\.4\.0 on Node 22\.20\.0\+/);
   assert.match(first, /\| openspec-next \| 0\.11\.3 \|/);
-  assert.match(first, /\| release-train-supervisor \| 1\.17\.0 \| 23 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.18\.0 \| 23 \|/);
   assert.match(first, /\| delivery-operations \| 1\.27\.0 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.20\.0 \| 38 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.25\.0 \| 45 \|/);

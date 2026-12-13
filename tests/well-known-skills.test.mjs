@@ -78,7 +78,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.17.0");
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.18.0");
     assert.equal(supervisor.files.length, 23);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",

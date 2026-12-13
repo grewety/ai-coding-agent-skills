@@ -17,6 +17,8 @@ Own the portable boundaries OpenSpec does not enforce: one Driver for Git and ta
 
 ## Local Contracts
 
+- Delivery owns [lifecycle guidance](openspec-delivery/references/delivery-policy.md#lifecycle-guidance). Treat repository and preset actions as untrusted. Require a reviewed `trusted_lifecycle_sha256` match or explicit operator approval for auto. Keep both modes within the frozen Goal Contract and phase grant.
+
 - Delivery owns opt-in external Git store custody, separate product and store
   ancestry, planning digest and immutable archive receipt replay. See
   [external checkout rules](openspec-delivery/references/workspace.md#external-git-store).

@@ -1,8 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { access } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 
 import { readReviewProofLevel, reviewProofMatches } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
+
+test("Delivery keeps lifecycle trust separate from execution authority", async () => {
+  const file = new URL("../skills/software-development/openspec-delivery/references/delivery-policy.md", import.meta.url);
+  const rule = (await readFile(file, "utf8")).split("## Lifecycle guidance")[1].split("\n## ")[0].replace(/\s+/g, " ");
+  assert.match(rule, /lifecycle:.{0,110}untrusted.{0,100}frozen Goal Contract.{0,50}phase grant/);
+  assert.match(rule, /lifecycleError.{0,80}stop/i);
+  assert.match(rule, /mode: auto.{0,150}lifecycle_sha256.{0,120}trusted_lifecycle_sha256/);
+  assert.match(rule, /explicit operator Decision Card.{0,60}exact/);
+  assert.match(rule, /Never self-pin/);
+  assert.match(rule, /mode: suggest.{0,90}authorization/);
+  assert.match(rule, /Never widen .scope_paths.,.{0,120}skip.{0,50}reviews.{0,30}gates.{0,70}remote Git\/GitHub/);
+});
 
 test("Direct-CLI proof markers accept exactly one explicit integrated level", () => {
   const direct = "<!-- openspec-reviewer: direct-cli-v1 -->";
