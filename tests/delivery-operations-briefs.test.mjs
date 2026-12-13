@@ -1271,6 +1271,53 @@ fixtureTest("wiki readiness lint checks scope and reports missing dependencies o
 });
 
 fixtureTest("parallel wiki lane commits rebase disjoint moves and shipments with stale brief detection", async (t) => {
+  await t.test("doctor retains staged and HEAD rosters after project removal", async t => {
+    const { vault, root } = await repoPair(t);
+    const { doctor } = await loadWiki("wiki-check");
+    const { planWave } = await loadWiki("wiki-wave");
+    boot((await loadWiki("scaffold")).initVault, vault);
+    const protection = () => doctor(vault).checks.some(check => check.name === "claim-protection");
+    const profile = "projects/alpha/PROJECT.md";
+    await mkdir(path.join(vault, "projects/alpha/briefs/next"), { recursive: true });
+    await write(vault, profile, "---\nowners: amy\n---\n");
+    gitIn(vault, "add", profile);
+    await write(vault, profile, "# Local\n");
+    await write(vault, "projects/alpha/briefs/next/incomplete.md", "# Missing identity\n");
+    assert.equal(planWave(vault, { project: "alpha" }).claimStatus, "pending-unverifiable");
+    await fs.promises.rename(path.join(vault, "projects/alpha"), path.join(root, "removed"));
+    assert.equal(protection(), true, "staged roster");
+    commitFixture(vault);
+    gitIn(vault, "add", "-u", "--", profile);
+    assert.equal(protection(), true, "HEAD roster");
+    commitFixture(vault);
+    assert.equal(protection(), false, "roster removed from every source");
+  });
+  await t.test("probe-only origin cannot conceal unexpected local claims entries", async t => {
+    const { vault } = await repoPair(t);
+    const { claimProjectConfigured } = await loadWiki("wiki-claims");
+    const configured = () => claimProjectConfigured(vault, "alpha");
+    commitFixture(vault);
+    gitIn(vault, "branch", "claims");
+    assert.equal(configured(), true, "empty tree");
+    await mkdir(path.join(vault, "claims/_probe"), { recursive: true });
+    await write(vault, "claims/_probe/check", "probe");
+    gitIn(vault, "add", "claims");
+    commitFixture(vault);
+    gitIn(vault, "update-ref", "refs/remotes/origin/claims", "HEAD");
+    gitIn(vault, "update-ref", "refs/heads/claims", "HEAD");
+    assert.equal(configured(), false);
+    const oid = gitIn(vault, "rev-parse", "HEAD:claims/_probe/check");
+    gitIn(vault, "update-index", "--add", "--cacheinfo", "120000", oid, "claims/_probe/link");
+    commitFixture(vault);
+    gitIn(vault, "update-ref", "refs/heads/claims", "HEAD");
+    assert.equal(configured(), true, "symlink in probe");
+    gitIn(vault, "update-index", "--force-remove", "claims/_probe/link");
+    await write(vault, "unexpected", "outside claims");
+    gitIn(vault, "add", "unexpected");
+    commitFixture(vault);
+    gitIn(vault, "update-ref", "refs/heads/claims", "HEAD");
+    assert.equal(configured(), true, "top-level file");
+  });
   await t.test("single operator on GitHub can move and ship but staged and HEAD rosters retain custody", async (t) => {
     const { vault } = await repoPair(t);
     const { briefNew, briefMove, briefShip } = await loadWiki("wiki");

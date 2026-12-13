@@ -167,10 +167,29 @@ export function checkVault(root, options = {}) {
   return findings;
 }
 
+function claimProjects(root) {
+  const names = new Set(projectNames(root));
+  const collect = listing => {
+    for (const file of listing.split("\0")) {
+      const name = /^projects\/([^/]+)\/PROJECT\.md$/.exec(file)?.[1];
+      if (name && slugPattern.test(name)) names.add(name);
+    }
+  };
+  collect(git(root, ["ls-files", "-z", "--", "projects/*/PROJECT.md"]).stdout);
+  // An unborn vault can already have a staged roster.
+  const head = git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { allowFailure: true });
+  if (head.status === 0) {
+    collect(git(root, ["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", "projects"]).stdout);
+  } else if (head.status !== 1) {
+    throw new Error("Cannot inspect HEAD for claim rosters");
+  }
+  return [...names];
+}
+
 export function doctor(root, options = {}) {
   const platform = options.platform ?? process.platform;
   const checks = [];
-  if (claimProjectConfigured(root, projectNames(root))) {
+  if (claimProjectConfigured(root, claimProjects(root))) {
     const protection = claimProjection(root, null, [], options);
     checks.push({
       name: "claim-protection", status: protection.protection === "verified" ? "ok" : "warn",
