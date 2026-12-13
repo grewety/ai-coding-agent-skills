@@ -615,9 +615,10 @@ export function hermesReadiness({ vault, project, projects, body, verified, expl
   try {
     const wiki = project === "wiki";
     const binding = projects.find(row => row.project_key === project);
-    if ((wiki && binding) || (!wiki && !binding)) return { status: "fail" };
-    const override = wiki ? wikiHermesProfile(body) : binding.hermes_profile;
+    if (!wiki && !binding) return { status: "fail" };
+    const override = binding?.hermes_profile ?? (wiki ? wikiHermesProfile(body) : undefined);
     if (!explicit && override === undefined) return { status: "skip" };
+    if (wiki && binding) return { status: "fail" };
     if (!verified || !vault || /[\x00-\x1f\x7f]/.test(vault)) return { status: "fail" };
     const slug = wiki ? "wiki" : binding.repository.split("/")[1];
     const profile = profileId(override ?? `${slug}-supervisor`);
@@ -667,7 +668,17 @@ export function hermesRequest(argv, command) {
   return { status: "fail" };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function isHermesEntrypoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return sameNativePath(realpathSync.native(path.resolve(process.argv[1])),
+      realpathSync.native(fileURLToPath(import.meta.url)));
+  } catch {
+    return false;
+  }
+}
+
+if (isHermesEntrypoint()) {
   const result = hermesRequest(process.argv.slice(2));
   process.stdout.write(JSON.stringify(result) + "\n");
   if (result.status !== "pass") process.exitCode = 1;

@@ -40,6 +40,12 @@ test("starter ships the read-only Hermes director check with supervision disable
   });
   assert.deepEqual(result, { status: "pass", profile: "wiki-supervisor" });
   assert.deepEqual(calls, [["profile", "describe", "wiki-supervisor"]]);
+  const alias = path.join(vault, "linked scripts");
+  await symlink(path.dirname(script), alias, process.platform === "win32" ? "junction" : "dir");
+  const linked = spawnSync(process.execPath, [path.join(alias, path.basename(script)), ...args, "--auto"],
+    { encoding: "utf8", env: { PATH: "" } });
+  assert.equal(linked.status, 1);
+  assert.deepEqual(JSON.parse(linked.stdout), { status: "fail" });
   for (const extra of [["--project", "other"], ["--auto"], ["extra"]]) {
     const refused = spawnSync(process.execPath, [script, ...args, ...extra], { encoding: "utf8", env: { PATH: "" } });
     assert.equal(refused.status, 1);

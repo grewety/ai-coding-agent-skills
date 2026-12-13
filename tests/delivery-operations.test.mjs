@@ -1125,6 +1125,18 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     assert.equal(idle.tools.hermes.version, "1.0.3");
     assert.deepEqual(idle.projects.map(p => p.hermesSupervisor.status), ["skip", "skip"]);
     assert.deepEqual(calls, [["--version"]]);
+    const collision = { ...row, project_key: "wiki", project_path: "projects/wiki" };
+    await configure(collision);
+    const unconfigured = observe();
+    assert.deepEqual(unconfigured.projects.map(p => p.hermesSupervisor.status), ["skip", "skip"]);
+    assert.ok(!unconfigured.verification.pendingActions.some(action => /Hermes/.test(action)));
+    assert.deepEqual(observe("wiki").projects.map(p => p.hermesSupervisor.status), ["fail", "fail"]);
+    await configure({ ...collision, hermes_profile: "product-lead" });
+    assert.deepEqual(observe().projects.map(p => p.hermesSupervisor.status), ["fail", "fail"]);
+    await configure(collision, "## Async Decision Gate & Orchestrator\n- wiki: vault-lead");
+    assert.deepEqual(observe().projects.map(p => p.hermesSupervisor.status), ["fail", "fail"]);
+    assert.ok(calls.every(args => args[0] === "--version"));
+    await configure(row);
     assert.equal(observe("web").projects[1].hermesSupervisor.profile, "alpha-supervisor");
     await configure({ ...row, hermes_profile: "wrong" }, "## Async Decision Gate & Orchestrator\n- wiki: vault-lead");
     const failed = observe();
