@@ -1,5 +1,7 @@
 # Delivery operations skills
 
+The Supervisor owns [lifecycle checks](release-train-supervisor/references/driver-safeguards.md#lifecycle-guidance) and [drift review](release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit). Hold untrusted auto actions pending a reviewed digest match or explicit operator approval. Preserve phase limits, verify both revisions and require complete retirement evidence.
+
 This category owns the optional release-train coordination and Markdown wiki playbooks. Each package is independently usable and ships in the dedicated `delivery-operations` marketplace bundle.
 
 On native Windows the Supervisor verifies the explicitly selected Herdr runtime, attachment and exact Driver binding. The Core handover report is read-only and corroborates the private checkpoint. Standalone Windows input and agent monitoring require separate live qualification.
