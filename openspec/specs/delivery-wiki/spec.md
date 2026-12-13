@@ -431,10 +431,24 @@ Wiki/npm CLIs SHALL report versioned local inventory: tools/multiplexers/SSH age
 - THEN schema v1/null workspace/project worktree policies; no bindings from tracked/linked private notes; prove Worktrunk/Herdr plugins by version; skip WindowsApps aliases
 
 ### Requirement: Agent-guided private onboarding
-Wiki SHALL guide proposals by observed capabilities, keep binding frontmatter, require body approval; recheck ignore/index/path safety pre-write
+Wiki SHALL use observed capabilities, keep binding frontmatter, require body approval and recheck ignore/index/path safety pre-write.
+Wiki SHALL gate opt-in tools-only Hindsight onboarding by role, fail closed and detect tracked leaks.
 #### Scenario: Review an onboarding proposal
-- WHEN agent proposes private-note edit
-- THEN show operator diff/capability gaps/pending checks pre-write
+- WHEN proposing private-note edits
+- THEN first show diff, capability gaps and pending checks
+#### Scenario: Setup
+- WHEN templating vault and bound product repo
+- THEN keep private notes on upgrade. Starter .gitignore covers .agents/plugins/local-memory/
+#### Scenario: Opt into Hindsight
+- WHEN generating ignored snippets
+- THEN inert placeholders only, no real origins/credentials in args/output, no product/public writes
+- AND memory_mode=tools, auto_recall=false, auto_retain=false. Lock interactive pairing to /mcp/<repo-slug>/ and wiki Supervisors to /mcp/ with X-Bank-Id: wiki-shared
+#### Scenario: Restrict memory
+- WHEN assigning roles
+- THEN reject missing, unknown or unsupported roles. No memory plugins/mounts for autonomous Drivers or Independent Reviewers. Ban dialectic Honcho and global agy flat memory mounts
+#### Scenario: Detect leaks
+- WHEN wiki-check finds tracked HINDSIGHT_API_KEY, private memory origins, raw auth headers or .agents/plugins/local-memory/ files
+- THEN reject and redact, including .toml/.ini/.conf/.jsonc/.env. Pass clean starters
 
 ### Requirement: Configuration overview
 CLI SHALL recap confirmed init config; detail on request: provenance/hooks/project links/local env/note compliance/optional workspaces/offline checks
@@ -491,106 +505,81 @@ Intake SHALL offer offline read-only replay/opt-in live; check project approver 
 - THEN intake SHALL create <= cap new invariant-named brief files, keep existing issue bindings
 
 ### Requirement: Offline wave drift audit
-
-The wiki SHALL prepare deterministic requests for canonical capabilities in the wave's shipped brief scope, accept cited results without editing product files, and stage only confirmed divergences with explicit brief authority.
-
+Wiki SHALL request canonical capabilities deterministically in shipped wave brief scope, accept cited results without product edits and stage only confirmed drift with explicit brief authority.
 #### Scenario: Select a wave
-- WHEN a wave record includes `shipped_change_ids` without an audit flag
-- THEN request each distinct shipped capability once, ignore `none` and include untouched specs only with explicit `--all-specs`
-
+- WHEN wave has shipped_change_ids without audit flag
+- THEN request each shipped capability once, ignore `none`, include untouched specs only with explicit --all-specs
 #### Scenario: Cite missing behavior
-- WHEN a requirement lacks an implementation
-- THEN accept a citation to the requirement and a real line in the tracked module where the behavior belongs
-
+- WHEN implementation missing
+- THEN accept requirement citation with real line in intended tracked module
 #### Scenario: Reject unsafe evidence
-- WHEN a confirmed or unconfirmed summary fails a hygiene check
-- THEN reject the findings even in a read-only preview, write no recap or brief and omit the offending text from the error
-
+- WHEN any summary fails hygiene
+- THEN reject even in read-only preview, no recap/brief, redact errors
 #### Scenario: Reconcile results
-- WHEN the writer receives confirmed cited findings
-- THEN retain findings in the recap, quote each line of the checked summary in each new Later brief and skip duplicates in Now, Next and Later under the writer lock
-
+- WHEN writer gets confirmed cited findings
+- THEN retain in recap, quote checked summary linewise per new Later brief, deduplicate Now/Next/Later under writer lock
 #### Scenario: Fail closed
-- WHEN scope or product binding is uncertain, responses are incomplete, or findings or citations are invalid
-- THEN stop before staging any drift brief
-
+- WHEN scope or product binding uncertain, responses incomplete or findings/citations invalid
+- THEN stop before staging drift briefs
 #### Scenario: Identify a malformed brief
-- WHEN the drift writer cannot read or verify a brief in Now, Next or Later
-- THEN stop before staging any drift brief and report the offending file's path relative to the vault root
-
+- WHEN drift writer cannot read or verify a Now/Next/Later brief
+- THEN stop before staging drift briefs, report vault-relative path
 #### Scenario: Clean audit
-- WHEN every request returns zero findings
-- THEN produce no drift briefs
+- WHEN all requests clean
+- THEN no drift briefs
 
 ### Requirement: External OpenSpec evidence
-The wiki SHALL resolve a portable store ID through a verified private root or a unique local registry entry. Both paths SHALL require exactly one valid `id` in `.openspec-store/store.yaml` matching any configured `openspec_store`. The wiki SHALL reject linked paths and stores that equal, contain or sit inside the product or vault.
-
+Wiki SHALL resolve portable store IDs via verified private root or unique local registry entry. Both paths SHALL require exactly one valid id in .openspec-store/store.yaml matching any openspec_store. Wiki SHALL reject linked paths and stores overlapping product or vault.
 #### Scenario: Missing store metadata
-- **WHEN** the selected store directory exists but lacks `.openspec-store/store.yaml`
-- **THEN** the wiki rejects the store before reading delivery evidence
-
+- WHEN store lacks .openspec-store/store.yaml
+- THEN reject before reading evidence
 #### Scenario: Fork work starts before planning
-- **WHEN** a verified worktree has no corresponding change in the external store
-- **THEN** the wiki accepts the missing change and reports the reciprocal pointer as inapplicable without writing product files
-
+- WHEN verified worktree lacks external change
+- THEN allow, report reciprocal pointer N/A, no product writes
 #### Scenario: Planning evidence exists
-- **WHEN** a project selects an external store
-- **THEN** overlap and readiness use store proposals and specs, headroom measures store specs, and product paths still use the checkout
-
+- WHEN external store selected
+- THEN overlap/readiness use store proposals and specs, headroom uses store specs, product paths use checkout
 #### Scenario: Ordinary repository
-- **WHEN** a matching in-repo worktree lacks its change
-- **THEN** overlap checks still report the missing directory
+- WHEN matching in-repo worktree lacks change
+- THEN overlap reports missing directory
 
 ### Requirement: Resolve and diagnose OpenSpec relationships offline
-The wiki SHALL honor config-only store pointers, preserve local planning and vault-only bindings, and verify identity offline.
-
+Wiki SHALL verify identity offline, honor config-only pointers and preserve local planning and vault-only bindings.
 #### Scenario: Shared planning
-- **WHEN** a checkout without planning directories declares a string or shared map pointer
-- **THEN** overlap and wave planning use the matching private or registered store and reject identity conflicts
-
+- WHEN checkout lacks planning dirs but declares string or shared map pointer
+- THEN overlap/wave planning use matching private or registered store, reject ID conflicts
 #### Scenario: Dedicated worktree
-- **WHEN** a dedicated pointer lacks a safe binding to the canonical project and matching store
-- **THEN** resolution fails without shared fallback
-
+- WHEN a dedicated pointer lacks a safe binding to the canonical project and matching store
+- THEN fail without shared fallback
 #### Scenario: Relationship health
-- **WHEN** pointers are malformed, shadowed by local planning or carry inert references, presets, lifecycle, context, rules or operations
-- **THEN** doctor, reconcile and environment inspection report issues locally and reject malformed config-only routing
-
+- WHEN pointers are malformed, shadowed by local planning or carry inert references, presets, lifecycle, context, rules or operations
+- THEN doctor/reconcile/env report locally and reject malformed config-only routing
 #### Scenario: Effective configuration
-- **WHEN** a pointer carries skillsScope or githubCopilot
-- **THEN** both stay local, doctor and environment inspection report scope and store operations, and relationship checks skip self references and report invalid or unavailable governing references
-
+- WHEN pointer carries skillsScope or githubCopilot
+- THEN keep both local, doctor/env report scope and store operations, skip self references and flag invalid or unavailable governing references
 #### Scenario: CLI readiness
-- **WHEN** environment inspection finds OpenSpec
-- **THEN** it reports origin and store, doctor and context readiness only for 2.4.1+ without a shell
+- WHEN env probe finds OpenSpec
+- THEN report origin and store, doctor and context readiness only for 2.4.1+ without a shell
 
 ### Requirement: Offline OpenSpec 2.4 inspection
-The wiki SHALL preserve nested capability identity, verify drift against the governing Git revisions and inspect planning declarations without fetching presets or executing actions.
-
+Wiki SHALL preserve nested capability identity, verify drift against governing Git revisions and inspect planning declarations without preset fetches or action execution.
 #### Scenario: Audit a shipped change
-- **WHEN** a wave uses a separate planning checkout
-- **THEN** requests bind the clean store revision for archived and current specs and the product revision for code
-- **AND** missing specs require committed retirement and removal evidence
-
+- WHEN wave uses separate planning checkout
+- THEN bind archived/current spec requests to clean store SHA and code to product SHA. Missing specs require committed retirement and removal evidence
 #### Scenario: Inspect planning scope
-- **WHEN** a scaffold or custom schema lacks a root proposal
-- **THEN** valid schema or preset metadata permits nested artifact discovery
-- **AND** readiness reports invalid metadata, skipped specs with deltas, invalid or unlinked presets and nested change namespaces
-
+- WHEN scaffold or custom schema lacks root proposal
+- THEN valid schema/preset metadata permits nested artifact discovery. Readiness flags invalid metadata, skipped specs with deltas, invalid/unlinked presets and nested change namespaces
 #### Scenario: Review automation
-- **WHEN** lifecycle declarations are present
-- **THEN** offline reports expose a deterministic digest for valid definitions and flag invalid configuration
-- **AND** readiness flags automatic triggers without explicit trust
+- WHEN lifecycle declared
+- THEN offline reports give deterministic digest for valid definitions and flag invalid config. Readiness flags auto triggers lacking explicit trust
 
 ### Requirement: Operational vault runtime
 Wiki SHALL offer preview-bound adoption and opt-in managed replacement, preserving unmanaged files, historical inventories and default upgrade safeguards.
-
 #### Scenario: Adopt a fork
-- **WHEN** a writer confirms a fresh adoption preview and acknowledges reported customizations
-- **THEN** install only managed runtime and ownership and establish baseline provenance
-
+- WHEN writer confirms fresh adoption preview and acknowledges reported customizations
+- THEN install only managed runtime and ownership, record baseline provenance
 #### Scenario: Continue a wave
-- **WHEN** an ownerless solo brief moves without roster or claim configuration
-- **THEN** retain revision checks and require leases for shared custody. Ignore only verified claims/README.md and claims/_probe/** scaffolds
-- **AND** support online main CI checks, transcript thresholds, explicit rotation with a nonempty plan, shipped-fix pruning and validation of all seven answers in supplied recap retrospectives
-- **AND** recognize inline `[external]` outside fences and accept logs/wave-recaps/<project>/<wave>.md
+- WHEN ownerless solo brief moves without roster or claim config
+- THEN keep revision checks, require shared custody leases. Ignore only verified claims/README.md and claims/_probe/** scaffolds
+- AND support online main CI checks, transcript thresholds, explicit rotation with nonempty plan, shipped-fix pruning and validate all seven supplied recap retrospective answers
+- AND recognize inline `[external]` outside fences and accept logs/wave-recaps/<project>/<wave>.md
