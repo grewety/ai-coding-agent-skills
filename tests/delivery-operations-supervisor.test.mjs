@@ -194,12 +194,115 @@ fixtureTest("Supervisor lifecycle digest matches wiki inspection with and withou
   }
 });
 
+async function checkReadinessRoots(supervisorReadiness, base) {
+  const product = path.join(base, "fork");
+  const store = path.join(base, "store");
+  const put = async (file, content) => {
+    await mkdir(path.dirname(path.join(store, file)), { recursive: true });
+    await write(store, file, content);
+  };
+  await mkdir(product);
+  await put("openspec/config.yaml", "schema: spec-driven\n");
+  const pin = "<!-- openspec-minimum: 2.5.0 -->";
+  const calls = [];
+  const probe = (preview = {}, version = "2.4.1", root = product) =>
+    supervisorReadiness(root, offlineOpenSpec(base, { calls, preview, version }), store);
+  const windows = process.platform === "win32";
+  const policy = path.join(store, "AGENTS.md");
+  const hooks = offlineOpenSpec(base);
+  const reads = [];
+  hooks.paths = path;
+  hooks.readFileBytes = file => {
+    reads.push(file);
+    if (file === policy) throw Object.assign(new Error("Denied"), { code: "EACCES" });
+    return null;
+  };
+  assert.equal(supervisorReadiness(product, hooks, product + path.sep).status, "skip");
+  assert.deepEqual(reads, [path.join(product, "AGENTS.md")]);
+  assert.equal(supervisorReadiness(product, hooks, store).status, "fail");
+  const invalidRoot = { ...hooks, containedPath: path.join };
+  assert.equal(supervisorReadiness(product + "\0", invalidRoot, store + "-other").message,
+    "OpenSpec: verify the project openspec directory");
+  await write(product, "openspec", "not a directory");
+  assert.deepEqual(probe(), { status: "fail", message: "OpenSpec: verify the project openspec directory" });
+  assert.equal(calls.length, 0);
+  await rm(path.join(product, "openspec"));
+  await write(base, "policy.md", pin);
+  await symlink(windows ? product : path.join(base, "policy.md"), policy, windows ? "junction" : "file");
+  assert.equal(probe({}, "3.0.0").status, "fail");
+  await fs.promises.unlink(policy);
+  await write(store, "AGENTS.md", pin);
+  assert.equal(probe().status, "fail");
+  assert.match(probe().message, /requires 2\.5\.0/);
+  for (const invalid of [pin + "\n" + pin, pin.replace("2.5.0", "bad"), "x".repeat(1048577)]) {
+    await write(store, "AGENTS.md", invalid);
+    assert.equal(probe({}, "3.0.0").status, "fail");
+  }
+  await write(store, "AGENTS.md", pin);
+  await write(product, "AGENTS.md", "");
+  assert.equal(probe().status, "ok");
+  assert.equal(calls.at(-1).options.cwd, store);
+  await mkdir(path.join(product, "openspec"));
+  await rm(path.join(product, "AGENTS.md"));
+  assert.equal(probe({}, "2.5.0").status, "ok");
+  assert.equal(calls.at(-1).options.cwd, product);
+  await removeScratch(path.join(product, "openspec"));
+  await rm(path.join(store, "AGENTS.md"));
+  gitIn(store, "init", "-qb", "main");
+  const legacy = { asks: true, notes: [{ code: "legacy-artifacts" }] };
+  const route = ".windsurf/workflows/openspec-next.md";
+  const target = "skills/software-development/openspec-next/SKILL.md";
+  const pointer = await readFile(new URL("../" + route, import.meta.url), "utf8");
+  await put(route, pointer);
+  await put(target, "# Synthetic skill\n");
+  for (const [category, name] of [["software-development", "openspec-delivery"],
+    ["delivery-operations", "release-train-supervisor"]]) {
+    const file = `.windsurf/workflows/${name}.md`;
+    await put(file, await readFile(new URL("../" + file, import.meta.url), "utf8"));
+    await put(`skills/${category}/${name}/SKILL.md`, "# Synthetic skill\n");
+  }
+  assert.equal(probe(legacy).status, "fail");
+  gitIn(store, "add", ".");
+  commitFixture(store);
+  assert.equal(probe(legacy).status, "ok");
+  assert.equal(probe(legacy, "2.5.0").status, "fail");
+  assert.equal(probe({ ...legacy, globalSkills: null }).status, "fail");
+  assert.equal(probe({ ...legacy, globalSkills: { changes: [] } }, "2.4.1", store).status, "ok");
+  for (const drift of [{ changes: [1] }, { failures: [1] }, { globalSkills: { changes: [1] } },
+    { notes: [] }, { notes: [...legacy.notes, { code: "other" }] }]) {
+    assert.equal(probe({ ...legacy, ...drift }).status, "fail");
+  }
+  for (const file of [".windsurf/workflows/openspec-apply.md", ".claude/commands/openspec/apply.md",
+    "openspec/AGENTS.md", "CLAUDE.md"]) {
+    await put(file, "<!-- OPENSPEC:START -->\n<!-- OPENSPEC:END -->");
+    assert.equal(probe(legacy).status, "fail", file);
+    await removeScratch(path.join(store, file.startsWith(".claude") ? ".claude" : file));
+  }
+  assert.equal(probe(legacy).status, "ok");
+  await write(store, route, pointer + "Run more commands\n");
+  assert.equal(probe(legacy).status, "fail");
+  await write(store, route, pointer);
+  const skill = path.dirname(path.join(store, target));
+  const moved = path.join(base, "moved-skill");
+  await rename(skill, moved);
+  await symlink(moved, skill, windows ? "junction" : "dir");
+  assert.equal(probe(legacy).status, "fail");
+  await fs.promises.unlink(skill);
+  await rename(moved, skill);
+  assert.equal(probe(legacy).status, "ok");
+  await rm(path.join(store, target));
+  assert.equal(probe(legacy).status, "fail");
+  await symlink(product, path.join(store, target), process.platform === "win32" ? "junction" : "dir");
+  assert.equal(probe(legacy).status, "fail");
+}
+
 fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant", async () => {
   const { supervisorReadiness } = await loadWiki("wiki-env-probe");
   const scratch = await realpath(await mkdtemp(path.join(tmpdir(), "supervisor-pin-")));
   const root = path.join(scratch, "product");
   try {
     await mkdir(root);
+    await checkReadinessRoots(supervisorReadiness, scratch);
     const marker = "<!-- openspec-minimum: 2.5.0 -->";
     const calls = [];
     const check = (options = {}, store) => supervisorReadiness(root, offlineOpenSpec(root, { ...options, calls }), store);
@@ -277,6 +380,7 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
     await mkdir(store);
     const stat = await lstat(personal, { bigint: true });
     const pin = { path: personal, device: String(stat.dev), inode: String(stat.ino), uid: String(stat.uid) };
+    const externalStart = calls.length;
     const inspect = (member, roots) => check({ config: roots ? { worksetRoots: roots } : {},
       worksets: [{ name: "private-name", members: [{ path: member }] }] }, store);
     assert.equal(inspect(root).status, "fail");
@@ -291,11 +395,11 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
       assert.doesNotMatch(JSON.stringify(result), /private-name|private-member|external-store|supervisor-pin-/);
     }
     assert.ok(calls.some(({ argv }) => argv.join(" ") === "workset list --json"));
-    for (const { argv, options } of calls) {
+    for (const [index, { argv, options }] of calls.entries()) {
       assert.equal(options.shell, false);
       assert.equal(options.env.OPENSPEC_NO_UPDATE_CHECK, "1");
       assert.ok(!argv.includes("--check") && !argv.includes("--force") && !argv.includes("open"));
-      if (argv.includes("update")) assert.equal(options.cwd, root);
+      if (argv.includes("update")) assert.equal(options.cwd, index < externalStart ? root : store);
     }
     await write(root, "AGENTS.md", marker + "\n" + marker);
     assert.equal(check({ version: "3.0.0" }).status, "fail");

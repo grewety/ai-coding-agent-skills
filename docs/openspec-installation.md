@@ -176,6 +176,12 @@ Check the project file separately.
 
 For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
 
+For read-only [Supervisor readiness](delivery-operations.md#supervisor-readiness),
+the product's missing policy and missing OpenSpec directory independently
+select the external store for minimum and preview checks. Only a verified
+2.4.1 legacy prompt caused solely by tracked Windsurf routes can pass this
+probe. Preserve the routes and all setup approval requirements.
+
 Non-interactive 2.4.1 init and update halt before discarding global edits.
 Inspect `globalSkills.changes` when present. An `edit` of `edited` or
 `unknown` requires review even with `asks: false`. Preserve the files and
