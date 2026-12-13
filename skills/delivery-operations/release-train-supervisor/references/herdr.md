@@ -82,7 +82,7 @@ operator's Core service and unrelated terminals running.
 Standalone Windows launch, integration, and native agent waits remain
 unqualified. With a verified independent attachment, inspect using
 `herdr.exe pane get $paneId` and `herdr.exe pane read $paneId`. For future
-qualification use the installed CLI's help for `tab create --cwd`,
+qualification use the installed CLI's help for `tab create --cwd ... --no-focus`,
 `pane run`, `pane send-text`, `pane send-keys`, and `agent wait --timeout`.
 PowerShell sets process environment with `$env:HERDR_AGENT = '<kind>'`;
 use `Start-Sleep -Seconds 2` only within a bounded, authorized monitor.
