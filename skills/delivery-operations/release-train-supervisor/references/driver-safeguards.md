@@ -15,12 +15,24 @@ Hold `mode: auto` until `lifecycle_sha256` matches the independently reviewed
 the exact valid action and trigger. Use the resolved configuration digest
 from a capable wiki `doctor` or `env-probe`.
 
-For `wiki-delivery-sync` 1.20.0 compatibility, resolve and normalize lifecycle
-blocks from presets first, then the project. Build `ordered` by sorting action
-names lexicographically, with values `{ instructions, title?, description? }`.
-Preserve trigger order in `triggers`, an array of `{ on, action, mode }`.
-`lifecycle_sha256` is the lowercase SHA-256 hex of the UTF-8 bytes of
-`JSON.stringify({ actions: ordered, triggers })`.
+Resolve `wiki-delivery-sync` 1.20.0 lifecycle blocks in preset order, then
+project order. Build `ordered` as an object map keyed by lexicographically
+sorted action IDs. Sort each action’s keys as `{ description?, instructions,
+title? }`. Preserve parsed strings and omit absent optional keys entirely,
+never inserting `null`.
+
+Keep `triggers` as an array of `{ action, mode, on }` in resolved order.
+Preserve link and `use` order in `links`. Use `{ repo, sha, use }` with
+trimmed `repo` and lowercase `sha`, or `{ path, use }` with forward slashes,
+leading `./` segments and trailing slashes removed, defaulting to `.`.
+
+Prepend `presets: links` only for nonempty links. `lifecycle_sha256` is the
+lowercase SHA-256 hex of the UTF-8 bytes of `JSON.stringify({ ...(links.length && { presets: links }), actions: ordered, triggers })`.
+
+For uninspected remote or missing presets, always require both
+`lifecycle_policy: trusted` and an explicitly matching
+`trusted_lifecycle_sha256` after independent review. A Decision Card cannot
+replace that pin.
 
 Read the reviewed `trusted_lifecycle_sha256` pin with `lifecycle_policy: trusted`
 from the wiki project's `PROJECT.md` frontmatter or gitignored `_meta/local.md`.

@@ -1,4 +1,5 @@
 import { fixtureTest } from "./test-shards.mjs";
+import { inspectPlanning } from "../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-briefs.mjs";
 import childProcess from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
@@ -17,6 +18,54 @@ import { testWaveTrain } from "./delivery-operations-wave-train.mjs";
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
 
+fixtureTest("Supervisor lifecycle digest matches wiki inspection with and without preset links", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "lifecycle-"));
+  try {
+    const dir = path.join(root, "openspec");
+    await mkdir(path.join(dir, "packs", "presets"), { recursive: true });
+    const lifecycle = {
+      actions: {
+        verify: { title: "Check", instructions: "Review café", description: "Offline" },
+        audit: { instructions: "Read" },
+      },
+      triggers: [{ on: "change.apply.before", action: "verify", mode: "auto" }],
+    };
+    const ordered = {
+      audit: { instructions: "Read" },
+      verify: { description: "Offline", instructions: "Review café", title: "Check" },
+    };
+    const triggers = [{ action: "verify", mode: "auto", on: "change.apply.before" }];
+    const check = async (presets, links) => {
+      await writeFile(path.join(dir, "config.yaml"), JSON.stringify({ lifecycle, presets }));
+      const bytes = JSON.stringify({ ...(links.length && { presets: links }), actions: ordered, triggers });
+      const expected = createHash("sha256").update(bytes, "utf8").digest("hex");
+      assert.equal(inspectPlanning(root).lifecycle.lifecycle_sha256, expected);
+      return expected;
+    };
+    await check(undefined, []);
+    await writeFile(path.join(dir, "packs", "presets", "local.yaml"), JSON.stringify({
+      lifecycle: {
+        actions: { watch: { instructions: "Observe" } },
+        triggers: [{ on: "change.create.before", action: "watch", mode: "suggest" }],
+      },
+    }));
+    ordered.watch = { instructions: "Observe" };
+    triggers.unshift({ action: "watch", mode: "suggest", on: "change.create.before" });
+    const expected = await check([
+      { path: ".\\packs/", use: ["local"] },
+      { repo: " example/repo ", sha: "A".repeat(40), use: ["remote"] },
+    ], [
+      { path: "packs", use: ["local"] },
+      { repo: "example/repo", sha: "a".repeat(40), use: ["remote"] },
+    ]);
+    const policy = { lifecycle_policy: "trusted" };
+    assert.match(inspectPlanning(root, policy).findings.join(), /uninspected preset/);
+    assert.deepEqual(inspectPlanning(root, { ...policy, trusted_lifecycle_sha256: expected }).findings, []);
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+  }
+});
+
 fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant", async () => {
   for (const file of ["SKILL.md", "references/driver-safeguards.md"]) {
     const source = await readFile(new URL("release-train-supervisor/" + file, skills), "utf8");
@@ -29,7 +78,7 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
     assert.match(rule, /Never self-pin/);
     assert.match(rule, /mode: suggest.{0,90}authorization/);
     assert.match(rule, /charter\.boundaries.{0,150}spend/);
-    assert.ok(rule.includes("JSON.stringify({ actions: ordered, triggers })"));
+    assert.ok(rule.includes("JSON.stringify({ ...(links.length && { presets: links }), actions: ordered, triggers })"));
     assert.match(rule, /trusted_lifecycle_sha256. pin with .lifecycle_policy: trusted.*PROJECT\.md. frontmatter or gitignored ._meta\/local\.md/);
   }
 

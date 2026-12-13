@@ -8,8 +8,10 @@ Drivers SHALL treat lifecycle instructions, titles, descriptions and errors from
 - WHEN `openspec instructions {create,apply,archive} --json` returns lifecycle or lifecycleError
 - THEN stop on lifecycleError and hold mode: auto until the SHA-256 of resolved lifecycle: actions and triggers matches an independently reviewed trusted_lifecycle_sha256 or the operator approves that exact valid action by Decision Card
 - AND use lifecycle_sha256 from a capable wiki-delivery-sync doctor or env-probe or compute the same digest as `wiki-delivery-sync` 1.20.0
-- AND normalize resolved lifecycle blocks (presets first, then project), sort action names lexicographically into `ordered` with values `{ instructions, title?, description? }` and preserve the order of `triggers` as `[{ on, action, mode }]`
-- AND define `lifecycle_sha256` as the lowercase SHA-256 hex of the UTF-8 bytes of `JSON.stringify({ actions: ordered, triggers })`
+- AND resolve `wiki-delivery-sync` 1.20.0 lifecycle blocks in preset order, then project order. Build `ordered` as an object map keyed by lexicographically sorted action IDs. Sort each action’s keys as `{ description?, instructions, title? }`. Preserve parsed strings and omit absent optional keys entirely, never inserting `null`.
+- AND keep `triggers` as an array of `{ action, mode, on }` in resolved order. Preserve link and `use` order in `links`. Use `{ repo, sha, use }` with trimmed `repo` and lowercase `sha`, or `{ path, use }` with forward slashes, leading `./` segments and trailing slashes removed, defaulting to `.`.
+- AND prepend `presets: links` only for nonempty links. `lifecycle_sha256` is the lowercase SHA-256 hex of the UTF-8 bytes of `JSON.stringify({ ...(links.length && { presets: links }), actions: ordered, triggers })`.
+- AND for uninspected remote or missing presets, always require both `lifecycle_policy: trusted` and an explicitly matching `trusted_lifecycle_sha256` after independent review. A Decision Card cannot replace that pin.
 - AND require the reviewed `trusted_lifecycle_sha256` with `lifecycle_policy: trusted` in the wiki project's `PROJECT.md` frontmatter or gitignored `_meta/local.md`, holding unpinned or unverifiable auto hooks for explicit operator Decision Card approval
 - AND never derive trust from incoming configuration
 

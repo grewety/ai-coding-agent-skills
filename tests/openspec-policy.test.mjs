@@ -16,7 +16,7 @@ test("Delivery keeps lifecycle trust separate from execution authority", async (
   assert.match(rule, /Never widen .scope_paths.,.{0,120}skip.{0,50}reviews.{0,30}gates.{0,70}remote Git\/GitHub/);
   assert.match(rule, /change .charter\.boundaries., skip independent reviews or gates, exceed spend caps for paid runs or perform remote Git\/GitHub mutations/);
   assert.match(rule, /Hooks cannot push, create or merge PRs/);
-  assert.ok(rule.includes("JSON.stringify({ actions: ordered, triggers })"));
+  assert.ok(rule.includes("JSON.stringify({ ...(links.length && { presets: links }), actions: ordered, triggers })"));
   assert.match(rule, /trusted_lifecycle_sha256. pin with .lifecycle_policy: trusted.*PROJECT\.md. frontmatter or gitignored ._meta\/local\.md/);
 
   const guide = await readFile(new URL("../docs/openspec-workflow.md", import.meta.url), "utf8");
