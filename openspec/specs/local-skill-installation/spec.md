@@ -230,3 +230,10 @@ The distribution SHALL expose core-only portable, Codex and Cursor selectors and
 
 - **WHEN** a client cannot honor an explicit selection
 - **THEN** the guide directs Codex and Cursor users to explicit package directories or supported bundle ZIPs for optional skills and distinguishes host delegation from qualified independent review
+
+### Requirement: Concise installation entry point
+The distribution SHALL provide a root README of at most 300 lines and 16,000 UTF-8 bytes with host installation, a first change, external store guidance and all nine skills in four bundles. It SHALL preserve the Claude Desktop installation anchor and link to specialized guides for version pins, executable recipes and role boundaries.
+
+#### Scenario: Check installation guidance offline
+- **WHEN** a candidate exceeds either README limit or omits a required companion pin or worker handoff reference in environment preparation
+- **THEN** local verification fails and identifies the affected document
