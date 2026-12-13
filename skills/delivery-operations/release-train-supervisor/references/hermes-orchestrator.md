@@ -39,8 +39,8 @@ Use the approved vault runtime directory containing `wiki.mjs` as `$wikiScripts`
 `node "$wikiScripts/scaffold-paths.mjs" verify-hermes --root "<vault>" --project "<key>" --json`
 
 Require exit zero and JSON `status` equal to `pass`. Use only the returned
-`profile` with that same canonical vault and requested project. The complete
-`hermes profile describe <profile>` line must match
+`profile` with that same canonical vault and requested project. Read `hermes profile describe <profile>` as a bare line or exactly one
+`Description:` field. Ignore unrelated metadata. The description must match
 `vault=<canonical-root> project=<key> repo=<owner/repository>` or
 `vault=<canonical-root> project=wiki`. Never infer a key from cwd or a model.
 A check grants no authority. Recheck on retries and binding changes.

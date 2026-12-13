@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { readBytes } from "./record-io.mjs";
 import { assertUnlinkedPath, readText, localGitEnv, sameNativePath, slugPattern } from "./lib.mjs";
@@ -580,14 +581,34 @@ export function wikiHermesProfile(body) {
   return profile;
 }
 
-function hermesExecutable() {
-  const name = process.platform === "win32" ? "hermes.exe" : "hermes";
-  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-    if (!path.isAbsolute(dir)) continue;
-    const file = path.join(dir, name);
-    if (statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+export function hermesExecutable(searchPath = process.env.PATH ?? "") {
+  const windows = process.platform === "win32";
+  for (const raw of searchPath.split(path.delimiter)) {
+    const dir = raw.replace(/^"(.*)"$/, "$1");
+    if (!path.isAbsolute(dir) || (windows && /[\\/]WindowsApps(?:[\\/]|$)/i.test(path.normalize(dir)))) continue;
+    const file = path.join(dir, windows ? "hermes.exe" : "hermes");
+    try {
+      if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+      if (!windows) accessSync(file, constants.X_OK);
+      return file;
+    } catch {
+      // Continue searching past inaccessible PATH entries.
+    }
   }
   throw new Error("Hermes unavailable");
+}
+
+function matchesDescription(stdout, expected, profile) {
+  if (typeof stdout !== "string") return false;
+  const text = stdout.replace(/\r?\n$/, "");
+  if (text === expected) return true;
+  const lines = text.split(/\r?\n/);
+  const descriptions = lines.filter(line => /^[ \t]*Description[ \t]*:/i.test(line));
+  if (descriptions.length !== 1 || /^[ \t]*Description:[ \t]+(.*)$/.exec(descriptions[0])?.[1] !== expected) return false;
+  return lines.every(line => {
+    const identity = /^[ \t]*Profile:[ \t]*(.*)$/i.exec(line);
+    return !identity || identity[1] === profile;
+  });
 }
 
 export function hermesReadiness({ vault, project, projects, body, verified, explicit, run }) {
@@ -603,7 +624,7 @@ export function hermesReadiness({ vault, project, projects, body, verified, expl
     const expected = `vault=${vault} project=${project}` + (wiki ? "" : ` repo=${binding.repository}`);
     const result = run(["profile", "describe", profile]);
     if (result.status === 0 && !result.error && !result.signal &&
-        result.stdout?.replace(/\r?\n$/, "") === expected) return { status: "pass", profile };
+        matchesDescription(result.stdout, expected, profile)) return { status: "pass", profile };
   } catch {
     // Never echo private descriptions or process errors in a readiness report.
   }
@@ -646,7 +667,7 @@ export function hermesRequest(argv, command) {
   return { status: "fail" };
 }
 
-if (import.meta.main) {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const result = hermesRequest(process.argv.slice(2));
   process.stdout.write(JSON.stringify(result) + "\n");
   if (result.status !== "pass") process.exitCode = 1;

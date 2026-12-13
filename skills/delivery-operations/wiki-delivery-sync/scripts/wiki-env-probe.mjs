@@ -681,9 +681,10 @@ export function envProbe(root, hooks = {}) {
     const wiki = index === 0;
     const checkoutVerified = wiki ? rootVerified : context.absolute(repository_root) &&
       attempt(() => repositoryState(repository_root, repository, repository_host)) === "verified";
-    const hermesSupervisor = local.state.bodyState === "unverified" ? { status: "fail" } :
+    const explicit = hooks.hermesProject === project_key;
+    const hermesSupervisor = local.state.bodyState === "unverified" ? { status: explicit ? "fail" : "skip" } :
       hermesReadiness({ vault: vault.root, project: project_key, projects: local.projects, body: local.body,
-        verified: rootVerified && local.state.present && checkoutVerified, explicit: hooks.hermesProject === project_key,
+        verified: rootVerified && local.state.present && checkoutVerified, explicit,
         run: args => directExecutable(inventory.hermes.path, context) &&
           context.run(inventory.hermes.path, args, { runtime: true }) });
     if (hermesSupervisor.status === "fail") verification.pendingActions.push(project_key + " verify Hermes Supervisor binding.");

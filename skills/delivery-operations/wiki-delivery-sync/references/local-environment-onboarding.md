@@ -6,12 +6,12 @@ For an adopted project, declare a higher minimum on one line in root AGENTS.md, 
 
 Keep the ignored, untracked `_meta/local.md` private. Upgrade all readers before adding the optional `hermes_profile: widget-lead` field to one product under `projects:` (or its canonical JSON equivalent). Older readers reject unknown fields. Keep `projects:` as the sole frontmatter key. For the repository-free wiki, optionally add one exact line `- wiki: vault-lead` under `## Async Decision Gate & Orchestrator` in the Markdown body. Use only lowercase letters, digits, hyphens and underscores, starting with a letter or digit, up to 64 characters. Never select `default`. Use a valid override when the repository basename cannot form a safe profile name.
 
-After separate provisioning and live qualification, check `hermes profile describe <profile>` privately. Its complete output must be a single operator-authored line, with literal spaces between fields and the exact native canonical vault path (including any spaces). Substitute the private values in these patterns.
+After separate provisioning and live qualification, check `hermes profile describe <profile>` privately. Use a single operator-authored description, either alone or in exactly one `Description:` field among metadata, with literal spaces between fields and the exact native canonical vault path (including any spaces). Substitute the private values in these patterns.
 
 - Product — `vault=<canonical-root> project=<key> repo=<owner/repository>`
 - Wiki — `vault=<canonical-root> project=wiki`
 
-From the vault run `node scripts/wiki.mjs env-probe --json` for read-only inventory. Each project's `hermesSupervisor` reports `pass`, `fail` or `skip`. Without configuration the version probe remains independent and no profile is queried. Only a pass supplies a profile. Resolve missing profiles, ambiguous declarations or mismatched identities privately and repeat the check.
+From the vault run `node scripts/wiki.mjs env-probe --json` for read-only inventory. Each project's `hermesSupervisor` reports `pass`, `fail` or `skip`. Without configuration the version probe remains independent and no profile is queried. An unverified private note still blocks wiki readiness. It skips implicit profile checks and fails explicit verification. Only a pass supplies a profile. Resolve missing profiles, ambiguous declarations or mismatched identities privately and repeat the check.
 
 Before dispatch, explicitly check one project with `node scripts/scaffold-paths.mjs verify-hermes --root "<vault>" --project "<key>" --json`. This read-only command also verifies conventions without an override, using `<repo-slug>-supervisor` from the exact repository basename or `wiki-supervisor` for key `wiki`. Require exit zero and a matching pass. Neither check grants dispatch or changes a profile.
 

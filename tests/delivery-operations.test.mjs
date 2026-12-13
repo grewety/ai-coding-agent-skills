@@ -1033,6 +1033,22 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     }
   });
 
+  await t.test("Hermes discovery handles quoted directories and skips store aliases and non-executables", async t => {
+    const { hermesExecutable } = await loadWiki("scaffold-paths");
+    const root = await scratch(t);
+    const alias = path.join(root, "WindowsApps");
+    const tools = path.join(root, "verified tools");
+    const name = process.platform === "win32" ? "hermes.exe" : "hermes";
+    for (const dir of [alias, tools]) {
+      await mkdir(dir);
+      await writeFile(path.join(dir, name), "", { mode: 0o755 });
+    }
+    if (process.platform !== "win32") await writeFile(path.join(root, name), "", { mode: 0o644 });
+    const first = process.platform === "win32" ? alias : root;
+    assert.throws(() => hermesExecutable(first), /Hermes unavailable/);
+    assert.equal(hermesExecutable([first, '"' + tools + '"'].join(path.delimiter)), path.join(tools, name));
+  });
+
   await t.test("Hermes director checks exact vault, project and repository before returning a profile", async t => {
     const { verifyHermes } = await loadWiki("scaffold-paths");
     const { vault, repo } = await repoPair(t);
@@ -1052,6 +1068,12 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     });
     assert.deepEqual(check("web", expected + "\r\n"), { status: "pass", profile: "alpha-supervisor" });
     assert.deepEqual(calls.pop(), ["profile", "describe", "alpha-supervisor"]);
+    assert.equal(check("web", "Profile: alpha-supervisor\r\nDescription:  " + expected + "\r\nOther: text\r\n").status, "pass");
+    for (const output of ["Description: " + expected + "\nDescription: " + expected,
+      "Other: " + expected + "\nDescription: unrelated", "Profile: alpha-supervisor\nOther: " + expected,
+      "Profile: default\nDescription: " + expected]) {
+      assert.equal(check("web", output).status, "fail");
+    }
     for (const bad of ["", expected + "x", expected.replace("team/", "other/"), expected.replace("web", "web2"),
       expected.replace(vault, vault + "-other"), expected.split(" repo")[0], expected + "\n" + expected,
       "warning: " + expected, "[auto] " + expected]) {
@@ -1112,7 +1134,12 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     await rename(binary("hermes"), binary("unavailable"));
     assert.deepEqual(observe().projects.map(p => p.hermesSupervisor.status), ["fail", "fail"]);
     await configure({ ...row, hermes_profile: "default" });
-    assert.equal(observe().projects[0].hermesSupervisor.status, "fail");
+    const unverified = observe();
+    assert.equal(unverified.localConfig.bodyState, "unverified");
+    assert.equal(unverified.verification.wikiCheckOk, false);
+    assert.equal(unverified.projects[0].hermesSupervisor.status, "skip");
+    assert.ok(!unverified.verification.pendingActions.some(action => /Hermes/.test(action)));
+    assert.equal(observe("wiki").projects[0].hermesSupervisor.status, "fail");
   });
 
   const { root, vault, repo } = await repoPair(t, "https://github.com/example/app.git");
