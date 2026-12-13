@@ -20,6 +20,8 @@ Place the shared helper in `tests/test-shards.mjs` to avoid an import cycle. Pre
 
 Apply the fallback to inherited fixture environments. For the delivery shell wrapper, enrich inherited values before merging bindings and bypass enrichment when bindings control PATH. Leave custom spawn environments authoritative. This avoids inferring intent from a copied PATH string.
 
+Enrich inherited PATH before the Windows Python UTF-8 adjustment so that adjustment preserves shell discovery. Keep `privateFixtureDirectory` unchanged. It invokes PowerShell by absolute path with an explicit directory binding and needs no shell fallback.
+
 ## Risks / Trade-offs
 
 An ambient shell can conceal a regression. Exercise synthetic Git layouts and an isolated Windows child with Git on PATH and no existing shell. Cover explicit overrides, missing executables, repeated application and unchanged parent state. Keep existing shard assertions intact. Revert the local helper and caller changes together if discovery alters tool precedence.

@@ -169,7 +169,31 @@ export function registerFixtureShard() {
   pendingFixtures.length = 0;
 }
 
+export function regularFile(file) {
+  try {
+    return lstatSync(file, { throwIfNoEntry: false })?.isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function testChildEnvironment(env, platform = process.platform, exists = regularFile) {
+  if (platform !== "win32") return env;
+  const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
+  if (!key || !env[key]) return env;
+  const win = path.win32;
+  const dirs = env[key].split(";").map(dir => dir.trim().replace(/^"(.*)"$/, "$1")).filter(win.isAbsolute);
+  if (dirs.some(dir => exists(win.join(dir, "sh.exe")))) return env;
+  const git = dirs.find(dir => exists(win.join(dir, "git.exe")));
+  if (!git) return env;
+  const root = win.normalize(git).replace(/\\(?:(?:mingw(?:32|64)\\)?bin|cmd)\\?$/i, "");
+  const additions = [win.join(root, "usr", "bin"), win.join(root, "bin")]
+    .filter(dir => exists(win.join(dir, "sh.exe")));
+  return additions.length ? { ...env, [key]: [env[key], ...additions].join(";") } : env;
+}
+
 export function spawnFixtureSync(executable, args, { input, encoding, ...options } = {}) {
+  if (process.platform === "win32" && options.env == null) options.env = testChildEnvironment(process.env);
   const nativePython = process.platform === "win32" && executable === "python3";
   const command = nativePython ? "python" : executable;
   if (nativePython) options.env = { ...(options.env ?? process.env), PYTHONUTF8: "1" };

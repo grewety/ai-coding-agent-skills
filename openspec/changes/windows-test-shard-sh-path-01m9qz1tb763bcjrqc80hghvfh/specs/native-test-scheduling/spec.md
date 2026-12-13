@@ -6,7 +6,7 @@ The shard launcher and direct synchronous fixtures SHALL share a Windows PATH fa
 
 #### Scenario: Git supplies a missing shell
 - **WHEN** a Windows shard child or direct fixture inherits a PATH containing Git for Windows but no resolvable `sh.exe`
-- **THEN** the helper appends only missing standard Git directories from `bin` and `usr\bin` that supply the shell
+- **THEN** the helper appends only missing Git directories that contain `sh.exe`, in the order `usr\bin` followed by `bin`
 - **AND** a direct delivery operations fixture with additional bindings can run `sh` without the shard launcher
 
 #### Scenario: Explicit tool isolation
