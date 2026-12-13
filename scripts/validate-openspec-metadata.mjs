@@ -53,6 +53,45 @@ function yamlMapping(source, relative) {
   return doc;
 }
 
+const nonempty = value => typeof value === "string" && value.length > 0;
+const boolean = value => typeof value === "boolean";
+const kebabId = value => nonempty(value) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
+const changeFields = {
+  schema: nonempty,
+  preset: nonempty,
+  goal: nonempty,
+  affected_areas: value => Array.isArray(value) && value.every(nonempty),
+  initiative: value => value && Object.keys(value).length === 2 && kebabId(value.store) && kebabId(value.id),
+  skip_specs: boolean,
+  retire_capabilities: boolean,
+  created(value) {
+    if (!nonempty(value) || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(value);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  },
+};
+
+function changeMetadata(source, relative, requireIssue) {
+  const config = yamlMapping(source, relative);
+  requireThat(!config.has("issue"), `${relative}: OpenSpec 2.4+ rejects top-level 'issue:'. Use 'x-issue:' instead.`);
+  requireThat(config.has("schema") || config.has("preset"), `${relative}: schema or preset is required`);
+  const data = config.toJS();
+  for (const { key } of config.contents.items) {
+    requireThat(isScalar(key) && typeof key.value === "string", `${relative}: expected string keys`);
+    const field = key.value;
+    if (Object.hasOwn(changeFields, field)) {
+      requireThat(changeFields[field](data[field]), `${relative}: invalid ${field}`);
+    } else {
+      requireThat(/^x-\S+$/.test(field), `${relative}: unknown field ${field}`);
+    }
+  }
+  if (requireIssue && config.has("x-issue")) {
+    const issue = data["x-issue"];
+    requireThat(Number.isSafeInteger(issue) && issue > 0, `${relative}: invalid x-issue`);
+  }
+  return data;
+}
+
 function validateScenarioBullets(source, relative) {
   let fence;
   let inScenario = false;
@@ -96,6 +135,9 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
   const resolvedRoot = await realpath(root);
   const files = [];
   const locations = new Map();
+  const changes = new Map();
+  const removals = [];
+  const currentSpecs = new Map();
   const claim = (identity, relative) => locations.set(identity, [...(locations.get(identity) ?? []), relative]);
   async function readText(file, relative) {
     try { return decoder.decode(await read(file)); }
@@ -150,6 +192,20 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
     const absolute = path.join(resolvedRoot, relative);
     const stat = await lstat(absolute);
     requireThat(!stat.isSymbolicLink(), `Symlinked source: ${relative}`);
+    const activePath = /^openspec\/changes\/(?!archive\/)([^/]+)\/(.+)$/.exec(relative);
+    const tail = activePath?.[2];
+    if (tail === ".openspec.yaml") {
+      requireThat(stat.isFile(), `Not a regular file: ${relative}`);
+      changes.set(activePath[1], changeMetadata(await readText(absolute, relative), relative, requireIssue));
+      return;
+    }
+    if (tail?.startsWith("specs/")) {
+      requireThat(!changes.get(activePath[1])?.skip_specs, `${relative}: skip_specs: true conflicts with files under specs/`);
+      if (!stat.isDirectory()) requireThat(/^specs\/.+\/spec\.md$/.test(tail), `${relative}: unread delta file`);
+    } else if (tail) {
+      requireThat(tail !== "specs" || stat.isDirectory(), `${relative}: expected specs directory`);
+      requireThat(!/\/(?:\.openspec\.yaml|proposal\.md)$/.test(tail), `${relative}: nested change directory`);
+    }
     if (stat.isDirectory()) {
       const active = /^openspec\/changes\/([^/]+)$/.exec(relative);
       if (active && active[1] !== "archive") {
@@ -166,11 +222,6 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
       for (const name of (await readdir(absolute)).sort()) await walk(`${relative}/${name}`);
       return;
     }
-    if (/^openspec\/changes\/(?!archive\/)[^/]+\/\.openspec\.yaml$/.test(relative)) {
-      const config = yamlMapping(await optionalText(relative), relative);
-      requireThat(!config.has("issue"), `${relative}: OpenSpec 2.4+ rejects top-level 'issue:'. Use 'x-issue:' instead.`);
-      return;
-    }
     let expected = artifactAt(relative);
     if (!expected && relative.endsWith("/adr.md") && artifactAt(relative, true)?.artifact === "adr") {
       expected = await nativeAdr(relative);
@@ -183,6 +234,9 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
     if (expected.artifact === "delta-spec") {
       requireThat(!/^\uFEFF?---(?:\r?\n|$)/.test(source), `${relative}: delta spec must not have frontmatter by repository policy`);
       requireThat(source.trim(), `${relative}: empty delta spec`);
+      if (!relative.startsWith(archivePrefix) && /^##[ \t]+removed requirements\b/im.test(source)) {
+        removals.push({ ...expected, relative, source });
+      }
       files.push(relative);
       return;
     }
@@ -201,9 +255,20 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
       requireThat(!requireIssue || relative.startsWith("openspec/changes/archive/") || issue !== null, `${relative}: github_issue is required before approval`);
     }
     requireThat(source.slice(frontmatter[0].length).trim(), `${relative}: empty Markdown body`);
+    if (expected.artifact === "spec") currentSpecs.set(expected.capability, source);
     files.push(relative);
   }
   await walk("openspec");
+  for (const { capability, change, relative, source } of removals) {
+    const current = currentSpecs.get(capability);
+    if (!current) continue;
+    const { projectSpec } = await import("./project-openspec-spec.mjs");
+    try {
+      projectSpec(current, source, change, capability, { retireCapabilities: changes.get(change)?.retire_capabilities });
+    } catch (error) {
+      throw new Error(`${relative}: ${error.message}`, { cause: error });
+    }
+  }
   // One identity, one location: an active change and its dated archive (or two dated
   // archives) would otherwise be validated as two independent changes. Empty directories
   // claim the identity too, because an interrupted move leaves them behind.

@@ -294,14 +294,108 @@ function copyDependencies(source, destination, entries) {
   }
 }
 
-export function createWorktree({
-  repo: repoInput, worktree: worktreeInput, branch, base = "main", skipFf = false, linkNodeModules,
+const localDirectory = "openspec/.local";
+const bindingName = "store-checkout.yaml";
+const bindingLimit = 64 * 1024;
+const handoff = () => import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs");
+
+function bindingFile(project) {
+  const file = path.join(project, localDirectory, bindingName);
+  const info = checkedPath(file, { allowMissing: true });
+  if (!info) return;
+  if (!info.isFile() || info.nlink !== 1) throw new Error("Expected a regular private store binding");
+  return file;
+}
+
+async function readBinding(paths, project, file) {
+  const { readClosed } = await handoff();
+  const { parseDocument } = await import("yaml");
+  const doc = parseDocument(new TextDecoder("utf-8", { fatal: true }).decode(await readClosed(file, bindingLimit)));
+  if (doc.errors.length || doc.warnings.length) throw new Error("Invalid store binding YAML");
+  const data = doc.toJS({ maxAliasCount: 0 });
+  if (![data?.store, data?.project, data?.path].every(value => typeof value === "string" && value.trim()) ||
+      data.version !== undefined && data.version !== 1) throw new Error("Invalid store binding");
+  if (data.project !== realpathSync.native(project)) throw new Error("Store binding project mismatch");
+  const store = data.path;
+  if (!path.isAbsolute(store) || store !== path.resolve(store) || !checkedPath(store).isDirectory() ||
+      store !== realpathSync.native(store) ||
+      [paths.repo, paths.worktree].some(root => within(root, store) || within(store, root))) {
+    throw new Error("Expected a canonical external store directory");
+  }
+  return data;
+}
+
+async function propagateBinding(paths, binding) {
+  const { worktree } = paths;
+  const { writeClosed } = await handoff();
+  const { stringify } = await import("yaml");
+  const source = stringify({ version: 1, store: binding.store, path: binding.path, project: realpathSync.native(worktree) });
+  if (Buffer.byteLength(source) > bindingLimit) throw new Error("Oversized linked store binding");
+  const parent = path.join(worktree, "openspec");
+  if (!checkedPath(parent, { allowMissing: true })) mkdirSync(parent);
+  const local = path.join(parent, ".local");
+  mkdirSync(local, { mode: 0o700 });
+  await writeClosed(path.join(local, ".gitignore"), "*\n");
+  await writeClosed(path.join(local, bindingName), source);
+}
+
+async function bindingCleanup(paths, file) {
+  const { worktree } = paths;
+  const local = path.dirname(file);
+  const ignore = path.join(local, ".gitignore");
+  const pair = [file, ignore];
+  const snapshot = new Map(pair.map(name => {
+    const info = checkedPath(name, { bigint: true });
+    if (!info.isFile() || info.nlink !== 1n) throw new Error("Unexpected local store binding entry");
+    return [name, removalIdentity(info)];
+  }));
+  const binding = await readBinding(paths, worktree, file);
+  const { readClosed } = await handoff();
+  if (binding.version !== 1 || Object.keys(binding).length !== 4 ||
+      readdirSync(local).length !== 2 || !(await readClosed(ignore, 2)).equals(Buffer.from("*\n"))) {
+    throw new Error("Unexpected local store binding contents");
+  }
+  if (git(worktree, "ls-files", "-z", "--", localDirectory) ||
+      git(worktree, "ls-tree", "-z", "HEAD", "--", localDirectory)) {
+    throw new Error("Local store binding is tracked");
+  }
+  return inventory => {
+    if (pair.some(name => inventory.get(name) !== snapshot.get(name)) || readdirSync(local).length !== 2) {
+      throw new Error("Local store binding changed before retirement");
+    }
+    for (const name of pair) {
+      if (removalIdentity(checkedPath(name, { bigint: true })) !== snapshot.get(name)) {
+        throw new Error("Local store binding changed before unlink");
+      }
+      unlinkSync(name);
+      inventory.delete(name);
+    }
+    for (const directory of [local, path.dirname(local)]) {
+      if (removalIdentity(checkedPath(directory, { bigint: true })) !== inventory.get(directory)) {
+        throw new Error("Local store directory changed before removal");
+      }
+      if (readdirSync(directory).length) break;
+      rmdirSync(directory);
+      inventory.delete(directory);
+    }
+  };
+}
+
+// Keep unbound calls synchronous and load YAML and closed I/O only for dedicated stores.
+export function createWorktree(options) {
+  const paths = lifecyclePaths(options.repo, options.worktree, true);
+  const file = bindingFile(paths.repo);
+  if (!file) return createCheckout(options, paths);
+  return readBinding(paths, paths.repo, file).then(binding => createCheckout(options, paths, binding));
+}
+
+function createCheckout({
+  branch, base = "main", skipFf = false, linkNodeModules,
   copyNodeModules = false, runHooks = false, ...hookOptions
-}) {
+}, paths, binding) {
   if (copyNodeModules && linkNodeModules !== undefined) {
     throw new Error("--copy-node-modules is mutually exclusive with --link-node-modules and --no-link-node-modules");
   }
-  const paths = lifecyclePaths(repoInput, worktreeInput, true);
   const { repo, worktree } = paths;
   const hooks = runHooks ? loadHooks(repo, worktree, hookOptions) : null;
   clean(repo);
@@ -321,6 +415,9 @@ export function createWorktree({
   }
   clean(repo);
   const commit = resolveBase();
+  if (binding && git(repo, "ls-tree", "-z", commit, "--", localDirectory)) {
+    throw new Error("Worktree base already contains a local store directory");
+  }
   if (target && git(repo, "ls-tree", "-z", commit, "--", "node_modules")) {
     throw new Error("Worktree base already contains node_modules");
   }
@@ -338,10 +435,16 @@ export function createWorktree({
         { cause: error });
     }
   }
-  const hook = hooks && invokeHook(hooks, "after_create",
-    { ...hookOptions, worktree, branch: linkedBranch(paths, branch) });
-  return { ok: true, action: "create", repo, worktree, branch, ...(hook && { hook }),
-    linkedNodeModules: Boolean(target) && !copyNodeModules, copiedNodeModules: copyNodeModules };
+  const finish = () => {
+    const hook = hooks && invokeHook(hooks, "after_create",
+      { ...hookOptions, worktree, branch: linkedBranch(paths, branch) });
+    return { ok: true, action: "create", repo, worktree, branch, ...(hook && { hook }),
+      ...(binding && { propagatedStoreBinding: true }),
+      linkedNodeModules: Boolean(target) && !copyNodeModules, copiedNodeModules: copyNodeModules };
+  };
+  if (!binding) return finish();
+  linkedBranch(paths, branch);
+  return propagateBinding(paths, binding).then(finish);
 }
 
 function packageWitness(target, allowMissing = false) {
@@ -473,6 +576,15 @@ export function retireWorktree({
     hook = invokeHook(loadHooks(repo, worktree, hookOptions), "before_remove", { ...hookOptions, worktree, branch });
     linkedBranch(paths, branch);
   }
+  const finish = cleanup => retireCheckout(paths, { branch, skipFf, deleting, forceBranch, removeCopiedNodeModules,
+    unlink, remove, removeDirectory, wait, hook, cleanup });
+  const file = bindingFile(worktree);
+  return file ? bindingCleanup(paths, file).then(finish) : finish();
+}
+
+function retireCheckout(paths, { branch, skipFf, deleting, forceBranch, removeCopiedNodeModules,
+  unlink, remove, removeDirectory, wait, hook, cleanup }) {
+  const { repo, worktree } = paths;
   const link = path.join(worktree, "node_modules");
   const info = exists(link);
   const copied = Boolean(info && removeCopiedNodeModules && info.isDirectory() && checkedPath(link).isDirectory());
@@ -510,6 +622,10 @@ export function retireWorktree({
   const containedLinks = [];
   const inventory = new Map([[worktree, removalIdentity(checkedPath(worktree, { bigint: true }))]]);
   checkRemovalTree(worktree, { link: copied ? null : link, worktree, copiedRoot: copied ? link : null, containedLinks, inventory });
+  if (cleanup) {
+    cleanup(inventory);
+    clean(worktree, Boolean(info));
+  }
   if (copied) {
     for (const file of containedLinks) unlinkSync(file);
     if (!checkedPath(link).isDirectory()) throw new Error("Worktree node_modules changed before removal");
@@ -574,10 +690,10 @@ async function main(argv) {
     await prepareReader();
   }
   const result = action === "create"
-    ? createWorktree({ ...shared, base: values.base, linkNodeModules: values["link-node-modules"],
+    ? await createWorktree({ ...shared, base: values.base, linkNodeModules: values["link-node-modules"],
       copyNodeModules: values["copy-node-modules"] })
     : action === "hook" ? runWorktreeHook({ ...shared, stage: values.stage })
-    : retireWorktree({ ...shared, deleteBranch: values["delete-branch"], forceBranch: values["force-branch"],
+    : await retireWorktree({ ...shared, deleteBranch: values["delete-branch"], forceBranch: values["force-branch"],
       removeCopiedNodeModules: values["remove-copied-node-modules"] });
   if (values.json) return console.log(formatResult(result));
   const hook = action === "hook" ? result : result.hook;
