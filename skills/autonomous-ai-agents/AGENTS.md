@@ -36,7 +36,8 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 - The optional worktree review runner owns cross-family client selection, native
   write-denial probes, workspace integrity readback and its single-run receipt.
   Protected review admission and replay continue to use their pinned packet route.
-- The packaged native review supervisor owns Windows extended-length paths and
+- The packaged native review supervisor owns bounded helper failure diagnostics,
+  Windows Job membership checks and extended-length paths. It
   forwards cancellation through the native settlement protocol for every supported
   review transport and deadline. It also owns archive relocation and citation checks, native worktree launch input and
   the attribute-sensitive Git diff cache used by review input preparation.
@@ -80,7 +81,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 ## Verification
 
-Autonomous Implementation Review 0.38.24 ships in `autonomous-orchestration` 1.28.24. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
+Autonomous Implementation Review 0.38.25 ships in `autonomous-orchestration` 1.28.25. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
 
 Run `npm test` and `npm run build`. Verify that the reviewer ships at most 45
 files, every script is at most 50,000 bytes (warn at 46,000), and `SKILL.md` is at most 5,500 characters.

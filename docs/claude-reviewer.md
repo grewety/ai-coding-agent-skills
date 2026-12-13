@@ -33,7 +33,12 @@ The runner checks the worktree before and after launch and accepts only a strict
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.38.24 from the optional `autonomous-orchestration` 1.28.24 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.38.25 from the optional `autonomous-orchestration` 1.28.25 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+
+Windows native help probes recheck incomplete Job membership snapshots within
+the existing deadline. Help requires a zero exit and confirmed settlement.
+For `supervisor-failed`, inspect the cause, helper status, signal, stderr byte
+count and any native error number. Raw helper output stays private.
 
 If a native version, help or parser probe fails its settlement check, the error
 reports the supervisor outcome, quiescence, exit code and any signal. Captured

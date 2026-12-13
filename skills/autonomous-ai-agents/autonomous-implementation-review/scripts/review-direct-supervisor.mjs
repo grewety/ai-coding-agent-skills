@@ -15,6 +15,7 @@ export { auditClaudeStream, boundModel, codexFinalMessage, codexThread, evidence
 const helper = fileURLToPath(new URL("./review-direct-supervisor.py", import.meta.url));
 const stdoutLimit = 4 * 1024 * 1024;
 const stderrLimit = 128 * 1024;
+const responseLimit = Math.ceil((stdoutLimit + stderrLimit) * 4 / 3) + 8192;
 export const reviewBackends = Object.freeze({ linux: "linux-subreaper", win32: "windows-job", darwin: "macos-no-fork" });
 export const unavailableProcess = Object.freeze({ code: null, signal: null, outcome: "supervisor-failed", quiescent: false });
 const helperEnv = () => process.platform === "win32" ? { SystemRoot: process.env.SystemRoot } : { PATH: "/usr/bin:/bin" };
@@ -56,12 +57,53 @@ export async function observeSupervisor(python, excluded) {
     args: ["-I", "-B", "-c", "import sys; sys.stdout.write('review-supervisor')"], env: helperEnv(), input: "" },
   { cwd: process.platform === "win32" ? process.env.SystemRoot : "/", timeoutMs: 3000, noFork });
   need(probe.code === 0 && probe.outcome === "exit" && probe.quiescent && probe.stdout.toString() === "review-supervisor",
-    "Native reviewer supervisor could not establish initial process control and settlement");
+    "Native reviewer supervisor could not establish initial process control and settlement" +
+    (probe.diagnostic ? " " + JSON.stringify(probe.diagnostic) : ""));
   need(pin() === executableSha256, "Native supervisor executable changed during its probe");
   return { backend: reviewBackends[process.platform], executableSha256 };
 }
 
-export async function superviseReview(python, launch, { cwd, timeoutMs, signal, noFork = false },
+// Shim discovery shares the Python helper verbatim. Adapt only the Windows
+// metadata liveness callback inside the original Job and settlement loop.
+export const windowsMetadataSupervisor = String.raw`
+import importlib.util
+import json
+import os
+import sys
+
+def load_supervisor(filename):
+    spec = importlib.util.spec_from_file_location("review_supervisor", filename)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    supervise = helper.supervise
+
+    def supervise_metadata(request, canceled, spawn, active, kill, **options):
+        def pending(worker):
+            try:
+                return active(worker)
+            except OSError as error:
+                # ERROR_MORE_DATA or an incomplete process list during exit.
+                # Only a later complete observation may establish settlement.
+                if getattr(error, "winerror", None) == 234 or error.args == ("Incomplete Windows Job process ID list",):
+                    return True
+                raise
+
+        return supervise(request, canceled, spawn, pending, kill, **options)
+
+    helper.supervise = supervise_metadata
+    return helper
+
+if __name__ == "__main__":
+    sys.argv.pop(0)
+    try:
+        load_supervisor(sys.argv[0]).main()
+    except (OSError, ValueError, AttributeError, RuntimeError) as error:
+        print(json.dumps(dict(error=type(error).__name__, winerror=getattr(error, "winerror", None),
+                              errno=getattr(error, "errno", None))), flush=True)
+        os._exit(1)
+`;
+
+export async function superviseReview(python, launch, { cwd, timeoutMs, signal, noFork = false, metadata = false },
   { start = spawn, script = helper, platform = process.platform } = {}) {
   const maximum = platform === "win32" || platform === "linux" ? 1800000 : 600000;
   need(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= maximum, "Invalid reviewer wall-clock bound");
@@ -75,10 +117,21 @@ export async function superviseReview(python, launch, { cwd, timeoutMs, signal, 
     env, timeoutMs, stdoutLimit, stderrLimit, noFork,
     input: Buffer.from(input).toString("base64") };
   return new Promise((resolve) => {
-    const child = start(supervisorScriptPath(python, platform), ["-I", "-B", supervisorScriptPath(script, platform)], {
-      cwd: nativeCwd, env: helperEnv(),
-      windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
-    });
+    let stderrBytes = 0;
+    const fail = (cause, status = null, signal = null, detail = {}) =>
+      resolve({ ...emptyCapture(), diagnostic: { cause, status, signal, stderrBytes, ...detail } });
+    const spawnFailure = (error) => fail("spawn", null, null,
+      typeof error?.code === "string" && /^[A-Z0-9_]{1,32}$/.test(error.code) ? { error: error.code } : {});
+    let child;
+    try {
+      const bootstrap = metadata && platform === "win32" ? ["-c", windowsMetadataSupervisor] : [];
+      child = start(supervisorScriptPath(python, platform), ["-I", "-B", ...bootstrap, supervisorScriptPath(script, platform)], {
+        cwd: nativeCwd, env: helperEnv(),
+        windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
+      });
+    } catch (error) {
+      return spawnFailure(error);
+    }
     const chunks = [];
     let bytes = 0;
     const cancel = () => {
@@ -86,21 +139,52 @@ export async function superviseReview(python, launch, { cwd, timeoutMs, signal, 
     };
     // The native helper owns termination and settlement. A wedged helper can
     // never hold the orchestrator indefinitely or establish quiescence.
-    const watchdog = setTimeout(() => child.kill("SIGKILL"), timeoutMs + 15000);
+    let expired = false;
+    const watchdog = setTimeout(() => {
+      expired = true;
+      child.kill("SIGKILL");
+    }, timeoutMs + 15000);
     watchdog.unref();
     child.stdin.on("error", () => {}); // close below supplies the authoritative terminal observation.
     child.stdout.on("data", (chunk) => {
       bytes += chunk.length;
-      if (bytes > Math.ceil((stdoutLimit + stderrLimit) * 4 / 3) + 8192) cancel();
+      if (bytes > responseLimit) cancel();
       else chunks.push(chunk);
     });
-    child.on("error", () => resolve(emptyCapture()));
-    child.on("close", (code) => {
+    // Tracebacks can include private paths or input. Only count stderr and
+    // expose allowlisted fields from the helper's small error envelope.
+    child.stderr?.on("data", (chunk) => { stderrBytes += chunk.length; });
+    let pipeFailure;
+    for (const stream of ["stdout", "stderr"]) {
+      child[stream]?.on("error", () => {
+        pipeFailure = stream;
+        cancel();
+      });
+    }
+    child.on("error", (error) => expired ? fail("watchdog") : spawnFailure(error));
+    child.on("close", (code, helperSignal = null) => {
       clearTimeout(watchdog);
       signal?.removeEventListener("abort", cancel);
       child.stdin.end();
+      if (expired) return fail("watchdog", code, helperSignal);
+      if (code !== 0 || helperSignal !== null) {
+        const detail = {};
+        if (bytes > 0 && bytes <= 512) {
+          try {
+            const info = parseStrictJson(Buffer.concat(chunks));
+            if (["OSError", "PermissionError", "FileNotFoundError", "ValueError", "AttributeError", "RuntimeError"].includes(info.error)) {
+              detail.error = info.error;
+              for (const key of ["winerror", "errno"]) {
+                if (Number.isSafeInteger(info[key])) detail[key] = info[key];
+              }
+            }
+          } catch { /* Exit status remains authoritative without a valid envelope. */ }
+        }
+        return fail("helper-exit", code, helperSignal, detail);
+      }
+      if (pipeFailure) return fail("helper-pipe", code, helperSignal, { stream: pipeFailure });
+      if (bytes > responseLimit) return fail("response-limit", code);
       try {
-        need(code === 0, "Native supervisor failed");
         const result = parseStrictJson(Buffer.concat(chunks));
         fields(result, ["code", "signal", "outcome", "quiescent", "stdout", "stderr"], "supervisor result");
         need(["exit", "timeout", "canceled", "capture-quota", "surviving-descendants"].includes(result.outcome) &&
@@ -116,7 +200,7 @@ export async function superviseReview(python, launch, { cwd, timeoutMs, signal, 
         }
         resolve({ ...result, ...captures });
       } catch {
-        resolve(emptyCapture());
+        fail("invalid-response", code);
       }
     });
     child.stdin.write(JSON.stringify(payload) + "\n");
