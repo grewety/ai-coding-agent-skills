@@ -11,7 +11,7 @@ A director can dispatch several projects from one vault. The shared working dire
 
 ## What Changes
 
-Support `hermes_profile` per product and top-level `wiki_hermes_profile` in private bindings. Wire the trusted check into `node scripts/wiki.mjs env-probe --json` and require matching evidence for the selected vault and project before one-shot chat.
+Support `hermes_profile` per product and an optional `- wiki: <profile>` line under `## Async Decision Gate & Orchestrator` in the private note body. Wire the trusted check into `node scripts/wiki.mjs env-probe --json` and require matching evidence for the selected vault and project before one-shot chat.
 
 ## Capabilities
 
@@ -63,8 +63,8 @@ Step A ends with one validated plan-only draft commit and private handover. The 
   "nonGoals": ["No live dispatch, profile provisioning, host changes, new dependencies, publication or integration."],
   "adaptableAssumptions": ["The fixed hermes-supervisor example can be replaced while retaining all governance overrides."],
   "acceptance": [
-    "Both binding formats support safe overrides. Shared-vault projects, repeated keys across vaults and the repository-free wiki select the correct verified profile.",
-    "env-probe --json verifies configured product and wiki overrides or explicit Hermes selection. Missing profiles, default and missing or mismatched tokens block dispatch. Unconfigured agy and codex report skip with zero Hermes subprocesses.",
+    "Keep projects as the only frontmatter key. Both formats support per-product overrides and the Markdown body carries the wiki override. Shared-vault projects, repeated keys across vaults and the repository-free wiki select the correct verified profile.",
+    "env-probe --json verifies configured product and wiki overrides or explicit Hermes selection. Missing profiles, default and missing or mismatched tokens block dispatch. Unconfigured agy and codex report skip with zero Supervisor profile or dispatch calls, preserving tools.hermes --version inventory.",
     "The playbook consumes the checked result in the exact one-shot chat argv. Package pins, starter bytes and operator guidance agree. All gates and independent exact-candidate review pass."
   ],
   "gates": [

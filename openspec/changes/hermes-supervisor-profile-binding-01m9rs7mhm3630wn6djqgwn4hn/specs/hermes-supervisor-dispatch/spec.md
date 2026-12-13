@@ -6,12 +6,22 @@ Ensure a Hermes director checks the identity of the Supervisor receiving a priva
 
 ### Requirement: Resolve the selected private binding
 
-Trusted code SHALL use the verified canonical vault root and explicit project key together. It SHALL accept an optional safe `hermes_profile` string in both supported private binding formats and preserve existing repository validation. `readBindings()` SHALL retain its product-only array return shape. Private `_meta/local.md` SHALL accept an optional top-level `wiki_hermes_profile` independently of per-product overrides.
+Trusted code SHALL use the verified canonical vault root and explicit project key together. `readBindings()` SHALL preserve repository validation, its product array and `projects:` as the sole frontmatter key in `_meta/local.md`, accepting a safe optional `hermes_profile` per product in both formats. Only the Markdown section `## Async Decision Gate & Orchestrator` SHALL supply the optional `- wiki: <profile>` override.
 
 #### Scenario: Private wiki override coexists with product bindings
 
-- **WHEN** a vault sets `wiki_hermes_profile` to `vault-lead` and has two registered products
+- **WHEN** a vault includes `- wiki: vault-lead` in the designated body section and has two registered products
 - **THEN** the wiki candidate is `vault-lead` and `readBindings()` still returns only the two products with their own settings
+
+#### Scenario: Ambiguous wiki override
+
+- **WHEN** the designated section contains duplicate or malformed wiki declarations
+- **THEN** wiki dispatch fails closed without using the default convention
+
+#### Scenario: Unrelated body text
+
+- **WHEN** a wiki line appears only in another section
+- **THEN** it neither enables Hermes supervision nor changes the `wiki-supervisor` convention
 
 #### Scenario: Two projects share a working directory
 
@@ -30,7 +40,7 @@ Trusted code SHALL use the verified canonical vault root and explicit project ke
 
 ### Requirement: Verify configured Hermes supervision before use
 
-The preflight SHALL run `hermes profile describe <profile>` only for a selected binding with `hermes_profile` or an explicit Hermes Supervisor selection. It SHALL require a successful, unambiguous plain-text description with exact vault and project tokens and the full owner/repository token for a repository-backed project.
+The preflight SHALL run `hermes profile describe <profile>` only for a selected product with `hermes_profile`, a wiki with the designated body override or an explicit Hermes Supervisor selection. It SHALL require a successful, unambiguous plain-text description with exact vault and project tokens and the full owner/repository token for a repository-backed project.
 
 #### Scenario: Environment probe verifies configured routes
 
@@ -42,7 +52,8 @@ The preflight SHALL run `hermes profile describe <profile>` only for a selected 
 
 - **WHEN** an agy or Codex route has no selected Hermes configuration, even if another project has an override
 - **THEN** the JSON result for that route is `skip` and absence of Hermes does not fail the route
-- **AND** on a wholly unconfigured host there are zero Hermes subprocess calls, including CLI inventory checks
+- **AND** that route makes zero Supervisor profile or dispatch calls (`hermes profile describe` or `hermes chat`)
+- **AND** the existing `tools.hermes` inventory still probes `hermes --version` when available without enabling supervision
 
 #### Scenario: A different vault uses the same key
 
