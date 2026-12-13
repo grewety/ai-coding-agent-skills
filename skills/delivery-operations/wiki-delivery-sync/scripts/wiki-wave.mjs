@@ -541,13 +541,16 @@ export function renderRotationPrompt(handover, options = {}) {
       `deadline: ${deadline}; waves: ${wavesRemaining}; max_wall_h: ${maxWallHours};`,
       `auto_promote: ${autoPromote}; pause: ${pauseFile}).`,
     ];
-    const joined = pointerParts.join(" ") + holdText;
-    if (/[\r\n\u2028\u2029]/.test(joined)) throw new Error("Expected single-line pointer");
-    if (joined.length <= 500) return joined;
-    const compact = `Supervise ${project} via ${rotationFile} (handover ${handoverFile}; deadline ${deadline}; waves ${wavesRemaining}; pause ${pauseFile}).` + holdText;
-    if (compact.length <= 500) return compact;
-    const shortest = `Supervise ${project}: read ${rotationFile} & ${handoverFile}; pause check ${pauseFile}.` + holdText;
-    if (shortest.length <= 500) return shortest;
+    const joined = pointerParts.join(" ");
+    if (/[\r\n\u2028\u2029]/.test(joined + holdText)) throw new Error("Expected single-line pointer");
+    const compact = `Supervise ${project} via ${rotationFile} (handover ${handoverFile}; deadline ${deadline}; waves ${wavesRemaining}; pause ${pauseFile}).`;
+    const shortest = `Supervise ${project}: read ${rotationFile} & ${handoverFile}; pause check ${pauseFile}.`;
+    // The full rotation prompt always carries all holds.
+    for (const suffix of holdText ? [holdText, ""] : [""]) {
+      for (const pointer of [joined, compact, shortest]) {
+        if (pointer.length + suffix.length <= 500) return pointer + suffix;
+      }
+    }
     throw new Error("Expected --pointer output to be <= 500 characters; shorten file paths while preserving all holds.");
   }
   const mode = handover.recommendation?.mode ?? "empty";

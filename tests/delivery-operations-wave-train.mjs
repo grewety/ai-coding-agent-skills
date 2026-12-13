@@ -108,7 +108,10 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       const bounds = { pointer: true, holds: ["one", "two"], rotationFile: "r".repeat(350) };
       const compact = renderRotationPrompt(advisory, bounds);
       assert.ok(compact.length <= 500 && compact.includes("one | two") && compact.includes(bounds.rotationFile));
-      assert.throws(() => renderRotationPrompt(advisory, { ...bounds, rotationFile: "r".repeat(501) }), /500/);
+      const overlong = "a".repeat(260);
+      assert.throws(() => renderRotationPrompt(advisory, {
+        ...bounds, rotationFile: overlong, handoverFile: overlong,
+      }), /500/);
       assert.match(await read(root, "rotation.md"), /one \| two/);
       assert.equal(JSON.parse(await read(root, "handover.md")).recommendation.briefs[0].changeId, next);
       gitIn(vault, "add", "--", "projects/alpha/briefs/next/" + next + ".md");
@@ -337,7 +340,20 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
           process.env.PATH = originalPath;
         }
       }
-      const { emitWave } = await loadWiki("wiki-wave");
+      const { emitWave, renderRotationPrompt } = await loadWiki("wiki-wave");
+      const advisory = { recommendation: { mode: "sequential", briefs: [{ project: "alpha", changeId: "id" }] } };
+      const short = { rotationFile: "r.md", handoverFile: "h.md", pauseFile: "p", holds: base.holds };
+      assert.match(renderRotationPrompt(advisory, { ...short, pointer: true }), /Holds: defer billing \| --effort high/);
+      const dir = "C:\\fixture\\" + "a".repeat(109) + "\\";
+      const long = {
+        rotationFile: dir + "rotation-prompt.md", handoverFile: dir + "handover.md", pauseFile: dir + "wave-train.pause",
+        holds: ["defer " + "x".repeat(400), "--effort high"],
+      };
+      const pointer = renderRotationPrompt(advisory, { ...long, pointer: true });
+      assert.ok(pointer.length <= 500);
+      assert.doesNotMatch(pointer, /Holds:/);
+      for (const file of [long.rotationFile, long.handoverFile, long.pauseFile]) assert.ok(pointer.includes(file));
+      assert.ok(renderRotationPrompt(advisory, long).includes("holds: " + long.holds.join(" | ")));
       for (const adapter of ["orca", "herdr"]) {
         const options = { ...base, adapter, wave: adapter };
         const runner = (command, args) => {
@@ -349,7 +365,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
             const value = (key) => args[args.indexOf("--" + key) + 1];
             assert.equal(value("auto-promote"), "false");
             assert.equal(value("max-wall-hours"), "1.5");
-            stdout = emitWave({ recommendation: { mode: "sequential", briefs: [{ project: "alpha", changeId: "id" }] } },
+            stdout = emitWave(advisory,
               { "emit-rotation": true, "dry-run": true, pointer: args.includes("--pointer"), json: args.includes("--json"),
                 "pause-file": value("pause-file"), "handover-file": value("handover-file"),
                 "rotation-file": value("rotation-file"), hold: holds });
@@ -369,7 +385,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
         assert.equal(result.safeToRetirePredecessor, true);
         assert.deepEqual(result.closedStaleHandles, ["stale"]);
         assert.match(await readFile(result.rotationFile, "utf8"), /defer billing \| --effort high/);
-        assert.match(result.pointer, /defer billing \| --effort high/);
+        assert.ok(result.pointer.length <= 500);
       }
     });
     const { root, vault, repo, invoke, put } = await waveFixture(t);
