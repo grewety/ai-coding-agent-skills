@@ -1667,6 +1667,35 @@ fixtureTest("starter initialization previews without writes and preserves confli
 });
 
 fixtureTest("starter vault initializes and registers two isolated repositories", async (t) => {
+  await t.test("local planning permits linked ancestors but rejects linked roots and entries", async t => {
+    const root = await scratch(t);
+    const { resolveStore } = await loadWiki("scaffold-paths");
+    const repo = path.join(root, "parent", "repo");
+    const alias = path.join(root, "alias");
+    const link = (target, name) => symlink(target, name, process.platform === "win32" ? "junction" : "dir");
+    const resolve = repository_root => resolveStore(root, {}, { repository_root });
+    await mkdir(path.join(repo, "openspec/specs"), { recursive: true });
+    await link(path.dirname(repo), alias);
+    assert.equal(resolve(path.join(alias, "repo")).externalStore, false);
+    await link(repo, path.join(root, "linked-repo"));
+    assert.throws(() => resolve(path.join(root, "linked-repo")), /Symbolic link/);
+    await link(path.join(repo, "openspec/specs"), path.join(repo, "openspec/changes"));
+    assert.throws(() => resolve(repo), /Unsafe path/);
+  });
+  await t.test("starter configs without planning directories only require pointer parsing for stores", async t => {
+    const repo = await scratch(t);
+    const { resolveStore } = await loadWiki("scaffold-paths");
+    const resolve = () => resolveStore(repo, {}, { repository_root: repo });
+    await mkdir(path.join(repo, "openspec"));
+    for (const source of ["", "# starter", "  schema: spec-driven", "  references: ["]) {
+      await write(repo, "openspec/config.yaml", source);
+      assert.equal(resolve().externalStore, false);
+    }
+    for (const source of ["  store: [", "store:", '"store" broken', "store: {"]) {
+      await write(repo, "openspec/config.yaml", source);
+      assert.throws(resolve, { code: "root_pointer_invalid" });
+    }
+  });
   await t.test("local planning ignores relationship health outside explicit diagnostics", async t => {
     let calls = 0;
     const listStores = () => {

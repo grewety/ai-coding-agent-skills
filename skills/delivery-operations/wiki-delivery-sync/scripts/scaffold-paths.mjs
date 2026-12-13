@@ -240,6 +240,7 @@ function parseConfig(source) {
 
 // Leave nested prose, block scalars and rule lists outside the declaration parser.
 function configFields(source, health) {
+  if (!health && !/\bstore\b/.test(source)) return {};
   const rows = [];
   let keep = false;
   let found = false;
@@ -250,7 +251,9 @@ function configFields(source, health) {
       if (!found && /^---(?:\s+#.*)?$/.test(line)) continue;
       const match = /^(?:([\w-]+)|"([\w-]+)"|'([\w-]+)')\s*:(.*)$/.exec(line);
       if (!match) {
-        if (health || /^store\b/.test(line)) throw new Error("Invalid top-level mapping");
+        if (health || /^["']?store\b/.test(line) || /^\{.*\bstore["']?\s*:/.test(line)) {
+          throw new Error("Invalid top-level mapping");
+        }
         keep = false;
         continue;
       }
@@ -327,8 +330,8 @@ function registry(runner) {
 }
 
 function hasPlanningShape(repo) {
-  return ["specs", "changes"].some(name => {
-    const dir = safeTarget(repo, "openspec/" + name);
+  const dirs = ["specs", "changes"].map(name => safeTarget(repo, "openspec/" + name));
+  return dirs.some(dir => {
     return nodeInfo(dir)?.isDirectory() && !nodeInfo(safeTarget(dir, ".openspec-store/store.yaml"));
   });
 }
@@ -336,8 +339,17 @@ function hasPlanningShape(repo) {
 export function resolveStore(vault, profile, binding, runner = listStores) {
   const settings = storeSettings(profile, binding);
   const repo = binding?.repository_root;
-  if (repo && path.isAbsolute(repo) && nodeInfo(repo)?.isDirectory()) {
-    assertUnlinkedPath(repo);
+  const info = repo && path.isAbsolute(repo) ? nodeInfo(repo) : null;
+  if (info?.isSymbolicLink()) {
+    throw Object.assign(new Error("Symbolic link or junction in checkout path"), { code: "WIKI_SYMLINK" });
+  }
+  if (info?.isDirectory()) {
+    // A local repository may live below a system alias such as macOS /var.
+    if (repo.split(path.sep === "\\" ? /[/\\]/ : "/").some(part => part === "." || part === "..")) {
+      throw Object.assign(new Error("Expected an absolute path without traversal"), { code: "WIKI_INVALID_PATH" });
+    }
+    safeTarget(repo, "openspec/config.yaml");
+    safeTarget(repo, "openspec/config.yml");
     if (!hasPlanningShape(repo)) {
       let pointer;
       try {
@@ -363,8 +375,10 @@ export function resolveStore(vault, profile, binding, runner = listStores) {
         }
       }
     }
+    safeTarget(repo, "openspec/.local/store-checkout.yaml");
   }
   if (settings.externalStore) {
+    if (info?.isDirectory()) assertUnlinkedPath(repo);
     const id = settings.openspecStoreId;
     if (!id && settings.openspecStoreRoot === undefined) throw new Error("External store requires openspec_store or openspec_store_root");
     const selected = settings.openspecStoreRoot === undefined ? registry(runner)(id) : settings.openspecStoreRoot;
