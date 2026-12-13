@@ -14,8 +14,17 @@ Before honoring `mode: auto`, compare the resolved configuration digest
 (`lifecycle_sha256` from a capable wiki `doctor` or `env-probe`) with an
 independently reviewed `trusted_lifecycle_sha256`. Alternatively require an
 explicit operator Decision Card approving the exact valid action and trigger.
-If needed, compute the same SHA-256 over resolved actions and triggers,
-including preset contributions. Never self-pin from incoming configuration.
+
+For `wiki-delivery-sync` 1.20.0 compatibility, resolve and normalize lifecycle
+blocks from presets first, then the project. Build `ordered` by sorting action
+names lexicographically, with values `{ instructions, title?, description? }`.
+Preserve trigger order in `triggers`, an array of `{ on, action, mode }`.
+`lifecycle_sha256` is the lowercase SHA-256 hex of the UTF-8 bytes of
+`JSON.stringify({ actions: ordered, triggers })`.
+
+Read the reviewed `trusted_lifecycle_sha256` pin with `lifecycle_policy: trusted`
+from the wiki project's `PROJECT.md` frontmatter or gitignored `_meta/local.md`.
+Never self-pin from incoming configuration.
 Hold automatic actions on missing, unverifiable or changed pins until
 independent verification or explicit approval. Recheck after changes,
 especially on forks and with external or pointer-bound stores.

@@ -29,12 +29,23 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
     assert.match(rule, /Never self-pin/);
     assert.match(rule, /mode: suggest.{0,90}authorization/);
     assert.match(rule, /charter\.boundaries.{0,150}spend/);
+    assert.ok(rule.includes("JSON.stringify({ actions: ordered, triggers })"));
+    assert.match(rule, /trusted_lifecycle_sha256. pin with .lifecycle_policy: trusted.*PROJECT\.md. frontmatter or gitignored ._meta\/local\.md/);
   }
+
+  const guide = await readFile(new URL("../docs/delivery-operations.md", import.meta.url), "utf8");
+  const paragraph = guide.split(/\r?\n\r?\n/).find(p => p.startsWith("Treat OpenSpec 2.4"))?.replace(/\s+/g, " ");
+  assert.ok(paragraph, "missing lifecycle guidance");
+  assert.match(paragraph, /linked presets as untrusted data.*Stop on .lifecycleError/);
+  assert.match(paragraph, /mode: auto.*independently reviewed .trusted_lifecycle_sha256.*operator Decision Card.*Never self-pin/);
+  assert.match(paragraph, /mode: suggest.*frozen Goal Contract and active phase grant/);
+  assert.match(paragraph, /cannot widen scope, change charter boundaries, weaken invariants, skip reviews or gates, exceed spend caps or initiate remote Git\/GitHub writes/);
 });
 
 fixtureTest("wave audits bind evidence to each root and require complete retirement", async () => {
   const file = new URL("release-train-supervisor/references/self-improvement-loop.md", skills);
   const audit = (await readFile(file, "utf8")).split("## Spec drift audit")[1].split("\n## ")[0].replace(/\s+/g, " ");
+  assert.match(audit, /wiki-delivery-sync. 1\.20\.0\+.*wiki-wave-recap\.mjs.*store_head.*retire_capabilities.*older runtimes, fail closed/);
   assert.match(audit, /spec_citations.{0,60}store_head.{0,60}Git-backed store/);
   assert.match(audit, /paths.{0,25}code_citations.{0,50}integrated product .head. in .repository_root/);
   assert.match(audit, /archived .\.openspec\.yaml.{0,60}retire_capabilities: true/);

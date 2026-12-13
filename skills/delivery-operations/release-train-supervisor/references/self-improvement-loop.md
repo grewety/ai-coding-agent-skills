@@ -47,6 +47,10 @@ Use an empty array for no shipments. Preview `wave-recap` without write flags.
 Compare the requests with the union of shipped `scope_specs`, excluding `none`.
 Use `--all-specs` only with explicit full-sweep approval.
 
+In `wiki-delivery-sync` 1.20.0+, `wiki-wave-recap.mjs` emits `store_head` and
+`retire_capabilities` evidence. With older runtimes, fail closed when the
+required evidence is unavailable.
+
 Verify the bound roots and integrated revisions against shipment evidence.
 For external or pointer-bound stores, check each flat or nested promoted
 `openspec/specs/<cap>/spec.md` and its `spec_citations` at `store_head` in

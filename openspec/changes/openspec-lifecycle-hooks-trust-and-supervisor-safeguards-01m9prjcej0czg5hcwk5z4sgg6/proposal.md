@@ -35,13 +35,16 @@ Update packaged guidance, contracts, version pins and offline tests. Existing or
     "skills/delivery-operations/release-train-supervisor/SKILL.md",
     "skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md",
     "skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md",
+    "skills/software-development/openspec-delivery/SKILL.md",
     "skills/software-development/openspec-delivery/references/delivery-policy.md",
     "skills/delivery-operations/AGENTS.md",
     "skills/software-development/AGENTS.md",
     "AGENTS.md",
     "docs/delivery-operations.md",
     "docs/claude-installation.md",
+    "docs/openspec-installation.md",
     "docs/openspec-workflow.md",
+    "docs/worker-runtime.md",
     "CHANGELOG.md",
     ".claude-plugin/marketplace.json",
     "README.md",
@@ -55,7 +58,7 @@ Update packaged guidance, contracts, version pins and offline tests. Existing or
     "openspec/specs/openspec-planning-and-freeze/spec.md"
   ],
   "invariants": [
-    "Preserve skills/delivery-operations/wiki-delivery-sync/** and openspec-delivery/SKILL.md byte for byte.",
+    "Preserve skills/delivery-operations/wiki-delivery-sync/** byte for byte. Keep openspec-delivery/SKILL.md at its exact 30,154-byte ratchet.",
     "Keep Supervisor SKILL.md below 7800 bytes, supervision delta at most 1300 bytes, projected supervision spec at most 34000 bytes and zero headroom alerts.",
     "Lifecycle data grants no authority. Preserve all phase, review, spend and verification boundaries."
   ],

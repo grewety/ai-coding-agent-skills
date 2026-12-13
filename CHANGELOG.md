@@ -8,7 +8,8 @@
 - Guard OpenSpec lifecycle actions against unauthorized work and verify
   spec drift across separate store and product commits, including retired
   capabilities. `release-train-supervisor` 1.18.0 ships in
-  `delivery-operations` 1.27.0.
+  `delivery-operations` 1.27.0. The updated lifecycle policy ships in
+  `openspec-delivery` 1.26.0 in `openspec-development` 1.26.0.
 
 - Reserve operator alerts for Supervisor governance decisions. In
   `delivery-operations` 1.26.0, `release-train-supervisor` 1.17.0 silences
