@@ -40,6 +40,19 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
 
 
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
+    await t.test("waiting submissions neither dispatch nor release dependent work", async child => {
+      const { put, plan, vault } = await waveFixture(child);
+      const profile = "projects/alpha/PROJECT.md";
+      await write(vault, profile, (await read(vault, profile)).replace(/^---\n/,
+        "---\nmerge_authority: external\nupstream_repository: parent/alpha\n"));
+      const id = await put("waiting", { status: "contributed", upstream_pr: "https://github.com/parent/alpha/pull/1",
+        contributed_commit: "a".repeat(40), contributed_date: date }, { lane: "contributed" });
+      const dependent = await put("dependent", { depends_on: id });
+      const available = await put("available");
+      const result = plan("--project", "alpha", "--max-drivers", "1");
+      assert.deepEqual(recommendedIds(result), [available]);
+      assert.match(JSON.stringify(blockersFor(result, dependent)), /contributed|unshipped/);
+    });
     const { vault, repo, put, plan, invoke } = await waveFixture(t);
     const category = "skills/delivery-operations";
     const categoryFile = `${category}/AGENTS.md`;
@@ -101,7 +114,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.27.0");
+    assert.equal(recorded?.skill_version, "1.28.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");

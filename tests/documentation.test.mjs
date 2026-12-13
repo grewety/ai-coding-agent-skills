@@ -539,6 +539,11 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   }
   const contributors = await readFile(new URL("AGENTS.md", root), "utf8");
   assert.match(contributors, /projected delivery wiki spec at 36,000 bytes or fewer/);
+  const tutorial = await readFile(new URL("docs-lab/multi-repo/zero-footprint-fork-contributions.md", root), "utf8");
+  for (const term of ["--merge-authority external", "--upstream-repository", "git fetch upstream",
+    "gh pr create", "briefs/contributed/", "--lane now", "--lane parked", "brief-ship", "squash", "rebase"]) {
+    assert.ok(tutorial.includes(term), term);
+  }
   assert.match(guide, /release-train-supervisor\/references\/driver-safeguards\.md/);
   assert.match(guide, /release-train-supervisor\/references\/self-improvement-loop\.md/);
   const reference = "skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md";
@@ -549,8 +554,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.34\.0/);
-      assert.match(source, /Supervisor is 1\.20\.0/);
+      assert.match(source, /1\.35\.0/);
+      assert.match(source, /Supervisor is 1\.21\.0/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
@@ -959,7 +964,7 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
     ".gitignore", "README.md", "index.md", "hot.md", "log.md", "GLOSSARY.md", "AGENTS.md", "_meta/voice.md",
     "decisions/index.md", "runbooks/index.md", "runbooks/adapters/README.md", "projects/wiki/PROJECT.md",
     "projects/wiki/TRAIN.md", "docs/getting-started.md", ".githooks/pre-commit", "assets/pre-commit", "logs/.gitkeep",
-    ...["now", "next", "later", "parked", "shipped"].map((lane) => `projects/wiki/briefs/${lane}/.gitkeep`),
+    ...["now", "next", "later", "parked", "contributed", "shipped"].map((lane) => `projects/wiki/briefs/${lane}/.gitkeep`),
     ...["bootstrap", "lib", "record-io", "scaffold", "scaffold-paths", "session-rotation", "wiki", "wiki-briefs", "wiki-check", "wiki-claims",
       "wiki-env-probe", "wiki-heartbeat", "wiki-help", "wiki-issue-intake", "wiki-overlap", "wiki-portfolio", "wiki-publication-evidence", "wiki-runtime", "wiki-transition", "wiki-wave",
       "wiki-wave-recap"].map((script) => `scripts/${script}.mjs`),
@@ -1268,7 +1273,7 @@ test("Supervisor observes Herdr with a mock and supervises one native-session re
   const hotTemplate = startup.get("hot.md");
   assert.equal(await wiki("templates/hot.md"), hotTemplate);
   assert.match(hotTemplate, /dataview/);
-  assert.match(playbook, /exact `change_id` across `briefs\/\{now,next,later,parked\}\//);
+  assert.match(playbook, /exact `change_id` across `briefs\/\{now,next,later,parked,contributed\}\//);
   assert.match(playbook, /reject duplicate matches/i);
   const briefCheckpoint = note(startup.get("briefs/now/")).data;
   assert.equal(briefCheckpoint.stage, "finish-ready");

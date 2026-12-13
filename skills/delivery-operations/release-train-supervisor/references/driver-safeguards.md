@@ -109,3 +109,9 @@ The Supervisor owns the local request journal and qualifications. Use the same c
   ambiguous publication before any retry. The closure Driver needs a separate
   grant and full per-member evidence before issue writes. The Supervisor
   reconciles acceptance before releasing a successor or retiring owned assets.
+
+## Fork submission
+
+For `merge_authority: external`, verify the private checkout and both remote URLs against the fork repository and `upstream_repository`. With fetch permission, fetch origin and upstream separately. Resolve `upstream_branch` or read the upstream default. Base the linked Driver worktree on the exact verified upstream tracking commit. Record the base and head independently and stop on changed bindings.
+
+With separate publication authority, push only the feature branch to origin and open the cross-fork PR against upstream. Verify local gates and independent review on the exact published head, open non-draft status, fork identity and upstream repository and branch. Withhold handoff on failed required checks, stale evidence or a changed head. Pending workflows and maintainer approval can remain outstanding. Use the [Wave-Train handoff](wave-train.md#external-handoff) and retain separate lease renewal where required.

@@ -76,6 +76,7 @@ export function starterDocuments() {
       resumeLine("wiki"),
       "For a bounded train, explicitly request `/release-train-supervisor wave-train <project>` or `$release-train-supervisor wave-train <project>` for an eligible non-wiki project.",
       "```dataview\nLIST FROM \"projects/wiki/briefs/now\"\n```",
+      "```dataview\nLIST FROM \"projects/wiki/briefs/contributed\"\n```",
       "```dataview\nLIST FROM \"projects/wiki/briefs/shipped\"\n```",
     ].join("\n\n")),
     "docs/getting-started.md": text("# Getting started\n\nThis vault coordinates projects; each project keeps its OpenSpec records in the repository or a separate store. Machine-local bindings stay private. Start with the level of automation you need.\n\n```mermaid\nflowchart LR\n  R[Product repository] --> W[Delivery wiki]\n  W --> P[Private local bindings]\n```\n\n```mermaid\nflowchart LR\n  I[Intent] --> B[Brief] --> S[OpenSpec plan] --> D[Delivery]\n```\n\n## Stage 1: One repository\n\nAsk your agent: Inspect this repository and propose an OpenSpec setup. Preview changes and obtain confirmation before writing.\n\n## Stage 2: Delivery wiki\n\nAsk your agent: Inspect the selected vault and repository, preview each root separately, and ask for confirmation before registering the project. Run `node scripts/wiki.mjs env-probe --json`, propose an edit to the private note body using the observed capabilities, and get my approval for the diff. Preserve the projects frontmatter and verify the note is ignored, untracked and free of links before writing. Run the offline checks and show `node scripts/wiki.mjs env-probe --report`.\n\n## Stage 3: Optional review\n\nAsk your agent: Inspect available reviewer options and propose qualification. Do not run external review or change profiles without separate authority.\n\n[Vault index](../index.md)"),
@@ -151,7 +152,7 @@ or use --json for the versioned inventory. Keep output private because it includ
   node scripts/wiki.mjs init --root <git-vault> --confirm --preview-id <id>
 
 Preview initialization before writing. Existing conflicting files require reconciliation.`,
-  "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--repository-host <host>] [--openspec-store <id>] [--openspec-store-root <dir>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
+  "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--repository-host <host>] [--merge-authority operator|external --upstream-repository owner/name [--upstream-branch branch]] [--openspec-store <id>] [--openspec-store-root <dir>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
   adopt: `Usage:
   node scripts/wiki.mjs adopt --root <git-vault> --dry-run
   node scripts/wiki.mjs adopt --root <git-vault> --confirm --preview-id <id> [--acknowledge-customizations]`,
@@ -163,7 +164,7 @@ Preview initialization before writing. Existing conflicting files require reconc
 Preview offline. Use --replace-runtime on both steps to install verified runtime changes. Otherwise reconcile manually and preview again.
 Establishing a legacy baseline requires its own preview and confirmation.`,
   "brief-new": `Usage:
-  node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked> [--owner <handle>] [--commit [--message <text>]] [--root <dir>]
+  node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked|contributed> [--upstream-pr URL --contributed-date YYYY-MM-DD --contributed-commit SHA] [--owner <handle>] [--commit [--message <text>]] [--root <dir>]
 
 Description:
   Mint a new brief with an invariant <slug>-<ulid> filename in briefs/<lane>/.
@@ -194,6 +195,8 @@ ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`
 
 Description:
   Move an active brief across now/next/later/parked via git mv without renaming.
+  For reviewed external submissions move now to contributed with --upstream-pr URL,
+  --contributed-date YYYY-MM-DD and --contributed-commit SHA. Resume to now or close to parked.
 
 Options:
   --dry-run                Preview the move without modifying files or acquiring the lock
@@ -210,6 +213,7 @@ Example:
   node scripts/wiki.mjs brief-ship --project <name> --change-id <id> --summary <text> --shipped-commit <sha> [--receipt <sha>] [--issue <n>] [--prs <n,n>] [--date YYYY-MM-DD] [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--root <dir>]
 
 Description:
+  Shared external projects require --online for live custody at shipment.
   Stamp shipping metadata onto an active brief and move it to briefs/shipped/YYYY-MM/<change_id>.md. Legacy --commit <sha> still selects the shipped product revision.
 
 Options:
@@ -264,6 +268,8 @@ Example:
   node scripts/wiki.mjs reconcile [--root <dir>] [--change-id <id> | --owner <handle>] [--records-root <dir>] [--online]
 
 Description:
+  With --online, inspect contributed PRs and required checks on the submitted SHA
+  separately from upstream branch CI. Failed required checks call for resumption.
   Compare active briefs in briefs/now/ against Git custody. WIKI_OPERATOR selects
   a public owner when no explicit selector is provided. --online verifies declared
   GitHub issues and PRs and finds unlinked PRs on claimed branches. Resolve dirty
@@ -359,6 +365,12 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
       project: { type: "string" },
       repository: { type: "string" },
       "repository-root": { type: "string" },
+      "merge-authority": { type: "string" },
+      "upstream-repository": { type: "string" },
+      "upstream-branch": { type: "string" },
+      "upstream-pr": { type: "string" },
+      "contributed-date": { type: "string" },
+      "contributed-commit": { type: "string" },
       "repository-host": { type: "string" },
       "openspec-store": { type: "string" },
       "openspec-store-root": { type: "string" },

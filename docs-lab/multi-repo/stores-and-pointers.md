@@ -8,6 +8,8 @@ Decide whether the product can carry planning files before initializing a projec
 | Config-only pointer | `openspec/config.yaml` with `store:` and no local planning directories | Shared or dedicated checkout | Several repositories using a common plan |
 | In-repo | `openspec/` with specs and changes | Product checkout | Standalone adopting project |
 
+Store placement and merge rights are independent. For a foreign upstream, keep the fork as origin and register `merge_authority: external` with `upstream_repository` in the wiki. Keep the sibling store outside the vault. Track published PRs in `briefs/contributed/` until verified closeout.
+
 ## Share or isolate a pointer
 
 Use `store: plans` for the registered shared checkout. For parallel work that needs checkout isolation, set the following in a pointer project with permission to change its configuration.

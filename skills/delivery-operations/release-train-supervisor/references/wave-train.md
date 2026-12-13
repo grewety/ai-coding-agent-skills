@@ -408,3 +408,11 @@ host clock to catch up, then validate the original ledger again. Keep the
 original timestamps and binding evidence throughout recovery. An unbound
 legacy remote card also holds the train. Reconcile it with the operator using
 independently authenticated evidence before a replacement decision series.
+
+## External handoff
+
+For `merge_authority: external`, bypass Refinery. An explicit `refinery acquire --merge-authority external` returns skipped without a claim. Never call operator integration commands for that submission.
+
+After [fork submission checks](driver-safeguards.md#fork-submission), call `handoffContribution` in `scripts/wave-train.mjs` with the verified project, resolved branch, changeId, head, passing gateHead, accepted reviewHead and fresh external snapshot. Supply authorized moveBrief and retireTimers adapters. The writer moves Now → Contributed and returns the persisted frontmatter. Only then retire that Driver's timers. A failed readback or uncertain timer settlement requires reconciliation. Active monitoring and lease custody remain separate.
+
+Treat a maintainer wait as eligible once all submission evidence passes. Do not poll until CLEAN. Resume Contributed → Now after requested changes, rebase or failed required checks on the submitted SHA. Reverify before resubmission. Use Parked for closed unmerged or superseded PRs. Ship only after verified upstream integration, immutable receipt and external-store archive. Stop if a rewritten merge breaks custody.

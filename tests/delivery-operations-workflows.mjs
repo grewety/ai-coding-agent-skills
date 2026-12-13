@@ -32,7 +32,7 @@ async function setupVault(t) {
     await write(root, ".gitignore", "/_meta/local.md\n");
   }
   git(repo, "remote", "add", "origin", "https://github.com/" + repository + ".git");
-  for (const lane of ["now", "next", "later", "parked", "shipped"]) {
+  for (const lane of ["now", "next", "later", "parked", "contributed", "shipped"]) {
     await mkdir(path.join(project, "briefs", lane), { recursive: true });
   }
   await mkdir(path.join(vault, "decisions"));
@@ -110,7 +110,7 @@ fixtureTest("vault templates bootstrap portable navigation and route either root
   }
   const plainMarkdown = (source) => source.replace(/^`{3}dataview\n[\s\S]*?^`{3}$/gm, "");
   const train = plainMarkdown(await read(f.project, "TRAIN.md"));
-  for (const lane of ["now", "next", "later", "parked", "shipped"]) {
+  for (const lane of ["now", "next", "later", "parked", "contributed", "shipped"]) {
     assert.ok(train.includes(`[briefs/${lane}/](briefs/${lane}/)`), lane);
   }
   assert.match(train, /wiki\.mjs view/);
@@ -142,7 +142,7 @@ fixtureTest("missing, stale, tracked, unsafe and conflicting reciprocal pointers
     await mutate(f);
     for (const root of [f.vault, f.repo]) await assert.rejects(discoverFrom(f, root));
     assert.equal(await read(f.project, "TRAIN.md"), before);
-    assert.deepEqual((await readdir(path.join(f.project, "briefs"))).sort(), ["later", "next", "now", "parked", "shipped"]);
+    assert.deepEqual((await readdir(path.join(f.project, "briefs"))).sort(), ["contributed", "later", "next", "now", "parked", "shipped"]);
   });
 });
 

@@ -778,6 +778,85 @@ fixtureTest("Supervisor heartbeat wiring preserves authority and requires compar
 });
 
 fixtureTest("Refinery serializes one origin and requires bound rebase, gates, merge and main CI", async (t) => {
+  await t.test("cross-fork snapshots preserve operator advice and classify external waits", async () => {
+    const { snapshot } = await loadSupervisor("pr-watch-snapshot");
+    const { refinery, handoffContribution } = await loadSupervisor("wave-train");
+    const head = "c".repeat(40);
+    const connection = nodes => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } });
+    const check = { __typename: "CheckRun", isRequired: true, name: "test", status: "COMPLETED", conclusion: "SUCCESS" };
+    const pr = { state: "OPEN", isDraft: false, headRefOid: head, mergeStateStatus: "BLOCKED",
+      baseRefName: "main", baseRepository: { nameWithOwner: "upstream/widget" }, headRepository: { nameWithOwner: "fork/widget" },
+      reviewThreads: connection([]), reviewDecision: "REVIEW_REQUIRED", createdAt: "2026-01-01T10:00:00Z",
+      commits: { nodes: [{ commit: { oid: head, statusCheckRollup: { contexts: connection([check]) } } }] } };
+    const runs = [];
+    const transport = {
+      async gh(args) {
+        if (args[1] === "graphql") {
+          assert.ok(args.includes("owner=upstream"));
+          assert.match(args[5], /headRepository/);
+          return { data: { repository: { pullRequest: pr } } };
+        }
+        const endpoint = args.at(-1);
+        if (endpoint.endsWith("attempts/1/jobs?per_page=100")) return { total_count: 1, jobs: [{
+          id: 2, run_id: 1, head_sha: head, status: "completed", conclusion: "cancelled", steps: [], labels: ["ubuntu-latest"],
+          name: "checks", check_run_url: "https://api.github.com/repos/upstream/widget/check-runs/3",
+        }] };
+        if (endpoint.endsWith("/check-runs/3")) return { id: 3, head_sha: head, app: { slug: "github-actions" },
+          output: { annotations_count: 1 } };
+        if (endpoint.endsWith("annotations?per_page=100")) return [{ annotation_level: "failure",
+          message: "The job was not acquired by Runner of type hosted even after multiple attempts." }];
+        assert.equal(args.at(-1), "repos/upstream/widget/actions/runs?head_sha=" + head + "&per_page=20");
+        return { total_count: runs.length, workflow_runs: runs };
+      },
+      async status() { return { components: [{ id: "br0l2tvcx85d", status: "operational" }] }; },
+    };
+    const observe = authority => snapshot(["--repo", "upstream/widget", "--pr", "42",
+      ...(authority ? ["--merge-authority", authority] : [])], transport, Date.parse("2026-01-02T00:00:00Z"), async () => {});
+    const operator = await observe();
+    assert.deepEqual(await observe("operator"), operator);
+    assert.equal(operator.isCrossFork, true);
+    assert.equal(operator.headRepository, "fork/widget");
+    assert.equal(operator.baseRepository, "upstream/widget");
+    assert.equal(operator.state, "WEBHOOK_MISSING_REOPENABLE");
+    const waiting = await observe("external");
+    assert.equal(waiting.state, "RUNNING");
+    assert.equal(waiting.mergeStateStatus, "BLOCKED");
+    assert.equal(waiting.maintainerWait, true);
+    assert.equal(waiting.maintainerWaitReason, "review_blocked");
+    const retired = [];
+    const handoff = {
+      project: { project_key: "widget", repository: "fork/widget", merge_authority: "external", upstream_repository: "upstream/widget" },
+      branch: "main", changeId: "test-01arz3ndektsv4rrffq69g5fav", head, gateHead: head, reviewHead: head, snapshot: waiting,
+      moveBrief: args => ({ project: args.project, change_id: args["change-id"], lane: args.lane, status: args.lane,
+        upstream_pr: args["upstream-pr"], contributed_date: args["contributed-date"], contributed_commit: args["contributed-commit"] }),
+      retireTimers: id => retired.push(id),
+    };
+    await assert.rejects(handoffContribution({ ...handoff, reviewHead: "b".repeat(40) }), /reviewed/);
+    await assert.rejects(handoffContribution({ ...handoff, branch: "other" }), /unverified/);
+    await assert.rejects(handoffContribution({ ...handoff, moveBrief: () => null }), /Reconcile/);
+    assert.deepEqual(retired, []);
+    assert.equal((await handoffContribution(handoff)).lane, "contributed");
+    assert.deepEqual(retired, [handoff.changeId]);
+    pr.reviewDecision = null;
+    assert.equal((await observe("external")).adviceWithheld, true);
+    check.conclusion = "ACTION_REQUIRED";
+    assert.equal((await observe("external")).maintainerWaitReason, "action_required");
+    runs.push({ id: 1, status: "completed", conclusion: "action_required", head_sha: head });
+    check.conclusion = "SUCCESS";
+    assert.equal((await observe("external")).maintainerWaitReason, "action_required");
+    check.conclusion = "FAILURE";
+    assert.equal((await observe("external")).state, "REAL_CI_FAILURE");
+    await assert.rejects(observe("unknown"), /Usage/);
+    runs[0] = { ...runs[0], run_attempt: 1, conclusion: "failure" };
+    check.conclusion = "CANCELLED";
+    check.detailsUrl = "https://github.com/upstream/widget/actions/runs/1/job/2";
+    const outage = await observe("external");
+    assert.equal(outage.state, "RUNNER_OUTAGE_RERUNNABLE");
+    assert.equal(outage.reruns[0].command, undefined);
+    assert.equal((await observe("operator")).reruns[0].command, "gh run rerun 1 --failed");
+    assert.equal(refinery({ action: "acquire", mergeAuthority: "external" }).skipped, true);
+    assert.throws(() => refinery({ action: "check-merge", mergeAuthority: "external" }), /forbids/);
+  });
   const root = await scratch(t);
   const upstream = path.join(root, "origin");
   const repo = path.join(root, "candidate");

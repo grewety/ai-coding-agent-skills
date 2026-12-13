@@ -12,6 +12,9 @@ Use `npx @grewety/delivery-wiki --version` and `npx @grewety/delivery-wiki --hel
 | --- | --- |
 | `init PATH` | Preview a new vault and prompt before creation |
 | `project-add --root VAULT --project KEY --repository OWNER/REPO --repository-root DIR --dry-run` | Preview registration. Replace the last flag with `--confirm` for an authorized vault write |
+| `project-add` with `--merge-authority external --upstream-repository OWNER/REPO [--upstream-branch BRANCH]` | Register the upstream separately from the fork |
+| `brief-move --project KEY --change-id ID --lane contributed --upstream-pr URL --contributed-date YYYY-MM-DD --contributed-commit SHA --dry-run` | Preview a reviewed submission to `briefs/contributed/`. Use the same evidence for direct import with `brief-new` |
+| `doctor --online` or `reconcile --online` | Inspect the upstream target and submitted head for projects with `merge_authority: external` |
 | `env-probe --report` | Inspect local tooling and environment |
 | `doctor --json` | Check local setup. Add `--readiness-lint` for scope warnings |
 | `reconcile --change-id ID` | Compare one active brief with local Git. Use `--owner HANDLE` instead for one operator |

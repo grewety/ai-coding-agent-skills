@@ -19,7 +19,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  slugPattern, lanes, sha256Hex, wikiGitHubHost, wikiGitObjectId, refuse, requireEvidence, githubIdentity,
+  slugPattern, lanes, validCalendarDate, sha256Hex, wikiGitHubHost, wikiGitObjectId, refuse, requireEvidence, githubIdentity,
   wikiClaimFreshness, parseRoster, parseApiResponse, parseWorktrees, validateRuleset,
 } from "./wiki-publication-evidence.mjs";
 import { parseFrontmatter, upsertField } from "./wiki-help.mjs";
@@ -35,7 +35,7 @@ export {
   parseWorktrees, validateRuleset,
 } from "./wiki-publication-evidence.mjs";
 
-export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked" };
+export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked", contributed: "Contributed" };
 export const wikiSubcommands = ["init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim", "brief-move", "brief-ship", "issue-intake", "log-new", "runtime-state", "view", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "wave-recap", "heartbeat", "portfolio-digest", "doctor"];
 export const issueBodyHashPattern = /^[a-f0-9]{64}$/;
 
@@ -162,6 +162,41 @@ export function atomicWrite(file, content, options) {
     if (current.dev !== staged.dev || current.ino !== staged.ino || published.digest !== staged.digest ||
         regularIdentity(current) !== published.identity) throw new Error("Staged brief ownership changed during write");
     return published;
+  }
+}
+
+export function mergeTarget(data) {
+  const { merge_authority: authority = "operator", upstream_repository: repo, upstream_branch: branch } = data;
+  if (authority === "operator" && repo === undefined && branch === undefined) return null;
+  if (authority !== "external") throw new Error("Upstream fields require merge_authority: external");
+  const fork = data.repo ?? data.repository;
+  if (typeof repo !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_.-]{1,100}$/i.test(repo) ||
+      /\/\.{1,2}$/.test(repo) || !fork || repo.toLowerCase() === fork.toLowerCase()) {
+    throw new Error("Expected a distinct upstream_repository (owner/name)");
+  }
+  if (branch !== undefined && (typeof branch !== "string" || !/^[a-z0-9_][a-z0-9._/-]*$/i.test(branch) ||
+      branch.includes("..") || branch.split("/").some(part => !part || /^\.|\.$|\.lock$/.test(part)) || branch === "HEAD")) {
+    throw new Error("Invalid upstream_branch");
+  }
+  return { repo, branch };
+}
+
+export function validateContribution(data, lane, target) {
+  const waiting = lane === "contributed";
+  if (waiting || Object.hasOwn(data, "upstream_pr")) {
+    const match = typeof data.upstream_pr === "string" && /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/([1-9]\d*)$/.exec(data.upstream_pr);
+    if (!target || !match || !Number.isSafeInteger(Number(match[2])) || match[1].toLowerCase() !== target.repo.toLowerCase() ||
+        !["now", "parked", "contributed", "shipped"].includes(lane)) {
+      throw new Error("Expected an external upstream_pr matching upstream_repository in an eligible lane");
+    }
+  }
+  if (waiting) {
+    if (data.status !== "contributed" || !validCalendarDate(data.contributed_date) ||
+        !/^[a-f0-9]{40}$/i.test(data.contributed_commit) || /^0+$/.test(data.contributed_commit)) {
+      throw new Error("Expected status contributed, valid contributed_date and full contributed_commit SHA");
+    }
+  } else if (data.status === "contributed" || Object.hasOwn(data, "contributed_date") || Object.hasOwn(data, "contributed_commit")) {
+    throw new Error("Contribution status, date and commit belong only in briefs/contributed");
   }
 }
 
@@ -655,7 +690,7 @@ export function targetProject(ledger, snapshot, project, { allowFirstRoster = fa
   requireEvidence(repositoryName.test(repository ?? "") && wikiGitHubHost.test(host), "Target repository identity is unverified");
   const roster = allowFirstRoster && (sharedProfile === null || !Object.hasOwn(data, "owners"))
     ? null : parseRoster(data.owners);
-  return { prefix, repository, host, project, roster, file, sharedProfile, base };
+  return { prefix, repository, target: mergeTarget(data), host, project, roster, file, sharedProfile, base };
 }
 
 export function selectedOperator(project, options) {

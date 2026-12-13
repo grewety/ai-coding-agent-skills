@@ -50,3 +50,7 @@ candidate under the applicable policy.
 Proposal and issue binding are pending. Use this full identity for the
 native proposal and any later archive. Keep execution tasks and delivery
 evidence with native OpenSpec.
+
+## External submission evidence
+
+Only for a reviewed PR under external merge authority, record `upstream_pr`, `contributed_date` and `contributed_commit` through the Contributed lane command. Keep the URL on resumption, parking and shipment.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { inspectPlanning, validSpecKey } from "./wiki-briefs.mjs";
+import { inspectPlanning, validSpecKey, readLaneBriefs } from "./wiki-briefs.mjs";
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ import {
   datePattern,
   git,
   issueBodyHashPattern,
-  lanes,
+  lanes, mergeTarget, validateContribution,
   markdownOutsideCode,
   parseFrontmatter,
   parseTrustedApprovers,
@@ -346,7 +346,10 @@ export function doctor(root, options = {}) {
           }
         }
       }
+      const waiting = new Set(readLaneBriefs(root, project, "contributed", { includeInvalid: true })
+        .map(item => item.data.change_id).filter(Boolean));
       worktrees.forEach((binding, index) => {
+        if (waiting.has(binding.changeId)) return;
         const checkName = worktrees.length === 1 ? `local:${project}:worktree` : `local:${project}:worktree:${index + 1}`;
         if (!existsSync(binding.path) || git(binding.path, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
           checks.push({
@@ -472,9 +475,11 @@ function checkProject(project, markdown, today, staleDays, findings) {
     }
   }
   const projectFile = markdown.get(`${base}/PROJECT.md`);
+  let target;
   if (projectFile) {
     try {
       const { data, companions, missing } = projectPlaybook(projectFile);
+      target = mergeTarget(data);
       storeSettings(data);
       try {
         parseTrustedApprovers(data);
@@ -491,10 +496,10 @@ function checkProject(project, markdown, today, staleDays, findings) {
       findings.push(fail(`${base}/PROJECT.md`, 1, "frontmatter", error.message));
     }
   }
-  checkBriefs(project, markdown, today, staleDays, findings);
+  checkBriefs(project, markdown, today, staleDays, findings, target);
 }
 
-function checkBriefs(project, markdown, today, staleDays, findings) {
+function checkBriefs(project, markdown, today, staleDays, findings, target) {
   const prefix = `projects/${project}/briefs/`;
   const seen = new Map();
   for (const [file, text] of markdown) {
@@ -508,6 +513,11 @@ function checkBriefs(project, markdown, today, staleDays, findings) {
     }
     const rel = file.slice(prefix.length);
     const parts = rel.split("/");
+    try {
+      validateContribution(data, parts[0], target);
+    } catch (error) {
+      findings.push(fail(file, 1, "contribution", error.message));
+    }
     validateBrief(file, project, parts, data, today, staleDays, findings);
     if (data.change_id) {
       if (seen.has(data.change_id)) {
@@ -590,7 +600,7 @@ function validateBrief(file, project, parts, data, today, staleDays, findings) {
     }
     return;
   }
-  findings.push(fail(file, 1, "brief-location", "Brief must live in briefs/{now,next,later,parked}/<change_id>.md or briefs/shipped/YYYY-MM/<change_id>.md"));
+  findings.push(fail(file, 1, "brief-location", "Brief must live in briefs/{now,next,later,parked,contributed}/<change_id>.md or briefs/shipped/YYYY-MM/<change_id>.md"));
 }
 
 export function scanHygiene(file, text, findings) {
@@ -607,7 +617,7 @@ export function scanHygiene(file, text, findings) {
 
 function isActiveOperationalDoc(file) {
   if (file.startsWith("logs/") || file.startsWith("references/") || file.startsWith("decisions/")) return false;
-  if (/^projects\/[^/]+\/briefs\/(?:next|later|parked|shipped)\//.test(file)) return false;
+  if (/^projects\/[^/]+\/briefs\/(?:next|later|parked|contributed|shipped)\//.test(file)) return false;
   return true;
 }
 

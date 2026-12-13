@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.34.0, wiki sync
-  is 1.27.0, and Supervisor is 1.20.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.35.0, wiki sync
+  is 1.28.0, and Supervisor is 1.21.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -758,7 +758,7 @@ published work. Custody refusals are `claimed` 2, `foreign-claim` 3,
    adopting vault's stable `TRAIN.md` resume line when its checker requires one.
    New project guidance points to the explicit train entrypoint. Installing
    the skill update leaves existing vault notes in place.
-2. Select Now, Next, Later or Parked and find or create the Change Brief. New brief
+2. Select Now, Next, Later, Parked or Contributed and find or create the Change Brief. New brief
    minting uses Node 22+ and the adopting project's trusted `openspec-delivery`
    naming helper. Proposal and issue steps require the relevant policy and grant.
    Reuse the same full name through lane moves, native proposal, issue readback
@@ -845,3 +845,11 @@ governance override requires an authenticated exact reply. Drivers keep
 external memory disabled and ADR 001 sealed Direct-CLI independent review
 stays on the qualified reviewers. See the
 [Hermes profile and live qualification checklist](../skills/delivery-operations/release-train-supervisor/references/hermes-orchestrator.md).
+
+## Foreign upstream contributions
+
+Follow the [fork tutorial](../docs-lab/multi-repo/zero-footprint-fork-contributions.md). With `merge_authority: external`, register the fork as origin, set `upstream_repository` and optionally `upstream_branch` in PROJECT.md. Resolve an omitted branch from upstream. Use separate checkout and sibling store bindings. Omitted authority remains operator.
+
+The handoff is Now → `briefs/contributed/` → Shipped. Start from the verified upstream revision. Publish to origin and target the upstream PR only with separate grants. Pass `--merge-authority external` to the read-only PR snapshot. Require local gates and independent review on the exact open non-draft head and verify both repositories and target branch. Pending workflows and maintainer waits are eligible. Failed required checks block handoff. Skip Refinery and retire active timers only after the writer verifies the move.
+
+Keep one filename. Record upstream_pr, contributed_commit and contributed_date. Online doctor and reconcile inspect target CI and the exact submitted head. Feedback, rebase or a failed required check returns work to Now. Park closed unmerged or superseded work. Keep the PR URL and clear the submission stamp on exit. Only verified integration, receipt and archive permit shipment and dependency release. Stop when squash or rebase prevents custody verification.

@@ -50,4 +50,6 @@ trusted_approvers:
 
 The asynchronous Decision Gate keeps one pending card per project in private records. Pause Wave-Train claims until an authenticated reply matches the exact card and bindings. A halt keeps the pause in place. Only the operator can cancel with matching bindings. Use the terminal by default. Configure Orca, webhooks or Hermes privately before relying on remote replies.
 
-For a protected merge, the Refinery holds one integration claim per Git origin. Recheck scope overlap, custody, grants, the exact reviewed head and required checks before publication. Keep the claim through verification of CI on the integrated main revision. A stale verdict or failed check stops the queue.
+For [foreign submissions](../multi-repo/zero-footprint-fork-contributions.md) with `merge_authority: external`, start from upstream, publish to origin and watch the upstream PR. Skip Refinery. Verify the exact reviewed head and hand off Now → `briefs/contributed/` before retiring Driver timers. Resume after feedback or failed checks, park unmerged closures and ship after verified integration, receipt and archive.
+
+For an operator-controlled protected merge, the Refinery holds one integration claim per Git origin. Recheck scope overlap, custody, grants, the exact reviewed head and required checks before publication. Keep the claim through verification of CI on the integrated main revision. A stale verdict or failed check stops the queue.

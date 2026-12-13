@@ -2,7 +2,7 @@ import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  assertFileSnapshot, assertUnlinkedPath, atomicWrite, fileSnapshot, generateChangeId, git, lanes, monthUtc,
+  assertFileSnapshot, assertUnlinkedPath, atomicWrite, fileSnapshot, generateChangeId, git, lanes, monthUtc, mergeTarget, validateContribution, briefIdClaims,
   moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, sha256Hex, todayUtc, ulidPattern,
   upsertField, validCalendarDate, validChangeId,
 } from "./lib.mjs";
@@ -18,10 +18,45 @@ function verifyCustody(root, values, owner, options) {
   options.checkLocal();
 }
 
+function contributionTarget(root, project) {
+  return mergeTarget(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data);
+}
+
+function stampSubmission(text, values, target) {
+  const prior = parseFrontmatter(text).data.upstream_pr;
+  const evidence = {
+    upstream_pr: values["upstream-pr"] ?? prior,
+    contributed_commit: values["contributed-commit"]?.toLowerCase(),
+    contributed_date: values["contributed-date"],
+    status: "contributed",
+  };
+  if (prior && prior !== evidence.upstream_pr) throw new Error("Cannot replace the upstream PR thread");
+  validateContribution(evidence, "contributed", target);
+  const normalized = text.replaceAll("\r\n", "\n");
+  const end = normalized.indexOf("\n---\n", 4) + 5;
+  let front = normalized.slice(0, end);
+  for (const [key, value] of Object.entries(evidence)) front = upsertField(front, key, value);
+  return front + normalized.slice(end);
+}
+
+function leaveSubmission(text, lane) {
+  const normalized = text.replaceAll("\r\n", "\n");
+  const end = normalized.indexOf("\n---\n", 4);
+  const front = normalized.slice(0, end).replace(/\ncontributed_(date|commit):[^\n]*/g, "");
+  return upsertField(front + normalized.slice(end), "status", lane === "now" ? "active" : lane);
+}
+
+function assertUnique(root, project, id, source) {
+  for (const item of [...lanes.flatMap(lane => readLaneBriefs(root, project, lane, { includeInvalid: true })),
+    ...readShippedBriefs(root, project)]) {
+    if (item.file !== source && briefIdClaims(item).has(id)) throw new Error("Duplicate brief already exists: " + id);
+  }
+}
+
 export function briefNew(root, values, { fixture, mint = generateChangeId } = {}) {
   const project = requireProject(root, values.project, "brief-new");
   const lane = requireLane(values.lane, "brief-new");
-  if (!["later", "parked"].includes(lane)) throw new Error("New briefs must enter Later or Parked");
+  if (!["later", "parked", "contributed"].includes(lane)) throw new Error("New briefs must enter Later or Parked or Contributed");
   const shared = claimProjectConfigured(root, project);
   if (!shared && values.owner !== undefined) throw new Error("--owner requires a configured shared claim roster");
   const owner = shared ? requireIntakeOwner(root, project, values.owner, fixture) : undefined;
@@ -32,8 +67,14 @@ export function briefNew(root, values, { fixture, mint = generateChangeId } = {}
   const changeId = mint(values.slug);
   const destination = activeBriefPath(root, project, lane, changeId);
   if (existsSync(destination)) throw new Error(`Brief already exists: ${changeId}`);
+  assertUnique(root, project, changeId);
+  let text = briefTemplate(project, changeId, values.slug, title, lane, owner);
+  if (lane === "contributed") {
+    text = stampSubmission(text, values, contributionTarget(root, project));
+    text = upsertField(text, "depends_on", "none");
+  }
   const commit = prepareTransition(root, values, [destination], `wiki: create ${changeId}`, null, fixture);
-  const written = atomicWrite(destination, briefTemplate(project, changeId, values.slug, title, lane, owner),
+  const written = atomicWrite(destination, text,
     { createOnly: true, captureIdentity: Boolean(commit) });
   commit?.(written);
   return changeId;
@@ -44,6 +85,7 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   const lane = requireLane(values.lane, "brief-move");
   const changeId = requireChangeId(values["change-id"], "brief-move");
   const source = locateActiveBrief(root, project, changeId);
+  assertUnique(root, project, changeId, source);
   const checkRevision = () => verifyLaneRevision(root, values);
   const original = fileSnapshot(source);
   const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
@@ -51,6 +93,17 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   const relFrom = path.relative(root, source);
   const relTo = path.relative(root, destination);
   const { data } = parseFrontmatter(original.bytes.toString("utf8"));
+  const from = path.basename(path.dirname(source));
+  const target = contributionTarget(root, project);
+  validateContribution(data, from, target);
+  let text = original.bytes.toString("utf8");
+  if (from === "contributed" || lane === "contributed") {
+    if (data.project !== project || data.change_id !== changeId || data.lane !== from) throw new Error("Contribution identity mismatch");
+    if (lane === "contributed" && from === "now") text = stampSubmission(text, values, target);
+    else if (from === "contributed" && ["now", "parked"].includes(lane)) text = leaveSubmission(text, lane);
+    else throw new Error("Expected now to contributed or contributed to now or parked");
+  }
+  validateContribution(parseFrontmatter(text).data, lane, target);
   if (lane === "next" || lane === "now") {
     const blocker = checkIssueIntakeAdmission(root, project, data, { online: values.online, gh: fixture?.issueGh });
     if (blocker) throw new Error("Cannot promote GitHub issue brief: " + blocker);
@@ -67,10 +120,9 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   if (dryRun) {
     return `[dry-run] brief-move: ${relFrom} -> ${relTo}`;
   }
-  let text = original.bytes.toString("utf8");
   text = upsertField(text, "project", project);
   text = upsertField(text, "lane", lane);
-  if ((lane === "next" || lane === "now") && Object.hasOwn(data, "source_issue_sha256")) {
+  if (from !== "contributed" && (lane === "next" || lane === "now") && Object.hasOwn(data, "source_issue_sha256")) {
     text = upsertField(text, "status", "ready");
   }
   text = upsertField(text, "updated", todayUtc());
@@ -88,12 +140,18 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   }
   const date = requireDate(values.date ?? todayUtc());
   const source = locateActiveBrief(root, project, changeId);
+  assertUnique(root, project, changeId, source);
   const checkRevision = () => verifyLaneRevision(root, values);
   const original = fileSnapshot(source);
   const originalText = original.bytes.toString("utf8");
   const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
   const identity = parseFrontmatter(originalText).data;
   if (identity.change_id !== changeId || identity.project !== project) throw new Error("Brief identity does not match selected project and change");
+  const target = contributionTarget(root, project);
+  const lane = path.basename(path.dirname(source));
+  validateContribution(identity, lane, target);
+  if (target && (lane !== "contributed" || identity.lane !== lane || !/^[a-f0-9]{64}$/i.test(values.receipt) ||
+      !/^[a-f0-9]{40}$/i.test(values.commit))) throw new Error("External shipment requires a contributed brief, full integrated commit and verified receipt");
   const destination = shippedBriefPath(root, project, monthUtc(date), changeId);
   const relFrom = path.relative(root, source);
   const relTo = path.relative(root, destination);
@@ -102,12 +160,15 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   }
   if (!/^(?:[a-f0-9]{7,40}|[a-f0-9]{64})$/i.test(values.commit) ||
       !/^(?:none|[a-f0-9]{64})$/i.test(values.receipt ?? "none")) throw new Error("Invalid shipment commit or receipt");
+  if (target && !dryRun && !values.online && (identity.owner !== undefined || claimProjectConfigured(root, project))) {
+    throw new Error("Shared external shipment requires --online for live lease settlement");
+  }
   const commit = !dryRun && prepareTransition(root, values, [source, destination], `wiki: ship ${changeId}`, original, fixture);
   const custody = verifyCustody(root, values, identity.owner, { dryRun, ship: true, checkLocal, fixture });
   if (dryRun) {
     return `[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`;
   }
-  let text = originalText;
+  let text = target ? leaveSubmission(originalText, "shipped") : originalText;
   text = upsertField(text, "project", project);
   text = upsertField(text, "lane", "shipped");
   text = upsertField(text, "status", "shipped");
@@ -311,7 +372,7 @@ export function requireProject(root, project, command) {
 
 function requireLane(lane, command) {
   if (!lanes.includes(lane)) {
-    throw new Error(`lane must be now, next, later, or parked.\nHint: run "node scripts/wiki.mjs ${command} --help" for usage.`);
+    throw new Error(`lane must be now, next, later, parked, or contributed.\nHint: run "node scripts/wiki.mjs ${command} --help" for usage.`);
   }
   return lane;
 }
@@ -462,7 +523,7 @@ export function extractBriefDependencies(data, body, project, wave) {
 }
 
 const IGNORED_SCOPE_TOKENS = new Set([
-  "win32", "darwin", "linux", "now", "next", "later", "parked", "shipped", "brief", "active",
+  "win32", "darwin", "linux", "now", "next", "later", "parked", "contributed", "shipped", "brief", "active",
   "frozen", "executing", "implementing", "observation", "true", "false", "null", "none", "json",
   "ok", "fail", "warn", "working", "ready", "blocked", "done", "tasks.md", "proposal.md",
   "design.md", "spec.md", "SKILL.md", "STATE.md", "SHIPPED.md", "corrections.md",

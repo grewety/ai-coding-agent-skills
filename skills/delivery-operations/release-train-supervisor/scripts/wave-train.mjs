@@ -485,10 +485,44 @@ function verifyLiveStage(root, stage, proof, state) {
   }
 }
 
+// The Supervisor supplies freshly verified evidence and the two authorized adapters.
+// A failed writer readback leaves monitoring intact for reconciliation.
+export async function handoffContribution({ project, branch, changeId, head, gateHead, reviewHead, snapshot,
+  moveBrief, retireTimers }) {
+  const repository = project.upstream_repository;
+  const target = project.upstream_branch ?? branch;
+  const fork = project.repo ?? project.repository;
+  requireRefinery(project.merge_authority === "external" && typeof repository === "string" && target && fork &&
+    typeof project.project_key === "string" && waveProjectKey.test(project.project_key) &&
+    typeof head === "string" && /^[0-9a-f]{40}$/.test(head) && gateHead === head && reviewHead === head &&
+    /^[a-z][a-z0-9-]*-[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(changeId), "Missing reviewed contribution evidence");
+  requireRefinery(snapshot.isCrossFork === true && snapshot.baseRepository?.toLowerCase() === repository.toLowerCase() &&
+    snapshot.headRepository?.toLowerCase() === fork.toLowerCase() && snapshot.baseRefName === target &&
+    snapshot.reviewDecision !== "CHANGES_REQUESTED" && snapshot.head === head && Number.isSafeInteger(snapshot.pr) && snapshot.pr > 0 &&
+    ["RUNNING", "CLEAN"].includes(snapshot.state) && Array.isArray(snapshot.requiredChecks) &&
+    snapshot.requiredChecks.every(({ status }) => ["SUCCESS", "SKIPPED", "NEUTRAL", "ACTION_REQUIRED",
+      "EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED", "WAITING"].includes(status)),
+  "External submission is unverified or required checks failed");
+  const url = "https://github.com/" + repository + "/pull/" + snapshot.pr;
+  const date = new Date().toISOString().slice(0, 10);
+  const note = await moveBrief({ project: project.project_key, "change-id": changeId, lane: "contributed",
+    "upstream-pr": url, "contributed-date": date, "contributed-commit": head });
+  requireRefinery(note?.change_id === changeId && note.project === project.project_key && note.lane === "contributed" &&
+    note.status === "contributed" && note.contributed_date === date && note.contributed_commit === head && note.upstream_pr === url,
+  "Reconcile the contribution before retiring Driver timers");
+  await retireTimers(changeId);
+  return { lane: "contributed", merge_ready: false };
+}
+
 export function refinery({
-  action, repo, recordsRoot, candidate, claim, stage, evidence, gates = [], companions = [], reason, operator, force = false,
+  action, repo, recordsRoot, mergeAuthority = "operator", candidate, claim, stage, evidence, gates = [], companions = [], reason, operator, force = false,
 }) {
   requireRefinery(["acquire", "inspect", "advance", "check-merge", "release", "abandon"].includes(action), "Unknown Refinery action");
+  requireRefinery(["operator", "external"].includes(mergeAuthority), "Invalid merge authority");
+  if (mergeAuthority === "external") {
+    requireRefinery(action === "acquire" || action === "inspect", "External merge authority forbids Refinery integration");
+    return { skipped: true, merge_ready: false, reason: "external merge authority", record: null };
+  }
   requireRefinery(operator === undefined || (action === "abandon" && evidenceRef(operator)),
     "Refinery --operator must be a non-empty identity and is only supported on abandon");
   const { root, repository, worktree } = refineryCheckout(repo);
@@ -554,7 +588,7 @@ export function refinery({
 
 function refineryRequest(args) {
   const [action, ...rest] = args;
-  const shared = ["repo", "records-root"];
+  const shared = ["repo", "records-root", "merge-authority"];
   const allowed = {
     acquire: [...shared, "candidate", "gate", "companion"],
     inspect: shared,
@@ -573,7 +607,7 @@ function refineryRequest(args) {
     requireRefinery(["gate", "companion"].includes(name) || tokens.filter((token) => token.name === name).length === 1,
       `Duplicate Refinery option: ${name}`);
   }
-  return { action, repo: values.repo, recordsRoot: values["records-root"] ?? process.env.RECORDS_ROOT,
+  return { action, mergeAuthority: values["merge-authority"], repo: values.repo, recordsRoot: values["records-root"] ?? process.env.RECORDS_ROOT,
     candidate: values.candidate, claim: values.claim, stage: values.stage,
     evidence: values.evidence === undefined ? undefined : JSON.parse(values.evidence),
     gates: values.gate, companions: values.companion, reason: values.reason, operator: values.operator, force: values.force };

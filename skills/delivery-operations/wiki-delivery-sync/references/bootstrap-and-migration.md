@@ -240,3 +240,7 @@ node "$WIKI_SKILL/scripts/wiki.mjs" doctor --root "$VAULT_ROOT" --json
 node "$WIKI_SKILL/scripts/wiki-check.mjs" --root "$VAULT_ROOT" --strict
 node "$WIKI_SKILL/scripts/wiki.mjs" reconcile --root "$VAULT_ROOT"
 ```
+
+## Add the contribution lane
+
+New projects include `briefs/contributed/.gitkeep`. Preview `upgrade --dry-run` and confirm the exact preview with `--confirm --preview-id ID`. Reconcile owned runtime differences under the normal replacement procedure first. Repeat preview after replacement. Keep unmanaged notes intact. For an existing board, separately authorize adding the Contributed query from the release train template immediately before Shipped. An empty lane grants no merge authority.

@@ -51,6 +51,16 @@ WHERE type = "brief"
 SORT updated DESC, change_id ASC
 ```
 
+## Contributed
+
+[briefs/contributed/](briefs/contributed/)
+
+```dataview
+TABLE upstream_pr, contributed_date FROM "projects/sample-widget/briefs/contributed"
+WHERE type = "brief"
+SORT contributed_date DESC, change_id ASC
+```
+
 ## Shipped
 
 [briefs/shipped/](briefs/shipped/)

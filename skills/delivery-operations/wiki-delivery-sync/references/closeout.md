@@ -44,3 +44,11 @@ receipt and archive checks agree.
    source and all unrelated notes. Keep other activity notes in
    `logs/YYYY-MM/` and promote only durable decisions backed by accepted
    evidence. Reuse an existing matching entry and surface conflicting evidence.
+
+## External contributions
+
+Use this route only for `merge_authority: external`. Keep one writer and all normal lease and receipt checks. The writer verifies the contributor gates and independent review on the submitted SHA, then checks the open, non-draft PR, fork head, upstream repository and target branch. Pending checks, maintainer approval and review-only blocking allow handoff. A failed required check stops it.
+
+Use `brief-move --lane contributed` from Now with `--upstream-pr https://github.com/owner/repo/pull/42 --contributed-date YYYY-MM-DD --contributed-commit FULL_SHA`. For an already reviewed submission with no allocated identity, `brief-new --lane contributed` accepts the same evidence. The offline writer records independently verified evidence. Neither command publishes or approves a PR.
+
+Keep the filename and PR URL. Resume to Now on feedback, rebase or a failed required check. Park closed unmerged or superseded work. Both moves clear the submission date and SHA. Supply fresh values on return. For shared external projects add `--online` at shipment to settle live custody. After verified integration, receipt and sibling-store archive, use `brief-ship` with the full integrated SHA and verified receipt hash. If upstream squash or rebase breaks custody, stop in Contributed until separate custody support can verify it. Never release dependencies on PR status alone.

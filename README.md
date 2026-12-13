@@ -76,7 +76,9 @@ See [host-specific requests](docs/standalone-orchestration.md) for Codex and mar
 | `intent-driven-testing` | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Extract executable scenarios from specifications. |
 | `intent-driven-testing` | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Build one tested behavior at a time. |
 
-The `delivery-operations` bundle is 1.34.0, wiki sync is 1.27.0, and Supervisor is 1.20.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), set `merge_authority: external` and `upstream_repository`. Move reviewed PRs from Now to `briefs/contributed/` while maintainers decide. Only verified shipment releases dependencies.
+
+The `delivery-operations` bundle is 1.35.0, wiki sync is 1.28.0, and Supervisor is 1.21.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
 ## Start a delivery wiki
 
