@@ -1,12 +1,14 @@
 # Delivery wiki CLI
 
-Look up common commands for the installed @grewety/delivery-wiki executable.
+Choose a command to set up or check a delivery wiki.
 
 ## Invocation
 
-Use `delivery-wiki --version` and `delivery-wiki --help` to check the installed surface. For runtime operations run inside the vault or pass `--root VAULT` where supported. Uppercase words are placeholders. Review command-specific help before any write.
+From any directory, `npx @grewety/delivery-wiki <command> ...` downloads the published package if needed and runs it without a global install. Relative paths still start in your current directory. Inside an initialized or cloned vault, use `node scripts/wiki.mjs <command> ...` from its root for runtime commands. Use bare `delivery-wiki` only if you separately installed the npm package globally.
 
-| Command after delivery-wiki | Purpose and effects |
+Use `npx @grewety/delivery-wiki --version` and `npx @grewety/delivery-wiki --help` to check the installed surface. For runtime operations run inside the vault or pass `--root VAULT` where supported. Uppercase words are placeholders. Review command-specific help before any write.
+
+| Command after `npx @grewety/delivery-wiki` | Purpose and effects |
 | --- | --- |
 | `init PATH` | Preview a new vault and prompt before creation |
 | `project-add --root VAULT --project KEY --repository OWNER/REPO --repository-root DIR --dry-run` | Preview registration. Replace the last flag with `--confirm` for an authorized vault write |

@@ -2,6 +2,8 @@
 
 Select the bundles your project needs, then check discovery in a fresh session on the execution host.
 
+Follow the [acme-notes quickstart](quickstart.md) in order. Verify Node, Git and OpenSpec first, install the selected bundles next, then initialize the product from its root. Personal installation changes your agent profile. Project initialization writes `openspec/config.yaml` and project workflow files.
+
 ## Choose the packages
 
 Start with `openspec-development`. Add `autonomous-orchestration` for qualified review, `delivery-operations` for a Supervisor and wiki, or `intent-driven-testing` for executable scenarios and TDD. Check the [bundle membership](overview.md#four-bundles-and-nine-skills) and [marketplace manifest](https://github.com/grewety/ai-coding-agent-skills/blob/main/.claude-plugin/marketplace.json) before updating.
@@ -41,6 +43,8 @@ hermes skills install well-known:https://grewety.github.io/ai-coding-agent-skill
 > Stop on scanner findings. Native copying carries no Hermes scan approval.
 
 ## Add upstream workflows
+
+For OpenSpec 2.4.1 the default Core profile produces six workflows and the router. To include verification, review the [upstream installation guide](https://github.com/grewety/ai-coding-agent-skills/blob/main/docs/openspec-installation.md) and select a custom profile with `explore`, `propose`, `update`, `apply`, `sync`, `archive` and `verify` before initialization. With separate approval, `openspec config profile` from the product root changes the user’s OpenSpec settings.
 
 For a new adopting project with permission to write project configuration, run `openspec init --scope project --tools codex` from its root. Substitute your CLI’s tool ID from `openspec init --help`. Skip initialization on a [foreign fork](../multi-repo/zero-footprint-fork-contributions.md).
 

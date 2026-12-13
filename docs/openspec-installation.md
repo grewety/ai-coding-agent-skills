@@ -22,7 +22,7 @@ an installer or permission to execute a change. Complete four separate steps:
    and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki).
    From the vault root, run `node scripts/wiki.mjs doctor` for offline
    preflight and add `--online` to check the current GitHub CLI login.
-   Use `delivery-wiki doctor` when the npm executable is on your PATH.
+   Alternatively run `npx @grewety/delivery-wiki doctor` there without a global install.
    Installing the packages grants no vault or repository write authority.
 4. Explicitly adopt the SDLC in the target project's contributor instructions.
    Installing skills neither adopts it nor transfers records or grants Git/GitHub
