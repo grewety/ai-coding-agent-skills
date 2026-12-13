@@ -27,7 +27,7 @@ already keep older records leave those records in place.
 OpenSpec's own CLI and native workflows remain a separate prerequisite. Follow
 [Install the upstream OpenSpec prerequisites](openspec-installation.md) for the
 authoritative seven-skill inventory, host-specific installation/enablement and
-loading checks. This repository does not vendor them. Use OpenSpec 2.4.0 through
+loading checks. This repository does not vendor them. Use OpenSpec 2.4.1 through
 its npm package on Node 22.20.0+, with Git. Review upstream packages before
 executing them. Verification is
 a mandatory setup skill but an advisory workflow: `/openspec-verify-change` for
@@ -982,10 +982,10 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.27.0 and `openspec-next` 0.11.3 in
-`openspec-development` 1.27.0, and core skill 0.38.25 in
-`autonomous-orchestration` 1.28.25. The `delivery-operations` bundle is 1.30.0,
-Supervisor is 1.19.0, and wiki sync is 1.23.0. Claim-enabled wiki projects use
+Current source versions are delivery 1.28.0 and `openspec-next` 0.11.4 in
+`openspec-development` 1.28.0, and core skill 0.38.25 in
+`autonomous-orchestration` 1.28.25. The `delivery-operations` bundle is 1.31.0,
+Supervisor is 1.19.0, and wiki sync is 1.24.0. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)
 before publication. OpenSpec task and phase authority retain their own gates.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
@@ -1053,8 +1053,8 @@ of the exact candidate. Do not replace retained failures with prototype results.
 Local authority is defined above, not attributed to upstream:
 
 - [OpenSpec skill actions by host](#lifecycle-picture) for the direct-directory Claude Code and Hermes routes and Codex skill mentions.
-- [OpenSpec verification skill](https://github.com/Fission-AI/OpenSpec/blob/ba2f20bb44853bdd7a1147ee390c4de89c9338c5/skills/openspec-verify-change/SKILL.md)
-- [OpenSpec configuration](https://github.com/Fission-AI/OpenSpec/blob/ba2f20bb44853bdd7a1147ee390c4de89c9338c5/docs/customization.md)
+- [OpenSpec verification skill](https://github.com/Fission-AI/OpenSpec/blob/288182470c89874d098609396b98ce129ff4d4ab/skills/openspec-verify-change/SKILL.md)
+- [OpenSpec configuration](https://github.com/Fission-AI/OpenSpec/blob/288182470c89874d098609396b98ce129ff4d4ab/docs/customization.md)
 
 ## Exact revision gate bundles
 

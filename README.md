@@ -19,7 +19,7 @@ You choose the scope, budget and permissions. Installing skills leaves your proj
 
 ## Environment Setup
 
-For this workflow, use Git, Node.js **22.20.0+**, OpenSpec CLI **2.4.0** and the [seven upstream workflow skills](docs/openspec-installation.md). Install those separately in the host that will run your project.
+For this workflow, use Git, Node.js **22.20.0+**, OpenSpec CLI **2.4.1** and the [seven upstream workflow skills](docs/openspec-installation.md). Install those separately in the host that will run your project.
 
 **60-second check** — run these read-only commands in your project terminal.
 
@@ -76,7 +76,7 @@ See [host-specific requests](docs/standalone-orchestration.md) for Codex and mar
 | `intent-driven-testing` | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Extract executable scenarios from specifications. |
 | `intent-driven-testing` | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Build one tested behavior at a time. |
 
-The `delivery-operations` bundle is 1.30.0, wiki sync is 1.23.0, and Supervisor is 1.19.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+The `delivery-operations` bundle is 1.31.0, wiki sync is 1.24.0, and Supervisor is 1.19.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
 ## Start a delivery wiki
 

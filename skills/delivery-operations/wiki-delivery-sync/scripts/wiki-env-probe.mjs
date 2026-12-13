@@ -124,9 +124,10 @@ function openSpecRecord(file, context) {
     if (entry) result = context.run(process.execPath, [entry, "--version"]);
   } else if (file) result = context.run(file, ["--version"]);
   const match = result?.status === 0 && !result.error &&
-    /^(?:openspec\s+)?v?((\d{1,8})\.(\d{1,8})\.\d{1,8})(?:\+[\w.-]+)?$/i.exec(result.stdout?.trim());
+    /^(?:openspec\s+)?v?((\d{1,8})\.(\d{1,8})\.(\d{1,8}))(?:\+[\w.-]+)?$/i.exec(result.stdout?.trim());
   const version = match ? match[1] : null;
-  const ready = Boolean(match && (+match[2] > 2 || (+match[2] === 2 && +match[3] >= 4)));
+  const [major, minor, patch] = match ? match.slice(2).map(Number) : [];
+  const ready = major > 2 || (major === 2 && (minor > 4 || (minor === 4 && patch >= 1)));
   return { command: "openspec", status: file ? "found" : "missing", path: file, version, origin,
     ready, capabilities: { store: ready, doctor: ready, context: ready } };
 }
@@ -595,7 +596,7 @@ export function renderOverview({ vault, localConfig, projects, tools, multiplexe
       `- ${project_key} standalone roots: config ${display(configRoot)}, records ${display(recordsRoot)}, worktrees ${display(worktreesRoot)}.`,
       `  host.json: ${hostConfig.schemaVersion ? `schema ${hostConfig.schemaVersion}, reviewer ${display(hostConfig.reviewerClient)}, model ${display(hostConfig.reviewerModel)}, summary SHA-256 ${hostConfig.configurationSha256}` : hostConfig.present ? "unverifiable" : "absent"}.`,
     ]),
-    `- OpenSpec (${tools.openspec.origin}): store, doctor and context ${tools.openspec.ready ? "ready" : "require verified 2.4.0+"}.`,
+    `- OpenSpec (${tools.openspec.origin}): store, doctor and context ${tools.openspec.ready ? "ready" : "require verified 2.4.1+"}.`,
     "## Workspace & Multiplexer Setup",
     ...workspaceOverview(workspaces, projects),
     ...(worktrunk ? [

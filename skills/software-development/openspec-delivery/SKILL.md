@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.27.0
+version: 1.28.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -88,7 +88,7 @@ detached gate snapshot in cache and seal its evidence in state. See
   Read [references/workspace.md#git-environment](references/workspace.md#git-environment) for the child
   allowlist, trusted configuration selectors and native-platform acceptance limits.
 - Review CLI/native workflows separately. Installation and host execution are external.
-- With the optional OpenSpec 2.4.0 router, apply the adopting
+- With the optional OpenSpec 2.4.1 router, apply the adopting
   project's naming, charter review and frozen approval requirements at each
   routed step. Stop dependent steps when a required workflow skill is missing.
   Router chaining and opt-in `auto` or `suggest` Lifecycle Actions grant no

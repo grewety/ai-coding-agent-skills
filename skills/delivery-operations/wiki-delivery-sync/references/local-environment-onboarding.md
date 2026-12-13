@@ -2,7 +2,7 @@
 
 ## OpenSpec 2.4.1 project settings
 
-Keep the 2.4.0 minimum on Node 22.20.0+. With 2.4.1+, commit
+Use OpenSpec 2.4.1 on Node 22.20.0+. Commit
 `skillsScope: project` in `openspec/config.yaml` for repository skills
 or select `skillsScope: global` for user skills. Authorized
 `openspec init --scope project` records the project choice. In a config-only
@@ -28,7 +28,7 @@ These offline checks do not run updates or disclose guidance.
 ## OpenSpec planning roots
 
 Run `env-probe --report` and check the detected npm or standalone OpenSpec version.
-Version 2.4.0 or newer indicates support for store, doctor and context. Verify the
+Version 2.4.1 or newer indicates support for store, doctor and context. Verify the
 selected root with `openspec context --json` before routing work.
 
 In `openspec/config.yaml` (or `config.yml` if absent), use `store: <id>` for a
