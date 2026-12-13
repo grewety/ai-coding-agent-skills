@@ -246,9 +246,13 @@ export function doctor(root, options = {}) {
         });
       } else {
         checks.push({ name: `local:${project}:repo`, status: "ok", message: "Target Repository is a valid git checkout" });
-        const store = resolveStore(root, profile, bindings.find(entry => entry.project_key === project), options.listStores);
-        if (store.externalStore) checks.push({ name: `local:${project}:reciprocal`, status: "ok", message: "not-applicable (external-store)" });
-        else checks.push({ name: `local:${project}:reciprocal`, status: "warn", message: "Reciprocal private pointer requires separate verification before routing" });
+        try {
+          const store = resolveStore(root, profile, bindings.find(entry => entry.project_key === project), options.listStores);
+          if (store.externalStore) checks.push({ name: `local:${project}:reciprocal`, status: "ok", message: "not-applicable (external-store)" });
+          else checks.push({ name: `local:${project}:reciprocal`, status: "warn", message: "Reciprocal private pointer requires separate verification before routing" });
+        } catch (error) {
+          checks.push({ name: `local:${project}:store`, status: "fail", message: error.message });
+        }
         addGitIdentityChecks(repoRoot, project, checks);
         const manifest = safeVaultPath(repoRoot, "package.json");
         if (existsSync(manifest)) {

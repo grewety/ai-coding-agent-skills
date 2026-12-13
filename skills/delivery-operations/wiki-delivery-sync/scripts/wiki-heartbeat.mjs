@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { localWikiBindings } from "./wiki.mjs";
 import { readBindings, resolveStore } from "./scaffold-paths.mjs";
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, opendirSync } from "node:fs";
 import path from "node:path";
 import {
   atomicWrite, generateChangeId, git, lanes, parseFrontmatter, projectNames, readText,
@@ -129,19 +129,28 @@ function headroomSignals(root, thresholds, storeRoot) {
     if (baseline >= threshold) signals.push({ kind, key, baseline, target: Math.ceil(threshold * 0.85) - 1 });
   };
   if (storeRoot) {
-    const visit = relative => {
+    const maxDepth = 8, maxEntries = 2000;
+    let entries = 0;
+    const visit = (relative, depth) => {
+      if (depth > maxDepth) throw new Error("External spec depth limit exceeded");
       const dir = safeVaultPath(storeRoot, relative);
       if (!lstatSync(dir, { throwIfNoEntry: false })) return;
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const name = relative + "/" + entry.name;
-        if (entry.isSymbolicLink()) throw new Error("Linked external spec path");
-        if (entry.isDirectory()) visit(name);
-        else if (entry.name === "spec.md" && entry.isFile()) {
-          crossing("spec-bytes", name, lstatSync(safeVaultPath(storeRoot, name)).size);
+      const handle = opendirSync(dir);
+      try {
+        for (let entry; (entry = handle.readSync());) {
+          if (++entries > maxEntries) throw new Error("External spec entry limit exceeded");
+          const name = relative + "/" + entry.name;
+          if (entry.isSymbolicLink()) throw new Error("Linked external spec path");
+          if (entry.isDirectory()) visit(name, depth + 1);
+          else if (entry.name === "spec.md" && entry.isFile()) {
+            crossing("spec-bytes", name, lstatSync(safeVaultPath(storeRoot, name)).size);
+          }
         }
+      } finally {
+        handle.closeSync();
       }
     };
-    visit("openspec/specs");
+    visit("openspec/specs", 0);
   }
   for (const relative of tracked) {
     const skill = /^(skills\/(?:[^/]+\/)*[^/]+)\/SKILL\.md$/.exec(relative);
@@ -316,7 +325,7 @@ export function heartbeat(root, options = {}, providers = {}) {
   try {
     for (const project of registered) activeDrivers += readLaneBriefs(vault, project, "now", { includeInvalid: true }).length;
   } catch { return halt("unverified-driver-capacity"); }
-  const plan = planWave(vault, { portfolio: true, maxDrivers: drivers,
+  const plan = planWave(vault, { portfolio: true, maxDrivers: drivers, listStores: providers.listStores,
     heartbeat: { projects: [...inputs.keys()], activeDrivers, state } });
   const blockedNext = new Set();
   for (const { brief, blockers } of plan.excluded) {

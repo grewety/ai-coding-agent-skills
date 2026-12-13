@@ -217,8 +217,7 @@ function main() {
         throw new Error("Unsupported wave-plan option. Use --help for usage.");
       }
       if (values["emit-handover"] && values["emit-prompt"]) throw new Error("Select one of --emit-handover and --emit-prompt.");
-      assertWaveCheckouts(root, values.project);
-      const result = planWave(root, { ...values, maxDrivers: values["max-drivers"], readinessLint: values["readiness-lint"] });
+      const result = wavePlan(root, { ...values, maxDrivers: values["max-drivers"], readinessLint: values["readiness-lint"] });
       if (values["emit-handover"]) {
         const hasEvidence = usesOption(["evidence-root", "wave-record"]);
         const recap = hasEvidence && auditWave(root, {
@@ -312,7 +311,13 @@ export function localWikiBindings(root, inventory = checkoutInventory(root)) {
   return readText(file);
 }
 
-function assertWaveCheckouts(root, selectedProject) {
+export function wavePlan(root, options = {}) {
+  const listStores = options.listStores ?? options.fixture?.listStores;
+  assertWaveCheckouts(root, options.project, listStores);
+  return planWave(root, { ...options, listStores });
+}
+
+function assertWaveCheckouts(root, selectedProject, listStores) {
   const inventory = checkoutInventory(root);
   const problems = primaryCheckoutProblems(inventory, "Wiki");
   if (problems.length) throw new Error(problems.join("\n"));
@@ -329,8 +334,8 @@ function assertWaveCheckouts(root, selectedProject) {
     const bound = findLocalBinding(local, "Target Repository", project, targets.length === 1 ? "$REPO_ROOT" : null, repo);
     const binding = bindings.find(({ project_key }) => project_key === project);
     const host = binding?.repository_host;
-    resolveStore(root, profile, binding);
     if (!bound || boundRepositoryState(bound, repo, host) !== "verified") throw new Error(`${project} primary checkout binding is missing or unverified`);
+    resolveStore(root, profile, binding, listStores);
     const issues = primaryCheckoutProblems(checkoutInventory(bound), project, { product: true });
     if (issues.length) throw new Error(issues.join("\n"));
   }

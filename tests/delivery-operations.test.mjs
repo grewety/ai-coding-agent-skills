@@ -233,6 +233,8 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
       '{"openspec_store_root":' + JSON.stringify(store) + ',"repository":"team/alpha"'));
     const result = portfolio("heartbeat", ["--project", "alpha"]);
     assert.ok(result.signals.some(row => row.kind === "spec-bytes" && row.roi_metric.baseline === 43000));
+    await mkdir(path.join(store, "openspec/specs", "deep/".repeat(9)), { recursive: true });
+    assert.equal(portfolio("heartbeat", ["--project", "alpha"]).reason, "signal-evidence-unavailable");
   });
   const { outcome, put, records, repositories, vault, portfolio } = await portfolioFixture(t);
   const privateEvidence = (signals, updated_at = "2026-01-12T12:00:00Z") =>
@@ -1685,6 +1687,10 @@ fixtureTest("starter vault initializes and registers two isolated repositories",
     assert.deepEqual(addProject(vault, options).changes, []);
   }
   assert.deepEqual(readBindings(await read(vault, "_meta/local.md")).map((entry) => entry.project_key), ["alpha", "beta"]);
+  const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault, "--openspec-store", "fork"]);
+  assert.throws(() => invoke("env-probe"), /Select one bound --project/);
+  assert.throws(() => invoke("project-add", "--project", "alpha", "--repository", "team/alpha",
+    "--repository-root", path.join(root, "alpha"), "--dry-run"), /Reconcile openspec_store/);
   const { checkVault } = await loadWiki("wiki-check");
   assert.deepEqual(checkVault(vault), []);
 });

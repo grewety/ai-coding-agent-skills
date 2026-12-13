@@ -131,7 +131,15 @@ export function resolveStore(vault, profile, binding, runner = listStores) {
   try { canonical = canonicalCheckoutPath(root); }
   catch (error) { throw new Error(`Unsafe or missing OpenSpec store root (${error.message})`); }
   if (!canonical) throw new Error("Invalid OpenSpec store root directory");
-  checkStorePath(canonical, binding && realpathSync.native(binding.repository_root), realpathSync.native(vault));
+  let repositoryRoot = binding?.repository_root;
+  if (repositoryRoot) {
+    try { repositoryRoot = realpathSync.native(repositoryRoot); }
+    catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      repositoryRoot = path.resolve(repositoryRoot);
+    }
+  }
+  checkStorePath(canonical, repositoryRoot, realpathSync.native(vault));
   const file = safeTarget(canonical, ".openspec-store/store.yaml");
   const info = nodeInfo(file);
   if (info) {

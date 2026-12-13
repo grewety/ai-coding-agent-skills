@@ -6,7 +6,7 @@ import {
   normalizeScopePath, validSpecKey, extractSpecNamesFromText, collapseRedundantPaths, pathsOverlap,
 } from "./wiki-briefs.mjs";
 import { briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
-import { resolveStore } from "./scaffold-paths.mjs";
+import { resolveStore, storeSettings } from "./scaffold-paths.mjs";
 import { boundRepositoryState, readBindings } from "./scaffold.mjs";
 import { claimProjectConfigured, claimProjection, validShippedBrief } from "./wiki-claims.mjs";
 import { githubRepo, matchesHead, pullIdentity, readClaim, sameBranchClaim, sameRemote } from "./wiki-publication-evidence.mjs";
@@ -35,7 +35,7 @@ export function overlapCheck(root, options = {}) {
 }
 
 export function createOverlapCheck(root, project, { wave = false, online = false, githubApi, claimEvidence, ...options } = {}) {
-  const repoContext = loadProjectRepoContext(root, project, options.listStores);
+  const repoContext = loadProjectRepoContext(root, project, options.listStores ?? options.fixture?.listStores, wave);
   if (wave && !repoContext.repoRoot) throw new Error("Missing verified repository identity for wave planning");
   const profileFile = projectFile(root, project, "PROJECT.md");
   const profile = existsSync(profileFile) ? projectPlaybook(readText(profileFile)) : { companions: [], missing: [] };
@@ -362,25 +362,27 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
   };
 }
 
-function loadProjectRepoContext(root, project, listStores) {
+function loadProjectRepoContext(root, project, listStores, wave = false) {
   const projFile = projectFile(root, project, "PROJECT.md");
   if (!existsSync(projFile) || !lstatSync(projFile).isFile()) throw new Error("Missing or invalid PROJECT.md for overlap-check");
   const projData = parseFrontmatter(readText(projFile)).data;
   const repository = projectRepository(projData, project);
   const binding = readBindings(localWikiBindings(root)).find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
   if (binding && (binding.project_key !== project || binding.repository !== repository)) throw new Error("PROJECT.md disagrees with private binding");
-  const store = resolveStore(root, projData, binding, listStores);
   let repoRoot = project === "wiki" && !repository ? root : null;
   const host = binding?.repository_host ?? "github.com";
   if (repository) {
     const state = binding ? boundRepositoryState(binding.repository_root, repository, host) : "missing private binding";
-    if (state !== "verified") throw new Error(`Repository identity could not be verified for overlap-check (${state})`);
-    repoRoot = binding.repository_root;
+    if (state === "verified") repoRoot = binding.repository_root;
+    else if (wave || state !== "missing path" || !storeSettings(projData, binding).externalStore) {
+      throw new Error(`Repository identity could not be verified for overlap-check (${state})`);
+    }
   }
   if (!repoRoot || !existsSync(repoRoot) || git(repoRoot, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
-    return { ...store, project, hasExternalRepo: Boolean(repository), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
+    return { project, hasExternalRepo: Boolean(repository), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
   }
 
+  const store = resolveStore(root, projData, binding, listStores);
   let inventory;
   try {
     inventory = git(repoRoot, ["ls-files", "-z"]).stdout;
@@ -425,7 +427,7 @@ function loadProjectRepoContext(root, project, listStores) {
 export function lintNextBriefs(root, project, options = {}) {
   const next = readLaneBriefs(root, project, "next", { includeInvalid: true });
   if (!next.length) return [];
-  const repo = loadProjectRepoContext(root, project, options.listStores);
+  const repo = loadProjectRepoContext(root, project, options.listStores ?? options.fixture?.listStores);
   if (!repo.repoRoot) throw new Error("Missing verified repository for readiness lint");
   const findings = [];
   const scopes = [];

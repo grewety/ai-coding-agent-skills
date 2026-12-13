@@ -47,7 +47,7 @@ function assessProject(root, project, next, eligible, excluded, options, claims)
     const ids = next.map(({ data }) => data.change_id).filter(validChangeId);
     const projection = claimProjectConfigured(root, project) ? claimProjection(root, project, ids, options) : null;
     if (projection) Object.assign(claims, projection);
-    compare = createOverlapCheck(root, project, { wave: true, claimEvidence: projection });
+    compare = createOverlapCheck(root, project, { wave: true, claimEvidence: projection, listStores: options.listStores ?? options.fixture?.listStores });
   } catch (error) {
     projectError = diagnostic(error);
   }
@@ -233,7 +233,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
     }
     if (readinessLint) {
       try {
-        readiness.push(...lintNextBriefs(root, name).map((message) => ({ project: name, message })));
+        readiness.push(...lintNextBriefs(root, name, options).map((message) => ({ project: name, message })));
       } catch (error) {
         readiness.push({ project: name, message: diagnostic(error) });
       }

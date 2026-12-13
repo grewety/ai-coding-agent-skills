@@ -503,8 +503,8 @@ export function envProbe(root, hooks = {}) {
     const profile = !wiki && privateLeaf(context.paths.join(vault.root, profilePath), context)
       ? parseFrontmatter(readLocalFile(vault.root, profilePath, context)).data : {};
     const store = resolveStore(vault.root, profile, binding, hooks.listStores);
-    const reciprocalPointerStatus = wiki || store.externalStore ? "not-applicable" : checkoutVerified ?
-      reciprocalPointer(vault.root, binding, context, verifyPrivate) : "checkout-unverified";
+    const reciprocalPointerStatus = !wiki && !checkoutVerified ? "checkout-unverified" :
+      wiki || store.externalStore ? "not-applicable" : reciprocalPointer(vault.root, binding, context, verifyPrivate);
     if (!wiki && !store.externalStore && reciprocalPointerStatus !== "verified") {
       verification.pendingActions.push(`Verify the reciprocal private pointer for ${project_key}.`);
     }
