@@ -156,15 +156,38 @@ async function externalStoreLifecycle(t) {
   const run = (...args) => JSON.parse(execFileSync(process.execPath, args, { env, encoding: "utf8" }));
   const flags = ["--openspec-store", store, "--store-plan", storePlan, "--store-target", storeTarget];
   assert.equal(run(cli, "evaluate", "--input", input, ...flags).planDigest, frozen.planDigest);
-  assert.equal(run(guard, "candidate", "--repo", repo, "--change", change, ...flags, "--store-parent", request.storeParentSha,
-    "--base", base, "--head", request.head, "--expect-plan", request.planDigest).tasksComplete, true);
-  const { archiveChange } = await import("../skills/software-development/openspec-delivery/scripts/records-maintenance.mjs");
+  const guardArgs = ["--repo", repo, "--change", change, ...flags, "--store-parent", request.storeParentSha,
+    "--base", base, "--head", request.head, "--expect-plan", request.planDigest];
+  assert.equal(run(guard, "candidate", ...guardArgs).tasksComplete, true);
+  const { archiveChange, pruneRecords } = await import("../skills/software-development/openspec-delivery/scripts/records-maintenance.mjs");
+  const records = { ...request, configRoot: path.join(scratch, "config"), recordsRoot: path.join(scratch, "state"),
+    cacheRoot: path.join(scratch, "cache") };
+  const layout = await deliveryCommand("records-paths", records);
+  assert.equal(layout.store.storeId, "fork-store");
+  assert.equal(layout.codeHeadSha, request.head);
+  for (const command of ["records-paths", "gate-capture"]) {
+    await assert.rejects(deliveryCommand(command, { ...records, storeTarget: "" }), /--store-target/);
+  }
+  await assert.rejects(deliveryCommand("records-paths", { ...records, recordsRoot: store }), /overlaps delivery records/);
+  await assert.rejects(deliveryCommand("gate-capture", { ...records, gates: [{ argv: ["node", "other.mjs"] }] }),
+    /External gates differ from approved commands/);
+  for (const selector of [{ openspecStore: store }, { storePlan }, { storeTarget: "" }]) {
+    assert.throws(() => pruneRecords({ repo, dryRun: true, ...selector }), /Preserve external records/);
+  }
   const { createRepresentation } = await import("../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs");
   const spec = path.join(store, "openspec/specs/example/spec.md");
   const issue = "https://github.com/example/product/issues/1";
   const gates = [{ command: "node check.mjs", argv: contract.gates[0], commit: request.head, exitCode: 0, evidence: "report" }];
   const review = { schemaVersion: 1, change, issueUrl: issue, head: request.head, planDigest: request.planDigest,
     verdict: "pass", findings: [], reviewer: "independent", reference: "review", gates };
+  const reviewFile = path.join(scratch, "review.json");
+  await writeFile(reviewFile, JSON.stringify(review));
+  const reviewArgs = [guard, "review", ...guardArgs, "--issue", issue, "--review", reviewFile];
+  assert.equal(run(...reviewArgs).ok, true);
+  await writeFile(reviewFile, JSON.stringify({ ...review, head: base }));
+  const stale = spawnSync(process.execPath, reviewArgs, { env, encoding: "utf8" });
+  assert.equal(stale.status, 1);
+  assert.match(JSON.parse(stale.stdout).error, /stale candidate or plan/);
   const finish = { ...request, issue, target: request.head, integrated: request.head, verified: request.head,
     integrationReference: "https://github.com/example/product/pull/2", review, gates };
   const archive = await archiveChange(finish, async ({ cwd, argv, revision }) => {
