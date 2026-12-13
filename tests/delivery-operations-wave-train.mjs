@@ -120,8 +120,8 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       assert.throws(() => rotate("--adapter", "orca"), /--max-wall-hours/);
       assert.throws(() => rotate("--adapter", "orca", "--max-wall-hours", "1"), /--auto-promote/);
       const rotated = JSON.parse(rotate("--adapter", "orca", "--max-wall-hours", "1", "--auto-promote", "false",
-        "--hold", "one", "--hold", "two"));
-      assert.match(rotated.pointer, /one \| two/);
+        "--hold", "one", "--hold=--effort high"));
+      assert.match(rotated.pointer, /one \| --effort high/);
       assert.equal(await exists(rotated.rotationFile), false);
       const shipped = await put("fix", {}, { lane: "shipped/2026-01" });
       const file = "projects/alpha/briefs/shipped/2026-01/" + shipped + ".md";
@@ -285,7 +285,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       await mkdir(recordsRoot, { mode: 0o700 });
       privateFixtureDirectory(recordsRoot);
       const base = { adapter: "orca", wikiRoot: root, recordsRoot, wave: "next", wavesRemaining: 2,
-        maxWallHours: 1.5, autoPromote: false, holds: ["defer billing", "keep docs"],
+        maxWallHours: 1.5, autoPromote: false, holds: ["defer billing", "--effort high"],
         deadline: new Date(Date.now() + 600000).toISOString(), currentTerminal: "old" };
       const noRun = () => assert.fail("Refused rotation must not launch commands");
       for (const [field, value, error] of [
@@ -318,6 +318,25 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       env.ORCA_CLI_COMMAND = path.join(root, "override.exe");
       await write(root, "override.exe", "fixture");
       assert.equal(resolve("orca"), env.ORCA_CLI_COMMAND);
+      const ambient = process.env.ORCA_CLI_COMMAND;
+      try {
+        process.env.ORCA_CLI_COMMAND = env.ORCA_CLI_COMMAND;
+        assert.equal(resolveExecutable("orca", { platform: "win32", env: { PATH: root } }), path.join(root, "orca.exe"));
+      } finally {
+        if (ambient === undefined) delete process.env.ORCA_CLI_COMMAND;
+        else process.env.ORCA_CLI_COMMAND = ambient;
+      }
+      if (process.platform === "win32") {
+        const originalPath = process.env.PATH;
+        try {
+          process.env.PATH = recordsRoot;
+          const missingGit = executeRotation({ ...base, dryRun: true });
+          assert.equal(missingGit.safeToRetirePredecessor, false);
+          assert.match(missingGit.reason, /Failed to inspect wiki Git status: Cannot locate Windows executable for git/);
+        } finally {
+          process.env.PATH = originalPath;
+        }
+      }
       const { emitWave } = await loadWiki("wiki-wave");
       for (const adapter of ["orca", "herdr"]) {
         const options = { ...base, adapter, wave: adapter };
@@ -325,7 +344,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
           let stdout = "";
           if (command === process.execPath) {
             assert.ok(args.includes("--dry-run"));
-            const holds = args.flatMap((arg, index) => arg === "--hold" ? [args[index + 1]] : []);
+            const holds = args.filter((arg) => arg.startsWith("--hold=")).map((arg) => arg.slice("--hold=".length));
             assert.deepEqual(holds, base.holds);
             const value = (key) => args[args.indexOf("--" + key) + 1];
             assert.equal(value("auto-promote"), "false");
@@ -349,8 +368,8 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
         const result = executeRotation(options, runner);
         assert.equal(result.safeToRetirePredecessor, true);
         assert.deepEqual(result.closedStaleHandles, ["stale"]);
-        assert.match(await readFile(result.rotationFile, "utf8"), /defer billing \| keep docs/);
-        assert.match(result.pointer, /defer billing \| keep docs/);
+        assert.match(await readFile(result.rotationFile, "utf8"), /defer billing \| --effort high/);
+        assert.match(result.pointer, /defer billing \| --effort high/);
       }
     });
     const { root, vault, repo, invoke, put } = await waveFixture(t);

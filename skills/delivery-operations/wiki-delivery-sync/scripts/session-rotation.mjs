@@ -128,7 +128,7 @@ export function resolveExecutable(command, { platform = process.platform, env = 
     catch { return false; }
   };
   if (command === "orca") {
-    const override = env.ORCA_CLI_COMMAND ?? process.env.ORCA_CLI_COMMAND;
+    const override = env.ORCA_CLI_COMMAND;
     if (isFile(override)) return override;
   }
   for (const entry of (env.PATH ?? env.Path ?? "").split(";")) {
@@ -147,7 +147,13 @@ export function resolveExecutable(command, { platform = process.platform, env = 
 
 function defaultRunner(command, args, options = {}) {
   const env = options.env ?? process.env;
-  const res = spawnSync(resolveExecutable(command, { env }), args, {
+  let executable;
+  try {
+    executable = resolveExecutable(command, { env });
+  } catch (error) {
+    return { status: 1, stdout: "", stderr: error.message, error };
+  }
+  const res = spawnSync(executable, args, {
     encoding: "utf8",
     shell: false,
     timeout: options.timeoutMs ?? 30_000,
@@ -490,7 +496,7 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     "--waves-remaining", String(wavesRemaining),
     "--max-wall-hours", String(maxWallHours),
     "--auto-promote", String(autoPromote),
-    ...holds.flatMap((hold) => ["--hold", hold]),
+    ...holds.map((hold) => `--hold=${hold}`),
     "--pause-file", pauseFile,
   ];
   const fullRes = runner(process.execPath, [...wavePlanBaseArgs, "--json"], { cwd: wikiRoot });
