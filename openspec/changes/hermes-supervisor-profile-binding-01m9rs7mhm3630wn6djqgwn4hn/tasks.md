@@ -6,7 +6,7 @@ change: hermes-supervisor-profile-binding-01m9rs7mhm3630wn6djqgwn4hn
 
 ## 1. Local outcome
 
-- [ ] 1.1 Deliver verified Hermes Supervisor selection for each vault and project, including wiki, with synchronized packages, guidance, offline regression evidence and independent acceptance of the exact local candidate.
+- [x] 1.1 Deliver verified Hermes Supervisor selection for each vault and project, including wiki, with synchronized packages, guidance, offline regression evidence and independent acceptance of the exact local candidate.
 
 ## Scope
 
