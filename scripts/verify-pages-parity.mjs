@@ -32,6 +32,12 @@ export async function verifyPagesParity({ directory, base, retries = 2, delayMs 
     }
   }
   await walk(rootDir);
+  const inventory = new Set(files.map(parts => parts.join("/")));
+  if (inventory.has("llms.txt") || files.some(parts => parts[0] === "docs")) {
+    for (const file of ["docs/index.html", "llms.txt"]) {
+      if (!inventory.has(file)) throw new Error("Missing documentation endpoint: " + file);
+    }
+  }
   if (!files.length) throw new Error("Distribution is empty");
   const failures = [];
   async function verifyFile(parts) {

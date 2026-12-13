@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a 21-page documentation site, raw Markdown guides and a linked
+  llms.txt index to the Pages distribution and parity checks.
 - Support OpenSpec 2.4.1 checkout settings, effective store diagnostics and
   global edit protection in wiki-delivery-sync 1.22.0 and release-train-supervisor
   1.19.0 (delivery-operations 1.29.0) and openspec-delivery 1.27.0
