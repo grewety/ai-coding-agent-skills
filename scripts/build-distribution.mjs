@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /** Build the well-known endpoint and Claude upload packages from canonical source. */
-import { lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { readClosed, writeClosed } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
+import { buildDocsSite, pageOrder } from "./build-docs-site.mjs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
@@ -149,11 +151,65 @@ export function renderPluginReadme(plugin) {
     "Upstream: https://claude.com/docs/plugins/overview\n\nMIT; see LICENSE. Canonical skill authors and metadata are preserved.\n";
 }
 
+async function documentation(source, destination) {
+  await rejectSymlink(source);
+  if (!(await info(source))) return null;
+  assertOutsideSource(source, destination, "documentation source");
+  const sources = new Map();
+  async function visit(directory, prefix) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name);
+      const name = prefix + entry.name;
+      await rejectSymlink(file);
+      if (entry.isDirectory() && pageOrder.some(page => page.startsWith(name + "/"))) {
+        await visit(file, name + "/");
+      } else if (entry.isFile() && pageOrder.includes(name)) {
+        sources.set(name, await readClosed(file));
+      } else {
+        throw Error("Unexpected documentation source: " + name);
+      }
+    }
+  }
+  await visit(source, "");
+  for (const page of pageOrder) {
+    if (!sources.has(page)) throw Error("Missing documentation page: " + page);
+  }
+  return buildDocsSite(sources);
+}
+
+async function publishDocumentation(destination, files) {
+  const stage = await mkdtemp(path.join(destination, ".docs-"));
+  const current = path.join(destination, "docs");
+  const backup = path.join(stage, "previous");
+  try {
+    for (const [name, bytes] of files) {
+      const file = path.resolve(stage, name);
+      if (!file.startsWith(stage + path.sep)) throw Error("Unsafe documentation output");
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeClosed(file, bytes);
+      await chmod(file, 0o644);
+    }
+    const previous = await info(current);
+    if (previous) await rename(current, backup);
+    try {
+      await rename(path.join(stage, "docs"), current);
+      await rename(path.join(stage, "llms.txt"), path.join(destination, "llms.txt"));
+    } catch (error) {
+      if (await info(current)) await rename(current, path.join(stage, "docs"));
+      if (previous) await rename(backup, current);
+      throw error;
+    }
+    if (previous) await rm(backup, { recursive: true, force: true, maxRetries: 5 });
+  } finally {
+    if (!(await info(backup))) await rm(stage, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
 export async function buildDistribution({ root = scriptRoot, output }) {
   if (!output) throw new Error("An output directory is required");
   const requested = path.resolve(output);
   await rejectSymlink(requested);
-  for (const entry of ["downloads", ".well-known", "index.html", ".nojekyll", "install.sh", "install.ps1", "checksums.json", "SHA256SUMS.txt"]) {
+  for (const entry of ["docs", "llms.txt", "downloads", ".well-known", "index.html", ".nojekyll", "install.sh", "install.ps1", "checksums.json", "SHA256SUMS.txt"]) {
     await rejectSymlink(path.join(requested, entry));
   }
   const canonicalRoot = await canonicalize(root);
@@ -161,6 +217,7 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   // into the canonical source subtree would pass the lexical comparison.
   const destination = await canonicalize(requested);
   assertOutsideSource(path.join(canonicalRoot, "skills"), destination);
+  const docs = await documentation(path.join(canonicalRoot, "docs-lab"), destination);
   assertOutsideSource(await canonicalize(path.join(canonicalRoot, "scripts/installers")), destination, "installer source");
   // The owned catalog directory is source too: a link there would redirect metadata
   // reads. Resolve through canonicalRoot so aliases above the project root stay allowed.
@@ -239,7 +296,11 @@ export async function buildDistribution({ root = scriptRoot, output }) {
 <h2>Starter vault</h2><p>Extract this vault into a scratch directory and follow its setup guide.</p><ul>${list(starters)}</ul>
 <p><a href="index.json">Download inventory and SHA-256 checksums</a> · <a href="../index.html">Home</a></p>
 </body></html>\n`);
-  const landing = await readFile(path.join(destination, "index.html"), "utf8");
+  let landing = (await readClosed(path.join(destination, "index.html"))).toString("utf8");
+  if (docs) {
+    await publishDocumentation(destination, docs);
+    landing = landing.replace("</h1>", '</h1><p><a href="docs/index.html">Documentation and quickstart</a> · <a href="llms.txt">llms.txt</a></p>');
+  }
   await writeFile(path.join(destination, "index.html"), landing.replace("</body>", '<p><a href="downloads/index.html">Claude plugin and skill ZIP downloads</a></p>\n</body>'));
   return { ...result, downloads, catalog };
 }

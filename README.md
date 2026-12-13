@@ -2,6 +2,8 @@
 
 Portable engineering workflows for AI coding agents that use OpenSpec. This repository owns the companion skill sources and their static distribution endpoint. Adopting projects own their product behavior. OpenSpec owns specification and task progress.
 
+Read the [documentation site](https://grewety.github.io/ai-coding-agent-skills/docs/) or browse the [source guide](docs-lab/README.md) to prepare a host, deliver a change or coordinate repositories.
+
 ## Start a delivery wiki
 
 Use Node 22+ and Git. Each bootstrap command previews the new vault before asking to write it. The commands use the public Pages and npm endpoints once the corresponding artifacts are published.
