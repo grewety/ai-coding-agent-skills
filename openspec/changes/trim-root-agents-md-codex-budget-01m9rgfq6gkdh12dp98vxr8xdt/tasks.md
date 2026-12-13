@@ -6,7 +6,7 @@ change: trim-root-agents-md-codex-budget-01m9rgfq6gkdh12dp98vxr8xdt
 
 ## 1. Local outcome
 
-- [ ] 1.1 Deliver root `AGENTS.md` at or below 30,000 UTF-8 bytes with all obligations intact, enforce the specified warning and failure boundaries in candidate preflight, and obtain passing offline gates and independent acceptance of the exact local candidate.
+- [x] 1.1 Deliver root `AGENTS.md` at or below 30,000 UTF-8 bytes with all obligations intact, enforce the specified warning and failure boundaries in candidate preflight, and obtain passing offline gates and independent acceptance of the exact local candidate.
 
 ## Scope
 
