@@ -149,6 +149,40 @@ Follow [local environment onboarding](local-environment-onboarding.md) after
 registration to inventory the host, approve a private note and review the
 Configuration Overview Report.
 
+## Adopt a fork or replace a managed runtime
+
+Use a verified new package outside the target Git vault. Back up the vault,
+stop concurrent writers and inspect the preview, including both hook paths.
+For a fork without recorded provenance, review every managed script that will
+be replaced or created. Adoption takes ownership of those paths even if the
+fork lacks a manifest. Run the second command only after approval. Include
+`--acknowledge-customizations` when the preview identifies changed or missing
+unmanaged starter files.
+
+```sh
+node "$WIKI_SKILL/scripts/wiki.mjs" adopt --root "$VAULT_ROOT" --dry-run
+node "$WIKI_SKILL/scripts/wiki.mjs" adopt --root "$VAULT_ROOT" --confirm --preview-id "$PREVIEW_ID" --acknowledge-customizations
+```
+
+With the installed npm CLI, use `delivery-wiki adopt` in place of
+`node "$WIKI_SKILL/scripts/wiki.mjs" adopt` on both steps with the same flags.
+
+Adoption writes the managed runtime, `scripts/runtime-manifest.json` and
+`_meta/baseline/1.json`. Local instructions, runbooks, notes, projects, logs
+and other unmanaged content stay intact. For subsequent upgrades, review
+a fresh preview from the newer installed CLI and confirm its own ID.
+
+```sh
+delivery-wiki upgrade --replace-runtime --root "$VAULT_ROOT" --dry-run
+delivery-wiki upgrade --replace-runtime --root "$VAULT_ROOT" --confirm --preview-id "$PREVIEW_ID"
+```
+
+Replacement requires verified ownership. Reconcile local runtime edits first.
+Each file publishes atomically under the scaffold lock. The new baseline
+generation publishes last for a recorded vault. After interruption, inspect
+the lock and reconcile all paths against the backup before retrying. Run
+`doctor` and verify the baseline and ownership before resuming operations.
+
 ## Upgrade a customized vault
 
 1. Run `doctor --json` and `upgrade --dry-run` with the explicit vault root.
@@ -156,7 +190,7 @@ Configuration Overview Report.
    conflicts. Hashes identify differences. Use retained history for a textual
    comparison when available. Resolve invalid records, unsafe paths, unowned
    runtime and hash conflicts before applying anything.
-2. If runtime replacements are listed, generate a clean comparison vault in
+2. For the default manual route, if runtime replacements are listed, generate a clean comparison vault in
    a scratch Git root using the installed package and the bootstrap preview.
    Review runtime scripts, both hooks and `scripts/runtime-manifest.json`
    as one inventory. Preview the precise vault edits and obtain confirmation

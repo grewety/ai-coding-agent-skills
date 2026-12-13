@@ -1,3 +1,4 @@
+import { installRuntime } from "./wiki-runtime.mjs";
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.20.0";
+const skillVersion = "1.21.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export function starterFiles() {
   const files = {
@@ -216,7 +217,7 @@ function createFile(root, rootIdentity, name, bytes, beforeWrite) {
     parent = directory;
   }
   const target = safeTarget(root, name);
-  const mode = name.startsWith("_meta/") || name === "local.md" ? 0o600 : name === ".githooks/pre-commit" ? 0o755 : 0o644;
+  const mode = name.startsWith("_meta/") || name === "local.md" ? 0o600 : name.startsWith(".githooks/pre-commit") ? 0o755 : 0o644;
   let fd;
   try {
     fd = openSync(target, "wx", mode);
@@ -314,7 +315,7 @@ function baselineWrite(installed, history, event, customizations) {
   };
 }
 
-function execute(root, files, options, hooks) {
+function execute(root, files, options, hooks, managed = false) {
   root = verifyRoot(root);
   const fileChanges = options.expectedChanges ?? inspect(root, files);
   const changes = options.baselineWrite ? [...fileChanges, { path: options.baselineWrite.path, action: "create" }] : fileChanges;
@@ -334,7 +335,23 @@ function execute(root, files, options, hooks) {
     // Resolve every replacement prerequisite before creating any files. In
     // particular, a new runtime script must never outlive a refused manifest replacement.
     const replacement = changes.find((item) => item.action === "replace");
-    if (replacement) {
+    if (managed) {
+      const hold = (sources) => {
+        lock.assertHeld();
+        assertDirectory(root, rootIdentity);
+        verifySources(root, sources);
+      };
+      installRuntime(fileChanges, files, {
+        hash, target: (name) => safeTarget(root, name),
+        begin: () => { started = true; }, hold,
+        verify: () => { hold(expectedSources); options.verifyPreview(); },
+        stage(temporary, bytes, item) {
+          if (item.action === "replace") hooks.beforeReplacement?.(item.path);
+          else hooks.beforeCreate?.(item.path);
+          createFile(root, rootIdentity, temporary, bytes, () => lock.assertHeld());
+        },
+      });
+    } else if (replacement) {
       hooks.beforeReplacement?.(replacement.path);
       if (options.proposeBinding && replacement.path === "_meta/local.md") {
         hooks.beforeCreate?.("private-binding");
@@ -347,7 +364,7 @@ function execute(root, files, options, hooks) {
       }
       throw new Error(`Atomic conditional replacement unavailable: ${replacement.path}`);
     }
-    for (const item of fileChanges) {
+    for (const item of managed ? [] : fileChanges) {
       hooks.beforeCreate?.(item.path);
       lock.assertHeld();
       if (!started) options.verifyPreview?.();
@@ -416,7 +433,10 @@ function previewInit(root, { skipHooks = false, initialProject } = {}) {
   const update = history.recorded ? null : baselineWrite(installed, {}, "init",
     hash(files[".gitignore"]) === installed.manifest.find(({ path }) => path === ".gitignore").sha256 ?
       [] : [{ path: ".gitignore", status: "differs", sha256: hash(files[".gitignore"]) }]);
-  if (update) requireTrackableBaseline(root, update.path);
+  if (update) {
+      requireTrackableBaseline(root, update.path);
+      if (text(JSON.stringify(update.record, null, 2)).length > 16384) throw new Error("Baseline exceeds size limit");
+    }
   const expectedSources = { ".gitignore": ignoreSha256, [ownershipPath]: ownership, ...history.sources };
   const previewId = hash(JSON.stringify({
     operation: "init", root, installed, expectedSources, changes: expectedChanges,
@@ -478,13 +498,15 @@ function runtimeOwnership(root, recorded) {
   return { owned, sources: { ...previous, [ownershipPath]: hash(manifestBytes) } };
 }
 
-function lifecyclePreview(root, establish) {
+function lifecyclePreview(root, establish, operation) {
   const all = starterFiles();
   const baseline = inspectBaseline(root, packageBaseline(all));
   const conflicts = [];
   let runtime;
   try {
-    runtime = runtimeOwnership(root, baseline.recorded);
+    runtime = operation === "adopt" ? {
+      owned: runtimeNames, sources: { [ownershipPath]: fileDigest(root, ownershipPath) },
+    } : runtimeOwnership(root, baseline.recorded);
   } catch (error) {
     conflicts.push(error instanceof SyntaxError || error.code ? "Runtime ownership is unverifiable" : error.message);
   }
@@ -494,13 +516,13 @@ function lifecyclePreview(root, establish) {
     if (entry.vaultState === "unverifiable") conflicts.push(`Unverifiable vault path: ${entry.path}`);
   }
   if (baseline.invalid) conflicts.push(baseline.conflict);
-  if (establish && baseline.recorded) conflicts.push("A baseline is already recorded");
+  if ((establish || operation === "adopt") && baseline.recorded) conflicts.push("A baseline is already recorded");
 
   const files = Object.fromEntries([...runtimeNames, ownershipPath].map((name) => [name, all[name]]));
   const changes = runtime ? inspect(root, files) : [];
   const { installed, recorded } = baseline.report;
   const advance = recorded && (installed.baseline_revision !== recorded.baseline_revision ||
-    installed.skill_version !== recorded.skill_version);
+    installed.skill_version !== recorded.skill_version || (operation === "replace" && changes.length > 0));
   if ((establish || advance) && Object.keys(baseline.sources).length >= 1024) {
     conflicts.push("Baseline history is full; reconcile before recording another generation");
   }
@@ -510,11 +532,11 @@ function lifecyclePreview(root, establish) {
       ...(installedComparison === "differs" ? { sha256: baseline.observed[path] } : {}) }));
   const expectedSources = { ...baseline.observed, ...runtime?.sources, ...baseline.sources };
   const previewId = conflicts.length ? null : hash(JSON.stringify({
-    operation: establish ? "establish" : "upgrade", root, installed, expectedSources, changes,
+    operation: operation ?? (establish ? "establish" : "upgrade"), root, installed, expectedSources, changes,
   }));
   return {
     baseline: baseline.report, conflicts, runtimeVerified: Boolean(runtime), files, changes, previewId, expectedSources, customizations,
-    history: baseline.sources, event: establish ? "established" : advance ? "upgrade" : null,
+    history: baseline.sources, event: establish || operation === "adopt" ? "established" : advance ? "upgrade" : null,
   };
 }
 
@@ -524,33 +546,57 @@ export function inspectVaultBaseline(root) {
   return { ...baseline, runtimeVerified, conflicts };
 }
 
+export function adoptVault(root, options = {}, hooks = {}) {
+  return applyLifecycle(root, options, hooks, "adopt");
+}
+
 export function upgradeVault(root, options = {}, hooks = {}) {
+  return applyLifecycle(root, options, hooks, options.replaceRuntime === true ? "replace" : undefined);
+}
+
+function applyLifecycle(root, options, hooks, operation) {
   root = verifyRoot(root);
   const { establish = false, dryRun = false, reportConflicts = establish } = options;
-  const preview = lifecyclePreview(root, establish);
+  if (operation && establish) throw new Error("Separate runtime installation from baseline establishment");
+  const preview = lifecyclePreview(root, establish, operation);
   const { baseline, conflicts, files, changes, previewId, expectedSources, customizations, history, event } = preview;
-  const baselineAction = !event || conflicts.length ? null : !establish && changes.length ? "after runtime reconciliation" : event;
+  const baselineAction = !event || conflicts.length ? null : !operation && !establish && changes.length ? "after runtime reconciliation" : event;
   const recordPath = baselineAction ? `${baselineDir}/${Object.keys(history).length + 1}.json` : null;
   const result = { dryRun, baseline, conflicts, previewId, baselineAction,
     recordPath, changes: establish ? [] : changes, ...(baselineAction ? { customizations } : {}) };
   if (dryRun && (reportConflicts || preview.runtimeVerified)) return result;
   if (conflicts.length) throw new Error(`${conflicts.join("; ")}. Reconcile manually and preview again.`);
   const confirmation = establish ? options.confirmEstablishment : options.confirm;
-  if (!options.previewId && !reportConflicts && confirmation && changes.some(({ action }) => action === "replace")) {
+  if (!operation && !options.previewId && !reportConflicts && confirmation && changes.some(({ action }) => action === "replace")) {
     throw new Error("Atomic conditional replacement unavailable. Reconcile the runtime, then confirm a fresh preview.");
   }
   if (!confirmation || !options.previewId) throw new Error("Confirm the corresponding dry-run preview before applying");
   const assertPreview = () => {
-    if (lifecyclePreview(root, establish).previewId !== previewId) throw new Error("Package or vault changed after preview");
+    if (lifecyclePreview(root, establish, operation).previewId !== previewId) throw new Error("Package or vault changed after preview");
   };
   if (previewId !== options.previewId) throw new Error("Package or vault changed after preview");
-  if (establish && customizations.length && !options.acknowledgeCustomizations) {
+  if ((establish || operation === "adopt") && customizations.length && !options.acknowledgeCustomizations) {
     throw new Error("Acknowledge the reported unmanaged differences before establishing a baseline");
+  }
+  if (operation) {
+    const update = event && baselineWrite(baseline.installed, history, event, customizations);
+    if (update) requireTrackableBaseline(root, update.path);
+    const after = { ...expectedSources };
+    for (const [name, bytes] of Object.entries(files)) after[name] = hash(bytes);
+    const applied = execute(root, files, {
+      confirm: true, expectedChanges: changes, expectedSources,
+      verifyPreview: assertPreview, baselineWrite: update,
+      verifyBaselineWrite() {
+        verifySources(root, after);
+        if (JSON.stringify(baselineHistory(root).sources) !== JSON.stringify(history)) throw new Error("Baseline changed");
+      },
+    }, hooks, true);
+    return { ...result, changes: applied.changes, recorded: update?.record };
   }
   if (!establish && changes.length) {
     // The portable scaffold has no compare-and-swap for existing file paths.
     // Keep ownership and runtime together, and require a fresh preview after manual reconciliation.
-    execute(root, files, { ...options, expectedChanges: changes, expectedSources, verifyPreview: assertPreview }, hooks);
+    execute(root, files, { confirm: options.confirm, expectedChanges: changes, expectedSources, verifyPreview: assertPreview }, hooks);
   }
   if (event) {
     const update = baselineWrite(baseline.installed, history, event, customizations);

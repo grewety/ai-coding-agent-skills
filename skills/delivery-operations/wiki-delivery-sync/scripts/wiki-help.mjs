@@ -88,6 +88,7 @@ export const help = `Usage:
 Commands:
   init        Preview or initialize a selected Git vault
   project-add Preview or register a project without modifying its repository
+  adopt       Establish ownership of a forked runtime after preview
   upgrade     Preview runtime and baseline changes, or record verified provenance
   env-probe   Inspect the local host and print a Configuration Overview Report
   brief-new   Mint a new brief with a pre-allocated <slug>-<ulid> ID
@@ -144,12 +145,15 @@ or use --json for the versioned inventory. Keep output private because it includ
 
 Preview initialization before writing. Existing conflicting files require reconciliation.`,
   "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--repository-host <host>] [--openspec-store <id>] [--openspec-store-root <dir>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
+  adopt: `Usage:
+  node scripts/wiki.mjs adopt --root <git-vault> --dry-run
+  node scripts/wiki.mjs adopt --root <git-vault> --confirm --preview-id <id> [--acknowledge-customizations]`,
   upgrade: `Usage:
-  node scripts/wiki.mjs upgrade --root <git-vault> --dry-run [--establish-baseline]
-  node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --confirm
+  node scripts/wiki.mjs upgrade --root <git-vault> --dry-run [--establish-baseline | --replace-runtime]
+  node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --confirm [--replace-runtime]
   node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --establish-baseline --confirm-establishment [--acknowledge-customizations]
 
-Preview offline. Reconcile replacements manually, then preview again.
+Preview offline. Use --replace-runtime on both steps to install verified runtime changes. Otherwise reconcile manually and preview again.
 Establishing a legacy baseline requires its own preview and confirmation.`,
   "brief-new": `Usage:
   node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked> [--owner <handle>] [--commit [--message <text>]] [--root <dir>]
@@ -277,7 +281,7 @@ Example:
   node scripts/wiki.mjs overlap-check --project ai-coding-agent-skills brief-a-01... brief-b-01...`,
 
   "wave-plan": `Usage:
-  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--readiness-lint] [--online] [--json] [--emit-prompt | --emit-handover] [--root <dir>]
+  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--readiness-lint] [--online] [--json] [--emit-prompt | --emit-handover | --emit-rotation] [--handover-file <path>] [--rotation-file <path>] [--pointer] [--deadline <iso>] [--waves-remaining <n>] [--max-wall-hours <n>] [--auto-promote true|false] [--hold <text> ...] [--pause-file <path>] [--dry-run] [--root <dir>]
   node scripts/wiki.mjs wave-plan --all-projects --portfolio [--max-drivers <n>] [--records-root <dir>] [--now <iso>] [--json] [--root <dir>]
 
 Plan from open next briefs after verifying clean primary checkouts. The default driver limit is 3. Use --emit-prompt
@@ -317,7 +321,7 @@ Reset the project streak or the selected brief's streak. This leaves any
 recorded main CI signal in place. RECORDS_ROOT supplies the default path.`,
 
   "wave-recap": `Usage:
-  node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--write-recap] [--write-briefs] [--root <dir>]
+  node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--retrospective <json-file>] [--prune-pitfalls] [--write-recap] [--write-briefs] [--root <dir>]
 
 Including shipped_change_ids automatically enables the drift audit without a flag.
 Preview drift requests first. Add --all-specs only for a full sweep.
@@ -378,6 +382,13 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
       "max-chars": { type: "string" },
       "max-drivers": { type: "string" },
       "emit-prompt": { type: "boolean", default: false },
+      "replace-runtime": { type: "boolean" },
+      "prune-pitfalls": { type: "boolean" },
+      retrospective: { type: "string" },
+      "emit-rotation": { type: "boolean" },
+      pointer: { type: "boolean" },
+      hold: { type: "string", multiple: true },
+      ...Object.fromEntries(rotationFields.map((name) => [name, { type: "string" }])),
       "emit-handover": { type: "boolean" },
       "evidence-root": { type: "string" },
       "wave-record": { type: "string" },
@@ -411,17 +422,26 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
   return parseArgs(config);
 }
 
+const rotationFields = ["handover-file", "rotation-file", "deadline", "waves-remaining", "max-wall-hours", "auto-promote", "pause-file"];
+export const rotationOptions = [...rotationFields, "pointer", "hold", "emit-rotation"];
+
 export function waveOptionError(command, values, optionNames) {
+  const rotation = optionNames.find((name) => rotationOptions.includes(name) && !(command === "heartbeat" && name === "pause-file"));
+  if (rotation && (command !== "wave-plan" || (!values["emit-rotation"] &&
+      !(values["emit-handover"] && optionNames.every((key) => key === "handover-file" || !rotationOptions.includes(key)))))) {
+    return "Rotation options require wave-plan --emit-rotation or --handover-file with --emit-handover.";
+  }
+  if (values["emit-rotation"] && (values["emit-handover"] || values["emit-prompt"])) return "Select one wave output.";
   const waveOption = optionNames.find((name) => ["max-drivers", "emit-prompt", "emit-handover"].includes(name));
   if (waveOption && command !== "wave-plan" && !(command === "heartbeat" && waveOption === "max-drivers")) {
     return `--${waveOption} is only supported by wave-plan${waveOption === "max-drivers" ? " or heartbeat" : ""}.`;
   }
-  const writeOption = optionNames.find((name) => ["write-recap", "write-briefs", "all-specs", "findings"].includes(name));
+  const writeOption = optionNames.find((name) => ["write-recap", "write-briefs", "all-specs", "findings", "prune-pitfalls", "retrospective"].includes(name));
   if (writeOption && command !== "wave-recap") {
     return `--${writeOption} is only supported by wave-recap.`;
   }
   const evidenceOption = optionNames.find((name) => ["evidence-root", "wave-record"].includes(name));
-  if (evidenceOption && command !== "wave-recap" && !(command === "wave-plan" && values["emit-handover"])) {
+  if (evidenceOption && command !== "wave-recap" && !(command === "wave-plan" && (values["emit-handover"] || values["emit-rotation"]))) {
     return `--${evidenceOption} requires wave-recap or wave-plan --emit-handover.`;
   }
   return null;

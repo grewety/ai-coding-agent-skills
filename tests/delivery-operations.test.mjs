@@ -1031,7 +1031,7 @@ fixtureTest("the 1.10.3 runtime inventory can add env-probe without claiming pre
   const baselinePath = "_meta/baseline/1.json";
   const ownership = JSON.parse(await read(root, runtimePath));
   const baseline = JSON.parse(await read(root, baselinePath));
-  const additions = [added, "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs"];
+  const additions = [added, "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs"];
   for (const file of additions) {
     delete ownership[file];
     await rm(path.join(root, file));
@@ -1055,7 +1055,7 @@ fixtureTest("1.10.1 runtime ownership allows only absent paths for newly extract
   const runtimePath = "scripts/runtime-manifest.json";
   const baselinePath = "_meta/baseline/1.json";
   const additions = ["scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs",
-    "scripts/wiki-env-probe.mjs", "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs"];
+    "scripts/wiki-env-probe.mjs", "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs"];
   const ownership = JSON.parse(await read(root, runtimePath));
   const baseline = JSON.parse(await read(root, baselinePath));
   for (const file of additions) {
@@ -1085,7 +1085,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   const runtime = JSON.parse(await read(root, runtimePath));
   const additions = new Set([claimPath, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
     "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
-    "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs"]);
+    "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs"]);
   for (const file of additions) {
     delete runtime[file];
     await rm(path.join(root, file));
@@ -1105,12 +1105,47 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.20.0");
+  assert.equal(upgraded.recorded.skill_version, "1.21.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
 
 fixtureTest("doctor skips gh offline and reports requested authentication results", async (t) => {
+  await t.test("main CI checks use the latest completed run per workflow and distinguish unavailable origins", async (t) => {
+    const { vault } = await repoPair(t);
+    const { mainHealthChecks } = await loadWiki("wiki-runtime");
+    const { initVault } = await loadWiki("scaffold");
+    const { reconcile, doctor } = await loadWiki("wiki");
+    boot(initVault, vault);
+    const endpoints = [];
+    const options = { online: true, mainCiApi(host, endpoint) {
+      endpoints.push(endpoint);
+      return { workflow_runs: [
+        { workflow_id: 1, status: "queued" },
+        { workflow_id: 1, status: "completed", conclusion: endpoint.includes("team/wiki/") ? "failure" : "success" },
+        { workflow_id: 1, status: "completed", conclusion: "failure" },
+      ] };
+    } };
+    const check = () => mainHealthChecks(vault, [], options);
+    assert.match(check()[0].message, /missing/);
+    gitIn(vault, "remote", "add", "origin", "https://example.org/team/wiki");
+    assert.match(check()[0].message, /not a GitHub/);
+    gitIn(vault, "remote", "set-url", "origin", "https://github.com/team/wiki.git");
+    assert.equal(reconcile(vault, options).drift, true);
+    const spawn = childProcess.spawnSync;
+    childProcess.spawnSync = (command, ...args) => command === "gh" ? { status: 0 } : spawn(command, ...args);
+    syncBuiltinESMExports();
+    try {
+      assert.ok(doctor(vault, options).checks.some(({ name }) => name === "ci_failure"));
+    } finally {
+      childProcess.spawnSync = spawn;
+      syncBuiltinESMExports();
+    }
+    await mkdir(path.join(vault, "projects/alpha"));
+    await write(vault, "projects/alpha/PROJECT.md", "---\nrepo: team/alpha\n---\n");
+    assert.deepEqual(check().map(({ status }) => status), ["fail", "ok"]);
+    assert.ok(endpoints.includes("repos/team/alpha/actions/runs?branch=main&per_page=30"));
+  });
   const { vault } = await repoPair(t);
   const { initVault } = await loadWiki("scaffold");
   const { doctor } = await loadWiki("wiki");
@@ -1884,6 +1919,54 @@ fixtureTest("Windows rename retries are bounded and non-transient errors fail im
 });
 
 fixtureTest("runtime upgrade preserves local data and rejects unowned changes", async (t) => {
+  await t.test("adopt binds fork bytes and preserves unmanaged content across an owned upgrade", async (t) => {
+    const { vault } = await repoPair(t);
+    const { adoptVault, upgradeVault, starterFiles, inspectVaultBaseline } = await loadWiki("scaffold");
+    const { doctor } = await loadWiki("wiki");
+    const custom = ["AGENTS.md", "runbooks/custom.md", "_meta/voice.md", "logs/example.md", "projects/wiki/PROJECT.md"];
+    for (const dir of ["runbooks", "_meta", "logs", "projects/wiki", "scripts"]) {
+      await mkdir(path.join(vault, dir), { recursive: true });
+    }
+    for (const file of custom) await write(vault, file, "local\n");
+    await write(vault, "scripts/wiki.mjs", "fork");
+    const preview = adoptVault(vault, { dryRun: true });
+    const apply = { confirm: true, previewId: preview.previewId };
+    assert.throws(() => adoptVault(vault, apply), /Acknowledge/);
+    apply.acknowledgeCustomizations = true;
+    await write(vault, "scripts/wiki.mjs", "changed");
+    assert.throws(() => adoptVault(vault, apply), /changed after preview/);
+    const adopt = (...args) => JSON.parse(run(process.execPath, [wikiCli, "adopt", "--root", vault, ...args]));
+    apply.previewId = adopt("--dry-run").previewId;
+    assert.equal(await read(vault, "scripts/wiki.mjs"), "changed");
+    assert.equal(adopt("--confirm", "--preview-id", apply.previewId, "--acknowledge-customizations").recorded.event,
+      "established");
+    assert.equal(inspectVaultBaseline(vault).runtimeVerified, true);
+    assert.equal(doctor(vault).checks.find((check) => check.name === "baseline").status, "ok");
+    assert.throws(() => adoptVault(vault, apply), /already recorded/);
+    const manifest = "scripts/runtime-manifest.json";
+    const ownership = JSON.parse(await read(vault, manifest));
+    const script = "scripts/session-rotation.mjs";
+    delete ownership[script];
+    await rm(path.join(vault, script));
+    await write(vault, "scripts/wiki.mjs", "old");
+    ownership["scripts/wiki.mjs"] = digest("old");
+    await write(vault, manifest, JSON.stringify(ownership));
+    const ordinary = upgradeVault(vault, { dryRun: true });
+    const options = { replaceRuntime: true, confirm: true, previewId: ordinary.previewId };
+    assert.throws(() => upgradeVault(vault, options), /changed after preview/);
+    options.previewId = upgradeVault(vault, { dryRun: true, replaceRuntime: true }).previewId;
+    assert.throws(() => upgradeVault(vault, options, {
+      beforeReplacement() { writeFileSync(path.join(vault, "scripts/wiki.mjs"), "concurrent"); },
+    }), /source changed/);
+    assert.equal(await read(vault, "scripts/wiki.mjs"), "concurrent");
+    assert.equal(await exists(path.join(vault, script)), false);
+    await write(vault, "scripts/wiki.mjs", "old");
+    assert.equal(upgradeVault(vault, options).recorded.event, "upgrade");
+    assert.ok(await exists(path.join(vault, "_meta/baseline/2.json")));
+    assert.equal(await read(vault, script), starterFiles()[script].toString());
+    assert.equal(inspectVaultBaseline(vault).runtimeVerified, true);
+    for (const file of custom) assert.equal(await read(vault, file), "local\n");
+  });
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault, upgradeVault } = await loadWiki("scaffold");
