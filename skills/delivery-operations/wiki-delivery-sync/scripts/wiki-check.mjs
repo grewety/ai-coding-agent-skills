@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import {
   checkAdapters, checkLogs, checkHot, checkOrphans, extractHeadings, matchesHeading, fail, warn,
 } from "./wiki-runtime.mjs";
-import { resolveStore, storeSettings } from "./scaffold-paths.mjs";
+import { inspectRelationshipHealth, resolveStore, storeSettings } from "./scaffold-paths.mjs";
 import { boundRepositoryState, inspectVaultBaseline, readBindings } from "./scaffold.mjs";
 import { findLocalBinding, findLocalWorktreeBindings, localWikiBindings, projectFile } from "./wiki.mjs";
 import { lintNextBriefs } from "./wiki-overlap.mjs";
@@ -247,7 +247,13 @@ export function doctor(root, options = {}) {
       } else {
         checks.push({ name: `local:${project}:repo`, status: "ok", message: "Target Repository is a valid git checkout" });
         try {
-          const store = resolveStore(root, profile, bindings.find(entry => entry.project_key === project), options.listStores);
+          const binding = bindings.find(entry => entry.project_key === project);
+          const store = resolveStore(root, profile, binding, options.listStores);
+          if (options.relationships !== false) {
+            for (const { code, message } of inspectRelationshipHealth(root, binding, store, options.listStores)) {
+              checks.push({ name: "local:" + project + ":" + code, status: "warn", message });
+            }
+          }
           if (store.externalStore) checks.push({ name: `local:${project}:reciprocal`, status: "ok", message: "not-applicable (external-store)" });
           else checks.push({ name: `local:${project}:reciprocal`, status: "warn", message: "Reciprocal private pointer requires separate verification before routing" });
         } catch (error) {

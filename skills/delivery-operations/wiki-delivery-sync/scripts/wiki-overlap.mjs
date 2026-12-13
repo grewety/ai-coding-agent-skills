@@ -382,9 +382,9 @@ function loadProjectRepoContext(root, project, listStores, wave = false) {
     return { project, hasExternalRepo: Boolean(repository), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
   }
 
-  const store = resolveStore(root, projData, binding, listStores, []);
+  const store = resolveStore(root, projData, binding, listStores);
   function dedicatedCheckout(repository_root) {
-    const linked = resolveStore(root, projData, { ...binding, repository_root }, listStores, []);
+    const linked = resolveStore(root, projData, { ...binding, repository_root }, listStores);
     if (linked.checkout !== "dedicated" || linked.openspecStoreId !== store.openspecStoreId) {
       throw new Error("Verify dedicated worktree binding via worktree-lifecycle.mjs and --store " + store.openspecStoreId);
     }
@@ -583,7 +583,7 @@ function readOpenSpecChangeScope(changeId, repoContext) {
   }
   let evidence;
   const roots = repoContext.checkout === "dedicated" && rootsToCheck.length ?
-    rootsToCheck.map(repoContext.dedicatedCheckout) :
+    [...rootsToCheck.map(repoContext.dedicatedCheckout), repoContext.openspecStoreRoot] :
     repoContext.externalStore ? [repoContext.openspecStoreRoot] : [...rootsToCheck, repoContext.repoRoot];
   for (const candidateRoot of new Set(roots)) {
     const changeDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}`);
@@ -617,9 +617,9 @@ function readOpenSpecChangeScope(changeId, repoContext) {
     if (evidence && (evidence.proposalText !== proposalText || JSON.stringify(evidence.specs) !== JSON.stringify(specs))) {
       throw new Error("Conflicting proposal evidence for matching worktrees");
     }
-    evidence = { proposalText, paths, specs };
+    evidence ??= { proposalText, paths, specs, planningRoot: candidateRoot };
   }
-  return { paths: evidence?.paths ?? [], specs: evidence?.specs ?? [], planningRoot: roots[0] };
+  return { paths: evidence?.paths ?? [], specs: evidence?.specs ?? [], planningRoot: evidence?.planningRoot ?? repoContext.openspecStoreRoot ?? repoContext.repoRoot };
 }
 
 function discoverSpecKeys(root, prefix = "") {

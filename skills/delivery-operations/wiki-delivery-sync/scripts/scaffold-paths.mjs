@@ -238,13 +238,39 @@ function parseConfig(source) {
   return result;
 }
 
-function readConfig(root) {
+// Leave nested prose, block scalars and rule lists outside the declaration parser.
+function configFields(source, health) {
+  const rows = [];
+  let keep = false;
+  let found = false;
+  for (const line of source.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+    if (health && /^ *\t/.test(line)) throw new Error("Invalid indentation");
+    if (!/^\s/.test(line)) {
+      if (!found && /^---(?:\s+#.*)?$/.test(line)) continue;
+      const match = /^(?:([\w-]+)|"([\w-]+)"|'([\w-]+)')\s*:(.*)$/.exec(line);
+      if (!match) {
+        if (health || /^store\b/.test(line)) throw new Error("Invalid top-level mapping");
+        keep = false;
+        continue;
+      }
+      found = true;
+      const key = match[1] ?? match[2] ?? match[3];
+      keep = key === "store" || (health && key === "references");
+      if (health && ["presets", "lifecycle"].includes(key)) rows.push(key + ":");
+    } else if (!found) throw new Error("Invalid top-level indentation");
+    if (keep) rows.push(line);
+  }
+  return parseConfig(rows.join("\n"));
+}
+
+function readConfig(root, health = false) {
   for (const name of ["openspec/config.yaml", "openspec/config.yml"]) {
     const file = safeTarget(root, name);
     const info = nodeInfo(file);
     if (!info) continue;
     if (!info.isFile() || info.size > 1048576) throw new Error("Unsafe OpenSpec config");
-    return parseConfig(readText(file));
+    return configFields(readText(file), health);
   }
   return {};
 }
@@ -279,49 +305,9 @@ function dedicatedRoot(repo, id) {
   }
 }
 
-export function resolveStore(vault, profile, binding, runner = listStores, diagnostics) {
-  const settings = storeSettings(profile, binding);
-  const repo = binding?.repository_root;
-  const issues = diagnostics ?? [];
-  let config = {};
-  let pointer;
-  if (repo && path.isAbsolute(repo) && nodeInfo(repo)?.isDirectory()) {
-    assertUnlinkedPath(repo);
-    const planning = ["specs", "changes"].some(name => {
-      const dir = safeTarget(repo, "openspec/" + name);
-      return nodeInfo(dir)?.isDirectory() && !nodeInfo(safeTarget(dir, ".openspec-store/store.yaml"));
-    });
-    try {
-      config = readConfig(repo);
-      if (Object.hasOwn(config, "store")) pointer = declaration(config.store, true);
-    } catch {
-      const message = "root_pointer_invalid (malformedPointer): check OpenSpec config and store";
-      if (!planning) throw Object.assign(new Error(message), { code: "root_pointer_invalid" });
-      issues.push(message);
-    }
-    if (pointer && planning) {
-      issues.push("root_pointer_ignored (bothShapesPointer): local planning takes precedence");
-    } else if (pointer) {
-      if ((settings.openspecStoreId && settings.openspecStoreId !== pointer.id) || profile.openspec_mode === "in-repo") {
-        throw new Error("Conflicting OpenSpec store declaration");
-      }
-      const inert = ["references", "presets", "lifecycle"].filter(key => Object.hasOwn(config, key));
-      if (inert.length) issues.push("pointer_declarations_inert (inertPointerDeclarations): " + inert.join(", "));
-      settings.externalStore = true;
-      settings.openspecStoreId = pointer.id;
-      settings.checkout = pointer.checkout ?? "shared";
-      if (settings.checkout === "dedicated") {
-        const root = dedicatedRoot(repo, pointer.id);
-        if (settings.openspecStoreRoot !== undefined && !sameNativePath(root, settings.openspecStoreRoot)) {
-          throw new Error("Conflicting OpenSpec store declaration for dedicated checkout");
-        }
-        settings.openspecStoreRoot = root;
-      }
-    }
-  }
-
+function registry(runner) {
   let stores;
-  function registered(id) {
+  return function registered(id) {
     if (!stores) {
       stores = [];
       try {
@@ -337,36 +323,100 @@ export function resolveStore(vault, profile, binding, runner = listStores, diagn
       throw new Error("Cannot resolve unique OpenSpec store " + id + " via openspec store list --json");
     }
     return matches[0].root;
+  };
+}
+
+function hasPlanningShape(repo) {
+  return ["specs", "changes"].some(name => {
+    const dir = safeTarget(repo, "openspec/" + name);
+    return nodeInfo(dir)?.isDirectory() && !nodeInfo(safeTarget(dir, ".openspec-store/store.yaml"));
+  });
+}
+
+export function resolveStore(vault, profile, binding, runner = listStores) {
+  const settings = storeSettings(profile, binding);
+  const repo = binding?.repository_root;
+  if (repo && path.isAbsolute(repo) && nodeInfo(repo)?.isDirectory()) {
+    assertUnlinkedPath(repo);
+    if (!hasPlanningShape(repo)) {
+      let pointer;
+      try {
+        const config = readConfig(repo);
+        if (Object.hasOwn(config, "store")) pointer = declaration(config.store, true);
+      } catch {
+        const message = "root_pointer_invalid (malformedPointer): Invalid OpenSpec store pointer";
+        throw Object.assign(new Error(message), { code: "root_pointer_invalid" });
+      }
+      if (pointer) {
+        if ((settings.openspecStoreId && settings.openspecStoreId !== pointer.id) || profile.openspec_mode === "in-repo") {
+          throw new Error("Conflicting OpenSpec store declaration");
+        }
+        settings.externalStore = true;
+        settings.openspecStoreId = pointer.id;
+        settings.checkout = pointer.checkout ?? "shared";
+        if (settings.checkout === "dedicated") {
+          const root = dedicatedRoot(repo, pointer.id);
+          if (settings.openspecStoreRoot !== undefined && !sameNativePath(root, settings.openspecStoreRoot)) {
+            throw new Error("Conflicting OpenSpec store declaration for dedicated checkout");
+          }
+          settings.openspecStoreRoot = root;
+        }
+      }
+    }
   }
   if (settings.externalStore) {
     const id = settings.openspecStoreId;
     if (!id && settings.openspecStoreRoot === undefined) throw new Error("External store requires openspec_store or openspec_store_root");
-    const selected = settings.openspecStoreRoot === undefined ? registered(id) : settings.openspecStoreRoot;
+    const selected = settings.openspecStoreRoot === undefined ? registry(runner)(id) : settings.openspecStoreRoot;
     const verified = verifyStore(selected, id, binding, vault);
     settings.openspecStoreRoot = verified.root;
     settings.openspecStoreId = verified.id;
-    try { config = readConfig(verified.root); }
+  }
+  return settings;
+}
+
+export function inspectRelationshipHealth(vault, binding, settings, runner = listStores) {
+  const repo = binding.repository_root;
+  const issues = [];
+  const report = (code, message) => issues.push({ code, message: code + " " + message });
+  let config = {};
+  try {
+    config = readConfig(repo, true);
+    if (Object.hasOwn(config, "store")) {
+      declaration(config.store, true);
+      if (hasPlanningShape(repo)) {
+        report("root_pointer_ignored", "bothShapesPointer: local planning takes precedence");
+      } else {
+        const inert = ["references", "presets", "lifecycle"].filter(key => Object.hasOwn(config, key));
+        if (inert.length) report("pointer_declarations_inert", "inertPointerDeclarations: " + inert.join(", "));
+      }
+    }
+  } catch {
+    report("root_pointer_invalid", "malformedPointer: unparseable OpenSpec config or invalid store");
+  }
+  if (settings.externalStore) {
+    try { config = readConfig(settings.openspecStoreRoot, true); }
     catch {
-      issues.push("root_pointer_invalid (malformedPointer): invalid governing store config");
-      config = {};
+      report("root_pointer_invalid", "malformedPointer: unparseable governing store config");
+      return issues;
     }
   }
+  const registered = registry(runner);
   if (Object.hasOwn(config, "references")) {
-    if (!Array.isArray(config.references)) issues.push("Invalid OpenSpec references list");
+    if (!Array.isArray(config.references)) report("reference_invalid", "Invalid OpenSpec references list");
     else for (const reference of config.references) {
       let id;
       try { id = declaration(reference, false).id; }
       catch {
-        issues.push("Invalid OpenSpec reference declaration");
+        report("reference_invalid", "Invalid OpenSpec reference declaration");
         continue;
       }
       if (id === settings.openspecStoreId) continue;
       try { verifyStore(registered(id), id, binding, vault); }
-      catch { issues.push("Unavailable OpenSpec reference: " + id); }
+      catch { report("reference_unavailable", "Unavailable OpenSpec reference: " + id); }
     }
   }
-  if (!diagnostics && issues.length) throw new Error(issues.join(". "));
-  return settings;
+  return issues;
 }
 
 function verifyStore(root, id, binding, vault) {
@@ -389,7 +439,10 @@ function verifyStore(root, id, binding, vault) {
   if (!info?.isFile() || info.size > 65536) throw new Error("Invalid OpenSpec store metadata");
   let actual;
   try {
-    actual = parseConfig(readText(file)).id;
+    const ids = readText(file).replace(/^\uFEFF/, "").split(/\r?\n/)
+      .filter(line => /^(?:id|"id"|'id')\s*:/.test(line));
+    if (ids.length !== 1) throw new Error("Expected one store ID");
+    actual = parseConfig(ids[0]).id;
     validateStoreId(actual);
   } catch { throw new Error("OpenSpec store metadata ID mismatch"); }
   if (id && actual !== id) throw new Error("OpenSpec store metadata ID mismatch");

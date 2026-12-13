@@ -6,7 +6,7 @@ import path from "node:path";
 import { assertUnlinkedPath, parseFrontmatter, sameNativePath } from "./lib.mjs";
 import { assertContainedPath, readBytes } from "./record-io.mjs";
 import { inspectVaultBaseline } from "./scaffold.mjs";
-import { boundRepositoryState, privateSafe, readBindings, mergeStoreOptions, resolveStore, verifyRoot } from "./scaffold-paths.mjs";
+import { boundRepositoryState, privateSafe, readBindings, mergeStoreOptions, inspectRelationshipHealth, resolveStore, verifyRoot } from "./scaffold-paths.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { noteOwnership, setupHints } from "./wiki-runtime.mjs";
 import { workspaceOverview } from "./wiki-help.mjs";
@@ -528,9 +528,12 @@ export function envProbe(root, hooks = {}) {
     const relationships = [];
     let store;
     try {
-      store = wiki ? {} : resolveStore(vault.root, profile, binding, hooks.listStores, relationships);
+      store = wiki ? {} : resolveStore(vault.root, profile, binding, hooks.listStores);
+      if (!wiki) {
+        const issues = inspectRelationshipHealth(vault.root, binding, store, hooks.listStores);
+        relationships.push(...issues.map(issue => issue.message));
+      }
     } catch (error) {
-      if (error.code !== "root_pointer_invalid") throw error;
       relationships.push(error.message);
       store = { invalid: true };
     }

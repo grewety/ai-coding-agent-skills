@@ -641,8 +641,13 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     const { root, vault, repo } = await repoPair(t);
     const store = path.join(root, "store");
     await mkdir(path.join(store, ".openspec-store"), { recursive: true });
-    await write(store, ".openspec-store/store.yaml", "version: 1\nid: fork-one\n");
+    await write(store, ".openspec-store/store.yaml", "version: 1\n'id': fork-one # pinned\nremote: https://example.invalid/repo\n");
     await mkdir(path.join(store, "openspec/specs"), { recursive: true });
+    await write(store, "openspec/config.yml", [
+      "context: >-", "  Use foo: bar", "  store: ignored", "rules:", "  proposal:",
+      "    - Use foo: bar", "operations:", "  description: multi-line", "    continuation",
+      "githubCopilot: {}", "presets: []", "lifecycle: {}", "references: [fork-one]",
+    ].join("\n"));
     const { initVault } = await loadWiki("scaffold");
     const { lintNextBriefs } = await loadWiki("wiki-overlap");
     boot(initVault, vault);
@@ -740,6 +745,12 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     await write(wt, checkout, JSON.stringify({ project: wt, path: store, store: "fork-one" }));
     assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), e => /spec_overlap/.test(e.stdout));
     assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    const empty = path.join(root, "empty-store");
+    await mkdir(path.join(empty, ".openspec-store"), { recursive: true });
+    await write(empty, ".openspec-store/store.yaml", "id: fork-one\n");
+    await write(wt, checkout, JSON.stringify({ project: wt, path: empty, store: "fork-one" }));
+    assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), e => /spec_overlap/.test(e.stdout));
     const { reconcile } = await loadWiki("wiki");
     const verify = pattern => {
       assert.match(JSON.stringify(doctor(vault, { listStores }).checks), pattern);

@@ -12,7 +12,7 @@ import {
 } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
 
-async function portfolioFixture(t) {
+async function portfolioFixture(t, { prepare, listStores } = {}) {
   const { root, vault: primary, repo } = await repoPair(t);
   const betaRepo = path.join(root, "beta");
   const records = path.join(root, "records");
@@ -25,10 +25,11 @@ async function portfolioFixture(t) {
   const { initVault, addProject } = await loadWiki("scaffold");
   boot(initVault, primary);
   for (const [project, repositoryRoot] of Object.entries(repositories)) {
+    await prepare?.(project, repositoryRoot);
     commitFixture(repositoryRoot);
     await registerProject(root, primary, () => addProject(primary, {
       project, repository: "team/" + project, repositoryRoot, confirm: true,
-    }));
+    }, { listStores }));
   }
   gitIn(primary, "add", "--all");
   commitFixture(primary);
@@ -56,6 +57,7 @@ async function portfolioFixture(t) {
 }
 
 const scheduled = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
+
 const excludedBy = (plan, project, type) => plan.excluded.some(({ brief, blockers }) =>
   brief.project === project && blockers.some((blocker) => blocker.type === type));
 
@@ -1665,9 +1667,49 @@ fixtureTest("starter initialization previews without writes and preserves confli
 });
 
 fixtureTest("starter vault initializes and registers two isolated repositories", async (t) => {
+  await t.test("local planning ignores relationship health outside explicit diagnostics", async t => {
+    let calls = 0;
+    const listStores = () => {
+      calls++;
+      return { status: 0, stdout: '{"stores":[]}' };
+    };
+    const { primary, records, repositories } = await portfolioFixture(t, {
+      listStores,
+      async prepare(project, repo) {
+        if (project !== "alpha") return;
+        await mkdir(path.join(repo, "openspec/specs"), { recursive: true });
+        await write(repo, "openspec/config.yaml", [
+          "context: Multi-line plain", "  project description", "rules:", "  proposal:",
+          "    - Use foo: bar", "references: [other-store]",
+        ].join("\n"));
+        gitIn(repo, "add", "openspec");
+      },
+    });
+    const { wavePlan, doctor, reconcile } = await loadWiki("wiki");
+    const { checkVault } = await loadWiki("wiki-check");
+    const { heartbeat } = await loadWiki("wiki-heartbeat");
+    const { envProbe } = await loadWiki("wiki-env-probe");
+    const options = { project: "alpha", listStores };
+    assert.deepEqual(checkVault(primary), []);
+    assert.deepEqual(wavePlan(primary, { ...options, readinessLint: true }).readiness, []);
+    assert.equal(heartbeat(primary, { project: "alpha", "records-root": records }, { listStores }).action, "noop");
+    assert.equal(calls, 0);
+    const missing = /Unavailable OpenSpec reference: other-store/;
+    assert.ok(doctor(primary, options).checks.some(c => c.status === "warn" && missing.test(c.message)));
+    assert.match(reconcile(primary, options).messages.join(), missing);
+    const probe = () => envProbe(primary, { listStores, command: (file, args, opts) =>
+      args.includes("-C") ? childProcess.spawnSync(file, args, opts) : {} });
+    assert.match(probe().projects[1].relationships.join(), missing);
+    await mkdir(path.join(repositories.beta, "openspec"));
+    await write(repositories.beta, "openspec/config.yaml", "store: { id: beta, checkout: dedicated }");
+    const report = probe();
+    assert.equal(report.projects[2].reciprocalPointerStatus, "resolution-failed");
+    assert.match(report.verification.pendingActions.join(), /beta .*store-checkout.yaml/);
+    assert.match(report.projects[1].relationships.join(), missing);
+  });
   await t.test("config-only pointers bind one canonical checkout and verify governing references", async t => {
     const { root, vault, repo } = await repoPair(t);
-    const { resolveStore } = await loadWiki("scaffold-paths");
+    const { resolveStore, inspectRelationshipHealth } = await loadWiki("scaffold-paths");
     const store = path.join(root, "store");
     const local = "openspec/.local/store-checkout.yaml";
     await mkdir(path.join(repo, "openspec/.local"), { recursive: true });
@@ -1698,14 +1740,21 @@ fixtureTest("starter vault initializes and registers two isolated repositories",
     await write(repo, local, Object.entries(valid).map(([k, v]) => k + ": " + JSON.stringify(v)).join("\n"));
     assert.equal(resolve().openspecStoreRoot, store);
     await write(store, "openspec/config.yaml", "references:\n  - shared-one\n  - id: peer\n    remote: https://example.invalid/a\n");
-    assert.throws(() => resolve(), /Unavailable OpenSpec reference: peer/);
+    const health = runner => inspectRelationshipHealth(vault, { repository_root: repo }, resolve(), runner);
+    assert.match(health(() => ({ status: 1 }))[0].message, /Unavailable OpenSpec reference: peer/);
     const peer = path.join(root, "peer");
     await mkdir(path.join(peer, ".openspec-store"), { recursive: true });
     await write(peer, ".openspec-store/store.yaml", "id: peer\n");
     const registry = () => ({ status: 0, stdout: JSON.stringify({ stores: [{ id: "peer", root: peer }] }) });
     assert.equal(resolve({}, registry).checkout, "dedicated");
+    assert.deepEqual(health(registry), []);
     await write(store, "openspec/config.yaml", "references: [shared-one, { id: peer, remote: false }]");
-    assert.throws(() => resolve({}, registry), /Invalid OpenSpec reference/);
+    assert.match(health(registry)[0].message, /Invalid OpenSpec reference/);
+    for (const invalid of ["- item", "garbage", "references:\n\t- peer", "references: ['peer]",
+      "references: []\nreferences: []"]) {
+      await write(store, "openspec/config.yaml", invalid);
+      assert.equal(health(registry)[0].code, "root_pointer_invalid");
+    }
     await rename(path.join(repo, "openspec/.local"), path.join(root, "original"));
     await symlink(path.join(root, "original"), path.join(repo, "openspec/.local"), process.platform === "win32" ? "junction" : "dir");
     assert.throws(() => resolve(), /dedicated/);
