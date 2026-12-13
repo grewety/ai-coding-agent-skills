@@ -345,7 +345,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.26\.0/);
+      assert.match(source, /1\.27\.0/);
       assert.match(source, /Supervisor is 1\.17\.0/);
     }
   }

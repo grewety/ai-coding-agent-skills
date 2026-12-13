@@ -148,8 +148,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.26.0, wiki sync
-  is 1.19.0, and Supervisor is 1.17.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.27.0, wiki sync
+  is 1.20.0, and Supervisor is 1.17.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -419,6 +419,13 @@ selects the intended checkout. Follow [local onboarding](../skills/delivery-oper
 to verify CLI readiness and diagnose ignored pointers, inert declarations and
 unavailable references offline.
 
+Doctor, reconcile and wave readiness lint report invalid change metadata,
+nested change namespaces, conflicting `skip_specs` and unlinked presets.
+A scaffold with a schema or preset can supply scope through nested Markdown
+and delta specs before a root proposal exists. Review the offline lifecycle
+digest in doctor or env-probe before setting `trusted_lifecycle_sha256`.
+Automatic triggers without trust produce warnings. No actions run.
+
 ### Zero-footprint forks
 
 Use [external store registration](../skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md#external-openspec-stores)
@@ -453,6 +460,13 @@ the bound product's committed HEAD offline and writes nothing.
 ```sh
 node scripts/wiki.mjs wave-recap --project example --evidence-root "$EVIDENCE_ROOT" --wave-record wave.json
 ```
+
+Nested keys such as `auth/oauth-token` retain their full path. A separate
+planning checkout must be clean. The request ID binds its `store_head` for
+spec citations and the product `head` for implementation citations. In-repo
+audits use `head` for both. A missing shipped spec requires a committed
+removal delta and `retire_capabilities: true` in its archived change.
+Review `retired_capabilities` separately from active requests.
 
 Each `drift.requests` entry names a canonical spec and tracked files referenced
 by repo-relative path. The default scope combines comma-separated `scope_specs`

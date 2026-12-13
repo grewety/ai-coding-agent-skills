@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { inspectPlanning, validSpecKey } from "./wiki-briefs.mjs";
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -250,6 +251,12 @@ export function doctor(root, options = {}) {
           const binding = bindings.find(entry => entry.project_key === project);
           const store = resolveStore(root, profile, binding, options.listStores);
           if (options.relationships !== false) {
+            const { lifecycle, findings } = inspectPlanning(store.openspecStoreRoot ?? binding.repository_root, profile, binding);
+            checks.push({ name: "local:" + project + ":lifecycle", lifecycle,
+              status: lifecycle.issues.length ? "warn" : "ok", message: lifecycle.issues.join(", ") || lifecycle.status });
+            for (const message of findings.slice(lifecycle.issues.length)) {
+              checks.push({ name: "local:" + project + ":planning", status: "warn", message });
+            }
             for (const { code, message } of inspectRelationshipHealth(root, binding, store, options.listStores)) {
               checks.push({ name: "local:" + project + ":" + code, status: "warn", message });
             }
@@ -458,6 +465,9 @@ function validateBrief(file, project, parts, data, today, staleDays, findings) {
   const changeId = data.change_id;
   if (data.project !== project) {
     findings.push(fail(file, 1, "project-mismatch", `Brief project ${data.project ?? "missing"} must match ${project}`));
+  }
+  if (data.scope_specs !== undefined && String(data.scope_specs).split(",").some(key => !validSpecKey(key.trim()))) {
+    findings.push(fail(file, 1, "scope-specs", "Invalid scope_specs capability key"));
   }
   if (typeof slug !== "string" || !slugPattern.test(slug)) {
     findings.push(fail(file, 1, "slug", "Brief slug must be lowercase kebab-case"));
