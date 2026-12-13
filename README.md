@@ -57,6 +57,7 @@ Use `project-add` to register a checkout, `doctor` to check the vault and `recon
 
 | Guide | Use it for |
 | --- | --- |
+| [Agent installation and isolation](docs/harnesses.md) | Choose a host, check bundle selection and verify reviewer boundaries. |
 | [Autonomous workflow guide](docs/autonomous-workflow-guide.md) | Run a bounded Wave-Train with Orca or Herdr, from intake to protected closeout. |
 | [Operator tutorial](docs/openspec-operator-tutorial.md) | Lifecycle, exact replies, session handoff, four role bindings and Intent-Driven planning. |
 | [Operator runbook](docs/openspec-operator-runbook.md) | Prepare, deliver, resume protected finish and recover. |

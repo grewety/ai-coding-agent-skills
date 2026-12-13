@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
 import { execFixtureSync } from "./test-shards.mjs";
+import "./harness-manifests.mjs";
 import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
 const readme = fileURLToPath(new URL("../README.md", import.meta.url));

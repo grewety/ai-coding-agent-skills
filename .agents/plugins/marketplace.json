@@ -1,0 +1,28 @@
+{
+  "name": "ai-coding-agent-skills",
+  "interface": {
+    "displayName": "AI Coding Agent Skills"
+  },
+  "plugins": [
+    {
+      "name": "openspec-development",
+      "version": "1.26.0",
+      "description": "Delivery, next-step execution, commits and wireframes for OpenSpec changes. Does not install OpenSpec or grant remote authority.",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "skills": [
+        "./skills/software-development/openspec-delivery",
+        "./skills/software-development/openspec-next",
+        "./skills/software-development/git-commit-message",
+        "./skills/software-development/capability-wireframes"
+      ],
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

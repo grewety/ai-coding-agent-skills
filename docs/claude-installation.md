@@ -1,5 +1,7 @@
 # Install in Claude without a terminal
 
+See [Agent installation and isolation](harnesses.md) for other clients, bundle selection and independent review requirements.
+
 The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
 
 Use the [README quick start](../README.md#install-with-claude-desktop) for the
