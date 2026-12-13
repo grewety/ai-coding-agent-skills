@@ -223,6 +223,10 @@ async function checkReadinessRoots(supervisorReadiness, base) {
   const invalidRoot = { ...hooks, containedPath: path.join };
   assert.equal(supervisorReadiness(product + "\0", invalidRoot, store + "-other").message,
     "OpenSpec: verify the project openspec directory");
+  await write(product, "openspec", "not a directory");
+  assert.deepEqual(probe(), { status: "fail", message: "OpenSpec: verify the project openspec directory" });
+  assert.equal(calls.length, 0);
+  await rm(path.join(product, "openspec"));
   await write(base, "policy.md", pin);
   await symlink(windows ? product : path.join(base, "policy.md"), policy, windows ? "junction" : "file");
   assert.equal(probe({}, "3.0.0").status, "fail");

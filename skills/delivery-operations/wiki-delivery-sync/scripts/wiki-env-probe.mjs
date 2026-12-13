@@ -235,7 +235,6 @@ function onlyRoutes(root, context) {
   for (const name of "AGENTS CLAUDE CLINE CODEBUDDY COSTRICT QODER IFLOW QWEN".split(" ")) {
     if (read(name + ".md")?.includes("<!-- OPENSPEC:START -->")) return false;
   }
-  // Other 2.4.1 legacy locations.
   const others = "claude/commands codebuddy/commands qoder/commands lingma/commands crush/commands gemini/commands " +
     "cursor/commands kilocode/workflows kiro/prompts github/prompts amazonq/prompts clinerules roo/commands " +
     "augment/commands factory/commands opencode/command continue/prompts agent/workflows iflow/commands " +
@@ -270,9 +269,12 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
     return fail("verify the project AGENTS.md");
   }
   if (external) {
-    const local = attempt(() => stat(path.join(root, "openspec")));
-    if (local === undefined) cwd = storeRoot;
-    else if (!local?.isDirectory()) return fail("verify the project openspec directory");
+    const reason = "verify the project openspec directory";
+    let local;
+    try { local = stat(path.join(root, "openspec")); }
+    catch { return fail(reason); }
+    if (!local) cwd = storeRoot;
+    else if (!local.isDirectory()) return fail(reason);
   }
   let minimum = "2.4.1";
   try {
