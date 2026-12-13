@@ -2023,6 +2023,21 @@ test("packaged skill script caps warn at 46,000 bytes and fail above 50,000", as
   }
 });
 
+test("README budget counts physical lines and UTF-8 bytes independently", async t => {
+  const { repo, put } = await fixture(t);
+  for (const [source, expected] of [
+    ["line\r\n".repeat(300), []],
+    ["line\n".repeat(300) + "last", ["README.md exceeds 300 lines"]],
+    ["é".repeat(8000), []],
+    ["é".repeat(8000) + "x", ["README.md exceeds 16000 UTF-8 bytes"]],
+  ]) {
+    await put("README.md", source);
+    const result = report();
+    checkDocTestPaths(repo, result);
+    assert.deepEqual(result.failures, expected);
+  }
+});
+
 test("version checks compare canonical skills, catalog, test assertions, and guides", async t => {
   const { repo, put } = await fixture(t);
   for (const file of [".claude-plugin/marketplace.json", "README.md", "docs", "tests/claude-packaging.test.mjs",
@@ -2040,6 +2055,13 @@ test("version checks compare canonical skills, catalog, test assertions, and gui
   const clean = report();
   await checkVersions(repo, packages, clean.fail);
   assert.deepEqual(clean.failures, []);
+  const environment = "docs/environment-preparation.md";
+  const cleanEnvironment = await readFile(path.join(repo, environment), "utf8");
+  await put(environment, cleanEnvironment.replace(/delivery \d+\.\d+\.\d+/, "delivery 9.9.9"));
+  const stale = report();
+  await checkVersions(repo, packages, stale.fail);
+  assert.match(stale.failures.join("\n"), /environment-preparation\.md pins openspec-delivery to 9\.9\.9/);
+  await put(environment, cleanEnvironment);
   await put(wikiManifest, JSON.stringify({ ...manifest, version: "9.9.9" }));
   const wiki = report();
   await checkVersions(repo, packages, wiki.fail);
@@ -2187,6 +2209,14 @@ test("the static gate catches skill phrase and documentation contract regression
   checkStaticContracts(repo, good.fail);
   assert.deepEqual(good.failures, []);
   const read = file => readFile(path.join(repo, file), "utf8");
+  const guide = "docs/environment-preparation.md";
+  const environment = await read(guide);
+  await put(guide, environment.replace("scripts/worker-handoff.mjs", ""));
+  const incomplete = report();
+  checkStaticContracts(repo, incomplete.fail);
+  assert.equal(incomplete.failures.length, 1);
+  assert.ok(incomplete.failures[0].startsWith(guide));
+  await put(guide, environment);
   const original = await read(reviewer);
   for (const pattern of [
     /A planning-only request stops after proposal\/spec\/design\/tasks/,

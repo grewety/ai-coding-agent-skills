@@ -16,8 +16,37 @@ import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
 const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
+const environment = new URL("../docs/environment-preparation.md", import.meta.url);
+const installation = new URL("../docs/package-installation.md", import.meta.url);
+const orchestration = new URL("../docs/standalone-orchestration.md", import.meta.url);
+
+test("README quickstart stays concise and routes to technical guides", async () => {
+  const source = await readFile(readme, "utf8");
+  assert.ok(source.replace(/\r?\n$/, "").split(/\r?\n/).length <= 300);
+  assert.ok(Buffer.byteLength(source) <= 16_000);
+  for (const heading of ["How It Works", "Install", "Try Your First Change", "Choose a Skill / Bundle", "Security", "Learn More"]) {
+    assert.ok(source.includes("## " + heading + "\n"), heading);
+  }
+  for (const file of [environment, installation, orchestration]) {
+    assert.ok(source.includes("](docs/" + path.basename(file.pathname) + ")"));
+  }
+  const catalog = JSON.parse(await readFile(new URL("../.claude-plugin/marketplace.json", import.meta.url)));
+  const pins = await readFile(environment, "utf8");
+  const testing = catalog.plugins.find(plugin => plugin.name === "intent-driven-testing");
+  assert.ok(pins.includes("`intent-driven-testing` " + testing.version));
+  const table = source.split("## Choose a Skill / Bundle")[1].split("\n## ")[0];
+  for (const plugin of catalog.plugins) {
+    for (const skill of plugin.skills) {
+      assert.ok(table.split("\n").some(row => row.includes(plugin.name) &&
+        row.includes("(" + skill.replace(/^\.\//, "") + "/SKILL.md)")), skill);
+    }
+  }
+  assert.match(source, /openspec store setup/);
+  assert.match(source, /--openspec-store/);
+});
+
 test("the README leads to the source map and project Pages site", async () => {
-  const intro = (await readFile(readme, "utf8")).split("## SDLC")[0];
+  const intro = await readFile(readme, "utf8");
   assert.ok(intro.includes("](docs-lab/README.md)"));
   assert.ok(intro.includes("](https://grewety.github.io/ai-coding-agent-skills/docs/)"));
 });
@@ -40,7 +69,7 @@ test("beginner and autonomous guides preserve the navigation and delivery contra
   const [start, train, index] = await Promise.all([
     readFile(beginner, "utf8"), readFile(autonomous, "utf8"), readFile(readme, "utf8"),
   ]);
-  const activeGuides = index.split("## Active guides")[1].split("\n## ")[0];
+  const activeGuides = index.split("## Learn More")[1].split("\n## ")[0];
   assert.match(activeGuides, /\]\(docs\/autonomous-workflow-guide\.md\)/);
   assert.match(start.split("## What goes where")[0], /\]\(autonomous-workflow-guide\.md\)/);
   assert.match(train, /\]\(getting-started\.md\)/);
@@ -144,7 +173,7 @@ test("Windows Core documentation keeps implementer qualification independent of 
 });
 
 function withoutLocalInstaller(source) {
-  return source.replace(/### Copy every local package to global agent profiles\n[\s\S]*?(?=### Run the autonomous implementation-review goal)/, "");
+  return source.replace(/### Copy every local package to global agent profiles\n[\s\S]*?(?=### GitHub fallback)/, "");
 }
 
 test("Claude instructions lead with native GUI installation and cite primary sources", async () => {
@@ -157,7 +186,7 @@ test("Claude instructions lead with native GUI installation and cite primary sou
   assert.match(section, /openspec-development/);
   assert.match(section, /autonomous-orchestration/);
   assert.match(section, /docs\/claude-installation\.md/);
-  assert.match(source, /Advanced: native directory installation/);
+  assert.match(await readFile(installation, "utf8"), /Advanced: native directory installation/);
   const guide = await readFile(new URL("../docs/claude-installation.md", import.meta.url), "utf8");
   for (const url of ["https://claude.com/docs/plugins/overview", "https://support.claude.com/en/articles/12512180-use-skills-in-claude", "https://support.claude.com/en/articles/12512198-creating-custom-skills", "https://code.claude.com/docs/en/plugins/manifest-reference", "https://code.claude.com/docs/en/plugins/marketplace-reference"]) {
     assert.ok(guide.includes(url), `missing primary source ${url}`);
@@ -188,7 +217,7 @@ test("current installation guidance matches package versions and preserves hando
     assert.match(source, new RegExp(`${label} ${escaped(core)}\\b`), relative);
     assert.ok(source.includes(`\`autonomous-orchestration\` ${plugin("autonomous-orchestration")}`), relative);
   }
-  for (const relative of ["README.md", "docs/claude-installation.md", "docs/openspec-installation.md", "docs/openspec-workflow.md"]) {
+  for (const relative of ["docs/environment-preparation.md", "docs/claude-installation.md", "docs/openspec-installation.md", "docs/openspec-workflow.md"]) {
     const source = await readFile(new URL(relative, root), "utf8");
     for (const pattern of [
       new RegExp(`delivery(?:\x60)?\\s+${escaped(delivery)}\\b`, "i"),
@@ -207,14 +236,14 @@ test("exclusive runtime guides document the observed qualification limits and re
   const guide = await readFile(new URL("docs/worker-runtime.md", root), "utf8");
   const profiles = await readFile(new URL("skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md", root), "utf8");
   for (const [file, qualification] of [
-    ["README.md", /exact Direct-CLI reviewer binding/],
+    ["docs/environment-preparation.md", /exact Direct-CLI reviewer binding/],
     ["docs/openspec-installation.md", /exact Direct-CLI reviewer binding/],
     ["docs/openspec-workflow.md", /Qualification, setup and operator recovery\]\(worker-runtime\.md\)/],
     ["docs/claude-installation.md", /exact Direct-CLI reviewer binding/],
     ["docs/claude-reviewer.md", /native operating systems/],
   ]) {
     const source = await readFile(new URL(file, root), "utf8");
-    assert.ok(source.includes(file === "README.md" ? "(docs/worker-runtime.md)" : "(worker-runtime.md)"), file);
+    assert.ok(source.includes("(worker-runtime.md)"), file);
     assert.match(source, qualification, file);
   }
   assert.match(guide, /qualified native Codex supervision/);
@@ -232,7 +261,7 @@ test("exclusive runtime guides document the observed qualification limits and re
 test("next and delivery spellings preserve authority across native host routes", async () => {
   const root = new URL("../", import.meta.url);
   const workflow = await readFile(new URL("docs/openspec-workflow.md", root), "utf8");
-  const readmeSource = await readFile(readme, "utf8");
+  const launchGuide = await readFile(orchestration, "utf8");
   const codex = ["$openspec-next inspect pin-note", "$openspec-next pin-note", "$openspec-delivery pin-note"];
   const direct = ["/openspec-next inspect pin-note", "/openspec-next pin-note", "/openspec-delivery pin-note"];
   const marketplace = direct.map((example) => example.replace("/", "/openspec-development:"));
@@ -244,7 +273,7 @@ test("next and delivery spellings preserve authority across native host routes",
     assert.ok(row, host);
     for (const example of examples) {
       assert.ok(row.includes(`\`${example}\``), `${host} omits ${example}`);
-      assert.ok(readmeSource.includes(`\`${example}\``), `README omits ${example}`);
+      assert.ok(launchGuide.includes(`\`${example}\``), `Launch guide omits ${example}`);
     }
     assert.ok(row.includes(`\`${examples[2].replace(" pin-note", " finish pin-note")}\``));
   }
@@ -266,7 +295,7 @@ test("next and delivery spellings preserve authority across native host routes",
 });
 
 test("all launch examples carry the same bounded operator authorization", async () => {
-  const files = [readme,
+  const files = [orchestration,
     fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md", import.meta.url))];
   const prompts = [];
   for (const file of files) {
@@ -300,7 +329,7 @@ test("all launch examples carry the same bounded operator authorization", async 
 });
 
 test("normal installer loop documents all generic software-development skills", async () => {
-  const source = await readFile(readme, "utf8");
+  const source = await readFile(installation, "utf8");
   const withoutRetirementManifest = withoutLocalInstaller(source);
   const loop = source.match(/^for skill in (.+); do$/m)?.[1]?.split(/\s+/);
   assert.ok(loop, "document a normal installer loop");
@@ -313,7 +342,7 @@ test("normal installer loop documents all generic software-development skills", 
 
 test("delivery operations docs retain standalone choices, authority and runtime checks", async () => {
   const root = new URL("../", import.meta.url);
-  const paths = ["README.md", "docs/claude-installation.md", "docs/openspec-installation.md", "docs/openspec-workflow.md", "docs/delivery-operations.md"];
+  const paths = ["README.md", "docs/environment-preparation.md", "docs/claude-installation.md", "docs/openspec-installation.md", "docs/openspec-workflow.md", "docs/delivery-operations.md"];
   const marketplace = JSON.parse(await readFile(new URL(".claude-plugin/marketplace.json", root), "utf8"));
   const bundleVersion = marketplace.plugins.find(({ name }) => name === "delivery-operations").version;
   const wikiSkill = await readFile(new URL("skills/delivery-operations/wiki-delivery-sync/SKILL.md", root), "utf8");
@@ -384,7 +413,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
 });
 
 test("OpenSpec installation and orchestration use the explicitly selected workflow", async () => {
-  const source = await readFile(readme, "utf8");
+  const source = await readFile(installation, "utf8");
   assert.equal(source.includes("hermes -p hermes-dev skills install \"well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/openspec-delivery\" --category software-development"), true, "document the independent OpenSpec Hermes install route");
   const marketplace = JSON.parse(await readFile(new URL("../.claude-plugin/marketplace.json", import.meta.url), "utf8"));
   const orchestration = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration");
@@ -395,8 +424,8 @@ test("OpenSpec installation and orchestration use the explicitly selected workfl
 });
 
 test("local installation docs distinguish source, migration, profile scope, and scanning", async () => {
-  const source = await readFile(readme, "utf8");
-  const section = source.split("### Copy every local package to global agent profiles\n")[1]?.split("### Run the autonomous implementation-review goal")[0];
+  const source = await readFile(installation, "utf8");
+  const section = source.split("### Copy every local package to global agent profiles\n")[1]?.split("### GitHub fallback")[0];
   assert.ok(section);
   assert.match(section, /#### Choose where updates come from/);
   assert.match(section, /#### Migrate existing local copies to internet updates/);
@@ -432,7 +461,7 @@ test("local installation docs distinguish source, migration, profile scope, and 
 });
 
 test("directory-discovery instructions separate installation telemetry from authenticated submission", async () => {
-  const source = await readFile(readme, "utf8");
+  const source = await readFile(installation, "utf8");
   assert.match(source, /## Discovery on skill directories/);
   assert.match(source, /npx skills add grewety\/ai-coding-agent-skills --list/);
   assert.match(source, /--skill openspec-delivery --agent claude-code/);
@@ -446,8 +475,7 @@ test("directory-discovery instructions separate installation telemetry from auth
 });
 
 test("autonomous goal documentation distinguishes orchestration from polling", async () => {
-  const source = await readFile(readme, "utf8");
-  const withoutRetirementManifest = withoutLocalInstaller(source);
+  const source = await readFile(orchestration, "utf8");
   assert.match(source, /### Run the autonomous implementation-review goal/);
   assert.match(source, /\/goal draft \/openspec-delivery <name>/);
   assert.match(source, /finish <name>`\s*verb separately authorizes the protected PR/);
@@ -455,8 +483,8 @@ test("autonomous goal documentation distinguishes orchestration from polling", a
   assert.match(source, /resolveLegacyRouteRequest/);
   assert.match(source, /retired-route/);
   assert.match(source, /operator sends `\/goal pause`/i);
-  assert.match(source, /docs\/openspec-workflow\.md/);
-  assert.doesNotMatch(withoutRetirementManifest, /phased-plan-/);
+  assert.match(source, /openspec-workflow\.md/);
+  assert.doesNotMatch(source, /phased-plan-/);
   assert.match(source, /#### Start bounded standalone work/);
   assert.match(source, /#### What persists across sessions and machines/);
   assert.match(source, /Scratch logs, patches, and agent reports are temporary evidence only/);
@@ -474,7 +502,7 @@ test("autonomous goal documentation distinguishes orchestration from polling", a
 });
 
 test("operational documentation has no research dependencies or adoption-history claims", async () => {
-  for (const relative of ["README.md", "AGENTS.md", "docs/openspec-workflow.md", "docs/claude-installation.md", "openspec/config.yaml", "scripts/AGENTS.md", "skills/AGENTS.md", "skills/software-development/AGENTS.md", "skills/autonomous-ai-agents/AGENTS.md", "skills/software-development/git-commit-message/references/openspec.md", "skills/software-development/capability-wireframes/references/openspec.md", "skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md"]) {
+  for (const relative of ["README.md", "docs/environment-preparation.md", "docs/package-installation.md", "docs/standalone-orchestration.md", "AGENTS.md", "docs/openspec-workflow.md", "docs/claude-installation.md", "openspec/config.yaml", "scripts/AGENTS.md", "skills/AGENTS.md", "skills/software-development/AGENTS.md", "skills/autonomous-ai-agents/AGENTS.md", "skills/software-development/git-commit-message/references/openspec.md", "skills/software-development/capability-wireframes/references/openspec.md", "skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md"]) {
     const source = await readFile(new URL(`../${relative}`, import.meta.url), "utf8");
     assert.equal(/docs\/research\/|openspec-adoption\.md|adoption branch|predates|subsequently authorized|previous adoption/i.test(source), false, relative);
   }
@@ -536,14 +564,14 @@ test("operator configuration documentation covers every advertised client and ex
   const terminalGuide = await readFile(new URL("skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md", root), "utf8");
   const [adaptersDoc, runtimeDoc] = terminalGuide.split("\n# Packaged implementer command\n");
   assert.ok(runtimeDoc, "terminal-adapters.md must include the exclusive implementer contract");
-  const readmeSource = await readFile(new URL("README.md", root), "utf8");
+  const launchGuide = await readFile(orchestration, "utf8");
 
   for (const [client, record] of Object.entries(CANDIDATE_RECORDS)) {
     assert.ok(adaptersDoc.includes(`\`${client}\``), `terminal-adapters.md must list candidate ${client}`);
-    assert.ok(readmeSource.includes(`\`${client}\``), `README.md must list candidate ${client}`);
+    assert.ok(launchGuide.includes(`\`${client}\``), `Launch guide must list candidate ${client}`);
     if (record.supported) {
       assert.ok(adaptersDoc.includes(`\`${record.versionRange}\``), `terminal-adapters.md must document versionRange for ${client}`);
-      assert.ok(readmeSource.includes(record.versionRange), `README.md must document versionRange for ${client}`);
+      assert.ok(launchGuide.includes(record.versionRange), `Launch guide must document versionRange for ${client}`);
     } else {
       assert.match(adaptersDoc, new RegExp(`\\\`${client}\\\`\\s*\\|\\s*\\\`unsupported\\\`\\s*\\(\\\`supported: false\\\`\\)`));
     }
@@ -599,9 +627,9 @@ test("operator configuration documentation covers every advertised client and ex
   ]) {
     assert.match(adaptersDoc, requiredPattern);
   }
-  const readmeAdaptersSection = readmeSource.split("#### Configure and verify qualified terminal adapters\n")[1]?.split("\n#### ")[0] ?? "";
-  assert.ok(readmeAdaptersSection.length > 0, "README must contain Configure and verify qualified terminal adapters section");
-  assert.match(readmeAdaptersSection, /throw in `readHandoff` \(not admitted; preserving the `0700` attempt directory and any sealed `0400` files inside it as evidence\)/);
+  const adapterSection = launchGuide.split("#### Configure and verify qualified terminal adapters\n")[1]?.split("\n#### ")[0] ?? "";
+  assert.ok(adapterSection.length > 0, "Launch guide must contain Configure and verify qualified terminal adapters section");
+  assert.match(adapterSection, /throw in `readHandoff` \(not admitted; preserving the `0700` attempt directory and any sealed `0400` files inside it as evidence\)/);
   for (const forbiddenPattern of [
     /request\.json/,
     /output\.raw/,
@@ -621,7 +649,7 @@ test("operator configuration documentation covers every advertised client and ex
     /sealed attempt directory/i,
   ]) {
     assert.doesNotMatch(adaptersDoc, forbiddenPattern);
-    assert.doesNotMatch(readmeAdaptersSection, forbiddenPattern);
+    assert.doesNotMatch(adapterSection, forbiddenPattern);
   }
 
   const jsonBlocks = [...adaptersDoc.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => JSON.parse(m[1]));
@@ -669,7 +697,7 @@ test("active guides cover prospective review authority, host bindings and factua
   ]);
   for (const guide of ["openspec-operator-tutorial", "openspec-review-configuration", "openspec-operator-runbook",
     "openspec-workflow", "openspec-metadata", "openspec-installation", "worker-runtime", "claude-reviewer", "claude-installation"]) {
-    assert.match(readme.split("## SDLC")[0], new RegExp(`docs/${guide}\\.md`));
+    assert.match(readme, new RegExp(`docs/${guide}\\.md`));
   }
   for (const pattern of [/flowchart TB/, /sequenceDiagram/, /approve and run/, /fresh-session/, /openers\.codex\.args/,
     /Role 1/, /Role 2/, /Role 3/, /intent-driven/, /instructions apply/]) assert.match(tutorial, pattern);

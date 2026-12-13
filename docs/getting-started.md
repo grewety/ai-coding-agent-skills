@@ -49,8 +49,8 @@ options. [Git for Windows long paths](https://gitforwindows.org/git-cannot-creat
 
 Install the project's selected companion skills using the
 [Claude marketplace or ZIP routes](claude-installation.md),
-[Hermes installer](../README.md#install-with-hermes), or
-[native installation guide](../README.md#advanced-native-directory-installation).
+[Hermes installer](package-installation.md#install-with-hermes), or
+[native installation guide](package-installation.md#advanced-native-directory-installation).
 Use complete packages and check skill discovery in a fresh session. The
 project's own instructions select its workflow. Add the optional delivery
 operations bundle if you want wiki coordination and a Supervisor.

@@ -245,7 +245,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
       assert.deepEqual([...new Set(versions)], [version], `${file} pins ${label}`);
     }
   }
-  const companionGuides = ["README.md", "docs/claude-installation.md", "docs/openspec-installation.md",
+  const companionGuides = ["docs/environment-preparation.md", "docs/claude-installation.md", "docs/openspec-installation.md",
     "docs/openspec-workflow.md", "docs/worker-runtime.md"];
   const reviewerGuidePath = "docs/claude-reviewer.md";
   const contributorContract = await readFile(path.join(root, "AGENTS.md"), "utf8");
@@ -270,7 +270,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   }
   for (const file of companionGuides) {
     const guide = await readFile(path.join(root, file), "utf8");
-    const reviewerLink = file === "README.md" ? "(docs/claude-reviewer.md)" : "(claude-reviewer.md)";
+    const reviewerLink = "(claude-reviewer.md)";
     assert.ok(guide.includes(reviewerLink), `${file} links to reviewer setup`);
     assertGuidePins(file, guide, [...companionPins, ...reviewPins]);
   }

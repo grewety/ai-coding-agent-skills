@@ -7,7 +7,7 @@ an installer or permission to execute a change. Complete four separate steps:
    **22.20.0+**, with Git, in the actual execution host. A Desktop account upload
    does not install local executables.
 2. Install and enable the seven upstream workflows below in the intended host.
-3. Install this repository's [companion packages](../README.md#catalog) separately:
+3. Install this repository's [companion packages](../README.md#choose-a-skill--bundle) separately:
    `openspec-delivery`, `openspec-next`, `git-commit-message`, and
    `capability-wireframes`. `autonomous-implementation-review` is a fifth,
    separately selected optional package. [Delivery operations](delivery-operations.md)
@@ -32,7 +32,7 @@ Neither our marketplace, ZIPs, well-known endpoint nor `npm run install:local`
 installs upstream OpenSpec. The catalog contains nine complete packages
 and four plugins. `openspec-spec-as-source` and `test-driven-development` are optional; they do not change the required upstream workflows. No upstream packages are vendored here.
 
-For the [local companion installer](../README.md#copy-every-local-package-to-global-agent-profiles),
+For the [local companion installer](package-installation.md#copy-every-local-package-to-global-agent-profiles),
 Codex and Antigravity share one portable copy in `~/.agents/skills` when the
 installed Antigravity release verifies at 1.5.20 or later. Claude Code uses
 `~/.claude/skills`, which also serves Grok for portable packages in a combined
