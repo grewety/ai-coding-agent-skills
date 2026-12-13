@@ -98,8 +98,11 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.17\.1\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.18\.0\s*$/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*env-probe.*doctor.*reconcile.*view.*brief-claim/);
+  for (const command of ["project-add", "env-probe"]) {
+    assert.match((await cli(command, "--help")).stdout, /--openspec-store <id>.*--openspec-store-root <dir>/);
+  }
   assert.match((await cli("brief-claim", "--help")).stdout, /already-published.*lifecycle refusal/);
   assert.match((await cli("budget-status", "--help")).stdout, /--record-dispatch/);
   assert.match((await cli("circuit-record", "--help")).stdout, /--main-ci/);

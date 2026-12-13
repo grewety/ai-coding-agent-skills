@@ -6,7 +6,7 @@ import path from "node:path";
 import { assertUnlinkedPath, parseFrontmatter, sameNativePath } from "./lib.mjs";
 import { assertContainedPath, readBytes } from "./record-io.mjs";
 import { inspectVaultBaseline } from "./scaffold.mjs";
-import { boundRepositoryState, privateSafe, readBindings, verifyRoot } from "./scaffold-paths.mjs";
+import { boundRepositoryState, privateSafe, readBindings, mergeStoreOptions, resolveStore, verifyRoot } from "./scaffold-paths.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { noteOwnership, setupHints } from "./wiki-runtime.mjs";
 import { workspaceOverview } from "./wiki-help.mjs";
@@ -485,6 +485,13 @@ export function envProbe(root, hooks = {}) {
     orca: { command: multiplexerInventory.orca.command, status: orca.status },
     herdr: { command: herdrEntry.command, mode: herdr.mode, status: herdr.status, integrations: herdr.integrations },
   };
+  const preview = hooks.openspecStore !== undefined || hooks.openspecStoreRoot !== undefined;
+  if (preview || hooks.project !== undefined) {
+    const selected = hooks.project === undefined && local.projects.length === 1 ? local.projects[0] :
+      local.projects.find(entry => entry.project_key === hooks.project);
+    if (!selected) throw new Error("Select one bound --project for store preview");
+    mergeStoreOptions(selected, hooks);
+  }
   const entries = [{ project_key: "wiki", repository: null, repository_root: vault.root }, ...local.projects];
   const projects = entries.map((binding, index) => {
     const { project_key, repository, repository_root, repository_host } = binding;
@@ -492,9 +499,13 @@ export function envProbe(root, hooks = {}) {
     const wiki = index === 0;
     const checkoutVerified = wiki ? rootVerified : context.absolute(repository_root) &&
       attempt(() => repositoryState(repository_root, repository, repository_host)) === "verified";
-    const reciprocalPointerStatus = wiki ? "not-applicable" : checkoutVerified ?
-      reciprocalPointer(vault.root, binding, context, verifyPrivate) : "checkout-unverified";
-    if (!wiki && reciprocalPointerStatus !== "verified") {
+    const profilePath = binding.project_path + "/PROJECT.md";
+    const profile = !wiki && privateLeaf(context.paths.join(vault.root, profilePath), context)
+      ? parseFrontmatter(readLocalFile(vault.root, profilePath, context)).data : {};
+    const store = resolveStore(vault.root, profile, binding, hooks.listStores);
+    const reciprocalPointerStatus = !wiki && !checkoutVerified ? "checkout-unverified" :
+      wiki || store.externalStore ? "not-applicable" : reciprocalPointer(vault.root, binding, context, verifyPrivate);
+    if (!wiki && !store.externalStore && reciprocalPointerStatus !== "verified") {
       verification.pendingActions.push(`Verify the reciprocal private pointer for ${project_key}.`);
     }
     const policy = worktreePolicy(repository_root, {
@@ -504,7 +515,7 @@ export function envProbe(root, hooks = {}) {
     if (policy.linkedWorktreeWarning) {
       verification.pendingActions.push("Use the delivery wiki's primary checkout. Linked wiki worktrees omit gitignored _meta/local.md.");
     }
-    return { project_key, repository, repository_root, reciprocalPointerStatus, ...roots,
+    return { project_key, repository, repository_root, reciprocalPointerStatus, ...(store.externalStore && store), ...roots,
       hostConfig: hostSummary(roots.configRoot, context), worktreePolicy: policy };
   });
   return { schemaVersion: 1, platform: { os: context.platform, arch: context.arch, shell: shellName(context) },

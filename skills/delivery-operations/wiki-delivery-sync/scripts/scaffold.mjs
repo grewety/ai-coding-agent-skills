@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseFrontmatter, projectRepository, resumeLine, sameNativePath } from "./lib.mjs";
 import { starterDocuments, text } from "./wiki-help.mjs";
 import { checkVault } from "./wiki-check.mjs";
-import { boundRepository, git, nodeInfo, privateSafe, readBindings, safeTarget, sameNode, verifiedProjectBinding, verifyRoot } from "./scaffold-paths.mjs";
+import { boundRepository, git, mergeStoreOptions, resolveStore, nodeInfo, privateSafe, readBindings, safeTarget, sameNode, verifiedProjectBinding, verifyRoot } from "./scaffold-paths.mjs";
 
 import {
   canonicalBaseline, ownershipPath, parseBaselineGeneration, parseRuntimeOwnership, runtimeNames, scriptNames,
@@ -18,7 +18,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.17.1";
+const skillVersion = "1.18.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export function starterFiles() {
   const files = {
@@ -562,10 +562,10 @@ export function upgradeVault(root, options = {}, hooks = {}) {
   return result;
 }
 
-function registrationFiles(project, repository) {
+function registrationFiles(project, repository, store) {
   const base = `projects/${project}`;
   const files = {
-    [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
+    [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n${store ? `openspec_store: ${store === "null" ? JSON.stringify(store) : store}\n` : ""}---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
     [`${base}/TRAIN.md`]: text([
       `# ${project} release train`,
       "[Project](PROJECT.md)",
@@ -592,7 +592,7 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   const local = safeTarget(root, "_meta/local.md");
   if (!nodeInfo(local)?.isFile()) throw new Error("Missing private bindings");
   const localContents = readFileSync(local, "utf8");
-  const bindings = readBindings(localContents);
+  const bindings = readBindings(localContents, root);
   const existing = bindings.find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
   if (existing && ["repository", "project_key", "project_path"].some((key) => existing[key] !== binding[key])) {
     throw new Error("Conflicting project binding");
@@ -605,13 +605,17 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
       throw new Error("Conflicting project binding");
     }
   }
+  const selected = existing ?? binding;
+  const previous = JSON.stringify(selected);
+  mergeStoreOptions(selected, options);
+  let profile = {};
   const migrateHost = Boolean(existing && repositoryHost && !existing.repository_host);
   if (migrateHost) existing.repository_host = selectedHost;
   if (!existing) bindings.push(binding);
   const base = `projects/${project}`;
   const expectedSources = { "_meta/local.md": hash(Buffer.from(localContents)) };
-  const files = registrationFiles(project, repository);
-  files["_meta/local.md"] = existing && !migrateHost ? Buffer.from(localContents) :
+  const files = registrationFiles(project, repository, options.openspecStore);
+  files["_meta/local.md"] = existing && previous === JSON.stringify(selected) ? Buffer.from(localContents) :
     Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`));
   if (existing) {
     for (const name of ["PROJECT.md", "TRAIN.md"]) {
@@ -622,7 +626,11 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
       if (!info.isFile()) throw new Error(`Not a regular file: ${relative}`);
       if (name === "PROJECT.md") {
         const contents = readFileSync(target);
-        if (projectRepository(parseFrontmatter(contents.toString("utf8")).data, project) !== repository) {
+        profile = parseFrontmatter(contents.toString("utf8")).data;
+        if (options.openspecStore && !profile.openspec_store) {
+          throw new Error("Reconcile openspec_store in existing PROJECT.md before registration");
+        }
+        if (projectRepository(profile, project) !== repository) {
           throw new Error("PROJECT.md disagrees with private binding");
         }
         expectedSources[relative] = hash(contents);
@@ -630,6 +638,7 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
       delete files[relative];
     }
   }
+  resolveStore(root, profile, selected, hooks.listStores);
   const expectedChanges = inspect(root, files);
   rejectProjectCollisions(expectedChanges);
   const result = execute(root, files, {

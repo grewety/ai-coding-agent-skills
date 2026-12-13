@@ -135,8 +135,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.24.1, wiki sync
-  is 1.17.1, and Supervisor is 1.15.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.25.0, wiki sync
+  is 1.18.0, and Supervisor is 1.16.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -392,9 +392,25 @@ An adopting project can request a bounded train with the form for its installati
 Plain Supervisor resume stays manual. The explicit request defaults to three waves, six wall hours,
 operational auto-promotion enabled and `wave-train.pause` in the verified
 private records directory. The [skill entrypoint](../skills/delivery-operations/release-train-supervisor/SKILL.md#choose-the-entrypoint)
-defines the accepted overrides. The Supervisor verifies the reciprocal project
+defines the accepted overrides. For in-repo projects the Supervisor verifies the reciprocal project
 binding even when the project is named. Missing or ambiguous context leads to
 a manual Decision Card.
+
+### Zero-footprint forks
+
+Use [external store registration](../skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md#external-openspec-stores)
+with OpenSpec 2.4. Authorize `openspec store setup` separately. Never use
+`openspec store bind` on a fork that must stay free of delivery files.
+Preview and confirm `project-add` with `--openspec-store <id>` and optional
+`--openspec-store-root <dir>`. The vault stores the public ID and keeps the
+absolute path private. Check `env-probe`, `doctor`, `reconcile` and `wave-plan`.
+A reciprocal product note is inapplicable. The wiki reads scope and spec sizes
+from the store even before a change exists. Product code stays in the worktree.
+
+Start the Supervisor in the wiki and dispatch Drivers in clean fork worktrees
+with `--store <id>`. Follow [Driver safeguards](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#external-store-dispatch)
+for exact product review using `review-direct-worktree.mjs` and a diff free
+of delivery records.
 
 An adopting project uses a separate revocable grant for automatic successor
 waves. The grant binds `max_waves`, `max_wall_hours`, expiry, a pause file and
@@ -467,7 +483,7 @@ and [wave evidence format](../skills/delivery-operations/wiki-delivery-sync/refe
 > Use the wiki-delivery-sync bootstrap and migration runbook for my selected
 > vault and projects. Displaying this prompt grants no write authority. Inspect
 > the roots, preview the vault bootstrap and each project registration, and
-> obtain vault authorization before writing. Preview reciprocal onboarding in
+> obtain vault authorization before writing. For in-repo projects preview reciprocal onboarding in
 > each target repository and obtain separate authorization for that repository.
 > Follow [local environment onboarding](../skills/delivery-operations/wiki-delivery-sync/references/local-environment-onboarding.md)
 > to preserve private bindings, review the host-specific note and report offline checks and pending actions.
@@ -519,7 +535,7 @@ clean on the verified `origin/HEAD` branch, with `main` as the fallback. Use a l
 worktree for authorized durable mutations and select it with `--root`. Doctor,
 reconciliation and wave planning recognize registered wiki worktrees and can
 read the primary checkout's ignored bindings when the linked checkout has no
-local note. Verify the reciprocal product association before routing.
+local note. Verify the reciprocal product association for in-repo routing.
 `reconcile` and `wave-plan` report dirty primary checkouts and stale worktree
 registrations. Resolve these diagnostics before claiming or dispatching a wave.
 
@@ -644,7 +660,7 @@ published work. Custody refusals are `claimed` 2, `foreign-claim` 3,
 ## Run wiki intake and closeout
 
 1. Follow the [wiki playbook](../skills/delivery-operations/wiki-delivery-sync/SKILL.md)
-   to scaffold or reconcile a vault with plain Markdown. Verify reciprocal
+   to scaffold or reconcile a vault with plain Markdown. For in-repo projects verify reciprocal
    `_meta/local.md` pointers are gitignored and untracked before storing
    private data or resolving the project from either root. Preserve existing
    instructions and get write authorization for each affected root.

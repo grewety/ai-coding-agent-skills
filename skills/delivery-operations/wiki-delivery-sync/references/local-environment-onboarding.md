@@ -1,5 +1,11 @@
 # Onboard a local delivery environment
 
+For external stores, skip reciprocal onboarding throughout this procedure.
+Use `env-probe --project <slug> --openspec-store <id> --openspec-store-root <dir> --json`
+to preview a binding without writes. The root is optional for a registered ID.
+Keep reports private. Expect `not-applicable` for the product pointer and verify
+the resolved store. Persist the reviewed values through vault `project-add`.
+
 1. Preview and confirm `init` and `project-add` using the [bootstrap runbook](bootstrap-and-migration.md). Those commands own tracked scaffold files and the vault's validated `projects:` bindings. Handle reciprocal repository onboarding under its separate authorization.
 2. Run `node scripts/wiki.mjs env-probe --root <vault> --json` or `delivery-wiki env-probe --root <vault> --json`. Use the observed host inventory and vault checks as evidence. Retain the output in the private operator conversation because it contains local paths.
 3. Use the [vault note template](../templates/vault-local.md) to draft a body for `_meta/local.md`. Copy the existing frontmatter verbatim. It accepts a single canonical `projects: [...]` JSON line or the strict block YAML format shown in the template. When `project-add` changes the bindings, it normalizes the frontmatter to canonical JSON and preserves the body. Leave an existing binding alone during a body edit.

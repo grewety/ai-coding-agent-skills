@@ -2,13 +2,18 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.15.1
+version: 1.16.0
 ---
 
 # Supervise a release train
 
 Verify the adopter's OpenSpec policy and grants. Each Driver owns its phase
 and native records. A vault note, pane label, timer, or Driver request grants no authority.
+
+For zero-footprint forks, start in the wiki and follow
+[external store dispatch](references/driver-safeguards.md#external-store-dispatch)
+and [Wave-Train startup](references/wave-train.md#short-entry-startup).
+Pass `--store <id>` on every applicable OpenSpec command.
 
 ## Choose the entrypoint
 
