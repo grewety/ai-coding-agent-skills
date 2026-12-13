@@ -17,7 +17,7 @@ Run these checks inside the shell and sandbox your agent will actually use.
 
 ## Check OpenSpec
 
-Use the adopting project’s exact OpenSpec 2.4+ release. This distribution pins 2.4.1. If installation is authorized, the npm command below writes to your global prefix. The other lines only report versions.
+Use the adopting project’s exact OpenSpec 2.4.1+ release. This distribution pins 2.4.1. If installation is authorized, the npm command below writes to your global prefix. The other lines only report versions.
 
 ```sh
 node --version

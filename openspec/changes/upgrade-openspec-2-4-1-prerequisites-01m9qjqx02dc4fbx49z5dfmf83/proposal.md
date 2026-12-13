@@ -44,6 +44,7 @@ Users on 2.4.0 must upgrade to meet the prerequisite. Synchronize package manife
     "docs-lab/start/environment-preparation.md",
     "docs/claude-installation.md",
     "docs/configurable-backends.md",
+    "docs/delivery-operations.md",
     "docs/environment-preparation.md",
     "docs/getting-started.md",
     "docs/openspec-installation.md",

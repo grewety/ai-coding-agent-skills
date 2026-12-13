@@ -458,7 +458,10 @@ async function main() {
     });
     async function probeRepair(profile, scopeToRepair, action) {
       const operation = `${scopeToRepair} ${action}`;
-      await step(`${profile} ${operation} router reference repair and sibling preservation`, async () => {
+      const check = scopeToRepair === "project" ? "router reference repair"
+        : action === "init" ? "overwrite refusal for edited router references"
+        : "preview prompt for edited router references";
+      await step(`${profile} ${operation} ${check} and sibling preservation`, async () => {
         const context = await fixture(`${profile}-${operation.replaceAll(" ", "-")}`);
         await run(context, "/usr/bin/git", ["init", "--quiet"]);
         await cli(context, ["config", "set", "profile", profile]);
