@@ -353,6 +353,8 @@ export function auditPitfalls(root, pitfallsContent) {
 function parsePitfallRules(text, shippedIds) {
   const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const markdown = markdownOutsideCode(text).slice(0, lines.length);
+  // Expose just this inline tag to the same fence filter. Keep fix links code-free.
+  const tags = markdownOutsideCode(text.replaceAll("`[external]`", "[external]"));
   const heading = markdown.findIndex((line) => /^## Active Rules\s*$/.test(line));
   // Older runbooks have a single numbered list beneath the title.
   const start = heading < 0 ? 0 : heading + 1;
@@ -382,7 +384,7 @@ function parsePitfallRules(text, shippedIds) {
     const rule = markdown.slice(first, index).join("\n");
     const ids = [...new Set([...rule.matchAll(/\[fix:\s*\[\[([^\]|]+)(?:\|[^\]]+)?\]\]\]/g)]
       .map((match) => match[1].trim()))];
-    const external = rule.includes("[external]");
+    const external = tags.slice(first, index).some(line => line.includes("[external]"));
     const prunable = !external && ids.length > 0 && ids.every((id) => shippedIds.has(id));
     rules.push({ first, end: index, number: Number(match[1]), rule: rule.trimEnd(), ids, external, prunable });
   }
