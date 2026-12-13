@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { lstatSync } from "node:fs";
+import { localWikiBindings } from "./wiki.mjs";
+import { readBindings, resolveStore } from "./scaffold-paths.mjs";
+import { lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import {
   atomicWrite, generateChangeId, git, lanes, parseFrontmatter, projectNames, readText,
@@ -117,7 +119,7 @@ function onlineMainCi({ repository, host }) {
     .map(([key]) => ({ kind: "main-ci", key, baseline: 1, target: 0 }));
 }
 
-function headroomSignals(root, thresholds) {
+function headroomSignals(root, thresholds, storeRoot) {
   const tracked = git(root, ["ls-files", "-z", "--", "skills/", "scripts/", "openspec/specs/", "runbooks/pitfalls.md"]).stdout
     .split("\0").filter(Boolean);
   const packages = new Map();
@@ -126,6 +128,21 @@ function headroomSignals(root, thresholds) {
     const threshold = thresholds[kind];
     if (baseline >= threshold) signals.push({ kind, key, baseline, target: Math.ceil(threshold * 0.85) - 1 });
   };
+  if (storeRoot) {
+    const visit = relative => {
+      const dir = safeVaultPath(storeRoot, relative);
+      if (!lstatSync(dir, { throwIfNoEntry: false })) return;
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const name = relative + "/" + entry.name;
+        if (entry.isSymbolicLink()) throw new Error("Linked external spec path");
+        if (entry.isDirectory()) visit(name);
+        else if (entry.name === "spec.md" && entry.isFile()) {
+          crossing("spec-bytes", name, lstatSync(safeVaultPath(storeRoot, name)).size);
+        }
+      }
+    };
+    visit("openspec/specs");
+  }
   for (const relative of tracked) {
     const skill = /^(skills\/(?:[^/]+\/)*[^/]+)\/SKILL\.md$/.exec(relative);
     if (skill) packages.set(skill[1], 0);
@@ -135,6 +152,7 @@ function headroomSignals(root, thresholds) {
     if (skill && packages.has(skill[1])) packages.set(skill[1], packages.get(skill[1]) + 1);
     const script = /^(?:skills\/.+\/)?scripts\/[^/]+\.mjs$/.test(relative);
     const spec = /^openspec\/specs\/.+\/spec\.md$/.test(relative);
+    if (spec && storeRoot) continue;
     if (!script && !spec && relative !== "runbooks/pitfalls.md") continue;
     if (relative.includes("\\")) throw new Error("Invalid tracked path");
     const file = safeVaultPath(root, relative);
@@ -239,6 +257,7 @@ export function heartbeat(root, options = {}, providers = {}) {
   if (!/^[1-9]\d*$/.test(drivers) || !Number.isSafeInteger(Number(drivers))) throw new Error("Invalid --max-drivers");
   if (!projects.length) return result;
   const checkouts = new Map();
+  let bindings;
   let failed;
   try { failed = portfolioCheckouts(vault, projects, checkouts, { unscopedFallback: registered.length === 1 }); }
   catch { return halt("dirty-or-unverified-wiki-checkout"); }
@@ -280,7 +299,10 @@ export function heartbeat(root, options = {}, providers = {}) {
       else if (circuit.project.quarantined) block(project, "circuit-open");
       else {
         const { data } = parseFrontmatter(readText(projectFile(vault, project, "PROJECT.md")));
-        inputs.set(project, { floor: roiFloor(data), evidence });
+        bindings ??= readBindings(localWikiBindings(vault));
+        const binding = bindings.find(entry => entry.project_key === project);
+        const store = resolveStore(vault, data, binding, providers.listStores);
+        inputs.set(project, { floor: roiFloor(data), evidence, store });
       }
     } catch { block(project, "corrupt-state"); }
   }
@@ -322,7 +344,7 @@ export function heartbeat(root, options = {}, providers = {}) {
   if ([...inputs.keys()].every((project) => blockedNext.has(project))) return allBlocked();
   const eligible = [];
   let harvestedProjects = 0;
-  for (const [project, { floor, evidence }] of inputs) {
+  for (const [project, { floor, evidence, store }] of inputs) {
     if (blockedNext.has(project)) continue;
     try {
       const checkout = checkouts.get(project);
@@ -332,7 +354,7 @@ export function heartbeat(root, options = {}, providers = {}) {
       const online = options.online ? normalizeEvidence((providers.online ?? onlineMainCi)(checkout)) : [];
       const retained = [...evidence.signals, ...normalizeEvidence(telemetry), ...local];
       const rows = [...online, ...retained.filter(({ kind }) => !options.online || kind !== "main-ci"),
-        ...headroomSignals(checkout.root, evidence.headroom), ...frictionSignals(recaps)];
+        ...headroomSignals(checkout.root, evidence.headroom, store.openspecStoreRoot), ...frictionSignals(recaps)];
       const current = new Map();
       for (const row of rows) {
         const item = signal(project, row, now);

@@ -1,5 +1,29 @@
 # Bootstrap and migrate a delivery wiki
 
+## External OpenSpec stores
+
+For a fork that must stay free of delivery files, separately authorize
+`openspec store setup` outside the vault and product. Never use `openspec store bind`
+on this route. It needs product configuration. Verify the ID and root with
+`openspec store list --json`. Use `--store <id>` for planning, validation and archive.
+
+Add `--openspec-store <id>` and optionally `--openspec-store-root <dir>` to the
+`project-add` preview and confirmed registration below. Only the vault changes.
+A new PROJECT.md records the public ID. Reconcile existing profiles manually
+before adding a public ID. A private-only ID also selects external mode.
+The ignored vault note holds the ID and optional absolute store root in the
+project entry. Matching IDs are mandatory. The explicit directory takes precedence
+over registry lookup. Reject links, repository or vault descendants, metadata ID
+mismatches and missing or duplicate registry matches. Keep the root private.
+
+Use `openspec_mode: external-store` to declare this posture explicitly and
+supply an ID or private root. Omit store fields for the default `in-repo` mode.
+The external root holds `openspec/specs`, `openspec/changes` and its archive.
+Skip reciprocal onboarding for these forks. Verify the product remote and
+registered worktrees independently. Stop on unresolved bindings.
+
+## Vault bootstrap
+
 Use the complete installed wiki skill on Node 22+ with Git. Resolve
 `WIKI_SKILL` to that package and `VAULT_ROOT` to the canonical, operator-selected
 directory. Work from the installed CLI so an older vault runtime cannot

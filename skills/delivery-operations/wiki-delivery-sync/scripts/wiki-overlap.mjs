@@ -6,6 +6,7 @@ import {
   normalizeScopePath, validSpecKey, extractSpecNamesFromText, collapseRedundantPaths, pathsOverlap,
 } from "./wiki-briefs.mjs";
 import { briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
+import { resolveStore } from "./scaffold-paths.mjs";
 import { boundRepositoryState, readBindings } from "./scaffold.mjs";
 import { claimProjectConfigured, claimProjection, validShippedBrief } from "./wiki-claims.mjs";
 import { githubRepo, matchesHead, pullIdentity, readClaim, sameBranchClaim, sameRemote } from "./wiki-publication-evidence.mjs";
@@ -34,7 +35,7 @@ export function overlapCheck(root, options = {}) {
 }
 
 export function createOverlapCheck(root, project, { wave = false, online = false, githubApi, claimEvidence, ...options } = {}) {
-  const repoContext = loadProjectRepoContext(root, project);
+  const repoContext = loadProjectRepoContext(root, project, options.listStores);
   if (wave && !repoContext.repoRoot) throw new Error("Missing verified repository identity for wave planning");
   const profileFile = projectFile(root, project, "PROJECT.md");
   const profile = existsSync(profileFile) ? projectPlaybook(readText(profileFile)) : { companions: [], missing: [] };
@@ -361,13 +362,14 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
   };
 }
 
-function loadProjectRepoContext(root, project) {
+function loadProjectRepoContext(root, project, listStores) {
   const projFile = projectFile(root, project, "PROJECT.md");
   if (!existsSync(projFile) || !lstatSync(projFile).isFile()) throw new Error("Missing or invalid PROJECT.md for overlap-check");
   const projData = parseFrontmatter(readText(projFile)).data;
   const repository = projectRepository(projData, project);
   const binding = readBindings(localWikiBindings(root)).find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
   if (binding && (binding.project_key !== project || binding.repository !== repository)) throw new Error("PROJECT.md disagrees with private binding");
+  const store = resolveStore(root, projData, binding, listStores);
   let repoRoot = project === "wiki" && !repository ? root : null;
   const host = binding?.repository_host ?? "github.com";
   if (repository) {
@@ -376,7 +378,7 @@ function loadProjectRepoContext(root, project) {
     repoRoot = binding.repository_root;
   }
   if (!repoRoot || !existsSync(repoRoot) || git(repoRoot, ["rev-parse", "--git-dir"], { allowFailure: true }).status !== 0) {
-    return { project, hasExternalRepo: Boolean(repository), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
+    return { ...store, project, hasExternalRepo: Boolean(repository), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
   }
 
   let inventory;
@@ -407,6 +409,7 @@ function loadProjectRepoContext(root, project) {
     project,
     repository,
     host,
+    ...store,
     hasExternalRepo: Boolean(repository),
     repoRoot,
     repoFiles,
@@ -419,10 +422,10 @@ function loadProjectRepoContext(root, project) {
   };
 }
 
-export function lintNextBriefs(root, project) {
+export function lintNextBriefs(root, project, options = {}) {
   const next = readLaneBriefs(root, project, "next", { includeInvalid: true });
   if (!next.length) return [];
-  const repo = loadProjectRepoContext(root, project);
+  const repo = loadProjectRepoContext(root, project, options.listStores);
   if (!repo.repoRoot) throw new Error("Missing verified repository for readiness lint");
   const findings = [];
   const scopes = [];
@@ -445,7 +448,9 @@ export function lintNextBriefs(root, project) {
     for (const name of new Set([...scope.paths,...scope.declaredPaths.keys()])) {
       if (name === ".") continue;
       try {
-        const absolute = safeVaultPath(repo.repoRoot, name);
+        const external = repo.externalStore && (name === "openspec" || name.startsWith("openspec/"));
+        const base = external ? repo.openspecStoreRoot : repo.repoRoot;
+        const absolute = safeVaultPath(base, name);
         const existing = lstatSync(absolute, { throwIfNoEntry: false });
         const declared = scope.declaredPaths.get(name);
         if (existing) {
@@ -455,10 +460,12 @@ export function lintNextBriefs(root, project) {
           }
           continue;
         }
+        if (external && name.startsWith("openspec/specs/") && scope.specs.includes(name.slice("openspec/specs/".length)) &&
+            lstatSync(safeVaultPath(base, "openspec/specs"), { throwIfNoEntry: false })?.isDirectory()) continue;
         if (declared === "directory" && !repo.repoFiles.has(name)) plannedDirectories.add(name);
         const parent = path.posix.dirname(name);
         if (declared === "file" &&
-            lstatSync(parent === "." ? repo.repoRoot : safeVaultPath(repo.repoRoot, parent), { throwIfNoEntry: false })?.isDirectory()) continue;
+            lstatSync(parent === "." ? base : safeVaultPath(base, parent), { throwIfNoEntry: false })?.isDirectory()) continue;
       } catch (error) {
         findings.push(`${id} has unsafe or inaccessible scope ${name} (${error.code ?? error.message})`);
         continue;
@@ -564,10 +571,11 @@ function readOpenSpecChangeScope(changeId, repoContext) {
     rootsToCheck.push(wt.path);
   }
   let evidence;
-  for (const candidateRoot of new Set([...rootsToCheck, repoContext.repoRoot])) {
+  const roots = repoContext.externalStore ? [repoContext.openspecStoreRoot] : [...rootsToCheck, repoContext.repoRoot];
+  for (const candidateRoot of new Set(roots)) {
     const changeDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}`);
     if (!existsSync(changeDir)) {
-      if (rootsToCheck.includes(candidateRoot)) throw new Error("Missing change directory in matching worktree");
+      if (!repoContext.externalStore && rootsToCheck.includes(candidateRoot)) throw new Error("Missing change directory in matching worktree");
       continue;
     }
     if (!lstatSync(changeDir).isDirectory()) throw new Error("Invalid change directory");

@@ -623,7 +623,19 @@ fixtureTest("native wave archive preserves two members and promotes current spec
   }
 });
 
-fixtureTest("the Supervisor CLI playbooks use portable examples and external model selection", async () => {
+fixtureTest("the Supervisor CLI playbooks use portable examples and external model selection", async (t) => {
+  await t.test("external store dispatch preserves the fork and direct review boundary", async () => {
+    const guide = name => readFile(new URL("release-train-supervisor/references/" + name + ".md", skills), "utf8");
+    for (const name of ["driver-safeguards", "wave-train"]) {
+      const source = await guide(name);
+      assert.match(source, /--store <id>/);
+      assert.match(source, /Never use `openspec store bind`/);
+    }
+    const dispatch = await guide("driver-safeguards");
+    for (const token of ["openspec store setup", "review-direct-worktree.mjs", "_meta/", "AGENTS.md", ".openspec.yaml", "openspec/"]) {
+      assert.ok(dispatch.includes(token));
+    }
+  });
   const reference = await readFile(new URL("release-train-supervisor/references/cli-efficiency.md", skills), "utf8");
   const modelAlias = /\b(?:claude-(?:opus|sonnet|haiku)|gpt|gemini|grok)[-\w.]*-?\d+(?:[-.][\w]+)*\b|\b(?:opus|sonnet|haiku|o[34](?:-mini)?|(?:gpt|gemini|grok)-latest)\b/i;
   const localIdentity = /\b[a-z]:(?:\\|\/(?!\/))|\\\\\w[\w.-]*\\|\/(?:home|Users)\/[^\s/]+|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i;

@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import {
   checkAdapters, checkLogs, checkHot, checkOrphans, extractHeadings, matchesHeading, fail, warn,
 } from "./wiki-runtime.mjs";
+import { resolveStore, storeSettings } from "./scaffold-paths.mjs";
 import { boundRepositoryState, inspectVaultBaseline, readBindings } from "./scaffold.mjs";
 import { findLocalBinding, findLocalWorktreeBindings, localWikiBindings, projectFile } from "./wiki.mjs";
 import { lintNextBriefs } from "./wiki-overlap.mjs";
@@ -232,7 +233,8 @@ export function doctor(root, options = {}) {
       checks.push({ name: "local", status: "ok", message: "_meta/local.md present (no repo-backed projects)" });
     }
     for (const project of repoProjects) {
-      const repo = projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project);
+      const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
+      const repo = projectRepository(profile, project);
       const repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null, repo);
       const state = repoRoot ? boundRepositoryState(repoRoot, repo, bindings.find((entry) => entry.project_key === project)?.repository_host ?? "github.com") :
         "unconfigured in _meta/local.md";
@@ -244,7 +246,9 @@ export function doctor(root, options = {}) {
         });
       } else {
         checks.push({ name: `local:${project}:repo`, status: "ok", message: "Target Repository is a valid git checkout" });
-        checks.push({ name: `local:${project}:reciprocal`, status: "warn", message: "Reciprocal private pointer requires separate verification before routing" });
+        const store = resolveStore(root, profile, bindings.find(entry => entry.project_key === project), options.listStores);
+        if (store.externalStore) checks.push({ name: `local:${project}:reciprocal`, status: "ok", message: "not-applicable (external-store)" });
+        else checks.push({ name: `local:${project}:reciprocal`, status: "warn", message: "Reciprocal private pointer requires separate verification before routing" });
         addGitIdentityChecks(repoRoot, project, checks);
         const manifest = safeVaultPath(repoRoot, "package.json");
         if (existsSync(manifest)) {
@@ -278,7 +282,7 @@ export function doctor(root, options = {}) {
   if (options.readinessLint) {
     for (const project of projectNames(root)) {
       try {
-        for (const message of lintNextBriefs(root, project)) checks.push({ name: `readiness:${project}`, status: "warn", message });
+        for (const message of lintNextBriefs(root, project, options)) checks.push({ name: `readiness:${project}`, status: "warn", message });
       } catch (error) {
         checks.push({ name: `readiness:${project}`, status: "warn", message: error.message });
       }
@@ -389,6 +393,7 @@ function checkProject(project, markdown, today, staleDays, findings) {
   if (projectFile) {
     try {
       const { data, companions, missing } = projectPlaybook(projectFile);
+      storeSettings(data);
       try {
         parseTrustedApprovers(data);
       } catch (error) {

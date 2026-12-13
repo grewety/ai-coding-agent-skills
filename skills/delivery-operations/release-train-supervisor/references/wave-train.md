@@ -13,7 +13,13 @@ authority. The manual Decision Card remains available when no train is granted.
    operator or repository context. Inventory the non-wiki projects in that vault.
    When a project key was supplied, require its exact eligible match. Otherwise
    select only when exactly one non-wiki project exists.
-2. Verify the selected project's reciprocal repository association for both
+2. For an external store, start in the wiki and follow
+   [external store dispatch](driver-safeguards.md#external-store-dispatch).
+   Verify the ignored vault note, project identity, clean fork worktree and
+   unique store root on startup and before each successor. Require `--store <id>`
+   and skip the reciprocal product note. Never use `openspec store bind`.
+   Keep the same adoption, grant, review and stop rules.
+   For in-repo projects, verify the selected project's reciprocal repository association for both
    named and automatic selection. Check the vault registration against the
    project's `PROJECT.md` and the live canonical Git checkout and remote identity.
    Verify both `_meta/local.md` notes are regular files reached without symlinks,

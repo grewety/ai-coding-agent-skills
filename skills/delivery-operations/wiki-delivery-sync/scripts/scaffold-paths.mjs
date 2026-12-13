@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { text } from "./wiki-help.mjs";
-import { assertUnlinkedPath, localGitEnv, sameNativePath, slugPattern } from "./lib.mjs";
+import { assertUnlinkedPath, readText, localGitEnv, sameNativePath, slugPattern } from "./lib.mjs";
 
 export function nodeInfo(file) {
   try { return lstatSync(file, { bigint: true }); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
@@ -58,7 +58,103 @@ export function validateProject(project, repository, repositoryRoot) {
   if (!portableAbsolute(repositoryRoot) || /[\r\n`]/.test(repositoryRoot)) throw new Error("Repository root must be an absolute path");
 }
 
-export function readBindings(contents) {
+function validateStoreId(id) {
+  if (typeof id !== "string" || id.length > 128 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
+    throw new Error("Invalid openspec_store ID");
+  }
+}
+
+export function storeSettings(profile, binding = {}) {
+  const { openspec_mode: mode, openspec_store: publicId } = profile;
+  const { openspec_store: privateId, openspec_store_root: root } = binding;
+  if (Object.hasOwn(profile, "openspec_store_root")) throw new Error("openspec_store_root must stay private");
+  if (mode !== undefined && !["external-store", "in-repo"].includes(mode)) throw new Error("Invalid openspec_mode");
+  for (const id of [publicId, privateId]) if (id !== undefined) validateStoreId(id);
+  if (publicId && privateId && publicId !== privateId) throw new Error("PROJECT.md openspec_store disagrees with private binding");
+  const openspecStoreId = publicId ?? privateId;
+  const externalStore = Boolean(openspecStoreId || root !== undefined || mode === "external-store");
+  if (externalStore && mode === "in-repo") throw new Error("in-repo mode conflicts with external store");
+  return { externalStore, openspecStoreId, openspecStoreRoot: root };
+}
+
+function listStores() {
+  const args = ["store", "list", "--json"];
+  const env = { OPENSPEC_TELEMETRY: "0", DO_NOT_TRACK: "1", CI: "1" };
+  for (const key of ["PATH", "SystemRoot", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  const options = { env, encoding: "utf8", shell: false, windowsHide: true, timeout: 10000 };
+  // npm installs a command shim on Windows. Run its JS entry point without a command shell.
+  if (process.platform === "win32") {
+    for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+      if (!path.isAbsolute(dir)) continue;
+      const cli = path.join(dir, "node_modules/@fission-ai/openspec/bin/openspec.js");
+      if (nodeInfo(path.join(dir, "openspec.cmd"))?.isFile() && nodeInfo(cli)?.isFile()) {
+        return spawnSync(process.execPath, [cli, ...args], options);
+      }
+    }
+  }
+  return spawnSync("openspec", args, options);
+}
+
+function checkStorePath(root, ...parents) {
+  if (typeof root !== "string" || !path.isAbsolute(root) || /[\0\r\n`]/.test(root) ||
+      (process.platform === "win32" && !/^(?:[a-z]:[\\/]|\\\\)/i.test(root))) {
+    throw new Error("Expected an absolute openspec_store_root");
+  }
+  for (const parent of parents) {
+    if (!parent) continue;
+    const relative = path.relative(parent, root);
+    if (!relative || (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..")) {
+      throw new Error("OpenSpec store root collides with repository or vault");
+    }
+  }
+}
+
+export function resolveStore(vault, profile, binding, runner = listStores) {
+  const settings = storeSettings(profile, binding);
+  if (!settings.externalStore) return settings;
+  const id = settings.openspecStoreId;
+  let root = settings.openspecStoreRoot;
+  if (root === undefined) {
+    if (!id) throw new Error("External store requires openspec_store or openspec_store_root");
+    const result = runner();
+    let matches;
+    try {
+      if (!result.error && result.status === 0) matches = JSON.parse(result.stdout).stores.filter(entry => entry.id === id);
+    } catch { /* Invalid registry response. */ }
+    if (matches?.length !== 1) throw new Error(`Cannot resolve unique OpenSpec store ${id} via openspec store list --json`);
+    root = matches[0].root;
+  }
+  checkStorePath(root, binding?.repository_root, vault);
+  let canonical;
+  try { canonical = canonicalCheckoutPath(root); }
+  catch (error) { throw new Error(`Unsafe or missing OpenSpec store root (${error.message})`); }
+  if (!canonical) throw new Error("Invalid OpenSpec store root directory");
+  checkStorePath(canonical, binding && realpathSync.native(binding.repository_root), realpathSync.native(vault));
+  const file = safeTarget(canonical, ".openspec-store/store.yaml");
+  const info = nodeInfo(file);
+  if (info) {
+    if (!info.isFile() || info.size > 65536) throw new Error("Invalid OpenSpec store metadata");
+    const ids = readText(file).split(/\r?\n/).filter(line => /^\s*["']?id["']?\s*:/.test(line));
+    if (ids.length) {
+      const match = /^\s*["']?id["']?\s*:\s*(["']?)([a-z0-9-]+)\1\s*(?:#.*)?$/.exec(ids[0]);
+      if (ids.length !== 1 || !match || (id && match[2] !== id)) throw new Error("OpenSpec store metadata ID mismatch");
+      validateStoreId(match[2]);
+    }
+  }
+  return { ...settings, openspecStoreRoot: canonical };
+}
+
+export function mergeStoreOptions(binding, { openspecStore, openspecStoreRoot }) {
+  for (const [key, value] of [["openspec_store", openspecStore], ["openspec_store_root", openspecStoreRoot]]) {
+    if (value === undefined) continue;
+    if (binding[key] !== undefined && binding[key] !== value) throw new Error(`Conflicting ${key} binding`);
+    binding[key] = value;
+  }
+}
+
+export function readBindings(contents, vault) {
   const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(contents.replace(/\r\n/g, "\n"));
   if (!front) throw new Error("Private bindings have an unsupported or ambiguous format");
   const lines = front[1].split("\n");
@@ -87,10 +183,23 @@ export function readBindings(contents) {
       entry[match[2]] = value;
     }
   }
-  if (!Array.isArray(projects) || projects.some((entry) => !entry || !["project_key,project_path,repository,repository_root", "project_key,project_path,repository,repository_host,repository_root"].includes(Object.keys(entry).sort().join(",")))) throw new Error("Invalid private bindings");
+  const optional = new Set(["openspec_store", "openspec_store_root", "repository_host"]);
+  if (!Array.isArray(projects) || projects.some(entry => !entry ||
+      Object.keys(entry).filter(key => !optional.has(key)).sort().join(",") !== "project_key,project_path,repository,repository_root")) {
+    throw new Error("Invalid private bindings");
+  }
   const seen = new Set();
   for (const entry of projects) {
     validateProject(entry.project_key, entry.repository, entry.repository_root);
+    if ("openspec_store" in entry) validateStoreId(entry.openspec_store);
+    if ("openspec_store_root" in entry) {
+      checkStorePath(entry.openspec_store_root, entry.repository_root, vault);
+      try { assertUnlinkedPath(entry.openspec_store_root); }
+      catch (error) {
+        // Resolution checks existence for the selected project, including registry roots.
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
     if (Object.hasOwn(entry, "repository_host") && !validHost(entry.repository_host)) throw new Error("Invalid repository host");
     if (entry.project_path !== `projects/${entry.project_key}` || seen.has(entry.project_key.toLowerCase())) throw new Error("Conflicting private bindings");
     seen.add(entry.project_key.toLowerCase());

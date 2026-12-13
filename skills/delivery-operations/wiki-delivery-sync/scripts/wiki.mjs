@@ -39,6 +39,7 @@ import { heartbeat, observationArgs, validateObservationArgs } from "./wiki-hear
 import { runIssueIntake } from "./wiki-issue-intake.mjs";
 export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./lib.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
+import { resolveStore } from "./scaffold-paths.mjs";
 import { addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
 
 import {
@@ -111,10 +112,13 @@ function main() {
         recordsRoot: recordsRoot(), now: values.now });
       return print(result, renderWavePlan);
     }
+    const storeFlags = ["openspec-store", "openspec-store-root"];
+    requireCommand(supplied(storeFlags), ["project-add", "env-probe"], "Store options require project-add or env-probe");
+    const storeOptions = { openspecStore: values["openspec-store"], openspecStoreRoot: values["openspec-store-root"] };
     if (command === "env-probe") {
-      if (positionals.length !== 1 || optionNames.some((name) => !["root", "json", "report"].includes(name)) ||
+      if (positionals.length !== 1 || optionNames.some((name) => !["root", "json", "report", "project", ...storeFlags].includes(name)) ||
           (values.json && values.report)) throw new Error(subcommandHelp[command]);
-      return print(envProbe(selectedRoot), renderOverview);
+      return print(envProbe(selectedRoot, { ...storeOptions, project: values.project }), renderOverview);
     }
     if (values.report) throw new Error("--report requires env-probe");
     const root = ["doctor", "reconcile", "wave-plan"].includes(command) ? canonicalCheckoutRoot(selectedRoot) : selectedRoot;
@@ -152,7 +156,7 @@ function main() {
         ...options, establish, reportConflicts: true, previewId, confirmEstablishment: values["confirm-establishment"],
         acknowledgeCustomizations: values["acknowledge-customizations"],
       }) :
-        addProject(root, { ...options, project: values.project, repository: values.repository, repositoryRoot: values["repository-root"], repositoryHost: values["repository-host"] });
+        addProject(root, { ...options, ...storeOptions, project: values.project, repository: values.repository, repositoryRoot: values["repository-root"], repositoryHost: values["repository-host"] });
       if (command === "project-add" && !values["dry-run"]) {
         result.doctor = doctor(root);
         result.reconcile = reconcile(root);
@@ -319,10 +323,13 @@ function assertWaveCheckouts(root, selectedProject) {
   const bindings = readBindings(local);
   const selected = selectedProject ? [requireProject(root, selectedProject, "wave-plan")] : targets;
   for (const project of selected) {
-    const repo = projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project);
+    const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
+    const repo = projectRepository(profile, project);
     if (!repo) continue;
     const bound = findLocalBinding(local, "Target Repository", project, targets.length === 1 ? "$REPO_ROOT" : null, repo);
-    const host = bindings.find(({ project_key }) => project_key === project)?.repository_host;
+    const binding = bindings.find(({ project_key }) => project_key === project);
+    const host = binding?.repository_host;
+    resolveStore(root, profile, binding);
     if (!bound || boundRepositoryState(bound, repo, host) !== "verified") throw new Error(`${project} primary checkout binding is missing or unverified`);
     const issues = primaryCheckoutProblems(checkoutInventory(bound), project, { product: true });
     if (issues.length) throw new Error(issues.join("\n"));
@@ -416,7 +423,8 @@ export function reconcile(root, options = {}) {
 
 function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   const totalProjects = allRepoProjects.length;
-  const repo = projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project);
+  const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
+  const repo = projectRepository(profile, project);
   const repoRoot = findLocalBinding(local, "Target Repository", project, totalProjects === 1 ? "$REPO_ROOT" : null, repo);
   const explicitWorktrees = findLocalWorktreeBindings(local, project, totalProjects === 1, allRepoProjects);
   const { active, shared, scoped } = options;
@@ -426,7 +434,8 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   let head = null;
   let primaryBranch = "main";
   let verifiedCheckout = false;
-  const host = options.bindings.find((entry) => entry.project_key === project)?.repository_host ?? "github.com";
+  const binding = options.bindings.find((entry) => entry.project_key === project);
+  const host = binding?.repository_host ?? "github.com";
 
   const checkout = repoRoot ? boundRepositoryState(repoRoot, repo, host) : "unconfigured in _meta/local.md";
   if (checkout !== "verified") {
@@ -434,8 +443,10 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     messages.push(`${project} checkout unavailable (${checkout})`);
   } else {
     verifiedCheckout = true;
-    pending = true;
-    messages.push(`${project} reciprocal private pointer verification pending`);
+    const store = resolveStore(root, profile, binding, options.listStores);
+    pending = !store.externalStore;
+    messages.push(store.externalStore ? `${project} reciprocal pointer not-applicable (external-store)` :
+      `${project} reciprocal private pointer verification pending`);
     const inventory = options.requireWikiPrimary ? checkoutInventory(repoRoot) : null;
     const primary = inventory?.worktrees.find(({ isPrimary }) => isPrimary);
     if (primary?.branch) primaryBranch = primary.branch;

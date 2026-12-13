@@ -637,6 +637,68 @@ fixtureTest("publication-pending custody survives transitive prerequisite regres
 });
 
 fixtureTest("spec-only brief scopes remain comparable", async (t) => {
+  await t.test("external store separates clean product worktrees from proposal and capability evidence", async t => {
+    const { root, vault, repo } = await repoPair(t);
+    const store = path.join(root, "store");
+    await mkdir(path.join(store, "openspec/specs"), { recursive: true });
+    const { initVault } = await loadWiki("scaffold");
+    const { lintNextBriefs } = await loadWiki("wiki-overlap");
+    boot(initVault, vault);
+    commitFixture(repo);
+    const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault]);
+    const flags = ["--openspec-store", "fork-one", "--openspec-store-root", store];
+    await registerProject(root, vault, () => invoke("project-add", "--project", "alpha", "--repository", "team/alpha",
+      "--repository-root", repo, ...flags, "--confirm"));
+    const file = "projects/alpha/PROJECT.md";
+    const profile = await read(vault, file);
+    assert.match(profile, /openspec_store: fork-one/);
+    assert.ok(!profile.includes(store));
+    const local = await read(vault, privateNote);
+    const report = JSON.parse(invoke("env-probe", ...flags, "--json"));
+    assert.equal(report.projects[1].reciprocalPointerStatus, "not-applicable");
+    assert.ok(!report.verification.pendingActions.some(action => /reciprocal/i.test(action)));
+    assert.equal(await read(vault, privateNote), local);
+    assert.match(invoke("doctor", "--json"), /not-applicable \(external-store\)/);
+
+    const id = "feature-01arz3ndektsv4rrffq69g5fav";
+    await write(vault, `projects/alpha/briefs/next/${id}.md`, markdown({ data: {
+      type: "brief", project: "alpha", slug: "feature", change_id: id, lane: "next", status: "ready",
+      updated: date, depends_on: "none", scope_paths: "none", scope_specs: "planned",
+    }, body: "# Brief\n" }));
+    gitIn(vault, "add", "--all");
+    commitFixture(vault);
+    assert.match(invoke("reconcile", "--json"), /"pending": false/);
+    const plan = () => invoke("wave-plan", "--project", "alpha", "--max-drivers", "2", "--readiness-lint", "--json");
+    const before = JSON.parse(plan());
+    assert.equal(before.topSingle?.changeId, id);
+    assert.deepEqual(before.readiness, []);
+    const wt = path.join(root, id);
+    gitIn(repo, "worktree", "add", "-qb", "change/" + id, wt);
+    assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    assert.equal(JSON.parse(plan()).topSingle?.changeId, id);
+    const change = "openspec/changes/" + id;
+    await mkdir(path.join(store, change, "specs/billing"), { recursive: true });
+    assert.match(lintNextBriefs(vault, "alpha").join(), /Missing or invalid proposal/);
+    await write(store, change + "/proposal.md", "# Proposal\n");
+    await write(store, change + "/specs/billing/spec.md", "# Billing\n");
+    const other = await seedExistingBrief(vault, "alpha", "other", "Other");
+    const now = `projects/alpha/briefs/now/${other}.md`;
+    await write(vault, now, (await read(vault, now)).replace("lane: now", "scope_specs: billing\nlane: now"));
+    assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), e => /spec_overlap/.test(e.stdout));
+    const { checkVault } = await loadWiki("wiki-check");
+    await write(vault, file, profile.replace("fork-one", "../private"));
+    assert.ok(checkVault(vault).some(finding => finding.file === file && /openspec_store/.test(finding.message)));
+    await write(vault, file, profile.replace("fork-one", "different"));
+    assert.throws(() => lintNextBriefs(vault, "alpha"), /disagrees/);
+    await write(vault, file, profile.replace("openspec_store: fork-one\n", ""));
+    assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    await write(vault, file, profile.replace("openspec_store: fork-one", "openspec_mode: external-store"));
+    assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    await write(vault, file, profile.replace("openspec_store: fork-one\n", ""));
+    await write(vault, privateNote, local.replace(/,"openspec_store":"fork-one","openspec_store_root":"[^"]+"/, ""));
+    assert.match(lintNextBriefs(vault, "alpha").join(), /Missing change directory in matching worktree/);
+    for (const checkout of [repo, wt]) assert.deepEqual(fs.readdirSync(checkout), [".git"]);
+  });
   const { root, vault, repo } = await repoPair(t);
   const { initVault, addProject } = await loadWiki("scaffold"); boot(initVault, vault);
   await registerProject(root, vault, () => addProject(vault, {project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true}));

@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.17.1
+version: 1.18.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -9,6 +9,9 @@ version: 1.17.1
 Use plain Markdown links and one authorized writer for affected vault records. The adopting project's instructions and OpenSpec records govern scope, tasks, evidence and authority. A wiki lane, a pointer, or installation grants no authority to edit either root, run delivery or write to GitHub.
 
 ## 1. Scaffold and read back the vault
+
+For a zero-footprint fork, use the [external store procedure](references/bootstrap-and-migration.md#external-openspec-stores).
+Keep the binding in the vault and use `--store <id>` for OpenSpec operations.
 
 Use the [bootstrap and migration runbook](references/bootstrap-and-migration.md) for entry points, vault previews, project registration, upgrades, baseline establishment and offline checks. Obtain separate confirmation for each affected root. [Runtime provenance](references/runtime-provenance.md) describes the portable baseline and ownership records.
 
@@ -106,6 +109,10 @@ tracking status. Keep tracked examples synthetic. Native OpenSpec `tasks.md`
 remains the sole mutable task authority.
 
 ## 2. Resolve the same project from either root
+
+This reciprocal procedure applies to in-repo projects. For an external store,
+route from the vault only. Verify its ignored private binding, the product Git
+identity and the selected store. Skip the product pointer checks below.
 
 At each root, first verify it is an operator-selected canonical Git root. Refuse symbolic links or unexpected file types on `_meta` or `_meta/local.md`, including before writing. With authority to change ignore rules, ensure each root's `.gitignore` has an effective root-anchored `/_meta/local.md` entry before storing any private values. Use the following read-only checks in each verified root. The command must succeed in full; an error discovering Git or its tracked paths blocks the check. A tracked pointer requires operator reconciliation even if an ignore entry exists.
 

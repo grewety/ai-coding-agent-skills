@@ -223,6 +223,17 @@ fixtureTest("heartbeat accepts observation clock skew while preserving the expli
 });
 
 fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds Later writes", async (t) => {
+  await t.test("external store headroom measures untracked store specs", async t => {
+    const { primary, portfolio } = await portfolioFixture(t);
+    const store = path.join(path.dirname(primary), "store");
+    await mkdir(path.join(store, "openspec/specs/billing"), { recursive: true });
+    await write(store, "openspec/specs/billing/spec.md", " ".repeat(43000));
+    const local = await read(primary, privateNote);
+    await write(primary, privateNote, local.replace('{"repository":"team/alpha"', () =>
+      '{"openspec_store_root":' + JSON.stringify(store) + ',"repository":"team/alpha"'));
+    const result = portfolio("heartbeat", ["--project", "alpha"]);
+    assert.ok(result.signals.some(row => row.kind === "spec-bytes" && row.roi_metric.baseline === 43000));
+  });
   const { outcome, put, records, repositories, vault, portfolio } = await portfolioFixture(t);
   const privateEvidence = (signals, updated_at = "2026-01-12T12:00:00Z") =>
     write(records, "portfolio-alpha-signals.json", JSON.stringify({ schema_version: 1, project: "alpha", updated_at, signals, pending: [] }));
@@ -1065,7 +1076,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.17.1");
+  assert.equal(upgraded.recorded.skill_version, "1.18.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -1627,6 +1638,35 @@ fixtureTest("starter initialization previews without writes and preserves confli
 });
 
 fixtureTest("starter vault initializes and registers two isolated repositories", async (t) => {
+  await t.test("external store validation rejects ambiguous identities and unsafe roots", async t => {
+    const { root, vault, repo } = await repoPair(t);
+    const { resolveStore, readBindings, storeSettings } = await loadWiki("scaffold-paths");
+    const binding = { project_key: "alpha", project_path: "projects/alpha", repository: "team/alpha", repository_root: repo };
+    const parse = fields => readBindings("---\nprojects: " + JSON.stringify([{ ...binding, ...fields }]) + "\n---\n", vault);
+    for (const id of ["../fork", repo, "fork:store", "UPPER", "a--b", "a".repeat(129), null]) {
+      assert.throws(() => storeSettings({ openspec_store: id }), /Invalid openspec_store/);
+      assert.throws(() => parse({ openspec_store: id }), /Invalid openspec_store/);
+    }
+    for (const fields of [{ openspec_mode: "unknown" }, { openspec_mode: "in-repo", openspec_store: "fork" },
+      { openspec_store_root: root }]) assert.throws(() => storeSettings(fields));
+    for (const dir of ["relative", repo, path.join(repo, "nested"), vault, path.join(vault, "nested")]) {
+      assert.throws(() => parse({ openspec_store_root: dir }));
+    }
+    const store = path.join(root, "store");
+    await mkdir(path.join(store, ".openspec-store"), { recursive: true });
+    const link = path.join(root, "alias");
+    await symlink(store, link, process.platform === "win32" ? "junction" : "dir");
+    assert.throws(() => parse({ openspec_store_root: link }), /link|junction/);
+    const entry = { id: "fork", root: store };
+    const lookup = (stores, status = 0) => resolveStore(vault, { openspec_store: "fork" }, binding,
+      () => ({ status, stdout: JSON.stringify({ stores, status: [] }) }));
+    assert.equal(lookup([entry]).openspecStoreRoot, store);
+    assert.throws(() => lookup([entry], 1), /Cannot resolve/);
+    for (const rows of [[], [entry, entry], [{ ...entry, root: repo }], [{ ...entry, root: link }]]) assert.throws(() => lookup(rows));
+    assert.throws(() => resolveStore(vault, {}, { ...binding, openspec_store_root: path.join(root, "missing") }), /missing OpenSpec store/);
+    await write(store, ".openspec-store/store.yaml", "id: other\n");
+    assert.throws(() => lookup([entry]), /ID mismatch/);
+  });
   const root = await scratch(t);
   const vault = path.join(root, "vault");
   await mkdir(vault);
