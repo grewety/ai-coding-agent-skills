@@ -44,15 +44,28 @@ The wiki SHALL enforce global change_id uniqueness including monthly shipment di
 - **THEN** it remains visible without stale-brief warnings, active slots, active overlap reservations, wave dispatch or shippedIds membership
 - **AND** depends_on remains unsatisfied and any duplicate copy fails validation
 
-#### Scenario: Resume or park
+#### Scenario: Resume the same PR
 - **WHEN** maintainers request changes or rebase
-- **THEN** the authorized writer may move contributed to now and require fresh publication evidence for resubmission
-- **AND** closure without merge or supersession permits moving to parked instead
+- **THEN** moving to now preserves upstream_pr, sets lane to now and status to active and removes contributed_date and contributed_commit
+- **AND** resubmission requires a fresh contributed_date and contributed_commit matching the newly submitted head
+
+#### Scenario: Park a closed or superseded submission
+- **WHEN** a PR closes unmerged or is superseded and the writer moves contributed to parked
+- **THEN** the writer preserves upstream_pr for audit, sets lane and status to parked and removes contributed_date and contributed_commit
+
+#### Scenario: Validate contribution fields by lane
+- **WHEN** wiki-check scans the vault
+- **THEN** it requires status contributed, upstream_pr, contributed_date and contributed_commit in contributed and accepts optional valid upstream_pr in now and parked
+- **AND** it rejects status contributed or either contribution date or commit field in every other lane
 
 #### Scenario: Ship after integration
 - **WHEN** upstream merge, integration evidence, receipt and sibling-store archive are verified
-- **THEN** brief-ship moves the contribution to shipped/YYYY-MM/ with the integrated commit and releases dependencies
+- **THEN** brief-ship moves the contribution to shipped/YYYY-MM/ with shipped status and the integrated commit, removes contributed_date and contributed_commit and releases dependencies
 - **AND** ordinary brief-move cannot bypass shipment checks
+
+#### Scenario: Upstream rewrites commit history
+- **WHEN** a squash or rebase merge prevents existing closeout checks from verifying commit custody
+- **THEN** shipment stops with the brief in contributed and dependencies blocked until separate custody support verifies integration
 
 ### Requirement: Upstream observations
 
@@ -72,6 +85,16 @@ Supervisor and Wave-Train SHALL separate external submission from operator integ
 - **THEN** the Driver starts from the verified configured or default upstream branch fetched separately from origin, publishes the feature branch to origin under publication authority and targets the upstream PR
 - **AND** after contributor gates, independent review and verified review-ready publication the writer moves now to contributed and Supervisor retires active Driver timers without a Refinery merge claim
 
-#### Scenario: Publication is incomplete
-- **WHEN** the PR is draft, publication is unverified or a required gate or review is missing
-- **THEN** Supervisor withholds handoff and cannot claim external merge authority
+#### Scenario: Verify the minimum handoff evidence
+- **WHEN** admitting a submission from now or recording one directly
+- **THEN** Supervisor SHALL require passing local contributor gates and independent review on contributed_commit and a fresh observation of an open non-draft upstream PR with that exact head SHA
+- **AND** the PR base must match upstream_repository and the configured upstream_branch or resolved upstream default branch
+- **AND** missing, stale or conflicting evidence withholds handoff
+
+#### Scenario: Maintainers control the remaining work
+- **WHEN** minimum evidence passes and upstream workflows are pending, require maintainer approval via ACTION_REQUIRED or mergeStateStatus is BLOCKED awaiting review
+- **THEN** those conditions permit handoff without waiting for CLEAN
+
+#### Scenario: A required upstream check fails
+- **WHEN** any required upstream check is red, even alongside pending or maintainer-gated work
+- **THEN** Supervisor SHALL withhold handoff until the failure is fixed and fresh evidence passes

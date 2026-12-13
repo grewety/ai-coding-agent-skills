@@ -96,6 +96,8 @@ Both optional operations skills, the wiki CLI package, vault templates, tests an
   ],
   "adaptableAssumptions": [],
   "acceptance": [
+    "Test shared lanes offline. wiki-issue-intake.mjs must reject a duplicate issue binding already in contributed. wiki-heartbeat.mjs and wiki-wave-recap.mjs must keep waiting contributions out of active Driver counts and dispatch.",
+    "Require exact reviewed open non-draft upstream publication on the bound target. Distinguish pending maintainer approval from red required checks, suppress external rerun and reopen advice, test field cleanup on exit and document the squash or rebase custody stop in the fork tutorial.",
     "Prove offline registration, additive upgrade, lane order, evidence checks, single-copy moves, capacity and dependency isolation, upstream reconciliation and operator compatibility with deterministic fixtures.",
     "Exercise external handoff without Refinery or lingering timers, feedback, closure, verified shipment and cross-fork exact-head snapshots with synthetic transports.",
     "Update the sibling-store tutorial, diagrams, help, contracts and companions for wiki-delivery-sync 1.28.0, release-train-supervisor 1.21.0 and delivery-operations 1.35.0. Pass all gates with zero candidate failures, warnings and headroom alerts."
