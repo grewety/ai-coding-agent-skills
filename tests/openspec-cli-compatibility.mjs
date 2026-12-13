@@ -9,14 +9,14 @@ import { lifecycle } from "./openspec-cli-lifecycle.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const packageName = "@fission-ai/openspec";
-const version = "2.4.0";
-const tagRef = `refs/tags/${packageName}@${version}`;
-const commit = "ba2f20bb44853bdd7a1147ee390c4de89c9338c5";
+const version = "2.4.1";
+const tagRef = `refs/tags/v${version}`;
+const commit = "288182470c89874d098609396b98ce129ff4d4ab";
 const url = `https://registry.npmjs.org/@fission-ai/openspec/-/openspec-${version}.tgz`;
-const sri = "sha512-FJTFweSS7fTSRQkK3wPkQk7j+QbBqHi4RX30uGQMJpJVtffaPyM/sIdTXOKwyiNAYFZVV6lOeqqWO8fQVT7eRQ==";
+const sri = "sha512-sHQEVw9/o4K4CVLONr8kt2zIAUqruOw8snOz7AS4SdaXuecGLLJgkyO0/GXC5pD6ad2SLltXkm57+Cs4gGlI+A==";
 // SHA-256 of each independent SKILL.md at the pinned upstream tag commit.
 const workflowSkills = {
-  explore: ["openspec-explore", "ac415d02f5f26087426857121e5845f4b7dfc2f8b669c44980b4473fba123c33"],
+  explore: ["openspec-explore", "a112b3b8739af80a36c27b678f0d0ebfaa9e55794729b663d7ba5b8c5a59d211"],
   propose: ["openspec-propose", "b293df391b46cc3f8e2de010d87ba6798e6a63bef90436daf6d4469f7b7e9992"],
   update: ["openspec-update-change", "1351cbf78f8662eeab888848a0f210ebddcb0bb3bbf7a94a978b4f93bff9fa6a"],
   apply: ["openspec-apply-change", "db257a5123c9552bbc37da1c16bbfd388111d3e11c967d7b734aa05216e08e64"],
@@ -28,8 +28,9 @@ const workflows = Object.keys(workflowSkills);
 const names = Object.values(workflowSkills).map(([name]) => name).sort();
 const coreSkills = Object.fromEntries(Object.entries(workflowSkills).filter(([id]) => id !== "verify"));
 const routerFiles = {
-  "SKILL.md": "45ffd80e750302e53d659442368de1340ab20997499bd290e3e7c59819064fa4",
-  "references/answers.md": "062cbaaa328e488cee99b3918acda9dd595e827cc04a6a136bd7520f1eb4dd46",
+  "SKILL.md": "3efb997a866ba916c340a5e2f24ed7b9d0576460e13658849c8cb05d51ca6885",
+  "references/answers.md": "859b359660cfad7f8fe3a365ee382428f4ee11e64ad4f65aa3ea891f91962de2",
+  "references/project-config.md": "e34469441c3b325a5d62378502a15970ff702e09c013427032a152fa8a76e3e9",
   "references/where-things-stand.md": "7abd5d2b62a3818a7a8e920d2207e609150564b7fd9c26043e922463380f8371",
 };
 const hash = (bytes, algorithm = "sha256", encoding = "hex") =>
@@ -457,7 +458,10 @@ async function main() {
     });
     async function probeRepair(profile, scopeToRepair, action) {
       const operation = `${scopeToRepair} ${action}`;
-      await step(`${profile} ${operation} router reference repair and sibling preservation`, async () => {
+      const check = scopeToRepair === "project" ? "router reference repair"
+        : action === "init" ? "overwrite refusal for edited router references"
+        : "preview prompt for edited router references";
+      await step(`${profile} ${operation} ${check} and sibling preservation`, async () => {
         const context = await fixture(`${profile}-${operation.replaceAll(" ", "-")}`);
         await run(context, "/usr/bin/git", ["init", "--quiet"]);
         await cli(context, ["config", "set", "profile", profile]);
@@ -468,7 +472,7 @@ async function main() {
         // to global skills. Use a separate cwd to probe repair without migration.
         const globalContext = { ...context, cwd: path.join(context.base, "global-project") };
         await fs.mkdir(globalContext.cwd);
-        const initialize = (scope) => cli(scope === "global" ? globalContext : context, [...init, "--scope", scope]);
+        const initialize = (scope, expected) => cli(scope === "global" ? globalContext : context, [...init, "--scope", scope], expected);
         const locations = [[context.env.HOME, "global"], [context.cwd, "project"]];
         for (const [, scope] of locations) await initialize(scope);
         const before = {};
@@ -492,9 +496,23 @@ async function main() {
         }
         for (const [target, scope] of locations) damaged[scope] = await skillTree(target);
         const separateProject = scopeToRepair === "global" ? await inventory(context.cwd) : null;
-        if (action === "init") await initialize(scopeToRepair);
+        if (scopeToRepair === "global") {
+          if (action === "init") {
+            const refused = await initialize("global", 1);
+            assert.match(refused.stderr, /Global skills were left unchanged/);
+          } else {
+            const snapshot = await inventory(context.base);
+            const preview = JSON.parse((await cli(globalContext, ["update", "--dry-run", "--json"])).stdout);
+            assert.deepEqual(await inventory(context.base), snapshot, "update preview changed the fixture");
+            assert.deepEqual(preview.failures, []);
+            assert.equal(preview.asks, true);
+            assert.ok(preview.globalSkills.changes.some(change =>
+              change.path.endsWith("/where-things-stand.md") && change.edit === "edited"));
+            assert.throws(() => checkUpdatePreview(preview), /would prompt/);
+          }
+        } else if (action === "init") await initialize(scopeToRepair);
         else {
-          const target = scopeToRepair === "global" ? globalContext : context;
+          const target = context;
           const snapshot = await inventory(context.base);
           const preview = JSON.parse((await cli(target, ["update", "--dry-run", "--json"])).stdout);
           checkUpdatePreview(preview);
@@ -507,11 +525,12 @@ async function main() {
         const after = {};
         for (const [target, scope] of locations) {
           after[scope] = await skillTree(target);
-          const expected = scope === scopeToRepair ? before[scope] : damaged[scope];
+          const repaired = scope === "project" && scopeToRepair === "project";
+          const expected = repaired ? before[scope] : damaged[scope];
           assert.deepEqual(after[scope], expected, `${scope} skill tree differs from its expected snapshot`);
           await assert.rejects(fs.lstat(path.join(target, ".claude/commands")), { code: "ENOENT" });
           await fs.rename(path.join(target, ".agents/skills/fixture-sibling"), path.join(context.base, `${scope}-sibling`));
-          if (scope === scopeToRepair || action === "init") {
+          if (repaired || (action === "init" && scope !== scopeToRepair)) {
             await inspectSkills(runRoot, target, globalContext.cwd, scope, expectedSkills);
           }
         }

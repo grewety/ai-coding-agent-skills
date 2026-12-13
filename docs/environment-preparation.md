@@ -16,7 +16,7 @@ The process is [OpenSpec plus these companion skills](openspec-workflow.md).
 OpenSpec propose, apply, sync and archive own the change package and current behavior specs. This repository does not vendor those actions.
 
 Before using the workflow, follow [Install the upstream OpenSpec prerequisites](openspec-installation.md):
-CLI **2.4.0** (the npm package requires Node **22.20.0+**), Git, and **seven required upstream workflow skills**,
+CLI **2.4.1** (the npm package requires Node **22.20.0+**), Git, and **seven required upstream workflow skills**,
 including advisory verification. The guide separates Hermes profile enablement,
 Claude account uploads versus Code execution, and Codex user-global setup.
 The optional upstream `/openspec` router (`$openspec` in Codex) selects workflows. Opt-in Lifecycle Actions supply agent guidance
@@ -121,10 +121,10 @@ which shipped records and quarantined scratch have aged past seven days.
 
 ### Package versions and support files
 
-Current source versions are delivery 1.27.0 and its affected
-`openspec-development` plugin 1.27.0; `openspec-next` is 0.11.3 and
+Current source versions are delivery 1.28.0 and its affected
+`openspec-development` plugin 1.28.0; `openspec-next` is 0.11.4 and
 `autonomous-orchestration` is 1.28.25 (core skill 0.38.25). The `delivery-operations`
-bundle is 1.30.0, wiki sync is 1.23.0, and Supervisor is 1.19.0. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
+bundle is 1.31.0, wiki sync is 1.24.0, and Supervisor is 1.19.0. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Delivery and orchestration ship the same

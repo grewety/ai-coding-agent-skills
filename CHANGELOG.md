@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Require OpenSpec 2.4.1 for CI, installation and wiki readiness. Update
+  openspec-delivery and openspec-development to 1.28.0, openspec-next to
+  0.11.4, wiki-delivery-sync and its CLI to 1.24.0, and delivery-operations to 1.31.0.
 - Autonomous Implementation Review 0.38.25 (autonomous-orchestration 1.28.25)
   rechecks incomplete Windows Job snapshots within existing deadlines and
   reports bounded helper failure details for native CLI probes.
