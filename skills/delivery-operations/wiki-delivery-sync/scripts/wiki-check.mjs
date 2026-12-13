@@ -61,23 +61,31 @@ const textExtensions = new Set([
   ".md", ".mjs", ".js", ".yml", ".yaml", ".json", ".txt", ".sh", ".gitignore",
 ]);
 
-// Keep expressions compatible with both Git ERE and JavaScript. Only request
-// filenames from the index, including when a staged secret was edited away.
+// Git grep selects candidate filenames with portable ERE. Inspect the actual
+// index bytes separately so working edits cannot hide a staged leak.
 const memoryPatterns = [
-  "HINDSIGHT_API_KEY[\"' \t]*[:=][ \"'\t]*[^<${ \t\"'\r]",
-  "https?://[^/ \"'<>]+/mcp(/([a-z0-9._-]+/?)?)?([\"' \t\r)`?#]|\\]|$)",
+  "HINDSIGHT_API_KEY[\"' \t]*[:=][ \"'\t]*[^<${ \"'[:space:]]",
+  "https?://[^ \"'<>[:space:]]+/mcp",
   "hindsight[_-]?((api|base)[_-]?)?(url|origin|endpoint)[\"' \t]*[:=][ \"'\t]*https?://",
   "(authorization[\"' \t]*[:=][ \"'\t]*(bearer|basic)[ \t]+|x-(hindsight-)?api-key[\"' \t]*[:=][ \"'\t]*)[a-z0-9._~+/-]{12,}",
 ];
-// Git grep matches one line at a time. Keep a blank assignment from matching
-// the newline itself in the JavaScript worktree scan.
-const memoryLeak = new RegExp(memoryPatterns.join("|").replaceAll("\r", "\r\n"), "im");
+const memoryLeak = new RegExp(memoryPatterns.join("|").replaceAll("[:space:]", "\\s"), "i");
+const loopbackExample = /(?<![^\s"'`(\[=])https?:\/\/(?:localhost|127\.0\.0\.1)(?::[0-9]+)?\/mcp\/(?=<[^<>\r\n]+>\/?(?:[\s"'`)\]]|$))/gi;
+
+function hasMemoryLeak(text) {
+  return memoryLeak.test(text.replace(loopbackExample, ""));
+}
 
 function stagedMemoryLeaks(root) {
   const result = git(root, ["grep", "--cached", "-ilzE", ...memoryPatterns.flatMap(pattern => ["-e", pattern]), "--"],
     { allowFailure: true });
   if (result.status !== 0 && result.status !== 1) throw new Error("Cannot verify staged memory hygiene");
-  return new Set(result.stdout.split("\0").filter(Boolean));
+  const leaks = new Set();
+  for (const file of result.stdout.split("\0").filter(Boolean)) {
+    const blob = git(root, ["cat-file", "blob", ":0:" + file], { allowFailure: true, maxBuffer: 16 * MAX_MARKDOWN_BYTES });
+    if (blob.status !== 0 || hasMemoryLeak(blob.stdout)) leaks.add(file);
+  }
+  return leaks;
 }
 
 const checkHelp = `Usage:
@@ -139,7 +147,7 @@ export function checkVault(root, options = {}) {
       continue;
     }
     const text = readFileSync(absolute, "utf8");
-    if (memoryLeak.test(text)) memoryFiles.add(file);
+    if (hasMemoryLeak(text)) memoryFiles.add(file);
     if (text.includes("\0")) continue;
     scanHygiene(file, text, findings);
     if (file.endsWith(".md")) markdown.set(file, text);
@@ -193,7 +201,7 @@ export function checkVault(root, options = {}) {
   checkOrphans(markdown, incomingLinks, findings);
   // Link and metadata diagnostics may quote the offending value too.
   for (const item of findings) {
-    if (item.rule !== "hindsight" && (memoryFiles.has(item.file) || memoryLeak.test(item.message))) {
+    if (item.rule !== "hindsight" && (memoryFiles.has(item.file) || hasMemoryLeak(item.message))) {
       item.message = "Content redacted due to memory hygiene findings";
     }
   }
@@ -589,7 +597,8 @@ export function scanHygiene(file, text, findings) {
   const lines = text.split("\n");
   lines.forEach((line, index) => {
     for (const { rule, re } of hygieneRules) {
-      const violation = [...line.matchAll(re)].some((match) =>
+      const source = rule === "ipv4" ? line.replace(loopbackExample, "") : line;
+      const violation = [...source.matchAll(re)].some((match) =>
         rule !== "appdata-path" || !genericWindowsHome.test(line.slice(0, match.index)));
       if (violation) findings.push(fail(file, index + 1, rule, `Public-repo hygiene violation (${rule})`));
     }

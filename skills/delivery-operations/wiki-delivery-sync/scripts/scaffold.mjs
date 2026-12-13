@@ -27,7 +27,7 @@ export function hindsightSnippet(root, role, project) {
   if (role !== "pairing" && role !== "supervisor") throw new Error("Unsupported memory role");
   root = verifyRoot(root);
   let target = root;
-  const headers = { Authorization: "Bearer <local-secret>" };
+  const headers = { Authorization: "Bearer ${HINDSIGHT_API_KEY}" };
   let url = "<hindsight-origin>/mcp/";
   privateSafe(root);
   let bindings;
@@ -633,9 +633,15 @@ function applyLifecycle(root, options, hooks, operation) {
   const result = { dryRun, baseline, conflicts, previewId, baselineAction,
     recordPath, changes: establish ? [] : changes, ...(baselineAction ? { customizations } : {}) };
   if (operation !== "adopt") {
-    const ignore = safeTarget(root, ".gitignore");
     const rule = "/.agents/plugins/local-memory/";
-    if (!nodeInfo(ignore)?.isFile() || !readFileSync(ignore, "utf8").split(/\r?\n/).includes(rule)) {
+    let covered = false;
+    try {
+      const ignore = safeTarget(root, ".gitignore");
+      covered = nodeInfo(ignore)?.isFile() && readFileSync(ignore, "utf8").split(/\r?\n/).includes(rule);
+    } catch {
+      // Preserve baseline conflicts and preview output for unsafe or unreadable paths.
+    }
+    if (!covered) {
       result.hindsightNotice = `Before opting into Hindsight, review and add ${rule} to .gitignore or local Git excludes. Verify ignored and untracked status.`;
     }
   }

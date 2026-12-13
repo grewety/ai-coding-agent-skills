@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Wiki delivery sync and CLI 1.26.0 in delivery-operations 1.33.0 add opt-in Hindsight setup for pairing and wiki Supervisors. Wiki checks scan configuration files including `.toml`, `.ini`, `.conf`, `.jsonc` and `.env` and redact memory leaks. Upgrade reports missing starter ignore rules.
+- Wiki delivery sync and CLI 1.26.0 in delivery-operations 1.33.0 add opt-in Hindsight setup for pairing and wiki Supervisors. `wiki-check` scans staged and working files including `.toml`, `.ini`, `.conf`, `.jsonc` and `.env` for private `/mcp` URLs and `Authorization: Bearer` tokens and redacts findings. Upgrade reports missing starter ignore rules.
 
 - Supervisor 1.20.0 and wiki-delivery-sync and CLI 1.25.0 in delivery-operations 1.32.0 check OpenSpec installation, project minimum and skill freshness before wave admission.
 

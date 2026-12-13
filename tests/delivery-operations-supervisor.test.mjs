@@ -34,7 +34,7 @@ fixtureTest("Hindsight pairing locks verified banks and rejects unsafe local set
     await write(repositoryRoot, ".gitignore", "/.agents/plugins/local-memory/\n");
     const snippet = hindsightSnippet(vault, "pairing", project);
     assert.equal(snippet.mcpServers.hindsight.url, "<hindsight-origin>/mcp/" + project + "/");
-    assert.deepEqual(snippet.mcpServers.hindsight.headers, { Authorization: "Bearer <local-secret>" });
+    assert.deepEqual(snippet.mcpServers.hindsight.headers, { Authorization: "Bearer ${HINDSIGHT_API_KEY}" });
     for (const host of Object.values(snippet.hosts)) {
       assert.ok(JSON.stringify(host).includes(snippet.mcpServers.hindsight.url));
       assert.doesNotMatch(JSON.stringify(host), /X-Bank-Id/);
@@ -94,6 +94,40 @@ fixtureTest("Hindsight hygiene catches indexed secrets and plugin paths without 
   assert.deepEqual(findings.map(item => item.file).sort(), expected.sort());
   assert.ok(findings.every(item => item.severity === "fail"));
   assert.doesNotMatch(JSON.stringify(checkVault(vault)), /private-value/);
+});
+
+fixtureTest("Hindsight checks actual indexed and working MCP routes with narrow loopback exceptions", async t => {
+  const { vault } = await repoPair(t);
+  const { checkVault } = await loadWiki("wiki-check");
+  const examples = [
+    "<hindsight-origin>/mcp/alpha/",
+    "http://localhost:8888/mcp/<repo-slug>/",
+    "https://127.0.0.1/mcp/<bank>",
+  ].join("\n");
+  const routes = [
+    "https://hindsight.corp.example/mcp/<repo-slug>/",
+    "https://corp.example/hindsight/mcp/alpha/",
+    "https://corp.example/mcp/alpha/sse",
+    "http://localhost:8888/mcp/my-app/",
+    "https://localhost.example/mcp/<bank>/",
+    "https://127.0.0.1:8888/mcp/",
+    "https://localhost/mcp/<bank>/sse",
+    "https://corp.example/mcp",
+    "https://corp.example/proxy/http://localhost/mcp/<bank>/",
+  ];
+  await write(vault, "examples.txt", examples);
+  const names = routes.map((_, i) => "route-" + i + ".txt");
+  for (const [i, route] of routes.entries()) await write(vault, names[i], examples + "\n" + route);
+  const verify = () => {
+    const findings = checkVault(vault);
+    assert.deepEqual(findings.filter(item => item.file === "examples.txt"), []);
+    assert.deepEqual(findings.filter(item => item.rule === "hindsight").map(item => item.file).sort(), names);
+    assert.doesNotMatch(JSON.stringify(findings), /corp\.example|localhost:8888/);
+  };
+  verify();
+  gitIn(vault, "add", "--all");
+  for (const name of names) await write(vault, name, examples);
+  verify();
 });
 
 fixtureTest("Supervisor lifecycle digest matches wiki inspection with and without preset links", async () => {

@@ -45,6 +45,7 @@ test("Hindsight starter and upgrade keep tools opt-in and private notes local", 
   assert.equal(snippet.mcpServers.hindsight.url, "<hindsight-origin>/mcp/");
   assert.equal(snippet.mcpServers.hindsight.headers["X-Bank-Id"], "wiki-shared");
   const { claudeCode, antigravity, codex, hermes } = snippet.hosts;
+  assert.equal(claudeCode.mcpServers.hindsight.headers.Authorization, "Bearer ${HINDSIGHT_API_KEY}");
   assert.deepEqual(claudeCode.mcpServers.hindsight, { type: "http", ...snippet.mcpServers.hindsight });
   assert.deepEqual(antigravity.mcpServers.hindsight, snippet.mcpServers.hindsight);
   assert.deepEqual(hermes.mcp_servers.hindsight, snippet.mcpServers.hindsight);
@@ -62,6 +63,18 @@ test("Hindsight starter and upgrade keep tools opt-in and private notes local", 
   const upgrade = upgradeVault(vault, { dryRun: true });
   assert.match(upgrade.hindsightNotice, /\/\.agents\/plugins\/local-memory\//);
   assert.equal(await readFile(ignore, "utf8"), legacy);
+  await rm(ignore);
+  if (isWindows) {
+    await symlink(path.join(vault, "docs"), ignore, "junction");
+  } else {
+    await symlink(local, ignore, "file");
+  }
+  for (const replaceRuntime of [false, true]) {
+    const linked = upgradeVault(vault, { dryRun: true, replaceRuntime, reportConflicts: true });
+    assert.match(linked.hindsightNotice, /\/\.agents\/plugins\/local-memory\//);
+    assert.ok(linked.conflicts.some(message => message.includes(".gitignore")));
+    assert.equal(linked.previewId, null);
+  }
   for (const name of ["repository-local", "vault-local", "vault-agents", "repository-agents"]) {
     assert.match(await readFile(path.join(root, skillPath, "templates", name + ".md"), "utf8"), /Hindsight/);
   }
