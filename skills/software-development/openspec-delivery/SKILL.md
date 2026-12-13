@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.26.0
+version: 1.27.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -87,9 +87,8 @@ detached gate snapshot in cache and seal its evidence in state. See
   Install the complete package: both Git helpers require `scripts/git-environment.mjs`.
   Read [references/workspace.md#git-environment](references/workspace.md#git-environment) for the child
   allowlist, trusted configuration selectors and native-platform acceptance limits.
-- A separately reviewed OpenSpec CLI/native workflow installation; this package
-  does not install it or assert host execution support.
-- When the host has the optional OpenSpec 2.4.0 router, apply the adopting
+- Review CLI/native workflows separately. Installation and host execution are external.
+- With the optional OpenSpec 2.4.0 router, apply the adopting
   project's naming, charter review and frozen approval requirements at each
   routed step. Stop dependent steps when a required workflow skill is missing.
   Router chaining and opt-in `auto` or `suggest` Lifecycle Actions grant no
@@ -106,9 +105,10 @@ detached gate snapshot in cache and seal its evidence in state. See
   and the path before authorized `openspec store bind` or `openspec store unbind`.
   Stop on broken store configuration. The Driver alone writes Git and the
   repository's native `tasks.md`, the sole task authority.
-- In `openspec update --dry-run --json`, boolean `asks` predicts an interactive
-  prompt. Stop unattended updates on true, invalid data or failures. A preview
-  grants no writes.
+- Respect 2.4.1 `skillsScope` and store `operations`. Inspect
+  `openspec update --dry-run --json`. Stop on `asks: true`, invalid data,
+  failures or edited/unknown global files. Never auto-pass `--force`.
+  Preview grants no write access.
 - Explicit project policy naming target, required gates, evidence retention and
   source/deployment completion boundaries.
 - For a documentation or review record: a real issue or pull request with explicit

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Support OpenSpec 2.4.1 checkout settings, effective store diagnostics and
+  global edit protection in wiki-delivery-sync 1.22.0 and release-train-supervisor
+  1.19.0 (delivery-operations 1.29.0) and openspec-delivery 1.27.0
+  (openspec-development 1.27.0).
 - Add portable, Codex and Cursor plugin descriptors, Windsurf and Copilot
   routes, and a [host installation and isolation guide](docs/harnesses.md).
 

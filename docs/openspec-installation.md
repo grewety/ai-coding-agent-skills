@@ -59,7 +59,7 @@ native Python 3 interpreter and a Windows Job Object. Install native Python
 when the tools you need are available only as `.cmd`, `.bat`, or `.ps1`
 shims. This discovery path retains the native-executable requirements for workers and reviewers.
 
-Delivery 1.26.0 (in `openspec-development` 1.26.0) also includes
+Delivery 1.27.0 (in `openspec-development` 1.27.0) also includes
 `references/integration.md#lossless-evidence-retention`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and
@@ -164,6 +164,44 @@ Inspect `changes`, `notes` and `failures`. The boolean `asks` tells automation
 whether an interactive update would prompt, even if no files would change.
 Stop unattended updates on failures, missing or invalid fields, or `asks: true`.
 A false value grants no permission to update.
+
+## OpenSpec 2.4.1 project settings
+
+Keep the 2.4.0 minimum on Node 22.20.0+. With 2.4.1+, commit
+`skillsScope: project` in `openspec/config.yaml` for repository skills
+or select `skillsScope: global` for user skills. Authorized
+`openspec init --scope project` records the project choice. In a config-only
+`store:` checkout, keep placement and the optional boolean
+`githubCopilot.cloudAgent` local. Put shared constraints in `context`,
+artifact-specific `rules` keyed by artifact ID and execution guidance in
+`operations.apply.guidance` and `operations.archive.guidance` (string lists)
+in the effective store. For quick global configuration reads use
+`openspec config path`, `openspec config list` and `openspec config get <key>`.
+Check the project file separately.
+
+For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
+
+Non-interactive 2.4.1 init and update halt before discarding global edits.
+Inspect `globalSkills.changes` when present. An `edit` of `edited` or
+`unknown` requires review even with `asks: false`. Preserve the files and
+show the affected paths and overwrite risk. A preview grants no writes.
+
+Example for a project with local planning files, following the
+[2.4.1 release](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.4.1).
+
+```yaml
+schema: spec-driven
+skillsScope: project
+githubCopilot: { cloudAgent: false }
+context: Keep installation offline.
+rules:
+  proposal: [Describe compatibility risks.]
+operations:
+  apply:
+    guidance: [Run scoped tests.]
+  archive:
+    guidance: [Verify the integrated revision.]
+```
 
 ## CLI and release alignment
 

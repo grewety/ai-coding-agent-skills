@@ -807,7 +807,7 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     await mkdir(path.join(store, "openspec/specs"), { recursive: true });
     await write(store, "openspec/config.yml", [
       "context: >-", "  Use foo: bar", "  store: ignored", "rules:", "  proposal:",
-      "    - Use foo: bar", "operations:", "  description: multi-line", "    continuation",
+      "    - Use foo: bar", "operations:", "  apply:", "    guidance:", "      - >-", "        multi-line", "        continuation",
       "githubCopilot: {}", "presets: []", "lifecycle: {}", "references: [fork-one]",
     ].join("\n"));
     const { initVault } = await loadWiki("scaffold");
@@ -938,12 +938,15 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     assert.deepEqual(wavePlan(vault, { project: "alpha", readinessLint: true }).readiness, []);
     await configure("store: [");
     verify(/root_pointer_invalid/);
-    await configure("store: fork-one\npresets: []\nlifecycle: {}\nreferences: [ignored]\n");
-    verify(/pointer_declarations_inert/);
-    await configure("store: fork-one\n");
+    const pointer = "store: fork-one\nskillsScope: project\ngithubCopilot: { cloudAgent: false }\n";
+    await configure(pointer + "presets: []\nlifecycle: {}\nreferences: [ignored]\ncontext: text\nrules: {}\noperations: {}\n");
+    verify(/inertPointerDeclarations: references, presets, lifecycle, context, rules, operations/);
+    await configure(pointer);
+    assert.doesNotMatch(reconcile(vault, { listStores }).messages.join(), /inertPointerDeclarations/);
     await write(store, "openspec/config.yml", "references: [fork-one, { id: missing, remote: https://example.invalid }]");
     verify(/Unavailable OpenSpec reference: missing/);
     await write(store, "openspec/config.yml", [
+      "skillsScope: global", "operations: { archive: {}, apply: { guidance: [Review] } }",
       "lifecycle:", "  actions: { check: { instructions: Review } }",
       "  triggers: [{ on: custom.review, action: check, mode: auto }]",
     ].join("\n"));
@@ -953,6 +956,10 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     assert.match(summary.lifecycle_sha256, /^[a-f0-9]{64}$/);
     const probe = JSON.parse(invoke("env-probe", ...flags, "--json"));
     const lifecycle = probe.projects.find(entry => entry.project_key === "alpha").lifecycle;
+    for (const result of [summary, probe.projects.find(entry => entry.project_key === "alpha")]) {
+      assert.equal(result.skillsScope, "project");
+      assert.deepEqual(result.operations, ["apply", "archive"]);
+    }
     assert.equal(lifecycle.lifecycle_sha256, summary.lifecycle_sha256);
     assert.deepEqual(lifecycle.auto_triggers, [{ on: "custom.review", action: "check", mode: "auto" }]);
     const { renderOverview } = await loadWiki("wiki-env-probe");

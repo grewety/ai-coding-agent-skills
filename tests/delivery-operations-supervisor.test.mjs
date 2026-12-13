@@ -19,6 +19,22 @@ const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/hand
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
 
 fixtureTest("Supervisor lifecycle digest matches wiki inspection with and without preset links", async () => {
+  const { checkUpdatePreview } = await import("./openspec-cli-compatibility.mjs");
+  const preview = { changes: [], notes: [], failures: [], asks: false };
+  checkUpdatePreview(preview);
+  assert.throws(() => checkUpdatePreview({ ...preview, asks: true }), /prompt/);
+  const global = edit => ({ ...preview, globalSkills: { changes: [{ path: "SKILL.md", edit }] } });
+  checkUpdatePreview(global("clean"));
+  for (const edit of ["edited", "unknown", undefined]) {
+    assert.throws(() => checkUpdatePreview(global(edit)), /edited or unverifiable/);
+  }
+  for (const file of ["release-train-supervisor/references/driver-safeguards.md",
+    "wiki-delivery-sync/references/local-environment-onboarding.md",
+    "../software-development/openspec-delivery/references/delivery-policy.md"]) {
+    const policy = await readFile(new URL(file, skills), "utf8");
+    assert.match(policy, /openspec update --dry-run --json/);
+    assert.match(policy, /must never use .*openspec init --force.*openspec update --force.*Decision Card approval/);
+  }
   const root = await mkdtemp(path.join(tmpdir(), "lifecycle-"));
   try {
     const dir = path.join(root, "openspec");

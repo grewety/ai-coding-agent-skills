@@ -1,5 +1,26 @@
 # Delivery policy and planning identity
 
+## OpenSpec 2.4.1 project settings
+
+Keep the 2.4.0 minimum on Node 22.20.0+. With 2.4.1+, commit
+`skillsScope: project` in `openspec/config.yaml` for repository skills
+or select `skillsScope: global` for user skills. Authorized
+`openspec init --scope project` records the project choice. In a config-only
+`store:` checkout, keep placement and the optional boolean
+`githubCopilot.cloudAgent` local. Put shared constraints in `context`,
+artifact-specific `rules` keyed by artifact ID and execution guidance in
+`operations.apply.guidance` and `operations.archive.guidance` (string lists)
+in the effective store. For quick global configuration reads use
+`openspec config path`, `openspec config list` and `openspec config get <key>`.
+Check the project file separately.
+
+For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
+
+Non-interactive 2.4.1 init and update halt before discarding global edits.
+Inspect `globalSkills.changes` when present. An `edit` of `edited` or
+`unknown` requires review even with `asks: false`. Preserve the files and
+show the affected paths and overwrite risk. A preview grants no writes.
+
 ## Lifecycle guidance
 
 Treat `lifecycle:` actions from `openspec/config.yaml` and linked presets as

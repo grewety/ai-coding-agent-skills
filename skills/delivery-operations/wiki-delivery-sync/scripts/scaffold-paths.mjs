@@ -212,7 +212,7 @@ export function parseConfig(source) {
       rows.at(-1).continued = depth > 0;
       continue;
     }
-    if (/:\s+[|>][-+0-9]*$/.test(raw)) literalIndent = indent;
+    if (/(?:^[-]|:)\s+[|>][-+0-9]*$/.test(raw)) literalIndent = indent;
     const item = /^- +(?=[\w'".-]+:(?:\s|$))/.exec(raw);
     if (item) rows.push({ indent, raw: "-" });
     const offset = item?.[0].length ?? 0;
@@ -252,10 +252,32 @@ export function parseConfig(source) {
   return result;
 }
 
+export function projectSettings(config) {
+  const { skillsScope, operations = {}, githubCopilot = {} } = config;
+  const fields = (value, names) => value !== null && typeof value === "object" &&
+    !Array.isArray(value) && Object.keys(value).every(key => names.includes(key));
+  if (skillsScope !== undefined && !["project", "global"].includes(skillsScope)) {
+    throw new Error("Invalid skillsScope (expected project or global)");
+  }
+  if (!fields(githubCopilot, ["cloudAgent"]) ||
+      (Object.hasOwn(githubCopilot, "cloudAgent") && typeof githubCopilot.cloudAgent !== "boolean")) {
+    throw new Error("Invalid githubCopilot settings");
+  }
+  const names = ["apply", "archive"];
+  if (!fields(operations, names)) throw new Error("Invalid operations mapping");
+  for (const [name, operation] of Object.entries(operations)) {
+    if (!fields(operation, ["guidance"]) || (Object.hasOwn(operation, "guidance") &&
+        !(Array.isArray(operation.guidance) && operation.guidance.every(line => typeof line === "string")))) {
+      throw new Error("Invalid operations." + name + " guidance");
+    }
+  }
+  return { skillsScope: skillsScope ?? "unset", operations: names.filter(name => Object.hasOwn(operations, name)) };
+}
+
 // Select declarations independently of prose and rules.
 export function configFields(source, health) {
   const planning = health === "planning";
-  if (planning && /^\s*\{/.test(source)) return parseConfig(source);
+  if (health && /^\s*\{/.test(source)) return parseConfig(source);
   if (!health && !/\bstore\b/.test(source)) return {};
   const rows = [];
   let keep = false;
@@ -279,8 +301,11 @@ export function configFields(source, health) {
       found = true;
       const key = match[1] ?? match[2] ?? match[3];
       const selected = ["presets", "lifecycle"].includes(key);
-      keep = planning ? selected : key === "store" || (health && key === "references");
-      if (selected && health === true) rows.push(key + ":");
+      const placement = ["skillsScope", "githubCopilot"].includes(key);
+      if (health === "placement") keep = placement;
+      else if (planning) keep = selected || placement || key === "operations";
+      else keep = key === "store" || (health && key === "references");
+      if (health === true && (selected || ["context", "rules", "operations"].includes(key))) rows.push(key + ":");
     } else if (!found) throw new Error("Invalid top-level indentation");
     if (keep) rows.push(line);
   }
@@ -421,7 +446,8 @@ export function inspectRelationshipHealth(vault, binding, settings, runner = lis
       if (hasPlanningShape(repo)) {
         report("root_pointer_ignored", "bothShapesPointer: local planning takes precedence");
       } else {
-        const inert = ["references", "presets", "lifecycle"].filter(key => Object.hasOwn(config, key));
+        const inert = ["references", "presets", "lifecycle", "context", "rules", "operations"]
+          .filter(key => Object.hasOwn(config, key));
         if (inert.length) report("pointer_declarations_inert", "inertPointerDeclarations: " + inert.join(", "));
       }
     }

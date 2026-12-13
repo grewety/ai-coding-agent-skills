@@ -167,6 +167,18 @@ async function inspectSkills(runRoot, target, other, scope, expectedSkills = wor
   }
 }
 
+export function checkUpdatePreview(preview) {
+  assert.equal(preview.asks, false, "update would prompt");
+  assert.ok(Array.isArray(preview.changes) && Array.isArray(preview.notes));
+  assert.deepEqual(preview.failures, []);
+  if (Object.hasOwn(preview, "globalSkills")) {
+    assert.ok(Array.isArray(preview.globalSkills?.changes));
+    for (const change of preview.globalSkills.changes) {
+      assert.equal(change.edit, "clean", "edited or unverifiable global skill");
+    }
+  }
+}
+
 async function main() {
   assert.equal(process.platform, "linux", "Qualification models the Linux Claude symlink layout");
   const args = process.argv.slice(2);
@@ -485,9 +497,7 @@ async function main() {
           const target = scopeToRepair === "global" ? globalContext : context;
           const snapshot = await inventory(context.base);
           const preview = JSON.parse((await cli(target, ["update", "--dry-run", "--json"])).stdout);
-          assert.equal(typeof preview.asks, "boolean");
-          assert.ok(Array.isArray(preview.changes) && Array.isArray(preview.notes));
-          assert.deepEqual(preview.failures, []);
+          checkUpdatePreview(preview);
           assert.deepEqual(await inventory(context.base), snapshot, "update preview changed the fixture");
           await cli(target, ["update"]);
         }

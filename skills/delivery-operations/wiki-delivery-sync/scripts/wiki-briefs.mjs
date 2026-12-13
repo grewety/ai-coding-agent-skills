@@ -6,7 +6,7 @@ import {
   moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, sha256Hex, todayUtc, ulidPattern,
   upsertField, validCalendarDate, validChangeId,
 } from "./lib.mjs";
-import { configFields, nodeInfo, parseConfig, readBindings, readConfig, safeTarget } from "./scaffold-paths.mjs";
+import { configFields, nodeInfo, parseConfig, projectSettings, readBindings, readConfig, safeTarget } from "./scaffold-paths.mjs";
 import { claimProjectConfigured, checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
@@ -720,7 +720,14 @@ export function inspectPlanning(root, profile = {}, binding = {}) {
   const issues = [];
   const summary = { status: "unconfigured", lifecycle_sha256: null, auto_triggers: [], issues };
   try {
-    const { presets = [], lifecycle } = readConfig(root, "planning");
+    const config = readConfig(root, "planning");
+    const { presets = [], lifecycle } = config;
+    const settings = projectSettings(config);
+    if (binding.repository_root && binding.repository_root !== root) {
+      const { skillsScope, githubCopilot } = readConfig(binding.repository_root, "placement");
+      settings.skillsScope = projectSettings({ skillsScope, githubCopilot }).skillsScope;
+    }
+    Object.assign(summary, settings);
     const { blocks, uninspected } = presetBlocks(root, presets, names, issues);
     if (lifecycle !== undefined) blocks.push(lifecycle);
     if (lifecycle !== undefined || presets.length) {
