@@ -2,10 +2,12 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.19.0
+version: 1.20.0
 ---
 
 # Supervise a release train
+
+At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
 
 Respect OpenSpec 2.4.1 `skillsScope` during setup. For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
 

@@ -254,6 +254,13 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
       continue;
     }
     nextCount += next.length;
+    const prerequisite = options.prerequisites?.get(name);
+    if (prerequisite?.status === "fail") {
+      readiness.push({ project: name, message: prerequisite.message });
+      for (const item of next) excluded.push({ brief: briefSummary(name, item),
+        blockers: [{ type: "openspec_prerequisite", detail: prerequisite.message }] });
+      continue;
+    }
     if (next.length && assessProject(root, name, next, eligible, excluded, options, claims)) shared = true;
   }
   let candidates = eligible;

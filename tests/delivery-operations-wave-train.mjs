@@ -42,6 +42,16 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.equal(overlaps.length, 1);
     assert.ok([first, third, firstSkill].every((part) => overlaps[0].message.includes(part)));
     assert.doesNotMatch(overlaps[0].message, /AGENTS\.md/);
+    await write(repo, "AGENTS.md", "<!-- openspec-minimum: invalid -->\n");
+    gitIn(repo, "add", "AGENTS.md");
+    gitIn(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "invalid pin");
+    const held = ready();
+    assert.deepEqual(recommendedIds(held), []);
+    assert.ok(held.readiness.some(({ message }) => message.includes("openspec-minimum")));
+    const { doctor } = await loadWiki("wiki");
+    const check = doctor(vault).checks.find(item => item.name === "local:alpha:openspec");
+    assert.equal(check.status, "fail");
+    assert.match(check.message, /openspec-minimum/);
   });
 
   test("runtime upgrade recognizes both previous wave inventories and rejects unowned modules", async (t) => {
@@ -55,7 +65,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.24.0");
+    assert.equal(recorded?.skill_version, "1.25.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");

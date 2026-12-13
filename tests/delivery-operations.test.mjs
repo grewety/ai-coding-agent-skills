@@ -635,19 +635,33 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     const js = paths.join(bin, "node_modules/@fission-ai/openspec/bin/openspec.js");
     const npm = binary.endsWith(".cmd") || platform === "darwin";
     const calls = [];
-    const result = envProbe(bin, { platform, env: { PATH: bin }, home: bin,
+    const observe = online => envProbe(bin, { platform, env: { PATH: bin }, home: bin, online,
       filesystem: { statSync: name => ({ isFile: () => [file, js].includes(name) }),
         realpathSync: () => npm ? js : file, accessSync() {} },
       vaultRoot: () => bin, baseline: () => ({}), wikiCheck: () => [], verifyPrivate() {},
       command(program, args, options) {
         calls.push([program, args, options.shell]);
-        return { status: 0, stdout: version };
+        if (version === "2.3.9" && args.includes("version")) return { status: 1, stderr: "unknown command 'version'" };
+        return { status: 0, stdout: args.includes("--version") ? version : JSON.stringify({
+          schemaVersion: 1, version, update: { status: "available", command: "private" },
+          install: npm ? { scope: online ? "global" : "project", packageManager: "npm" } :
+            { scope: "standalone", packageManager: null },
+        }) };
       },
     }).tools.openspec;
+    const result = observe(false);
     assert.equal(result.origin, npm ? "npm" : "standalone");
     assert.deepEqual(result.capabilities, { store: ready, doctor: ready, context: ready });
-    assert.deepEqual(calls, [binary.endsWith(".cmd") ? [process.execPath, [js, "--version"], false] :
-      [file, ["--version"], false]]);
+    const expected = binary.endsWith(".cmd") ? [process.execPath, [js, "version", "--json"], false] :
+      [file, ["version", "--json"], false];
+    assert.deepEqual(calls, version === "2.3.9" ? [expected, [file, ["--version"], false]] : [expected]);
+    if (binary.endsWith(".cmd")) {
+      const online = observe(true);
+      assert.equal(online.update, "available");
+      assert.equal(online.ready, true);
+      assert.deepEqual(calls.at(-1), [process.execPath, [js, "version", "--json", "--check"], false]);
+      assert.equal(JSON.stringify(online).includes("private"), false);
+    }
   }
   for (const platform of ["linux", "darwin", "win32"]) {
     const windows = platform === "win32";
@@ -1144,7 +1158,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.24.0");
+  assert.equal(upgraded.recorded.skill_version, "1.25.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });

@@ -1,5 +1,7 @@
 # Delivery operations
 
+At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
+
 From any directory, `npx @grewety/delivery-wiki <command> ...` downloads the published package if needed and runs it without a global install. Relative paths still start in your current directory. Inside an initialized or cloned vault, use `node scripts/wiki.mjs <command> ...` from its root for runtime commands. Use bare `delivery-wiki` only if you separately installed the npm package globally.
 
 The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
@@ -160,8 +162,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.31.0, wiki sync
-  is 1.24.0, and Supervisor is 1.19.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.32.0, wiki sync
+  is 1.25.0, and Supervisor is 1.20.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).

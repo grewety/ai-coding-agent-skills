@@ -17,6 +17,8 @@ Run these checks inside the shell and sandbox your agent will actually use.
 
 ## Check OpenSpec
 
+At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
+
 Use the adopting project’s exact OpenSpec 2.4.1+ release. This distribution pins 2.4.1. If installation is authorized, the npm command below writes to your global prefix. The other lines only report versions.
 
 ```sh

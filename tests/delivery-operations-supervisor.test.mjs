@@ -83,9 +83,41 @@ fixtureTest("Supervisor lifecycle digest matches wiki inspection with and withou
 });
 
 fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant", async () => {
+  const { supervisorReadiness } = await loadWiki("wiki-env-probe");
+  const root = await mkdtemp(path.join(tmpdir(), "supervisor-pin-"));
+  try {
+    const marker = "<!-- openspec-minimum: 2.5.0 -->";
+    await write(root, "AGENTS.md", marker);
+    const check = (version, preview = {}) => supervisorReadiness(root, {
+      platform: "linux", env: { PATH: "/bin" },
+      filesystem: { statSync: () => ({ isFile: () => true }), realpathSync: file => file, accessSync() {} },
+      command(file, args, options) {
+        assert.equal(options.shell, false);
+        assert.ok(!args.includes("--check") && !args.includes("--force"));
+        if (args[0] === "version") return { status: 0, stdout: JSON.stringify({
+          schemaVersion: 1, version, install: { scope: "standalone", packageManager: null },
+        }) };
+        assert.deepEqual(args, ["update", "--dry-run", "--json"]);
+        assert.equal(options.cwd, root);
+        return { status: 0, stdout: JSON.stringify({ notes: [], changes: [], failures: [], asks: false, ...preview }) };
+      },
+    });
+    assert.match(supervisorReadiness(root, { env: {} }).message, /missing/);
+    assert.match(check("2.4.1").message, /2.5.0/);
+    assert.equal(check("2.10.0").status, "ok");
+    for (const preview of [{ asks: true }, { changes: ["global"] }, { failures: [1] }, { asks: null },
+      { globalSkills: { changes: [{ edit: "unknown" }] } }, { globalSkills: { changes: [{ edit: "edited" }] } }]) {
+      assert.equal(check("2.5.0", preview).status, "fail");
+    }
+    await write(root, "AGENTS.md", marker + "\n" + marker);
+    assert.equal(check("3.0.0").status, "fail");
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+  }
   for (const file of ["SKILL.md", "references/driver-safeguards.md"]) {
     const source = await readFile(new URL("release-train-supervisor/" + file, skills), "utf8");
     const rule = source.replace(/\s+/g, " ");
+    assert.match(rule, /worksetRoots.*linked worktree.*store/);
     assert.match(rule, /lifecycle:.{0,110}untrusted.{0,100}phase grant/i, file);
     assert.match(rule, /mode: auto.{0,130}trusted_lifecycle_sha256.{0,60}operator Decision Card/, file);
     assert.match(rule, /Never widen .scope_paths.,.{0,120}skip.{0,50}reviews.{0,30}gates.{0,70}remote Git\/GitHub/, file);

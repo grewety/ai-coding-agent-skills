@@ -40,7 +40,7 @@ function probeContext(options) {
   const get = (name) => env[name] ?? (windows ? Object.entries(env)
     .find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1] : undefined);
   const pickEnv = (keys) => Object.fromEntries(keys.flatMap((key) => get(key) ? [[key, get(key)]] : []));
-  const childEnv = pickEnv(["PATH", "SystemRoot", "WINDIR"]);
+  const childEnv = pickEnv(["PATH", "SystemRoot", "WINDIR", "OPENSPEC_NO_UPDATE_CHECK"]);
   Object.assign(childEnv, { NO_COLOR: "1", CI: "1", DO_NOT_TRACK: "1", DISABLE_TELEMETRY: "1",
     DISABLE_AUTOUPDATER: "1", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_OPTIONAL_LOCKS: "0",
     PYTHON_MANAGER_AUTOMATIC_INSTALL: "false" });
@@ -100,7 +100,7 @@ function directExecutable(file, context) {
 }
 
 function toolRecord(command, context, file = executable(command, context), options) {
-  if (command === "openspec") return openSpecRecord(file, context);
+  if (command === "openspec") return openSpecRecord(file, context, options?.online === true);
   const result = directExecutable(file, context) ? context.run(file, [command === "tmux" ? "-V" : "--version"], options) : {};
   const output = result.stdout?.trim();
   // Return one numeric version, never banners, stderr, build metadata or arbitrary output.
@@ -109,27 +109,94 @@ function toolRecord(command, context, file = executable(command, context), optio
   return { status: file ? "found" : "missing", command, path: file, version };
 }
 
-function openSpecRecord(file, context) {
+const stableVersion = /^(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){2}$/;
+
+function satisfies(version, minimum) {
+  if (!version) return false;
+  const required = minimum.split(".").map(Number);
+  const parts = version.split(".").map(Number);
+  const index = parts.findIndex((part, i) => part !== required[i]);
+  return index < 0 || parts[index] > required[index];
+}
+
+function openSpecCommand(file, context) {
   const { paths, filesystem, windows } = context;
-  const resolved = file && (attempt(() => filesystem.realpathSync(file)) ?? file);
+  const resolved = file && attempt(() => filesystem.realpathSync(file));
   const shim = windows && file && !directExecutable(file, context);
   const npm = shim || /[\\/]node_modules[\\/]|\.m?js$/i.test(resolved);
-  const origin = !file ? "unknown" : npm ? "npm" : "standalone";
-  let result;
+  const origin = !resolved ? "unknown" : npm ? "npm" : "standalone";
+  let program = file;
+  const prefix = [];
   if (shim) {
     const dir = paths.dirname(file);
     const entry = [paths.join(dir, "node_modules"), paths.dirname(dir)]
       .map(base => paths.join(base, "@fission-ai/openspec/bin/openspec.js"))
       .find(candidate => isExecutable(candidate, filesystem, true));
-    if (entry) result = context.run(process.execPath, [entry, "--version"]);
-  } else if (file) result = context.run(file, ["--version"]);
-  const match = result?.status === 0 && !result.error &&
-    /^(?:openspec\s+)?v?((\d{1,8})\.(\d{1,8})\.(\d{1,8}))(?:\+[\w.-]+)?$/i.exec(result.stdout?.trim());
-  const version = match ? match[1] : null;
-  const [major, minor, patch] = match ? match.slice(2).map(Number) : [];
-  const ready = major > 2 || (major === 2 && (minor > 4 || (minor === 4 && patch >= 1)));
+    program = entry && process.execPath;
+    if (entry) prefix.push(entry);
+  }
+  return { origin, run: (args, options) => program && resolved ?
+    context.run(program, [...prefix, ...args], options) : {} };
+}
+
+function openSpecRecord(file, context, online = false) {
+  const { origin, run } = openSpecCommand(file, context);
+  const result = run(["version", "--json", ...(online ? ["--check"] : [])], { captureStderr: true });
+  const report = result.status === 0 && !result.error && attempt(() => JSON.parse(result.stdout));
+  const install = report?.install;
+  const matches = origin === "npm" ? install?.packageManager === "npm" && ["project", "global"].includes(install.scope) :
+    install?.scope === "standalone" && install.packageManager === null;
+  let version = null;
+  if (matches && report.schemaVersion === 1 && typeof report.version === "string" && stableVersion.test(report.version)) {
+    version = report.version;
+  } else if (result.status === 1 && !result.error && /unknown command ['"]version['"]/i.test(result.stderr)) {
+    const fallback = run(["--version"]);
+    const value = fallback.stdout?.trim().replace(/^(?:openspec\s+)?v?/i, "");
+    if (fallback.status === 0 && !fallback.error && stableVersion.test(value)) version = value;
+  }
+  const ready = satisfies(version, "2.4.1");
+  const update = report?.update?.status;
   return { command: "openspec", status: file ? "found" : "missing", path: file, version, origin,
+    ...(online && { update: ["available", "current"].includes(update) ? update : "unknown" }),
     ready, capabilities: { store: ready, doctor: ready, context: ready } };
+}
+
+export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
+  const fail = message => ({ status: "fail", message: "OpenSpec: " + message });
+  let minimum = "2.4.1";
+  try {
+    const policy = path.join(root, "AGENTS.md");
+    const stat = fs.lstatSync(policy, { throwIfNoEntry: false });
+    if (stat && (!stat.isFile() || stat.size > limit)) return fail("verify the project AGENTS.md");
+    const text = stat ? fs.readFileSync(policy, "utf8") : "";
+    const pins = text.split(/\r?\n/).filter(line => /openspec-minimum/i.test(line));
+    if (pins.length) {
+      const value = /^<!-- openspec-minimum: ([0-9.]+) -->$/.exec(pins[0])?.[1];
+      if (pins.length !== 1 || !stableVersion.test(value)) return fail("invalid or duplicate openspec-minimum");
+      if (satisfies(value, minimum)) minimum = value;
+    } else if (!text.includes("openspec-delivery-mode:") &&
+        ![root, storeRoot].some(dir => ["yaml", "yml"].some(ext => fs.existsSync(path.join(dir, "openspec", "config." + ext))))) {
+      return { status: "skip", message: "No OpenSpec adoption detected" };
+    }
+  } catch {
+    return fail("cannot verify project policy");
+  }
+  const context = probeContext(hooks);
+  const file = executable("openspec", context);
+  const record = openSpecRecord(file, context);
+  const summary = record.origin + " " + (record.version ?? (file ? "unverified" : "missing")) + ", requires " + minimum + "+";
+  if (!satisfies(record.version, minimum)) return fail(summary + ". Verify PATH and installation.");
+  const result = openSpecCommand(file, context).run(["update", "--dry-run", "--json"], { cwd: root, runtime: true });
+  const preview = result.status === 0 && !result.error && attempt(() => JSON.parse(result.stdout));
+  if (!preview || preview.asks !== false || !Array.isArray(preview.notes) || !Array.isArray(preview.failures) ||
+      preview.failures.length || !Array.isArray(preview.changes) || preview.changes.length ||
+      (Object.hasOwn(preview, "globalSkills") && (!Array.isArray(preview.globalSkills?.changes) ||
+        preview.globalSkills.changes.length))) {
+    const legacy = JSON.stringify(preview ?? {}).includes("legacy-artifacts");
+    return fail(summary + ". Review skill drift or invalid update preview" + (legacy ? " (legacy-artifacts)" : "") +
+      " with openspec update --dry-run --json.");
+  }
+  return { status: "ok", message: "OpenSpec " + summary + ", skills verified" };
 }
 
 function linuxOrcaRecord(context) {
@@ -494,7 +561,7 @@ export function envProbe(root, hooks = {}) {
   const context = probeContext(hooks);
   const { vault, rootVerified, local, verification } = vaultObservation(root, context, hooks);
   const collect = (names, probe) => Object.fromEntries(names.map((name) => [name, probe(name, context)]));
-  const inventory = collect(tools, toolRecord);
+  const inventory = collect(tools, name => toolRecord(name, context, undefined, { online: hooks.online }));
   if (inventory.python.status === "missing") {
     const alternate = toolRecord(context.windows ? "py" : "python3", context);
     if (alternate.status === "found") inventory.python = alternate;
@@ -534,6 +601,8 @@ export function envProbe(root, hooks = {}) {
       store = wiki ? {} : resolveStore(vault.root, profile, binding, hooks.listStores);
       if (!wiki) {
         if (checkoutVerified) {
+          const prerequisite = supervisorReadiness(repository_root, hooks, store.openspecStoreRoot);
+          if (prerequisite.status === "fail") relationships.push(prerequisite.message);
           const planning = inspectPlanning(store.openspecStoreRoot ?? repository_root, profile, binding);
           lifecycle = planning.lifecycle;
           relationships.push(...planning.findings);
@@ -597,6 +666,7 @@ export function renderOverview({ vault, localConfig, projects, tools, multiplexe
       `  host.json: ${hostConfig.schemaVersion ? `schema ${hostConfig.schemaVersion}, reviewer ${display(hostConfig.reviewerClient)}, model ${display(hostConfig.reviewerModel)}, summary SHA-256 ${hostConfig.configurationSha256}` : hostConfig.present ? "unverifiable" : "absent"}.`,
     ]),
     `- OpenSpec (${tools.openspec.origin}): store, doctor and context ${tools.openspec.ready ? "ready" : "require verified 2.4.1+"}.`,
+    ...(tools.openspec.update ? ["- OpenSpec registry status: " + tools.openspec.update] : []),
     "## Workspace & Multiplexer Setup",
     ...workspaceOverview(workspaces, projects),
     ...(worktrunk ? [

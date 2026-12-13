@@ -1,5 +1,7 @@
 # Environment preparation
 
+At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
+
 Run checks in the client that will execute Git and OpenSpec. A plugin picker can confirm discovery but cannot verify shell access.
 
 1. Check Node, Git and the CLI with the [quickstart](../README.md#environment-setup). Follow [upstream installation](openspec-installation.md) if a version or workflow is missing.
@@ -124,7 +126,7 @@ which shipped records and quarantined scratch have aged past seven days.
 Current source versions are delivery 1.28.0 and its affected
 `openspec-development` plugin 1.28.0; `openspec-next` is 0.11.4 and
 `autonomous-orchestration` is 1.28.25 (core skill 0.38.25). The `delivery-operations`
-bundle is 1.31.0, wiki sync is 1.24.0, and Supervisor is 1.19.0. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
+bundle is 1.32.0, wiki sync is 1.25.0, and Supervisor is 1.20.0. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Delivery and orchestration ship the same

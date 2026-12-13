@@ -1,5 +1,19 @@
 # OpenSpec SDLC
 
+## Supervisor OpenSpec admission
+
+At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
+
+Use one standalone line in the product root AGENTS.md, for example `<!-- openspec-minimum: 2.5.0 -->`. Reserve the token openspec-minimum for this declaration. Match the exact lowercase spelling, spaces and delimiters. Each decimal component has one to eight digits without leading zeros. Duplicate, malformed, prerelease and build suffixes block admission. Compare numeric triples and never lower the 2.4.1 floor. In the absence of a marker, the delivery-mode declaration or an OpenSpec config in the project or bound store selects the baseline.
+
+| 2.4.1 capability | Decision |
+| --- | --- |
+| store, doctor, context, preset, lifecycle, skillsScope, operations, config inspection, status, instructions, show and strict validation | Keep existing scoped workflow and grant checks. |
+| version --json, install, workset | Verify the first executable offline. Operator-approved `openspec install 2.4.1` installs the standalone CLI. Keep npm and standalone PATH order explicit. Personal create/list/open/remove operations confer no authority. |
+| schemas, templates, schema editing, change/spec aliases, completion and global config writes | Defer dedicated adapters. Native inspection suffices and host mutations need separate authority. |
+
+Only explicit `env-probe --online` requests registry visibility via `openspec version --json --check`. The update result cannot change a pin. Keep Node for repository scripts. Review the offline update preview locally and resolve drift before retrying.
+
 ## Zero-footprint forks
 
 An adopting fork can explicitly select a separate Git-backed OpenSpec checkout
@@ -984,8 +998,8 @@ quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 
 Current source versions are delivery 1.28.0 and `openspec-next` 0.11.4 in
 `openspec-development` 1.28.0, and core skill 0.38.25 in
-`autonomous-orchestration` 1.28.25. The `delivery-operations` bundle is 1.31.0,
-Supervisor is 1.19.0, and wiki sync is 1.24.0. Claim-enabled wiki projects use
+`autonomous-orchestration` 1.28.25. The `delivery-operations` bundle is 1.32.0,
+Supervisor is 1.20.0, and wiki sync is 1.25.0. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)
 before publication. OpenSpec task and phase authority retain their own gates.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)

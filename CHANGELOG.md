@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Supervisor 1.20.0 and wiki-delivery-sync and CLI 1.25.0 in delivery-operations 1.32.0 check OpenSpec installation, project minimum and skill freshness before wave admission.
+
 - Require OpenSpec 2.4.1 for CI, installation and wiki readiness. Update
   openspec-delivery and openspec-development to 1.28.0, openspec-next to
   0.11.4, wiki-delivery-sync and its CLI to 1.24.0, and delivery-operations to 1.31.0.

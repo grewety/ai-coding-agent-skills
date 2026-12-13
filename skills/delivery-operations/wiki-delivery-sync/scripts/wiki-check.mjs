@@ -12,6 +12,7 @@ import { inspectRelationshipHealth, resolveStore, storeSettings } from "./scaffo
 import { boundRepositoryState, inspectVaultBaseline, readBindings } from "./scaffold.mjs";
 import { findLocalBinding, findLocalWorktreeBindings, localWikiBindings, projectFile } from "./wiki.mjs";
 import { lintNextBriefs } from "./wiki-overlap.mjs";
+import { supervisorReadiness } from "./wiki-env-probe.mjs";
 import { checkOwnerEdits, claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
 import { isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
 import {
@@ -271,6 +272,8 @@ export function doctor(root, options = {}) {
         try {
           const binding = bindings.find(entry => entry.project_key === project);
           const store = resolveStore(root, profile, binding, options.listStores);
+          checks.push({ name: "local:" + project + ":openspec",
+            ...supervisorReadiness(repoRoot, options, store.openspecStoreRoot) });
           if (options.relationships !== false) {
             const { lifecycle, findings } = inspectPlanning(store.openspecStoreRoot ?? binding.repository_root, profile, binding);
             checks.push({ name: "local:" + project + ":lifecycle", lifecycle,
