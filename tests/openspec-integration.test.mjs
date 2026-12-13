@@ -994,7 +994,7 @@ async function foreignLifecycle(t) {
   const storeParentSha = commit(store, "store parent");
   const active = path.join(store, changeRoot);
   await mkdir(path.join(active, "specs/example"), { recursive: true });
-  const argv = ["node", "--version"];
+  const argv = ["git", "--version"];
   const contract = { schemaVersion: 1, outcome: "Update product", scope: ["product", "sub"], gates: [argv],
     invariants: ["Stable API"], nonGoals: ["No release"], acceptance: ["Product updated"], adaptableAssumptions: [],
     localAuthority: { commits: true, stop: "Stop" }, budgets: { minutes: 30, corrections: 2 } };
