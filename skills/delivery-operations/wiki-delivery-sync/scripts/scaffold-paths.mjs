@@ -212,7 +212,7 @@ export function parseConfig(source) {
       rows.at(-1).continued = depth > 0;
       continue;
     }
-    if (/:\s+[|>][-+0-9]*$/.test(raw)) literalIndent = indent;
+    if (/(?:^[-]|:)\s+[|>][-+0-9]*$/.test(raw)) literalIndent = indent;
     const item = /^- +(?=[\w'".-]+:(?:\s|$))/.exec(raw);
     if (item) rows.push({ indent, raw: "-" });
     const offset = item?.[0].length ?? 0;
@@ -252,10 +252,32 @@ export function parseConfig(source) {
   return result;
 }
 
+export function projectSettings(config) {
+  const { skillsScope, operations = {}, githubCopilot = {} } = config;
+  const fields = (value, names) => value !== null && typeof value === "object" &&
+    !Array.isArray(value) && Object.keys(value).every(key => names.includes(key));
+  if (skillsScope !== undefined && !["project", "global"].includes(skillsScope)) {
+    throw new Error("Invalid skillsScope (expected project or global)");
+  }
+  if (!fields(githubCopilot, ["cloudAgent"]) ||
+      (Object.hasOwn(githubCopilot, "cloudAgent") && typeof githubCopilot.cloudAgent !== "boolean")) {
+    throw new Error("Invalid githubCopilot settings");
+  }
+  const names = ["apply", "archive"];
+  if (!fields(operations, names)) throw new Error("Invalid operations mapping");
+  for (const [name, operation] of Object.entries(operations)) {
+    if (!fields(operation, ["guidance"]) || (Object.hasOwn(operation, "guidance") &&
+        !(Array.isArray(operation.guidance) && operation.guidance.every(line => typeof line === "string")))) {
+      throw new Error("Invalid operations." + name + " guidance");
+    }
+  }
+  return { skillsScope: skillsScope ?? "unset", operations: names.filter(name => Object.hasOwn(operations, name)) };
+}
+
 // Select declarations independently of prose and rules.
 export function configFields(source, health) {
   const planning = health === "planning";
-  if (planning && /^\s*\{/.test(source)) return parseConfig(source);
+  if (health && /^\s*\{/.test(source)) return parseConfig(source);
   if (!health && !/\bstore\b/.test(source)) return {};
   const rows = [];
   let keep = false;
@@ -279,23 +301,35 @@ export function configFields(source, health) {
       found = true;
       const key = match[1] ?? match[2] ?? match[3];
       const selected = ["presets", "lifecycle"].includes(key);
-      keep = planning ? selected : key === "store" || (health && key === "references");
-      if (selected && health === true) rows.push(key + ":");
+      const placement = ["skillsScope", "githubCopilot"].includes(key);
+      if (health === "placement") keep = placement;
+      else if (health === "operations") keep = key === "operations";
+      else if (planning) keep = selected;
+      else keep = key === "store" || (health && key === "references");
+      if (health === true && (selected || ["context", "rules", "operations"].includes(key))) rows.push(key + ":");
     } else if (!found) throw new Error("Invalid top-level indentation");
-    if (keep) rows.push(line);
+    if (!keep) continue;
+    // Only guidance can be a list in a valid operations mapping. Treat plain
+    // prose containing a colon as text without relaxing lifecycle parsing.
+    const prose = health === "operations" && /^( +- +)([^\s"'[{!&*|>].*?: .*)$/.exec(line);
+    rows.push(prose ? prose[1] + JSON.stringify(prose[2]) : line);
   }
   return parseConfig(rows.join("\n"));
 }
 
-export function readConfig(root, health = false) {
+export function readConfigSource(root) {
   for (const name of ["openspec/config.yaml", "openspec/config.yml"]) {
     const file = safeTarget(root, name);
     const info = nodeInfo(file);
     if (!info) continue;
     if (!info.isFile() || info.size > 1048576) throw new Error("Unsafe OpenSpec config");
-    return configFields(readText(file), health);
+    return readText(file);
   }
-  return {};
+  return "";
+}
+
+export function readConfig(root, health = false) {
+  return configFields(readConfigSource(root), health);
 }
 
 function declaration(value, pointer) {
@@ -421,7 +455,8 @@ export function inspectRelationshipHealth(vault, binding, settings, runner = lis
       if (hasPlanningShape(repo)) {
         report("root_pointer_ignored", "bothShapesPointer: local planning takes precedence");
       } else {
-        const inert = ["references", "presets", "lifecycle"].filter(key => Object.hasOwn(config, key));
+        const inert = ["references", "presets", "lifecycle", "context", "rules", "operations"]
+          .filter(key => Object.hasOwn(config, key));
         if (inert.length) report("pointer_declarations_inert", "inertPointerDeclarations: " + inert.join(", "));
       }
     }

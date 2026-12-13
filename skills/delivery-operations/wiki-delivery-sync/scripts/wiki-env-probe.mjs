@@ -557,7 +557,9 @@ export function envProbe(root, hooks = {}) {
     if (policy.linkedWorktreeWarning) {
       verification.pendingActions.push("Use the delivery wiki's primary checkout. Linked wiki worktrees omit gitignored _meta/local.md.");
     }
-    return { project_key, repository, repository_root, reciprocalPointerStatus, relationships, ...(lifecycle && { lifecycle }), ...(store.externalStore && store), ...roots,
+    return { project_key, repository, repository_root, reciprocalPointerStatus, relationships,
+      ...(lifecycle && { lifecycle, skillsScope: lifecycle.skillsScope, operations: lifecycle.operations }),
+      ...(store.externalStore && store), ...roots,
       hostConfig: hostSummary(roots.configRoot, context), worktreePolicy: policy };
   });
   return { schemaVersion: 1, platform: { os: context.platform, arch: context.arch, shell: shellName(context) },
@@ -579,6 +581,8 @@ export function renderOverview({ vault, localConfig, projects, tools, multiplexe
     `- core.hooksPath: ${display(vault.hooksPath ?? "unset")}.`,
     "## Registered Projects",
     ...projects.map((entry) => `- ${entry.project_key}: ${display(entry.repository ?? "vault")} at ${display(entry.repository_root)}. Reciprocal pointer: ${entry.reciprocalPointerStatus}.`),
+    ...projects.filter(entry => entry.operations).map(({ project_key, skillsScope, operations }) =>
+      `- ${project_key} skillsScope ${skillsScope}, operations ${operations.join(", ") || "none"}.`),
     ...projects.filter(entry => entry.lifecycle).map(({ project_key, lifecycle }) =>
       "- " + project_key + " lifecycle " + lifecycle.status + ", SHA-256 " + (lifecycle.lifecycle_sha256 ?? "unavailable") +
       ", automatic triggers " + lifecycle.auto_triggers.length + "."),

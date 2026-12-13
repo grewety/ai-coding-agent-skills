@@ -575,6 +575,28 @@ fixtureTest("portfolio circuit quarantine clears only the applicable streak and 
 });
 
 fixtureTest("env-probe uses bounded direct commands and platform-specific defaults", async (t) => {
+  const { validateMetadata } = await import("../scripts/validate-openspec-metadata.mjs");
+  const { inspectPlanning } = await loadWiki("wiki-briefs");
+  const root = await scratch(t);
+  await mkdir(path.join(root, "openspec/specs/demo"), { recursive: true });
+  await write(root, "openspec/specs/demo/spec.md",
+    "---\nmetadata_version: 1\nartifact: spec\ncapability: demo\n---\n# Demo\n");
+  const configure = source => write(root, "openspec/config.yaml", "schema: spec-driven\n" + source);
+  for (const scope of ["unset", "project", "global"]) {
+    await configure((scope === "unset" ? "" : "skillsScope: " + scope + "\n") +
+      "githubCopilot: { cloudAgent: true }\noperations:\n  apply:\n    guidance: [Test]\n  archive: {}\n");
+    await validateMetadata({ root });
+    const { lifecycle, findings } = inspectPlanning(root);
+    assert.deepEqual(findings, []);
+    assert.equal(lifecycle.skillsScope, scope);
+    assert.deepEqual(lifecycle.operations, ["apply", "archive"]);
+  }
+  for (const bad of ["skillsScope: false", "skillsScope: local", "githubCopilot: { cloudAgent: 1 }",
+    "operations: { apply: { guidance: [false] } }", "operations: { unknown: {} }", "operations: []"]) {
+    await configure(bad);
+    await assert.rejects(validateMetadata({ root }), /Invalid/);
+    assert.equal(inspectPlanning(root).lifecycle.status, "invalid");
+  }
   await t.test("environment hints flag conflicting lockfiles and duplicate ownership", async () => {
     const probe = await loadWiki("wiki-env-probe");
     const runtime = await loadWiki("wiki-runtime");
@@ -1105,7 +1127,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.21.0");
+  assert.equal(upgraded.recorded.skill_version, "1.22.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });

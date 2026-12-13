@@ -3,6 +3,7 @@ import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isAlias, isMap, isScalar, parseDocument, visit } from "yaml";
+import { projectSettings } from "../skills/delivery-operations/wiki-delivery-sync/scripts/scaffold-paths.mjs";
 import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { intentAdrAdopted, validCapabilityPath } from "../skills/software-development/openspec-delivery/scripts/planning-inventory.mjs";
 
@@ -192,6 +193,13 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
     const absolute = path.join(resolvedRoot, relative);
     const stat = await lstat(absolute);
     requireThat(!stat.isSymbolicLink(), `Symlinked source: ${relative}`);
+    if (/^openspec\/config\.ya?ml$/.test(relative)) {
+      requireThat(stat.isFile(), `Not a regular file: ${relative}`);
+      const document = yamlMapping(await readText(absolute, relative), relative);
+      try { projectSettings(document.toJS()); }
+      catch (error) { throw new Error(`${relative}: ${error.message}`); }
+      return;
+    }
     const activePath = /^openspec\/changes\/(?!archive\/)([^/]+)\/(.+)$/.exec(relative);
     const tail = activePath?.[2];
     if (tail === ".openspec.yaml") {
