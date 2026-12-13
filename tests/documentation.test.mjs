@@ -20,6 +20,29 @@ const environment = new URL("../docs/environment-preparation.md", import.meta.ur
 const installation = new URL("../docs/package-installation.md", import.meta.url);
 const orchestration = new URL("../docs/standalone-orchestration.md", import.meta.url);
 
+test("README security section preserves community, scanning and packaging disclosures", async () => {
+  const source = await readFile(readme, "utf8");
+  const security = source.split(/^## Security\r?$/m)[1]?.split(/^## /m)[0];
+  for (const disclosure of [
+    "These are community skills, not Hermes built-in or official skills.",
+    "Scanning is not a safety guarantee: review the source and any findings.",
+    "This packaging boundary does not establish that arbitrary source content is safe.",
+  ]) assert.ok(security?.includes(disclosure), disclosure);
+});
+
+test("README navigation and body links resolve to heading anchors", async () => {
+  const source = (await readFile(readme, "utf8")).replace(/^```[^\n]*\n[\s\S]*?^```\r?$/gm, "");
+  const headings = new Set();
+  for (const [, title] of source.matchAll(/^#{1,6} +(.+)$/gm)) {
+    // GitHub preserves both spaces surrounding the slash in "Skill / Bundle".
+    const slug = title.trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, "").replaceAll(" ", "-");
+    headings.add(slug);
+  }
+  const links = [...source.matchAll(/\]\(#([^)]*)\)/g)];
+  assert.ok(links.length > 0, "README needs internal navigation");
+  for (const [, anchor] of links) assert.ok(headings.has(anchor), `Missing README heading for #${anchor}`);
+});
+
 test("README quickstart stays concise and routes to technical guides", async () => {
   const source = await readFile(readme, "utf8");
   assert.ok(source.replace(/\r?\n$/, "").split(/\r?\n/).length <= 300);

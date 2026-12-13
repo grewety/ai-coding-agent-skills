@@ -12,7 +12,7 @@ Start with one small outcome. A Driver records the plan, makes the change and ru
 | --- | --- | --- |
 | OpenSpec | Project specs and change files | Track requirements and design. Keep all task progress in `tasks.md`. |
 | Driver | One isolated Git worktree | Implement, test, commit and update task progress within your grant. |
-| Independent Goldfish / Direct-CLI Reviewer | Fresh, read-only session | Check the exact candidate against the goal and report findings without editing it. |
+| Independent Direct-CLI Reviewer | Fresh, read-only session | Check the exact candidate against the goal and report findings without editing it. |
 | Release-Train Supervisor (optional) | Multiple Drivers and a delivery wiki | Check dependencies, coordinate handovers and sequence authorized integrations. |
 
 You choose the scope, budget and permissions. Installing skills leaves your project's workflow and permissions unchanged.
@@ -170,9 +170,11 @@ The report includes optional Orca and Herdr workspace observations and product w
 
 ## Security
 
-Review community packages before use. Hermes scans hub installs. Stop on scanner refusal and never bypass it with `--force`. Native copies skip that scan. Neither route proves a client can execute the workflow safely.
+These are community skills, not Hermes built-in or official skills. Hermes scans hub installs. Native copies skip that scan. Scanning is not a safety guarantee: review the source and any findings. Stop on scanner refusal and never bypass it with `--force`.
 
-Distribution includes `SKILL.md` and allowlisted support directories. It excludes repository controls and credential paths and rejects symlinks. Follow the target project's root and child `AGENTS.md` files.
+Distribution includes `SKILL.md` and allowlisted support directories. It excludes repository controls and credential paths and rejects symlinks. This packaging boundary does not establish that arbitrary source content is safe.
+
+Neither installation route proves a client can execute the workflow safely. Follow the target project's root and child `AGENTS.md` files.
 
 ## Provenance and license
 

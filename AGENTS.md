@@ -17,7 +17,6 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 
 - Root owns the `README.md` quickstart (at most 300 lines and 16,000 UTF-8 bytes) and specialized `docs/*.md` contracts. Keep package pins and handoff requirements in [environment preparation](docs/environment-preparation.md), executable installation recipes in [package installation](docs/package-installation.md) and launch controls in [standalone orchestration](docs/standalone-orchestration.md).
 - `docs-lab/` owns the documentation site sources. `scripts/build-docs-site.mjs` builds the published site from those sources.
-
 - `skills/` owns categorized skill source and its local DOX contracts.
 - `scripts/` owns deterministic endpoint/ZIP generation, the opt-in release security scan and the repository read-only review runner. `tests/` owns executable packaging and guard evidence.
 - `.github/` owns credential-free verification and GitHub Pages deployment with narrowly scoped deployment permissions.
