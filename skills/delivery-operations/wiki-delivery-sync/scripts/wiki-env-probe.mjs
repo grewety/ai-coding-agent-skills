@@ -236,12 +236,15 @@ function minimumPins(text) {
 
 export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
   const fail = message => ({ status: "fail", message: "OpenSpec: " + message });
+  const context = probeContext(hooks);
+  let text = "";
+  try {
+    text = readLocalFile(root, "AGENTS.md", context) ?? "";
+  } catch (error) {
+    if (error.code !== "ENOENT") return fail("verify the project AGENTS.md");
+  }
   let minimum = "2.4.1";
   try {
-    const policy = path.join(root, "AGENTS.md");
-    const stat = fs.lstatSync(policy, { throwIfNoEntry: false });
-    if (stat && (!stat.isFile() || stat.size > limit)) return fail("verify the project AGENTS.md");
-    const text = stat ? fs.readFileSync(policy, "utf8") : "";
     const pins = minimumPins(text);
     if (pins.length) {
       const value = /^<!-- openspec-minimum: ([0-9.]+) -->$/.exec(pins[0])?.[1];
@@ -254,7 +257,6 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
   } catch {
     return fail("cannot verify project policy");
   }
-  const context = probeContext(hooks);
   const file = executable("openspec", context);
   const record = openSpecRecord(file, context);
   const summary = record.origin + " " + (record.version ?? (file ? "unverified" : "missing")) + ", requires " + minimum + "+";

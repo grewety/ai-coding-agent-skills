@@ -1,6 +1,5 @@
 import { fixtureTest } from "./test-shards.mjs";
 import "./wiki-issue-intake.mjs";
-import { offlineOpenSpec } from "./delivery-operations-wave-train.mjs";
 import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -12,6 +11,30 @@ import {
   boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note, privateNote,
   read, registerProject, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
+
+function openSpecReports(windows, version = "2.4.1") {
+  return {
+    "version --json": { schemaVersion: 1, version, install: windows ?
+      { scope: "global", packageManager: "npm" } : { scope: "standalone", packageManager: null } },
+    "config list --json": {}, "workset list --json": { worksets: [], status: [] },
+    "update --dry-run --json": { notes: [], asks: false, changes: [], failures: [] },
+  };
+}
+
+function offlineOpenSpec(home, { calls = [] } = {}) {
+  const reports = openSpecReports(false, "2.5.0");
+  return {
+    platform: "linux", home, env: { PATH: "/fixture" },
+    filesystem: { statSync: file => ({ isFile: () => file === "/fixture/openspec" }),
+      realpathSync: file => file, accessSync() {} },
+    command(file, argv, options) {
+      calls.push({ file, argv, options });
+      const report = reports[argv.join(" ")];
+      if (!report || options.env.OPENSPEC_NO_UPDATE_CHECK !== "1") return { status: 1 };
+      return { status: 0, stdout: JSON.stringify(report) };
+    },
+  };
+}
 
 async function protectClaimFixture(remote) {
   const hook = path.join(remote, "hooks", "pre-receive");
@@ -872,12 +895,7 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     await writeFile(entry, [
       "#!/usr/bin/env node",
       "if (process.env.OPENSPEC_NO_UPDATE_CHECK !== '1') process.exit(1);",
-      "const reports = " + JSON.stringify({
-        "version --json": { schemaVersion: 1, version: "2.4.1", install: windows ?
-          { scope: "global", packageManager: "npm" } : { scope: "standalone", packageManager: null } },
-        "config list --json": {}, "workset list --json": { worksets: [], status: [] },
-        "update --dry-run --json": { notes: [], asks: false, changes: [], failures: [] },
-      }) + ";",
+      "const reports = " + JSON.stringify(openSpecReports(windows)) + ";",
       "const report = reports[process.argv.slice(2).join(' ')];",
       "if (!report) process.exit(1);",
       "console.log(JSON.stringify(report));",

@@ -92,6 +92,27 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
     const calls = [];
     const check = (options = {}, store) => supervisorReadiness(root, offlineOpenSpec(root, { ...options, calls }), store);
     assert.equal(check().status, "skip");
+    const policy = path.join(root, "AGENTS.md");
+    const hooks = offlineOpenSpec(root);
+    const reads = [];
+    hooks.readFileBytes = (file, limit, options) => {
+      reads.push([file, limit, options.missing]);
+      throw Object.assign(new Error("Missing file"), { code: "ENOENT" });
+    };
+    assert.equal(supervisorReadiness(root, hooks).status, "skip");
+    assert.deepEqual(reads, [[policy, 1024 * 1024, true]]);
+    hooks.readFileBytes = () => { throw Object.assign(new Error("Permission denied"), { code: "EACCES" }); };
+    assert.match(supervisorReadiness(root, hooks).message, /verify the project AGENTS\.md/);
+    const invalid = { status: "fail", message: "OpenSpec: verify the project AGENTS.md" };
+    const outside = path.join(scratch, "outside");
+    await mkdir(outside);
+    await write(outside, "policy.md", marker);
+    const windows = process.platform === "win32";
+    await symlink(windows ? outside : path.join(outside, "policy.md"), policy, windows ? "junction" : "file");
+    assert.deepEqual(check(), invalid);
+    fs.unlinkSync(policy);
+    await writeFile(policy, Buffer.alloc(1024 * 1024 + 1));
+    assert.deepEqual(check(), invalid);
     assert.equal(calls.length, 0);
     const prose = "Use openspec-minimum for higher floors. Example: <!-- openspec-minimum: 9.0.0 -->";
     await write(root, "AGENTS.md", prose);
