@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { createHash } from "node:crypto";
@@ -15,6 +15,72 @@ import "./harness-manifests.mjs";
 import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
 const readme = fileURLToPath(new URL("../README.md", import.meta.url));
+
+const guide = file => readFile(new URL("../" + file, import.meta.url), "utf8");
+
+test("wiki command examples work without a global executable", async () => {
+  for (const tree of ["docs", "docs-lab"]) {
+    const dir = new URL("../" + tree + "/", import.meta.url);
+    for (const file of await readdir(dir, { recursive: true })) {
+      if (!file.endsWith(".md")) continue;
+      const source = await readFile(path.join(fileURLToPath(dir), file), "utf8");
+      for (const [, block] of source.matchAll(/^[ \t]*(?:~~~|```).*\n([\s\S]*?)^[ \t]*(?:~~~|```)[ \t]*\r?$/gm)) {
+        assert.doesNotMatch(block, /(?:^|[;&|>$(])[\t ]*delivery-wiki(?:\s|$)/m, file);
+      }
+      assert.doesNotMatch(source, /`delivery-wiki\s+[\w-]/, file);
+    }
+  }
+});
+
+test("first project installs skills before initialization and identifies file effects", async () => {
+  const page = await guide("docs-lab/start/quickstart.md");
+  assert.match(page, /```mermaid\r?\nflowchart (TD|LR)/);
+  assert.match(page, /node --version[\s\S]+git --version[\s\S]+openspec --version[\s\S]+openspec-development[\s\S]+openspec init --scope project --tools codex/);
+  for (const term of ["autonomous-orchestration", "delivery-operations", "intent-driven-testing",
+    "~/.agents/skills/", "openspec/config.yaml", "openspec/changes/", "proposal.md", "design.md",
+    "tasks.md", "linked worktree", "projects/acme-notes/PROJECT.md", "briefs/", "_meta/local.md"]) {
+    assert.ok(page.includes(term), term);
+  }
+  const commands = Array.from(page.matchAll(/```sh\r?\n([\s\S]*?)```/g), match => match[1]);
+  for (const [command, root] of [
+    ["node --version", "/work"], ["openspec init", "/work/acme-notes"],
+    ["npx @grewety/delivery-wiki init", "/work"], ["node scripts/wiki.mjs project-add", "/work/delivery-wiki"],
+  ]) {
+    const matches = commands.filter(block => block.includes(command));
+    assert.ok(matches.length, command);
+    for (const block of matches) assert.equal(block.split(/\r?\n/)[0], "cd " + root, command);
+  }
+});
+
+test("private binding and setup prompts cover host checks and live qualification", async () => {
+  const wiki = await guide("docs-lab/multi-repo/delivery-wiki-and-skills.md");
+  const example = wiki.match(/```yaml\r?\n---\r?\n([\s\S]*?)\r?\n---/);
+  assert.ok(example);
+  assert.deepEqual(parse(example[1]).projects, [{
+    repository: "example/acme-notes", project_key: "acme-notes",
+    project_path: "projects/acme-notes", repository_root: "/work/acme-notes",
+  }]);
+  for (const term of ["gitignored", "orca-managed", "external-adr005", "Codex", "Claude", "Antigravity"]) {
+    assert.ok(wiki.includes(term), term);
+  }
+  const host = await guide("docs-lab/start/environment-preparation.md");
+  const roles = await guide("docs-lab/customize/reviewer-and-worker-backends.md");
+  const prompts = source => Array.from(source.matchAll(/```text\r?\n([\s\S]*?)```/g), match => match[1]);
+  for (const term of ["read-only", "OpenSpec", "skills", "delivery-wiki", "--dry-run", "git check-ignore",
+    "git ls-files --stage", "_meta/local.md", "explicit approval"]) {
+    assert.ok(prompts(host).some(prompt => prompt.includes(term)), term);
+  }
+  for (const [site, probe] of [["orca.dev", "orca-driver-adapter.mjs resolve"], ["herdr.dev", "herdr pane list"]]) {
+    assert.ok(prompts(roles).some(prompt => prompt.includes("https://" + site + "/") &&
+      prompt.includes(probe) && prompt.includes("live") && prompt.includes("dispatch")), site);
+  }
+  const start = await guide("docs/getting-started.md");
+  assert.match(start, /repository_root: "\/work\/acme-notes"/);
+  assert.match(start, /> Start read-only\..*https:\/\/orca\.dev\/.*https:\/\/herdr\.dev\//);
+  for (const file of ["quickstart", "environment-preparation", "delivery-wiki-and-skills", "reviewer-and-worker-backends"]) {
+    assert.ok(start.includes(file + ".md"), file);
+  }
+});
 
 const environment = new URL("../docs/environment-preparation.md", import.meta.url);
 const installation = new URL("../docs/package-installation.md", import.meta.url);

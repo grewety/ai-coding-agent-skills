@@ -1,5 +1,7 @@
 # Delivery operations
 
+From any directory, `npx @grewety/delivery-wiki <command> ...` downloads the published package if needed and runs it without a global install. Relative paths still start in your current directory. Inside an initialized or cloned vault, use `node scripts/wiki.mjs <command> ...` from its root for runtime commands. Use bare `delivery-wiki` only if you separately installed the npm package globally.
+
 The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
 
 The Supervisor logs safe, reversible decisions made within existing grants and
@@ -186,10 +188,10 @@ and `windows-latest`, CI runs the declared cross-OS suite with
 ## Managed wiki upgrades and wave handovers
 
 For a fork without baseline records, preview with
-`delivery-wiki adopt --root <git-vault> --dry-run` or
+`npx @grewety/delivery-wiki adopt --root <git-vault> --dry-run` or
 `node "$WIKI_SKILL/scripts/wiki.mjs" adopt --root <git-vault> --dry-run`. Review managed
 replacements and acknowledge any reported customizations on confirmation.
-For verified ownership, preview `delivery-wiki upgrade --replace-runtime`
+For verified ownership, preview `npx @grewety/delivery-wiki upgrade --replace-runtime`
 with `--root <git-vault> --dry-run`. Each operation requires its own
 `--confirm --preview-id <id>`. The [migration runbook](../skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md)
 covers backups, preservation of unmanaged files and recovery.
@@ -212,7 +214,7 @@ values and repeat `--hold` for each active hold. Preview with `--dry-run`.
 Live rotation defaults to zero-touch permissions and stale Supervisor cleanup.
 Keep the predecessor until successor activity is verified.
 
-`delivery-wiki wave-recap` reports a 15-rule pitfalls budget. Explicit
+`npx @grewety/delivery-wiki wave-recap` reports a 15-rule pitfalls budget. Explicit
 `--prune-pitfalls` removes rules whose tracked fixes have shipped.
 Supply all seven text answers in the wave record's `retrospective` or via
 `--retrospective <json-file>`. With answers, `--write-recap` writes Markdown

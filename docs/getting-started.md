@@ -5,6 +5,34 @@ a documentation correction from a one-page brief to a merged implementation
 and archived plan. When you're ready to coordinate several changes, follow the
 [autonomous workflow guide](autonomous-workflow-guide.md).
 
+## Try acme-notes
+
+Follow the [sample project walkthrough](../docs-lab/start/quickstart.md) for a README link change.
+
+1. From the workspace parent `/work`, check Node, Git and OpenSpec versions as described below. These checks leave the checkout untouched.
+2. Before project initialization, install the `openspec-development` skills. For personal Codex discovery each package goes under `~/.agents/skills/`. Add `autonomous-orchestration` for review, `delivery-operations` for the optional wiki or `intent-driven-testing` for executable scenarios.
+3. In a new adopting checkout at `/work/acme-notes`, authorized `openspec init --scope project --tools codex` creates `openspec/config.yaml` and project workflows under `.agents/skills/`. Review and commit setup separately.
+4. Optionally bootstrap a sibling vault from `/work` as in Stage 2. In `/work/delivery-wiki`, approved registration adds `projects/acme-notes/PROJECT.md`, `TRAIN.md`, brief lanes and a private binding or binding proposal.
+5. In the Driver’s linked worktree, inspect `openspec/changes/<change_id>/` for `proposal.md`, `design.md`, delta specs and `tasks.md`. Approved implementation edits the link in `README.md` and its test.
+
+Copy the [host setup prompt](../docs-lab/start/environment-preparation.md#host-setup-prompt) and [private note example and prompt](../docs-lab/multi-repo/delivery-wiki-and-skills.md#private-vault-example). For supervised terminals use the [Orca prompt](../docs-lab/customize/reviewer-and-worker-backends.md#orca-setup-prompt) or [Herdr prompt](../docs-lab/customize/reviewer-and-worker-backends.md#herdr-setup-prompt).
+
+For example, after registration the ignored vault `_meta/local.md` can contain this binding. Keep generated frontmatter intact when editing the body. Never commit private paths or store secrets here.
+
+```yaml
+---
+projects:
+  - repository: example/acme-notes
+    project_key: acme-notes
+    project_path: projects/acme-notes
+    repository_root: "/work/acme-notes"
+---
+```
+
+Copy this request before adding a terminal supervisor.
+
+> Start read-only. For https://orca.dev/ check the installed orca-cli and orchestration guides. For https://herdr.dev/ verify tab, pane and agent discovery and the selected Windows Core profile where applicable. Preview changes and ask before installation or live tests. Verify the exact worktree, native terminal readback and monitoring in an approved test session. Report gaps and do not dispatch.
+
 ## What goes where
 
 | Layer | What it holds |
@@ -44,7 +72,7 @@ and verify `openspec --version`. You can leave
 [presets and dedicated stores](openspec-installation.md#optional-presets-and-dedicated-checkouts)
 disabled. On Git for Windows, use
 `git config --local core.longpaths true` in the selected checkout if you need
-long-path support there. For an initial clone, see the Git for Windows setup
+long-path support there. This writes the checkout’s Git configuration. For an initial clone, see the Git for Windows setup
 options. [Git for Windows long paths](https://gitforwindows.org/git-cannot-create-a-file-or-directory-with-a-long-path.html)
 
 Install the project's selected companion skills using the
@@ -82,7 +110,7 @@ checkout clean so the Driver can use a separate linked worktree.
    `install.sh` (POSIX) or `install.ps1` (PowerShell) before running it. Supply
    `--dir ./delivery-wiki --dry-run` or `-Dir ./delivery-wiki -DryRun` to the
    downloaded script. Alternatively, preview and then run the npm route
-   once the package is published.
+   from the workspace parent. npm may cache the package. Confirmation creates the Git vault, starter files, hook configuration and gitignored `_meta/local.md`.
 
    ```sh
    npx @grewety/delivery-wiki init ./delivery-wiki --dry-run
@@ -92,7 +120,7 @@ checkout clean so the Driver can use a separate linked worktree.
    The first npm command previews vault setup. Run the second when you've
    approved the chosen directory and scaffold. The hosted scripts verify the
    starter ZIP against the published checksum before extraction or execution.
-2. Register the product checkout. In the example, replace `WIKI_SKILL` with
+2. From the new vault root, register the product checkout. In the example, replace `WIKI_SKILL` with
    the complete installed wiki skill directory, `VAULT_ROOT` and `REPO_ROOT`
    with the selected absolute paths, and `OWNER_AND_REPO` with the checkout's
    verified GitHub owner and repository. Use a short local key for `PROJECT_KEY`.

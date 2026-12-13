@@ -12,11 +12,12 @@ The distribution SHALL provide a chronological sample project across the site an
 
 #### Scenario: No global wiki installation
 
-- **WHEN** documentation tests scan both guide trees
+- **WHEN** documentation tests scan fenced command blocks in both guide trees
 - **THEN** wiki command examples use npx @grewety/delivery-wiki or the initialized vault's node scripts/wiki.mjs unless explicitly qualified for global installation
 
 #### Scenario: Agent prepares a supervised workspace
 
 - **WHEN** a reader uses the setup prompts and synthetic vault frontmatter
 - **THEN** host, OpenSpec, skills and vault setup start with inspection and require previews, ignore and index checks and explicit approval before private writes
-- **AND** Orca and Herdr prompts distinguish discovery from live qualification and separate dispatch authority including Windows Core where applicable
+- **AND** `_meta/local.md` stays gitignored and examples contain no secrets or real user home paths
+- **AND** Orca (https://orca.dev/) and Herdr (https://herdr.dev/) prompts distinguish discovery from live qualification and separate dispatch authority including Windows Core where applicable
