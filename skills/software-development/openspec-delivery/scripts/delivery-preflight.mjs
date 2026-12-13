@@ -1,4 +1,76 @@
-export { parseGuardArguments, guardReceiptOptions } from "./change-workspace.mjs";
+import { parseGuardArguments as parseSingleGuard } from "./change-workspace.mjs";
+export { guardReceiptOptions, parseGuardArguments } from "./change-workspace.mjs";
+import { scopedPath, separate } from "./evidence-retention.mjs";
+import { repositoryTopology, git } from "./git-environment.mjs";
+
+export const externalSelection = o => o.openspecStore !== undefined || o.storePlan !== undefined ||
+  o.storeParentSha !== undefined || o.storeArchiveSha !== undefined || o.storeTarget !== undefined;
+
+export function parseExternalGuardArguments(argv) {
+  if (!argv.some(arg => /^--(?:openspec-store|store-plan|store-parent|store-archive|store-target)(?:=|$)/.test(arg))) {
+    return parseSingleGuard(argv);
+  }
+  const [command, ...args] = argv;
+  const requiresBase = ["candidate", "review"].includes(command);
+  const legacy = [command];
+  const selectors = {};
+  for (let i = 0; i < args.length; i++) {
+    const match = /^--(openspec-store|store-plan|store-parent|store-archive|store-target|base|expect-plan|code-head)(?:=(.*))?$/.exec(args[i]);
+    if (!match) {
+      legacy.push(args[i]);
+      continue;
+    }
+    const key = match[1];
+    const value = match[2] ?? args[++i];
+    if (requiresBase && key === "base") need(value?.trim() && !value.startsWith("--"), "--base is required");
+    need(value && !value.startsWith("--") && !Object.hasOwn(selectors, key), "Invalid or duplicate external selector");
+    selectors[key] = value;
+  }
+  const openspecStore = selectors["openspec-store"];
+  const storePlan = selectors["store-plan"];
+  need(openspecStore && (command === "planning-worktree" ? !storePlan : storePlan), "Missing or conflicting external store selection");
+  if (!legacy.some(arg => /^--repo(?:=|$)/.test(arg))) legacy.push("--repo", scopedPath(process.cwd()));
+  if (["candidate", "review", "policy-context"].includes(command) && !legacy.some(arg => /^--plan(?:=|$)/.test(arg))) {
+    legacy.push("--plan", storePlan);
+  }
+  if (requiresBase) {
+    need(selectors.base, "--base is required");
+    legacy.push("--base", selectors.base);
+  }
+  const parsed = parseSingleGuard(legacy);
+  Object.assign(parsed.options, selectors, { openspecStore, storePlan, storeParentSha: selectors["store-parent"],
+    storeArchiveSha: selectors["store-archive"], storeTarget: selectors["store-target"], codeHeadSha: selectors["code-head"] });
+  return parsed;
+}
+
+export function externalRoots({ repo, openspecStore: store, change }) {
+  planningLayout(change);
+  scopedPath(repo);
+  scopedPath(store);
+  need(separate(repo, store), "External store and code roots must be disjoint");
+  for (const root of [repo, store]) {
+    for (let dir = root; dir !== path.dirname(dir); dir = path.dirname(dir)) {
+      need(!lstatSync(dir).isSymbolicLink(), "Linked external custody path");
+    }
+  }
+  need(repositoryTopology(repo).common !== repositoryTopology(store).common, "External store requires a separate Git history");
+  need(!lstatSync(path.join(repo, "openspec", "changes", change), { throwIfNoEntry: false }),
+    "Conflicting active change in code repository");
+  return git(store, "rev-parse", "HEAD").trim();
+}
+
+export function externalStoreId(store, parent, committedDocument) {
+  const file = ".openspec-store/store.yaml";
+  need(git(store, "ls-tree", "-z", parent, "--", file), "Missing committed external store identity");
+  scopedPath(path.join(store, file));
+  const source = committedDocument(store, parent, file);
+  const rows = source.split(/\r?\n/).filter(line => line.trim() && !line.trimStart().startsWith("#"));
+  need(rows.every(line => /^[\w-]+[ \t]*:/.test(line)), "Expected literal external store metadata");
+  const ids = rows.filter(line => /^id\s*:/.test(line));
+  const match = ids.length === 1 && /^id\s*:\s+(["']?)([a-z0-9]+(?:-[a-z0-9]+)*)\1(?:\s+#.*)?\s*$/.exec(ids[0]);
+  need(match, "Invalid external store ID");
+  return match[2];
+}
 import { execFileSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -397,7 +469,7 @@ function customPlanningTree(repo, ref, layout, budget) {
   return tree;
 }
 
-function planningWorktree(repo, change, custom = false, adrParent, unattended = false) {
+function planningWorktree(repo, change, custom = false, adrParent, unattended = false, externalInventory) {
   repository(repo);
   const layout = planningLayout(change, custom);
   const [config, selection] = layout.required;
@@ -482,6 +554,7 @@ function planningWorktree(repo, change, custom = false, adrParent, unattended = 
       const after = fstatSync(descriptor);
       need(total === info.size && after.mtimeMs === info.mtimeMs && after.ctimeMs === info.ctimeMs, `Planning input changed during read: ${file}`);
       const bytes = buffer.subarray(0, total);
+      if (externalInventory && file === `${prefix}proposal.md`) externalInventory.proposal = bytes;
       const isTasks = file === `${prefix}tasks.md`;
       if (!custom || isTasks) {
         const source = decode(bytes, `Planning input is not valid UTF-8: ${file}`);
