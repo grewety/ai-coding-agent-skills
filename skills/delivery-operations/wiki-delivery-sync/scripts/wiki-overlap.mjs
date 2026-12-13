@@ -362,12 +362,13 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
   };
 }
 
-function loadProjectRepoContext(root, project, listStores, wave = false) {
+function loadProjectRepoContext(root, project, listStores, wave = false, skipUnbound = false) {
   const projFile = projectFile(root, project, "PROJECT.md");
   if (!existsSync(projFile) || !lstatSync(projFile).isFile()) throw new Error("Missing or invalid PROJECT.md for overlap-check");
   const projData = parseFrontmatter(readText(projFile)).data;
   const repository = projectRepository(projData, project);
   const binding = readBindings(localWikiBindings(root)).find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
+  if (skipUnbound && !binding) return null;
   if (binding && (binding.project_key !== project || binding.repository !== repository)) throw new Error("PROJECT.md disagrees with private binding");
   let repoRoot = project === "wiki" && !repository ? root : null;
   const host = binding?.repository_host ?? "github.com";
@@ -435,8 +436,11 @@ function loadProjectRepoContext(root, project, listStores, wave = false) {
 
 export function lintNextBriefs(root, project, options = {}) {
   const next = readLaneBriefs(root, project, "next", { includeInvalid: true });
-  const repo = loadProjectRepoContext(root, project, options.listStores ?? options.fixture?.listStores);
-  if (!repo.repoRoot) throw new Error("Missing verified repository for readiness lint");
+  const repo = loadProjectRepoContext(root, project, options.listStores ?? options.fixture?.listStores, false, !next.length);
+  if (!repo?.repoRoot) {
+    if (!next.length) return [];
+    throw new Error("Missing verified repository for readiness lint");
+  }
   const { findings } = inspectPlanning(repo.openspecStoreRoot ?? repo.repoRoot, repo.projData, repo.binding);
   const scopes = [];
   for (const item of next) {

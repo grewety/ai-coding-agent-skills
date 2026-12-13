@@ -84,7 +84,7 @@ function listStores() {
     if (process.env[key]) env[key] = process.env[key];
   }
   const options = { env, encoding: "utf8", shell: false, windowsHide: true, timeout: 10000 };
-  // npm installs a command shim on Windows. Run its JS entry point without a command shell.
+  // Bypass the Windows npm shim.
   if (process.platform === "win32") {
     for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
       if (!path.isAbsolute(dir)) continue;
@@ -114,7 +114,7 @@ function checkStorePath(root, ...parents) {
   }
 }
 
-// Parse OpenSpec block and flow YAML without loading project dependencies.
+// Dependency-free OpenSpec YAML subset.
 export function parseConfig(source) {
   function invalid() {
     throw new Error("Invalid OpenSpec YAML");
@@ -174,11 +174,13 @@ export function parseConfig(source) {
   function literal(marker, lines) {
     const indent = lines.find(line => line.trim())?.search(/\S/);
     if (indent === undefined) return "";
-    const body = lines.map(line => {
+    let body = lines.map(line => {
       if (line.trim() && line.search(/\S/) < indent) invalid();
       return line.slice(indent);
     }).join("\n");
-    return marker.startsWith(">") ? body.replace(/(\S)\n(?=\S)/g, "$1 ") : body;
+    if (marker[0] === ">") body = body.replace(/(\S)\n(?=\S)/g, "$1 ");
+    if (marker[1] === "+") return body + (rows[index] ? "\n" : "");
+    return body.trimEnd() + (marker[1] === "-" ? "" : "\n");
   }
   const rows = [];
   let literalIndent = -1;

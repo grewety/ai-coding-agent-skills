@@ -191,7 +191,7 @@ function retired(tree, id, key) {
   if (!tree.files.has(metadata) || parseConfig(tree.read(metadata)).retire_capabilities !== true) return false;
   const text = tree.read(delta);
   return /^## REMOVED Requirements\s+### Requirement: \S/m.test(text) &&
-    !/^## (?:ADDED|MODIFIED|RENAMED) Requirements/m.test(text);
+    !/^[ \t]*##[ \t]+(?:ADDED|MODIFIED|RENAMED)[ \t]+Requirements/im.test(text);
 }
 
 function driftRequest(snapshot, capability, waveDigest, allSpecs) {

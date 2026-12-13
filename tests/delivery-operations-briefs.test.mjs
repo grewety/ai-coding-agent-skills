@@ -654,6 +654,12 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     assert.equal(summary.status, "ok");
     assert.equal(summary.auto_triggers.length, 1);
     assert.match(summary.issues.join(), /untrusted mode: auto/);
+    const { parseConfig } = await loadWiki("scaffold-paths");
+    for (const [marker, ending] of [["|", "\n"], ["|-", ""], ["|+", "\n\n\n"]]) {
+      assert.equal(parseConfig("text: " + marker + "\n  Review\n\n\nnext: yes").text, "Review" + ending);
+    }
+    await config(source.replace("build", "build  \n\n"));
+    assert.equal(inspect().lifecycle_sha256, summary.lifecycle_sha256);
     const pin = { trusted_lifecycle_sha256: summary.lifecycle_sha256 };
     assert.deepEqual(inspectPlanning(repo, {}, pin).findings, []);
     assert.deepEqual(inspectPlanning(repo, pin, { lifecycle_policy: "hold" }).findings, summary.issues);
@@ -668,8 +674,38 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
       assert.equal(inspect().status, "invalid", bad);
     }
     await write(repo, "openspec/packs/presets/demo.yaml", source);
-    await config("presets: [{ path: packs, use: [demo] }, { repo: org/repo, sha: " + "a".repeat(40) + ", use: [remote] }]");
-    assert.equal(inspect().lifecycle_sha256, summary.lifecycle_sha256);
+    const remote = sha => "{ repo: org/repo, sha: " + sha.repeat(40) + ", use: [remote] }";
+    await config("presets: [{ path: packs, use: [demo] }, " + remote("a") + "]");
+    assert.notEqual(inspect().lifecycle_sha256, summary.lifecycle_sha256);
+    assert.equal(inspect().auto_triggers.length, 1);
+    const trusted = { lifecycle_policy: "trusted" };
+    const repin = () => ({ ...trusted, trusted_lifecycle_sha256: inspect().lifecycle_sha256 });
+    await config("presets: [" + remote("a") + "]");
+    assert.match(inspectPlanning(repo, trusted).findings.join(), /uninspected preset lifecycle \(remote\)/);
+    const pinned = repin();
+    assert.match(inspectPlanning(repo, { trusted_lifecycle_sha256: pinned.trusted_lifecycle_sha256 }).findings.join(),
+      /uninspected preset lifecycle/);
+    assert.deepEqual(inspectPlanning(repo, pinned).findings, []);
+    await config("presets: [" + remote("b") + "]");
+    assert.match(inspectPlanning(repo, pinned).findings.join(), /uninspected preset lifecycle/);
+    assert.deepEqual(inspectPlanning(repo, repin()).findings, []);
+    await config("presets: [{ path: packs, use: [missing] }]");
+    assert.match(inspect().issues.join(), /uninspected preset lifecycle \(missing\)/);
+    const outside = path.resolve(repo, "../outside/presets");
+    await mkdir(outside, { recursive: true });
+    await write(outside, "demo.yaml", source);
+    await config('presets: [{ path: "../../outside", use: [demo] }]');
+    const reads = t.mock.method(fs, "readFileSync");
+    syncBuiltinESMExports();
+    try {
+      const escaped = inspect();
+      assert.match(escaped.issues.join(), /uncontained local preset path/);
+      assert.deepEqual(escaped.auto_triggers, []);
+      assert.ok(!reads.mock.calls.some(call => call.arguments[0] === path.join(outside, "demo.yaml")));
+    } finally {
+      reads.mock.restore();
+      syncBuiltinESMExports();
+    }
     await mkdir(path.join(repo, "openspec/changes/area/sub"), { recursive: true });
     await mkdir(path.join(repo, "openspec/changes/demo/specs/area"), { recursive: true });
     await write(repo, "openspec/changes/area/sub/proposal.md", "# Proposal");
@@ -679,31 +715,34 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     for (const pattern of [/nested change/, /unlinked preset/, /skip_specs/, /unknown .*issue/]) assert.match(findings, pattern);
     assert.doesNotMatch(findings, /x-extra/);
   });
-  await t.test("nested drift binds clean pointer store and product commits and verifies retirement", async t => {
+  async function retirementFixture(t, external) {
     const { root, vault, repo } = await repoPair(t);
     const { initVault, addProject } = await loadWiki("scaffold");
     const { auditWave } = await loadWiki("wiki-wave-recap");
     boot(initVault, vault);
-    const store = path.join(root, "store");
+    const store = external ? path.join(root, "store") : repo;
     const spec = "openspec/specs/auth/token/spec.md";
     const archive = "openspec/changes/archive/2026-01-01-" + exampleId;
-    for (const folder of [".openspec-store", "openspec/specs/auth/token", archive + "/specs/auth/old"]) {
+    for (const folder of ["openspec/specs/auth/token", archive + "/specs/auth/old"]) {
       await mkdir(path.join(store, folder), { recursive: true });
     }
-    gitIn(store, "init", "-qb", "main");
-    await write(store, ".openspec-store/store.yaml", "id: fork-one\n");
+    if (external) {
+      gitIn(store, "init", "-qb", "main");
+      await mkdir(path.join(store, ".openspec-store"));
+      await write(store, ".openspec-store/store.yaml", "id: fork-one\n");
+      await mkdir(path.join(repo, "openspec"));
+      await write(repo, "openspec/config.yaml", "store: fork-one\n");
+    }
     await write(store, spec, "See src.mjs\nSecond line\n");
     await write(store, archive + "/specs/auth/old/spec.md", "## REMOVED Requirements\n\n### Requirement: Old\n");
     await write(store, archive + "/.openspec.yaml", "schema: spec-driven\nretire_capabilities: true\n");
-    await mkdir(path.join(repo, "openspec"));
-    await write(repo, "openspec/config.yaml", "store: fork-one\n");
     await write(repo, "src.mjs", "export const test = true;\n");
-    for (const dir of [repo, store]) {
+    for (const dir of new Set([repo, store])) {
       gitIn(dir, "add", ".");
       commitFixture(dir);
     }
     await registerProject(root, vault, () => addProject(vault, { project: "alpha", repository: "team/alpha",
-      repositoryRoot: repo, openspecStore: "fork-one", openspecStoreRoot: store, confirm: true }));
+      repositoryRoot: repo, ...(external && { openspecStore: "fork-one", openspecStoreRoot: store }), confirm: true }));
     const lane = "projects/alpha/briefs/shipped/2026-01";
     await mkdir(path.join(vault, lane), { recursive: true });
     await write(vault, lane + "/" + exampleId + ".md", markdown({ data: {
@@ -715,6 +754,22 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     await write(root, "wave.json", JSON.stringify({ ...header, date, state: "completed", shipped_change_ids: [exampleId],
       friction_log: { source: "log.json", sha256: digest(log) } }));
     const audit = options => auditWave(vault, { project: "alpha", waveRecord: "wave.json", evidenceRoot: root, ...options }).drift;
+    return { audit, root, repo, store, archive, spec };
+  }
+  await t.test("in-repo retirement requires a pure removal", async t => {
+    const { audit, repo, archive } = await retirementFixture(t, false);
+    assert.deepEqual(audit().retired_capabilities, ["auth/old"]);
+    const delta = archive + "/specs/auth/old/spec.md";
+    const removal = await read(repo, delta);
+    for (const heading of ["## ADDED Requirements", "## MODIFIED Requirements", "  ##  MODIFIED Requirements"]) {
+      await write(repo, delta, removal + "\n" + heading + "\n\n### Requirement: Still active\n");
+      gitIn(repo, "add", delta);
+      commitFixture(repo);
+      assert.throws(() => audit(), /Missing canonical spec/);
+    }
+  });
+  await t.test("nested drift binds clean pointer store and product commits and verifies retirement", async t => {
+    const { audit, root, repo, store, archive, spec } = await retirementFixture(t, true);
     const { requests, retired_capabilities } = audit();
     assert.deepEqual(retired_capabilities, ["auth/old"]);
     assert.equal(audit({ allSpecs: true }).requests[0].capability, "auth/token");
@@ -892,6 +947,12 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     assert.match(lintNextBriefs(vault, "alpha", { listStores }).join(), /untrusted mode: auto/);
     const summary = doctor(vault, { listStores }).checks.find(check => check.name === "local:alpha:lifecycle").lifecycle;
     assert.match(summary.lifecycle_sha256, /^[a-f0-9]{64}$/);
+    const probe = JSON.parse(invoke("env-probe", ...flags, "--json"));
+    const lifecycle = probe.projects.find(entry => entry.project_key === "alpha").lifecycle;
+    assert.equal(lifecycle.lifecycle_sha256, summary.lifecycle_sha256);
+    assert.deepEqual(lifecycle.auto_triggers, [{ on: "custom.review", action: "check", mode: "auto" }]);
+    const { renderOverview } = await loadWiki("wiki-env-probe");
+    assert.ok(renderOverview(probe).includes("alpha lifecycle ok, SHA-256 " + summary.lifecycle_sha256 + ", automatic triggers 1."));
     const previous = await read(vault, privateNote);
     const [active] = readBindings(previous);
     await setBinding({ ...active, trusted_lifecycle_sha256: summary.lifecycle_sha256 });
@@ -1134,6 +1195,14 @@ fixtureTest("wiki readiness lint checks scope and reports missing dependencies o
   const { doctor } = await loadWiki("wiki");
   const { planWave } = await loadWiki("wiki-wave");
   boot(initVault, vault);
+  const { lintNextBriefs } = await loadWiki("wiki-overlap");
+  const unbound = "projects/unbound";
+  await mkdir(path.join(vault, unbound, "briefs/next"), { recursive: true });
+  await write(vault, unbound + "/PROJECT.md", markdown({ data: { project_key: "unbound", repository: "team/unbound" }, body: "" }));
+  assert.deepEqual(lintNextBriefs(vault, "unbound"), []);
+  await write(vault, unbound + "/briefs/next/invalid.md", "# Brief");
+  assert.throws(() => lintNextBriefs(vault, "unbound"), /missing private binding/);
+  await rm(path.join(vault, unbound), { recursive: true, maxRetries: 3 });
   await registerProject(root, vault, () => addProject(vault, { project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true }));
   await write(repo, "package.json", '{"dependencies":{"sample":"1.0.0"}}\n');
   await mkdir(path.join(repo, "skills/category/demo"), { recursive: true });

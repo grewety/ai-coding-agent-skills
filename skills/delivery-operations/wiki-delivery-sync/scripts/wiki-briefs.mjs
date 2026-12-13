@@ -2,10 +2,10 @@ import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  assertFileSnapshot, atomicWrite, fileSnapshot, generateChangeId, git, lanes, monthUtc,
-  moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, todayUtc, ulidPattern, upsertField, validCalendarDate, validChangeId,
+  assertFileSnapshot, assertUnlinkedPath, atomicWrite, fileSnapshot, generateChangeId, git, lanes, monthUtc,
+  moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, sha256Hex, todayUtc, ulidPattern,
+  upsertField, validCalendarDate, validChangeId,
 } from "./lib.mjs";
-import { assertUnlinkedPath, sha256Hex } from "./lib.mjs";
 import { configFields, nodeInfo, parseConfig, readBindings, readConfig, safeTarget } from "./scaffold-paths.mjs";
 import { checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
@@ -660,9 +660,10 @@ function collectLifecycle(block, actions, triggers) {
   }
 }
 
-function presetBlocks(root, links, names) {
+function presetBlocks(root, links, names, issues) {
   if (!Array.isArray(links)) throw new Error("Invalid presets list");
   const blocks = [];
+  const uninspected = [];
   for (const link of links) {
     const local = mapping(link) && Object.hasOwn(link, "path");
     if (!only(link, local ? ["path", "use"] : ["repo", "sha", "use"]) ||
@@ -674,21 +675,34 @@ function presetBlocks(root, links, names) {
     for (const name of link.use) {
       if (names.has(name)) throw new Error("Duplicate preset name");
       names.add(name);
-      if (!local) continue;
+      if (!local) {
+        uninspected.push(name);
+        continue;
+      }
       if (link.path.trim() !== link.path || /[\0\r\n]/.test(link.path)) throw new Error("Invalid presets path");
       const file = path.resolve(root, "openspec", link.path.replaceAll("\\", "/"), "presets", name + ".yaml");
-      try { assertUnlinkedPath(file); }
-      catch (error) {
-        if (error.code === "ENOENT") continue;
-        throw new Error("Unsafe local preset path");
+      const relative = path.relative(root, file);
+      if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(".." + path.sep)) {
+        issues.push("uncontained local preset path: " + name);
+        uninspected.push(name);
+        continue;
       }
-      const info = nodeInfo(file);
-      if (!info?.isFile() || info.size > 1048576) throw new Error("Unsafe local preset file");
-      const preset = configFields(readText(file), "planning");
+      let source;
+      try {
+        assertUnlinkedPath(file);
+        const info = nodeInfo(file);
+        if (!info?.isFile() || info.size > 1048576) throw new Error("Unsafe local preset file");
+        source = readText(file);
+      } catch (error) {
+        if (error.code === "WIKI_SYMLINK") issues.push("uncontained local preset path: " + name);
+        uninspected.push(name);
+        continue;
+      }
+      const preset = configFields(source, "planning");
       if (Object.hasOwn(preset, "lifecycle")) blocks.push(preset.lifecycle);
     }
   }
-  return blocks;
+  return { blocks, uninspected };
 }
 
 export function inspectPlanning(root, profile = {}, binding = {}) {
@@ -697,20 +711,29 @@ export function inspectPlanning(root, profile = {}, binding = {}) {
   const summary = { status: "unconfigured", lifecycle_sha256: null, auto_triggers: [], issues };
   try {
     const { presets = [], lifecycle } = readConfig(root, "planning");
-    const blocks = presetBlocks(root, presets, names);
+    const { blocks, uninspected } = presetBlocks(root, presets, names, issues);
     if (lifecycle !== undefined) blocks.push(lifecycle);
-    if (blocks.length) {
+    if (lifecycle !== undefined || presets.length) {
       const actions = Object.create(null);
       const triggers = [];
       for (const block of blocks) collectLifecycle(block, actions, triggers);
       const ordered = Object.fromEntries(Object.keys(actions).sort().map(id => [id, actions[id]]));
       summary.status = "ok";
-      summary.lifecycle_sha256 = sha256Hex(JSON.stringify({ actions: ordered, triggers }));
+      const links = presets.map(({ repo, sha, path, use }) =>
+        repo ? { repo, sha, use: [...use] } : { path, use: [...use] });
+      summary.lifecycle_sha256 = sha256Hex(JSON.stringify({
+        ...(links.length && { presets: links }), actions: ordered, triggers,
+      }));
       summary.auto_triggers = triggers.filter(entry => entry.mode === "auto");
       const pins = [profile, binding].flatMap(data => Object.hasOwn(data, "trusted_lifecycle_sha256") ? [data.trusted_lifecycle_sha256] : []);
       const policies = [profile, binding].map(data => data.lifecycle_policy).filter(value => value !== undefined);
-      const trusted = policies.every(value => value === "trusted") &&
-        (pins.length ? pins.every(pin => typeof pin === "string" && pin.toLowerCase() === summary.lifecycle_sha256) : policies.length > 0);
+      const pinned = pins.length > 0 && pins.every(pin =>
+        typeof pin === "string" && pin.toLowerCase() === summary.lifecycle_sha256);
+      const trusted = policies.every(value => value === "trusted") && (uninspected.length ?
+        pinned && policies.length > 0 : pinned || (!pins.length && policies.length > 0));
+      if (uninspected.length && !trusted) {
+        issues.push("uninspected preset lifecycle (" + uninspected.join(", ") + "); pin trusted_lifecycle_sha256 after offline review");
+      }
       if (summary.auto_triggers.length && !trusted) issues.push("untrusted mode: auto lifecycle triggers; pin trusted_lifecycle_sha256 after review");
     }
   } catch (error) {

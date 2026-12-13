@@ -22,8 +22,11 @@ collection or runs an action. Review remote presets separately before use.
 For automatic triggers, copy the reviewed `lifecycle_sha256` into
 `trusted_lifecycle_sha256` in the project's `PROJECT.md` frontmatter or its
 gitignored `_meta/local.md` entry. Recheck after edits. Every supplied pin must
-match. An explicit `lifecycle_policy: trusted` accepts changes without a pin,
-while `lifecycle_policy: hold` keeps the warning active even with a matching pin.
+match. The digest includes preset paths, repositories, revisions and selected names.
+With fully inspected presets, `lifecycle_policy: trusted` accepts changes without a pin.
+Remote or unreadable presets require both that policy and a matching pin after
+offline review. Local files outside the checkout or active store stay flagged.
+`lifecycle_policy: hold` keeps the warning active even with a matching pin.
 These settings affect readiness reporting only. They grant no execution authority.
 
 For each linked worktree, check whether the project's `worktree-lifecycle.mjs`
