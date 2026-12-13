@@ -1998,6 +1998,52 @@ test("spec byte headroom includes its threshold and admits the exact cap", async
   assert.match(result.warnings.join("\n"), /fixture-38250/);
 });
 
+test("root instruction byte caps count UTF-8 bytes and tolerate missing instructions", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/root.mjs", "");
+  await put("openspec/specs/example/spec.md", "x".repeat(45_001));
+  const missing = report();
+  checkByteCaps(repo, missing);
+  assert.deepEqual(missing.warnings, []);
+  assert.deepEqual(missing.failures, ["openspec/specs/example/spec.md: 45001/45000 bytes"]);
+  await put("openspec/specs/example/spec.md", "");
+  for (const size of [30_719, 30_720, 32_768, 32_769]) {
+    const source = "é".repeat(Math.floor(size / 2)) + "x".repeat(size % 2);
+    assert.equal(Buffer.byteLength(source), size);
+    assert.ok(source.length < 32_768);
+    await put("AGENTS.md", source);
+    const result = report();
+    checkByteCaps(repo, result);
+    assert.deepEqual(result.warnings, size === 30_720 || size === 32_768
+      ? [`AGENTS.md: ${size} bytes (headroom warning at 30720)`] : []);
+    assert.deepEqual(result.failures, size === 32_769 ? ["AGENTS.md: 32769/32768 bytes"] : []);
+  }
+});
+
+test("root instruction byte caps reject directories and links to regular files", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/root.mjs", "");
+  await put("openspec/specs/example/spec.md", "");
+  const file = path.join(repo, "AGENTS.md");
+  const reject = () => {
+    const result = report();
+    checkByteCaps(repo, result);
+    assert.deepEqual(result.failures, ["AGENTS.md: expected a regular repository file"]);
+    assert.deepEqual(result.warnings, []);
+  };
+  await mkdir(file);
+  reject();
+  await rename(file, path.join(repo, "directory"));
+  await put("instructions.md", "short");
+  try {
+    await symlink("instructions.md", file, "file");
+  } catch (error) {
+    if (process.platform !== "win32" || error.code !== "EPERM") throw error;
+    return t.diagnostic("Windows denied symlink creation. Directory rejection verified.");
+  }
+  reject();
+});
+
 test("packaged skill script caps warn at 46,000 bytes and fail above 50,000", async t => {
   const { repo, put } = await fixture(t);
   await put("scripts/root.mjs", "");
@@ -2249,7 +2295,7 @@ test("export smoke admits tracked test fixtures and rejects private paths on eit
   ]);
 });
 
-test("CLI puts build output in disposable scratch and leaves tracked files and index unchanged", async t => {
+async function candidateCopy(t) {
   const { repo: temporaryRoot, put: putFixture } = await fixture(t);
   const repo = path.join(temporaryRoot, "worktree");
   const outputRoot = path.join(temporaryRoot, "scratch");
@@ -2266,6 +2312,34 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
   await put("scripts/shard-weights.json", JSON.stringify({ win32: weights, darwin: weights }));
   const wikiManifest = "packages/delivery-wiki-cli/package.json";
   await put(wikiManifest, await readFile(path.join(root, wikiManifest)));
+  return { repo, put, git, outputRoot };
+}
+
+test("root instruction byte caps surface in candidate headroom and failures", async t => {
+  const { repo, put, git } = await candidateCopy(t);
+  await put(".gitattributes", "* text=auto eol=lf\n");
+  git("init", "--quiet");
+  git("add", "--", ".");
+  git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Base");
+  const source = await readFile(path.join(repo, "AGENTS.md"), "utf8");
+  const guidance = source.slice(source.indexOf("## Work Guidance"));
+  const run = async size => {
+    await put("AGENTS.md", guidance + " ".repeat(size - Buffer.byteLength(guidance)));
+    return checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+  };
+  const warning = await run(30_720);
+  assert.equal(warning.ok, true, JSON.stringify(warning.failures));
+  assert.deepEqual(warning.headroomAlerts.filter(({ check }) => check === "byte_caps"), [
+    { check: "byte_caps", message: "AGENTS.md: 30720 bytes (headroom warning at 30720)" },
+  ]);
+  const overflow = await run(32_769);
+  assert.equal(overflow.ok, false);
+  assert.deepEqual(overflow.failures, [{ check: "byte_caps", message: "AGENTS.md: 32769/32768 bytes" }]);
+});
+
+test("CLI puts build output in disposable scratch and leaves tracked files and index unchanged", async t => {
+  const { repo, put, git, outputRoot } = await candidateCopy(t);
   await mkdir(outputRoot);
   await put("scripts/build-distribution.mjs", `
     import assert from "node:assert/strict";

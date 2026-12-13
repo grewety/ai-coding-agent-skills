@@ -179,6 +179,18 @@ export function checkStaticContracts(repo, fail, read) {
 }
 
 export function checkByteCaps(repo, { fail, warn }) {
+  const instructions = safePath(repo, "AGENTS.md");
+  const info = lstatSync(instructions, { throwIfNoEntry: false });
+  if (info) {
+    if (!info.isFile() || !inside(repo, realpathSync(instructions))) {
+      fail("AGENTS.md: expected a regular repository file");
+    } else if (info.size > 32_768) {
+      fail(`AGENTS.md: ${info.size}/32768 bytes`);
+    } else if (info.size >= 30_720) {
+      warn(`AGENTS.md: ${info.size} bytes (headroom warning at 30720)`);
+    }
+  }
+
   const directScript = /^[^/]+\.mjs$/;
   for (const [directory, pattern, maximum, headroom] of [
     ["scripts", directScript, Infinity, 49500],
