@@ -6,4 +6,4 @@ change: check-candidate-shard-inventory-and-probe-claims-guard-01m9qeds11jdsxebr
 
 ## 1. Local candidate
 
-- [ ] 1.1 Deliver calibrated suite diagnostics, probe-only solo custody and recap compatibility with offline regressions, synchronized wiki packaging and passing local gates for Supervisor review.
+- [x] 1.1 Deliver calibrated suite diagnostics, probe-only solo custody and recap compatibility with offline regressions, synchronized wiki packaging and passing local gates for Supervisor review.

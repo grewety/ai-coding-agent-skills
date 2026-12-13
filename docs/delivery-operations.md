@@ -158,8 +158,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.29.0, wiki sync
-  is 1.22.0, and Supervisor is 1.19.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.30.0, wiki sync
+  is 1.23.0, and Supervisor is 1.19.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -196,6 +196,9 @@ covers backups, preservation of unmanaged files and recovery.
 
 An ownerless brief in a vault without a roster, claim remote or claim refs
 uses local revision checks. Such projects reject `brief-new --owner`. GitHub hosting alone does not enable leases.
+Local and origin `claims` branches containing only `claims/README.md` or
+`claims/_probe/**` qualify as scaffolding. Other paths, unreadable trees,
+`refs/wiki-claims/`, `wiki.claimRemote` or a working, staged or HEAD roster require shared custody.
 Online doctor and reconcile inspect the latest completed main run per
 workflow for the wiki and registered GitHub projects. Failures cause drift.
 
