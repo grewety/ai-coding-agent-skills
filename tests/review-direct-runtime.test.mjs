@@ -10,7 +10,7 @@ import * as preflight from "../skills/autonomous-ai-agents/autonomous-implementa
 import * as runtime from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { directPacketPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import childProcess, { spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { chmodSync, realpathSync } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -436,6 +436,14 @@ test("native supervisor captures success, settles timeout, and rejects descendan
   assert.equal(descendant.quiescent, true);
 });
 
+test("Windows metadata adapter matches the shared Job enumeration exception exactly", async () => {
+  const message = "Incomplete Windows Job process ID list";
+  const source = await readFile(supervisorFixture, "utf8");
+  const jobPids = source.match(/def job_pids\(\):([\s\S]*?)def active\(worker\):/);
+  assert.ok(jobPids?.[1].includes(`raise OSError("${message}")`));
+  assert.ok(supervisor.windowsMetadataSupervisor.includes(`error.args == ("${message}",)`));
+});
+
 test("Windows supervisor polls access-denied and incomplete Job snapshots within existing bounds", () => {
   const result = spawnSync(supervisorCommand(), ["-I", "-B", "-c", `
 import ctypes, sys
@@ -635,9 +643,11 @@ test("supervisor failures distinguish spawn, helper exit and watchdog without le
   });
   const failed = await run(() => {
     const proc = child();
-    queueMicrotask(() => {
+    queueMicrotask(async () => {
+      const drained = Promise.all([once(proc.stderr, "end"), once(proc.stdout, "end")]);
       proc.stderr.end("secret".repeat(10000));
       proc.stdout.end(JSON.stringify({ error: "OSError", winerror: 5 }));
+      await drained;
       proc.emit("close", 1, null);
     });
     return proc;
