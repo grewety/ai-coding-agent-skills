@@ -1,5 +1,21 @@
 # Herdr observation example
 
+## Quiet Driver launches
+
+For every authorized Windows Core Driver launch require `hc run --bg` with
+`--no-parent --no-notify` before the child command. On both hosts launch raw
+Codex Drivers with `-c tui.notifications=false`, including plain exec turns.
+
+On POSIX use `herdr tab create --no-focus` with the verified Driver cwd.
+Focus control alone leaves sound and toast settings unchanged. In a separate
+Driver configuration mute agent sounds under `[ui.sound.agents]` and disable
+toasts under `[ui.toast]`. Verify the installed settings and test a background
+turn stop for silence and unchanged focus. Keep the Supervisor unmuted for
+numbered governance Decision Cards requiring input. If settings would affect
+both sessions, require an isolated Driver instance or stop.
+
+## Host verification
+
 Use an operator-approved Herdr instance on the intended host for read-only observation. Confirm these CLI and server forms with local help and a controlled fixture. Qualify the terminal adapter and the one-shot scheduler independently before dispatch.
 
 ## Native Windows PowerShell
@@ -52,7 +68,7 @@ when accepting input. Terminal-address observations alone carry no phase
 delivery authority.
 
 For a separately authorized disposable pilot, use `hc.exe run --bg --name
-<unique-name> --cwd <scratch> --no-notify -- pwsh -NoProfile -File <script>`
+<unique-name> --cwd <scratch> --no-parent --no-notify -- pwsh -NoProfile -File <script>`
 with private scratch under `$env:TEMP` or Windows local state. Establish
 readiness in the exact cwd before prompting. Arm
 `hc.exe wait <address> --output <marker> --timeout <seconds> --json` before

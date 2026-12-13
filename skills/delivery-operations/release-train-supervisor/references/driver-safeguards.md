@@ -19,6 +19,22 @@ unexpected `_meta/`, `AGENTS.md`, `.openspec.yaml` or `openspec/` changes.
 Block publication on any such change. Product review alone cannot establish
 store custody or authorize archive.
 
+## Operator attention
+
+On qualified Orca orchestration use `orca orchestration worker-start --from <supervisor_handle>`
+for coordinator-owned Drivers. Never substitute human-owned `orca terminal create`
+or `orca agent launch` tabs. Never mark Driver workspaces `--unread`.
+Only the Supervisor may notify the operator for a numbered governance Decision Card
+that needs input. Verify its dedicated workspace before setting
+`orca worktree set --worktree current --unread` and again before clearing
+with `--read` after resolution. Routine stops go to the Supervisor monitor.
+
+For every raw Codex Driver, insert the fixed `-c tui.notifications=false`
+before caller arguments after validating them with `codexArguments`. Keep
+the Windows restrictions on `--approve-for-me` and never use YOLO on Drivers.
+Require verified Driver-only suppression on hosts without argument passthrough.
+Follow the [Herdr launch rules](herdr.md#quiet-driver-launches) for both runtimes.
+
 ## Dispatch and retry
 
 The Supervisor owns the local request journal and qualifications. Use the same change, phase, linked worktree, runtime, request digest and grant throughout dispatch and retry.

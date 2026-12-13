@@ -6,6 +6,19 @@ The Supervisor logs safe, reversible decisions made within existing grants and
 runs a seven-question retrospective after every wave. See the
 [self-improvement loop](../skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md).
 
+## Quiet Driver launches
+
+Use coordinator-owned `worker-start` on qualified Orca. Never mark Driver
+workspaces unread. Only the Supervisor may alert the operator when a numbered
+governance Decision Card needs input. Clear its workspace marker on resolution.
+Keep routine completions in private handovers and monitor readbacks.
+
+Use `hc run --bg --no-parent --no-notify` on Windows Core and
+`herdr tab create --no-focus` with isolated Driver sound and toast settings on
+POSIX. Require `-c tui.notifications=false` for raw Codex Drivers across hosts.
+Follow the [Driver safeguards](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#operator-attention)
+before dispatch. Keep the Supervisor unmuted and global preferences unchanged.
+
 ## Dormant heartbeat and portfolio digest
 
 Run these examples from a selected vault with a private absolute
@@ -135,8 +148,8 @@ advisory evidence for the existing protected settlement procedure.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.25.0, wiki sync
-  is 1.18.0, and Supervisor is 1.16.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.26.0, wiki sync
+  is 1.18.0, and Supervisor is 1.17.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).

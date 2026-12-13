@@ -387,7 +387,7 @@ function stopScratchCore(core) {
   }
 }
 
-function invocation(request, exe, custody) {
+export function invocation(request, exe, custody) {
   const options = request.args ?? [];
   need(Array.isArray(options) && options.length <= 32 &&
     options.every(value => typeof value === "string" && value.length <= 512 && !control.test(value)),
@@ -399,11 +399,12 @@ function invocation(request, exe, custody) {
     const locked = request.profile === "test" ?
       ["-c", 'cli_auth_credentials_store="file"', "-s", "read-only", "-a", "never",
         "--disable", "shell_tool", "--disable", "hooks"] : [];
+    const argv = [exe, "--no-daemon", "-c", "tui.notifications=false", ...locked, ...codexOptions];
     if (request.route === "plain") {
-      return { route: "plain", argv: [exe, "--no-daemon", ...locked, ...codexOptions, "exec", "--ephemeral",
+      return { route: "plain", argv: [...argv, "exec", "--ephemeral",
         "--ignore-user-config", "--ignore-rules", "-"] };
     }
-    return { route: "integrated", argv: [exe, "--no-daemon", ...locked, ...codexOptions] };
+    return { route: "integrated", argv };
   }
   if (request.agent === "claude" && request.route === "plain") {
     return { route: "plain", argv: [exe, "-p", "--no-session-persistence", "--tools", "",

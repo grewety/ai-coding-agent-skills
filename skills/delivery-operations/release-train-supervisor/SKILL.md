@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.16.0
+version: 1.17.0
 ---
 
 # Supervise a release train
@@ -14,6 +14,13 @@ For zero-footprint forks, start in the wiki and follow
 [external store dispatch](references/driver-safeguards.md#external-store-dispatch)
 and [Wave-Train startup](references/wave-train.md#short-entry-startup).
 Pass `--store <id>` on every applicable OpenSpec command.
+
+Keep Drivers silent. Use coordinator-owned `worker-start` on qualified Orca,
+quiet Herdr launches and `-c tui.notifications=false` on raw Codex Drivers.
+Never mark Driver workspaces `--unread`. Only the Supervisor may alert the
+operator for a numbered governance Decision Card requiring input. On its
+verified Orca workspace use `orca worktree set --worktree current --unread`
+and clear with `--read` on resolution.
 
 ## Choose the entrypoint
 
