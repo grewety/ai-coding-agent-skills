@@ -78,7 +78,7 @@ export function starterDocuments() {
       "```dataview\nLIST FROM \"projects/wiki/briefs/now\"\n```",
       "```dataview\nLIST FROM \"projects/wiki/briefs/shipped\"\n```",
     ].join("\n\n")),
-    "docs/getting-started.md": text("# Getting started\n\nThis vault coordinates projects; each repository keeps its own OpenSpec records. Machine-local bindings stay private. Start with the level of automation you need.\n\n```mermaid\nflowchart LR\n  R[Product repository] --> W[Delivery wiki]\n  W --> P[Private local bindings]\n```\n\n```mermaid\nflowchart LR\n  I[Intent] --> B[Brief] --> S[OpenSpec plan] --> D[Delivery]\n```\n\n## Stage 1: One repository\n\nAsk your agent: Inspect this repository and propose an OpenSpec setup. Preview changes and obtain confirmation before writing.\n\n## Stage 2: Delivery wiki\n\nAsk your agent: Inspect the selected vault and repository, preview each root separately, and ask for confirmation before registering the project. Run `node scripts/wiki.mjs env-probe --json`, propose an edit to the private note body using the observed capabilities, and get my approval for the diff. Preserve the projects frontmatter and verify the note is ignored, untracked and free of links before writing. Run the offline checks and show `node scripts/wiki.mjs env-probe --report`.\n\n## Stage 3: Optional review\n\nAsk your agent: Inspect available reviewer options and propose qualification. Do not run external review or change profiles without separate authority.\n\n[Vault index](../index.md)"),
+    "docs/getting-started.md": text("# Getting started\n\nThis vault coordinates projects; each project keeps its OpenSpec records in the repository or a separate store. Machine-local bindings stay private. Start with the level of automation you need.\n\n```mermaid\nflowchart LR\n  R[Product repository] --> W[Delivery wiki]\n  W --> P[Private local bindings]\n```\n\n```mermaid\nflowchart LR\n  I[Intent] --> B[Brief] --> S[OpenSpec plan] --> D[Delivery]\n```\n\n## Stage 1: One repository\n\nAsk your agent: Inspect this repository and propose an OpenSpec setup. Preview changes and obtain confirmation before writing.\n\n## Stage 2: Delivery wiki\n\nAsk your agent: Inspect the selected vault and repository, preview each root separately, and ask for confirmation before registering the project. Run `node scripts/wiki.mjs env-probe --json`, propose an edit to the private note body using the observed capabilities, and get my approval for the diff. Preserve the projects frontmatter and verify the note is ignored, untracked and free of links before writing. Run the offline checks and show `node scripts/wiki.mjs env-probe --report`.\n\n## Stage 3: Optional review\n\nAsk your agent: Inspect available reviewer options and propose qualification. Do not run external review or change profiles without separate authority.\n\n[Vault index](../index.md)"),
   };
 }
 
@@ -131,10 +131,11 @@ three qualifying Later briefs by default. Dispatch still requires Supervisor adm
 
 Print an offline summary of shipped changes, measured ROI, budget, circuits
 and pending decisions. --write also saves the dated Markdown ledger in logs/.`,
-  "env-probe": `Usage: node scripts/wiki.mjs env-probe [--root <dir>] [--json | --report]
+  "env-probe": `Usage: node scripts/wiki.mjs env-probe [--root <dir>] [--project <slug> --openspec-store <id> [--openspec-store-root <dir>]] [--json | --report]
 
 Inspect the local vault and host offline, including optional Orca and Herdr workspace
 observations, Worktrunk and herdr-worktrunk discovery, and product worktree hints.
+Store flags preview a binding without writes. Select --project in a multi-project vault.
 Print a Configuration Overview Report by default
 or use --json for the versioned inventory. Keep output private because it includes local paths.`,
   init: `Usage:
@@ -142,7 +143,7 @@ or use --json for the versioned inventory. Keep output private because it includ
   node scripts/wiki.mjs init --root <git-vault> --confirm --preview-id <id>
 
 Preview initialization before writing. Existing conflicting files require reconciliation.`,
-  "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--repository-host <host>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
+  "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--repository-host <host>] [--openspec-store <id>] [--openspec-store-root <dir>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
   upgrade: `Usage:
   node scripts/wiki.mjs upgrade --root <git-vault> --dry-run [--establish-baseline]
   node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --confirm
@@ -348,6 +349,8 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
       repository: { type: "string" },
       "repository-root": { type: "string" },
       "repository-host": { type: "string" },
+      "openspec-store": { type: "string" },
+      "openspec-store-root": { type: "string" },
       confirm: { type: "boolean", default: false },
       online: { type: "boolean", default: false },
       slug: { type: "string" },

@@ -1,5 +1,26 @@
 # Driver safeguards
 
+## External store dispatch
+
+Root the Supervisor in the wiki. With separate setup authority, use
+`openspec store setup` outside the checkouts. Never use `openspec store bind`
+on a zero-footprint fork. Check the vault registration against the Git remote,
+the private root and exactly one matching `openspec store list --json` entry.
+Stop on disagreement or an unverified ID. Recheck before each dispatch.
+
+Launch the Driver in the fork's clean registered worktree. Include the verified
+ID and root in its private phase brief. Require `--store <id>` on each OpenSpec
+command, including those invoked through skills. Keep native tasks and archive
+in the store. A tool that requires in-repo records must stop.
+
+Under separate review authority, use `review-direct-worktree.mjs` with the
+product worktree and exact base and head. Check the PR diff and checkout for
+unexpected `_meta/`, `AGENTS.md`, `.openspec.yaml` or `openspec/` changes.
+Block publication on any such change. Product review alone cannot establish
+store custody or authorize archive.
+
+## Dispatch and retry
+
 The Supervisor owns the local request journal and qualifications. Use the same change, phase, linked worktree, runtime, request digest and grant throughout dispatch and retry.
 
 - Use `commandFor` in `scripts/orca-driver-adapter.mjs` for the established terminal route. Use `orchestrationStartFor` only when the exact Orca host qualifies `worker-start`. On an existing linked worktree, use `--agent` for a fresh terminal or the settled `--terminal` for reuse. Observe prior dispatch settlement and terminal and worktree ownership before supplying `reuse`. Retain the original request identity after any ambiguous submission. Use `orchestrationMailFor` to build literal reply or send arguments from the qualified Run and binding. A question reply carries the original message ID.

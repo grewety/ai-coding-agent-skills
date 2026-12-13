@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Coordinate forks without product-side delivery files. `wiki-delivery-sync`
+  1.18.0 resolves external OpenSpec stores and `release-train-supervisor`
+  1.16.0 documents dispatch and review in `delivery-operations` 1.25.0.
+
 - Reject unsafe drift summaries and quote checked findings in Later briefs.
   `wiki-delivery-sync` 1.17.1 and `release-train-supervisor` 1.15.1
   (`delivery-operations` 1.24.1) clarify audit activation and how to cite missing behavior.
