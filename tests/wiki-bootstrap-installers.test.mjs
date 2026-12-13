@@ -19,6 +19,69 @@ const run = promisify(execFile);
 const zip = "delivery-wiki-starter.zip";
 const skillPath = "skills/delivery-operations/wiki-delivery-sync";
 const canonical = path.join(root, skillPath, "scripts/wiki.mjs");
+
+test("Hindsight starter and upgrade keep tools opt-in and private notes local", async t => {
+  const { initVault, upgradeVault, hindsightSnippet } = await import(pathToFileURL(path.join(root, skillPath, "scripts/scaffold.mjs")));
+  const vault = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-memory-"));
+  t.after(() => rm(vault, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
+  await run("git", ["init", "-q", vault]);
+  const { previewId } = initVault(vault, { dryRun: true });
+  initVault(vault, { confirm: true, previewId });
+  const local = path.join(vault, "_meta/local.md");
+  const original = await readFile(local, "utf8");
+  assert.match(original, /Hindsight/);
+  assert.match(await readFile(path.join(vault, "AGENTS.md"), "utf8"), /Hindsight/);
+  await run("git", ["-C", vault, "check-ignore", ".agents/plugins/local-memory/.mcp.json"]);
+  const custom = original + "\nLocal preferences\n";
+  await writeFile(local, custom);
+  const preview = upgradeVault(vault, { dryRun: true });
+  assert.equal(preview.hindsightNotice, undefined);
+  upgradeVault(vault, { confirm: true, previewId: preview.previewId });
+  const before = await inventory(vault);
+  const snippet = hindsightSnippet(vault, "supervisor");
+  assert.equal(snippet.memory_mode, "tools");
+  assert.equal(snippet.auto_recall, false);
+  assert.equal(snippet.auto_retain, false);
+  assert.equal(snippet.mcpServers.hindsight.url, "<hindsight-origin>/mcp/");
+  assert.equal(snippet.mcpServers.hindsight.headers["X-Bank-Id"], "wiki-shared");
+  const { claudeCode, antigravity, codex, hermes } = snippet.hosts;
+  assert.equal(claudeCode.mcpServers.hindsight.headers.Authorization, "Bearer ${HINDSIGHT_API_KEY}");
+  assert.deepEqual(claudeCode.mcpServers.hindsight, { type: "http", ...snippet.mcpServers.hindsight });
+  assert.deepEqual(antigravity.mcpServers.hindsight, snippet.mcpServers.hindsight);
+  assert.deepEqual(hermes.mcp_servers.hindsight, snippet.mcpServers.hindsight);
+  assert.match(codex, /^\[mcp_servers\.hindsight\]\nurl = "<hindsight-origin>\/mcp\/"/);
+  assert.match(codex, /http_headers = .*"X-Bank-Id" = "wiki-shared"/);
+  assert.throws(() => hindsightSnippet(vault, "supervisor", "alpha"));
+  for (const role of [undefined, "driver", "reviewer", "honcho", "agy", "unknown", "toString"]) {
+    assert.throws(() => hindsightSnippet(vault, role), /role/);
+  }
+  assert.equal(await readFile(local, "utf8"), custom);
+  assert.deepEqual(await inventory(vault), before);
+  const ignore = path.join(vault, ".gitignore");
+  const legacy = (await readFile(ignore, "utf8")).replace("/.agents/plugins/local-memory/", "");
+  await writeFile(ignore, legacy);
+  const upgrade = upgradeVault(vault, { dryRun: true });
+  assert.match(upgrade.hindsightNotice, /\/\.agents\/plugins\/local-memory\//);
+  assert.equal(await readFile(ignore, "utf8"), legacy);
+  await rm(ignore);
+  if (isWindows) {
+    await symlink(path.join(vault, "docs"), ignore, "junction");
+  } else {
+    await symlink(local, ignore, "file");
+  }
+  for (const replaceRuntime of [false, true]) {
+    const linked = upgradeVault(vault, { dryRun: true, replaceRuntime, reportConflicts: true });
+    assert.match(linked.hindsightNotice, /\/\.agents\/plugins\/local-memory\//);
+    assert.ok(linked.conflicts.some(message => message.includes(".gitignore")));
+    assert.equal(linked.previewId, null);
+  }
+  for (const name of ["repository-local", "vault-local", "vault-agents", "repository-agents"]) {
+    assert.match(await readFile(path.join(root, skillPath, "templates", name + ".md"), "utf8"), /Hindsight/);
+  }
+  for (const host of ["agy", "Hermes", "Claude Code", "Codex"]) {
+    assert.ok((await readFile(path.join(root, skillPath, "references/local-environment-onboarding.md"), "utf8")).includes(host));
+  }
+});
 const bootstrap = path.join(root, skillPath, "scripts/bootstrap.mjs");
 const isWindows = process.platform === "win32";
 const shell = !isWindows && spawnSync("sh", ["-c", ":"], { stdio: "ignore" }).status === 0;
@@ -98,7 +161,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.25\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.26\.0\s*$/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*env-probe.*doctor.*reconcile.*view.*brief-claim/);
   for (const command of ["project-add", "env-probe"]) {
     assert.match((await cli(command, "--help")).stdout, /--openspec-store <id>.*--openspec-store-root <dir>/);

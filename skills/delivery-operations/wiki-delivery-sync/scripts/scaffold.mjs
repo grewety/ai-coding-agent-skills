@@ -19,8 +19,73 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.25.0";
+const skillVersion = "1.26.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+// Return a private setup example only. Never read credentials or install a client plugin.
+export function hindsightSnippet(root, role, project) {
+  if (role !== "pairing" && role !== "supervisor") throw new Error("Unsupported memory role");
+  root = verifyRoot(root);
+  let target = root;
+  const headers = { Authorization: "Bearer ${HINDSIGHT_API_KEY}" };
+  let url = "<hindsight-origin>/mcp/";
+  privateSafe(root);
+  let bindings;
+  try {
+    bindings = readBindings(readFileSync(safeTarget(root, "_meta/local.md"), "utf8"), root);
+  } catch {
+    // JSON parser diagnostics can quote private note contents.
+    throw new Error("Cannot verify private wiki bindings");
+  }
+  if (role === "supervisor") {
+    if (project !== undefined || !nodeInfo(safeTarget(root, "projects/wiki/PROJECT.md"))?.isFile()) {
+      throw new Error("Supervisor requires wiki scope");
+    }
+    headers["X-Bank-Id"] = "wiki-shared";
+  } else {
+    const selected = bindings.find(entry => entry.project_key === project);
+    if (!selected) throw new Error("Select a bound project");
+    const slug = entry => entry.repository.split("/")[1].toLowerCase();
+    const bank = slug(selected);
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(bank) || bank === "wiki-shared" ||
+        bindings.some(entry => entry !== selected && slug(entry) === bank)) {
+      throw new Error("Unsafe or ambiguous memory bank");
+    }
+    const profile = safeTarget(root, selected.project_path + "/PROJECT.md");
+    if (projectRepository(parseFrontmatter(readFileSync(profile, "utf8")).data, project) !== selected.repository) {
+      throw new Error("Project identity mismatch");
+    }
+    target = verifiedProjectBinding(root, {
+      project, repository: selected.repository, repositoryRoot: selected.repository_root,
+      repositoryHost: selected.repository_host,
+    }).repository_root;
+    url += bank + "/";
+  }
+  const directory = ".agents/plugins/local-memory";
+  const tracked = git(target, ["ls-files", "--stage", "--", directory]);
+  const ignored = git(target, ["check-ignore", "--quiet", "--", directory + "/"]);
+  if (tracked.status !== 0 || tracked.stdout || ignored.status !== 0) throw new Error("Memory directory must be ignored and untracked");
+  for (const name of ["mcp_config.json", ".mcp.json", "config.toml", "config.yaml"]) {
+    privateSafe(target, directory + "/" + name);
+  }
+  const codex = [
+    "[mcp_servers.hindsight]",
+    `url = "${url}"`,
+    'bearer_token_env_var = "HINDSIGHT_API_KEY"',
+  ];
+  if (role === "supervisor") codex.push('http_headers = { "X-Bank-Id" = "wiki-shared" }');
+  return {
+    memory_mode: "tools", auto_recall: false, auto_retain: false,
+    mcpServers: { hindsight: { url, headers } },
+    hosts: {
+      claudeCode: { mcpServers: { hindsight: { type: "http", url, headers } } },
+      antigravity: { mcpServers: { hindsight: { url, headers } } },
+      codex: codex.join("\n"),
+      hermes: { mcp_servers: { hindsight: { url, headers } } },
+    },
+  };
+}
+
 export function starterFiles() {
   const files = {
     ...starterDocuments(),
@@ -406,7 +471,7 @@ function previewInit(root, { skipHooks = false, initialProject } = {}) {
     const original = readFileSync(ignore);
     ignoreSha256 = hash(original);
     const old = original.toString("utf8");
-    const required = ["/_meta/local.md", "/_meta/.local-tmp-*", "/.obsidian/", "/.wiki.lock", "/.wiki-scaffold.lock"];
+    const required = files[".gitignore"].toString("utf8").trimEnd().split("\n");
     const missing = required.filter((line) => !old.split(/\r?\n/).includes(line));
     files[".gitignore"] = text(old + (old && !old.endsWith("\n") ? "\n" : "") + missing.join("\n"));
   }
@@ -424,7 +489,10 @@ function previewInit(root, { skipHooks = false, initialProject } = {}) {
       Object.assign(files, projectFiles);
       bindings.push(binding);
     }
-    files["_meta/local.md"] = text(`---\nprojects: ${JSON.stringify(bindings)}\n---\n\n# Private bindings`);
+    files["_meta/local.md"] = text(`---\nprojects: ${JSON.stringify(bindings)}\n---\n\n# Private bindings
+
+Optional Hindsight is off. Only a wiki Supervisor may use <hindsight-origin>/mcp/ with X-Bank-Id: wiki-shared.
+Keep the credential in a local secret store. Use explicit tools only, with automatic recall and retention off.`);
   } else if (initialProject) throw new Error("Existing private bindings require a separate project registration");
   // Initialization never replaces unrelated pre-existing content; an incomplete .gitignore requires manual merge.
   const expectedChanges = inspect(root, files);
@@ -564,6 +632,19 @@ function applyLifecycle(root, options, hooks, operation) {
   const recordPath = baselineAction ? `${baselineDir}/${Object.keys(history).length + 1}.json` : null;
   const result = { dryRun, baseline, conflicts, previewId, baselineAction,
     recordPath, changes: establish ? [] : changes, ...(baselineAction ? { customizations } : {}) };
+  if (operation !== "adopt") {
+    const rule = "/.agents/plugins/local-memory/";
+    let covered = false;
+    try {
+      const ignore = safeTarget(root, ".gitignore");
+      covered = nodeInfo(ignore)?.isFile() && readFileSync(ignore, "utf8").split(/\r?\n/).includes(rule);
+    } catch {
+      // Preserve baseline conflicts and preview output for unsafe or unreadable paths.
+    }
+    if (!covered) {
+      result.hindsightNotice = `Before opting into Hindsight, review and add ${rule} to .gitignore or local Git excludes. Verify ignored and untracked status.`;
+    }
+  }
   if (dryRun && (reportConflicts || preview.runtimeVerified)) return result;
   if (conflicts.length) throw new Error(`${conflicts.join("; ")}. Reconcile manually and preview again.`);
   const confirmation = establish ? options.confirmEstablishment : options.confirm;
