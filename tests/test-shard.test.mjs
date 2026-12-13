@@ -11,7 +11,8 @@ import {
   blacksmithWindowsReplayCeilings, estimateShardFileDuration as shardDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
 import {
-  estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings, runFixtureWorkers, runTestFiles,
+  estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings, regularFile,
+  runFixtureWorkers, runTestFiles,
 } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { buildWindowsReviewFixture, prewarmWindowsReviewFixture, publishWindowsReviewFixture } from "./review-direct-fixture.mjs";
@@ -998,10 +999,16 @@ test("Windows shell fallback appends usr/bin then bin only when each supplies sh
 
 test("direct Windows fixtures find Git sh while explicit PATH overrides stay isolated", {
   skip: process.platform !== "win32" && "requires Git for Windows",
-}, () => {
+}, t => {
   const git = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
   equal(git.status, 0, git.stderr);
-  const cmd = path.resolve(git.stdout.trim(), "../../..", "cmd");
+  const root = path.resolve(git.stdout.trim(), "../../..");
+  const cmd = path.join(root, "cmd");
+  if (!regularFile(path.join(cmd, "git.exe")) ||
+      (!regularFile(path.join(root, "usr", "bin", "sh.exe")) && !regularFile(path.join(root, "bin", "sh.exe")))) {
+    t.skip("requires standard Git for Windows layout");
+    return;
+  }
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
   env.Path = cmd;
