@@ -4,13 +4,18 @@
 
 ### Requirement: Cross-fork snapshot identity
 
-The read-only snapshot CLI SHALL distinguish the PR base repository from its head repository, retain available fork and head identity and bind observations to the exact PR head without changing existing snapshot states. It SHALL apply maintainer waiting and advice exceptions only for cross-fork or explicitly external observations, preserving same-repository operator behavior.
+The read-only snapshot CLI SHALL distinguish base and head repositories, retain available fork and head identity and bind evidence to the exact PR head. It SHALL accept `--merge-authority <operator|external>` and apply waiting and advice exceptions only under effective external authority, preserving the existing seven states.
 
 #### Scenario: Observe a fork head
 - **WHEN** an upstream PR references a contributor fork with a differently owned branch
 - **THEN** the snapshot reads the PR, commits, checks, review threads and Actions runs against the upstream base repository and binds CI evidence to the observed head SHA
 - **AND** the output exposes baseRepository and headRepository separately and a boolean isCrossFork that is true when their repository identities differ
-- **AND** either isCrossFork true or explicit `--merge-authority external` selects external waiting and advice rules
+- **AND** omitted authority defaults to external when isCrossFork is true and operator otherwise
+
+#### Scenario: Explicit authority takes precedence
+- **WHEN** a maintainer passes `--merge-authority operator` on a cross-fork PR
+- **THEN** the CLI preserves isCrossFork true and standard operator BLOCKED classification and rerun and reopen advice without setting maintainerWait true
+- **AND** explicit `--merge-authority external` selects external rules even on a same-repository PR
 
 #### Scenario: Conflicting evidence
 - **WHEN** only unrelated fork runs or evidence for a different revision are available
@@ -35,13 +40,13 @@ The CLI SHALL report one state from the evidence. It SHALL evaluate definitive C
 #### Scenario: All failed jobs in a run failed to acquire a runner
 
 - **WHEN** failed or cancelled jobs have empty step lists and GitHub runner-acquisition failure annotations and there is no competing failure or active work
-- **THEN** the snapshot reports `RUNNER_OUTAGE_RERUNNABLE` and, only for same-repository operator observations, includes literal `gh run rerun <id> --failed` advice for each affected run
+- **THEN** the snapshot reports `RUNNER_OUTAGE_RERUNNABLE` and, only under effective operator authority, includes literal `gh run rerun <id> --failed` advice for each affected run
 
 #### Scenario: A verification aggregate fails after a runner acquisition outage
 
 - **WHEN** a single failed job whose Actions name exactly matches the case-sensitive string `verify` in a run has one or more failed or cancelled siblings with empty steps and bound GitHub Actions runner-acquisition failure annotations
 - **AND** all other job and check failures are accounted for by verified runner outages or their affected aggregates, and no active work or unresolved threads take precedence
-- **THEN** the snapshot reports `RUNNER_OUTAGE_RERUNNABLE` with the run ID, the verified outage jobs and, only for same-repository operator observations, literal `gh run rerun <id> --failed` advice for each affected run
+- **THEN** the snapshot reports `RUNNER_OUTAGE_RERUNNABLE` with the run ID, the verified outage jobs and, only under effective operator authority, literal `gh run rerun <id> --failed` advice for each affected run
 
 #### Scenario: Actions reports service degradation
 
@@ -95,14 +100,14 @@ The CLI SHALL report one state from the evidence. It SHALL evaluate definitive C
 - **THEN** the snapshot reports `RUNNING` with the check names and statuses in `activeChecks` and an empty `jobs` array
 
 #### Scenario: Maintainer approval gates a workflow
-- **WHEN** a cross-fork PR or an observation with `--merge-authority external` has a check run or workflow awaiting maintainer approval with conclusion ACTION_REQUIRED
-- **THEN** the CLI treats that gate as waiting, reports RUNNING with an explicit maintainer wait when no higher-priority finding applies and assigns no contributor failure or fix advice for the gate
+- **WHEN** under effective external authority a check run or workflow awaits maintainer approval with conclusion ACTION_REQUIRED
+- **THEN** absent higher-priority findings the CLI reports RUNNING with `"maintainerWait": true` and `"maintainerWaitReason": "action_required"` and assigns no contributor failure or fix advice for the gate
 - **AND** independent definitive CI failures retain precedence
 
 #### Scenario: Review blocks an otherwise successful external PR
-- **WHEN** only maintainer review blocks an external or cross-fork PR with mergeStateStatus BLOCKED
-- **THEN** the snapshot preserves BLOCKED and reports RUNNING with an explicit maintainer wait so Supervisor can hand off without polling for CLEAN
+- **WHEN** under effective external authority only maintainer review blocks an otherwise successful PR with mergeStateStatus BLOCKED
+- **THEN** the snapshot preserves BLOCKED and reports RUNNING with `"maintainerWait": true` and `"maintainerWaitReason": "review_blocked"` so Supervisor can hand off without polling for CLEAN
 
 #### Scenario: Upstream recovery requires maintainer authority
-- **WHEN** a cross-fork or explicitly external observation establishes RUNNER_OUTAGE_RERUNNABLE or WEBHOOK_MISSING_REOPENABLE
-- **THEN** the snapshot retains the observed state and evidence but withholds rerun commands and PR reopen advice even when the caller supplied no explicit authority for a cross-fork PR
+- **WHEN** an observation under effective external authority establishes RUNNER_OUTAGE_RERUNNABLE or WEBHOOK_MISSING_REOPENABLE
+- **THEN** the snapshot retains the observed state and evidence but withholds rerun commands and PR reopen advice

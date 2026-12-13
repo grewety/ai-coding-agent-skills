@@ -45,7 +45,7 @@ The wiki SHALL enforce global change_id uniqueness including monthly shipment di
 - **AND** depends_on remains unsatisfied and any duplicate copy fails validation
 
 #### Scenario: Resume the same PR
-- **WHEN** maintainers request changes or rebase
+- **WHEN** maintainers request changes or a rebase, or a required upstream check fails on contributed_commit
 - **THEN** moving to now preserves upstream_pr, sets lane to now and status to active and removes contributed_date and contributed_commit
 - **AND** resubmission requires a fresh contributed_date and contributed_commit matching the newly submitted head
 
@@ -55,12 +55,14 @@ The wiki SHALL enforce global change_id uniqueness including monthly shipment di
 
 #### Scenario: Validate contribution fields by lane
 - **WHEN** wiki-check scans the vault
-- **THEN** it requires status contributed, upstream_pr, contributed_date and contributed_commit in contributed and accepts optional valid upstream_pr in now and parked
+- **THEN** it requires and validates status contributed, upstream_pr, contributed_date and contributed_commit in briefs/contributed/
+- **AND** upstream_pr is optional in briefs/now/, briefs/parked/ and briefs/shipped/YYYY-MM/ and forbidden in briefs/next/ and briefs/later/
+- **AND** wherever present, upstream_pr must be a portable HTTPS pull request URL matching upstream_repository
 - **AND** it rejects status contributed or either contribution date or commit field in every other lane
 
 #### Scenario: Ship after integration
 - **WHEN** upstream merge, integration evidence, receipt and sibling-store archive are verified
-- **THEN** brief-ship moves the contribution to shipped/YYYY-MM/ with shipped status and the integrated commit, removes contributed_date and contributed_commit and releases dependencies
+- **THEN** brief-ship moves the contribution to shipped/YYYY-MM/ with shipped status and the integrated commit, preserves upstream_pr, removes contributed_date and contributed_commit and releases dependencies
 - **AND** ordinary brief-move cannot bypass shipment checks
 
 #### Scenario: Upstream rewrites commit history
@@ -75,6 +77,12 @@ Reconcile and doctor SHALL avoid missing-worktree and fork-PR drift findings for
 - **WHEN** online inspection reads the bound upstream PR and target branch for an external project
 - **THEN** it reports MERGED, CLOSED or CHANGES_REQUESTED when observed and assesses target CI on upstream
 - **AND** unavailable or inconsistent evidence cannot advance the lane
+
+#### Scenario: A required check fails after handoff
+- **WHEN** reconcile --online or doctor --online inspects upstream_pr for a waiting contribution
+- **THEN** each SHALL verify that the PR head equals contributed_commit and inspect required checks on that exact SHA separately from upstream target branch CI
+- **AND** a failed required check on that head produces a resume-required finding recommending contributed to now even if target CI is green, without moving the brief
+- **AND** a changed head is reported as drift without attributing another revision's checks to the submitted commit
 
 ### Requirement: Supervisor submission boundary
 
@@ -94,6 +102,7 @@ Supervisor and Wave-Train SHALL separate external submission from operator integ
 #### Scenario: Maintainers control the remaining work
 - **WHEN** minimum evidence passes and upstream workflows are pending, require maintainer approval via ACTION_REQUIRED or mergeStateStatus is BLOCKED awaiting review
 - **THEN** those conditions permit handoff without waiting for CLEAN
+- **AND** given passing handoff evidence, Supervisor treats RUNNING with maintainerWait true as eligible, stops polling and coordinates the authorized now to contributed move
 
 #### Scenario: A required upstream check fails
 - **WHEN** any required upstream check is red, even alongside pending or maintainer-gated work
