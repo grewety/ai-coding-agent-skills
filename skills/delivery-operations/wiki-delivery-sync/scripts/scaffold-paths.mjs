@@ -104,9 +104,10 @@ function checkStorePath(root, ...parents) {
   }
   for (const parent of parents) {
     if (!parent) continue;
-    const relative = path.relative(parent, root);
-    if (!relative || (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..")) {
-      throw new Error("OpenSpec store root collides with repository or vault");
+    for (const relative of [path.relative(parent, root), path.relative(root, parent)]) {
+      if (!relative || (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..")) {
+        throw new Error("OpenSpec store root collides with repository or vault");
+      }
     }
   }
 }
@@ -142,15 +143,11 @@ export function resolveStore(vault, profile, binding, runner = listStores) {
   checkStorePath(canonical, repositoryRoot, realpathSync.native(vault));
   const file = safeTarget(canonical, ".openspec-store/store.yaml");
   const info = nodeInfo(file);
-  if (info) {
-    if (!info.isFile() || info.size > 65536) throw new Error("Invalid OpenSpec store metadata");
-    const ids = readText(file).split(/\r?\n/).filter(line => /^\s*["']?id["']?\s*:/.test(line));
-    if (ids.length) {
-      const match = /^\s*["']?id["']?\s*:\s*(["']?)([a-z0-9-]+)\1\s*(?:#.*)?$/.exec(ids[0]);
-      if (ids.length !== 1 || !match || (id && match[2] !== id)) throw new Error("OpenSpec store metadata ID mismatch");
-      validateStoreId(match[2]);
-    }
-  }
+  if (!info?.isFile() || info.size > 65536) throw new Error("Invalid OpenSpec store metadata");
+  const ids = readText(file).split(/\r?\n/).filter(line => /^\s*["']?id["']?\s*:/.test(line));
+  const match = ids.length === 1 ? /^\s*["']?id["']?\s*:\s*(["']?)([a-z0-9-]+)\1\s*(?:#.*)?$/.exec(ids[0]) : null;
+  if (!match || (id && match[2] !== id)) throw new Error("OpenSpec store metadata ID mismatch");
+  validateStoreId(match[2]);
   return { ...settings, openspecStoreRoot: canonical };
 }
 

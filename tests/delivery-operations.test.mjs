@@ -226,6 +226,8 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
   await t.test("external store headroom measures untracked store specs", async t => {
     const { primary, portfolio } = await portfolioFixture(t);
     const store = path.join(path.dirname(primary), "store");
+    await mkdir(path.join(store, ".openspec-store"), { recursive: true });
+    await write(store, ".openspec-store/store.yaml", "version: 1\nid: fork\n");
     await mkdir(path.join(store, "openspec/specs/billing"), { recursive: true });
     await write(store, "openspec/specs/billing/spec.md", " ".repeat(43000));
     const local = await read(primary, privateNote);
@@ -1662,6 +1664,13 @@ fixtureTest("starter vault initializes and registers two isolated repositories",
     const entry = { id: "fork", root: store };
     const lookup = (stores, status = 0) => resolveStore(vault, { openspec_store: "fork" }, binding,
       () => ({ status, stdout: JSON.stringify({ stores, status: [] }) }));
+    assert.throws(() => lookup([entry]), /Invalid OpenSpec store metadata/);
+    assert.throws(() => lookup([{ ...entry, root }]), /collides/);
+    for (const fields of ["", "id: fork\nid: fork\n"]) {
+      await write(store, ".openspec-store/store.yaml", "version: 1\n" + fields);
+      assert.throws(() => lookup([entry]), /ID mismatch/);
+    }
+    await write(store, ".openspec-store/store.yaml", "version: 1\nid: fork\n");
     assert.equal(lookup([entry]).openspecStoreRoot, store);
     assert.throws(() => lookup([entry], 1), /Cannot resolve/);
     for (const rows of [[], [entry, entry], [{ ...entry, root: repo }], [{ ...entry, root: link }]]) assert.throws(() => lookup(rows));

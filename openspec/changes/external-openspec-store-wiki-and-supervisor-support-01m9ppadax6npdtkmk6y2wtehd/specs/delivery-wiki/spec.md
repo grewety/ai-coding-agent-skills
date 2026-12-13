@@ -1,7 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: External OpenSpec evidence
-The wiki SHALL resolve a portable store ID through a verified private root or a unique local registry entry. It SHALL reject conflicting identities, linked paths and stores inside the product or vault.
+The wiki SHALL resolve a portable store ID through a verified private root or a unique local registry entry. Both paths SHALL require exactly one valid `id` in `.openspec-store/store.yaml` matching any configured `openspec_store`. The wiki SHALL reject linked paths and stores that equal, contain or sit inside the product or vault.
+
+#### Scenario: Missing store metadata
+- **WHEN** the selected store directory exists but lacks `.openspec-store/store.yaml`
+- **THEN** the wiki rejects the store before reading delivery evidence
 
 #### Scenario: Fork work starts before planning
 - **WHEN** a verified worktree has no corresponding change in the external store

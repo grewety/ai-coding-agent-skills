@@ -640,6 +640,8 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
   await t.test("external store separates clean product worktrees from proposal and capability evidence", async t => {
     const { root, vault, repo } = await repoPair(t);
     const store = path.join(root, "store");
+    await mkdir(path.join(store, ".openspec-store"), { recursive: true });
+    await write(store, ".openspec-store/store.yaml", "version: 1\nid: fork-one\n");
     await mkdir(path.join(store, "openspec/specs"), { recursive: true });
     const { initVault } = await loadWiki("scaffold");
     const { lintNextBriefs } = await loadWiki("wiki-overlap");

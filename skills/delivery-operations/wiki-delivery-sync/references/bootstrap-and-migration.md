@@ -13,8 +13,11 @@ A new PROJECT.md records the public ID. Reconcile existing profiles manually
 before adding a public ID. A private-only ID also selects external mode.
 The ignored vault note holds the ID and optional absolute store root in the
 project entry. Matching IDs are mandatory. The explicit directory takes precedence
-over registry lookup. Reject links, repository or vault descendants, metadata ID
-mismatches and missing or duplicate registry matches. Keep the root private.
+over registry lookup. For stores created with `openspec store setup` or registered
+with `openspec store register`, both paths require `.openspec-store/store.yaml`
+with exactly one valid `id` matching any configured `openspec_store`. Reject links
+and roots that equal, contain or sit inside the repository or vault. Registry
+lookup requires exactly one match. Keep the root private.
 
 Use `openspec_mode: external-store` to declare this posture explicitly and
 supply an ID or private root. Omit store fields for the default `in-repo` mode.
