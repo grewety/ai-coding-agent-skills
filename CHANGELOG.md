@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Autonomous Implementation Review 0.38.25 (autonomous-orchestration 1.28.25)
+  rechecks incomplete Windows Job snapshots within existing deadlines and
+  reports bounded helper failure details for native CLI probes.
 - Check Windows and macOS suite calibration before CI. Wiki delivery sync
   1.23.0 (delivery-operations 1.30.0) ignores probe-only claim scaffolds
   for solo operators, recognizes inline external tags and validates recap paths.

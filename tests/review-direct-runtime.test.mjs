@@ -10,7 +10,7 @@ import * as preflight from "../skills/autonomous-ai-agents/autonomous-implementa
 import * as runtime from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { directPacketPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import childProcess, { spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { chmodSync, realpathSync } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -436,14 +436,30 @@ test("native supervisor captures success, settles timeout, and rejects descendan
   assert.equal(descendant.quiescent, true);
 });
 
-test("Windows supervisor polls access-denied Job members and terminates persistent descendants", () => {
+test("Windows metadata adapter matches the shared Job enumeration exception exactly", async () => {
+  const message = "Incomplete Windows Job process ID list";
+  const source = await readFile(supervisorFixture, "utf8");
+  const jobPids = source.match(/def job_pids\(\):([\s\S]*?)def active\(worker\):/);
+  assert.ok(jobPids?.[1].includes(`raise OSError("${message}")`));
+  assert.ok(supervisor.windowsMetadataSupervisor.includes(`error.args == ("${message}",)`));
+});
+
+test("Windows supervisor polls access-denied and incomplete Job snapshots within existing bounds", () => {
   const result = spawnSync(supervisorCommand(), ["-I", "-B", "-c", `
-import ctypes, runpy, sys
+import ctypes, sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-windows_run = runpy.run_path(sys.argv[1])["windows_run"]
-for persistent in (False, True):
+def win_error(code):
+    error = OSError()
+    error.winerror = code
+    return error
+
+adapter = {"__name__": "fixture"}
+exec(sys.argv[2], adapter)
+windows_run = adapter["load_supervisor"](sys.argv[1]).windows_run
+for mode in ("denied", "persistent", "partial", "overflow", "uncertain", "second", "fatal"):
+    persistent = mode in ("persistent", "uncertain")
     kernel = Mock()
     kernel.CreateJobObjectW.return_value = 1
     terminated = []
@@ -452,8 +468,20 @@ for persistent in (False, True):
 
     def query(job, kind, output, size, returned_size):
         assert job == 1 and kind == 3
+        if mode == "fatal":
+            raise OSError("Unrelated Job failure")
         present = not terminated and (persistent or not kernel.OpenProcess.called)
         members = output._obj
+        if mode in ("partial", "overflow", "uncertain", "second"):
+            attempt = kernel.QueryInformationJobObject.call_count
+            if mode == "overflow" and attempt == 1:
+                return False
+            if mode == "second" and attempt == 1:
+                members.assigned = members.returned = 1
+                members.pids[0] = descendant
+            elif persistent or attempt == (2 if mode == "second" else 1):
+                members.assigned = 1
+            return True
         members.assigned = members.returned = int(present)
         members.pids[0] = descendant
         return True
@@ -474,26 +502,33 @@ for persistent in (False, True):
     captured = ({"stdout": "", "stderr": ""}, [], SimpleNamespace(is_set=lambda: False))
     with patch.dict(sys.modules, {"_winapi": SimpleNamespace(CreateProcess=Mock())}), \\
          patch.object(ctypes, "WinDLL", return_value=kernel, create=True), \\
-         patch.object(ctypes, "get_last_error", return_value=5, create=True), \\
-         patch.object(ctypes, "WinError", side_effect=OSError, create=True), \\
+         patch.object(ctypes, "get_last_error", return_value={"overflow": 234, "second": 87}.get(mode, 5), create=True), \\
+         patch.object(ctypes, "WinError", side_effect=win_error, create=True), \\
          patch.dict(windows_run.__globals__, {
              "start_worker": Mock(return_value=worker),
              "capture_pipes": Mock(return_value=captured),
              "time": SimpleNamespace(monotonic=lambda: now[0], sleep=advance),
          }):
-        result = windows_run({"timeoutMs": 1000}, canceled)
+        try:
+            result = windows_run({"timeoutMs": 1000}, canceled)
+        except OSError as error:
+            assert mode == "fatal" and str(error) == "Unrelated Job failure"
+            continue
+        assert mode != "fatal"
 
-    assert result["quiescent"] and result["code"] == 0, result
+    assert result["quiescent"] == (mode != "uncertain") and result["code"] == 0, result
     assert result["outcome"] == ("surviving-descendants" if persistent else "exit"), result
     if persistent:
-        assert kernel.OpenProcess.call_count > 1
+        if mode == "persistent":
+            assert kernel.OpenProcess.call_count > 1
         assert terminated == [0.250]
     else:
-        kernel.OpenProcess.assert_called_once_with(0x00101000, False, descendant)
+        if mode in ("denied", "second"):
+            kernel.OpenProcess.assert_called_once_with(0x00101000, False, descendant)
         kernel.TerminateJobObject.assert_not_called()
         assert now[0] > 0
     kernel.CloseHandle.assert_called_once_with(1)
-`, supervisorFixture], { encoding: "utf8", timeout: 10000 });
+`, supervisorFixture, supervisor.windowsMetadataSupervisor], { encoding: "utf8", timeout: 10000 });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
 });
 
@@ -597,6 +632,57 @@ test("strict proof rejects a weaker host pin", { skip: process.platform === "win
     assert.match((await runFixture(mismatch, "--prepare", ...mismatch.flags, ...mismatch.hostFlags)).error, /Host review proof level differs/);
   });
 
+test("supervisor failures distinguish spawn, helper exit and watchdog without leaking streams", async (t) => {
+  const run = (start) => superviseReview(process.execPath, { executable: process.execPath, args: [], env: {}, input: "" },
+    { cwd: process.cwd(), timeoutMs: 100 }, { start });
+  const missing = await run(() => { throw Object.assign(new Error("secret"), { code: "ENOENT" }); });
+  assert.equal(missing.diagnostic.cause, "spawn");
+  assert.equal(missing.diagnostic.error, "ENOENT");
+  const child = () => Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+  });
+  const failed = await run(() => {
+    const proc = child();
+    queueMicrotask(async () => {
+      const drained = Promise.all([once(proc.stderr, "end"), once(proc.stdout, "end")]);
+      proc.stderr.end("secret".repeat(10000));
+      proc.stdout.end(JSON.stringify({ error: "OSError", winerror: 5 }));
+      await drained;
+      proc.emit("close", 1, null);
+    });
+    return proc;
+  });
+  assert.equal(failed.outcome, "supervisor-failed");
+  assert.equal(failed.quiescent, false);
+  assert.deepEqual(failed.diagnostic, { cause: "helper-exit", status: 1, signal: null,
+    stderrBytes: 60000, error: "OSError", winerror: 5 });
+  assert.doesNotMatch(JSON.stringify([missing, failed]), /secret/);
+  for (const stream of ["stdout", "stderr"]) {
+    const broken = await run(() => {
+      const proc = child();
+      queueMicrotask(() => {
+        proc[stream].emit("error", new Error("secret"));
+        proc.emit("close", 0);
+      });
+      return proc;
+    });
+    assert.equal(broken.quiescent, false);
+    assert.equal(broken.diagnostic.cause, "helper-pipe");
+    assert.equal(broken.diagnostic.stream, stream);
+  }
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const hung = run(() => {
+    const proc = child();
+    proc.kill = (signal) => proc.emit("close", null, signal);
+    return proc;
+  });
+  t.mock.timers.tick(15100);
+  const timed = await hung;
+  assert.equal(timed.diagnostic.cause, "watchdog");
+  assert.equal(timed.diagnostic.signal, "SIGKILL");
+  assert.equal(timed.quiescent, false);
+});
+
 test("native metadata settlement failures report bounded telemetry", async (t) => {
   const f = await directFixture(t, "ok", { standalone: true });
   const config = directReviewHost(JSON.parse(await readFile(f.file("host.json"), "utf8")));
@@ -616,7 +702,8 @@ test("native metadata settlement failures report bounded telemetry", async (t) =
     [{ outcome: "exit", quiescent: true, code: 23, signal: null }, "outcome=exit, quiescent=true, code=23"],
     [{ outcome: "surviving-descendants", quiescent: false, code: null, signal: "SIGKILL" },
       "outcome=surviving-descendants, quiescent=false, code=null, signal=SIGKILL"],
-    ...malformed.map((fields) => [{ ...clean, ...fields }, "outcome=supervisor-failed, quiescent=false, code=null"]),
+    ...malformed.map((fields) => [{ ...clean, ...fields }, "outcome=supervisor-failed, quiescent=false, code=null" +
+      ', supervisor={"cause":"invalid-response","status":0,"signal":null,"stderrBytes":0}']),
   ];
   const stdoutByOption = { "--help": "untrusted fixture stdout", "--version": "2.1.332 (Claude Code)" };
   let failure;
@@ -636,6 +723,9 @@ test("native metadata settlement failures report bounded telemetry", async (t) =
       const option = argv.at(-1);
       if (Object.hasOwn(stdoutByOption, option)) probeDirectories.push(realpathSync.native(options.cwd));
       const help = option === "--help";
+      if (help && process.platform === "win32") {
+        assert.deepEqual(_args.slice(0, 4), ["-I", "-B", "-c", supervisor.windowsMetadataSupervisor]);
+      }
       const stdout = stdoutByOption[option] ?? "review-supervisor";
       const stderr = help ? "untrusted fixture stderr" : "";
       child.stdout.end(JSON.stringify({ ...(help ? failure : clean),
