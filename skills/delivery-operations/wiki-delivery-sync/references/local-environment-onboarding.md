@@ -1,5 +1,7 @@
 # Onboard a local delivery environment
 
+For an adopted project, declare a higher minimum on one line in root AGENTS.md, for example `<!-- openspec-minimum: 2.5.0 -->`. Verify PATH with `openspec version --json`. The first npm or standalone executable must satisfy both the pin and 2.4.1. Use `env-probe --online` only for authorized registry lookup. Rerun doctor and wave-plan --readiness-lint after operator remediation.
+
 ## OpenSpec 2.4.1 project settings
 
 Use OpenSpec 2.4.1 on Node 22.20.0+. Commit

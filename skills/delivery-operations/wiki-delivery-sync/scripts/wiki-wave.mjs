@@ -254,6 +254,13 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
       continue;
     }
     nextCount += next.length;
+    const prerequisite = options.prerequisites?.get(name);
+    if (prerequisite?.status === "fail") {
+      readiness.push({ project: name, type: "openspec_prerequisite", message: prerequisite.message });
+      for (const item of next) excluded.push({ brief: briefSummary(name, item),
+        blockers: [{ type: "openspec_prerequisite", detail: prerequisite.message }] });
+      continue;
+    }
     if (next.length && assessProject(root, name, next, eligible, excluded, options, claims)) shared = true;
   }
   let candidates = eligible;
@@ -297,6 +304,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
 
 export function waveHandover(result, recap) {
   const { recommendation, decouplingHints } = result;
+  const blockers = result.readiness?.filter(item => item.type === "openspec_prerequisite");
   const grouped = new Map();
   for (const { project, changeIds, coarsePath } of decouplingHints) {
     const key = JSON.stringify([project, [...changeIds].sort(), coarsePath]);
@@ -315,6 +323,7 @@ export function waveHandover(result, recap) {
   return {
     schema_version: 1,
     project: result.project,
+    ...(blockers?.length && { blockers }),
     recommendation: {
       mode: recommendation.mode,
       briefs: recommendation.briefs.map(({ project, changeId }) => ({ project, changeId })),
@@ -669,7 +678,8 @@ export function runWaveCommand(root, command, values, positionals, optionNames, 
     }
     if (values["emit-handover"] && values["emit-prompt"]) throw new Error("Select one of --emit-handover and --emit-prompt.");
     if (values.project === "all" && values["emit-rotation"]) delete values.project;
-    const result = wavePlan(root, { ...values, maxDrivers: values["max-drivers"], readinessLint: values["readiness-lint"] });
+    const readinessLint = values["readiness-lint"] || values["emit-prompt"] || values["emit-handover"] || values["emit-rotation"];
+    const result = wavePlan(root, { ...values, maxDrivers: values["max-drivers"], readinessLint });
     if (values["emit-handover"] || values["emit-rotation"]) {
       const hasEvidence = usesOption(["evidence-root", "wave-record"]);
       const recap = hasEvidence && auditWave(root, {

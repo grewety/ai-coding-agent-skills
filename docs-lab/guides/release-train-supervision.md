@@ -4,6 +4,8 @@ Coordinate independent changes without losing track of who may write each checko
 
 ## Admit a wave
 
+Run wiki `doctor` and `wave-plan --readiness-lint` on the Supervisor host before claiming work. Resolve [OpenSpec installation](../start/environment-preparation.md#check-openspec), skill drift and personal workset conflicts before dispatch.
+
 Start **release-train-supervisor** in a [registered wiki](../multi-repo/delivery-wiki-and-skills.md). Ask **wiki-delivery-sync** for `wave-plan --project PROJECT --json`. Review dependencies, overlap, claim custody and capacity against live evidence. Confirm the selected briefs and individual phase grants. A plan is advisory.
 
 Assign one Driver per isolated linked worktree. Bind the full change ID, branch, expected HEAD, permitted paths, budget, verification and stop conditions. Qualify terminal transport and monitoring separately. A verified Supervisor terminal gives no exclusive implementer authority.

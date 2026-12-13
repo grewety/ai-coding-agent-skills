@@ -1,5 +1,7 @@
 # CLI efficiency playbooks
 
+Use offline `openspec version --json` first and `--version` only for unsupported commands. A separate `env-probe --online` permits `--check`. Keep startup, doctor and readiness lint offline by default. Never substitute cached evidence before claim or dispatch.
+
 These playbooks grant no approval, execution, finish, or publication authority.
 
 ## Dispatch a phase
