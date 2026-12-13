@@ -11,7 +11,7 @@ Separate the model that coordinates work from the client that implements it and 
 | helper | Supply narrowly scoped support when explicitly selected |
 | reviewer | Independently assess sealed material in a fresh read-only session |
 
-Run `node PACKAGE/scripts/detect-agents.mjs` from a complete delivery or reviewer package. Check client paths and versions. Unknown capabilities require qualification.
+Replace `PACKAGE` with the absolute path to a complete openspec-delivery or autonomous-implementation-review package. Run `node PACKAGE/scripts/detect-agents.mjs` for read-only discovery. Check client paths and versions. Unknown capabilities require qualification.
 
 ## Preview a host binding
 
@@ -70,3 +70,16 @@ Before a regular run verify the approved linked worktree and HEAD, session ident
 ## Isolate a worker
 
 Use a dedicated client home, clean linked worktree and fresh conversation. Keep authentication separate from packet files. Codex is the default exclusive worker. Antigravity requires an explicit `agy` assignment, exact version, one worker and independent offline and live qualification. On Windows qualify Core and the native client separately, including terminal readback and Job settlement. Stop if ownership or process settlement is uncertain.
+
+## Isolate optional Hindsight memory
+
+Start with external memory disabled. If an operator authorizes episodic memory for a Supervisor, configure Hindsight as an external MCP service on that host. The skills do not provision a server, create banks or install credentials.
+
+| Host policy | Scope |
+| --- | --- |
+| Single-Bank URL Lock | Bind the client to `/mcp/<repo-slug>/` for exactly one repository. Verify the endpoint and deny access to sibling banks. |
+| Multi-Bank | Use `wiki-shared` only for approved cross-project observations. Keep repository details in the corresponding restricted bank. |
+
+Use `tools`-only mode. Disable `auto_recall` and `auto_retain` so no context enters a session automatically. Give Drivers and Reviewers no memory mounts, inherited connections or injected recollections. Keep credentials such as `HINDSIGHT_API_KEY` in the host secret store. Exclude credentials, host-local `_meta/local.md`, private records and raw handovers from memory access and ingestion.
+
+Inspect each role’s actual tool inventory in a fresh session. Stop if a restricted role sees memory tools or a Supervisor can reach an unintended bank. Treat recalled observations as hints and recheck Git, the vault and current grants before acting.

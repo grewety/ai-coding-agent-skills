@@ -1,4 +1,4 @@
-# OpenSpec operator tutorial
+# Operator handoff contracts
 
 Start from the [workflow](openspec-workflow.md) and use the [operator runbook](openspec-operator-runbook.md)
 for checkpoint and recovery commands. The integrated parent of the frozen plan
@@ -55,36 +55,7 @@ commit.
 
 ### Steer with three or four short turns
 
-Use the explicit commands below for governed runs. The optional upstream
-`/openspec` router (`$openspec` in Codex) can select workflows. A chained request
-still follows the same naming, charter review, frozen approval and finish
-checkpoints. [OpenSpec router prerequisites](openspec-installation.md#required-upstream-inventory).
-
-1. **Propose.** Send `/openspec-propose pin-note` with the outcome and its
-   boundaries, or point to a readable Change Brief. The orchestrator reads the
-   project's standing policy from the verified integrated baseline, checks
-   revisions and dependencies, and prepares the authorized native plan. Give
-   it the goal and any exceptions you want. It can read the policy and SHAs
-   from repository evidence. Under an adopting proposal policy, expect a
-   validated and independently reviewed plan-only commit and exact approval
-   card. The orchestrator may create or reuse a proposal-time issue within
-   the held authority. Proposal authority stops at planning.
-2. **Approve.** Reply `approve and run` to the verified current card when both
-   the exact plan and displayed local terms are acceptable. The orchestrator
-   records exact approval and a separate bounded local grant, then verifies
-   both before launching. An admitted local run can implement, verify,
-   independently review and record accepted work, including previewed
-   commits when authorized. Reply `approve` to approve the displayed plan
-   alone. Use `changes: preserve keyboard access` to revise it and wait for
-   the replacement identity before deciding.
-3. **Grant local execution if you approved alone.** Send
-   `/openspec-next <full-change>` with a separate bounded local grant covering
-   the eligible scope, restrictions, roles, gates, budget and stop.
-4. **Authorize protected finish.** After verifying readiness for the exact
-   head, send `/openspec-delivery finish <full-change>`. This covers
-   protected publication and closeout under the selected policy. If the
-   runbook calls for `continue`, resume the same PR and head only after fresh
-   readback within the retained grant and deadline.
+See [planning and delivery](../docs-lab/guides/planning-and-delivery.md#recognize-the-approval-boundary). A verified card reply of `approve and run` binds approval and the displayed bounded grant separately. Approval alone never starts execution. Preserve the integrated policy even for chained router requests.
 
 Use the full change name after registration. In Codex, use `$` for installed
 skill names, such as `$openspec-next` and `$openspec-delivery`. Follow the
@@ -103,19 +74,7 @@ Use these modifiers when you want to narrow the selected workflow.
 
 ### Write a reviewable goal or Change Brief
 
-State the observable outcome and its fail-closed alternative together.
-For example, let a widget owner pin one note across reopenings when the
-integrated baseline supports stable note identity. If read-only checks cannot
-verify that dependency, stop at planning and record what needs resolution.
-Before proposing, verify pinned facts such as the integrated parent, required
-capability, existing change or issue binding, and intended paths.
-
-Keep hard invariants and adaptable legacy assumptions distinct. Keeping the
-pin private to the owner is an invariant. The current list-sorting method is
-an assumption the implementation may revisit. Describe the result and its
-acceptance. Specify a mechanism only when it defines a necessary boundary,
-such as an authority check or required safety control. Name exclusions so the
-reviewer can spot drift.
+The [brief boundary](../docs-lab/guides/planning-and-delivery.md#define-the-boundary) must separate hard invariants from adaptable assumptions. Verify the integrated baseline and prerequisites before freezing.
 
 - **Planning acceptance** checks that the outcome, scope, dependencies,
   authority, gates and stop are explicit, native validation passes, and the

@@ -1,11 +1,6 @@
 # Environment preparation
 
-Run checks in the client that will execute Git and OpenSpec. A plugin picker can confirm discovery but cannot verify shell access.
-
-1. Check Node, Git and the CLI with the [quickstart](../README.md#environment-setup). Follow [upstream installation](openspec-installation.md) if a version or workflow is missing.
-2. Select your [host and bundle](harnesses.md). For [Hermes, local updates or native copies](package-installation.md), check the target profile and collisions before writing.
-3. Start a fresh session. Ask the agent to list the enabled skills and locate their support files. Compare the result with the [catalog](../README.md#choose-a-skill--bundle).
-4. Read the target project's rules before requesting work. For independent review, verify [role setup](configurable-backends.md) and [worker qualification](worker-runtime.md) separately.
+Use [host preparation](../docs-lab/start/environment-preparation.md) for setup. Require discovery and execution checks in the actual client, plus separate [role setup](configurable-backends.md) and [worker qualification](worker-runtime.md) for independent review.
 
 Jump to [packaging, versions and release verification](#development-and-publishing) or [standalone orchestration](standalone-orchestration.md).
 

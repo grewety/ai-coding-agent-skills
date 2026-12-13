@@ -160,8 +160,8 @@ Browse the [documentation site](https://grewety.github.io/ai-coding-agent-skills
 | [Delivery operations](docs/delivery-operations.md) | Optional wave planning, bounded Wave-Trains, fresh Supervisor rotation, one-shot monitoring, and wiki friction recaps. |
 | [OpenSpec metadata](docs/openspec-metadata.md) | Native identity, issue links, validation and vault views. |
 
-For a portable wiki starter and progressive setup prompts, see [Getting started](docs/getting-started.md).
-After initialization and project registration, use the [local environment onboarding prompt](docs/getting-started.md#stage-2-delivery-wiki) to review the private note and Configuration Overview Report.
+Follow the [first project walkthrough](docs-lab/start/quickstart.md) and check [onboarding responsibilities](docs/getting-started.md).
+After initialization and project registration, use the [private note setup prompt](docs-lab/multi-repo/delivery-wiki-and-skills.md#private-note-setup-prompt) to review the binding and Configuration Overview Report.
 The report includes optional Orca and Herdr workspace observations and product worktree hints.
 
 - [Delivery wiki and skills coordination](docs/delivery-operations.md), [external stores for forks](docs/delivery-operations.md#zero-footprint-forks) and [Supervisor CLI playbooks](skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md)

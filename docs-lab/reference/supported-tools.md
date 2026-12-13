@@ -31,3 +31,16 @@ Match the [reviewer contract](https://github.com/grewety/ai-coding-agent-skills/
 ## Multiplexers
 
 Orca requires an explicitly qualified adapter, monitor and native interaction route. For Herdr choose Core or standalone explicitly. Verify the exact attachment, terminal and worktree before dispatch. On Windows keep standalone interaction read-only without pinned proof. See [supervision](../guides/release-train-supervision.md).
+
+## Check manifest selection
+
+The Claude marketplace separates four bundles. The portable `plugin.json`, Codex and Cursor manifests select only `openspec-development`. Install optional packages or bundle ZIPs explicitly. Cursor rules, Windsurf routes and Copilot agents point to canonical skills. Inspect the resolved path before granting any tools. A pointer or host delegation cannot qualify an independent reviewer.
+
+## Find a package
+
+For Kilo check both modern and legacy discovery roots. For Pi check the shared agent directory and any custom home before copying. Use the [destination table](../start/installation.md#native-directories) and remove conflicts only after identifying who owns each copy.
+
+- [skills.sh](https://skills.sh/docs/faq) uses anonymous installation telemetry. Run `npx skills add grewety/ai-coding-agent-skills --list` to inspect available packages without installing. Listing candidates does not prove indexing. Use `DISABLE_TELEMETRY=1` or `DO_NOT_TRACK=1` to opt out. Never manufacture installs.
+- [SkillsLLM](https://skillsllm.com/submit) uses GitHub OAuth for submission. Before authorizing submission, confirm the star threshold and support for nested collections with the catalog. Check the listing directly before reporting success. Keep the nine packages in their original locations.
+
+For an authorized project installation, `npx skills add grewety/ai-coding-agent-skills --skill openspec-delivery --agent claude-code` selects one package. Add `--global` only for a personal installation. Review replacement prompts and preserve local edits. Public availability and catalog acceptance carry no Hermes scanner approval.

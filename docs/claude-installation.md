@@ -1,4 +1,4 @@
-# Install in Claude without a terminal
+# Claude installation and packaging contracts
 
 See [Agent installation and isolation](harnesses.md) for other clients, bundle selection and independent review requirements.
 
@@ -24,11 +24,7 @@ covers user-global installation. Our ready-made downloads remain companion-only.
 
 ### Recommended: add the repository in Claude
 
-1. In Claude Desktop or claude.ai, open **Customize → Plugins**.
-2. Select **Add → Add marketplace → Add from a repository**.
-3. Enter `grewety/ai-coding-agent-skills`.
-4. Open **openspec-development**, review the package, and select **Add**.
-5. Start a new conversation or Cowork task and look for the skills in the picker.
+The [Claude setup guide](../docs-lab/start/installation.md#claude) owns the marketplace procedure. Verify the selected repository and plugin inventory.
 
 The workflow plugin contains `openspec-delivery`, `openspec-next`, `git-commit-message`,
 and `capability-wireframes`. It does not install OpenSpec or its CLI and does not
@@ -52,10 +48,7 @@ and [plugin availability](https://support.claude.com/en/articles/13837440-use-pl
 
 ### Alternative: upload a ready-made plugin ZIP
 
-1. Open the [download page](https://grewety.github.io/ai-coding-agent-skills/downloads/index.html).
-2. Download **openspec-development** (`openspec-development.plugin.zip`).
-3. In Claude, select **Customize → Plugins → Add → Upload plugin** and choose the ZIP.
-4. Review the installed plugin and check its skill inventory.
+The **Upload plugin** route expects `openspec-development.plugin.zip` for the core bundle.
 
 The optional `autonomous-orchestration.plugin.zip` and
 `delivery-operations.plugin.zip` and `intent-driven-testing.plugin.zip` use the same route. Review and enable each
@@ -69,12 +62,7 @@ Source: [Anthropic's plugin ZIP upload instructions](https://claude.com/docs/plu
 
 ### Alternative: upload one skill
 
-1. Download the individual skill ZIP, for example `openspec-delivery.zip`, from
-   the same download page. It is different from a `.plugin.zip` bundle.
-2. Ensure **Settings → Capabilities → Code execution and file creation** (also
-   called **Create and edit files**) is enabled, subject to organization policy.
-3. Select **Customize → Skills → + → Create skill → Upload a skill**.
-4. Upload the ZIP and enable the skill in the list.
+The **Upload a skill** route requires individual ZIPs and the account's code execution and file creation capability.
 
 Individual skills support Free, Pro, Max, Team, and Enterprise plans. Each ZIP
 contains one matching top-level skill folder with `SKILL.md` and all its support

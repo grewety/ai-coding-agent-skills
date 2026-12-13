@@ -2,7 +2,15 @@
 
 Use a Markdown vault to coordinate repositories while each change keeps its own plan and progress.
 
-From any directory, `npx @grewety/delivery-wiki <command> ...` downloads the published package if needed and runs it without a global install. Relative paths still start in your current directory. Inside an initialized or cloned vault, use `node scripts/wiki.mjs <command> ...` from its root for runtime commands. Use bare `delivery-wiki` only if you separately installed the npm package globally.
+```mermaid
+flowchart LR
+  W["Delivery wiki"] -->|"verified brief"| R["Product repository"]
+  R -->|"verified shipment"| W
+  H["Private host state"] -.->|"grants and evidence"| R
+  H -.->|"wave custody"| W
+```
+
+Check [where to run each command](../reference/cli.md#invocation) before switching between the product and vault. For cross-project observations, follow the [Hindsight bank and role boundaries](../customize/reviewer-and-worker-backends.md#isolate-optional-hindsight-memory) before considering a shared bank.
 
 ## Register a product
 
@@ -77,7 +85,7 @@ Start the Supervisor in the vault. The operations bundle provides **wiki-deliver
 | `briefs/now/` | Active custody, assigned worktree and last verified checkpoint |
 | `briefs/shipped/` | Closure backed by integrated evidence, receipt and archive |
 
-Keep one authorized writer per brief. Record implementation progress only in the change’s OpenSpec `tasks.md`. A stale checkpoint requires reconciliation before another dispatch.
+Keep one authorized writer per brief. Record implementation progress only in the change’s OpenSpec `tasks.md`. A stale checkpoint requires reconciliation before another dispatch. For public repositories follow the [issue-intake checks](../guides/release-train-supervision.md#screen-public-issues) before selecting a brief.
 
 ## Check parallel work
 
@@ -93,3 +101,19 @@ Separate Drivers into linked worktrees and resolve shared scope first. For expli
 ## Upgrade an owned runtime
 
 Run `npx @grewety/delivery-wiki upgrade --replace-runtime --root . --dry-run` from the vault using the reviewed distribution. Inspect the managed file list, baseline and customization warnings. Only for verified ownership and explicit replacement authority run `npx @grewety/delivery-wiki upgrade --replace-runtime --root . --confirm --preview-id PREVIEW_ID`. Check the diff and rerun doctor. Preserve unmanaged notes. Legacy baseline establishment and adoption each require their own preview.
+
+## Schedule a read-only check
+
+Try the [heartbeat and portfolio-digest commands](../reference/cli.md#intake-and-reports) manually before authorizing an external scheduler. Bind absolute paths to Node, the vault and private records. A wrapper should run the offline heartbeat with JSON output. Stop on errors, malformed JSON or unknown schema versions.
+
+For schema version 1, leave `noop` idle and investigate `halt`. A `dispatch` recommendation can wake the Supervisor to recheck phase authority, capacity, governance and custody. It never starts a Driver by itself. Place `wave-train.pause` in the records root for a global stop. An optional `--pause-file PATH` adds a second stop.
+
+| Scheduler | Example wiring |
+| --- | --- |
+| Orca AutomationService | Set `--precheck /absolute/heartbeat-dispatch` on a scheduled automation. Have the wrapper exit zero only for a valid version-1 `dispatch`. Manual Run Now bypasses the precheck. [Orca automations](https://github.com/stablyai/orca/blob/main/skill-guides/orca-cli/references/automations.md) |
+| POSIX cron | `*/5 * * * * /absolute/heartbeat-observe` runs the read-only heartbeat wrapper. |
+| systemd | Set `OnCalendar=*:0/5` in a timer and `ExecStart=/absolute/heartbeat-observe` in its service. [systemd.timer](https://freedesktop.org/software/systemd/man/latest/systemd.timer.html) |
+| Windows Task Scheduler | Set a five-minute repetition trigger, Program to `node.exe`, and Arguments to `"<vault>/scripts/wiki.mjs" heartbeat --root "<vault>" --records-root "<records>" --all-projects --json`. [Task Scheduler CLI](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-create) |
+| Hermes cron | Place the read-only wrapper at `heartbeat-observe.sh` under the profile scripts directory and use `hermes cron create "every 5m" --no-agent --script heartbeat-observe.sh --deliver local`. [Hermes script jobs](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/guides/operate-teams-meeting-pipeline.md#option-1-hermes-cron-recommended-if-you-already-run-the-hermes-gateway) |
+
+Schedule the digest separately for the reporting period you need. Omit write flags on unattended observations. Check that a paused run cannot launch work.

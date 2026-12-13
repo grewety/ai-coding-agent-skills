@@ -10,13 +10,17 @@ Start with `openspec-development`. Add `autonomous-orchestration` for qualified 
 
 ## Claude
 
-In Claude Desktop open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and add each selected plugin. Alternatively use [ready-made ZIPs](https://grewety.github.io/ai-coding-agent-skills/downloads/index.html) with Upload plugin or Upload a skill. Keep the ZIP intact. See [Anthropic’s marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference).
+In Claude Desktop open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and add each selected plugin. Review [Anthropic’s marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference) and respect organization restrictions.
+
+For [ready-made ZIPs](https://grewety.github.io/ai-coding-agent-skills/downloads/index.html), keep the archive intact. Choose **Customize → Plugins → Add → Upload plugin** for a reviewed `.plugin.zip` bundle. For an individual skill, check that code execution and file creation are allowed, then use **Customize → Skills → + → Create skill → Upload a skill** and enable it. Avoid activating duplicate copies.
+
+Review the source before enabling automatic marketplace sync. Uploaded ZIPs require manual replacement. Back up changes before updating. Disable or remove a plugin through its menu and manage individual uploads under Skills.
 
 Verify the skill picker in a new conversation. Check account sync separately. Run the [environment checks](environment-preparation.md) in the actual execution host before applying changes.
 
 ## Native directories
 
-For each chosen skill use a reviewed complete package from the release or the [native copy procedure](https://github.com/grewety/ai-coding-agent-skills#advanced-native-directory-installation). Check all destinations first. Stop on duplicates, symlinks or existing names. Place each package under its own name with `SKILL.md` and every support directory together. Choose a single scope. Project paths are relative to the repository root and require permission to change it.
+For each chosen skill use a reviewed complete package from the release or the [native copy procedure](https://github.com/grewety/ai-coding-agent-skills/blob/main/docs/package-installation.md#advanced-native-directory-installation). Check all destinations first. Stop on duplicates, symlinks or existing names. Place each package under its own name with `SKILL.md` and every support directory together. Choose a single scope. Project paths are relative to the repository root and require permission to change it.
 
 | Agent | Personal or project destination |
 | --- | --- |
@@ -33,7 +37,7 @@ Reload the client, ask it to identify the selected skill and compare the loaded 
 
 ## Hermes
 
-The following example installs one community package into the selected Hermes profile after its normal scan. Repeat with the correct category and name from the [catalog](https://github.com/grewety/ai-coding-agent-skills#catalog). Enable the selected skills in that profile.
+The following example installs one community package into the selected Hermes profile after its normal scan. Repeat with the correct category and name from the [catalog](https://github.com/grewety/ai-coding-agent-skills#choose-a-skill--bundle). Enable the selected skills in that profile.
 
 ```sh
 hermes skills install well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/openspec-delivery --category software-development
@@ -41,6 +45,12 @@ hermes skills install well-known:https://grewety.github.io/ai-coding-agent-skill
 
 > [!WARNING]
 > Stop on scanner findings. Native copying carries no Hermes scan approval.
+
+## Choose local or published updates
+
+From a reviewed checkout, preview `npm run install:local -- --client codex --dry-run` for a detected personal Codex installation. Check the destination and inventory before authorizing a copy. Without selectors the installer can affect all recognized profiles and detected clients. Keep the checkout and your installed packages separate.
+
+An authorized local refresh uses checkout bytes. For a registered Hermes copy, `hermes -p PROFILE skills update SKILL` uses published sources. Review changes and resolve collisions first. Keep backups outside discovery. Follow the [installer reference](https://github.com/grewety/ai-coding-agent-skills/blob/main/docs/package-installation.md#copy-every-local-package-to-global-agent-profiles) for migration and retirement checks.
 
 ## Add upstream workflows
 
@@ -52,4 +62,12 @@ Check the [seven upstream workflows](https://github.com/grewety/ai-coding-agent-
 
 ## Bootstrap a delivery wiki
 
+For the [hosted installer route](https://github.com/grewety/ai-coding-agent-skills#start-a-delivery-wiki), download and inspect `install.sh` or `install.ps1`. Preview with `--dir ./delivery-wiki --dry-run` or `-Dir ./delivery-wiki -DryRun` respectively. The installer must verify the starter ZIP checksum before extraction or execution. Stop on mismatch.
+
 From the parent of a new vault, `npx @grewety/delivery-wiki init ./delivery-wiki` downloads and runs the CLI. Review the preview before confirming the new files. Continue with [vault registration](../multi-repo/delivery-wiki-and-skills.md).
+
+## Check the executable and roles
+
+Run `openspec --version` on the execution host. The upstream `openspec install 2.4.1` command installs the standalone executable. Omitting the version selects the latest release. This changes the host and requires separate permission. Keep Node 22.20.0+ available for the distribution scripts even with a standalone CLI.
+
+Use [client detection and role setup](../customize/reviewer-and-worker-backends.md#choose-roles) for `detect-agents.mjs` and `setup.mjs`. Verify required capabilities separately before enabling a role.
