@@ -149,7 +149,7 @@ advisory evidence for the existing protected settlement procedure.
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
   `wiki-delivery-sync`. The current source version of the bundle is 1.26.0, wiki sync
-  is 1.18.0, and Supervisor is 1.17.0. Check the installer for published versions. The standalone
+  is 1.19.0, and Supervisor is 1.17.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
@@ -408,6 +408,16 @@ private records directory. The [skill entrypoint](../skills/delivery-operations/
 defines the accepted overrides. For in-repo projects the Supervisor verifies the reciprocal project
 binding even when the project is named. Missing or ambiguous context leads to
 a manual Decision Card.
+
+### Config-only OpenSpec projects
+
+Use `store: <id>` or `store: { id: plans, checkout: dedicated }` in
+`openspec/config.yaml` or `openspec/config.yml` without local planning directories.
+Check the canonical project and store paths in each linked worktree's
+`openspec/.local/store-checkout.yaml` after propagation. Confirm `--store <id>`
+selects the intended checkout. Follow [local onboarding](../skills/delivery-operations/wiki-delivery-sync/references/local-environment-onboarding.md)
+to verify CLI readiness and diagnose ignored pointers, inert declarations and
+unavailable references offline.
 
 ### Zero-footprint forks
 

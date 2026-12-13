@@ -39,7 +39,7 @@ import { heartbeat, observationArgs, validateObservationArgs } from "./wiki-hear
 import { runIssueIntake } from "./wiki-issue-intake.mjs";
 export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./lib.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
-import { resolveStore } from "./scaffold-paths.mjs";
+import { inspectRelationshipHealth, resolveStore } from "./scaffold-paths.mjs";
 import { addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
 
 import {
@@ -158,8 +158,8 @@ function main() {
       }) :
         addProject(root, { ...options, ...storeOptions, project: values.project, repository: values.repository, repositoryRoot: values["repository-root"], repositoryHost: values["repository-host"] });
       if (command === "project-add" && !values["dry-run"]) {
-        result.doctor = doctor(root);
-        result.reconcile = reconcile(root);
+        result.doctor = doctor(root, { relationships: false });
+        result.reconcile = reconcile(root, { relationships: false });
       }
       const overview = command === "init" && !options.dryRun && !result.conflicts?.length ? initOverview(root) : null;
       console.log(JSON.stringify(overview && values.json ? { ...result, overview } : result, null, 2));
@@ -448,7 +448,18 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     messages.push(`${project} checkout unavailable (${checkout})`);
   } else {
     verifiedCheckout = true;
-    const store = resolveStore(root, profile, binding, options.listStores);
+    const relationships = [];
+    let store;
+    try {
+      store = resolveStore(root, profile, binding, options.listStores);
+      if (options.relationships !== false) {
+        relationships.push(...inspectRelationshipHealth(root, binding, store, options.listStores));
+      }
+    } catch (error) {
+      messages.push(project + " " + error.message);
+      return { drift: true, pending: true, messages };
+    }
+    for (const issue of relationships) messages.push(project + " " + issue.message);
     pending = !store.externalStore;
     messages.push(store.externalStore ? `${project} reciprocal pointer not-applicable (external-store)` :
       `${project} reciprocal private pointer verification pending`);

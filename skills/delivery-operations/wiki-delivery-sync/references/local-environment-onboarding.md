@@ -1,5 +1,25 @@
 # Onboard a local delivery environment
 
+## OpenSpec planning roots
+
+Run `env-probe --report` and check the detected npm or standalone OpenSpec version.
+Version 2.4.0 or newer indicates support for store, doctor and context. Verify the
+selected root with `openspec context --json` before routing work.
+
+In `openspec/config.yaml` (or `config.yml` if absent), use `store: <id>` for a
+registered shared checkout or `store: { id: plans, checkout: dedicated }`.
+Keep vault IDs consistent. Local `specs/` or `changes/` directories take precedence
+over a pointer. Move inert `references`, `presets` and `lifecycle` declarations to
+the governing store config under separate write authority. Doctor and reconcile
+check references locally. Register unavailable stores separately after review.
+
+For each linked worktree, check whether the project's `worktree-lifecycle.mjs`
+propagates dedicated bindings. Verify the store ID, absolute checkout path and
+exact canonical project directory in `openspec/.local/store-checkout.yaml`.
+If missing or stale, stop and request a separately authorized `openspec store bind`
+in that worktree. Never copy a sibling's binding. When using `--store <id>`,
+confirm the resolved root matches the intended checkout.
+
 For external stores, skip reciprocal onboarding throughout this procedure.
 Use `env-probe --project <slug> --openspec-store <id> --openspec-store-root <dir> --json`
 to preview a binding without writes. The root is optional for a registered ID.

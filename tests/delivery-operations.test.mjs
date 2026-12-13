@@ -12,7 +12,7 @@ import {
 } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
 
-async function portfolioFixture(t) {
+async function portfolioFixture(t, { prepare, listStores } = {}) {
   const { root, vault: primary, repo } = await repoPair(t);
   const betaRepo = path.join(root, "beta");
   const records = path.join(root, "records");
@@ -25,10 +25,11 @@ async function portfolioFixture(t) {
   const { initVault, addProject } = await loadWiki("scaffold");
   boot(initVault, primary);
   for (const [project, repositoryRoot] of Object.entries(repositories)) {
+    await prepare?.(project, repositoryRoot);
     commitFixture(repositoryRoot);
     await registerProject(root, primary, () => addProject(primary, {
       project, repository: "team/" + project, repositoryRoot, confirm: true,
-    }));
+    }, { listStores }));
   }
   gitIn(primary, "add", "--all");
   commitFixture(primary);
@@ -56,6 +57,7 @@ async function portfolioFixture(t) {
 }
 
 const scheduled = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
+
 const excludedBy = (plan, project, type) => plan.excluded.some(({ brief, blockers }) =>
   brief.project === project && blockers.some((blocker) => blocker.type === type));
 
@@ -585,6 +587,29 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     assert.equal(runtime.noteOwnership(note + "\n- alpha: orca-managed").get("alpha"), null);
   });
   const { envProbe, renderOverview } = await loadWiki("wiki-env-probe");
+  for (const [platform, binary, version, ready] of [["linux", "openspec", "2.3.9", false],
+    ["win32", "openspec.exe", "2.4.0", true], ["win32", "openspec.cmd", "3.0.0", true],
+    ["darwin", "openspec", "2.4.0-beta", false]]) {
+    const paths = platform === "win32" ? path.win32 : path.posix;
+    const bin = paths.resolve(platform === "win32" ? "C:/fixture" : "/fixture");
+    const file = paths.join(bin, binary);
+    const js = paths.join(bin, "node_modules/@fission-ai/openspec/bin/openspec.js");
+    const npm = binary.endsWith(".cmd") || platform === "darwin";
+    const calls = [];
+    const result = envProbe(bin, { platform, env: { PATH: bin }, home: bin,
+      filesystem: { statSync: name => ({ isFile: () => [file, js].includes(name) }),
+        realpathSync: () => npm ? js : file, accessSync() {} },
+      vaultRoot: () => bin, baseline: () => ({}), wikiCheck: () => [], verifyPrivate() {},
+      command(program, args, options) {
+        calls.push([program, args, options.shell]);
+        return { status: 0, stdout: version };
+      },
+    }).tools.openspec;
+    assert.equal(result.origin, npm ? "npm" : "standalone");
+    assert.deepEqual(result.capabilities, { store: ready, doctor: ready, context: ready });
+    assert.deepEqual(calls, [binary.endsWith(".cmd") ? [process.execPath, [js, "--version"], false] :
+      [file, ["--version"], false]]);
+  }
   for (const platform of ["linux", "darwin", "win32"]) {
     const windows = platform === "win32";
     const paths = windows ? path.win32 : path.posix;
@@ -1080,7 +1105,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.18.0");
+  assert.equal(upgraded.recorded.skill_version, "1.19.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -1642,6 +1667,127 @@ fixtureTest("starter initialization previews without writes and preserves confli
 });
 
 fixtureTest("starter vault initializes and registers two isolated repositories", async (t) => {
+  await t.test("local planning permits linked ancestors but rejects linked roots and entries", async t => {
+    const root = await scratch(t);
+    const { resolveStore } = await loadWiki("scaffold-paths");
+    const repo = path.join(root, "parent", "repo");
+    const alias = path.join(root, "alias");
+    const link = (target, name) => symlink(target, name, process.platform === "win32" ? "junction" : "dir");
+    const resolve = repository_root => resolveStore(root, {}, { repository_root });
+    await mkdir(path.join(repo, "openspec/specs"), { recursive: true });
+    await link(path.dirname(repo), alias);
+    assert.equal(resolve(path.join(alias, "repo")).externalStore, false);
+    await link(repo, path.join(root, "linked-repo"));
+    assert.throws(() => resolve(path.join(root, "linked-repo")), /Symbolic link/);
+    await link(path.join(repo, "openspec/specs"), path.join(repo, "openspec/changes"));
+    assert.throws(() => resolve(repo), /Unsafe path/);
+  });
+  await t.test("starter configs without planning directories only require pointer parsing for stores", async t => {
+    const repo = await scratch(t);
+    const { resolveStore } = await loadWiki("scaffold-paths");
+    const resolve = () => resolveStore(repo, {}, { repository_root: repo });
+    await mkdir(path.join(repo, "openspec"));
+    for (const source of ["", "# starter", "  schema: spec-driven", "  references: ["]) {
+      await write(repo, "openspec/config.yaml", source);
+      assert.equal(resolve().externalStore, false);
+    }
+    for (const source of ["  store: [", "store:", '"store" broken', "store: {"]) {
+      await write(repo, "openspec/config.yaml", source);
+      assert.throws(resolve, { code: "root_pointer_invalid" });
+    }
+  });
+  await t.test("local planning ignores relationship health outside explicit diagnostics", async t => {
+    let calls = 0;
+    const listStores = () => {
+      calls++;
+      return { status: 0, stdout: '{"stores":[]}' };
+    };
+    const { primary, records, repositories } = await portfolioFixture(t, {
+      listStores,
+      async prepare(project, repo) {
+        if (project !== "alpha") return;
+        await mkdir(path.join(repo, "openspec/specs"), { recursive: true });
+        await write(repo, "openspec/config.yaml", [
+          "context: Multi-line plain", "  project description", "rules:", "  proposal:",
+          "    - Use foo: bar", "references: [other-store]",
+        ].join("\n"));
+        gitIn(repo, "add", "openspec");
+      },
+    });
+    const { wavePlan, doctor, reconcile } = await loadWiki("wiki");
+    const { checkVault } = await loadWiki("wiki-check");
+    const { heartbeat } = await loadWiki("wiki-heartbeat");
+    const { envProbe } = await loadWiki("wiki-env-probe");
+    const options = { project: "alpha", listStores };
+    assert.deepEqual(checkVault(primary), []);
+    assert.deepEqual(wavePlan(primary, { ...options, readinessLint: true }).readiness, []);
+    assert.equal(heartbeat(primary, { project: "alpha", "records-root": records }, { listStores }).action, "noop");
+    assert.equal(calls, 0);
+    const missing = /Unavailable OpenSpec reference: other-store/;
+    assert.ok(doctor(primary, options).checks.some(c => c.status === "warn" && missing.test(c.message)));
+    assert.match(reconcile(primary, options).messages.join(), missing);
+    const probe = () => envProbe(primary, { listStores, command: (file, args, opts) =>
+      args.includes("-C") ? childProcess.spawnSync(file, args, opts) : {} });
+    assert.match(probe().projects[1].relationships.join(), missing);
+    await mkdir(path.join(repositories.beta, "openspec"));
+    await write(repositories.beta, "openspec/config.yaml", "store: { id: beta, checkout: dedicated }");
+    const report = probe();
+    assert.equal(report.projects[2].reciprocalPointerStatus, "resolution-failed");
+    assert.match(report.verification.pendingActions.join(), /beta .*store-checkout.yaml/);
+    assert.match(report.projects[1].relationships.join(), missing);
+  });
+  await t.test("config-only pointers bind one canonical checkout and verify governing references", async t => {
+    const { root, vault, repo } = await repoPair(t);
+    const { resolveStore, inspectRelationshipHealth } = await loadWiki("scaffold-paths");
+    const store = path.join(root, "store");
+    const local = "openspec/.local/store-checkout.yaml";
+    await mkdir(path.join(repo, "openspec/.local"), { recursive: true });
+    await mkdir(path.join(store, ".openspec-store"), { recursive: true });
+    await mkdir(path.join(store, "openspec"));
+    await write(store, ".openspec-store/store.yaml", "id: shared-one\n");
+    const config = text => write(repo, "openspec/config.yml", text);
+    const resolve = (fields = {}, runner = () => { throw new Error("unexpected registry"); }) =>
+      resolveStore(vault, {}, { repository_root: repo, ...fields }, runner);
+    for (const bad of ["[]", "false", "42", "{}", "{ id: ok, extra: true }", "{ id: ok, checkout: null }",
+      "bad/id", "{", "one\nstore: two"]) {
+      await config("store: " + bad);
+      assert.throws(() => resolve(), /root_pointer_invalid/);
+    }
+    await config("store: shared-one");
+    assert.equal(resolve({ openspec_store_root: store }).checkout, "shared");
+    assert.throws(() => resolve({ openspec_store: "other" }), /Conflicting OpenSpec/);
+    await config("store:\n  id: shared-one\n  checkout: dedicated\n");
+    assert.throws(() => resolve({ openspec_store_root: store }), /worktree-lifecycle.*--store/);
+    const valid = { version: 1, project: repo, store: "shared-one", path: store };
+    for (const fields of [{ version: 2 }, { project: vault }, { store: "another" }, { path: repo }, { path: vault },
+      { path: "." }, { project: "" }]) {
+      await write(repo, local, JSON.stringify({ ...valid, ...fields }));
+      assert.throws(() => resolve(), /dedicated|collides/);
+    }
+    await write(repo, local, " ".repeat(65537));
+    assert.throws(() => resolve(), /dedicated/);
+    await write(repo, local, Object.entries(valid).map(([k, v]) => k + ": " + JSON.stringify(v)).join("\n"));
+    assert.equal(resolve().openspecStoreRoot, store);
+    await write(store, "openspec/config.yaml", "references:\n  - shared-one\n  - id: peer\n    remote: https://example.invalid/a\n");
+    const health = runner => inspectRelationshipHealth(vault, { repository_root: repo }, resolve(), runner);
+    assert.match(health(() => ({ status: 1 }))[0].message, /Unavailable OpenSpec reference: peer/);
+    const peer = path.join(root, "peer");
+    await mkdir(path.join(peer, ".openspec-store"), { recursive: true });
+    await write(peer, ".openspec-store/store.yaml", "id: peer\n");
+    const registry = () => ({ status: 0, stdout: JSON.stringify({ stores: [{ id: "peer", root: peer }] }) });
+    assert.equal(resolve({}, registry).checkout, "dedicated");
+    assert.deepEqual(health(registry), []);
+    await write(store, "openspec/config.yaml", "references: [shared-one, { id: peer, remote: false }]");
+    assert.match(health(registry)[0].message, /Invalid OpenSpec reference/);
+    for (const invalid of ["- item", "garbage", "references:\n\t- peer", "references: ['peer]",
+      "references: []\nreferences: []"]) {
+      await write(store, "openspec/config.yaml", invalid);
+      assert.equal(health(registry)[0].code, "root_pointer_invalid");
+    }
+    await rename(path.join(repo, "openspec/.local"), path.join(root, "original"));
+    await symlink(path.join(root, "original"), path.join(repo, "openspec/.local"), process.platform === "win32" ? "junction" : "dir");
+    assert.throws(() => resolve(), /dedicated/);
+  });
   await t.test("external store validation rejects ambiguous identities and unsafe roots", async t => {
     const { root, vault, repo } = await repoPair(t);
     const { resolveStore, readBindings, storeSettings } = await loadWiki("scaffold-paths");

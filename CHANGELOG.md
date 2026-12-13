@@ -5,6 +5,9 @@
 - Reserve operator alerts for Supervisor governance decisions. In
   `delivery-operations` 1.26.0, `release-train-supervisor` 1.17.0 silences
   Codex on Windows Core and documents quiet Orca and POSIX Herdr dispatch.
+- Resolve OpenSpec 2.4 shared and dedicated pointers and report ignored
+  declarations, missing references and CLI readiness offline in
+  `wiki-delivery-sync` 1.19.0 (`delivery-operations` 1.26.0).
 
 - Coordinate forks without product-side delivery files. `wiki-delivery-sync`
   1.18.0 resolves external OpenSpec stores and `release-train-supervisor`
