@@ -8,7 +8,7 @@ import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import {
-  boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note, privateNote,
+  boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note, privateNote, privateFixtureDirectory,
   read, registerProject, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 
@@ -1105,6 +1105,217 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
 });
 
 fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at pinned revisions", async (t) => {
+  await t.test("external submissions retain identity, resume on red checks and ship only with custody", async t => {
+    const { vault, root, repo } = await repoPair(t);
+    const { initVault, addProject, upgradeVault } = await loadWiki("scaffold");
+    const { briefNew, briefMove, briefShip, mainHealthChecks, reconcile } = await loadWiki("wiki");
+    const { checkVault } = await loadWiki("wiki-check");
+    const { parseFrontmatter, mergeTarget, validateContribution } = await loadWiki("lib");
+    const { renderView } = await loadWiki("wiki-wave");
+    const project = "alpha";
+    const registration = { project, repositoryRoot: repo, repository: "team/alpha", mergeAuthority: "external",
+      upstreamRepository: "maintainers/alpha", confirm: true };
+    boot(initVault, vault);
+    commitFixture(repo);
+    assert.throws(() => addProject(vault, { ...registration, upstreamBranch: "bad..ref" }), /upstream_branch/);
+    assert.throws(() => mergeTarget({ upstream_repository: "x/y" }), /merge_authority/);
+    assert.equal(mergeTarget({}), null);
+    assert.deepEqual(mergeTarget({ repo: "x/y", merge_authority: "external", upstream_repository: "z/y",
+      upstream_branch: "release/1" }), { repo: "z/y", branch: "release/1" });
+    for (const repo of ["team/alpha", "../alpha", "owner/..", "owner/name/branch", null]) {
+      assert.throws(() => mergeTarget({ repo: "team/alpha", merge_authority: "external", upstream_repository: repo }));
+    }
+    addProject(vault, { ...registration, dryRun: true, confirm: false });
+    await registerProject(root, vault, () => addProject(vault, registration));
+    const base = "projects/alpha/briefs/";
+    const keep = base + "contributed/.gitkeep";
+    await rm(path.join(vault, keep));
+    const preview = upgradeVault(vault, { dryRun: true });
+    assert.ok(preview.changes.some(change => change.path === keep));
+    upgradeVault(vault, { previewId: preview.previewId, confirm: true });
+    assert.equal(upgradeVault(vault, { dryRun: true }).changes.length, 0);
+    const url = "https://github.com/maintainers/alpha/pull/42";
+    const head = "b".repeat(40);
+    const submission = { project, lane: "contributed", "upstream-pr": url, "contributed-commit": head,
+      "contributed-date": "2026-01-30" };
+    const intake = { ...submission, title: "Test fork", slug: "test-fork" };
+    for (const bad of [{ "contributed-date": "2026-02-30" }, { "contributed-commit": "abc" },
+      { "upstream-pr": url.replace("maintainers", "team") }, { project: "wiki" }]) {
+      assert.throws(() => briefNew(vault, { ...intake, ...bad }), /contributed|upstream_pr/);
+    }
+    const id = briefNew(vault, intake);
+    const args = { project, "change-id": id };
+    const file = lane => base + lane + "/" + id + ".md";
+    const fields = async lane => parseFrontmatter(await read(vault, file(lane))).data;
+    const original = (await read(vault, file("contributed"))).replace("github_issue: null", "github_issue: 42");
+    await write(vault, file("contributed"), original);
+    gitIn(vault, "add", "--all");
+    commitFixture(vault);
+    assert.match(renderView(vault, project), /Contributed \(1\)[\s\S]+Shipped/);
+    assert.equal(checkVault(vault, { today: "2030-01-01" }).some(row => row.file === file("contributed")), false);
+    assert.throws(() => briefMove(vault, { ...args, lane: "next" }), /contributed/);
+    const target = mergeTarget({ repo: "team/alpha", merge_authority: "external", upstream_repository: "maintainers/alpha" });
+    for (const lane of ["later", "next"]) assert.throws(() => validateContribution({ upstream_pr: url }, lane, target));
+    assert.throws(() => validateContribution({ contributed_date: date }, "now", target));
+    const { issueIntake } = await loadWiki("wiki-issue-intake");
+    const input = path.join(root, "issues.json");
+    const created = "2026-01-01T10:00:00Z";
+    await writeFile(input, JSON.stringify({ issues: [{ number: 42, title: "Existing", body: "Existing", state: "open",
+      created_at: created, updated_at: created, last_edited_at: null, labels: [], events: [], comments: [] }] }), { mode: 0o600 });
+    assert.deepEqual(issueIntake(vault, { project, input, write: true }).created, []);
+    const { heartbeat } = await loadWiki("wiki-heartbeat");
+    const records = path.join(root, "records");
+    await mkdir(records, { mode: 0o700 });
+    privateFixtureDirectory(records);
+    const signal = () => heartbeat(vault, { project, "records-root": records }, {
+      local: () => [{ kind: "security", key: "missing-check", baseline: 1, target: 0 }],
+    });
+    const candidate = signal().signals.find(item => item.kind === "security");
+    assert.ok(candidate);
+    await write(vault, file("contributed"), original.replace("status: contributed",
+      "status: contributed\nsignal_key: " + candidate.signal_key));
+    gitIn(vault, "add", "--all");
+    commitFixture(vault);
+    const deduplicated = signal();
+    assert.notEqual(deduplicated.action, "halt", JSON.stringify(deduplicated));
+    assert.ok(!deduplicated.signals.some(item => item.signal_key === candidate.signal_key));
+    const { writeWaveRecap } = await loadWiki("wiki-wave-recap");
+    assert.throws(() => writeWaveRecap(vault, { project, candidates: [{ change_id: id }] }, { writeBriefs: true }), /identity already exists/);
+    const calls = [];
+    const mainCiApi = (host, endpoint) => {
+      calls.push(endpoint);
+      return endpoint === "repos/maintainers/alpha" ? { full_name: "maintainers/alpha", default_branch: "stable" } :
+        { workflow_runs: [{ workflow_id: 1, status: "completed", conclusion: "success" }] };
+    };
+    const pr = { url, state: "OPEN", headRefOid: head, baseRefName: "stable", headRepository: { name: "alpha" },
+      headRepositoryOwner: { login: "team" }, isDraft: false, checks: ["FAILURE"] };
+    const observePr = () => pr;
+    assert.deepEqual(mainHealthChecks(vault, [], { mainCiApi, observePr }), []);
+    assert.deepEqual(calls, []);
+    assert.equal(reconcile(vault, { changeId: id }).matchedCount, 1);
+    const inspect = () => mainHealthChecks(vault, [], { online: true, mainCiApi, observePr }).find(row => row.name.includes(id)).message;
+    assert.match(inspect(), /resume-required/);
+    const githubApi = (host, endpoint) => {
+      assert.equal(endpoint, "repos/maintainers/alpha/pulls?state=open&per_page=100");
+      return [[]];
+    };
+    const report = reconcile(vault, { changeId: id, online: true, githubApi, mainCiApi, observePr });
+    assert.match(report.messages.join(" "), /resume-required/);
+    assert.doesNotMatch(report.messages.join(" "), /worktree drift|github drift|github verification pending/);
+    assert.ok(calls.includes("repos/maintainers/alpha/actions/runs?branch=stable&per_page=30"));
+    await t.test("custom upstream CI uses the supplied transport and leaves operator CI intact", async () => {
+      const profile = "projects/alpha/PROJECT.md";
+      const before = await read(vault, profile);
+      const wiki = "projects/wiki/PROJECT.md";
+      const wikiBefore = await read(vault, wiki);
+      try {
+        await write(vault, profile, before.replace("type: project", "type: project\nupstream_branch: release/1"));
+        await write(vault, wiki, wikiBefore.replace("type: project", "type: project\nrepo: team/wiki"));
+        const options = { online: true, githubApi: mainCiApi, observePr: () => ({ ...pr, baseRefName: "release/1" }) };
+        calls.length = 0;
+        mainHealthChecks(vault, [], options);
+        assert.deepEqual(calls, []);
+        const result = reconcile(vault, { ...options, checkMainCi: true, changeId: id });
+        assert.ok(calls.includes("repos/maintainers/alpha/actions/runs?branch=release%2F1&per_page=30"));
+        assert.ok(calls.includes("repos/team/wiki/actions/runs?branch=main&per_page=30"));
+        assert.ok(!calls.some(path => path.startsWith("repos/team/alpha/actions/")));
+        assert.match(result.messages.join(" "), /maintainers\/alpha release\/1 CI passed/);
+        assert.match(result.messages.join(" "), /team\/wiki main CI passed/);
+      } finally {
+        await write(vault, profile, before);
+        await write(vault, wiki, wikiBefore);
+      }
+    });
+    pr.headRefOid = "a".repeat(40);
+    assert.match(inspect(), /drift/);
+    pr.headRefOid = head;
+    pr.checks = ["ACTION_REQUIRED"];
+    assert.equal(inspect(), "OPEN");
+    pr.reviewDecision = "CHANGES_REQUESTED";
+    assert.match(inspect(), /CHANGES_REQUESTED/);
+    for (pr.state of ["CLOSED", "MERGED"]) assert.equal(inspect(), pr.state);
+    briefMove(vault, { ...args, lane: "now" });
+    const active = await fields("now");
+    assert.equal(active.status, "active");
+    assert.equal(active.upstream_pr, url);
+    assert.equal(active.contributed_commit, undefined);
+    assert.throws(() => briefMove(vault, { ...args, lane: "contributed" }), /contributed_date/);
+    briefMove(vault, { ...args, ...submission, "contributed-commit": "c".repeat(40) });
+    assert.equal((await fields("contributed")).contributed_commit, "c".repeat(40));
+    const ship = { ...args, date: "2026-02-01", summary: "Integrated", commit: "a".repeat(40) };
+    assert.throws(() => briefShip(vault, ship), /receipt/);
+    briefShip(vault, { ...ship, receipt: "d".repeat(64) });
+    const shipped = await fields("shipped/2026-02");
+    assert.equal(shipped.upstream_pr, url);
+    assert.equal(shipped.contributed_date, undefined);
+    const { publicationEvidence } = await loadWiki("wiki-publication-evidence");
+    const shared = { target, host: "github.com", repository: "team/alpha" };
+    const merged = { number: 42, merged: true, base: { ref: "stable", repo: { full_name: target.repo } },
+      head: { repo: { full_name: shared.repository } }, merge_commit_sha: ship.commit };
+    const ledger = {
+      readPrivate() {}, savePrivate() {}, now: () => 1000,
+      api(host, endpoint) {
+        assert.equal(host, "github.com");
+        const prefix = "repos/" + target.repo;
+        assert.ok(endpoint.startsWith(prefix));
+        const data = {
+          "": { full_name: target.repo, default_branch: "stable" },
+          "/branches/stable": { name: "stable", commit: { sha: head } },
+          ["/commits/" + ship.commit]: { sha: ship.commit },
+          "/pulls/42": merged,
+          ["/compare/" + ship.commit + "..." + head]: { status: "ahead", base_commit: { sha: ship.commit },
+            merge_base_commit: { sha: ship.commit } },
+        };
+        return { data: data[endpoint.slice(prefix.length)] };
+      },
+    };
+    const publication = () => publicationEvidence(ledger, shared,
+      { lane: "shipped", data: shipped, file: file("shipped/2026-02") }, true);
+    assert.equal(publication().published, true);
+    merged.merge_commit_sha = head;
+    assert.equal(publication().published, false);
+    await t.test("legacy shipments retain operator evidence after adopting external authority", async () => {
+      const { createOverlapCheck } = await loadWiki("wiki-overlap");
+      const dependent = await seedExistingBrief(vault, project, "dependent", "Dependent");
+      const source = base + "now/" + dependent + ".md";
+      await write(vault, source, (await read(vault, source)).replace("depends_on: none", "depends_on: " + id));
+      const blocked = () => createOverlapCheck(vault, project)([dependent]).conflicts
+        .some(row => row.type === "unmet_prerequisite");
+      const path = file("shipped/2026-02");
+      const saved = await read(vault, path);
+      const record = data => ({ lane: "shipped", data, file: path });
+      assert.equal(blocked(), false);
+      for (const invalid of [{ receipt_sha256: "none" }, { shipped_commit: ship.commit.slice(0, 7) }]) {
+        const data = { ...shipped, ...invalid };
+        await write(vault, path, markdown({ data, body: "# Submission\n" }));
+        assert.equal(blocked(), true);
+        assert.throws(() => publicationEvidence(ledger, shared, record(data), true), /external receipt/);
+      }
+      const legacy = { ...shipped, receipt_sha256: "none", shipped_commit: ship.commit.slice(0, 7), prs: "42" };
+      delete legacy.upstream_pr;
+      await write(vault, path, markdown({ data: legacy, body: "# Legacy\n" }));
+      assert.equal(blocked(), false);
+      const legacyLedger = { ...ledger, api(host, endpoint) {
+        assert.ok(endpoint.startsWith("repos/team/alpha"));
+        if (endpoint === "repos/team/alpha") return { data: { full_name: "team/alpha", default_branch: "stable" } };
+        if (endpoint.endsWith("/pulls/42")) return { data: { ...merged, base: { repo: { full_name: "team/alpha" } } } };
+        if (endpoint.endsWith("/commits/aaaaaaa")) return { data: { sha: ship.commit } };
+        return ledger.api(host, endpoint.replace("team/alpha", target.repo));
+      } };
+      assert.equal(publicationEvidence(legacyLedger, shared, record(legacy), true).published, true);
+      await write(vault, path, saved);
+    });
+    const parked = briefNew(vault, { ...intake, slug: "abandoned" });
+    gitIn(vault, "add", "--all");
+    briefMove(vault, { project, "change-id": parked, lane: "parked" });
+    const closed = parseFrontmatter(await read(vault, base + "parked/" + parked + ".md")).data;
+    assert.equal(closed.status, "parked");
+    assert.equal(closed.upstream_pr, url);
+    assert.equal(closed.contributed_commit, undefined);
+    await write(vault, file("contributed"), original);
+    assert.throws(() => briefMove(vault, { ...args, lane: "now" }), /Duplicate/);
+    assert.ok(checkVault(vault).some(row => row.rule === "duplicate-brief"));
+  });
   const { root, vault, repo } = await repoPair(t);
   commitFixture(repo);
   const { initVault, addProject } = await loadWiki("scaffold");

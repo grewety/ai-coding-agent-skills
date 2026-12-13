@@ -83,7 +83,11 @@ Start the Supervisor in the vault. The operations bundle provides **wiki-deliver
 | `briefs/later/` | Ideas awaiting prioritization |
 | `briefs/next/` | Candidates with scope, dependencies and a full identity |
 | `briefs/now/` | Active custody, assigned worktree and last verified checkpoint |
+| `briefs/parked/` | Paused or superseded work |
+| `briefs/contributed/` | Reviewed PR awaiting an external maintainer, outside Driver capacity |
 | `briefs/shipped/` | Closure backed by integrated evidence, receipt and archive |
+
+With `merge_authority: external`, follow [Now → Contributed → Shipped](zero-footprint-fork-contributions.md). Feedback returns to Now. An unmerged closure goes to Parked. Only verified shipment releases dependencies.
 
 Keep one authorized writer per brief. Record implementation progress only in the change’s OpenSpec `tasks.md`. A stale checkpoint requires reconciliation before another dispatch. For public repositories follow the [issue-intake checks](../guides/release-train-supervision.md#screen-public-issues) before selecting a brief.
 

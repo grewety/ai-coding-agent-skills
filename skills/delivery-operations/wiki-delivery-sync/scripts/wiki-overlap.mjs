@@ -5,7 +5,7 @@ import {
   changeMetadata, inspectPlanning, extractBriefDependencies, readGoalContract, extractMarkdownSection, extractBacktickSpans, resolveScopeToken,
   normalizeScopePath, validSpecKey, extractSpecNamesFromText, collapseRedundantPaths, pathsOverlap,
 } from "./wiki-briefs.mjs";
-import { briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
+import { mergeTarget, validateContribution, briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
 import { resolveStore, storeSettings } from "./scaffold-paths.mjs";
 import { boundRepositoryState, readBindings } from "./scaffold.mjs";
 import { claimProjectConfigured, claimProjection, validShippedBrief } from "./wiki-claims.mjs";
@@ -40,6 +40,7 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   const profileFile = projectFile(root, project, "PROJECT.md");
   const profile = existsSync(profileFile) ? projectPlaybook(readText(profileFile)) : { companions: [], missing: [] };
   if (profile.missing.length) throw new Error(`[project-playbook] Missing playbook entries for: ${profile.missing.join(", ")}`);
+  const target = mergeTarget(profile.data ?? {});
   const companions = new Set(profile.companions.map((item) => { const norm = normalizeScopePath(item); if (!norm) throw new Error("Invalid companion scope path"); return norm; }));
   const shipped = readShippedBriefs(root, project);
   const shippedIds = new Set();
@@ -56,8 +57,15 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   if (shippedClaims) for (const item of shipped) countBriefClaims(item, shippedClaims);
   for (const item of shipped) {
     const id = item.data.change_id;
+    try {
+      validateContribution(item.data, "shipped", target);
+    } catch {
+      continue;
+    }
+    if (target && Object.hasOwn(item.data, "upstream_pr") &&
+        (!/^[a-f0-9]{64}$/i.test(item.data.receipt_sha256) || !/^[a-f0-9]{40}$/i.test(item.data.shipped_commit))) continue;
     if (matchesBriefIdentity(item, project, "shipped") && validShippedBrief(item) &&
-        (!shippedClaims || (shippedClaims.get(id) === 1 && !activeClaims.has(id)))) shippedIds.add(id);
+        !activeLaneById.has(id) && (!shippedClaims || (shippedClaims.get(id) === 1 && !activeClaims.has(id)))) shippedIds.add(id);
   }
   const configured = !wave && claimProjectConfigured(root, project);
   return (ids) => {
@@ -90,7 +98,7 @@ export function createOverlapCheck(root, project, { wave = false, online = false
       });
       const activeIds = new Set(active.map(({data})=>data.change_id));
       const candidates = [...candidateNotes].filter(([id])=>!activeIds.has(id)).map(([,item])=>item);
-      const github = verifyRemoteClaims(host, repository, [...active,...candidates], githubApi);
+      const github = verifyProjectClaims(host, repository, profile.data, [...active, ...candidates], githubApi);
       const remoteConflicts = github.findings.map((detail) => ({ type: "remote_claim", detail }));
       for (const brief of result.briefs) {
         const claim = github.claims.get(brief.changeId);
@@ -120,7 +128,7 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   };
 }
 
-function requestGitHub(host, endpoint, paginate) {
+export function requestGitHub(host, endpoint, paginate) {
   const command = spawnSync("gh", ["api", "--hostname", host, "--method", "GET",
     ...(paginate ? ["--paginate", "--slurp"] : []), endpoint], {
     encoding: "utf8", timeout: 45_000, maxBuffer: 32 * 1024 * 1024,
@@ -129,9 +137,17 @@ function requestGitHub(host, endpoint, paginate) {
   return JSON.parse(command.stdout);
 }
 
-export function verifyRemoteClaims(host, repository, active, api = requestGitHub) {
+export function verifyProjectClaims(host, repository, profile, active, api) {
+  const target = mergeTarget(profile ?? {});
+  if (!target) return verifyRemoteClaims(host, repository, active, api);
+  return verifyRemoteClaims(host, target.repo, active.map(item => ({
+    ...item, data: { ...item.data, head_repository: repository, prs: item.data.upstream_pr ?? item.data.prs },
+  })), api, repository);
+}
+
+export function verifyRemoteClaims(host, repository, active, api = requestGitHub, issueRepository = repository) {
   if (host !== "github.com" && !/^[a-z0-9.-]+\.ghe\.com$/.test(host ?? "")) throw new Error("unsupported remote provider");
-  if (!githubRepo.test(repository ?? "")) throw new Error("repository identity unverified");
+  if (!githubRepo.test(repository ?? "") || !githubRepo.test(issueRepository ?? "")) throw new Error("repository identity unverified");
   const identity = { host, repository };
   const get = (endpoint, paginate = false) => api(host, `repos/${repository}/${endpoint}`, paginate);
   const readPull = (number) => {
@@ -151,7 +167,7 @@ export function verifyRemoteClaims(host, repository, active, api = requestGitHub
   const claims = new Map();
   for (const { data } of active) {
     if (claims.has(data.change_id)) throw new Error("Duplicate active change identity");
-    const claim = readClaim(data, identity);
+    const claim = readClaim(data, { ...identity, issueRepository });
     for (const other of claims.values()) {
       if (sameBranchClaim(claim,other) || claim.pulls.some((number)=>other.pulls.includes(number))) {
         throw new Error("Active PR or head branch is claimed by multiple briefs");
@@ -163,9 +179,9 @@ export function verifyRemoteClaims(host, repository, active, api = requestGitHub
   const findings = [];
   for (const [id,claim] of claims) {
     for (const number of claim.issues) {
-      const issue = get(`issues/${number}`);
+      const issue = api(host, `repos/${issueRepository}/issues/${number}`, false);
       if (issue?.number !== number || issue.pull_request ||
-          !sameRemote(issue.html_url, `https://${host}/${repository}/issues/${number}`) ||
+          !sameRemote(issue.html_url, `https://${host}/${issueRepository}/issues/${number}`) ||
           !["open", "closed"].includes(issue.state)) throw new Error("Issue identity unavailable");
       if (issue.state !== "open") findings.push(`${id} declares closed issue #${number}`);
     }

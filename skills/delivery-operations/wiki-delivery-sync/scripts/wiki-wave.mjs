@@ -405,8 +405,9 @@ export function renderView(root, selectedProject, recordsRoot) {
         const issue = item.data.github_issue ? ` (#${item.data.github_issue})` : "";
         const stage = item.data.stage ? ` · ${item.data.stage}` : "";
         const custody = claims[item.data.change_id] ? ` | claim: ${claims[item.data.change_id].result}` : "";
-        const runtime = readRuntime(recordsRoot, project, item.data.change_id);
+        const runtime = lane === "contributed" ? null : readRuntime(recordsRoot, project, item.data.change_id);
         out.push(`- ${item.data.change_id}${issue} [${item.data.status ?? "brief"}${stage}]${custody} — ${item.data.title ?? ""}`);
+        if (lane === "contributed") out.push("  Upstream: " + item.data.upstream_pr);
         if (runtime) out.push(`  Runtime: ${JSON.stringify(runtime)}`);
       }
     }

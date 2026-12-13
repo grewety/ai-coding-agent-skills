@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.27.0
+version: 1.28.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -156,6 +156,8 @@ test -z "$tracked_pointer"
 Parse the local note's YAML frontmatter as data with duplicate keys rejected. Match a single declared project by exact `repository` and `project_key`; accept no command or shell expansion. Require absolute host-local paths for `repository_root` and `vault_root`, and the exact portable relative `project_path: projects/<project_key>` on both sides. Restrict the project key to lowercase letters/digits and hyphens with an initial letter. Confirm the counterpart is the expected canonical root, distinct from the starting root, and resolve the declared project inside the vault without symlink traversal. Confirm the repository root and its configured identity through local Git/config and the trusted project binding. If Git has multiple routes, compare the agreed provider/owner/name and selected remote; a same-named checkout alone proves nothing.
 
 From the vault, use the selected project entry to locate the checkout and read its reverse note. From the repository, use the reverse note to locate the vault and find the matching registered entry. In either direction, read the proposed `PROJECT.md` identity and check that both pointers return to the same canonical roots and the same project path and repository identity. Check ignore/tracked status on both roots before reading their local values, and on replay before any write. Stop routed writes if a pointer is missing, stale, ambiguous, unsafe, tracked, or mismatched. State the failed check without publishing private values. Never source either file. Do not copy private paths, client bindings, runtime pins or credentials into tracked notes or packaged examples.
+
+For `merge_authority: external`, verify `upstream_repository` and the target branch. Use [external closeout](references/closeout.md#external-contributions) for reviewed PRs in `briefs/contributed/`. They occupy no Driver slot and release no dependencies. Omission keeps operator control.
 
 ## 3. Route authorized intake and mint once
 

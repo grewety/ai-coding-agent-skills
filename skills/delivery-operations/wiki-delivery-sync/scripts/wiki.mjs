@@ -11,7 +11,7 @@ import {
   observeRegisteredWorktree,
   verifyRegisteredWorktree,
   git,
-  lanes,
+  mergeTarget, validateContribution,
   monthUtc,
   nativePathKey,
   parseFrontmatter,
@@ -29,8 +29,133 @@ import {
 } from "./lib.mjs";
 import { doctor as localDoctor } from "./wiki-check.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
-import { mainHealthChecks, canonicalCheckoutRoot, checkoutInventory, primaryCheckoutProblems, readRuntime, storeRuntime } from "./wiki-runtime.mjs";
+import { mainHealthChecks as localHealthChecks, canonicalCheckoutRoot, checkoutInventory, primaryCheckoutProblems, readRuntime, storeRuntime } from "./wiki-runtime.mjs";
 import { claimProjectConfigured, claimProjection, runClaim } from "./wiki-claims.mjs";
+function inspectContribution(repo, number) {
+  const [owner, name] = repo.split("/");
+  const query = `query($owner:String!, $name:String!, $number:Int!) {
+    repository(owner:$owner, name:$name) {
+      pullRequest(number:$number) {
+        url state isDraft headRefOid headRepository { name } headRepositoryOwner { login }
+        baseRefName reviewDecision
+        commits(last:1) { nodes { commit { oid statusCheckRollup { contexts(first:100) {
+          pageInfo { hasNextPage }
+          nodes {
+            ... on CheckRun { isRequired(pullRequestNumber:$number) status conclusion }
+            ... on StatusContext { isRequired(pullRequestNumber:$number) state }
+          }
+        } } } } }
+      }
+    }
+  }`;
+  const result = spawnSync("gh", ["api", "graphql", "--hostname", "github.com", "-f", "query=" + query,
+    "-f", "owner=" + owner, "-f", "name=" + name, "-F", "number=" + number], {
+    encoding: "utf8", timeout: 30000, maxBuffer: 2 * 1024 * 1024,
+  });
+  if (result.error || result.status !== 0) throw new Error("PR observation unavailable");
+  const response = JSON.parse(result.stdout);
+  const pr = response.data.repository.pullRequest;
+  if (response.errors?.length) throw new Error("Incomplete PR observation");
+  if (pr.state !== "OPEN") return pr;
+  const commit = pr.commits.nodes[0].commit;
+  const contexts = commit.statusCheckRollup?.contexts;
+  if (commit.oid !== pr.headRefOid || (commit.statusCheckRollup !== null && contexts?.pageInfo?.hasNextPage !== false)) {
+    throw new Error("Incomplete check inventory");
+  }
+  const checks = [];
+  for (const check of contexts?.nodes ?? []) {
+    if (typeof check.isRequired !== "boolean") throw new Error("Unknown required status");
+    if (check.isRequired) checks.push(check.state ?? check.conclusion ?? check.status);
+  }
+  return { ...pr, checks };
+}
+
+function submissionCheck(data, target, fork, branch, observe) {
+  validateContribution(data, "contributed", target);
+  const pr = observe(target.repo, data.upstream_pr.split("/").at(-1));
+  if (pr.url?.toLowerCase() !== data.upstream_pr.toLowerCase() || pr.baseRefName !== branch ||
+      pr.headRefOid !== data.contributed_commit.toLowerCase() ||
+      (pr.headRepositoryOwner?.login + "/" + pr.headRepository?.name).toLowerCase() !== fork.toLowerCase()) {
+    return { status: "fail", message: "upstream PR head or target drift" };
+  }
+  if (["CLOSED", "MERGED"].includes(pr.state)) return { status: "ok", message: pr.state };
+  if (pr.state !== "OPEN" || pr.isDraft !== false || !Array.isArray(pr.checks)) throw new Error("Incomplete PR");
+  const failed = pr.checks.some(state => ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE", "STALE"].includes(state));
+  if (!failed && pr.checks.some(state => !["ACTION_REQUIRED", "EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED",
+    "REQUESTED", "WAITING", "SUCCESS", "NEUTRAL", "SKIPPED"].includes(state))) throw new Error("Unknown check status");
+  const changes = pr.reviewDecision === "CHANGES_REQUESTED";
+  const reason = [changes && "CHANGES_REQUESTED", failed && "failed required check"].filter(Boolean).join(", ");
+  return reason ? { status: "fail", message: reason + " (resume-required: contributed -> now)" } :
+    { status: "ok", message: "OPEN" };
+}
+
+export function mainHealthChecks(root, bindings, options) {
+  if (!options.online) return [];
+  const targets = new Map();
+  const checks = [];
+  const api = options.mainCiApi ?? options.githubApi ?? requestGitHub;
+  for (const project of projectNames(root)) {
+    const file = projectFile(root, project, "PROJECT.md");
+    if (!existsSync(file)) continue;
+    const profile = parseFrontmatter(readText(file)).data;
+    const target = mergeTarget(profile);
+    if (!target) continue;
+    const fork = projectRepository(profile, project);
+    const binding = bindings.find(item => item.project_key === project);
+    if (binding && (binding.repository !== fork || (binding.repository_host ?? "github.com") !== "github.com")) {
+      checks.push({ name: project, status: "fail", message: "External project binding mismatch" });
+      continue;
+    }
+    const route = { ...target, fork };
+    targets.set("github.com/" + fork.toLowerCase(), route);
+    try {
+      if (!route.branch) {
+        const info = api("github.com", "repos/" + target.repo);
+        if (info.full_name?.toLowerCase() !== target.repo.toLowerCase() || !info.default_branch) throw new Error();
+        route.branch = mergeTarget({ ...profile, upstream_branch: info.default_branch }).branch;
+      }
+    } catch {
+      checks.push({ name: project, status: "warn", message: "Upstream default branch unverified" });
+      continue;
+    }
+    for (const { data } of readLaneBriefs(root, project, "contributed")) {
+      if (options.changeId && data.change_id !== options.changeId) continue;
+      if (options.owner && options.owner.toLowerCase() !== data.owner?.toLowerCase()) continue;
+      const name = project + " " + data.change_id;
+      try {
+        checks.push({ name, ...submissionCheck(data, target, fork, route.branch, options.observePr ?? inspectContribution) });
+      } catch {
+        checks.push({ name, status: "warn", message: "Upstream PR verification pending" });
+      }
+    }
+  }
+  if (!targets.size || (options.githubApi && !options.mainCiApi && !options.checkMainCi)) {
+    return checks.concat(localHealthChecks(root, bindings, options));
+  }
+  // The installed runtime inventories the wiki and bound origins. Route only the
+  // external projects through their upstream target, preserving all other checks.
+  const routes = new Map();
+  const mainCiApi = (host, endpoint) => {
+    const match = /^repos\/([^/]+\/[^/]+)\/actions\/runs\?(.*)$/.exec(endpoint);
+    const target = match && targets.get(host + "/" + match[1].toLowerCase());
+    if (!target) return api(host, endpoint);
+    if (!target.branch) throw new Error("Unverified branch");
+    routes.set(host + "/" + target.fork + " ", { label: host + "/" + target.repo + " ", branch: target.branch });
+    const query = new URLSearchParams(match[2]);
+    query.set("branch", target.branch);
+    return api(host, "repos/" + target.repo + "/actions/runs?" + query);
+  };
+  for (const check of localHealthChecks(root, bindings, { ...options, mainCiApi })) {
+    for (const [prefix, route] of routes) {
+      if (!check.message.startsWith(prefix)) continue;
+      check.message = route.label + check.message.slice(prefix.length).replace(/\bmain\b/, route.branch);
+      break;
+    }
+    checks.push(check);
+  }
+  return checks;
+}
+
 export function doctor(root, options = {}) {
   const report = localDoctor(root, options);
   if (options.online) {
@@ -40,7 +165,7 @@ export function doctor(root, options = {}) {
   }
   return report;
 }
-import { overlapCheck, renderOverlapCheck, verifyRemoteClaims } from "./wiki-overlap.mjs";
+import { overlapCheck, renderOverlapCheck, verifyProjectClaims, requestGitHub } from "./wiki-overlap.mjs";
 import { planWave, renderRecap, renderView, renderWavePlan, runWaveCommand, watchClaim } from "./wiki-wave.mjs";
 export { DEFAULT_RECAP_MAX_CHARS, renderRecap } from "./wiki-wave.mjs";
 import { preparePitfallsPrune, auditWave, portfolioDigest, renderPortfolioDigest, writeWaveRecap } from "./wiki-wave-recap.mjs";
@@ -136,6 +261,10 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
         recordsRoot: recordsRoot(), now: values.now });
       return print(result, renderWavePlan);
     }
+    requireCommand(supplied(["merge-authority", "upstream-repository", "upstream-branch"]), ["project-add"], "Topology requires project-add");
+    const submission = supplied(["upstream-pr", "contributed-date", "contributed-commit"]);
+    if (submission && values.lane !== "contributed") throw new Error("Contribution evidence requires --lane contributed");
+    requireCommand(submission, ["brief-new", "brief-move"], "Expected brief-new or brief-move");
     const storeFlags = ["openspec-store", "openspec-store-root"];
     requireCommand(supplied(storeFlags), ["project-add", "env-probe"], "Store options require project-add or env-probe");
     const storeOptions = { openspecStore: values["openspec-store"], openspecStoreRoot: values["openspec-store-root"] };
@@ -181,6 +310,8 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
       const result = command === "init" ? initVault(root, { ...options, previewId }) :
         command === "project-add" ? addProject(root, {
           ...options, ...storeOptions, project: values.project, repository: values.repository,
+          mergeAuthority: values["merge-authority"], upstreamRepository: values["upstream-repository"],
+          upstreamBranch: values["upstream-branch"],
           repositoryRoot: values["repository-root"], repositoryHost: values["repository-host"],
         }) : lifecycle(root, {
           ...options, establish, reportConflicts: true, previewId, confirmEstablishment: values["confirm-establishment"],
@@ -379,7 +510,9 @@ export function reconcile(root, options = {}) {
   const bindings = hasLocal ? readBindings(local) : [];
   const projects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
-    const repository = existsSync(file) && projectRepository(parseFrontmatter(readText(file)).data, name);
+    const profile = existsSync(file) && parseFrontmatter(readText(file)).data;
+    if (profile) mergeTarget(profile);
+    const repository = profile && projectRepository(profile, name);
     const binding = bindings.find((entry) => entry.project_key === name);
     if (binding && repository !== binding.repository) throw new Error(`${name} PROJECT.md disagrees with private binding`);
     return repository;
@@ -399,7 +532,8 @@ export function reconcile(root, options = {}) {
   if (!hasLocal && !scoped && !options.online && !publicNow.length && !unsafeNow && !wikiProblems.length) {
     return {drift:false,messages:["reconcile skipped: no _meta/local.md"]};
   }
-  const matchedCount = publicNow.filter(selected).length;
+  const waiting = projects.flatMap(project => readLaneBriefs(root, project, "contributed"));
+  const matchedCount = [...publicNow, ...waiting].filter(selected).length;
   const unresolvedSelection = changeId !== undefined && matchedCount !== 1;
   if (unresolvedSelection) messages.push(`Expected one active brief for ${changeId}; matched ${matchedCount}`);
   if (owner !== undefined) messages.push(`Operator ${owner} matched ${matchedCount} active brief(s)${matchedCount === 0 ? " (no matches)" : ""}`);
@@ -409,7 +543,7 @@ export function reconcile(root, options = {}) {
   let pending = unresolvedSelection;
   let online = options.online && projects.length ? "verified" : "incomplete";
 
-  const health = mainHealthChecks(root, bindings, options);
+  const health = mainHealthChecks(root, bindings, { ...options, owner });
   for (const check of health) {
     messages.push(check.name + ": " + check.message);
     if (check.status === "fail") drift = true;
@@ -532,8 +666,11 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
         if (runtime.worktree_head !== undefined) delete data.worktree_head;
         return { ...item, data };
       });
-      const github = verifyRemoteClaims(host, repo, observed, options.githubApi);
-      github.assertCurrent();
+      // Waiting PRs were inspected individually. Avoid listing every upstream PR
+      // when the project has no active branch claims to reconcile.
+      const github = !observed.length && mergeTarget(profile) ? null :
+        verifyProjectClaims(host, repo, profile, observed, options.githubApi);
+      github?.assertCurrent();
       online = "verified";
       for (const { data } of active) {
         if (!options.runtime[data.change_id]) continue;
@@ -543,8 +680,8 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
           messages.push(`${project} live PR #${pull.number} ${data.change_id}: ${pull.headSha}`);
         }
       }
-      if (github.findings.length) drift = true;
-      for (const finding of github.findings) messages.push(`${project} github drift: ${finding}`);
+      if (github?.findings.length) drift = true;
+      for (const finding of github?.findings ?? []) messages.push(`${project} github drift: ${finding}`);
     } catch (error) {
       pending = true;
       messages.push(`${project} github verification pending (${error.message})`);
@@ -564,6 +701,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     }
   }
   const localIds = new Set(active.map(({ data }) => data.change_id));
+  const waitingIds = new Set(readLaneBriefs(root, project, "contributed").map(item => item.data.change_id));
   const otherIds = new Set(shared.map(({ data }) => data.change_id).filter((id) => !localIds.has(id)));
   const explicitByPath = new Map(explicitWorktrees.map((binding) => [nativePathKey(binding.path), binding]));
 
@@ -578,7 +716,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
       messages.push(`${project} worktree unavailable (conflicting change identity)`);
       continue;
     }
-    if (scoped && otherIds.has(changeIds[0])) continue;
+    if (waitingIds.has(changeIds[0]) || (scoped && otherIds.has(changeIds[0]))) continue;
     let observation;
     try {
       observation = common && observeRegisteredWorktree(wt, common);
@@ -600,7 +738,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
       changeIds,
     });
   }
-  if ([...explicitByPath.values()].some((binding) => !otherIds.has(binding.changeId))) {
+  if ([...explicitByPath.values()].some((binding) => !waitingIds.has(binding.changeId) && !otherIds.has(binding.changeId))) {
     drift = true;
     messages.push(`${project} worktree unavailable (missing or invalid git worktree)`);
   }

@@ -155,3 +155,7 @@ Keep the 180–360 second one-shot fallback and use early [Herdr](herdr.md) or [
 One authorized writer updates the selected [brief checkpoint](../templates/brief-checkpoint.md) for durable lifecycle changes and reads it back against authoritative evidence. Use the linked wiki checkout and the wiki CLI's path-scoped `--commit` for authorized lane transitions. The static Dataview boards derive their state from brief files. Pass the approved private `RECORDS_ROOT` to `wiki.mjs runtime-state` for intermediate Git heads, PR and CI progress, run handles and next-action notes. Read those observations via `view` or `reconcile`. Reconcile an interrupted update against the exact selected brief before another dispatch.
 
 Use the [Driver handover contract](handover.md) for private schema and CLI details. A valid handover or decision is an observation. Verify the separately held approval or grant before using it.
+
+## Observe a fork submission
+
+Pass the effective project authority explicitly. For `merge_authority: external`, run `node scripts/pr-watch-snapshot.mjs --repo UPSTREAM_OWNER/REPO --pr NUMBER --merge-authority external` with authorized read access. Verify baseRepository, baseRefName, headRepository, isCrossFork and head. A RUNNING snapshot with maintainerWait true reports action_required or review_blocked and preserves mergeStateStatus. Use the handoff checks before retiring timers. Avoid rerun and reopen advice for external maintainers. Operator mode remains the default even when the head comes from a fork.

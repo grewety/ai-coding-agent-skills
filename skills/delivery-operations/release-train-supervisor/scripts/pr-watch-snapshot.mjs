@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 const runFile = promisify(execFile);
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_RUNS = 20;
-const usage = "Usage: pr-watch-snapshot.mjs --repo OWNER/REPO --pr NUMBER [--json]";
+const usage = "Usage: pr-watch-snapshot.mjs --repo OWNER/REPO --pr NUMBER [--merge-authority operator|external] [--json]";
 const PAGE_SIZE = 100;
 const ACTIONS_STATUS = "https://www.githubstatus.com/api/v2/components.json";
 const ACTIONS_COMPONENT = "br0l2tvcx85d";
@@ -14,7 +14,7 @@ const SNAPSHOT_QUERY = `
   query($owner: String!, $repo: String!, $pr: Int!) {
     repository(owner: $owner, name: $repo) {
       pullRequest(number: $pr) {
-        state isDraft headRefOid createdAt mergeStateStatus
+        state isDraft baseRefName headRepository { nameWithOwner } baseRepository { nameWithOwner } reviewDecision headRefOid createdAt mergeStateStatus
         commits(last: 1) {
           nodes { commit { oid committedDate statusCheckRollup {
             contexts(first: 100) {
@@ -44,7 +44,7 @@ const SNAPSHOT_QUERY = `
 `;
 const HEAD_QUERY = `query($owner: String!, $repo: String!, $pr: Int!) {
   repository(owner: $owner, name: $repo) {
-    pullRequest(number: $pr) { state isDraft headRefOid mergeStateStatus }
+    pullRequest(number: $pr) { state isDraft baseRefName headRepository { nameWithOwner } baseRepository { nameWithOwner } reviewDecision headRefOid mergeStateStatus }
   }
 }`;
 const ACTIVE = new Set(["EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED", "WAITING"]);
@@ -69,7 +69,13 @@ function positiveId(value) {
 
 export function parseArgs(args) {
   const jsonIndex = args.indexOf("--json");
-  const selectors = jsonIndex === -1 ? args : args.toSpliced(jsonIndex, 1);
+  const selectors = jsonIndex === -1 ? [...args] : args.toSpliced(jsonIndex, 1);
+  const index = selectors.indexOf("--merge-authority");
+  let authority = "operator";
+  if (index !== -1) {
+    requireEvidence(index % 2 === 0 && ["operator", "external"].includes(selectors[index + 1]), usage);
+    authority = selectors.splice(index, 2)[1];
+  }
   const [repoFlag, repository, prFlag, number] = selectors;
   const match = typeof repository === "string" &&
     /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9_.-]{1,100})$/u.exec(repository);
@@ -78,7 +84,7 @@ export function parseArgs(args) {
     match && match[0] === repository && ![".", ".."].includes(match[2]) &&
     /^[1-9][0-9]{0,9}$/u.test(number) && String(Number(number)) === number && Number(number) <= 2147483647,
   usage);
-  return { owner: match[1], repo: match[2], pr: Number(number) };
+  return { owner: match[1], repo: match[2], pr: Number(number), ...(authority === "external" && { external: true }) };
 }
 
 async function statusJson(signal) {
@@ -221,7 +227,8 @@ async function runnerAcquisitionFailed(api, prefix, head, job) {
     RUNNER_ERROR.test(annotation.message.trim()));
 }
 
-async function readRuns(api, prefix, head, now) {
+async function readRuns(api, prefix, head, now, external) {
+  let approval = false;
   const index = await api(`${prefix}/actions/runs?head_sha=${head}&per_page=${MAX_RUNS}`);
   const runs = inventory(index?.workflow_runs, index?.total_count, MAX_RUNS);
   const active = [];
@@ -238,6 +245,10 @@ async function readRuns(api, prefix, head, now) {
       "GitHub Actions run identity does not match the PR head");
     ids.add(run.id);
     const status = actionsStatus(run);
+    if (external && status === "ACTION_REQUIRED") {
+      approval = true;
+      continue;
+    }
     if (["SUCCESS", "SKIPPED"].includes(status)) continue;
     const runActive = ACTIVE.has(status);
     if (runActive) activeRuns.add(run.id);
@@ -279,7 +290,7 @@ async function readRuns(api, prefix, head, now) {
       stopped.push({ detail: { runId: run.id }, job: null });
     }
   }
-  return { count: runs.length, activeRuns, active, failures, aggregates, verifyCounts, stopped,
+  return { approval, count: runs.length, activeRuns, active, failures, aggregates, verifyCounts, stopped,
     passedJobUrls, terminalJobUrls };
 }
 
@@ -334,11 +345,21 @@ async function runnerOutage(checks, runs, api, prefix, head) {
   return { reruns: [...affected.values()] };
 }
 
-async function classify({ pr, commit }, checks, threads, runs, api, prefix, transport, now) {
+async function classify({ pr, commit, external }, checks, threads, runs, api, prefix, transport, now) {
   if (runs.failures.length && hasUnexplainedFailedSteps(runs)) {
     return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
   }
   if (threads.length) return { state: "AIKIDO_THREAD", threads };
+  if (external) {
+    const red = checks.filter(check => check.required && !ACTIVE.has(check.status) &&
+      check.status !== "ACTION_REQUIRED" && !checkPassed(check));
+    if (red.length && !runs.stopped.length) {
+      return { state: "REAL_CI_FAILURE", failures: red.map(({ name, status }) => ({ name, status })) };
+    }
+    if (!runs.stopped.length && (runs.approval || checks.some(check => check.status === "ACTION_REQUIRED"))) {
+      return { state: "RUNNING", maintainerWait: true, maintainerWaitReason: "action_required" };
+    }
+  }
   if (runs.activeRuns.size || runs.active.length) {
     return { state: "RUNNING", activeRuns: runs.activeRuns.size, jobs: runs.active };
   }
@@ -353,14 +374,17 @@ async function classify({ pr, commit }, checks, threads, runs, api, prefix, tran
       activeChecks: activeChecks.map(({ name, status }) => ({ name, status })) };
   }
   if (runs.stopped.length) {
-    const outage = await runnerOutage(checks, runs, api, prefix, pr.headRefOid);
+    const outage = await runnerOutage(external ? checks.filter(check => check.status !== "ACTION_REQUIRED") : checks, runs, api, prefix, pr.headRefOid);
     if (outage.blockedBy) {
       requireEvidence(runs.failures.length > 0, outage.blockedBy);
       return { state: "REAL_CI_FAILURE", failures: runs.failures, threads };
     }
-    return { state: "RUNNER_OUTAGE_RERUNNABLE", reruns: outage.reruns };
+    return { state: "RUNNER_OUTAGE_RERUNNABLE", reruns: external ? outage.reruns.map(({ command, ...evidence }) => evidence) : outage.reruns };
   }
   const checksPassed = checks.every(checkPassed);
+  if (external && checks.length && checksPassed && pr.reviewDecision === "REVIEW_REQUIRED" && pr.mergeStateStatus === "BLOCKED") {
+    return { state: "RUNNING", maintainerWait: true, maintainerWaitReason: "review_blocked" };
+  }
   if (checks.length && checksPassed && pr.mergeStateStatus === "CLEAN") return { state: "CLEAN" };
   if (!runs.count && checksPassed) {
     const status = await transport.status();
@@ -378,14 +402,14 @@ async function classify({ pr, commit }, checks, threads, runs, api, prefix, tran
         forcePush?.afterCommit?.oid === commit.oid ? timestamp(forcePush.createdAt) : -Infinity,
       );
       if (now - lastHeadActivity > 90_000) {
-        return { state: "WEBHOOK_MISSING_REOPENABLE", actionsStatus };
+        return { state: "WEBHOOK_MISSING_REOPENABLE", actionsStatus, ...(external && { adviceWithheld: true }) };
       }
     }
   }
   throw new RetryableObservationError("Evidence does not support a PR snapshot state");
 }
 
-async function observe({ owner, repo, pr: number }, transport, now) {
+async function observe({ owner, repo, pr: number, external }, transport, now) {
   const api = endpoint => transport.gh(["api", "--hostname", "github.com", "--method", "GET", endpoint]);
   // GitHub serves GraphQL queries over POST. Both operation documents are fixed queries.
   const query = async document => {
@@ -400,20 +424,37 @@ async function observe({ owner, repo, pr: number }, transport, now) {
     return pr;
   };
   const pr = await query(SNAPSHOT_QUERY);
+  const baseRepository = pr.baseRepository?.nameWithOwner;
+  const headRepository = pr.headRepository?.nameWithOwner;
+  if (external) {
+    requireEvidence(baseRepository?.toLowerCase() === (owner + "/" + repo).toLowerCase() &&
+      /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(headRepository), "PR repository identity unavailable");
+  }
+  const identity = {};
+  if (baseRepository) identity.baseRepository = baseRepository;
+  if (headRepository) identity.headRepository = headRepository;
+  if (pr.baseRefName) identity.baseRefName = pr.baseRefName;
+  if (baseRepository && headRepository) identity.isCrossFork = baseRepository.toLowerCase() !== headRepository.toLowerCase();
   const commit = pr.commits?.nodes?.[0]?.commit;
   requireEvidence(commit?.oid === pr.headRefOid, "GitHub check rollup is not bound to the PR head");
   const checks = readChecks(commit);
   const threads = readThreads(pr.reviewThreads);
   const prefix = `repos/${owner}/${repo}`;
-  const runs = await readRuns(api, prefix, pr.headRefOid, now);
-  const result = await classify({ pr, commit }, checks, threads, runs, api, prefix, transport, now);
+  const runs = await readRuns(api, prefix, pr.headRefOid, now, external);
+  const result = await classify({ pr, commit, external }, checks, threads, runs, api, prefix, transport, now);
   const current = await query(HEAD_QUERY);
-  if (current.headRefOid !== pr.headRefOid || current.mergeStateStatus !== pr.mergeStateStatus) {
+  if (current.baseRefName !== pr.baseRefName || current.headRepository?.nameWithOwner !== headRepository || current.baseRepository?.nameWithOwner !== baseRepository ||
+      current.reviewDecision !== pr.reviewDecision || current.headRefOid !== pr.headRefOid || current.mergeStateStatus !== pr.mergeStateStatus) {
     throw new RetryableObservationError("PR head or merge state changed during observation");
   }
-  const output = { ...result, repository: `${owner}/${repo}`, pr: number,
+  const output = { ...result, ...identity, repository: `${owner}/${repo}`, pr: number,
     head: pr.headRefOid, mergeStateStatus: pr.mergeStateStatus, unresolvedThreads: threads.length,
-    workflowRuns: runs.count };
+    workflowRuns: runs.count,
+    ...(external && {
+      observedAt: new Date(now).toISOString(),
+      reviewDecision: pr.reviewDecision,
+      requiredChecks: checks.filter(check => check.required).map(({ name, status }) => ({ name, status })),
+    }) };
   requireEvidence(Buffer.byteLength(JSON.stringify(output)) <= 64 * 1024, "Snapshot exceeds the output byte limit");
   return output;
 }

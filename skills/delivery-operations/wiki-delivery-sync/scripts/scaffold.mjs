@@ -4,7 +4,7 @@ import { closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readd
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseFrontmatter, projectRepository, resumeLine, sameNativePath } from "./lib.mjs";
+import { mergeTarget, projectNames, lanes, parseFrontmatter, projectRepository, resumeLine, sameNativePath } from "./lib.mjs";
 import { starterDocuments, text } from "./wiki-help.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { boundRepository, git, mergeStoreOptions, resolveStore, nodeInfo, privateSafe, readBindings, safeTarget, sameNode, verifiedProjectBinding, verifyRoot } from "./scaffold-paths.mjs";
@@ -19,7 +19,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.27.0";
+const skillVersion = "1.28.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -92,7 +92,7 @@ export function starterFiles() {
     ".githooks/pre-commit": readFileSync(path.join(packageRoot, "assets/pre-commit")),
   };
   for (const name of scriptNames) files[`scripts/${name}`] = readFileSync(path.join(moduleDir, name));
-  for (const lane of ["now", "next", "later", "parked", "shipped"]) files[`projects/wiki/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
+  for (const lane of [...lanes, "shipped"]) files[`projects/wiki/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
   files["logs/.gitkeep"] = Buffer.alloc(0);
   files["assets/pre-commit"] = files[".githooks/pre-commit"];
   files[ownershipPath] = text(JSON.stringify(Object.fromEntries(
@@ -587,6 +587,12 @@ function lifecyclePreview(root, establish, operation) {
   if ((establish || operation === "adopt") && baseline.recorded) conflicts.push("A baseline is already recorded");
 
   const files = Object.fromEntries([...runtimeNames, ownershipPath].map((name) => [name, all[name]]));
+  if (runtime && !operation && nodeInfo(safeTarget(root, "projects"))) {
+    for (const project of projectNames(root)) {
+      const keep = "projects/" + project + "/briefs/contributed/.gitkeep";
+      if (!nodeInfo(safeTarget(root, keep))) files[keep] = Buffer.alloc(0);
+    }
+  }
   const changes = runtime ? inspect(root, files) : [];
   const { installed, recorded } = baseline.report;
   const advance = recorded && (installed.baseline_revision !== recorded.baseline_revision ||
@@ -689,20 +695,23 @@ function applyLifecycle(root, options, hooks, operation) {
   return result;
 }
 
-function registrationFiles(project, repository, store) {
+function registrationFiles(project, repository, store, topology = {}) {
+  const settings = Object.entries(topology).filter(([, value]) => value !== undefined)
+    .map(([key, value]) => key + ": " + (value === "null" ? JSON.stringify(value) : value) + "\n").join("");
   const base = `projects/${project}`;
   const files = {
-    [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n${store ? `openspec_store: ${store === "null" ? JSON.stringify(store) : store}\n` : ""}---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
+    [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n${settings}${store ? `openspec_store: ${store === "null" ? JSON.stringify(store) : store}\n` : ""}---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
     [`${base}/TRAIN.md`]: text([
       `# ${project} release train`,
       "[Project](PROJECT.md)",
       resumeLine(project),
       `For a bounded train, explicitly request \`/release-train-supervisor wave-train ${project}\` or \`$release-train-supervisor wave-train ${project}\`. Plain Supervisor resume stays manual. This guidance grants no authority.`,
       `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/now"\n\`\`\``,
+      `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/contributed"\n\`\`\``,
       `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/shipped"\n\`\`\``,
     ].join("\n\n")),
   };
-  for (const lane of ["now", "next", "later", "parked", "shipped"]) files[`${base}/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
+  for (const lane of [...lanes, "shipped"]) files[`${base}/briefs/${lane}/.gitkeep`] = Buffer.alloc(0);
   return files;
 }
 
@@ -741,7 +750,10 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   if (!existing) bindings.push(binding);
   const base = `projects/${project}`;
   const expectedSources = { "_meta/local.md": hash(Buffer.from(localContents)) };
-  const files = registrationFiles(project, repository, options.openspecStore);
+  const topology = { merge_authority: options.mergeAuthority, upstream_repository: options.upstreamRepository,
+    upstream_branch: options.upstreamBranch };
+  mergeTarget({ repository, ...topology });
+  const files = registrationFiles(project, repository, options.openspecStore, topology);
   files["_meta/local.md"] = existing && previous === JSON.stringify(selected) ? Buffer.from(localContents) :
     Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`));
   if (existing) {
@@ -754,6 +766,10 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
       if (name === "PROJECT.md") {
         const contents = readFileSync(target);
         profile = parseFrontmatter(contents.toString("utf8")).data;
+        mergeTarget(profile);
+        if (Object.entries(topology).some(([key, value]) => value !== undefined && profile[key] !== value)) {
+          throw new Error("Reconcile merge authority and upstream in existing PROJECT.md before registration");
+        }
         if (options.openspecStore && !profile.openspec_store) {
           throw new Error("Reconcile openspec_store in existing PROJECT.md before registration");
         }

@@ -111,3 +111,7 @@ the ADR 005 defaults. The `host.json` digest covers the reported schema, client
 and model projection. The report populates `multiplexers.workspaces` when a
 supported runtime is detected and includes `worktreePolicy` for the vault and
 each registered product.
+
+## Register a foreign upstream
+
+Verify that origin names the writable fork and upstream names the intended base. In the vault, preview `project-add` with the fork as `--repository`, plus `--merge-authority external --upstream-repository owner/name`. Set `--upstream-branch BRANCH` only for an explicit target. Otherwise verify the upstream default online before dispatch. Confirm only the reviewed vault registration. Reconcile existing PROJECT.md settings separately. Keep the external OpenSpec store in a disjoint sibling checkout. Store selection alone leaves operator authority unchanged.

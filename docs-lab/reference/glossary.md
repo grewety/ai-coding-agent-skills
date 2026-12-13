@@ -4,6 +4,8 @@ Use these terms to distinguish responsibility, authority and storage.
 
 | Term | Meaning |
 | --- | --- |
+| Contributed | A reviewed upstream PR waiting in `briefs/contributed/` without occupying a Driver slot or satisfying dependencies |
+| Merge authority | `operator` by default. With `merge_authority: external`, maintainers of `upstream_repository` control integration |
 | Operator | Human who sets the goal, grants authority and resolves governance decisions |
 | Supervisor | Coordinator that admits work, checks evidence and monitors Drivers |
 | Driver | Owner of one isolated change, its Git writes and native task progress |

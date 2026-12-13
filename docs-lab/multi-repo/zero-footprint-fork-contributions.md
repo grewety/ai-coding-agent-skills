@@ -9,6 +9,18 @@ Check `git remote -v`, `git status --short` and the intended upstream base. Use 
 > [!WARNING]
 > Never run `openspec init` or `openspec store bind` in this fork. Even a config-only pointer would change the product.
 
+Use `/work/widget` for the fork, `/work/wiki` for the vault and `/work/fork-plans` for the sibling store. In this example origin is `example/widget` and upstream is `maintainers/widget`. From the product checkout, verify both URLs. If upstream is missing, add it only with repository setup permission. The following example changes local remote configuration and fetches both histories. Skip the first line when the correct upstream already exists.
+
+```sh
+git remote add upstream https://github.com/maintainers/widget.git
+git fetch origin
+git fetch upstream
+git remote -v
+gh repo view maintainers/widget --json defaultBranchRef
+```
+
+With authorized GitHub reads, verify that the default is `main` for this example. Resolve `git rev-parse upstream/main` and compare it with the live upstream branch before assigning the Driver. Stop on any mismatch.
+
 ## Provision a store
 
 From outside the vault and product, obtain separate authority to create and register a Git-backed store. The first command initializes the store and its Git history. The second reads the registry.
@@ -25,7 +37,7 @@ Verify exactly one `fork-plans` entry and a matching `id` in `.openspec-store/st
 Run the preview from the vault. Replace `example/widget` with the verified fork owner and repository. Omit `--openspec-store-root` to use an unambiguous registered path.
 
 ```sh
-node scripts/wiki.mjs project-add --root . --project widget --repository example/widget --repository-root /work/widget --openspec-store fork-plans --openspec-store-root /work/fork-plans --dry-run
+node scripts/wiki.mjs project-add --root . --project widget --repository example/widget --repository-root /work/widget --merge-authority external --upstream-repository maintainers/widget --openspec-store fork-plans --openspec-store-root /work/fork-plans --dry-run
 ```
 
 After reviewing the preview and obtaining vault write permission, replace `--dry-run` with `--confirm`. Verify `openspec_store: fork-plans` in the new project profile. This selects external mode even without an explicit `openspec_mode: external-store` field. Keep the absolute location in the ignored vault note. Public and private IDs must agree. Skip the reciprocal product note.
@@ -36,9 +48,11 @@ node scripts/wiki.mjs reconcile
 node scripts/wiki.mjs wave-plan --project widget --json
 ```
 
+Check `merge_authority: external` and `upstream_repository: maintainers/widget` in PROJECT.md. To target a release branch, include `--upstream-branch release/2` at registration and use that verified branch throughout. Without an explicit branch, resolve the upstream default. An omitted authority defaults to operator. If the registration stages a private binding for manual merge, follow its instructions, verify ignored and untracked status and repeat the confirmed registration.
+
 ## Propose and apply
 
-Start the Supervisor in the vault and assign a clean fork worktree to the Driver. Pass `--store fork-plans` on every change-related OpenSpec command. Check the selected root before writes. The example uses an already allocated full change name. Only run the creation step once, with store write permission.
+Start the Supervisor in the vault. Locate the one authorized brief by its full ID, verify prerequisites and custody and move it to Now. With local worktree authority, run `git worktree add -b change/FULL_NAME /work/widget-driver upstream/main` in the fork. Assign this clean linked worktree to the Driver. Pass `--store fork-plans` on every change-related OpenSpec command. Check the selected root before writes. The example uses an already allocated full change name. Only run the creation step once, with store write permission.
 
 ```sh
 openspec context --store fork-plans --json
@@ -52,9 +66,32 @@ Have the proposal workflow write the proposal, design, specs and tasks in the st
 
 Run product tests and inspect `git diff --name-only BASE_SHA...HEAD_SHA` and `git status --short` in the fork. Check for accidental local files as well as tracked delivery metadata. Obtain an authorized [review-direct-worktree.mjs review](../guides/independent-review.md#inspect-a-product-diff) of the exact fork diff. Stop if delivery files leaked into it. Publish a clean upstream PR only with separate permission and follow the upstream contribution rules.
 
+From the Driver checkout, these commands publish the feature branch and create the upstream PR. Run each only under its own grant. Substitute the allocated ID, verified target and reviewed PR description.
+
+```sh
+git push origin HEAD:refs/heads/change/FULL_NAME
+gh pr create --repo maintainers/widget --base main --head example:change/FULL_NAME --title "Fix widget validation" --body-file /work/pr-description.md
+```
+
+Assume GitHub returned PR 42. With read permission, run `node scripts/pr-watch-snapshot.mjs --repo maintainers/widget --pr 42 --merge-authority external` from the Supervisor package. Check that the open non-draft PR targets the selected branch and that the fork head matches the full SHA that passed local gates and independent review. Pending checks, maintainer ACTION_REQUIRED and review-only BLOCKED can wait. A failed required check stops handoff. Skip Refinery.
+
+## Wait for maintainers
+
+In the vault, preview this move. Replace SUBMITTED_SHA and the example UTC date with the verified values. The authorized writer repeats the command without `--dry-run` and verifies the tracked move before committing the vault checkpoint.
+
+```sh
+node scripts/wiki.mjs brief-move --project widget --change-id FULL_NAME --lane contributed --upstream-pr https://github.com/maintainers/widget/pull/42 --contributed-date 2026-12-13 --contributed-commit SUBMITTED_SHA --dry-run
+```
+
+Verify the sole copy in `briefs/contributed/FULL_NAME.md` and retire active Driver timers. This frees capacity while dependent work remains blocked. With online read authority use `node scripts/wiki.mjs reconcile --change-id FULL_NAME --online` or `node scripts/wiki.mjs doctor --online`. These commands inspect upstream without modifying it.
+
+- For requested changes, a rebase request or failed required checks on the submitted head, preview `node scripts/wiki.mjs brief-move --project widget --change-id FULL_NAME --lane now --dry-run`. After the authorized move, retain the PR thread, address feedback in an approved worktree and repeat gates, review and submission with a fresh date and head.
+- For closure without merge or supersession, preview the same command with `--lane parked`. Both exits clear the contribution date and SHA.
+- For MERGED, verify the integrated revision, target history, CI and immutable receipt. If a squash or rebase prevents commit-custody verification, keep the brief in Contributed until separate custody support can verify it. Never substitute the submitted SHA for missing integration proof.
+
 ## Audit both revisions
 
-After verified integration and separate closure authority, promote accepted specs and use the adopting store’s archive procedure, for example `openspec archive FULL_NAME --store fork-plans`. Verify the archive and resulting clean store commit. Record the full ID in `shipped_change_ids` on the closed wave record. Return to the vault root and set `EVIDENCE_ROOT` to the absolute directory holding that record.
+After verified integration and separate closure authority, promote accepted specs and use the adopting store’s archive procedure, for example `openspec archive FULL_NAME --store fork-plans`. Verify the archive and resulting clean store commit. From the vault preview `node scripts/wiki.mjs brief-ship --project widget --change-id FULL_NAME --summary "Merged upstream" --shipped-commit INTEGRATED_SHA --receipt RECEIPT_SHA256 --dry-run`. After verifying permissions and evidence, repeat without the preview flag. On a shared lease ledger, include `--online` with live custody authority. Check the single copy in `briefs/shipped/YYYY-MM/`, retained PR URL and actual integrated SHA before releasing dependencies. Record the full ID in `shipped_change_ids` on the closed wave record. Return to the vault root and set `EVIDENCE_ROOT` to the absolute directory holding that record.
 
 ```sh
 node scripts/wiki.mjs wave-recap --project widget --evidence-root "$EVIDENCE_ROOT" --wave-record wave.json

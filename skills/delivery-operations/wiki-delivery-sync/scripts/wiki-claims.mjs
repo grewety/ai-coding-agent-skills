@@ -7,7 +7,7 @@ import {
   observeProtection, onlineSnapshot, openLedger, parseFrontmatter, privateFile,
   readPrivate, readSnapshot, rosterEdit, runGit, runRosterAction, safeVaultPath, savePrivate,
   selectedOperator, sha256Hex, sleepSync, targetProject, treeEntries,
-  upsertField, validChangeId, wikiClaimBranch as claimBranch,
+  upsertField, validChangeId, validateContribution, wikiClaimBranch as claimBranch,
   withLedgerLock,
 } from "./lib.mjs";
 
@@ -100,13 +100,18 @@ function sharedBriefs(ledger, snapshot, project) {
   const byId = new Map();
   const prefix = project.prefix + "/briefs/";
   for (const { file, mode } of treeEntries(ledger.root, snapshot.sharedOid, prefix)) {
-    const [, lane, name] = /^(now|next|later|parked)\/([^/]+)\.md$/.exec(file.slice(prefix.length)) ??
+    const [, lane, name] = /^(now|next|later|parked|contributed)\/([^/]+)\.md$/.exec(file.slice(prefix.length)) ??
       /^(shipped)\/\d{4}-\d\d\/([^/]+)\.md$/.exec(file.slice(prefix.length)) ?? [];
     if (!lane) continue;
     requireEvidence(mode === "100644", "Shared brief is not a regular Git file");
     const text = git(ledger.root, ["show", snapshot.sharedOid + ":" + file]).stdout;
     const { data } = parseFrontmatter(text);
     const item = { file, lane, data, digest: sha256Hex(text), valid: matchesBriefIdentity({ file, data }, project.project, lane) };
+    try {
+      validateContribution(data, lane, project.target);
+    } catch {
+      item.valid = false;
+    }
     for (const id of new Set([name, data.change_id])) {
       if (!validChangeId(id)) continue;
       const matches = byId.get(id) ?? [];
@@ -558,7 +563,7 @@ export function checkOwnerEdits(root, projectName, files, fixture, operator = pr
   }
   for (const [file, text] of files) {
     const relative = file.slice(prefix.length + 1);
-    const match = /^briefs\/(parked|later|next|now|shipped)\/(?:\d{4}-\d\d\/)?([^/]+)\.md$/.exec(relative);
+    const match = /^briefs\/(parked|later|next|now|contributed|shipped)\/(?:\d{4}-\d\d\/)?([^/]+)\.md$/.exec(relative);
     if (!match || !validChangeId(match[2])) continue;
     const [, lane, id] = match;
     const original = lookupBrief(briefs, id, true);
@@ -575,7 +580,7 @@ export function checkOwnerEdits(root, projectName, files, fixture, operator = pr
           refuse("owner-mismatch", "Brief owner is absent from the shared roster");
         }
         if (!original) {
-          requireEvidence(["later", "parked"].includes(lane), "New briefs must enter Later or Parked");
+          requireEvidence(["later", "parked", "contributed"].includes(lane), "New briefs must enter Later or Parked or Contributed");
           continue;
         }
         const card = readPrivate(ledger.directory, "owner-" + id + ".json");

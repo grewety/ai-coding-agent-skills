@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.20.0
+version: 1.21.0
 ---
 
 # Supervise a release train
@@ -44,14 +44,14 @@ separately authorized long-form grants.
 
 Run [pr-watch-snapshot.mjs](scripts/pr-watch-snapshot.mjs) with Node 22+,
 authenticated GitHub CLI read access and `--repo OWNER/REPO --pr NUMBER [--json]`
-for advisory exact-head JSON.
+for advisory exact-head JSON. Pass the project's `--merge-authority operator|external` explicitly. Omission retains operator behavior even on a fork PR.
 
 ## 1. Reconcile startup
 
 Before claim or dispatch, run wiki `doctor` and `wave-plan --readiness-lint`. Follow [OpenSpec admission](references/driver-safeguards.md#openspec-admission) for project minimums, skill drift and workset conflicts.
 
 Read [`hot.md`](templates/hot.md), `_meta/voice.md`, `_meta/local.md`, `PROJECT.md`
-and `TRAIN.md`. Resolve a selected brief by exact `change_id` across `briefs/{now,next,later,parked}/`
+and `TRAIN.md`. Resolve a selected brief by exact `change_id` across `briefs/{now,next,later,parked,contributed}/`
 and reject duplicate matches. Follow [startup reconciliation](references/cli-efficiency.md#reconcile-startup)
 to verify the checkout, authority, ownership and monitoring.
 
@@ -113,7 +113,10 @@ Retain pending phases and verify terminal completion before retiring timers.
 
 ## 6. Close and continue a wave
 
-When the adopting repository uses portfolio integration, hold one private
+For `merge_authority: external`, follow [fork submission](references/driver-safeguards.md#fork-submission).
+Verify the upstream base and fork head, skip Refinery and move reviewed submissions from Now to Contributed. Retire active Driver timers after writer readback. Resume for feedback, rebase or failed required checks. Park unmerged closures and ship only after verified upstream integration, receipt and archive.
+
+When the operator controls the merge and the adopting repository uses portfolio integration, hold one private
 [Refinery claim](references/wave-train.md#serialized-repository-integration)
 for its Git origin. Refresh and rebase, reverify the exact head, record the
 authorized merge and verify green integrated main CI before releasing the

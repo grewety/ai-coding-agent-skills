@@ -318,6 +318,9 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
   for (const [lane, kind] of [["now", "main-ci"], ["next", "security"], ["later", "flaky-tests"], ["parked", "script-bytes"]]) {
     await put("alpha", `${lane}-duplicate`, { status: "parked", signal_key: signalByKind(kind).signal_key.toUpperCase() }, lane);
   }
+  const waiting = await put("alpha", "waiting-signal", { signal_key: signalByKind("spec-bytes").signal_key }, "contributed");
+  assert.ok(!portfolio("heartbeat", args).signals.some(item => item.kind === "spec-bytes"));
+  await rm(path.join(vault, "projects/alpha/briefs/contributed/" + waiting + ".md"));
   const quarantined = signalByKind("friction").change_id;
   outcome("alpha", quarantined, "friction-1", "fail");
   outcome("alpha", quarantined, "friction-2", "fail");
@@ -1160,7 +1163,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.27.0");
+  assert.equal(upgraded.recorded.skill_version, "1.28.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
