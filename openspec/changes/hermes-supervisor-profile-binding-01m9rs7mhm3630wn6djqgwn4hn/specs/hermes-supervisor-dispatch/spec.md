@@ -1,0 +1,74 @@
+## Purpose
+
+Ensure a Hermes director checks the identity of the Supervisor receiving a private project query, even when several projects share one vault.
+
+## ADDED Requirements
+
+### Requirement: Resolve the selected private binding
+
+Trusted code SHALL use the verified canonical vault root and explicit project key together. It SHALL accept an optional safe `hermes_profile` string in both supported private binding formats and preserve existing repository validation. `readBindings()` SHALL retain its product-only array return shape. Private `_meta/local.md` SHALL accept an optional top-level `wiki_hermes_profile` independently of per-product overrides.
+
+#### Scenario: Private wiki override coexists with product bindings
+
+- **WHEN** a vault sets `wiki_hermes_profile` to `vault-lead` and has two registered products
+- **THEN** the wiki candidate is `vault-lead` and `readBindings()` still returns only the two products with their own settings
+
+#### Scenario: Two projects share a working directory
+
+- **WHEN** Hermes supervision is selected for key `web` bound to `example/storefront` and key `ops` bound to `example/platform` with override `ops-lead` in the same vault
+- **THEN** the candidates are `storefront-supervisor` and `ops-lead` respectively, regardless of model suggestions or entry order
+
+#### Scenario: The wiki has no product repository
+
+- **WHEN** the director explicitly selects the vault's own `wiki` project without a repository or override
+- **THEN** the candidate is `wiki-supervisor` and no product checkout is required
+
+#### Scenario: Identity cannot be resolved
+
+- **WHEN** the root is unverified, the key is missing, unknown or ambiguous, a product lacks its repository, or an override is unsafe, empty or names `default`
+- **THEN** the check refuses dispatch without falling back to another profile
+
+### Requirement: Verify configured Hermes supervision before use
+
+The preflight SHALL run `hermes profile describe <profile>` only for a selected binding with `hermes_profile` or an explicit Hermes Supervisor selection. It SHALL require a successful, unambiguous plain-text description with exact vault and project tokens and the full owner/repository token for a repository-backed project.
+
+#### Scenario: Environment probe verifies configured routes
+
+- **WHEN** `node scripts/wiki.mjs env-probe --json` reads configured rows or `envProbe` receives an explicit Hermes Supervisor option for a project
+- **THEN** `envProbe` SHALL use `scaffold-paths.mjs` to resolve the verified vault root from the supplied root or cwd together with each applicable project key and report readiness separately for each pair
+- **AND** a missing profile, `default` or missing vault, project or applicable repository token SHALL fail readiness and block dispatch without fallback
+
+#### Scenario: No Hermes configuration
+
+- **WHEN** an agy or Codex route has no selected Hermes configuration, even if another project has an override
+- **THEN** the JSON result for that route is `skip` and absence of Hermes does not fail the route
+- **AND** on a wholly unconfigured host there are zero Hermes subprocess calls, including CLI inventory checks
+
+#### Scenario: A different vault uses the same key
+
+- **WHEN** the description identifies the correct project and repository in a different vault
+- **THEN** verification fails and the query stays private
+
+#### Scenario: Missing or misleading evidence
+
+- **WHEN** the executable or profile is absent, the command fails or times out, or a required token is missing, conflicting, a substring match or present only outside the description
+- **THEN** no profile is approved and no chat starts
+
+#### Scenario: Matching evidence
+
+- **WHEN** a single description matches every applicable identity token
+- **THEN** the check returns the selected profile for this vault and project only, requiring no repository token for the repository-free wiki
+
+### Requirement: Preserve dispatch and role boundaries
+
+The director SHALL use only the verified result in `hermes -p <profile> chat --in <vault> --query-file <path> --oneshot` with separate arguments and an owner-private query file. Verification SHALL confer no launch authority.
+
+#### Scenario: Heartbeat and authority are independent prerequisites
+
+- **WHEN** a profile verifies but the heartbeat does not request dispatch or the adoption, grant or exclusive claim is missing
+- **THEN** the director starts no Supervisor
+
+#### Scenario: Analyst work is requested
+
+- **WHEN** a B2.2 analyst is needed
+- **THEN** neither the default director nor any Supervisor profile may host that analyst
