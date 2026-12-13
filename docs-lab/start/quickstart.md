@@ -2,6 +2,9 @@
 
 Add a link from a project’s README to its existing installation guide and prove that the link works.
 
+> [!IMPORTANT]
+> Installing the skills alone does not adopt this repository’s delivery workflow. Automatic worktree and issue creation during a proposal and protected publication and closure through `/openspec-delivery finish` apply only when the project has selected that delivery policy. Check the project’s own rules before you start.
+
 ## Propose
 
 Use an adopting sandbox with the [skills installed](installation.md). Check that `docs/install.md` exists and the README lacks the link. Ask for `/openspec-propose link-install-guide` with a goal of reaching the guide in one click and preserving existing links. In this repository’s workflow a short proposal can create a worktree and issue, prepare a reviewed plan and continue under bounded authority. Request a draft explicitly if you want to stop at planning.

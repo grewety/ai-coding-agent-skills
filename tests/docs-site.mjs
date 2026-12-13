@@ -84,12 +84,30 @@ test("all guides and anchors resolve from source and published routes", async (t
   for (const name of ["skills", ".claude-plugin", "scripts/installers", "LICENSE", "README.md"]) {
     await cp(path.join(root, name), path.join(fixture, name), { recursive: true });
   }
-  const legacy = await scratch(t);
-  await buildDistribution({ root: fixture, output: legacy });
-  const protectedFiles = files => Object.entries(files).filter(([key]) =>
+  // Reuse the published directory with a source that no longer has docs-lab.
+  await buildDistribution({ root: fixture, output });
+  const entries = await readdir(output);
+  assert.ok(!entries.includes("docs"));
+  assert.ok(!entries.includes("llms.txt"));
+  assert.ok(!entries.some(name => name.startsWith(".docs-")));
+  assert.doesNotMatch(await read(output, "index.html"), /docs\/index\.html|llms\.txt/);
+  const expected = Object.entries(inventory).filter(([key]) =>
     key !== "index.html" && !key.startsWith("docs/") && key !== "llms.txt").sort();
-  assert.deepEqual(protectedFiles(inventory), protectedFiles(await hashes(legacy)));
+  const actual = Object.entries(await hashes(output)).filter(([key]) => key !== "index.html").sort();
+  assert.deepEqual(actual, expected);
   assert.equal(Object.keys(inventory).filter(key => key.endsWith(".zip")).length, 14);
+});
+
+test("tables preserve escaped and inline code pipes and reject incomplete rows", () => {
+  const render = row => {
+    const source = "# Guide\n\nRead this.\n\n| Expression | Result |\n| --- | --- |\n" + row;
+    return buildDocsSite(new Map([["README.md", Buffer.from(source)]])).get("docs/index.html");
+  };
+  for (const row of ["| a | missing", "missing | b |", "| a | escaped \\|"]) {
+    assert.throws(() => render(row), /Malformed table row/);
+  }
+  const html = render("| `a | b` | left \\| right |");
+  assert.ok(html.includes("<td><code>a | b</code></td><td>left | right</td>"));
 });
 
 test("Markdown stays inert and rejects invalid routes and fragments", () => {

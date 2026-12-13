@@ -20,6 +20,28 @@ const escape = text => text.replace(/[&<>"']/g, char => ({
 const route = file => file.replace(/\.md$/, ".html");
 const slug = text => text.toLowerCase().replace(/[^a-z0-9 -]/g, "").trim().replace(/ +/g, "-");
 
+function tableRow(line, file, number) {
+  const row = line.trimEnd();
+  const cells = [];
+  let cell = "";
+  let inCode = false;
+  for (let i = 1; i < row.length; i++) {
+    const char = row[i];
+    if (char === "\\" && row[i + 1] === "|") {
+      cell += "|";
+      i++;
+    } else if (char === "|" && !inCode) {
+      cells.push(cell.trim());
+      cell = "";
+      if (i === row.length - 1 && row.startsWith("|")) return cells;
+    } else {
+      if (char === "`") inCode = !inCode;
+      cell += char;
+    }
+  }
+  throw Error(`Malformed table row in ${file} at line ${number}. Start and end each row with a pipe.`);
+}
+
 function parse(file, bytes) {
   const lines = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replaceAll("\r\n", "\n").split("\n");
   if (!/^# .+/.test(lines[0]) || lines[1] !== "" || !lines[2]?.trim()) throw Error("Missing title or summary in " + file);
@@ -41,7 +63,10 @@ function parse(file, bytes) {
       i = end;
     } else if (line.startsWith("|")) {
       const rows = [];
-      while (lines[i]?.startsWith("|")) rows.push(lines[i++].slice(1, -1).split("|").map(cell => cell.trim()));
+      while (lines[i]?.includes("|")) {
+        rows.push(tableRow(lines[i], file, i + 1));
+        i++;
+      }
       i--;
       if (!rows[1]?.every(cell => /^:?-{3,}:?$/.test(cell)) || rows.some(row => row.length !== rows[0].length)) {
         throw Error("Malformed table in " + file);

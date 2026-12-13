@@ -21,4 +21,4 @@ For an authorized Windows or Linux worktree review, point `worktree_review_cli` 
 node "$worktree_review_cli" --repo WORKTREE --base BASE_SHA --head HEAD_SHA --implementer-family openai --client claude --model MODEL --prompt-file PROMPT
 ```
 
-Verify the returned target and unchanged worktree. Keep any `--out` result in a new private file outside working trees and Git metadata. For [fork contributions](../multi-repo/zero-footprint-fork-contributions.md), inspect the product diff separately from the external plan.
+Capture the JSON receipt from stdout in a new private record file outside the reviewed worktree, other checkouts and Git metadata. Check the exit status, verdict, findings and coverage limitations. Verify the base and head revisions and confirm the worktree is unchanged. For [fork contributions](../multi-repo/zero-footprint-fork-contributions.md), inspect the product diff separately from the external plan.

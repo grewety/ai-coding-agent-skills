@@ -178,7 +178,8 @@ async function documentation(source, destination) {
 }
 
 async function publishDocumentation(destination, files) {
-  const stage = await mkdtemp(path.join(destination, ".docs-"));
+  // Keep the rollback copy on the same filesystem but outside the Pages tree.
+  const stage = await mkdtemp(path.join(path.dirname(destination), ".docs-"));
   const current = path.join(destination, "docs");
   const backup = path.join(stage, "previous");
   try {
@@ -300,6 +301,9 @@ export async function buildDistribution({ root = scriptRoot, output }) {
   if (docs) {
     await publishDocumentation(destination, docs);
     landing = landing.replace("</h1>", '</h1><p><a href="docs/index.html">Documentation and quickstart</a> · <a href="llms.txt">llms.txt</a></p>');
+  } else {
+    await rm(path.join(destination, "docs"), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await rm(path.join(destination, "llms.txt"), { force: true });
   }
   await writeFile(path.join(destination, "index.html"), landing.replace("</body>", '<p><a href="downloads/index.html">Claude plugin and skill ZIP downloads</a></p>\n</body>'));
   return { ...result, downloads, catalog };
