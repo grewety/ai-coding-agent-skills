@@ -31,7 +31,22 @@ The current local-skill-installation spec is 17,420 UTF-8 bytes before promotion
 {
   "schemaVersion": 1,
   "outcome": "Make the existing 21 docs-lab pages the complete user and operator guide and reduce docs/ to linked maintainer contracts with equivalent verification.",
-  "scope": ["docs", "docs-lab", "tests/documentation.test.mjs", "tests/docs-site.mjs", "tests/release-notes.test.mjs", "README.md", "AGENTS.md"],
+  "scope": [
+    "docs/claude-installation.md",
+    "docs/delivery-operations.md",
+    "docs/environment-preparation.md",
+    "docs/getting-started.md",
+    "docs/openspec-installation.md",
+    "docs/openspec-operator-tutorial.md",
+    "docs/openspec-workflow.md",
+    "docs/package-installation.md",
+    "docs-lab",
+    "tests/documentation.test.mjs",
+    "tests/docs-site.mjs",
+    "tests/release-notes.test.mjs",
+    "README.md",
+    "AGENTS.md"
+  ],
   "invariants": [
     "Keep 21 pages, one source line per paragraph, plain headings, relative links and valid anchors, CSP-safe output and README limits of 300 lines and 16000 UTF-8 bytes.",
     "Preserve contributor contracts, security disclosures, mechanical companions, release and CI assertions, test anchors and all pins including wiki-delivery-sync 1.25.0 and delivery-operations 1.32.0.",
