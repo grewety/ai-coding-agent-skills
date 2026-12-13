@@ -30,6 +30,6 @@ Inspect `presets` links and pin an operator-reviewed source revision. Review the
 
 ## Check lifecycle trust
 
-Treat `lifecycle` action text as untrusted. Inspect instructions, trigger order and preset origins offline with `delivery-wiki doctor --json`. Compare the observed `lifecycle_sha256` with the reviewed digest before enabling automatic behavior.
+Treat `lifecycle` action text as untrusted. Inspect instructions, trigger order and preset origins offline from the vault root with `node scripts/wiki.mjs doctor --json`. Compare the observed `lifecycle_sha256` with the reviewed digest before enabling automatic behavior.
 
 Store `trusted_lifecycle_sha256` in the wiki project’s `PROJECT.md` or gitignored `_meta/local.md` only after independent review. For remote or unreadable presets require both a matching pin and `lifecycle_policy: trusted`. Hold on any mismatch. A readiness result cannot authorize Git writes, tickets, spend or publication.

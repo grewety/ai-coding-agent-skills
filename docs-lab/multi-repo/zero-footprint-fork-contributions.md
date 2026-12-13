@@ -25,15 +25,15 @@ Verify exactly one `fork-plans` entry and a matching `id` in `.openspec-store/st
 Run the preview from the vault. Replace `example/widget` with the verified fork owner and repository. Omit `--openspec-store-root` to use an unambiguous registered path.
 
 ```sh
-delivery-wiki project-add --root . --project widget --repository example/widget --repository-root /work/widget --openspec-store fork-plans --openspec-store-root /work/fork-plans --dry-run
+node scripts/wiki.mjs project-add --root . --project widget --repository example/widget --repository-root /work/widget --openspec-store fork-plans --openspec-store-root /work/fork-plans --dry-run
 ```
 
 After reviewing the preview and obtaining vault write permission, replace `--dry-run` with `--confirm`. Verify `openspec_store: fork-plans` in the new project profile. This selects external mode even without an explicit `openspec_mode: external-store` field. Keep the absolute location in the ignored vault note. Public and private IDs must agree. Skip the reciprocal product note.
 
 ```sh
-delivery-wiki doctor --json
-delivery-wiki reconcile
-delivery-wiki wave-plan --project widget --json
+node scripts/wiki.mjs doctor --json
+node scripts/wiki.mjs reconcile
+node scripts/wiki.mjs wave-plan --project widget --json
 ```
 
 ## Propose and apply
@@ -54,10 +54,10 @@ Run product tests and inspect `git diff --name-only BASE_SHA...HEAD_SHA` and `gi
 
 ## Audit both revisions
 
-After verified integration and separate closure authority, promote accepted specs and use the adopting store’s archive procedure, for example `openspec archive FULL_NAME --store fork-plans`. Verify the archive and resulting clean store commit. Record the full ID in `shipped_change_ids` on the closed wave record. Set `EVIDENCE_ROOT` to the absolute directory holding that record.
+After verified integration and separate closure authority, promote accepted specs and use the adopting store’s archive procedure, for example `openspec archive FULL_NAME --store fork-plans`. Verify the archive and resulting clean store commit. Record the full ID in `shipped_change_ids` on the closed wave record. Return to the vault root and set `EVIDENCE_ROOT` to the absolute directory holding that record.
 
 ```sh
-delivery-wiki wave-recap --project widget --evidence-root "$EVIDENCE_ROOT" --wave-record wave.json
+node scripts/wiki.mjs wave-recap --project widget --evidence-root "$EVIDENCE_ROOT" --wave-record wave.json
 ```
 
 Check spec citations and promoted requirements at `store_head` and code citations at integrated product `head`. Stop on either drift, a missing promotion or a tool that cannot verify both roots. Keep private evidence outside the upstream PR.

@@ -28,6 +28,19 @@ openspec --version
 
 Run `codex --version` or `claude --version` for the installed client. In a disposable checkout, confirm the Driver can run tests and write only the assigned workspace. Verify `git worktree list` and `git status --short` before selecting a branch.
 
+## Host setup prompt
+
+Copy this into a private agent session. Substitute the host and roots you actually use. A package download or live check requires its own permission.
+
+```text
+Start read-only in /work. Check Node, npm, Git, OpenSpec 2.4.1 and Codex versions. Inspect installed skills and duplicates. Verify /work/acme-notes and the proposed sibling /work/delivery-wiki are disjoint. Do not fetch, install or write yet.
+Show each root, file list and effect separately. Plan missing host tools, then complete personal skill packages, then project initialization. Use --dry-run where supported, otherwise show a proposed diff. For updates inspect openspec update --dry-run --json and stop on asks, failures or unknown files.
+After download approval preview npx @grewety/delivery-wiki init ./delivery-wiki --dry-run from /work. For an existing vault inspect its local runtime and preview project-add --dry-run instead. Require explicit approval for each write, including creation of _meta/local.md. Keep vault and product permissions separate.
+Before editing a private note in either checkout verify .gitignore with git check-ignore --quiet -- _meta/local.md and require git ls-files --stage -- _meta/local.md to succeed with no output. Stop on links or drift. Preserve existing bindings and show the private diff without secrets. Recheck after setup. Do not commit or dispatch.
+```
+
+Continue with the [private vault example](../multi-repo/delivery-wiki-and-skills.md#private-vault-example) or [terminal qualification](../customize/reviewer-and-worker-backends.md#orca-setup-prompt).
+
 ## Prepare optional roles
 
 Sign in through the selected client’s supported flow. Windows Claude can use host OAuth. Some disposable reviewer profiles require provider API keys in the authorized process environment. Keep secrets out of the checkout, prompts and logs. Treat the approved external `host.json` as read-only during runs.
