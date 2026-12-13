@@ -486,12 +486,13 @@ function verifyLiveStage(root, stage, proof, state) {
 }
 
 const pendingChecks = new Set(["EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED", "WAITING"]);
+const passingChecks = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 
 function handoffReady(snapshot) {
-  if (!Array.isArray(snapshot.requiredChecks) || !snapshot.requiredChecks.every(({ status }) =>
-    pendingChecks.has(status) || ["SUCCESS", "SKIPPED", "NEUTRAL", "ACTION_REQUIRED"].includes(status))) return false;
-  if (snapshot.state === "CLEAN") return true;
-  if (snapshot.state !== "RUNNING") return false;
+  if (!Array.isArray(snapshot.requiredChecks)) return false;
+  if (snapshot.state === "CLEAN") return snapshot.requiredChecks.every(({ status }) => passingChecks.has(status));
+  if (snapshot.state !== "RUNNING" || !snapshot.requiredChecks.every(({ status }) =>
+    passingChecks.has(status) || pendingChecks.has(status) || status === "ACTION_REQUIRED")) return false;
   return snapshot.maintainerWait === true || [snapshot.requiredChecks, snapshot.activeChecks, snapshot.jobs]
     .some(items => Array.isArray(items) && items.some(item => pendingChecks.has(item?.status)));
 }

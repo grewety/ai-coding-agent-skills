@@ -886,6 +886,16 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
     const clean = await observe("external");
     assert.equal(clean.state, "CLEAN");
     assert.equal((await submit({ snapshot: clean })).lane, "contributed");
+    await t.test("only RUNNING handoffs can have outstanding required checks", async () => {
+      const passing = ["SUCCESS", "SKIPPED", "NEUTRAL"].map(status => ({ status }));
+      assert.equal((await submit({ snapshot: { ...clean, requiredChecks: passing } })).lane, "contributed");
+      for (const status of ["PENDING", "ACTION_REQUIRED"]) {
+        const requiredChecks = [...passing, { status }];
+        await assert.rejects(submit({ snapshot: { ...clean, requiredChecks } }), /unverified/);
+        const snapshot = { ...running, requiredChecks, maintainerWait: status === "ACTION_REQUIRED" };
+        assert.equal((await submit({ snapshot })).lane, "contributed");
+      }
+    });
     pr.mergeStateStatus = "BLOCKED";
     pr.reviewDecision = null;
     assert.equal((await observe("external")).adviceWithheld, true);
