@@ -10,7 +10,7 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const tag = "v1.23.0";
+const tag = "v1.24.0";
 
 async function releaseSource(directory, source = root) {
   await mkdir(directory);
@@ -48,18 +48,18 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   const { catalog } = await buildDistribution({ root, output });
   const first = await buildReleaseNotes(config);
   assert.equal(first, await buildReleaseNotes(config));
-  assert.match(first, /OpenSpec 2\.4\.0 on Node 22\.20\.0\+/);
-  assert.match(first, /\| openspec-next \| 0\.11\.3 \|/);
+  assert.match(first, /OpenSpec 2\.4\.1 on Node 22\.20\.0\+/);
+  assert.match(first, /\| openspec-next \| 0\.11\.4 \|/);
   assert.match(first, /\| release-train-supervisor \| 1\.19\.0 \| 23 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.30\.0 \| 2 \|/);
-  assert.match(first, /\| wiki-delivery-sync \| 1\.23\.0 \| 39 \|/);
-  assert.match(first, /\| openspec-delivery \| 1\.27\.0 \| 45 \|/);
-  assert.match(first, /\| openspec-development \| 1\.27\.0 \| 4 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.31\.0 \| 2 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.24\.0 \| 39 \|/);
+  assert.match(first, /\| openspec-delivery \| 1\.28\.0 \| 45 \|/);
+  assert.match(first, /\| openspec-development \| 1\.28\.0 \| 4 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.25 \| 44 \|/);
   assert.match(first, /\| autonomous-orchestration \| 1\.28\.25 \| 1 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.23.0/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.23.0"', "@grewety/delivery-wiki@1.23.0 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.24.0/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.24.0"', "@grewety/delivery-wiki@1.24.0 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }

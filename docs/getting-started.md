@@ -39,7 +39,7 @@ flowchart LR
 ## Before you start
 
 Check `node --version` and `git --version`. This workflow uses Node 22.20.0+
-and OpenSpec 2.4.0. Follow the [OpenSpec installation steps](openspec-installation.md)
+and OpenSpec 2.4.1. Follow the [OpenSpec installation steps](openspec-installation.md)
 and verify `openspec --version`. You can leave
 [presets and dedicated stores](openspec-installation.md#optional-presets-and-dedicated-checkouts)
 disabled. On Git for Windows, use

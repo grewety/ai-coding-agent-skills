@@ -2,7 +2,7 @@
 
 ## OpenSpec 2.4.1 project settings
 
-Keep the 2.4.0 minimum on Node 22.20.0+. With 2.4.1+, commit
+Use OpenSpec 2.4.1 on Node 22.20.0+. Commit
 `skillsScope: project` in `openspec/config.yaml` for repository skills
 or select `skillsScope: global` for user skills. Authorized
 `openspec init --scope project` records the project choice. In a config-only
