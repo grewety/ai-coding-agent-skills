@@ -125,3 +125,15 @@ Synthetic review and ledger fixtures SHALL support direct Node test execution on
 - **WHEN** a synthetic Grok fixture runs directly with temp below a home containing a Grok configuration directory
 - **THEN** synthetic runtime discovery completes without inspecting that profile's Grok directory
 - **AND** unexpected Grok configuration inside the fixture still triggers the existing refusal
+
+### Requirement: Dedicated store binding for linked worktrees
+
+The lifecycle CLI SHALL propagate a verified primary binding as a private ignored binding to the same external store with the canonical linked project path.
+
+#### Scenario: Create and retire
+- **WHEN** a bound checkout creates and later retires a linked worktree
+- **THEN** creation reports propagation and retirement cleans the untracked local pair without changing the primary binding or store
+
+#### Scenario: Unsafe local state
+- **WHEN** a binding is malformed, linked, mismatched or overlaps a checkout, or retirement encounters unexpected local content
+- **THEN** the operation fails without deleting that content

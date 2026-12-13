@@ -165,3 +165,10 @@ The planning reviewer SHALL challenge unnecessary work and identify wording a re
 - **WHEN** a simpler design or clearer sentence would help but the plan remains implementable and within its charter
 - **THEN** the reviewer records a Low finding or an outside-charter observation
 - **AND** the Driver reports the advice to the operator at finish without granting freeze, approval, execution or remote authority
+
+### Requirement: Two-root plan identity
+External freeze SHALL bind the code parent, store parent, plan commit and normalized native inventory to `planDigest`. The digest binds policy indirectly through the commit object pinned by `storeParentSha`, whose tree fixes the store policy files.
+
+#### Scenario: Reject invalid custody
+- **WHEN** a candidate changes a frozen input or edits code outside approved scope
+- **THEN** admission fails even when the final diff hides a forbidden intermediate edit
