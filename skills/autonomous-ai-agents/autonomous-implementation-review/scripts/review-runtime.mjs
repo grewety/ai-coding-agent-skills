@@ -102,12 +102,13 @@ export async function observeDirectRuntime(config, excluded, { probe = false, de
       const timeoutMs = containedTimeout(5000, deadline);
       need(timeoutMs > 0, "Standalone probe metadata deadline exhausted");
       const proc = await superviseReview(python, { executable, args, env, input: "" },
-        { cwd: scratch, timeoutMs, noFork: process.platform === "darwin" });
+        { cwd: scratch, timeoutMs, noFork: process.platform === "darwin", metadata: true });
       settled = proc.quiescent;
       need(proc.outcome === "exit" && proc.quiescent && proc.code === expectedCode,
         `${client} did not settle successfully while reporting native ${label}` +
         ` (outcome=${proc.outcome ?? "unknown"}, quiescent=${Boolean(proc.quiescent)}, code=${proc.code ?? "null"}` +
-        `${proc.signal ? `, signal=${proc.signal}` : ""})`);
+        `${proc.signal ? `, signal=${proc.signal}` : ""}` +
+        `${proc.diagnostic ? `, supervisor=${JSON.stringify(proc.diagnostic)}` : ""})`);
       return proc;
     };
     const label = ({ grok: "grok-build", claude: "claude-code" })[client] ?? client;
