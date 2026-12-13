@@ -13,21 +13,23 @@ Choose a bundle before installing. The [Claude catalog](../.claude-plugin/market
 
 ## Install and enable
 
-Commands below register sources or install packages into the selected client after operator approval. Use a scratch profile first. Repository URLs require publication of the descriptors. The [reference host matrix](https://github.com/google/elephant-goldfish-model/blob/main/docs/harnesses.md) informs the suggested routes. Its client results and catalog listings apply only to that project.
+Commands below register sources or install packages into the selected client after operator approval. Repository URLs require publication of the descriptors. Check each route in a scratch profile before enabling it in a working environment.
+
+**Compatibility routes require operator verification.** The Antigravity plugin loader, omp, Muse, Devin and ZCode entries describe structural or reported compatibility only. Confirm discovery, selection and full instruction loading in that scratch profile. Stop if any check fails.
 
 | Host | Route and enablement check |
 | --- | --- |
 | Antigravity CLI | Run `agy plugin install https://github.com/grewety/ai-coding-agent-skills`, then `agy plugin list --json`. Check the four core names and full-file access below. |
 | Antigravity App and Antigravity for IDEs (VS Code) | Open `/plugin`, install the same repository URL and reload. Check the enabled core plugin separately in each client. Add optional packages individually only through a supported native loader. |
-| Claude Code | Run `claude plugin marketplace add grewety/ai-coding-agent-skills` then `claude plugin install openspec-development@ai-coding-agent-skills`. Select each additional bundle separately. Inspect enabled plugins in `/plugin`. |
+| Claude Code | Run `claude plugin marketplace add grewety/ai-coding-agent-skills` then `claude plugin install openspec-development@ai-coding-agent-skills`. Select each additional bundle separately. Inspect enabled plugins in `/plugin` using [Anthropic’s marketplace guide](https://code.claude.com/docs/en/plugins/install). |
 | Claude Cowork / Claude Desktop | In Customize → Plugins add the repository marketplace or upload a selected plugin ZIP. Follow [Claude installation](claude-installation.md) for individual uploads, sync and verification. |
-| Codex CLI | Run `codex plugin marketplace add grewety/ai-coding-agent-skills` then `codex plugin add openspec-development@ai-coding-agent-skills`. Check `/skills`. Use selected packages in `~/.agents/skills/` or project `.agents/skills/` for optional bundles. |
+| Codex CLI | Run `codex plugin marketplace add grewety/ai-coding-agent-skills` then `codex plugin add openspec-development@ai-coding-agent-skills`. Check `/skills` against [OpenAI’s skills guide](https://developers.openai.com/codex/skills). Use selected packages in `~/.agents/skills/` or project `.agents/skills/` for optional bundles. |
 | Codex Desktop | In the Plugins Directory choose the configured marketplace, enable core and inspect available skills in a new session. Use the [Codex directory route](../README.md#codex) if unavailable. |
 | ChatGPT Desktop / ChatGPT Work | For workspace import an authorized admin can use Plugins → Add → Import marketplace with `https://github.com/grewety/ai-coding-agent-skills` and path `.agents/plugins`. Restrict availability to verified selections. Confirm visibility in a new chat. See [OpenAI packaging](https://developers.openai.com/plugins/build/plugins). |
-| Cursor | Load the checkout through a supported local plugin source and inspect the core skills and rule in settings. If unsupported, reference the rule manually from the checkout. |
-| Windsurf / Devin Desktop | Open this checkout, confirm the rule appears and select `/openspec-next` in Workflows for inspection. Keep Supervisor disabled unless adopted. |
+| Cursor | Load the checkout through a supported local plugin source and inspect the core skills and [Cursor rule](https://cursor.com/docs/context/rules) in settings. If unsupported, reference the rule manually from the checkout. |
+| Windsurf / Devin Desktop | Check [Windsurf rules](https://docs.windsurf.com/windsurf/cascade/memories) and [legacy workflows](https://docs.windsurf.com/windsurf/cascade/workflows) for your version. Open the checkout and verify rule discovery. If Workflows lists `/openspec-next`, request inspection only. Keep Supervisor disabled unless adopted. |
 | Devin CLI | Open the checkout and request the route by name through the rule. Slash completion may omit workflows. Verify the resolved path before proceeding. |
-| GitHub Copilot | In a trusted checkout, add the chosen descriptor to the client's custom agent search paths or copy it to an unused `.github/agents/` location there. Select the agent and verify its repository-relative target. |
+| GitHub Copilot | In a trusted checkout, add the chosen descriptor to the client's [custom agent](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/coding-agent/create-custom-agents) search paths or copy it to an unused `.github/agents/` location there. Select the agent and verify its repository-relative target. |
 | omp | Try `omp plugin marketplace add grewety/ai-coding-agent-skills` then `omp plugin install openspec-development@ai-coding-agent-skills`. Check the registered skill names and physical paths. |
 | Muse | Extract a reviewed core **plugin** ZIP into a fresh `./openspec-development` folder containing its generated Claude manifest. Run `muse plugins install ./openspec-development --scope user`, inspect the result and only then run `muse plugins approve openspec-development`. Repeat separately for any approved bundle. |
 | Hermes | Run `hermes skills search https://grewety.github.io/ai-coding-agent-skills/` and follow the [scanned well-known installation](../README.md#install-with-hermes) for each selected skill. Stop on scanner refusal. |
@@ -43,13 +45,15 @@ For updates, review the new revision and selections before refreshing through th
 | --- | --- |
 | `plugin.json` | Portable Agent Plugins 1.0.0 layout with four explicit core paths. Omit `$schema` to avoid omp's strict schema routing. |
 | `.claude-plugin/marketplace.json` | Four independent selections. No root Claude plugin manifest overrides them. |
-| `.agents/plugins/marketplace.json`, `.codex-plugin/plugin.json` | Four available catalog entries share the checkout. The single OpenAI interface and root selector describe core only. |
-| `.cursor-plugin/marketplace.json`, `.cursor-plugin/plugin.json`, `.cursor-plugin/rules/openspec-skills.mdc` | Four mirrored entries, core root and an on-demand index. Optional entries in the index require explicit opt-in. |
+| `.agents/plugins/marketplace.json`, `.codex-plugin/plugin.json` | One core entry resolves to the OpenAI interface and core skill list. |
+| `.cursor-plugin/marketplace.json`, `.cursor-plugin/plugin.json`, `.cursor-plugin/rules/openspec-skills.mdc` | One core entry and an on-demand index. Optional entries in the index require explicit opt-in. |
 | `.windsurf/rules/openspec-skills.md` | Workspace index of canonical files. |
 | `.windsurf/workflows/openspec-delivery.md`, `.windsurf/workflows/openspec-next.md`, `.windsurf/workflows/release-train-supervisor.md` | Two core shortcuts and one opt-in operations shortcut. |
 | `com.github.copilot/agents/openspec-delivery.agent.md`, `com.github.copilot/agents/release-train-supervisor.agent.md` | Separate core and optional Supervisor pointers. Keep access to the original checkout. |
 
-**Local evidence.** The parity suite compares selectors and resolves pointers. On Windows, Codex CLI 0.177.3 listed four entries from a local checkout and installed core in a scratch home. Its cache contained all nine packages, but the local `skills/list` response registered only the four core skills under `openspec-development:`. Other user-level skills remained visible separately. Optional catalog entry resolution remains unverified. `agy plugin validate . --json` on 1.5.30 found four skills using its native loader and reported that root AGENTS.md is ignored and OpenSpec Delivery is truncated at 24,000 body bytes. Read the entire canonical file and applicable project instructions separately before acting. Stop if unavailable. These probes establish neither remote installation nor Desktop acceptance.
+**Selection and verification.** The Codex and Cursor catalogs advertise only `openspec-development`. Both clients can resolve every `./` entry to the same root manifest even when the entry lists different skills. For `autonomous-orchestration`, `delivery-operations` or `intent-driven-testing`, install only the selected package directories listed above through a supported native loader, or use the matching bundle ZIP where the client accepts Claude plugin archives. Never substitute a second alias for the root.
+
+Parity tests compare manifest selectors and resolve file pointers. Verify the active names and paths in the client separately from cached files. On hosts that truncate skill bodies at 24,000 bytes or skip repository instructions, open the complete canonical `SKILL.md` and applicable `AGENTS.md` files separately. Confirm the full instructions are available before acting. Stop if the client cannot read them.
 
 ## Delegation and isolation
 

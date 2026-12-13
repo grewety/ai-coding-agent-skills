@@ -14,7 +14,9 @@ Make explicit selections testable across clients. Keep distribution generation, 
 
 ## Decisions
 
-Mirror catalog metadata in checked-in descriptors so discovery works before a build. Compare them dynamically in CI. Limit root selections to core. Where a host ignores selectors or scans the entire tree, require a separately staged bundle or individual package. Keep workspace pointers relative to the checkout and preserve explicit adoption and phase checks.
+Codex and Cursor can resolve every `./` entry to the same core manifest, ignoring per-entry skill lists. Advertise only `openspec-development` there and keep all four independent selections in Claude. Direct optional installs to selected package directories or verified bundle ZIPs. Keep workspace pointers relative to the checkout and preserve explicit adoption and phase checks.
+
+Record ownership in `AGENTS.md`. Import `tests/harness-manifests.mjs` from the documentation suite to compare against the Claude core entry without changing the calibrated shard inventory.
 
 ## Risks / Trade-offs
 

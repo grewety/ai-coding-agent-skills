@@ -11,7 +11,7 @@ Users need to find the same reviewed skills across plugin catalogs and workspace
 
 ## What Changes
 
-Expose core manifests, mirror the four Claude bundles, and add thin workspace routes with a tested installation and isolation guide. Preserve the existing Claude catalog, package bytes and distribution build.
+Expose only core in the portable, Codex and Cursor descriptors. Preserve all four Claude selections, package bytes and distribution build. Document workspace routes and optional package installation in the guide, update `AGENTS.md` and cover parity in `tests/harness-manifests.mjs`.
 
 ## Capabilities
 

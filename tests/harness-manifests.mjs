@@ -22,7 +22,7 @@ for (const name of workflows) {
   if (name !== "openspec-next") pointers.set("com.github.copilot/agents/" + name + ".agent.md", target);
 }
 
-test("marketplaces preserve individual Claude bundle selections", () => {
+test("single-root marketplaces advertise only the Claude core selection", () => {
   assert.deepEqual(catalog.plugins.map(p => p.name), [
     "openspec-development", "autonomous-orchestration", "delivery-operations", "intent-driven-testing",
   ]);
@@ -31,13 +31,14 @@ test("marketplaces preserve individual Claude bundle selections", () => {
   for (const file of catalogs) {
     const { name, plugins } = json(file);
     assert.equal(name, catalog.name);
-    const expected = catalog.plugins.map(({ strict, ...entry }) => file.startsWith(".agents") ? {
+    const { strict, ...entry } = core;
+    const expected = file.startsWith(".agents") ? {
       ...entry,
       source: { source: "local", path: "./" },
       policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
       category: "Developer Tools",
-    } : entry);
-    assert.deepEqual(plugins, expected, file);
+    } : entry;
+    assert.deepEqual(plugins, [expected], file);
   }
 });
 
@@ -90,12 +91,17 @@ test("workspace routes contain only short references to their intended packages"
 
 test("the harness guide covers discovery, installation and review isolation", () => {
   const guide = read("docs/harnesses.md");
+  assert.match(guide, /Codex and Cursor catalogs advertise only `openspec-development`/);
+  assert.match(guide, /24,000 bytes/);
+  assert.doesNotMatch(guide, /elephant-goldfish-model|Local evidence\./);
   for (const term of [
     source, ...catalogs, ...roots, ...pointers.keys(), ...catalog.plugins.map(p => p.name),
     "Antigravity CLI", "Antigravity App", "Antigravity for IDEs", "VS Code", "Claude Code",
     "Claude Cowork", "Codex CLI", "Codex Desktop", "ChatGPT Desktop", "ChatGPT Work", "Cursor",
     "Windsurf", "Devin Desktop", "Devin CLI", "GitHub Copilot", "omp", "Muse", "Hermes", "Kilo", "Pi",
     "ZCode", "skill://", "review-candidate.mjs", "review-direct-worktree.mjs", "Direct-CLI",
+    "code.claude.com/", "developers.openai.com/codex/skills", "developers.openai.com/plugins/",
+    "cursor.com/docs/", "docs.windsurf.com/", "docs.github.com/en/copilot/", "scratch profile",
     "agy plugin install https://github.com/grewety/ai-coding-agent-skills",
     "codex plugin marketplace add grewety/ai-coding-agent-skills",
     "codex plugin add " + core.name + "@" + catalog.name,
