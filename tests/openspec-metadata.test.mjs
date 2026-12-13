@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { checkPromotion } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 import { checkModifiedSpecSemantics } from "../scripts/spec-semantic-lint.mjs";
 import { projectSpec } from "../scripts/project-openspec-spec.mjs";
+import { checkArchiveProjection } from "../scripts/check-candidate-contracts.mjs";
 import { validateMetadata } from "../scripts/validate-openspec-metadata.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -727,5 +728,103 @@ test("metadata schema rejects drift, PRs, malformed issue URLs and ambiguous YAM
   for (const extra of [`change: ${change}\n`, "github_issue: null\n", "capability: wrong\n"]) {
     await writeFile(path.join(repo, currentSpec), header("spec", `capability: nested/example\n${extra}`) + "# Spec\n");
     assert.equal(invoke(repo).status, 1, extra);
+  }
+});
+
+test("OpenSpec 2.4 active mappings require a selector and validate all declared fields", async t => {
+  const { repo } = await fixture(t);
+  const config = path.join(repo, "openspec/changes", change, ".openspec.yaml");
+  const check = () => validateMetadata({ root: repo, requireIssue: true });
+  await writeFile(config, [
+    "preset: team", "created: 2028-02-29", "goal: ship", "affected_areas: [one, two]",
+    "initiative: {store: team-1, id: 2-roadmap}", "skip_specs: false", "retire_capabilities: true",
+    "x-issue: 40", "x-team/topic: {details: true}",
+  ].join("\n"));
+  await check();
+  await writeFile(config, "goal: missing selector\n");
+  await assert.rejects(check(), /schema or preset/);
+  for (const field of [
+    "schema: ''", "schema: 3", "created: 2026-02-30", "created: 2026-2-01", "goal: null",
+    "affected_areas: one", "affected_areas: ['']", "initiative: {store: bad_, id: ok}",
+    "initiative: {store: ok}", "initiative: {store: ok, id: ok, extra: true}",
+    "skip_specs: 'true'", "retire_capabilities: 1", "skip_design: true", "X-test: 1",
+    "x- foo: 1", "x-: 1", "x-issue: -1",
+  ]) {
+    await writeFile(config, "preset: example\n" + field);
+    await assert.rejects(check(), /\.openspec\.yaml:/, field);
+  }
+  await writeFile(config, "preset: ''");
+  await assert.rejects(check(), /preset/);
+});
+
+test("OpenSpec 2.4 rejects skipped specs, unread deltas and nested changes", async t => {
+  const { repo } = await fixture(t);
+  const active = path.join(repo, "openspec/changes", change);
+  const check = () => validateMetadata({ root: repo });
+  await writeFile(path.join(active, ".openspec.yaml"), "schema: spec-driven\nskip_specs: true");
+  const specs = path.join(active, "specs");
+  await assert.rejects(check(), /skip_specs: true conflicts/);
+  await rm(path.join(specs, "nested/example/spec.md"));
+  await assert.rejects(check(), /skip_specs: true conflicts/);
+  await rm(path.join(specs, "nested"), { recursive: true, maxRetries: 6, retryDelay: 50 });
+  await check();
+  await rm(path.join(active, ".openspec.yaml"));
+  for (const tail of ["specs/foo.md", "specs/foo/delta.md", "specs/README.md", "specs/foo/data.json",
+    "specs/Bad/sub/spec.md", "specs/foo/sub_cap/spec.md", "area/.openspec.yaml", "area/proposal.md"]) {
+    const file = path.join(active, tail);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "# unexpected");
+    await assert.rejects(check(), /unread|invalid capability|nested change/, tail);
+    await rm(file);
+  }
+});
+
+test("OpenSpec 2.4 nested retirement needs explicit authority after all operations", async t => {
+  const { repo } = await fixture(t);
+  const capability = "nested/example";
+  const active = path.join(repo, "openspec/changes", change);
+  const current = header("spec", "capability: nested/example\n") + "## Requirements\n### Requirement: Last\nOld\n";
+  const delta = "## REMOVED Requirements\n### Requirement: Last\n";
+  await writeFile(path.join(repo, "openspec/specs", capability, "spec.md"), current);
+  await writeFile(path.join(active, "specs", capability, "spec.md"), delta);
+  const failure = /Removing all requirements requires retire_capabilities: true/;
+  const checkProjection = () => {
+    const records = [];
+    checkArchiveProjection(repo, { record: row => records.push(row), fail: assert.fail, warn: assert.fail },
+      (root, file) => readFileSync(path.join(root, file), "utf8"));
+    assert.deepEqual(records, [{ change, spec: "openspec/specs/nested/example/spec.md",
+      currentBytes: Buffer.byteLength(current), projectedBytes: 0 }]);
+  };
+  checkProjection();
+  assert.throws(() => projectSpec(current, delta, change, capability, { retireCapabilities: false }), failure);
+  await assert.rejects(validateMetadata({ root: repo }), failure);
+  const config = path.join(active, ".openspec.yaml");
+  await writeFile(config, "schema: spec-driven\nretire_capabilities: false");
+  checkProjection();
+  await assert.rejects(validateMetadata({ root: repo }), failure);
+  await writeFile(config, "schema: spec-driven\nretire_capabilities: true");
+  checkProjection();
+  await validateMetadata({ root: repo });
+  const retired = projectSpec(current, delta, change, capability, { retireCapabilities: true });
+  assert.equal(retired, "");
+  assert.equal(Buffer.byteLength(retired), 0);
+  const empty = "## Requirements\n";
+  assert.equal(projectSpec(empty, delta, change, capability, { retireCapabilities: false }), empty);
+  assert.throws(() => projectSpec(undefined, delta, change, capability, { retireCapabilities: true }),
+    /New capability delta adds no requirements: nested\/example/);
+  const add = "## ADDED Requirements\n### Requirement: Replacement\nNew\n";
+  assert.match(projectSpec(current, delta + add, change, capability), /Requirement: Replacement/);
+  assert.match(projectSpec(undefined, add, change, capability), /# nested\/example Specification/);
+});
+
+test("OpenSpec 2.4 validates every current capability segment", async t => {
+  const { repo } = await fixture(t);
+  for (const capability of ["Area/feature", "area/bad_name/feature", "area/sub/Bad"]) {
+    const directory = path.join(repo, "openspec/specs", capability);
+    await mkdir(directory, { recursive: true });
+    const file = path.join(directory, "spec.md");
+    await writeFile(file, header("spec", `capability: ${capability}\n`) + "# Current\n");
+    await assert.rejects(validateMetadata({ root: repo }), /invalid capability path/);
+    await rm(file);
   }
 });

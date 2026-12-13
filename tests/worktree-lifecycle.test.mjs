@@ -1193,3 +1193,126 @@ test("archive refuses oversized promoted specs before rewriting them", async t =
   await assert.rejects(archiveChanges({ repo, changeIds: ["fixture"], skipOpenSpecCli: true }), /45000 bytes/);
   assert.equal(fs.readFileSync(file, "utf8"), original);
 });
+
+function boundFixture(t) {
+  const { repo, worktree } = fixture(t);
+  const local = path.join(repo, "openspec", ".local");
+  const store = path.join(path.dirname(repo), "external store");
+  fs.mkdirSync(store);
+  fs.mkdirSync(local, { recursive: true });
+  const file = path.join(local, "store-checkout.yaml");
+  const binding = { version: 1, store: "team", path: store, project: repo };
+  fs.writeFileSync(path.join(local, ".gitignore"), "*\n");
+  fs.writeFileSync(file, JSON.stringify(binding));
+  const create = () => lifecycle(repo, worktree, "create", "--branch", "topic", "--no-link-node-modules");
+  return { repo, worktree, store, binding, file, create };
+}
+
+test("dedicated store accepts equivalent project spelling and retires without the store", t => {
+  const { repo, worktree, store, binding, file, create } = boundFixture(t);
+  const project = process.platform === "win32"
+    ? repo.replaceAll("\\", "/").replace(/^\w:/, drive => drive.toLowerCase())
+    : repo + "/.";
+  fs.writeFileSync(file, JSON.stringify({ ...binding, project }));
+  assert.equal(create().propagatedStoreBinding, true);
+  fs.rmdirSync(store);
+  assert.equal(lifecycle(repo, worktree, "retire").ok, true);
+  assert.equal(fs.existsSync(worktree), false);
+});
+
+test("failed Git removal restores the exact local store files", async t => {
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const { repo, worktree, create } = boundFixture(t);
+  create();
+  const local = path.join(worktree, "openspec", ".local");
+  const files = ["store-checkout.yaml", ".gitignore"].map(name => path.join(local, name));
+  fs.appendFileSync(files[0], "# preserve this comment\n");
+  const bytes = files.map(file => fs.readFileSync(file));
+  await assert.rejects(retireWorktree({ repo, worktree, remove() {
+    for (const file of files) assert.equal(fs.existsSync(file), false);
+    throw new Error("simulated Git refusal");
+  } }), /simulated Git refusal/);
+  assert.deepEqual(files.map(file => fs.readFileSync(file)), bytes);
+  assert.equal(lifecycle(repo, worktree, "retire").ok, true);
+});
+
+test("failed store propagation rolls back the new checkout and branch", async t => {
+  const { createWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const { repo, worktree } = boundFixture(t);
+  const mkdir = fs.mkdirSync;
+  try {
+    fs.mkdirSync = (directory, ...args) => {
+      if (directory === path.join(worktree, "openspec", ".local")) throw new Error("binding mkdir failed");
+      return mkdir(directory, ...args);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(createWorktree({ repo, worktree, branch: "topic", linkNodeModules: false }),
+      /binding mkdir failed/);
+  } finally {
+    fs.mkdirSync = mkdir;
+    syncBuiltinESMExports();
+  }
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(git(repo, "branch", "--list", "topic"), "");
+  assert.equal(git(repo, "worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
+});
+
+test("dedicated store follows the linked project and retirement preserves foreign state", async t => {
+  const { parse } = await import("yaml");
+  const { repo, worktree, store, binding, file, create } = boundFixture(t);
+  assert.equal(create().propagatedStoreBinding, true);
+  const local = path.join(worktree, "openspec", ".local");
+  const linked = path.join(local, "store-checkout.yaml");
+  const linkedBytes = fs.readFileSync(linked, "utf8");
+  assert.deepEqual(parse(linkedBytes), { ...binding, project: fs.realpathSync.native(worktree) });
+  assert.equal(fs.readFileSync(path.join(local, ".gitignore"), "utf8"), "*\n");
+  assert.equal(git(worktree, "status", "--porcelain"), "");
+  const retire = () => lifecycle(repo, worktree, "retire");
+  const dirty = path.join(worktree, "unrelated");
+  fs.writeFileSync(dirty, "pending");
+  assert.throws(retire, /must be clean/);
+  assert.equal(fs.readFileSync(linked, "utf8"), linkedBytes);
+  assert.equal(fs.readFileSync(path.join(local, ".gitignore"), "utf8"), "*\n");
+  fs.unlinkSync(dirty);
+  const ignore = path.join(local, ".gitignore");
+  fs.writeFileSync(ignore, "!\n");
+  assert.throws(retire, /unexpected/i);
+  fs.writeFileSync(ignore, "*\n");
+  const keep = path.join(local, "keep");
+  fs.writeFileSync(keep, "private");
+  assert.throws(retire, /unexpected/i);
+  assert.equal(fs.readFileSync(keep, "utf8"), "private");
+  fs.unlinkSync(keep);
+  fs.writeFileSync(linked, JSON.stringify(binding));
+  assert.throws(retire, /project/i);
+  fs.writeFileSync(linked, linkedBytes);
+  git(worktree, "add", "-f", "openspec/.local/store-checkout.yaml");
+  assert.throws(retire, /tracked/i);
+  git(worktree, "reset", "--", "openspec/.local/store-checkout.yaml");
+  assert.equal(retire().ok, true);
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(fs.readFileSync(file, "utf8"), JSON.stringify(binding));
+  assert.deepEqual(fs.readdirSync(store), []);
+});
+
+test("dedicated store rejects malformed, overlapping and linked sources before branch creation", t => {
+  const { repo, worktree, store, binding, file, create } = boundFixture(t);
+  const alias = path.join(path.dirname(repo), "alias");
+  fs.symlinkSync(store, alias, process.platform === "win32" ? "junction" : "dir");
+  for (const override of [{ store: " " }, { path: repo }, { path: path.dirname(worktree) },
+    { path: alias }, { path: file }, { path: worktree }, { project: store }, { project: "" }]) {
+    fs.writeFileSync(file, JSON.stringify({ ...binding, ...override }));
+    assert.throws(create, /store|linked path/i);
+  }
+  fs.writeFileSync(file, "bad: [");
+  assert.throws(create, /store|YAML/i);
+  fs.unlinkSync(file);
+  fs.symlinkSync(store, file, process.platform === "win32" ? "junction" : "dir");
+  assert.throws(create, /linked path/i);
+  fs.unlinkSync(file);
+  fs.renameSync(path.dirname(file), path.join(repo, "saved"));
+  fs.symlinkSync(path.join(repo, "saved"), path.dirname(file), process.platform === "win32" ? "junction" : "dir");
+  assert.throws(create, /linked path/i);
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(git(repo, "branch", "--list", "topic"), "");
+});
