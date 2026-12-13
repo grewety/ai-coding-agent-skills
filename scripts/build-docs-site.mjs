@@ -1,4 +1,5 @@
 import { posix as path } from "node:path";
+import { renderMermaid } from "./render-mermaid.mjs";
 
 const base = "https://grewety.github.io/ai-coding-agent-skills/";
 const areas = {
@@ -59,7 +60,7 @@ function parse(file, bytes) {
     } else if (line.startsWith("```")) {
       const end = lines.indexOf("```", i + 1);
       if (end < 0) throw Error("Unclosed code fence in " + file);
-      blocks.push({ type: "code", diagram: line === "```mermaid", text: lines.slice(i + 1, end).join("\n") });
+      blocks.push({ type: "code", diagram: line === "```mermaid", file, firstLine: i + 2, text: lines.slice(i + 1, end).join("\n") });
       i = end;
     } else if (line.startsWith("|")) {
       const rows = [];
@@ -124,7 +125,10 @@ function renderBlock(block, format) {
     case "heading":
       return `<h${level} id="${id}">${escape(text)} <a class="anchor" aria-label="Link to ${escape(text)}" href="#${id}">#</a></h${level}>`;
     case "code":
-      return block.diagram ? `<pre class="mermaid">${escape(text)}</pre>` : `<pre><code>${escape(text)}</code></pre>`;
+      if (block.diagram) {
+        return `<figure class="mermaid-figure" tabindex="0">${renderMermaid(text, block.file, block.firstLine)}</figure>`;
+      }
+      return `<pre><code>${escape(text)}</code></pre>`;
     case "list":
       return `<${tag}>` + block.items.map(item => "<li>" + format(item) + "</li>").join("") + `</${tag}>`;
     case "alert":
@@ -273,6 +277,21 @@ code, pre { background: var(--panel); border-radius: .35rem; padding: .1rem .25r
 pre, .table { overflow: auto; max-width: 100% }
 pre { padding: 1rem; margin-top: .4rem }
 pre code { padding: 0; font-size: inherit }
+.mermaid-figure { margin: 1.5rem 0; background: var(--paper); overflow-x: auto }
+.mermaid-diagram {
+  display: block; margin: auto; max-width: 100%; height: auto; font: 15px system-ui,sans-serif;
+}
+.mermaid-diagram text { text-anchor: middle; fill: var(--ink) }
+.mermaid-diagram .group { fill: var(--panel); stroke: var(--rule) }
+.mermaid-diagram .node { fill: var(--paper); stroke: var(--accent); stroke-width: 1.5 }
+.mermaid-diagram .note { fill: var(--panel); stroke: var(--muted) }
+.mermaid-diagram .caption { fill: var(--paper) }
+.mermaid-diagram .lifeline { stroke: var(--muted); stroke-dasharray: 5 5 }
+.mermaid-diagram marker { fill: var(--accent) }
+.mermaid-diagram :is(.edge, .open, .actor) { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round }
+.mermaid-diagram .dotted { stroke-dasharray: 2 5 }
+.mermaid-diagram .dashed { stroke-dasharray: 7 4 }
+.mermaid-diagram .thick { stroke-width: 4 }
 table { border-collapse: collapse; width: 100%; font-size: .96rem }
 td, th { border-bottom: 1px solid var(--rule); padding: .65rem; text-align: left; vertical-align: top; min-width: 8rem }
 th, .notice, button { background: var(--panel) }
