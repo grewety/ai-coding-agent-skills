@@ -43,4 +43,6 @@ For Kilo check both modern and legacy discovery roots. For Pi check the shared a
 - [skills.sh](https://skills.sh/docs/faq) uses anonymous installation telemetry. Run `npx skills add grewety/ai-coding-agent-skills --list` to inspect available packages without installing. Listing candidates does not prove indexing. Use `DISABLE_TELEMETRY=1` or `DO_NOT_TRACK=1` to opt out. Never manufacture installs.
 - [SkillsLLM](https://skillsllm.com/submit) uses GitHub OAuth for submission. Before authorizing submission, confirm the star threshold and support for nested collections with the catalog. Check the listing directly before reporting success. Keep the nine packages in their original locations.
 
+For skills.sh installations, choose explicit skill names. Avoid `--all` and `--skill '*'` because they select the entire collection.
+
 For an authorized project installation, `npx skills add grewety/ai-coding-agent-skills --skill openspec-delivery --agent claude-code` selects one package. Add `--global` only for a personal installation. Review replacement prompts and preserve local edits. Public availability and catalog acceptance carry no Hermes scanner approval.

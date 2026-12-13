@@ -6,6 +6,22 @@ Find the first failed check and preserve its evidence before retrying.
 
 Verify the active profile and scope, inspect the package’s `SKILL.md` and support directories, then restart the session. Check for an older copy shadowing the intended path. Use the [installation table](../start/installation.md#native-directories) before changing any files.
 
+## Git for Windows reports a path too long
+
+In an existing checkout, run `git config --local core.longpaths true` only with permission to change that repository’s Git configuration. This writes to the local Git config, which linked worktrees can share. Verify with `git config --local --get core.longpaths` and expect `true`.
+
+If the initial checkout would fail, use `git clone -c core.longpaths=true REPOSITORY DIRECTORY` with the approved source and a new destination. This writes the setting in the new clone before checkout. See [Git for Windows long paths](https://gitforwindows.org/git-cannot-create-a-file-or-directory-with-a-long-path.html).
+
+## A private binding appears in Git status
+
+If `git status` lists `_meta/local.md`, stop before adding local paths or staging files. From the affected repository root, run `git check-ignore -v -- _meta/local.md` and `git ls-files --stage -- _meta/local.md`. The first must show a matching ignore rule and the second must return no entries. An untracked file marked `??` still needs ignore coverage. If the note is already tracked, ask the repository owner to resolve it before continuing. Keep private bindings out of commits.
+
+## A command finds the wrong repository or a dirty primary checkout
+
+Check the absolute root with `git rev-parse --show-toplevel`, the branch and pending edits with `git status --short --branch`, and the origin with `git remote get-url origin`. Compare them with the expected product and vault bindings. Preserve existing edits and resolve ownership before retrying.
+
+From the verified vault root, run `node scripts/wiki.mjs doctor` and `node scripts/wiki.mjs reconcile`. Resume only when the bindings agree and the primary checkout is clean.
+
 ## The wrong plan opens
 
 Check `git worktree list`, `openspec context --json` and `openspec store list --json`. Look for an unexpected local planning directory or stale dedicated binding. For a fork, specify the registered store on the context command. Follow [store selection](../multi-repo/stores-and-pointers.md) before writing.

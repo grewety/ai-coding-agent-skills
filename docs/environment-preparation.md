@@ -2,6 +2,8 @@
 
 Use [host preparation](../docs-lab/start/environment-preparation.md) for setup. Require discovery and execution checks in the actual client, plus separate [role setup](configurable-backends.md) and [worker qualification](worker-runtime.md) for independent review.
 
+Before creating Windows verification worktrees, check [Git for Windows long path support](../docs-lab/help/troubleshooting.md#git-for-windows-reports-a-path-too-long).
+
 Jump to [packaging, versions and release verification](#development-and-publishing) or [standalone orchestration](standalone-orchestration.md).
 
 ## SDLC

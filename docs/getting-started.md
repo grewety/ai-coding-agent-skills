@@ -27,7 +27,7 @@ The wiki records intent and verified shipment. Only the product's native tasks t
 
 ## Before you start
 
-See [execution host checks](../docs-lab/start/environment-preparation.md). Windows verification checkouts require local `core.longpaths` support.
+See [execution host checks](../docs-lab/start/environment-preparation.md). For Windows verification checkouts, follow the [Git for Windows long path instructions](../docs-lab/help/troubleshooting.md#git-for-windows-reports-a-path-too-long) to enable `core.longpaths`.
 
 ## Stage 1: One repository
 
