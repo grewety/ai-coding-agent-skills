@@ -1,5 +1,24 @@
 # Orca Driver adapter
 
+## Quiet dispatch
+
+When orchestration is qualified, launch each authorized Driver as a coordinator-owned
+worker with `orca orchestration worker-start --from <supervisor_handle>` and the
+bound dispatch arguments. Do not open human-owned `orca terminal create` or
+`orca agent launch` tabs instead. Otherwise require a separately qualified
+silent route. Raw Codex Drivers require `-c tui.notifications=false`. If Orca
+lacks argv passthrough, verify an equivalent Driver-only configuration or stop.
+Leave global preferences unchanged.
+
+Never mark Driver workspaces `--unread`. Only the Supervisor may alert the
+operator when a numbered governance Decision Card requires input. Verify the
+current worktree belongs exclusively to the Supervisor before running
+`orca worktree set --worktree current --unread`. After resolution recheck the
+binding and clear that marker with `orca worktree set --worktree current --read`.
+Keep routine completions and retries in the coordinator mailbox.
+
+## Adapter qualification
+
 Select Orca explicitly. Treat `ORCA_CLI_COMMAND`, `ORCA_DEV_REPO_ROOT`, terminal names and hooks as discovery hints. Resolve once with `node scripts/orca-driver-adapter.mjs resolve` from the package, then read the installed executable's `skills get orca-cli` and `skills get orchestration` guides. The resolver uses the command override, then the development executable, then `orca-ide` on Linux and `orca` on other hosts. Native Windows discovery uses case-insensitive `Path` and `PATHEXT`. An absolute executable override may contain spaces. Shell syntax, invalid paths and the Linux screen reader are rejected. Do not start a graphical application merely to perform discovery.
 
 On Windows, automatic discovery prefers a directly executable candidate over batch shims. When discovery can only locate a candidate that needs an interpreter, it reports `shellFree: false`. Carry that value into route qualification and stop before sending an argument array to that executable.
