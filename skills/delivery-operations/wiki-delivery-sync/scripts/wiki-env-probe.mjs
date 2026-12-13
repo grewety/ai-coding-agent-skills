@@ -99,12 +99,35 @@ function directExecutable(file, context) {
 }
 
 function toolRecord(command, context, file = executable(command, context), options) {
+  if (command === "openspec") return openSpecRecord(file, context);
   const result = directExecutable(file, context) ? context.run(file, [command === "tmux" ? "-V" : "--version"], options) : {};
   const output = result.stdout?.trim();
   // Return one numeric version, never banners, stderr, build metadata or arbitrary output.
   const version = result.status === 0 && !result.error ?
     output?.match(/^(?:[\w][\w -]{0,40}[ \t])?v?(\d{1,8}\.\d{1,8}(?:\.\d{1,8})?[a-z]?)(?=$|[\s.+(-])/i)?.[1] ?? null : null;
   return { status: file ? "found" : "missing", command, path: file, version };
+}
+
+function openSpecRecord(file, context) {
+  const { paths, filesystem, windows } = context;
+  const resolved = file && (attempt(() => filesystem.realpathSync(file)) ?? file);
+  const shim = windows && file && !directExecutable(file, context);
+  const npm = shim || /[\\/]node_modules[\\/]|\.m?js$/i.test(resolved);
+  const origin = !file ? "unknown" : npm ? "npm" : "standalone";
+  let result;
+  if (shim) {
+    const dir = paths.dirname(file);
+    const entry = [paths.join(dir, "node_modules"), paths.dirname(dir)]
+      .map(base => paths.join(base, "@fission-ai/openspec/bin/openspec.js"))
+      .find(candidate => isExecutable(candidate, filesystem, true));
+    if (entry) result = context.run(process.execPath, [entry, "--version"]);
+  } else if (file) result = context.run(file, ["--version"]);
+  const match = result?.status === 0 && !result.error &&
+    /^(?:openspec\s+)?v?((\d{1,8})\.(\d{1,8})\.\d{1,8})(?:\+[\w.-]+)?$/i.exec(result.stdout?.trim());
+  const version = match ? match[1] : null;
+  const ready = Boolean(match && (+match[2] > 2 || (+match[2] === 2 && +match[3] >= 4)));
+  return { command: "openspec", status: file ? "found" : "missing", path: file, version, origin,
+    ready, capabilities: { store: ready, doctor: ready, context: ready } };
 }
 
 function linuxOrcaRecord(context) {
@@ -502,10 +525,19 @@ export function envProbe(root, hooks = {}) {
     const profilePath = binding.project_path + "/PROJECT.md";
     const profile = !wiki && privateLeaf(context.paths.join(vault.root, profilePath), context)
       ? parseFrontmatter(readLocalFile(vault.root, profilePath, context)).data : {};
-    const store = resolveStore(vault.root, profile, binding, hooks.listStores);
+    const relationships = [];
+    let store;
+    try {
+      store = wiki ? {} : resolveStore(vault.root, profile, binding, hooks.listStores, relationships);
+    } catch (error) {
+      if (error.code !== "root_pointer_invalid") throw error;
+      relationships.push(error.message);
+      store = { invalid: true };
+    }
+    for (const issue of relationships) verification.pendingActions.push(project_key + " " + issue);
     const reciprocalPointerStatus = !wiki && !checkoutVerified ? "checkout-unverified" :
-      wiki || store.externalStore ? "not-applicable" : reciprocalPointer(vault.root, binding, context, verifyPrivate);
-    if (!wiki && !store.externalStore && reciprocalPointerStatus !== "verified") {
+      store.invalid ? "resolution-failed" : wiki || store.externalStore ? "not-applicable" : reciprocalPointer(vault.root, binding, context, verifyPrivate);
+    if (!wiki && !store.invalid && !store.externalStore && reciprocalPointerStatus !== "verified") {
       verification.pendingActions.push(`Verify the reciprocal private pointer for ${project_key}.`);
     }
     const policy = worktreePolicy(repository_root, {
@@ -515,7 +547,7 @@ export function envProbe(root, hooks = {}) {
     if (policy.linkedWorktreeWarning) {
       verification.pendingActions.push("Use the delivery wiki's primary checkout. Linked wiki worktrees omit gitignored _meta/local.md.");
     }
-    return { project_key, repository, repository_root, reciprocalPointerStatus, ...(store.externalStore && store), ...roots,
+    return { project_key, repository, repository_root, reciprocalPointerStatus, relationships, ...(store.externalStore && store), ...roots,
       hostConfig: hostSummary(roots.configRoot, context), worktreePolicy: policy };
   });
   return { schemaVersion: 1, platform: { os: context.platform, arch: context.arch, shell: shellName(context) },
@@ -546,6 +578,7 @@ export function renderOverview({ vault, localConfig, projects, tools, multiplexe
       `- ${project_key} standalone roots: config ${display(configRoot)}, records ${display(recordsRoot)}, worktrees ${display(worktreesRoot)}.`,
       `  host.json: ${hostConfig.schemaVersion ? `schema ${hostConfig.schemaVersion}, reviewer ${display(hostConfig.reviewerClient)}, model ${display(hostConfig.reviewerModel)}, summary SHA-256 ${hostConfig.configurationSha256}` : hostConfig.present ? "unverifiable" : "absent"}.`,
     ]),
+    `- OpenSpec (${tools.openspec.origin}): store, doctor and context ${tools.openspec.ready ? "ready" : "require verified 2.4.0+"}.`,
     "## Workspace & Multiplexer Setup",
     ...workspaceOverview(workspaces, projects),
     ...(worktrunk ? [

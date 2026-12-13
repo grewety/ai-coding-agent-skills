@@ -382,7 +382,14 @@ function loadProjectRepoContext(root, project, listStores, wave = false) {
     return { project, hasExternalRepo: Boolean(repository), repoRoot: null, repoFiles: null, filesByBasename: new Map(), skillDirs: new Map(), topDirs: new Set(), worktrees: [] };
   }
 
-  const store = resolveStore(root, projData, binding, listStores);
+  const store = resolveStore(root, projData, binding, listStores, []);
+  function dedicatedCheckout(repository_root) {
+    const linked = resolveStore(root, projData, { ...binding, repository_root }, listStores, []);
+    if (linked.checkout !== "dedicated" || linked.openspecStoreId !== store.openspecStoreId) {
+      throw new Error("Verify dedicated worktree binding via worktree-lifecycle.mjs and --store " + store.openspecStoreId);
+    }
+    return linked.openspecStoreRoot;
+  }
   let inventory;
   try {
     inventory = git(repoRoot, ["ls-files", "-z"]).stdout;
@@ -412,6 +419,7 @@ function loadProjectRepoContext(root, project, listStores, wave = false) {
     repository,
     host,
     ...store,
+    dedicatedCheckout,
     hasExternalRepo: Boolean(repository),
     repoRoot,
     repoFiles,
@@ -451,7 +459,7 @@ export function lintNextBriefs(root, project, options = {}) {
       if (name === ".") continue;
       try {
         const external = repo.externalStore && (name === "openspec" || name.startsWith("openspec/"));
-        const base = external ? repo.openspecStoreRoot : repo.repoRoot;
+        const base = external ? scope.planningRoot : repo.repoRoot;
         const absolute = safeVaultPath(base, name);
         const existing = lstatSync(absolute, { throwIfNoEntry: false });
         const declared = scope.declaredPaths.get(name);
@@ -511,7 +519,7 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
     for (const spec of String(data.scope_specs).split(",").map((key) => key.trim()).filter(Boolean)) specSet.add(spec);
   }
 
-  const { paths, specs } = readOpenSpecChangeScope(changeId, repoContext);
+  const { paths, specs, planningRoot } = readOpenSpecChangeScope(changeId, repoContext);
   for (const file of paths) pathSet.add(file);
   for (const spec of specs) specSet.add(spec);
 
@@ -555,6 +563,7 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
   }
   const dependencies = extractBriefDependencies(data, body, repoContext.project, wave);
   return {
+    planningRoot,
     paths: collapseRedundantPaths([...pathSet]),
     specs: [...specSet].sort(),
     dependencies,
@@ -573,7 +582,9 @@ function readOpenSpecChangeScope(changeId, repoContext) {
     rootsToCheck.push(wt.path);
   }
   let evidence;
-  const roots = repoContext.externalStore ? [repoContext.openspecStoreRoot] : [...rootsToCheck, repoContext.repoRoot];
+  const roots = repoContext.checkout === "dedicated" && rootsToCheck.length ?
+    rootsToCheck.map(repoContext.dedicatedCheckout) :
+    repoContext.externalStore ? [repoContext.openspecStoreRoot] : [...rootsToCheck, repoContext.repoRoot];
   for (const candidateRoot of new Set(roots)) {
     const changeDir = safeVaultPath(candidateRoot, `openspec/changes/${changeId}`);
     if (!existsSync(changeDir)) {
@@ -608,7 +619,7 @@ function readOpenSpecChangeScope(changeId, repoContext) {
     }
     evidence = { proposalText, paths, specs };
   }
-  return { paths: evidence?.paths ?? [], specs: evidence?.specs ?? [] };
+  return { paths: evidence?.paths ?? [], specs: evidence?.specs ?? [], planningRoot: roots[0] };
 }
 
 function discoverSpecKeys(root, prefix = "") {

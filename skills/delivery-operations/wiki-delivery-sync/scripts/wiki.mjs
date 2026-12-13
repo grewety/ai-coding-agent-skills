@@ -448,7 +448,16 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     messages.push(`${project} checkout unavailable (${checkout})`);
   } else {
     verifiedCheckout = true;
-    const store = resolveStore(root, profile, binding, options.listStores);
+    const relationships = [];
+    let store;
+    try {
+      store = resolveStore(root, profile, binding, options.listStores, relationships);
+    } catch (error) {
+      messages.push(project + " " + error.message);
+      return { drift: true, pending: true, messages };
+    }
+    for (const issue of relationships) messages.push(project + " " + issue);
+    drift ||= relationships.length > 0;
     pending = !store.externalStore;
     messages.push(store.externalStore ? `${project} reciprocal pointer not-applicable (external-store)` :
       `${project} reciprocal private pointer verification pending`);
