@@ -96,7 +96,13 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
     const prose = "Use openspec-minimum for higher floors. Example: <!-- openspec-minimum: 9.0.0 -->";
     await write(root, "AGENTS.md", prose);
     assert.equal(check().status, "skip");
-    await write(root, "AGENTS.md", marker + "\n" + prose);
+    const example = "<!-- openspec-minimum: 9.0.0 -->";
+    const examples = [prose, "    " + example, "```html", example, "```",
+      "  ~~~~markdown", "~~~", example, "~~~~~"].join("\n");
+    await write(root, "AGENTS.md", examples);
+    assert.equal(check().status, "skip");
+    assert.equal(calls.length, 0);
+    await write(root, "AGENTS.md", examples + "\n" + marker);
     assert.match(supervisorReadiness(root, { env: {} }).message, /missing/);
     const outdated = check({ version: "2.4.1" });
     assert.equal(outdated.status, "fail");
@@ -124,7 +130,8 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
         install: { scope: "global", packageManager: "npm" } }) }]) {
       assert.equal(check({ report }).status, "fail");
     }
-    for (const preview of [{ asks: true }, { changes: ["global"] }, { failures: [1] }, { asks: null },
+    assert.equal(check({ preview: { notes: undefined } }).status, "ok");
+    for (const preview of [{ notes: null }, { notes: undefined, asks: true }, { changes: ["global"] }, { failures: [1] }, { asks: null },
       { globalSkills: { changes: [{ edit: "unknown" }] } }, { globalSkills: { changes: [{ edit: "edited" }] } }]) {
       assert.equal(check({ preview }).status, "fail");
     }

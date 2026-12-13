@@ -12,6 +12,8 @@ The 2.4.0 adoption covered presets and stores. The 2.4.1 upgrade set a numeric f
 
 With background checks disabled, the installed OpenSpec 2.4.1 CLI returned `{"worksets":[],"status":[]}` for `openspec workset list --json`. Its `openspec config list --json` returned a top-level object with `featureFlags`, `profile`, `delivery` and `telemetry`. The probe looks for optional `worksetRoots` at that same level. The observed defaults omitted it. No telemetry values or private paths are retained.
 
+The OpenSpec 2.4.1 `openspec update --dry-run --json` observation had the shape `{"changes":[],"notes":[...],"failures":[],"asks":true}`. The legacy artifacts prompt blocked unattended admission despite empty change and failure lists. Notes may be absent, but must be an array when supplied. Require `asks: false`, empty changes and failures, and an empty `globalSkills.changes` array whenever global skill evidence is present.
+
 ## Goals / Non-Goals
 
 Give the Supervisor a repeatable, actionable result for each managed checkout before reserving work. Preserve manual diagnostics, existing installation choices and the Node 22.20.0+ runtime for repository scripts. No new store, opener, installer automation, remote check by default or interactive UI.

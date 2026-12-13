@@ -218,6 +218,22 @@ function verifyWorksets(run, root, storeRoot, hooks) {
   return true;
 }
 
+function minimumPins(text) {
+  const pins = [];
+  let fence;
+  for (const line of text.split(/\r?\n/)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = undefined;
+    } else if (marker && (marker[1][0] === "~" || !marker[2].includes("`"))) {
+      fence = marker[1];
+    } else if (/^<!--\s*openspec-minimum(?:\s*:|\s|-->)/i.test(line)) {
+      pins.push(line);
+    }
+  }
+  return pins;
+}
+
 export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
   const fail = message => ({ status: "fail", message: "OpenSpec: " + message });
   let minimum = "2.4.1";
@@ -226,7 +242,7 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
     const stat = fs.lstatSync(policy, { throwIfNoEntry: false });
     if (stat && (!stat.isFile() || stat.size > limit)) return fail("verify the project AGENTS.md");
     const text = stat ? fs.readFileSync(policy, "utf8") : "";
-    const pins = text.split(/\r?\n/).filter(line => /^\s*<!--\s*openspec-minimum(?:\s*:|\s|-->)/i.test(line));
+    const pins = minimumPins(text);
     if (pins.length) {
       const value = /^<!-- openspec-minimum: ([0-9.]+) -->$/.exec(pins[0])?.[1];
       if (pins.length !== 1 || !stableVersion.test(value)) return fail("invalid or duplicate openspec-minimum");
@@ -249,8 +265,8 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
   }
   const result = run(["update", "--dry-run", "--json"], { cwd: root, runtime: true });
   const preview = result.status === 0 && !result.error && attempt(() => JSON.parse(result.stdout));
-  if (!preview || preview.asks !== false || !Array.isArray(preview.notes) || !Array.isArray(preview.failures) ||
-      preview.failures.length || !Array.isArray(preview.changes) || preview.changes.length ||
+  if (!preview || preview.asks !== false || (preview.notes !== undefined && !Array.isArray(preview.notes)) ||
+      !Array.isArray(preview.failures) || preview.failures.length || !Array.isArray(preview.changes) || preview.changes.length ||
       (Object.hasOwn(preview, "globalSkills") && (!Array.isArray(preview.globalSkills?.changes) ||
         preview.globalSkills.changes.length))) {
     const legacy = JSON.stringify(preview ?? {}).includes("legacy-artifacts");
