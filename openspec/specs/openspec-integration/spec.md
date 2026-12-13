@@ -21,7 +21,7 @@ Package SHALL honor adopted scope. Install grants no authority; no parallel CAP/
 - WHEN router/opt-in Lifecycle Actions advise/run
 - THEN no Git/GitHub/ticket/spend/publish grant. ULIDs/charter-v1 review/frozen approval/Driver-only task+Git writes. Separate `/openspec-delivery finish` to archive. Name missing skills, block dependents
 #### Scenario: Optional presets and dedicated checkouts
-- WHEN a project opts into OpenSpec 2.4.0 presets or dedicated stores
+- WHEN a project opts into OpenSpec 2.4.1 presets or dedicated stores
 - THEN require operator-reviewed preset pins and reject older clients that silently ignore links. Preset rules and actions grant no Git, GitHub, ticket, spend or publication authority
 - AND isolate parallel work only with verified bindings. Stop on broken store configuration and keep repository `tasks.md` authoritative with Driver-only task and Git writes
 #### Scenario: Non-interactive update preview
@@ -515,7 +515,7 @@ External custody SHALL require Goal-First mode and reject incompatible policies,
 - **THEN** single-repository custody and receipt behavior SHALL remain unchanged
 
 ### Requirement: OpenSpec 2.4.1 project configuration
-The repository SHALL validate project skill placement, operation guidance and Copilot settings separately from change metadata and document safe setup on Node 22.20.0+ with a 2.4.0 CLI floor.
+The repository SHALL validate project skill placement, operation guidance and Copilot settings separately from change metadata and document safe setup on Node 22.20.0+ with a 2.4.1 CLI floor.
 
 #### Scenario: Project settings
 - **WHEN** a project declares skillsScope, operations or githubCopilot
