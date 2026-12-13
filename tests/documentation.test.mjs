@@ -1,3 +1,4 @@
+import "./docs-site.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -14,6 +15,12 @@ import "./harness-manifests.mjs";
 import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
 const readme = fileURLToPath(new URL("../README.md", import.meta.url));
+
+test("the README leads to the source map and project Pages site", async () => {
+  const intro = (await readFile(readme, "utf8")).split("## SDLC")[0];
+  assert.ok(intro.includes("](docs-lab/README.md)"));
+  assert.ok(intro.includes("](https://grewety.github.io/ai-coding-agent-skills/docs/)"));
+});
 
 test("local wiki onboarding links to the packaged protocol and preserves the private write boundary", async () => {
   const [gettingStarted, operations, skill, protocol] = await Promise.all([
