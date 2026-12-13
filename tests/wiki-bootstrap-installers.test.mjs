@@ -98,7 +98,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.18\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.19\.0\s*$/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*env-probe.*doctor.*reconcile.*view.*brief-claim/);
   for (const command of ["project-add", "env-probe"]) {
     assert.match((await cli(command, "--help")).stdout, /--openspec-store <id>.*--openspec-store-root <dir>/);
@@ -113,6 +113,8 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
   assert.match((await cli("init", "npm-vault", "--yes")).stdout, /Configuration Overview Report[\s\S]*env-probe --report/);
   const report = JSON.parse((await cli("env-probe", "--root", "npm-vault", "--json")).stdout);
   assert.equal(report.schemaVersion, 1);
+  assert.ok(["unknown", "standalone", "npm"].includes(report.tools.openspec.origin));
+  assert.equal(report.tools.openspec.capabilities.doctor, report.tools.openspec.ready);
   assert.equal(report.vault.scaffolded, true);
   assert.equal(report.verification.baselineRecorded, true);
   assert.equal(report.localConfig.frontmatterFormat, "canonical-json");

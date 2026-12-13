@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.18.0
+version: 1.19.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -12,6 +12,11 @@ Use plain Markdown links and one authorized writer for affected vault records. T
 
 For a zero-footprint fork, use the [external store procedure](references/bootstrap-and-migration.md#external-openspec-stores).
 Keep the binding in the vault and use `--store <id>` for OpenSpec operations.
+
+For config-only projects, verify `store: <id>` or `store: { id: plans, checkout: dedicated }`
+in `openspec/config.yaml` or `config.yml`. Each dedicated worktree needs its own
+`openspec/.local/store-checkout.yaml` bound to that canonical project directory.
+Check propagation and `--store <id>` against the selected checkout before dispatch.
 
 Use the [bootstrap and migration runbook](references/bootstrap-and-migration.md) for entry points, vault previews, project registration, upgrades, baseline establishment and offline checks. Obtain separate confirmation for each affected root. [Runtime provenance](references/runtime-provenance.md) describes the portable baseline and ownership records.
 
