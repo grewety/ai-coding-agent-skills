@@ -103,6 +103,14 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
   for (const command of ["project-add", "env-probe"]) {
     assert.match((await cli(command, "--help")).stdout, /--openspec-store <id>.*--openspec-store-root <dir>/);
   }
+  await t.test("npm exposes recap and previews adoption without installing scripts", async () => {
+    assert.match((await cli("wave-recap", "--help")).stdout, /--retrospective/);
+    await run("git", ["init", "-q", "fork"], { cwd: consumer, env });
+    const preview = JSON.parse((await cli("adopt", "--root", "fork", "--dry-run")).stdout);
+    assert.equal(preview.baselineAction, "established");
+    assert.match(preview.previewId, /^[a-f0-9]{64}$/);
+    await assert.rejects(lstat(path.join(consumer, "fork/scripts")), { code: "ENOENT" });
+  });
   assert.match((await cli("brief-claim", "--help")).stdout, /already-published.*lifecycle refusal/);
   assert.match((await cli("budget-status", "--help")).stdout, /--record-dispatch/);
   assert.match((await cli("circuit-record", "--help")).stdout, /--main-ci/);

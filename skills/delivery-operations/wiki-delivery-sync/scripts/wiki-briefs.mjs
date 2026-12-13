@@ -22,9 +22,9 @@ export function briefNew(root, values, { fixture, mint = generateChangeId } = {}
   const project = requireProject(root, values.project, "brief-new");
   const lane = requireLane(values.lane, "brief-new");
   if (!["later", "parked"].includes(lane)) throw new Error("New briefs must enter Later or Parked");
-  const owner = claimProjectConfigured(root, project) ? requireIntakeOwner(root, project, values.owner, fixture) :
-    values.owner === undefined ? undefined : requireSingleLine(values.owner, "Owner", "brief-new");
-  if (owner !== undefined && !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner)) throw new Error("Invalid public operator handle");
+  const shared = claimProjectConfigured(root, project);
+  if (!shared && values.owner !== undefined) throw new Error("--owner requires a configured shared claim roster");
+  const owner = shared ? requireIntakeOwner(root, project, values.owner, fixture) : undefined;
   const title = requireSingleLine(values.title, "Title", "brief-new");
   if (!values.slug) {
     throw new Error('Missing --slug.\nHint: run "node scripts/wiki.mjs brief-new --help" for an example.');

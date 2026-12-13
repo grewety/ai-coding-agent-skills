@@ -164,6 +164,9 @@ node "$WIKI_SKILL/scripts/wiki.mjs" adopt --root "$VAULT_ROOT" --dry-run
 node "$WIKI_SKILL/scripts/wiki.mjs" adopt --root "$VAULT_ROOT" --confirm --preview-id "$PREVIEW_ID" --acknowledge-customizations
 ```
 
+With the installed npm CLI, use `delivery-wiki adopt` in place of
+`node "$WIKI_SKILL/scripts/wiki.mjs" adopt` on both steps with the same flags.
+
 Adoption writes the managed runtime, `scripts/runtime-manifest.json` and
 `_meta/baseline/1.json`. Local instructions, runbooks, notes, projects, logs
 and other unmanaged content stay intact. For subsequent upgrades, review

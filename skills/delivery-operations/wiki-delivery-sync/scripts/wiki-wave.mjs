@@ -535,19 +535,20 @@ export function renderRotationPrompt(handover, options = {}) {
   const autoPromote = options.autoPromote ?? "<auto-promote>";
   const holds = Array.isArray(options.holds) ? options.holds.filter(Boolean) : [];
   if (options.pointer) {
+    const holdText = holds.length ? " Holds: " + holds.join(" | ") : "";
     const pointerParts = [
       `Supervise ${project} from ${rotationFile} (handover: ${handoverFile};`,
       `deadline: ${deadline}; waves: ${wavesRemaining}; max_wall_h: ${maxWallHours};`,
       `auto_promote: ${autoPromote}; pause: ${pauseFile}).`,
     ];
-    const joined = pointerParts.join(" ");
+    const joined = pointerParts.join(" ") + holdText;
     if (/[\r\n\u2028\u2029]/.test(joined)) throw new Error("Expected single-line pointer");
     if (joined.length <= 500) return joined;
-    const compact = `Supervise ${project} via ${rotationFile} (handover ${handoverFile}; deadline ${deadline}; waves ${wavesRemaining}; pause ${pauseFile}).`;
+    const compact = `Supervise ${project} via ${rotationFile} (handover ${handoverFile}; deadline ${deadline}; waves ${wavesRemaining}; pause ${pauseFile}).` + holdText;
     if (compact.length <= 500) return compact;
-    const shortest = `Supervise ${project}: read ${rotationFile} & ${handoverFile}; pause check ${pauseFile}.`;
+    const shortest = `Supervise ${project}: read ${rotationFile} & ${handoverFile}; pause check ${pauseFile}.` + holdText;
     if (shortest.length <= 500) return shortest;
-    throw new Error("Expected --pointer output to be <= 500 characters; shorten --rotation-file, --handover-file, or --pause-file.");
+    throw new Error("Expected --pointer output to be <= 500 characters; shorten file paths while preserving all holds.");
   }
   const mode = handover.recommendation?.mode ?? "empty";
   const briefs = (handover.recommendation?.briefs ?? []).map((b) => `${b.project}/${b.changeId}`);

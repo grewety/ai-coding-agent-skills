@@ -185,8 +185,9 @@ and `windows-latest`, CI runs the declared cross-OS suite with
 
 ## Managed wiki upgrades and wave handovers
 
-For a fork without baseline records, use the installed skill's
-`node scripts/wiki.mjs adopt --root <git-vault> --dry-run`. Review managed
+For a fork without baseline records, preview with
+`delivery-wiki adopt --root <git-vault> --dry-run` or
+`node "$WIKI_SKILL/scripts/wiki.mjs" adopt --root <git-vault> --dry-run`. Review managed
 replacements and acknowledge any reported customizations on confirmation.
 For verified ownership, preview `delivery-wiki upgrade --replace-runtime`
 with `--root <git-vault> --dry-run`. Each operation requires its own
@@ -194,7 +195,7 @@ with `--root <git-vault> --dry-run`. Each operation requires its own
 covers backups, preservation of unmanaged files and recovery.
 
 An ownerless brief in a vault without a roster, claim remote or claim refs
-uses local revision checks. GitHub hosting alone does not enable leases.
+uses local revision checks. Such projects reject `brief-new --owner`. GitHub hosting alone does not enable leases.
 Online doctor and reconcile inspect the latest completed main run per
 workflow for the wiki and registered GitHub projects. Failures cause drift.
 
@@ -202,11 +203,13 @@ Use `session-rotation.mjs check` for context thresholds. With a nonempty
 recommendation, `wave-plan --emit-rotation` can write explicit handover and
 rotation paths. Add `--pointer` and a pause path for a single-line pointer.
 Only an authorized Supervisor may run `session-rotation.mjs rotate` with
-a qualified adapter and existing train bounds. Preview with `--dry-run`.
+an explicit qualified `--adapter orca` or `--adapter herdr`. Carry the existing
+`--deadline`, `--waves-remaining`, `--max-wall-hours` and `--auto-promote`
+values and repeat `--hold` for each active hold. Preview with `--dry-run`.
 Live rotation defaults to zero-touch permissions and stale Supervisor cleanup.
 Keep the predecessor until successor activity is verified.
 
-The wave recap reports a 15-rule pitfalls budget. Explicit
+`delivery-wiki wave-recap` reports a 15-rule pitfalls budget. Explicit
 `--prune-pitfalls` removes rules whose tracked fixes have shipped.
 Supply all seven text answers in the wave record's `retrospective` or via
 `--retrospective <json-file>`. With answers, `--write-recap` writes Markdown

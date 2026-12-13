@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -50,7 +50,7 @@ export const VERIFIED_YOLO_SUPERVISOR_AGENTS = Object.freeze(["agy", "codex", "c
 
 const usage = `Usage:
   node scripts/session-rotation.mjs check [--transcript <path>] [--used-pct <n>] [--threshold-pct <n>] [--soft-bytes <n>] [--hard-bytes <n>] [--json]
-  node scripts/session-rotation.mjs rotate [--project <name|all>] --wave <id> --records-root <dir> --deadline <iso> --waves-remaining <n> [--max-wall-hours <n>] [--auto-promote <true|false>] [--pause-file <path>] [--adapter orca|herdr] [--agent agy|codex|claude|grok|hermes] [--profile <hermes-profile>] [--zero-touch <true|false>] [--close-old-panes <true|false>] [--current-terminal <handle>] [--layout split|tab] [--repo-root <dir>] [--wiki-root <dir>] [--verify-timeout-ms <ms>] [--dry-run] [--json]
+  node scripts/session-rotation.mjs rotate [--project <name|all>] --wave <id> --records-root <dir> --deadline <iso> --waves-remaining <n> --max-wall-hours <n> --auto-promote <true|false> --adapter orca|herdr [--hold <text> ...] [--pause-file <path>] [--agent agy|codex|claude|grok|hermes] [--profile <hermes-profile>] [--zero-touch <true|false>] [--close-old-panes <true|false>] [--current-terminal <handle>] [--layout split|tab] [--repo-root <dir>] [--wiki-root <dir>] [--verify-timeout-ms <ms>] [--dry-run] [--json]
 `;
 
 function normalizeOutput(value) {
@@ -121,13 +121,38 @@ function diagnoseEmptyRotationPlan(wikiScript, project, wikiRoot, runner) {
   return `${prefix}${boundedDetail}${suffix}`;
 }
 
+export function resolveExecutable(command, { platform = process.platform, env = process.env } = {}) {
+  if (platform !== "win32" || path.isAbsolute(command) || /[\\/]/.test(command)) return command;
+  const isFile = (file) => {
+    try { return Boolean(file && path.isAbsolute(file) && statSync(file).isFile()); }
+    catch { return false; }
+  };
+  if (command === "orca") {
+    const override = env.ORCA_CLI_COMMAND ?? process.env.ORCA_CLI_COMMAND;
+    if (isFile(override)) return override;
+  }
+  for (const entry of (env.PATH ?? env.Path ?? "").split(";")) {
+    const directory = entry.trim().replace(/^"(.+)"$/, "$1");
+    if (!path.isAbsolute(directory)) continue;
+    const candidate = path.join(directory, command + ".exe");
+    if (isFile(candidate)) return candidate;
+  }
+  const fallback = command === "orca" ? "orca/resources/bin/orca.exe" : command === "herdr" ? "herdr-core/hc.exe" : null;
+  if (fallback && env.LOCALAPPDATA) {
+    const candidate = path.join(env.LOCALAPPDATA, "Programs", fallback);
+    if (isFile(candidate)) return candidate;
+  }
+  throw new Error("Cannot locate Windows executable for " + command);
+}
+
 function defaultRunner(command, args, options = {}) {
-  const res = spawnSync(command, args, {
+  const env = options.env ?? process.env;
+  const res = spawnSync(resolveExecutable(command, { env }), args, {
     encoding: "utf8",
     shell: false,
     timeout: options.timeoutMs ?? 30_000,
     cwd: options.cwd,
-    env: options.env ?? process.env,
+    env,
   });
   return {
     status: res.status ?? (res.error ? 1 : 0),
@@ -378,9 +403,9 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   if (options.background) {
     throw new Error("Hidden background rotation (ConversationService) is forbidden when a visible pane adapter is active.");
   }
-  const adapter = options.adapter ?? "orca";
+  const adapter = options.adapter;
   if (!["orca", "herdr"].includes(adapter)) {
-    throw new Error(`Unsupported pane adapter "${adapter}". Expected orca or herdr.`);
+    throw new Error("Expected explicit --adapter orca or herdr.");
   }
   const agent = options.agent ?? "agy";
   const zeroTouch = options.zeroTouch !== false;
@@ -391,8 +416,19 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   const recordsRoot = options.recordsRoot;
   const deadline = options.deadline;
   const wavesRemaining = Number(options.wavesRemaining);
-  const maxWallHours = options.maxWallHours ?? "6";
-  const autoPromote = options.autoPromote ?? "true";
+  const { maxWallHours, autoPromote } = options;
+  if (!["number", "string"].includes(typeof maxWallHours) ||
+      !/^(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)$/.test(String(maxWallHours)) ||
+      !Number.isFinite(Number(maxWallHours)) || Number(maxWallHours) <= 0) {
+    throw new Error("Expected an explicit positive finite --max-wall-hours.");
+  }
+  if (![true, false, "true", "false"].includes(autoPromote)) {
+    throw new Error("Expected explicit --auto-promote true or false.");
+  }
+  const holds = [options.holds, options.hold].flat().filter((value) => value !== undefined);
+  if (holds.some((value) => typeof value !== "string" || !value.trim() || /[\r\n]/.test(value))) {
+    throw new Error("Expected non-empty single-line --hold values.");
+  }
   const dryRun = Boolean(options.dryRun);
   const title = options.title ?? `Supervisor ${wave ?? "next"}`;
   const verifyTimeoutMs = options.verifyTimeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS;
@@ -454,6 +490,7 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     "--waves-remaining", String(wavesRemaining),
     "--max-wall-hours", String(maxWallHours),
     "--auto-promote", String(autoPromote),
+    ...holds.flatMap((hold) => ["--hold", hold]),
     "--pause-file", pauseFile,
   ];
   const fullRes = runner(process.execPath, [...wavePlanBaseArgs, "--json"], { cwd: wikiRoot });
@@ -669,6 +706,7 @@ function main() {
         "waves-remaining": { type: "string" },
         "max-wall-hours": { type: "string" },
         "auto-promote": { type: "string" },
+        hold: { type: "string", multiple: true },
         "pause-file": { type: "string" },
         adapter: { type: "string" },
         agent: { type: "string" },
@@ -728,6 +766,7 @@ function main() {
         wavesRemaining: values["waves-remaining"],
         maxWallHours: values["max-wall-hours"],
         autoPromote: values["auto-promote"],
+        holds: values.hold,
         pauseFile: values["pause-file"],
         adapter: values.adapter,
         agent: values.agent,

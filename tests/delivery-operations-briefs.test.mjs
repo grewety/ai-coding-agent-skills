@@ -1253,6 +1253,8 @@ fixtureTest("parallel wiki lane commits rebase disjoint moves and shipments with
     const profile = "projects/alpha/PROJECT.md";
     const project = "alpha";
     await write(vault, profile, "# Local\n");
+    assert.throws(() => run(process.execPath, [wikiCli, "brief-new", "--root", vault, "--project", project,
+      "--slug", "assigned", "--title", "Assigned", "--lane", "later", "--owner", "amy"]), /--owner requires/);
     const id = briefNew(vault, { project, slug: "solo", title: "Solo", lane: "later" });
     assert.doesNotMatch(await read(vault, "projects/alpha/briefs/later/" + id + ".md"), /^owner:/m);
     const values = { project, "change-id": id, lane: "now" };

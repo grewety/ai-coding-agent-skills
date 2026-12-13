@@ -1935,8 +1935,11 @@ fixtureTest("runtime upgrade preserves local data and rejects unowned changes", 
     apply.acknowledgeCustomizations = true;
     await write(vault, "scripts/wiki.mjs", "changed");
     assert.throws(() => adoptVault(vault, apply), /changed after preview/);
-    apply.previewId = adoptVault(vault, { dryRun: true }).previewId;
-    assert.equal(adoptVault(vault, apply).recorded.event, "established");
+    const adopt = (...args) => JSON.parse(run(process.execPath, [wikiCli, "adopt", "--root", vault, ...args]));
+    apply.previewId = adopt("--dry-run").previewId;
+    assert.equal(await read(vault, "scripts/wiki.mjs"), "changed");
+    assert.equal(adopt("--confirm", "--preview-id", apply.previewId, "--acknowledge-customizations").recorded.event,
+      "established");
     assert.equal(inspectVaultBaseline(vault).runtimeVerified, true);
     assert.equal(doctor(vault).checks.find((check) => check.name === "baseline").status, "ok");
     assert.throws(() => adoptVault(vault, apply), /already recorded/);
