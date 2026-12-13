@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { inspectPlanning } from "./wiki-briefs.mjs";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -453,6 +454,9 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     try {
       store = resolveStore(root, profile, binding, options.listStores);
       if (options.relationships !== false) {
+        const { findings } = inspectPlanning(store.openspecStoreRoot ?? repoRoot, profile, binding);
+        messages.push(...findings.map(message => project + " " + message));
+        pending = findings.length > 0;
         relationships.push(...inspectRelationshipHealth(root, binding, store, options.listStores));
       }
     } catch (error) {
@@ -460,7 +464,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
       return { drift: true, pending: true, messages };
     }
     for (const issue of relationships) messages.push(project + " " + issue.message);
-    pending = !store.externalStore;
+    pending ||= !store.externalStore;
     messages.push(store.externalStore ? `${project} reciprocal pointer not-applicable (external-store)` :
       `${project} reciprocal private pointer verification pending`);
     const inventory = options.requireWikiPrimary ? checkoutInventory(repoRoot) : null;

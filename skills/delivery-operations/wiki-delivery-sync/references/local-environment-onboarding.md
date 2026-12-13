@@ -13,6 +13,22 @@ over a pointer. Move inert `references`, `presets` and `lifecycle` declarations 
 the governing store config under separate write authority. Doctor and reconcile
 check references locally. Register unavailable stores separately after review.
 
+Inspect `env-probe --json` or the project's lifecycle check in `doctor --json`.
+Review action instructions and trigger order in the governing config and any
+local collections at `<path>/presets/<name>.yaml`. Resolve relative collection
+paths from the config directory. Offline inspection never fetches a remote
+collection or runs an action. Review remote presets separately before use.
+
+For automatic triggers, copy the reviewed `lifecycle_sha256` into
+`trusted_lifecycle_sha256` in the project's `PROJECT.md` frontmatter or its
+gitignored `_meta/local.md` entry. Recheck after edits. Every supplied pin must
+match. The digest includes preset paths, repositories, revisions and selected names.
+With fully inspected presets, `lifecycle_policy: trusted` accepts changes without a pin.
+Remote or unreadable presets require both that policy and a matching pin after
+offline review. Local files outside the checkout or active store stay flagged.
+`lifecycle_policy: hold` keeps the warning active even with a matching pin.
+These settings affect readiness reporting only. They grant no execution authority.
+
 For each linked worktree, check whether the project's `worktree-lifecycle.mjs`
 propagates dedicated bindings. Verify the store ID, absolute checkout path and
 exact canonical project directory in `openspec/.local/store-checkout.yaml`.

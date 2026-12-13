@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Inspect nested and retired specs across Git roots, custom change metadata,
+  presets and lifecycle trust offline in wiki-delivery-sync 1.20.0 and
+  delivery-operations 1.27.0.
+
 - Reserve operator alerts for Supervisor governance decisions. In
   `delivery-operations` 1.26.0, `release-train-supervisor` 1.17.0 silences
   Codex on Windows Core and documents quiet Orca and POSIX Herdr dispatch.
