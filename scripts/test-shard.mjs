@@ -1,8 +1,7 @@
-import { lstatSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
-import { discoverTestFiles, estimateTestFileDuration, runTestFiles } from "../tests/test-shards.mjs";
+import { discoverTestFiles, estimateTestFileDuration, regularFile, runTestFiles, testChildEnvironment } from "../tests/test-shards.mjs";
 import { scriptTokens, unquote } from "./matrix-parity.mjs";
 
 import shardWeights from "./shard-weights.json" with { type: "json" };
@@ -497,28 +496,7 @@ function selectShard(inventory, shard) {
   return partitionTestFiles(inventory, total)[index - 1];
 }
 
-function regularFile(file) {
-  try {
-    return lstatSync(file, { throwIfNoEntry: false })?.isFile();
-  } catch {
-    return false;
-  }
-}
-
-export function testChildEnvironment(env, platform = process.platform, exists = regularFile) {
-  if (platform !== "win32") return env;
-  const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
-  if (!key || !env[key]) return env;
-  const win = path.win32;
-  const dirs = env[key].split(";").map(dir => dir.trim().replace(/^"(.*)"$/, "$1")).filter(win.isAbsolute);
-  if (dirs.some(dir => exists(win.join(dir, "sh.exe")))) return env;
-  const git = dirs.find(dir => exists(win.join(dir, "git.exe")));
-  if (!git) return env;
-  const root = win.normalize(git).replace(/\\(?:(?:mingw(?:32|64)\\)?bin|cmd)\\?$/i, "");
-  const bin = win.join(root, "usr", "bin");
-  if (!exists(win.join(bin, "sh.exe"))) return env;
-  return { ...env, [key]: env[key] + ";" + bin };
-}
+export { testChildEnvironment };
 
 function referencesHelper(source, name) {
   const tokens = scriptTokens(source);

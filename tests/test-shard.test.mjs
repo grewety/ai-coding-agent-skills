@@ -11,7 +11,8 @@ import {
   blacksmithWindowsReplayCeilings, estimateShardFileDuration as shardDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
 import {
-  estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings, runFixtureWorkers, runTestFiles,
+  estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings, regularFile,
+  runFixtureWorkers, runTestFiles,
 } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { buildWindowsReviewFixture, prewarmWindowsReviewFixture, publishWindowsReviewFixture } from "./review-direct-fixture.mjs";
@@ -978,6 +979,55 @@ test("Windows shard children find Git's shell without changing the parent enviro
       deepEqual(testChildEnvironment(env, "win32", exists), env);
     }
   }
+});
+
+test("Windows shell fallback appends usr/bin then bin only when each supplies sh", () => {
+  const root = path.win32.join("C:", "Mock Git");
+  const cmd = path.win32.join(root, "cmd");
+  const usr = path.win32.join(root, "usr", "bin");
+  const bin = path.win32.join(root, "bin");
+  const files = new Set([cmd + "\\git.exe", usr + "\\sh.exe", bin + "\\sh.exe"]);
+  const enrich = env => testChildEnvironment(env, "win32", file => files.has(file));
+  const env = Object.freeze({ Path: cmd, KEEP: "yes" });
+  const both = enrich(env);
+  deepEqual(both, { ...env, Path: [cmd, usr, bin].join(";") });
+  equal(enrich(both), both);
+  files.delete(usr + "\\sh.exe");
+  deepEqual(enrich(env), { ...env, Path: [cmd, bin].join(";") });
+  for (const empty of [{}, { PATH: "" }]) equal(enrich(empty), empty);
+});
+
+test("direct Windows fixtures find Git sh while explicit PATH overrides stay isolated", {
+  skip: process.platform !== "win32" && "requires Git for Windows",
+}, t => {
+  const git = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
+  equal(git.status, 0, git.stderr);
+  const root = path.resolve(git.stdout.trim(), "../../..");
+  const cmd = path.join(root, "cmd");
+  if (!regularFile(path.join(cmd, "git.exe")) ||
+      (!regularFile(path.join(root, "usr", "bin", "sh.exe")) && !regularFile(path.join(root, "bin", "sh.exe")))) {
+    t.skip("requires standard Git for Windows layout");
+    return;
+  }
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
+  env.Path = cmd;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { equal, throws } from "node:assert/strict";
+    import { spawnFixtureSync } from "${testUrl("./test-shards.mjs")}";
+    import { shell } from "${testUrl("./delivery-operations-fixture.mjs")}";
+    const original = process.env.PATH;
+    const run = options => spawnFixtureSync("sh", ["-c", "exit 0"], options);
+    for (const env of [{ Path: original }, { PATH: "" }, {}]) {
+      equal(run({ env }).error?.code, "ENOENT");
+    }
+    const result = run();
+    equal(result.status, 0, result.error?.message);
+    equal(shell('printf "%s" "$FIXTURE_VALUE"', { FIXTURE_VALUE: "bound" }), "bound");
+    throws(() => shell("exit 0", { pAtH: original }), { code: "ENOENT" });
+    equal(process.env.PATH, original);
+  `], { env, encoding: "utf8" });
+  equal(child.status, 0, child.stderr);
 });
 
 test("suite hints follow re-exports and dynamic imports and skip nonexistent helpers", async () => {

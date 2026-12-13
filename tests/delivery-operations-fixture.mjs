@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse, stringify } from "yaml";
-import { execFixtureSync } from "./test-shards.mjs";
+import { execFixtureSync, testChildEnvironment } from "./test-shards.mjs";
 
 const skills = new URL("../skills/delivery-operations/", import.meta.url);
 const wiki = (file) => readFile(new URL("wiki-delivery-sync/" + file, skills), "utf8");
@@ -25,7 +25,13 @@ const markdown = ({ data, body }) => "---\n" + stringify(data) + "---\n" + body;
 const run = (program, args, options = {}) =>
   execFixtureSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
 const gitIn = (root, ...args) => run("git", ["-C", root, ...args]);
-const shell = (code, bindings) => run("sh", ["-eu", "-c", code], { env: { ...process.env, ...bindings } });
+function shell(code, bindings = {}) {
+  const isPath = key => process.platform === "win32" && key.toUpperCase() === "PATH";
+  const inherited = Object.keys(bindings).some(isPath)
+    ? Object.fromEntries(Object.entries(process.env).filter(([key]) => !isPath(key)))
+    : testChildEnvironment(process.env);
+  return run("sh", ["-eu", "-c", code], { env: { ...inherited, ...bindings } });
+}
 const read = (root, file) => readFile(path.join(root, file), "utf8");
 const write = (root, file, value, flag = "w") => writeFile(path.join(root, file), value, { flag });
 export function privateFixtureDirectory(directory) {
