@@ -79,6 +79,10 @@ Assume GitHub returned PR 42. With read permission, run `node scripts/pr-watch-s
 
 Select `--integration-mode external-upstream` with `--openspec-store` from proposal through replay. Keep the original base and plan digest. Run `contribute` with the canonical PR URL, independently retained open PR observation, exact contributor gate bundle and full independent read-only review. Store the returned checkpoint under its digest before moving the brief.
 
+The writer independently retains a fresh PR readback for each submission. Offline replay checks that `observedAt` increases strictly through the chain and precedes the merge observation. The writer checks freshness against the actual handoff time. The helper does not compare the timestamp with the clock or gate capture time.
+
+The PR's `baseSha` must equal `codeParentSha`. If the upstream tip advances, rebase onto `upstream/<default>`. Never merge `upstream/<default>` into the feature branch. Keep `base..head` linear because `submittedPaths` checks every parent edge and rejects imported out-of-scope paths. Before first handoff, the base must still match the original freeze. If it moved, refreeze on the new tip, obtain approval and repeat gates and full independent review before `contribute`.
+
 Each rebase or maintainer-feedback renewal requires fresh contributor gates and a fresh full independent read-only review of the new `codeHeadSha` with zero waivers. Use `renew-contribution` with the prior seal and refreshed upstream tip. A changed plan requires refreeze and approval.
 
 ## Wait for maintainers

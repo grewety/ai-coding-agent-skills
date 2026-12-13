@@ -2,6 +2,9 @@
 
 ## External store closeout
 
+These steps cover omitted or explicit `operator` mode. For an external
+maintainer, use [foreign contributions](#foreign-contributions) instead.
+
 Keep `--openspec-store STORE --store-plan SHA --store-target SHA_OR_REF` and the approved product and
 store pins from [workspace setup](workspace.md#external-git-store). These
 offline checks require separate protected integration authority and live
@@ -110,8 +113,9 @@ candidate has reviewed that exact SHA and every finding has a disposition.
 For a declared deploy preview, the protected route pauses before merge until
 the exact-candidate artifact-only preview and separate operator review pass.
 Read the exact PR merge state and actual resulting commit/target from
-the authoritative remote. Confirm candidate reachability; this helper does not
-support squash/rebase mapping. Keep the candidate's evidence immutable.
+the authoritative remote. Operator mode requires candidate reachability.
+Only [foreign contributions](#foreign-contributions) use the explicit
+squash or rebase landing checks. Keep the candidate's evidence immutable.
 Delete the branch only after that integrated evidence is recoverable and the
 operator authorizes deletion. Review is not that authorization.
 
@@ -783,11 +787,34 @@ integratedRun. Set unused references to null. Use the independently retained
 latest submission reference, initially null. Serialize writers and recheck
 that pin before advancing it. Never take authority from an untrusted PR or a
 candidate's self-reported digest. Check observation freshness and complete
-required checks at capture time. Retain the original verifier output and pin
-its accepted result before assembling handoff. No command grants publication,
+required checks at capture time. Run or replay the external verifier and
+retain its original output before pinning the accepted review as
+`contributionAuthority.handoff`. Pin the PR readback separately as
+`contributionAuthority.observation`. At submission the helper matches both
+references to those pins and checks each file's digest and byte count.
+Replay follows those references from the trusted latest checkpoint. It checks
+the declared reviewer and implementer families differ and each submission has
+a unique session. It checks only the lowercase 64-hex format of `verifierSha256`.
+It does not run the verifier, recompute its output hash or authenticate people.
+No command grants publication,
 review spend, Git writes or wiki authority.
 
 ### Submit and renew
+
+The writer must independently retain a fresh PR readback at each handoff.
+Offline checks require strictly increasing `observedAt` values across
+submissions, all earlier than the merge observation. They do not measure age
+against wall time or gate capture time. The observed `baseSha` must equal
+`codeParentSha`. If upstream advances, rebase cleanly onto `upstream/<default>`.
+Never merge `upstream/<default>` into the feature branch. Keep `base..head`
+linear because `submittedPaths` checks every parent edge and rejects imported
+out-of-scope paths.
+
+Before the first handoff the base must also equal `originalCodeParentSha`.
+If the tip moved since freeze, refreeze on the new base and obtain approval
+before rerunning gates and full independent review. Without a prior checkpoint
+use `contribute`. After a sealed submission, retain the original freeze and
+use `renew-contribution` with the refreshed base, new head, gates and full review.
 
 1. After approval, use `gate-capture` with gates in the approved order as
    objects with argv and timeoutMs. Require successful detached captures.

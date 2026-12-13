@@ -673,7 +673,7 @@ async function main() {
     if (command === "review") {
       const snapshot = candidate(o);
       const review = evidence(o.review).value;
-      verifyEvidenceReview(review, snapshot, { ...o, allowIssueAbsent: foreignMode(o) });
+      verifyEvidenceReview(review, snapshot, { ...o, allowIssueAbsent: foreignMode(o) && o.issue === null });
       verifyReceiptGates({ review, gates: review.gates }, snapshot, snapshot.head, undefined, snapshot);
       return success(snapshot);
     }

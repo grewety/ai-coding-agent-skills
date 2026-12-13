@@ -43,8 +43,10 @@ instead of silently taking the last one.
 The full change name uses lowercase kebab-case, including the lowercase ULID
 suffix for new changes under the naming convention in `workspace.md#change-names-and-branches`. Existing
 unsuffixed names remain valid. The guard requires the exact name, not short-name
-resolution, and never generates an identity. Collaborative evidence also requires
+resolution, and never generates an identity. Operator evidence requires
 a canonical `https://github.com/<owner>/<repo>/issues/<positive-number>` URL.
+Only the [foreign route](#foreign-submission-and-receipt-checks) permits
+an explicitly null documentation issue.
 Supply the operator-selected values independently; JSON must match, not redefine
 them. Never append another suffix. The helper does not authenticate approval, reviewer
 identity, PR state or gate execution. Evidence links must be independently retrieved, matched to actual
@@ -61,7 +63,9 @@ Output includes `base`, `head`, `plan`, `tree`, `planDigest`, `tasksComplete`.
 Capture the digest while reviewing the plan; record the actual operator approval
 with that immutable commit/digest. Subsequent candidate checks should add
 `--expect-plan <approved-digest>`. Comparing a plan with itself computes a digest,
-not approval. Both base and plan must be ancestors of candidate.
+not approval. In one repository both base and plan must be ancestors of
+the candidate. With two roots the product base must precede the candidate
+and the plan belongs to the separate store history.
 
 Explicitly setting `--plan` equal to `--head` computes identity only. It grants
 neither approval nor commit authority and resets neither operator restrictions
@@ -103,7 +107,8 @@ The review JSON is a regular, non-symlink file up to one MiB, read through one
 descriptor with the size and identity checked before use. Required fields:
 
 - `schemaVersion`: numeric `1`.
-- `change`, `issueUrl`: exact selected change name and issue URL.
+- `change`, `issueUrl`: exact selected change name and frozen issue URL. Only
+  an explicitly null foreign issue permits `issueUrl: null`. Never omit the field.
 - `head`, `planDigest`: exact reviewed candidate SHA and approved plan digest.
 - `verdict`: `pass`; `findings`: an empty array, after every finding is resolved.
 - `reviewer`, `reference`: non-empty identity and retrievable review reference.
@@ -120,13 +125,44 @@ reviews separately; do not rewrite them into passing records. Residual-risk
 acceptance needs attributable project policy and cannot masquerade as an empty
 independent review. Changed SHA requires a new review and real gate execution.
 
+## Foreign submission and receipt checks
+
+Use `--integration-mode external-upstream --foreign-input FILE` with the
+[external store selectors](workspace.md#external-git-store). For review,
+FILE is a JSON object with `forkRepository`, `upstreamRepository`,
+`upstreamBranch` and `originalCodeParentSha`. For receipt replay add
+`upstreamPrUrl`, `integrationReference`, `contributionAuthority`,
+`evidenceDirectory` and `receiptSha256`. Keep the remaining
+[delivery CLI inputs](integration.md#foreign-contributions) out of FILE.
+For a frozen null issue pass `--issue null` to review and receipt. Otherwise
+pass the exact frozen URL. The schema-1 review command checks a summary.
+Use delivery CLI `contribute` for the first checkpoint and
+`renew-contribution` with fresh gates and full independent review for a new
+head on the same canonical PR. Both stop at contributed.
+
+The writer runs or replays the external verifier before independently pinning
+the accepted review in `contributionAuthority.handoff`. The submission
+check matches that reference and verifies its bytes. Offline replay follows
+the pinned submission chain. It checks the declaration of distinct reviewer
+and implementer families, a unique session per submission, the reviewed range,
+tree, plan and clean verdict. It checks `verifierSha256` for 64 lowercase hex
+digits only. It neither runs the verifier nor hashes its original output.
+
+For this mode only, receipt replay checks the foreign schema-2 record and
+the writer's merged PR evidence. `verifyLanding` checks merge parents or a
+single-parent squash or rebase series. The complete landing must have exactly
+the submitted paths, modes and postimages, including deletions. The integrated
+commit must be contained in the verified target. Check the target gates and
+sibling-store archive even when the submitted head is absent from upstream
+history.
+
 ## Post-merge receipt
 
 ```sh
 node <guard> receipt --repo <repo> --change <name> --target <actual-target-sha> --issue <issue-url> --receipt <receipt-json-path>
 ```
 
-Receipt JSON requires `schemaVersion: 1`, exact `change`, `issueUrl`,
+The following operator receipt JSON requires `schemaVersion: 1`, exact `change`, `issueUrl`,
 `base`, `head`, `plan`, `planDigest`, `integrated`, `verified`, `review`,
 `integrationReference` and `gates`. `review` embeds the complete accepted review
 shape above. `integrationReference` is the exact canonical PR URL in the selected
@@ -135,11 +171,12 @@ issue's repository. Receipt `gates` use the same successful gate shape but every
 gate definitions/configuration and real output with the linked evidence; the
 helper validates references, not their authenticity or completeness.
 
-All implementation task boxes in the candidate must be checked. The reviewed
-candidate must be an ancestor of `integrated`; `integrated` an ancestor of
-`verified`; `verified` an ancestor of actual `target`. Consequently squash or
-rebase merges are unsupported in this initial helper. Never change merge settings
-without authorization or substitute guessed SHA mappings.
+All implementation task boxes in the candidate must be checked. Omitted
+integration mode and explicit `operator` retain `ancestor(head, integrated)`.
+Require `integrated` to be an ancestor of `verified` and `verified` an ancestor
+of actual `target`. Operator external stores also require whole-tree equality
+across the reviewed, integrated and verified revisions. Never change merge
+settings without authorization or substitute guessed SHA mappings.
 The active planning digest and completed tasks must also be unchanged at both
 `integrated` and `verified`; a new passing gate cannot approve a changed plan.
 

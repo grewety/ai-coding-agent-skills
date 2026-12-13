@@ -72,6 +72,19 @@ Route any such request through the separate authorized workflow.
 
 ## External planning
 
+Omitted integration mode selects `operator`. Preserve required issues,
+reviewed ancestry and external-store whole-tree equality. Only two-root
+projects explicitly selecting `--integration-mode external-upstream` may
+bind `issue: null` to a literal null proposal issue. Require a canonical
+`upstreamPrUrl` at submission and closeout regardless of issue presence.
+
+Use `contribute` to seal reviewed work and stop at contributed. Maintainers
+own integration. Use `renew-contribution` on the same PR after feedback or
+a rebase. Preserve the approved plan digest and previous checkpoint, and
+require fresh gates and full independent read-only review with zero waivers
+on each new head. Follow [foreign closeout](integration.md#foreign-contributions)
+for merge, squash or rebase verification before shipment.
+
 With `--openspec-store STORE`, require `--store-target SHA_OR_REF` and verify
 the store parent's ancestry against that integrated store commit or branch
 before reading contributor policy or `openspec/config.yaml`. Use Goal-First by default when no root contributor
