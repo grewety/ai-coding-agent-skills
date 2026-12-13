@@ -1,12 +1,12 @@
 ## MODIFIED Requirements
 
 ### Requirement: Supervisor OpenSpec readiness
-Startup, doctor and wave-plan --readiness-lint SHALL check CLI minimum and skill freshness offline using Supervisor installation evidence.
+Startup, doctor and wave-plan --readiness-lint SHALL verify CLI against project minimum and skill freshness offline.
 
 #### Scenario: Unready host
-- WHEN CLI missing, outdated or unverified, skills drift or a prompt lacks pointer proof
-- THEN report and require remediation before claim or dispatch
+- **WHEN** CLI fails verification, skills drift or a prompt lacks pointer proof
+- **THEN** report and block claim and dispatch until fixed
 
 #### Scenario: External store
-- WHEN product lacks policy and openspec/
-- THEN check both in store
+- **WHEN** product lacks AGENTS.md or openspec/
+- **THEN** check each missing item in store

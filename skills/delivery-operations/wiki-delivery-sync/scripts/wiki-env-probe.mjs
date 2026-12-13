@@ -235,7 +235,7 @@ function onlyRoutes(root, context) {
   for (const name of "AGENTS CLAUDE CLINE CODEBUDDY COSTRICT QODER IFLOW QWEN".split(" ")) {
     if (read(name + ".md")?.includes("<!-- OPENSPEC:START -->")) return false;
   }
-  // Conservatively exclude other OpenSpec 2.4.1 legacy locations.
+  // Other 2.4.1 legacy locations.
   const others = "claude/commands codebuddy/commands qoder/commands lingma/commands crush/commands gemini/commands " +
     "cursor/commands kilocode/workflows kiro/prompts github/prompts amazonq/prompts clinerules roo/commands " +
     "augment/commands factory/commands opencode/command continue/prompts agent/workflows iflow/commands " +
@@ -256,22 +256,23 @@ function onlyRoutes(root, context) {
 }
 
 export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
-  const fail = message => ({ status: "fail", message: "OpenSpec: " + message });
+  const fail = reason => ({ status: "fail", message: "OpenSpec: " + reason });
   const context = probeContext(hooks);
+  const external = !sameNativePath(root, storeRoot, context.paths);
   let text, cwd = root;
   try {
     const policy = dir => {
       try { return readLocalFile(dir, "AGENTS.md", context); }
       catch (error) { if (error.code !== "ENOENT") throw error; }
     };
-    text = policy(root) ?? (storeRoot !== root ? policy(storeRoot) : null) ?? "";
-    if (root !== storeRoot) {
-      const local = stat(path.join(root, "openspec"));
-      if (!local) cwd = storeRoot;
-      else if (!local.isDirectory()) return fail("invalid openspec directory");
-    }
+    text = policy(root) ?? (external ? policy(storeRoot) : null) ?? "";
   } catch {
     return fail("verify the project AGENTS.md");
+  }
+  if (external) {
+    const local = attempt(() => stat(path.join(root, "openspec")));
+    if (local === undefined) cwd = storeRoot;
+    else if (!local?.isDirectory()) return fail("verify the project openspec directory");
   }
   let minimum = "2.4.1";
   try {
@@ -288,9 +289,9 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
     return fail("cannot verify project policy");
   }
   const file = executable("openspec", context);
-  const record = openSpecRecord(file, context);
-  const summary = record.origin + " " + (record.version ?? (file ? "unverified" : "missing")) + ", requires " + minimum + "+";
-  if (!record.ready || !satisfies(record.version, minimum)) return fail(summary + ". Verify PATH and installation.");
+  const { origin, version, ready } = openSpecRecord(file, context);
+  const summary = origin + " " + (version ?? (file ? "unverified" : "missing")) + ", requires " + minimum + "+";
+  if (!ready || !satisfies(version, minimum)) return fail(summary + ". Verify PATH and installation.");
   const { run } = openSpecCommand(file, context);
   const json = (args, cwd = root) => {
     const result = run(args, { cwd, runtime: true });
@@ -299,12 +300,11 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
   if (!attempt(() => verifyWorksets(json, root, storeRoot, hooks))) {
     return fail("Check personal workset pins, linked worktrees and store.");
   }
-  const preview = json(["update", "--dry-run", "--json"], cwd);
-  const { asks, notes = [], changes, failures, globalSkills } = preview || {};
+  const { asks, notes = [], changes, failures, globalSkills } = json(["update", "--dry-run", "--json"], cwd) || {};
   const empty = list => Array.isArray(list) && !list.length;
   if (!empty(changes) || !empty(failures) || (globalSkills !== undefined && !empty(globalSkills?.changes)) ||
       !Array.isArray(notes) || !(asks === false || (asks === true && notes.length === 1 &&
-        notes[0]?.code === "legacy-artifacts" && record.version === "2.4.1" && attempt(() => onlyRoutes(cwd, context))))) {
+        notes[0]?.code === "legacy-artifacts" && version === "2.4.1" && attempt(() => onlyRoutes(cwd, context))))) {
     const legacy = JSON.stringify(notes).includes("legacy-artifacts");
     return fail(summary + ". Review openspec update --dry-run --json" + (legacy ? " (legacy-artifacts)" : ""));
   }

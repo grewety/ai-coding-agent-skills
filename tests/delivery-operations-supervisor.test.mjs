@@ -207,7 +207,28 @@ async function checkReadinessRoots(supervisorReadiness, base) {
   const calls = [];
   const probe = (preview = {}, version = "2.4.1", root = product) =>
     supervisorReadiness(root, offlineOpenSpec(base, { calls, preview, version }), store);
+  const windows = process.platform === "win32";
+  const policy = path.join(store, "AGENTS.md");
+  const hooks = offlineOpenSpec(base);
+  const reads = [];
+  hooks.paths = path;
+  hooks.readFileBytes = file => {
+    reads.push(file);
+    if (file === policy) throw Object.assign(new Error("Denied"), { code: "EACCES" });
+    return null;
+  };
+  assert.equal(supervisorReadiness(product, hooks, product + path.sep).status, "skip");
+  assert.deepEqual(reads, [path.join(product, "AGENTS.md")]);
+  assert.equal(supervisorReadiness(product, hooks, store).status, "fail");
+  const invalidRoot = { ...hooks, containedPath: path.join };
+  assert.equal(supervisorReadiness(product + "\0", invalidRoot, store + "-other").message,
+    "OpenSpec: verify the project openspec directory");
+  await write(base, "policy.md", pin);
+  await symlink(windows ? product : path.join(base, "policy.md"), policy, windows ? "junction" : "file");
+  assert.equal(probe({}, "3.0.0").status, "fail");
+  await fs.promises.unlink(policy);
   await write(store, "AGENTS.md", pin);
+  assert.equal(probe().status, "fail");
   assert.match(probe().message, /requires 2\.5\.0/);
   for (const invalid of [pin + "\n" + pin, pin.replace("2.5.0", "bad"), "x".repeat(1048577)]) {
     await write(store, "AGENTS.md", invalid);
@@ -230,10 +251,18 @@ async function checkReadinessRoots(supervisorReadiness, base) {
   const pointer = await readFile(new URL("../" + route, import.meta.url), "utf8");
   await put(route, pointer);
   await put(target, "# Synthetic skill\n");
+  for (const [category, name] of [["software-development", "openspec-delivery"],
+    ["delivery-operations", "release-train-supervisor"]]) {
+    const file = `.windsurf/workflows/${name}.md`;
+    await put(file, await readFile(new URL("../" + file, import.meta.url), "utf8"));
+    await put(`skills/${category}/${name}/SKILL.md`, "# Synthetic skill\n");
+  }
   assert.equal(probe(legacy).status, "fail");
   gitIn(store, "add", ".");
   commitFixture(store);
   assert.equal(probe(legacy).status, "ok");
+  assert.equal(probe(legacy, "2.5.0").status, "fail");
+  assert.equal(probe({ ...legacy, globalSkills: null }).status, "fail");
   assert.equal(probe({ ...legacy, globalSkills: { changes: [] } }, "2.4.1", store).status, "ok");
   for (const drift of [{ changes: [1] }, { failures: [1] }, { globalSkills: { changes: [1] } },
     { notes: [] }, { notes: [...legacy.notes, { code: "other" }] }]) {
@@ -249,6 +278,14 @@ async function checkReadinessRoots(supervisorReadiness, base) {
   await write(store, route, pointer + "Run more commands\n");
   assert.equal(probe(legacy).status, "fail");
   await write(store, route, pointer);
+  const skill = path.dirname(path.join(store, target));
+  const moved = path.join(base, "moved-skill");
+  await rename(skill, moved);
+  await symlink(moved, skill, windows ? "junction" : "dir");
+  assert.equal(probe(legacy).status, "fail");
+  await fs.promises.unlink(skill);
+  await rename(moved, skill);
+  assert.equal(probe(legacy).status, "ok");
   await rm(path.join(store, target));
   assert.equal(probe(legacy).status, "fail");
   await symlink(product, path.join(store, target), process.platform === "win32" ? "junction" : "dir");
