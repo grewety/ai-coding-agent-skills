@@ -517,8 +517,12 @@ The Supervisor SHALL require an update dry-run for freshness checks and preserve
 - **THEN** stop unattended setup and require explicit Operator Decision Card approval before any forced init or update
 
 ### Requirement: Supervisor OpenSpec readiness
-Startup, doctor and wave-plan --readiness-lint SHALL verify the host CLI against each project minimum and check skill freshness offline.
+Startup, doctor and wave-plan --readiness-lint SHALL verify CLI against project minimum and skill freshness offline.
 
 #### Scenario: Unready host
-- **WHEN** the CLI is absent, outdated or unverified, or skills drift
-- **THEN** report the blocker before claim or dispatch and require remediation.
+- **WHEN** CLI fails verification, skills drift or a prompt lacks pointer proof
+- **THEN** report and block claim and dispatch until fixed
+
+#### Scenario: External store
+- **WHEN** product lacks AGENTS.md or openspec/
+- **THEN** check each missing item in store
