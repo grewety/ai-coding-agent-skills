@@ -1009,6 +1009,57 @@ fixtureTest("delivery watch runs from a private copy and rejects a drifted depen
   assert.deepEqual(await readdir(records), []);
 });
 
+fixtureTest("quiet Driver guidance reserves operator attention for Supervisor decisions", async () => {
+  const guide = file => readFile(new URL(`release-train-supervisor/${file}.md`, skills), "utf8");
+  for (const file of ["SKILL", "references/orca", "references/driver-safeguards"]) {
+    const text = (await guide(file)).replace(/\s+/g, " ");
+    for (const rule of ["worker-start", "Never mark Driver workspaces `--unread`",
+      "-c tui.notifications=false", "Only the Supervisor", "numbered governance Decision Card",
+      "orca worktree set --worktree current --unread", "--read"]) {
+      assert.ok(text.includes(rule), `${file} must cover ${rule}`);
+    }
+  }
+  const herdr = await guide("references/herdr");
+  for (const rule of ["hc run --bg", "--no-parent --no-notify", "-c tui.notifications=false",
+    "herdr tab create --no-focus", "[ui.sound.agents]", "[ui.toast]", "Supervisor unmuted"]) {
+    assert.ok(herdr.includes(rule), `Herdr must cover ${rule}`);
+  }
+});
+
+fixtureTest("Core Driver launches silence the host and both Codex routes", async () => {
+  const { runCoreLifecycle, invocation } = await loadSupervisor("herdr-windows-run");
+  const request = { name: "driver", attempt: "one", coreId: "a".repeat(32), agent: "codex",
+    workspace: { path: "C:\\work" }, launch: ["node.exe", "child.mjs"], timeoutSeconds: 10 };
+  let launch;
+  const result = await runCoreLifecycle(request, {
+    persist() {},
+    call(argv) {
+      if (argv[0] === "server") return JSON.stringify({ version: "0.1.23", core: { id: request.coreId } });
+      if (argv[0] === "get") throw Object.assign(new Error("absent"), { status: 3, stderr: '{"kind":"not_found"}' });
+      launch = argv;
+      throw Object.assign(new Error("fixture launch rejected"), { status: 1 });
+    },
+  });
+  assert.equal(result.failure, "fixture launch rejected");
+  assert.deepEqual(launch, ["run", "--json", "--bg", "--name", "driver", "--cwd", "C:\\work",
+    "--no-parent", "--no-notify", "--label", "attempt=one", "--", ...request.launch]);
+
+  const custody = { platform: "win32", cwd: request.workspace.path,
+    privateRoots: ["C:\\private"], canonicalize: path.win32.normalize };
+  for (const profile of ["regular", "test"]) {
+    for (const route of ["integrated", "plain"]) {
+      const { argv } = invocation({ ...request, profile, route }, "codex.exe", custody);
+      assert.deepEqual(argv.slice(0, 4), ["codex.exe", "--no-daemon", "-c", "tui.notifications=false"]);
+      assert.ok(argv.includes("check_for_update_on_startup=false"));
+      assert.equal(argv.includes("exec"), route === "plain");
+      if (profile === "test") assert.ok(argv.includes("read-only"));
+    }
+  }
+  for (const args of [["-c", "tui.notifications=true"], ["--yolo"], ["--approve-for-me"]]) {
+    assert.throws(() => invocation({ ...request, profile: "regular", args }, "codex.exe", custody), /Unverified/);
+  }
+});
+
 fixtureTest("the plain Herdr child pipes the copied prompt file to the agent unchanged", async t => {
   await t.test("Core prompt and completion checks bind the marker and attempt", async () => {
     const core = await loadSupervisor("herdr-windows-run");
