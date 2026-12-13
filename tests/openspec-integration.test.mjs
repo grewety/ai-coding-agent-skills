@@ -6,7 +6,7 @@ import { chmod, cp, mkdir, mkdtemp, realpath, readFile, rename, rm, symlink, wri
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { candidate, planning, repository } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
+import { candidate, planning, repository, verifyArchive } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { gitEnvironment, inspectImmutableStore } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 import { copyGitTemplate } from "./git-fixture-template.mjs";
 
@@ -72,15 +72,45 @@ async function externalStoreLifecycle(t) {
   git(repo, "config", "user.email", "fixture@example.invalid");
   await writeFile(path.join(repo, "product.txt"), "old");
   const base = commit(repo, "Product parent");
+  const initial = git(store, "rev-parse", "HEAD");
+  const { externalRoots } = await import("../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs");
+  const check = openspecStore => externalRoots({ repo, change, openspecStore });
+  const empty = path.join(scratch, "empty");
+  await mkdir(empty);
+  assert.throws(() => check(empty), /git|repository/i);
+  const linked = path.join(scratch, "linked");
+  git(repo, "worktree", "add", "--detach", linked, base);
+  assert.throws(() => check(linked), /separate Git history/);
+  await t.test("store root cannot be a directory link", async t => {
+    const alias = path.join(scratch, "alias");
+    try { await symlink(store, alias, process.platform === "win32" ? "junction" : "dir"); }
+    catch (error) {
+      if (error.code === "EPERM") return t.skip("Directory link privilege unavailable");
+      throw error;
+    }
+    assert.throws(() => check(alias), /canonical|Linked external/);
+  });
+  await mkdir(path.join(repo, changeRoot), { recursive: true });
+  assert.throws(() => check(store), /Conflicting active change/);
+  await rename(path.join(repo, changeRoot), path.join(scratch, "conflict"));
+  const request = { repo, change, openspecStore: store, base, storeParentSha: initial, storeTarget: initial };
+  await assert.rejects(deliveryCommand("proposal", request), /store identity/);
   await mkdir(path.join(store, ".openspec-store"));
   const metadata = path.join(store, ".openspec-store/store.yaml");
   await writeFile(metadata, "id: bad--id\n");
   const bad = commit(store, "Invalid identity");
-  const request = { repo, change, openspecStore: store, base, storeParentSha: bad };
+  request.storeParentSha = request.storeTarget = bad;
+  await assert.rejects(deliveryCommand("proposal", request), /store ID/);
+  await writeFile(metadata, "id: fork-store\nid: fork-store\n");
+  request.storeParentSha = request.storeTarget = commit(store, "Duplicate identity");
   await assert.rejects(deliveryCommand("proposal", request), /store ID/);
   await writeFile(metadata, "id: fork-store\n");
   request.storeParentSha = commit(store, "Store parent");
-  const contract = { schemaVersion: 1, outcome: "Update product", scope: ["product.txt"], gates: [["node", "check.mjs"]],
+  await assert.rejects(deliveryCommand("proposal", request), /ancestry/);
+  await assert.rejects(deliveryCommand("proposal", { ...request, storeTarget: undefined }), /store-target/);
+  git(store, "branch", "integrated");
+  request.storeTarget = "refs/heads/integrated";
+  const contract = { schemaVersion: 1, outcome: "Update product", scope: ["product.txt", "sub"], gates: [["node", "check.mjs"]],
     invariants: ["Keep existing API"], nonGoals: ["No release"], acceptance: ["Product updated"], adaptableAssumptions: [],
     localAuthority: { commits: true, stop: "Stop before publication" }, budgets: { minutes: 30, corrections: 2 } };
   const proposal = ["# Proposal", "```openspec-goal-contract", JSON.stringify(contract), "```", ""].join("\n");
@@ -94,11 +124,24 @@ async function externalStoreLifecycle(t) {
   await writeFile(tasks, "- [ ] 1.1 Update product\n");
   assert.equal((await deliveryCommand("proposal", request)).mode, "goal-first");
   request.storePlan = commit(store, "Freeze plan");
+  await assert.rejects(deliveryCommand("proposal", { ...request, storePlan: undefined,
+    storeParentSha: request.storePlan, storeTarget: request.storePlan }), /already exists/);
   const frozen = await deliveryCommand("freeze", request);
+  const clone = (root, name) => {
+    const destination = path.join(scratch, name);
+    git(scratch, "clone", "--no-local", root, destination);
+    return destination;
+  };
+  const relocated = { repo: clone(repo, "code-plan"), openspecStore: clone(store, "store-plan"),
+    storeTarget: request.storeParentSha };
+  assert.equal((await deliveryCommand("freeze", { ...request, ...relocated })).planDigest, frozen.planDigest);
   assert.equal(frozen.store.storeId, "fork-store");
   request.planDigest = frozen.planDigest;
   await writeFile(path.join(repo, "product.txt"), "new");
+  assert.throws(() => candidate({ ...request, head: base }), /Dirty checkout/);
   request.head = commit(repo, "Implement");
+  assert.throws(() => candidate({ ...request, codeParentSha: request.head }), /parent mismatch/);
+  assert.throws(() => candidate({ ...request, storeId: "other" }), /ID mismatch/);
   assert.equal((await deliveryCommand("status", request)).tasksComplete, false);
   assert.throws(() => candidate({ ...request, planDigest: "0".repeat(64) }), /digest mismatch/);
   assert.throws(() => candidate({ ...request, storePlan: "HEAD" }), /literal commit/);
@@ -107,11 +150,11 @@ async function externalStoreLifecycle(t) {
   commit(store, "Accept task");
   assert.equal((await deliveryCommand("evaluate", request)).tasksComplete, true);
   const input = path.join(scratch, "input.json");
-  const { openspecStore, storePlan, ...fields } = request;
+  const { openspecStore, storePlan, storeTarget, ...fields } = request;
   await writeFile(input, JSON.stringify(fields));
   const cli = path.join(path.dirname(guard), "delivery-cli.mjs");
   const run = (...args) => JSON.parse(execFileSync(process.execPath, args, { env, encoding: "utf8" }));
-  const flags = ["--openspec-store", store, "--store-plan", storePlan];
+  const flags = ["--openspec-store", store, "--store-plan", storePlan, "--store-target", storeTarget];
   assert.equal(run(cli, "evaluate", "--input", input, ...flags).planDigest, frozen.planDigest);
   assert.equal(run(guard, "candidate", "--repo", repo, "--change", change, ...flags, "--store-parent", request.storeParentSha,
     "--base", base, "--head", request.head, "--expect-plan", request.planDigest).tasksComplete, true);
@@ -157,24 +200,49 @@ async function externalStoreLifecycle(t) {
   finish.storeArchiveSha = request.storeArchiveSha = commit(store, "Archive and promote");
   await assert.rejects(deliveryCommand("finish", { ...finish, gates: [] }), /gate evidence/);
   const result = await deliveryCommand("finish", finish);
+  await assert.rejects(deliveryCommand("finish", { ...finish, review: { ...review, reference: path.join(repo, "review") } }),
+    /Local checkout path/);
   assert.equal(result.receipt.store.storeArchiveSha, request.storeArchiveSha);
+  for (const root of [repo, store]) assert.ok(!JSON.stringify(result.receipt).includes(JSON.stringify(root).slice(1, -1)));
   const file = path.join(store, result.receiptPath);
   await mkdir(path.dirname(file));
   await writeFile(file, JSON.stringify(result.receipt));
   commit(store, "Publish receipt");
   const replay = { ...request, issue, target: request.head, receipt: file, "receipt-path": result.receiptPath };
-  assert.equal((await deliveryCommand("finish", replay)).receiptSha256.length, 64);
+  const { receiptSha256 } = await deliveryCommand("finish", replay);
+  assert.equal(receiptSha256.length, 64);
+  const copy = { ...request, repo: clone(repo, "code-replay"), openspecStore: clone(store, "store-replay"),
+    storeTarget: request.storeParentSha, issue, verified: request.head, archive: archived,
+    receiptSha256, committedReceiptPath: result.receiptPath };
+  const receiptFile = path.join(copy.openspecStore, result.receiptPath);
+  git(copy.repo, "switch", "--detach", request.head);
+  git(copy.openspecStore, "switch", "--detach", "HEAD");
+  assert.deepEqual((await verifyArchive({ ...copy, receiptFile })).receipt, result.receipt);
   assert.equal(run(guard, "receipt", "--repo", repo, "--change", change, ...flags, "--store-parent", request.storeParentSha,
     "--base", base, "--code-head", request.head, "--expect-plan", request.planDigest, "--store-archive", request.storeArchiveSha,
     "--issue", issue, "--target", request.head, "--receipt", file, "--receipt-path", result.receiptPath).archive, archived);
   await writeFile(input, JSON.stringify({ ...result.receipt, codeRepo: store }));
   await assert.rejects(deliveryCommand("finish", { ...replay, receipt: input }), /published bytes/);
   assert.equal(git(repo, "ls-files"), "product.txt");
+  git(store, "switch", "-c", "tampered", request.storeArchiveSha);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify({ ...result.receipt, codeParentSha: request.head }));
+  commit(store, "Commit a receipt with false lineage");
+  assert.equal(git(store, "status", "--porcelain"), "");
+  await assert.rejects(deliveryCommand("finish", replay), /differs from verified bindings/);
+  git(store, "switch", "change/fixture");
+  await mkdir(path.join(repo, "sub"));
+  await writeFile(path.join(repo, "sub/AGENTS.md"), "invalid");
+  const nested = { ...fields, openspecStore, storePlan, storeTarget };
+  assert.throws(() => candidate(nested), /Dirty checkout/);
+  git(repo, "switch", "-c", "nested");
+  assert.throws(() => candidate({ ...nested, head: commit(repo, "Nested policy") }), /outside external/);
+  git(repo, "switch", "main");
   await writeFile(path.join(repo, ".openspec.yaml"), "invalid");
   commit(repo, "Forbidden intermediate file");
   git(repo, "rm", ".openspec.yaml");
   const head = commit(repo, "Remove forbidden file");
-  assert.throws(() => candidate({ ...fields, openspecStore, storePlan, head }), /outside external/);
+  assert.throws(() => candidate({ ...fields, openspecStore, storePlan, storeTarget, head }), /outside external/);
 }
 
 test("repeated immutable planning reads retain live topology checks", async (t) => {

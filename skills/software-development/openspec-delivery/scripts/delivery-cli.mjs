@@ -330,6 +330,7 @@ function failureStatus(input, detail) {
 }
 
 function externalCommand(command, input) {
+  need(input.storeTarget, "Explicit --store-target is required");
   const request = { ...input, repo: input.repo ?? scopedPath(process.cwd()) };
   switch (command) {
     case "proposal":

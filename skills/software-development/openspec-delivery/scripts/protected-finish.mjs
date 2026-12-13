@@ -252,9 +252,15 @@ export function externalFinish(input, replay = false, beforeArchive = false) {
   const { integrated, verified, integrationReference, review, gates } = retained;
   const snapshot = externalSnapshot({ ...input, receiptBytes },
     replay ? "receipt" : beforeArchive ? "integrated" : "archive");
-  const { codeRepo, codeParentSha, codeHeadSha, openspecStore, store, change, mode, base, head, plan, planDigest, archive } = snapshot;
-  const receipt = { schemaVersion: 1, change, issueUrl: input.issue, mode, codeRepo, codeParentSha, codeHeadSha,
-    openspecStore, store, base, head, plan, planDigest, archive, integrated, verified, integrationReference, review, gates };
+  const { codeRepo, codeParentSha, codeHeadSha, store, change, mode, base, head, plan, planDigest, archive } = snapshot;
+  const receipt = { schemaVersion: 1, change, issueUrl: input.issue, mode, codeParentSha, codeHeadSha,
+    store, base, head, plan, planDigest, archive, integrated, verified, integrationReference, review, gates };
+  // Apply the same portability check on every host, including nested gate and review evidence.
+  const localPath = /(?:^|[\s="'(])(?:[a-z]:[\\/]|[\\/]|file:\/)/i;
+  JSON.stringify(receipt, (key, value) => {
+    need(!localPath.test(key) && (typeof value !== "string" || !localPath.test(value)), "Local checkout path in external receipt");
+    return value;
+  });
   need(!replay || same(receipt, retained) && (input.integrated === undefined || input.integrated === integrated) &&
     (input.verified === undefined || input.verified === verified) &&
     (input.receiptSha256 === undefined || sha256(receiptBytes) === input.receiptSha256),

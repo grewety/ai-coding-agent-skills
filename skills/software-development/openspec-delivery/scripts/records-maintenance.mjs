@@ -452,6 +452,7 @@ export async function runDeliveryCli(deliveryCommand, argv) {
     const pathOptions = ["repo", "target", "project", "change", "config-root", "records-root", "cache-root", "host-config", "ttl-days"];
     const { values } = parseArgs({ args, options: { input: { type: "string", multiple: true }, json: { type: "boolean" },
       "openspec-store": { type: "string", multiple: true }, "store-plan": { type: "string", multiple: true },
+      "store-target": { type: "string", multiple: true },
       "settle-all": { type: "boolean" }, ...(watchCommand ? { repo: { type: "string", multiple: true }, help: { type: "boolean" } } : {}),
       ...(recordsCommand ? { "dry-run": { type: "boolean" },
         ...Object.fromEntries(pathOptions.map((key) => [key, { type: "string" }])) } : {}) } });
@@ -464,7 +465,7 @@ export async function runDeliveryCli(deliveryCommand, argv) {
     need(values.input ? values.input.length === 1 : recordsCommand, "Expected one --input JSON file");
     need(!values["settle-all"] || command === "pr-watch", "--settle-all is only valid for pr-watch");
     const input = values.input ? readJson(values.input[0]) : {};
-    for (const [option, key] of [["openspec-store", "openspecStore"], ["store-plan", "storePlan"]]) {
+    for (const [option, key] of [["openspec-store", "openspecStore"], ["store-plan", "storePlan"], ["store-target", "storeTarget"]]) {
       const selection = values[option];
       if (!selection) continue;
       need(selection.length === 1 && selection[0] && (input[key] === undefined || input[key] === selection[0]),

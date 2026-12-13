@@ -14,8 +14,9 @@ const reviewerScripts = "skills/autonomous-ai-agents/autonomous-implementation-r
 
 test("external store policy defaults only in the absence of a root contributor policy", async () => {
   const { externalStorePolicy } = await import(`../${deliveryScripts}/delivery-policy.mjs`);
-  const context = { ok: true, contractInputs: {} };
+  const context = { ok: true, target: "a".repeat(40), contractInputs: {} };
   const config = "schema: spec-driven\n";
+  assert.throws(() => externalStorePolicy({ ...context, target: undefined }, config), /integrated store target/);
   assert.equal(externalStorePolicy(context, config).executionAuthorized, false);
   assert.equal(externalStorePolicy(context, config).goalFirstOptIn, true);
   const explicit = { ...context, contractInputs: { "AGENTS.md": "hash" } };

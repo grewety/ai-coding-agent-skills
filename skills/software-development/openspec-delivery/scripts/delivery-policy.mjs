@@ -17,11 +17,12 @@ const canonicalPaths = (paths) => {
 const nativeContract = (name) => ["AGENTS.md", "CLAUDE.md"].includes(name.split("/").at(-1));
 
 export function externalStorePolicy(context, config) {
+  requireThat(context.ok && /^[a-f0-9]{40}$/.test(context.target), "Expected integrated store target");
   const hasRoot = ["AGENTS.md", "CLAUDE.md"].some(file => Object.hasOwn(context.contractInputs, file));
   const declarations = config.split(/\r?\n/).filter(line => /^openspec-delivery-mode\s*:/.test(line));
   requireThat(!declarations.length || declarations.length === 1 &&
     /^openspec-delivery-mode:\s+goal-first\s*$/.test(declarations[0]), "Unsupported external store delivery mode");
-  requireThat(context.ok && (!hasRoot || context.goalFirstOptIn) && !context.proofLevel &&
+  requireThat((!hasRoot || context.goalFirstOptIn) && !context.proofLevel &&
     !context.delegatedRuntime && !context.intentAdr && !context.lowTouch && !context.proposeToFreeze,
   "External store requires compatible integrated Goal-First policy");
   return { ...context, goalFirstOptIn: true, mode: "goal-first", executionAuthorized: false };

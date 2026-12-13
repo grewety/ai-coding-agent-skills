@@ -156,24 +156,34 @@ function externalParent(o, storeHead, draft) {
   requireThat((o.parent === undefined || parent === o.parent) && (o.codeParentSha === undefined || codeParentSha === o.codeParentSha) &&
     (!draft || storeHead === parent && storePlan === undefined && o.storeArchiveSha === undefined && o.plan === undefined),
     "External store parent mismatch");
-  const config = committedDocument(store, parent, "openspec/config.yaml");
-  const policy = externalStorePolicy(integratedPolicyContext(store, parent, o.storeTarget ?? parent), config);
+  const target = o.storeTarget;
+  requireThat(text(target), "Explicit --store-target is required");
+  let storeTarget = target;
+  if (!/^[a-f0-9]{40}$/.test(target)) {
+    const ref = target.startsWith("refs/") ? target : "refs/heads/" + target;
+    requireThat(/^refs\/(?:heads|remotes)\//.test(ref), "Expected a store branch ref");
+    git(store, "check-ref-format", ref);
+    storeTarget = git(store, "show-ref", "--verify", "--hash", ref).trim();
+  }
+  const integrated = integratedPolicyContext(store, parent, storeTarget);
+  const policy = externalStorePolicy(integrated, committedDocument(store, parent, "openspec/config.yaml"));
   const storeId = externalStoreId(store, parent, committedDocument);
   requireThat(o.storeId === undefined || o.storeId === storeId, "External store ID mismatch");
-  const identity = { codeRepo: repo, codeParentSha, openspecStore: store, storeId, storeParentSha: parent, change };
+  const identity = { codeParentSha, storeId, storeParentSha: parent, change };
+  const roots = { codeRepo: repo, openspecStore: store };
   const prefix = root(change);
   const parentTree = entries(store, parent);
   requireThat(![...parentTree.keys()].some(file => file.startsWith(prefix)) && !archivesIn(parentTree, change).length,
     "External change already exists at the store parent");
   if (draft) {
     clean(repo, codeParentSha, false);
-    const draft = draftPolicyContextImpl({ repo: store, change, parent, target: parent }, true);
+    const draft = draftPolicyContextImpl({ repo: store, change, parent, target: storeTarget }, true);
     requireThat(draft.changedPaths.every(file => file.startsWith(prefix) && Object.hasOwn(draft.inputs, file)),
       "Draft exceeds external planning scope");
     const proposal = prefix + "proposal.md";
     const goal = draftGoal(change, proposal, readBounded(path.join(store, proposal), planningLimits.fileBytes),
       draft, { policyRevision: parent });
-    return { ...draft, ...policy, ...identity, goal };
+    return { ...draft, ...policy, ...roots, ...identity, goal };
   }
   const plan = commit(store, storePlan);
   requireThat((o.plan === undefined || o.plan === plan) && stableJson(commitParents(store, plan)) === stableJson([parent]),
@@ -186,7 +196,7 @@ function externalParent(o, storeHead, draft) {
   requireThat(deltas.length && deltas.every(file => capabilitySpec(specs, file)), "Expected canonical external delta specs");
   const goal = goalSnapshot(store, plan, change, parent, approved);
   const planDigest = sha256(stableJson({ ...identity, storePlanSha: plan, goal: goal.digest, inventory: approved.digest }));
-  return { ...policy, ...identity, plan, storePlanSha: plan, planDigest, goal, approved, inputs: approved.inputs,
+  return { ...policy, ...roots, ...identity, plan, storePlanSha: plan, planDigest, goal, approved, inputs: approved.inputs,
     modes: approved.modes, inventory: approved.inventory };
 }
 
@@ -198,7 +208,7 @@ function checkCodeRange(repo, base, head, scope) {
   for (const edge of history) {
     const [sha, parent] = edge.split(" ");
     requireThat(parent && changedFiles(repo, parent, sha).every(file => safePlanningPath(file) &&
-      !/^(?:openspec|\.openspec\.yaml|_meta|AGENTS\.md)(?:\/|$)/i.test(file) && withinScope(file, scope)),
+      !/(?:^|\/)(?:openspec|\.openspec\.yaml|_meta|AGENTS\.md)(?:\/|$)/i.test(file) && withinScope(file, scope)),
     "Product commit outside external Goal Contract scope");
   }
 }
@@ -422,7 +432,9 @@ function fresh(repo, verified, target, change, limit) {
 }
 export const verifyArchive = scopedGit(async options => {
   if (!externalSelection(options)) return verifyArchiveImpl(options);
-  const result = await receipt({ ...options, receipt: options.receiptFile, "receipt-path": options.committedReceiptPath });
+  const { target = options.verified, storeTarget, storeArchiveSha, receiptFile, committedReceiptPath } = options;
+  const result = await receipt({ ...options, target, storeTarget, storeArchiveSha,
+    receipt: receiptFile, "receipt-path": committedReceiptPath });
   requireThat(result.receiptSha256 === options.receiptSha256 && result.archive === options.archive &&
     result.verified === options.verified, "External archive reference mismatch");
   return result;

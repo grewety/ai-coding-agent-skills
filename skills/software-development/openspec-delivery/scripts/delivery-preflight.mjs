@@ -4,10 +4,10 @@ import { scopedPath, separate } from "./evidence-retention.mjs";
 import { repositoryTopology, git } from "./git-environment.mjs";
 
 export const externalSelection = o => o.openspecStore !== undefined || o.storePlan !== undefined ||
-  o.storeParentSha !== undefined || o.storeArchiveSha !== undefined;
+  o.storeParentSha !== undefined || o.storeArchiveSha !== undefined || o.storeTarget !== undefined;
 
 export function parseGuardArguments(argv) {
-  if (!argv.some(arg => /^--(?:openspec-store|store-plan|store-parent|store-archive)(?:=|$)/.test(arg))) {
+  if (!argv.some(arg => /^--(?:openspec-store|store-plan|store-parent|store-archive|store-target)(?:=|$)/.test(arg))) {
     return parseSingleGuard(argv);
   }
   const [command, ...args] = argv;
@@ -56,16 +56,13 @@ export function externalRoots({ repo, openspecStore: store, change }) {
 
 export function externalStoreId(store, parent, committedDocument) {
   const file = ".openspec-store/store.yaml";
-  if (!git(store, "ls-tree", "-z", parent, "--", file)) {
-    need(!lstatSync(path.join(store, file), { throwIfNoEntry: false }), "Untracked external store identity");
-    return "git-" + sha256(store);
-  }
+  need(git(store, "ls-tree", "-z", parent, "--", file), "Missing committed external store identity");
   scopedPath(path.join(store, file));
   const source = committedDocument(store, parent, file);
   const rows = source.split(/\r?\n/).filter(line => line.trim() && !line.trimStart().startsWith("#"));
   need(rows.every(line => /^[\w-]+[ \t]*:/.test(line)), "Expected literal external store metadata");
   const ids = rows.filter(line => /^id\s*:/.test(line));
-  const match = ids.length === 1 && /^id\s*:\s+(["']?)([a-z0-9]+(?:-[a-z0-9]+)*)\1\s*(?:#.*)?$/.exec(ids[0]);
+  const match = ids.length === 1 && /^id\s*:\s+(["']?)([a-z0-9]+(?:-[a-z0-9]+)*)\1(?:\s+#.*)?\s*$/.exec(ids[0]);
   need(match, "Invalid external store ID");
   return match[2];
 }
