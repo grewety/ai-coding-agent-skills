@@ -463,3 +463,158 @@ export function verifyDirectRows(record, reviewGates, integratedGates) {
       (item.argv === undefined || stableJson(item.argv) === stableJson(rows[i].argv))), 'Direct-edit receipt gates differ from retained captures');
   }
 }
+
+// Foreign maintainers control integration. All remote observations and trusted
+// pins are supplied independently by the writer, never fetched by this module.
+import { parseStrictJson } from "./agent-configuration.mjs";
+import { git, verifyCommit } from "./git-environment.mjs";
+import { safePlanningPath } from "./planning-inventory.mjs";
+import { ancestor, changedFiles } from "./change-guard.mjs";
+import { verifyGateBundle, readBounded, scopedPath } from "./evidence-retention.mjs";
+
+const foreign = "external-upstream";
+const limit = 1024 * 1024;
+const keys = (value, names) => need(value && typeof value === "object" && !Array.isArray(value) &&
+  same(Object.keys(value).sort(), names.split(" ").sort()), "Invalid foreign evidence fields");
+const slug = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/;
+const repository = value => typeof value === "string" && slug.test(value);
+const ref = bytes => ({ sha256: sha256(bytes), bytes: bytes.length });
+
+export function foreignMode(input) {
+  const { integrationMode = "operator" } = input;
+  need(!Object.hasOwn(input, "integration-mode"), "Unexpected integration mode alias");
+  need(integrationMode === "operator" || integrationMode === foreign, "Unknown integration mode");
+  if (integrationMode === foreign) {
+    need(input.openspecStore, "Foreign integration mode requires an external store");
+    need(!["directEdit", "directEditCustody", "directClosure", "finishCheckpoint", "prFixLineage",
+      "allowIssueAbsent", "taskCompletion", "waivedFindings"].some(k => input[k] !== undefined),
+    "Mixed foreign and operator custody");
+    return true;
+  }
+  need(!["upstreamPrUrl", "integrationStrategy", "submission", "mergeEvidence", "originalCodeParentSha",
+    "contributionAuthority"].some(k => input[k] !== undefined), "Foreign evidence requires explicit integration mode");
+  return false;
+}
+
+export function proposalIssue(source, change) {
+  const lines = source.split(/\r?\n/);
+  const end = lines.indexOf("---", 1);
+  need(lines[0] === "---" && end > 0, "Missing foreign proposal identity");
+  const metadata = Object.create(null);
+  for (const line of lines.slice(1, end)) {
+    const row = /^([a-z_]+): +([^\s]+)$/.exec(line);
+    need(row && !Object.hasOwn(metadata, row[1]), "Invalid foreign proposal metadata");
+    metadata[row[1]] = row[2];
+  }
+  keys(metadata, "metadata_version change artifact github_issue");
+  need(metadata.change === change && metadata.metadata_version === "1" && metadata.artifact === "proposal",
+    "Wrong foreign proposal identity");
+  const value = metadata.github_issue;
+  if (value === "null") return null;
+  const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/[1-9][0-9]*$/.exec(value);
+  need(match && repository(match[1]), "Invalid documentation issue");
+  return value;
+}
+
+export function foreignPlan(o, proposal, originalCodeParentSha, externalDigest) {
+  const { integrationMode, upstreamRepository, upstreamBranch, issue, forkRepository } = o;
+  need(repository(forkRepository) && repository(upstreamRepository) &&
+    forkRepository.toLowerCase() !== upstreamRepository.toLowerCase(), "Expected distinct fork and upstream");
+  need(typeof upstreamBranch === "string" && upstreamBranch && !upstreamBranch.startsWith("-") &&
+    upstreamBranch !== "HEAD" && !upstreamBranch.startsWith("refs/"), "Invalid upstream branch");
+  git(o.repo, "check-ref-format", "refs/heads/" + upstreamBranch);
+  need(proposalIssue(proposal, o.change) === issue, "Foreign proposal issue mismatch");
+  return sha256(stableJson({ schemaVersion: 1, integrationMode, upstreamRepository, upstreamBranch,
+    issue, originalCodeParentSha, externalDigest }));
+}
+
+function commit(repo, sha) {
+  need(typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha), "Expected full upstream commit SHA");
+  return verifyCommit(repo, sha);
+}
+
+function checkPaths(paths, allowed) {
+  need(paths.every(file => safePlanningPath(file) &&
+    !/(?:^|\/)(?:openspec|\.openspec\.yaml|_meta|AGENTS\.md)(?:\/|$)/i.test(file) && allowed(file)),
+  "Forbidden or out-of-delta contribution path");
+}
+
+function submitted(repo, base, head, scope) {
+  ancestor(repo, commit(repo, base), commit(repo, head));
+  const delta = changedFiles(repo, base, head);
+  need(delta.length, "Empty foreign contribution");
+  const allowed = file => withinScope(file, scope);
+  checkPaths(delta, allowed);
+  const history = git(repo, "rev-list", "--parents", base + ".." + head).trim();
+  for (const row of history.split("\n")) {
+    const [sha, ...parents] = row.split(" ");
+    need(parents.length, "Unrelated contribution history");
+    for (const parent of parents) checkPaths(changedFiles(repo, parent, sha), allowed);
+  }
+  return delta;
+}
+
+// Compare the entire landing, including deletions, modes and symlink blobs.
+// Only unrelated drift before integrationBase or after integrated is irrelevant.
+export function verifyLanding(repo, submission, merge) {
+  const { codeParentSha: base, codeHeadSha: head } = submission;
+  const { integrationStrategy: strategy, integrationBase: start, integrated, verified } = merge;
+  need(["merge", "squash", "rebase"].includes(strategy), "Invalid integration strategy");
+  ancestor(repo, commit(repo, base), commit(repo, start));
+  ancestor(repo, commit(repo, integrated), commit(repo, verified));
+  const paths = changedFiles(repo, base, head);
+  const landed = changedFiles(repo, start, integrated);
+  need(paths.length && same(paths, landed), "Landing differs from submitted delta");
+  const allowed = new Set(paths);
+  const edges = git(repo, "rev-list", "--first-parent", "--parents", start + ".." + integrated).trim().split("\n");
+  need(start !== integrated && (strategy === "rebase" || edges.length === 1), "Incorrect landing length");
+  let next = integrated;
+  for (const row of edges) {
+    const [sha, parent, ...others] = row.split(" ");
+    need(sha === next && parent && same(others, strategy === "merge" ? [head] : []), "Invalid landing parents");
+    checkPaths(changedFiles(repo, parent, sha), file => allowed.has(file));
+    next = parent;
+  }
+  need(next === start, "Incorrect integration base");
+  for (const file of paths) {
+    const entry = sha => git(repo, "--literal-pathspecs", "ls-tree", "-z", sha, "--", file);
+    need(entry(head) === entry(integrated), "Landing mode or postimage mismatch");
+  }
+}
+
+function portable(value) {
+  JSON.stringify(value, (key, item) => {
+    const local = /(?:^|[\s="'(])\/|[a-z]:[\\/](?!\/)|\\|(?:^|[\s="'(:,])\/(?!\/)|file:|[\u0000-\u001f]/i;
+    need(!local.test(key) && (typeof item !== "string" || !local.test(item)), "Local path in contribution evidence");
+    return item;
+  });
+  const bytes = Buffer.from(stableJson(value) + "\n");
+  need(bytes.length <= limit, "Oversized foreign evidence");
+  return bytes;
+}
+
+function read(directory, pointer, raw = false) {
+  keys(pointer, "sha256 bytes");
+  need(digest(pointer.sha256) && Number.isSafeInteger(pointer.bytes) && pointer.bytes > 0, "Invalid evidence reference");
+  const bytes = readBounded(path.join(scopedPath(directory), pointer.sha256), limit);
+  need(same(ref(bytes), pointer), "Foreign evidence digest mismatch");
+  const record = parseStrictJson(bytes);
+  if (!raw) need(bytes.equals(portable(record)), "Noncanonical foreign evidence");
+  return record;
+}
+
+function checkGates(ctx, rows, head, tree, trusted) {
+  const { change, plan, planDigest, gates } = ctx.snapshot;
+  need(Array.isArray(rows) && rows.length === gates.length && same(rows[0]?.run, trusted), "Missing trusted gate evidence");
+  const run = read(ctx.input.evidenceDirectory, trusted, true);
+  need(run.identity?.integrationMode === foreign && run.identity?.detached === true &&
+    run.kind === "exact-gate-bundle" && !run.securityBaselineDisposition &&
+    run.results.every(row => row.record?.exitStatus === 0 && !row.record.baselineDisposition &&
+      !row.final?.ignoredGenerated?.length && !row.error) &&
+    verifyGateBundle(run, { head, tree, gates, plan, change, mode: "goal-first", planDigest }).passed,
+  "Foreign gate capture failed");
+  need(same(rows, gates.map(argv => ({ argv, commit: head, tree, exitCode: 0, run: trusted }))),
+    "Wrong foreign gate evidence");
+}
+
+export { keys as foreignKeys, submitted as submittedPaths, read as readContribution, checkGates as checkContributionGates, portable as portableRecord, ref as recordRef };

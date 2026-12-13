@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.28.0
+version: 1.29.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -221,9 +221,9 @@ otherwise require fresh independent closure review. That verdict is not
 a GitHub approving review and not risk acceptance. If the host cannot run a
 different reviewer, stop.
 
-The helper's review and receipt commands cite a documentation issue URL when
-those evidence records are produced. That URL is not admission. Do not call
-those commands without a verified, authorized issue.
+Operator receipts require a verified issue. Only two-root
+[`--integration-mode external-upstream`](references/integration.md#foreign-contributions)
+allows null. Use `contribute` or `renew-contribution` and stop at contributed.
 
 ## Short invocation
 
@@ -366,10 +366,8 @@ otherwise.
    Git merge alone is not compatibility proof. A pull request is that review
    record, not the task list.
 9. Publish or integrate only with separately explicit authority. When the project
-   uses a protected pull request or merge queue, required up-to-date checks are
-   project prerequisites, not supplied by this skill. The initial guard requires
-   reviewed candidate ancestry: squash or rebase integration is unsupported, not
-   a reason to weaken checks or silently change repository settings.
+   uses protected PRs, require current checks. Operator integration needs
+   reviewed ancestry. Only foreign custody verifies squash or rebase.
 10. Read back the real integrated commit and containing target. Execute the actual
    required gates on a named integrated/containing revision and retain output.
    Failure blocks completion and requires an explicit repair/revert decision.

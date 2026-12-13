@@ -35,7 +35,7 @@ const delivery = "openspec-delivery";
 const skillByteLimit = 24_000;
 const skillByteRatchets = new Map([
   // Delivery already exceeds the default. Freeze its size until the instructions can be split.
-  [delivery, 30_154],
+  [delivery, 30_008],
 ]);
 const preflightFileCaps = new Map([[delivery, 49], [reviewer, 50]]);
 const sharedScripts = ["agent-discovery.mjs", "agent-configuration.mjs", "low-touch-policy.mjs", "record-io.mjs"];

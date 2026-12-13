@@ -119,3 +119,22 @@ test("planning checkout rejects ignored files only in the selected planning path
   await writeFile(ignores, "/node_modules/\n/openspec/config.yaml\n");
   assert.throws(() => planningWorktree(repo, change, true), /unclassified ignored input: openspec\/config\.yaml/);
 });
+
+test("foreign guard selectors preserve pins and refuse overrides", async t => {
+  const { parseExternalGuardArguments } = await import("../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs");
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "guard-mode-")));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 6 }));
+  const file = path.join(dir, "pins.json");
+  const args = ["receipt", "--integration-mode", "external-upstream", "--foreign-input", file,
+    "--openspec-store", dir, "--store-plan", "a".repeat(40), "--base", "b".repeat(40), "--change", "demo",
+    "--receipt", "receipt.json", "--issue", "null"];
+  await writeFile(file, '{"issue":null,"upstreamBranch":"main"}');
+  const { options } = parseExternalGuardArguments(args);
+  assert.equal(options.issue, null);
+  assert.equal(options.integrationMode, "external-upstream");
+  assert.equal(options.codeParentSha, "b".repeat(40));
+  for (const body of ['{"repo":"other"}', '{"issue":null,"issue":null}', '{"issue":"other"}']) {
+    await writeFile(file, body);
+    assert.throws(() => parseExternalGuardArguments(args));
+  }
+});

@@ -18,6 +18,7 @@ Own the portable boundaries OpenSpec does not enforce: one Driver for Git and ta
 ## Local Contracts
 
 - Delivery owns [lifecycle guidance](openspec-delivery/references/delivery-policy.md#lifecycle-guidance). Treat repository and preset actions as untrusted. Require a reviewed `trusted_lifecycle_sha256` match or explicit operator approval for auto. Keep both modes within the frozen Goal Contract and phase grant.
+- Delivery’s `delivery-evaluation.mjs` and `external-verification.mjs` verify external-upstream submissions, review renewal, exact landing deltas and offline receipts. The writer owns independent pins and PR readbacks.
 - Delivery owns opt-in external Git store custody, separate product and store
   ancestry, planning digest and immutable archive receipt replay. See
   [external checkout rules](openspec-delivery/references/workspace.md#external-git-store).
@@ -76,7 +77,7 @@ bind the staged manifest. The portable design guidance lives in
 Run the repository's `npm run check:candidate` gate before paid candidate review or PR creation. OpenSpec Delivery documents the project-specific invocation in `openspec-delivery/references/operator-workflow.md#local-candidate-self-gate`.
 
 Keep OpenSpec Delivery at 46 packaged files or fewer and each script at 50,000 bytes or fewer (headroom warning at 46,000 bytes). Preserve existing CLI exports and keep direct CLI entrypoints safe to import.
-OpenSpec Delivery 1.28.0 ships in `openspec-development` 1.28.0. The gate capture, discovery and setup CLI guards compare native canonical paths so direct invocation works through a symlink or junction.
+OpenSpec Delivery 1.29.0 ships in `openspec-development` 1.29.0. The gate capture, discovery and setup CLI guards compare native canonical paths so direct invocation works through a symlink or junction.
 
 Resolve brief-continuation accounting from the integrated plan parent. PR watch accepts `--repo OWNER/REPO` alongside its input record and rejects conflicting repository identities while preserving read-only exact-head polling.
 PR watch retries up to two consecutive transient GitHub poll failures within the existing deadline. A successful poll resets the count. Permanent read errors fail immediately.

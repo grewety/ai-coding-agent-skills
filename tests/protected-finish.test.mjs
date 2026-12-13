@@ -252,6 +252,12 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
 }
 
 test("protected publication reserves the paid PR trigger after both event inventories pass", async (t) => {
+  await t.test("foreign custody cannot authorize operator publication", async () => {
+    await assert.rejects(protectedFinish({ integrationMode: "external-upstream" }), /external store/);
+    await assert.rejects(protectedFinish({ integrationMode: "operator", submission: {} }), /explicit integration mode/);
+    await assert.rejects(protectedFinish({ integrationMode: "external-upstream", openspecStore: "store",
+      directEditCustody: {} }), /Mixed foreign/);
+  });
   const f = fixture(t);
   const { repository, target } = f.identity;
   const sourceRef = "refs/heads/" + f.identity.branch;

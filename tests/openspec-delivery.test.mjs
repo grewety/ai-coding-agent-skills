@@ -466,3 +466,38 @@ test("Candidate admission rejects ignored inputs and binds gates to a fresh disp
   await writeFile(moved, changed);
   assert.match(inspect("--gate-run", moved, "--gate-run-sha256", sha256(changed)).error, /seal mismatch/);
 });
+
+test("contribution commands never fall back to operator finish", async () => {
+  const { deliveryCommand } = await import(`../${deliveryScripts}/delivery-cli.mjs`);
+  for (const command of ["contribute", "renew-contribution"]) {
+    for (const integrationMode of ["operator", undefined]) {
+      await assert.rejects(deliveryCommand(command, { integrationMode, openspecStore: "store", storeTarget: "main" }),
+        /requires external-upstream/);
+    }
+  }
+});
+
+test("operator delivery CLI rejects malformed, duplicate and oversized input before dispatch", async t => {
+  const { truncate } = await import("node:fs/promises");
+  const { maxInput } = await import(`../${deliveryScripts}/evidence-retention.mjs`);
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "operator-json-")));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
+  const cli = fileURLToPath(new URL(`../${deliveryScripts}/delivery-cli.mjs`, import.meta.url));
+  const file = path.join(root, "request.json");
+  const reject = expected => {
+    const run = spawnSync(process.execPath, [cli, "status", "--integration-mode", "operator", "--input", file],
+      { encoding: "utf8" });
+    assert.ifError(run.error);
+    assert.equal(run.status, 1, run.stdout);
+    assert.equal(run.stderr, "");
+    const response = JSON.parse(run.stdout);
+    assert.equal(response.ok, false);
+    assert.match(response.error, expected);
+  };
+  for (const body of ['{"change":', '{"change":"first","change":"other"}']) {
+    await writeFile(file, body);
+    reject(/Invalid or duplicate JSON fields/);
+  }
+  await truncate(file, maxInput + 1);
+  reject(/bounded regular input file/);
+});

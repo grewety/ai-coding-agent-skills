@@ -44,6 +44,9 @@ function isolatedConfig(env) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+const offline = new AsyncLocalStorage();
+export const offlineGit = operation => offline.run(true, operation);
+
 export function gitEnvironment(source, platform = process.platform) {
   const normalize = platform === "win32" ? (name) => name.toUpperCase() : (name) => name;
   const allowed = new Map([...runtime, ...(platform === "win32" ? windows : []), ...selectors].map((name) => [normalize(name), name]));
@@ -58,6 +61,11 @@ export function gitEnvironment(source, platform = process.platform) {
   }
   const env = {};
   for (const [name, key] of present) env[allowed.get(name)] = source[key];
+  if (offline.getStore()) {
+    env.GIT_NO_LAZY_FETCH = "1";
+    env.GIT_ALLOW_PROTOCOL = "";
+    env.GIT_TERMINAL_PROMPT = "0";
+  }
   env.GIT_NO_REPLACE_OBJECTS = "1";
   env.GIT_OPTIONAL_LOCKS = "0";
   env.LC_ALL = "C";

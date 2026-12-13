@@ -303,3 +303,13 @@ skill writes and automatic maintenance. A curator lock or a change to live
 profile settings requires its own operator action. Use scratch homes and
 profiles for package, installer and deployment verification. A running skill
 session preserves the shared installed package.
+
+## Foreign upstream custody
+
+Follow the [foreign contribution procedure](../skills/software-development/openspec-delivery/references/integration.md#foreign-contributions)
+for `--integration-mode external-upstream`. Keep the original plan pin, latest
+submission reference, independent authority record and private gate captures
+outside the product. Resume feedback via `renew-contribution`. Stop on missing
+objects, stale observations or any change inside the landing beyond the
+submitted delta. Do not substitute operator receipts. Verify the sibling-store
+archive and replay the committed receipt offline before requesting shipment.

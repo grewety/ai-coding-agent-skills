@@ -28,6 +28,16 @@ and approved `planDigest`. These checks grant no execution or publication.
 See [policy](delivery-policy.md#external-planning) and
 [closeout](integration.md#external-store-closeout).
 
+For `--integration-mode external-upstream`, use a clean dedicated product
+worktree. Under separate authority refresh the verified upstream branch and
+rebase the feature branch onto `upstream/<default>`. Never merge
+`upstream/<default>` into the feature branch. Keep `base..head` linear.
+`submittedPaths` inspects every parent edge, so a merge importing unrelated
+upstream paths can fail scope checks. No edge may change `openspec`,
+`.openspec.yaml`, `AGENTS.md` or `_meta` at any depth, even temporarily.
+Keep inherited delivery files untouched. Recheck the PR base and follow
+[submission and renewal](integration.md#submit-and-renew) before handoff.
+
 Load before setup, bootstrap, integrated verification or retirement. Use the
 host's `terminal` tool for commands, resolving scripts from this loaded package.
 The helper is read-only. It returns exact argument arrays, not authority, locks,

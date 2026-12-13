@@ -487,3 +487,203 @@ export function approvedParentGates(completion, childCommands, grant) {
     !same(commands, childCommands) && same(commands, grant.integratedGates), "Approved parent gate inventory mismatch");
   return commands;
 }
+
+import { verifyLanding, foreignMode, foreignKeys as keys, submittedPaths as submitted, readContribution as read,
+  checkContributionGates as checkGates, portableRecord as portable, recordRef as ref } from "./delivery-evaluation.mjs";
+import { exactTree, externalSnapshot } from "./change-guard.mjs";
+import { offlineGit } from "./git-environment.mjs";
+import { parseStrictJson } from "./agent-configuration.mjs";
+const foreign = "external-upstream";
+const limit = 1024 * 1024;
+// The writer supplies this pin separately from the evidence directory.
+// Never let a submission choose its own accepted reviewer, gate run or PR.
+function context(input, snapshot) {
+  need(input.review === undefined && !input.gates?.some?.(row => row.command), "Mixed operator evidence");
+  const { contributionAuthority, upstreamPrUrl, upstreamRepository, upstreamBranch, forkRepository } = input;
+  const authority = read(input.evidenceDirectory, contributionAuthority);
+  keys(authority, "change planDigest forkRepository upstreamPrUrl latest observation gateRun handoff mergeEvidence integratedRun");
+  const prefix = "https://github.com/" + upstreamRepository + "/pull/";
+  need(typeof upstreamPrUrl === "string" && upstreamPrUrl.startsWith(prefix) &&
+    /^[1-9][0-9]*$/.test(upstreamPrUrl.slice(prefix.length)) &&
+    (input.integrationReference === undefined || input.integrationReference === upstreamPrUrl) &&
+    authority.upstreamPrUrl === upstreamPrUrl && authority.change === snapshot.change &&
+    authority.forkRepository === forkRepository && authority.planDigest === snapshot.planDigest,
+  "Foreign PR or approval authority mismatch");
+  const { change, planDigest, store: { storeId, storeParentSha, storePlanSha } } = snapshot;
+  const common = { schemaVersion: 1, stage: "contributed", integrationMode: foreign, change,
+    originalCodeParentSha: input.originalCodeParentSha ?? snapshot.base, storeId, storeParentSha, storePlanSha,
+    planDigest, upstreamRepository, upstreamBranch, upstreamPrUrl, issue: input.issue };
+  return { input, snapshot, authority, common, sessions: new Set(), heads: new Set() };
+}
+
+function timestamp(value) {
+  need(typeof value === "string" && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value, "Invalid observation time");
+  return Date.parse(value);
+}
+
+function verifySubmission(ctx, record, fresh) {
+  const { input, snapshot, authority, common, sessions, heads } = ctx;
+  const { codeParentSha: base, codeHeadSha: head, codeTreeSha: tree, observation, gateEvidence,
+    reviewEvidence: review, lineage, ...binding } = record;
+  need(same(binding, common) && !heads.has(head), "Submission identity drift or repeated head");
+  heads.add(head);
+  submitted(input.repo, base, head, snapshot.scope);
+  need(exactTree(input.repo, head) === tree, "Submitted tree mismatch");
+  if (fresh) need(same(observation, authority.observation) && same(review?.handoff, authority.handoff),
+    "Submission differs from trusted observation or review");
+  const pr = read(input.evidenceDirectory, observation);
+  keys(pr, "upstreamPrUrl baseBranch baseSha headSha state draft requiredChecks observedAt");
+  need(pr.upstreamPrUrl === common.upstreamPrUrl && pr.baseBranch === common.upstreamBranch &&
+    pr.baseSha === base && pr.headSha === head && pr.state === "OPEN" && pr.draft === false &&
+    Array.isArray(pr.requiredChecks), "Stale or mismatched open PR");
+  const checks = new Set();
+  for (const check of pr.requiredChecks) {
+    keys(check, "name headSha status");
+    need(typeof check.name === "string" && check.name.trim() && !checks.has(check.name) &&
+      check.headSha === head && ["PASS", "PENDING", "ACTION_REQUIRED"].includes(check.status),
+    "Required PR check is stale or failing");
+    checks.add(check.name);
+  }
+  checkGates(ctx, gateEvidence, head, tree, fresh ? authority.gateRun : gateEvidence?.[0]?.run);
+  const identity = { base, head, tree, planDigest: common.planDigest, verdict: "pass" };
+  need(same(review, { ...identity, handoff: review?.handoff }), "Missing or stale independent review");
+  const proof = read(input.evidenceDirectory, review.handoff);
+  const { session, reviewerFamily, implementerFamily, verifierSha256, ...accepted } = proof;
+  need([session, reviewerFamily, implementerFamily].every(v => typeof v === "string" && v.trim()) &&
+    reviewerFamily.toLowerCase().trim() !== implementerFamily.toLowerCase().trim() &&
+    !sessions.has(session) && digest(verifierSha256) &&
+    same(accepted, { ...identity, change: common.change, issue: common.issue, kind: "worktree-review",
+      full: true, readOnly: true, independent: true, findings: [], coverageLimitations: [], waivers: [] }),
+  "Unverified independent worktree review");
+  sessions.add(session);
+  if (lineage === null) need(base === common.originalCodeParentSha, "Wrong original submission base");
+  else {
+    keys(lineage, "previous reason");
+    need(["feedback", "upstream-advance"].includes(lineage.reason), "Invalid renewal reason");
+  }
+  return timestamp(pr.observedAt);
+}
+
+function replayChain(ctx, pointer, newer, time = Infinity) {
+  need(pointer && same(pointer, ctx.authority.latest), "Missing or superseded submission");
+  let latest;
+  while (pointer) {
+    const record = read(ctx.input.evidenceDirectory, pointer);
+    latest ??= record;
+    const observed = verifySubmission(ctx, record, false);
+    need(observed < time, "Stale renewal observation");
+    if (newer) {
+      ancestor(ctx.input.repo, record.codeParentSha, newer.codeParentSha);
+      need(newer.lineage.reason !== "upstream-advance" || record.codeParentSha !== newer.codeParentSha,
+        "Upstream did not advance");
+    }
+    if (record.lineage === null) break;
+    pointer = record.lineage.previous;
+    need(pointer, "Missing contribution predecessor");
+    newer = record;
+    time = observed;
+  }
+  return latest;
+}
+
+export function contribute(input, renew) {
+  return offlineGit(() => {
+    need(foreignMode(input), "Contribution requires external-upstream integration mode");
+    const snapshot = externalSnapshot(input);
+    const ctx = context(input, snapshot);
+    need(["integrated", "verified", "integrationStrategy", "submission", "mergeEvidence", "receipt",
+      "integratedGates"].every(key => input[key] === undefined), "Contribution cannot include closeout evidence");
+    const { previous, reason, observation, gateEvidence, reviewEvidence } = input;
+    need(renew ? previous && input.originalCodeParentSha : !previous && !reason && ctx.authority.latest === null,
+      "Wrong contribution lineage");
+    const checkpoint = { ...ctx.common, codeParentSha: snapshot.base, codeHeadSha: snapshot.head,
+      codeTreeSha: snapshot.tree, observation, gateEvidence, reviewEvidence,
+      lineage: renew ? { previous, reason } : null };
+    const bytes = portable(checkpoint);
+    const observed = verifySubmission(ctx, checkpoint, true);
+    if (renew) replayChain(ctx, previous, checkpoint, observed);
+    return { ok: true, stage: "contributed", checkpoint, submission: ref(bytes), remoteWrites: false, profileWrites: false };
+  });
+}
+
+function merged(ctx, record, capture = false) {
+  const { input, authority, snapshot } = ctx;
+  const { submission, mergeEvidence, integratedGates, integrationStrategy, integrated, verified } = record;
+  need(same(mergeEvidence, authority.mergeEvidence), "Untrusted merge observation");
+  const evidence = read(input.evidenceDirectory, mergeEvidence);
+  keys(evidence, "upstreamPrUrl baseBranch headSha state integrationStrategy integrationBase integrated verified observedAt");
+  const latest = replayChain(ctx, submission, undefined, timestamp(evidence.observedAt));
+  need(evidence.state === "MERGED" && evidence.headSha === latest.codeHeadSha &&
+    latest.codeParentSha === snapshot.base && latest.codeHeadSha === snapshot.head &&
+    evidence.baseBranch === latest.upstreamBranch && evidence.upstreamPrUrl === latest.upstreamPrUrl &&
+    evidence.integrationStrategy === integrationStrategy && evidence.integrated === integrated &&
+    evidence.verified === verified && input.target === verified &&
+    input.integrationReference === latest.upstreamPrUrl, "Foreign integration evidence mismatch");
+  verifyLanding(input.repo, latest, evidence);
+  if (!capture) checkGates(ctx, integratedGates, verified, exactTree(input.repo, verified), authority.integratedRun);
+  return latest;
+}
+
+export function foreignFinish(input, replay, beforeArchive) {
+  return offlineGit(() => {
+    need(foreignMode(input) && input.originalCodeParentSha && input.codeParentSha && input.codeHeadSha,
+      "Missing foreign contribution selectors");
+    const receiptBytes = replay ? readBounded(input.receipt, limit) : undefined;
+    const record = replay ? parseStrictJson(receiptBytes) : input;
+    if (replay) need(record.integrationMode === foreign && record.schemaVersion === 2 &&
+      !record.directEditCustody && sha256(receiptBytes) === input.receiptSha256, "Foreign receipt identity mismatch");
+    const closing = { ...input, receiptBytes };
+    closeouts.add(closing);
+    const snapshot = externalSnapshot(closing,
+      replay ? "receipt" : beforeArchive ? "integrated" : "archive");
+    const ctx = context(input, snapshot);
+    const latest = merged(ctx, record);
+    const { integrationStrategy, integrated, verified, submission, mergeEvidence, integratedGates } = record;
+    const { change, issue, upstreamPrUrl, codeParentSha, codeHeadSha, codeTreeSha } = latest;
+    const receipt = { schemaVersion: 2, integrationMode: foreign, change, issue, upstreamPrUrl,
+      integrationReference: upstreamPrUrl, integrationStrategy, codeParentSha, codeHeadSha, codeTreeSha,
+      submission, mergeEvidence, integrated, verified, integratedGates, ...snapshot.store };
+    for (const [key, value] of Object.entries(receipt)) {
+      if (Object.hasOwn(input, key)) need(same(input[key], value), "Conflicting receipt selector " + key);
+    }
+    const bytes = portable(receipt);
+    if (beforeArchive) return { ...snapshot, integrated, verified };
+    need(!replay || bytes.equals(receiptBytes), "Altered foreign receipt");
+    return { ...snapshot, receipt, integrated, verified, receiptSha256: sha256(bytes),
+      receiptPath: snapshot.archive + "/evidence/receipt.json", remoteWrites: false, profileWrites: false };
+  });
+}
+
+const closeouts = new WeakSet();
+
+export function foreignDraft(input, run) {
+  if (!foreignMode(input)) return run();
+  need(input.originalCodeParentSha === undefined || input.originalCodeParentSha === (input.base ?? input.codeParentSha),
+    "Original base mismatch");
+  return offlineGit(run);
+}
+
+export function foreignSnapshot(input, phase, run) {
+  if (!foreignMode(input)) return run();
+  need(["candidate", "freeze"].includes(phase) || closeouts.has(input), "Use verified foreign finish");
+  return offlineGit(() => {
+    const snapshot = run();
+    if (phase === "freeze") {
+      need(!input.originalCodeParentSha || input.originalCodeParentSha === snapshot.base, "Freeze base mismatch");
+    } else submitted(input.repo, snapshot.base, snapshot.head, snapshot.scope);
+    return snapshot;
+  });
+}
+
+export function integratedGateSnapshot(input) {
+  return offlineGit(() => {
+    need(foreignMode(input) && input.originalCodeParentSha && input.codeParentSha && input.codeHeadSha &&
+      (input.head === undefined || input.head === input.verified), "Wrong integrated gate selectors");
+    const closing = { ...input, head: input.codeHeadSha };
+    closeouts.add(closing);
+    const snapshot = externalSnapshot(closing, "integrated");
+    merged(context(input, snapshot), input, true);
+    return { ...snapshot, head: input.verified, tree: exactTree(input.repo, input.verified) };
+  });
+}

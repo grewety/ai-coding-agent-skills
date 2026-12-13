@@ -803,6 +803,7 @@ test("OpenSpec receipt refuses evidence that is not one regular bounded JSON obj
 });
 
 test("OpenSpec receipt permits exact archival plus new evidence, never unverified product changes", async (t) => {
+  await t.test("foreign contributions renew and replay across independent histories", foreignLifecycle);
   await t.test("external store binds goal, product commits, task completion, promotion and published receipt", externalStoreLifecycle);
   const f = await integrated(t);
   const originalReceipt = await readFile(f.file);
@@ -968,3 +969,264 @@ test("OpenSpec freshness inspection never executes repository fsmonitor configur
   assert.equal(result.status, 0, result.error);
   await assert.rejects(readFile(marker), /ENOENT/);
 });
+
+async function foreignLifecycle(t) {
+  const { deliveryCommand: run } = await import("../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs");
+  const { verifyReceiptEvidence } = await import("../skills/software-development/openspec-delivery/scripts/change-guard.mjs");
+  const { verifyLanding } = await import("../skills/software-development/openspec-delivery/scripts/delivery-evaluation.mjs");
+  const { sha256, stableJson } = await import("../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs");
+  const { privateTemporaryDirectory } = await import("../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs");
+  const scratch = privateTemporaryDirectory("foreign-");
+  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6 }));
+  const { repo: store } = await fixture(t, { name: "prior" });
+  const repo = path.join(scratch, "fork");
+  await mkdir(repo);
+  git(repo, "init", "-b", "main");
+  git(repo, "config", "user.name", "Fixture");
+  git(repo, "config", "user.email", "fixture@example.invalid");
+  git(repo, "config", "core.longpaths", "true");
+  const put = (name, value) => writeFile(path.join(repo, name), value);
+  await put("AGENTS.md", "inherited");
+  await put("product", "old");
+  const originalCodeParentSha = commit(repo, "parent");
+  await mkdir(path.join(store, ".openspec-store"));
+  await writeFile(path.join(store, ".openspec-store/store.yaml"), "id: fork-store\n");
+  const storeParentSha = commit(store, "store parent");
+  const active = path.join(store, changeRoot);
+  await mkdir(path.join(active, "specs/example"), { recursive: true });
+  const argv = ["git", "--version"];
+  const contract = { schemaVersion: 1, outcome: "Update product", scope: ["product", "sub"], gates: [argv],
+    invariants: ["Stable API"], nonGoals: ["No release"], acceptance: ["Product updated"], adaptableAssumptions: [],
+    localAuthority: { commits: true, stop: "Stop" }, budgets: { minutes: 30, corrections: 2 } };
+  const proposal = ["---", "metadata_version: 1", "artifact: proposal", "change: " + change, "github_issue: null",
+    "---", "# Proposal", "```openspec-goal-contract", JSON.stringify(contract), "```", ""].join("\n");
+  const requirement = "### Requirement: Product\nThe product SHALL change.\n\n#### Scenario: Update\n- **WHEN** requested\n- **THEN** update\n";
+  await writeFile(path.join(active, ".openspec.yaml"), "schema: spec-driven\n");
+  await writeFile(path.join(active, "proposal.md"), proposal);
+  await writeFile(path.join(active, "specs/example/spec.md"), "## ADDED Requirements\n\n" + requirement);
+  const tasks = path.join(active, "tasks.md");
+  await writeFile(tasks, "- [ ] 1.1 Update product\n");
+  const integrationMode = "external-upstream", upstreamBranch = "main", forkRepository = "fork/project";
+  const upstreamRepository = "owner/project", upstreamPrUrl = "https://github.com/owner/project/pull/42";
+  const request = { repo, change, openspecStore: store, originalCodeParentSha, codeParentSha: originalCodeParentSha,
+    storeParentSha, storeTarget: storeParentSha, integrationMode, upstreamRepository, upstreamBranch, forkRepository, issue: null };
+  await run("proposal", request);
+  const issue = "https://github.com/owner/project/issues/1";
+  const issueStore = path.join(scratch, "issue-store");
+  await cp(store, issueStore, { recursive: true });
+  await writeFile(path.join(issueStore, changeRoot, "proposal.md"), proposal.replace("github_issue: null", "github_issue: " + issue));
+  const issuePlan = commit(issueStore, "foreign plan with issue");
+  const frozenIssue = await run("freeze", { ...request, openspecStore: issueStore, storePlan: issuePlan, issue });
+  request.storePlan = commit(store, "plan");
+  const { planDigest } = await run("freeze", request);
+  await assert.rejects(run("freeze", { ...request, issue: "https://github.com/owner/project/issues/1" }), /issue/);
+  const evidenceDirectory = path.join(scratch, "proof");
+  await mkdir(evidenceDirectory);
+  const retain = async value => {
+    const bytes = Buffer.isBuffer(value) ? value : Buffer.from(stableJson(value) + "\n");
+    const id = sha256(bytes);
+    await writeFile(path.join(evidenceDirectory, id), bytes);
+    return { sha256: id, bytes: bytes.length };
+  };
+  Object.assign(request, { planDigest, evidenceDirectory, upstreamPrUrl });
+  const authority = { change, planDigest, forkRepository, upstreamPrUrl, latest: null,
+    observation: null, gateRun: null, handoff: null, mergeEvidence: null, integratedRun: null };
+  const capture = async (input, head) => {
+    const output = path.join(scratch, head + ".json");
+    const result = await run("gate-capture", { ...input, output, gates: [{ argv, timeoutMs: 20000 }],
+      recordsRoot: path.join(scratch, "state"), cacheRoot: path.join(scratch, "cache"), configRoot: path.join(scratch, "config") });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    return retain(await readFile(output));
+  };
+  const treeOf = sha => git(repo, "rev-parse", sha + "^{tree}");
+  const rows = (head, run) => [{ argv, commit: head, tree: treeOf(head), exitCode: 0, run }];
+  const submit = async (base, head, day) => {
+    Object.assign(request, { codeParentSha: base, codeHeadSha: head });
+    const tree = treeOf(head);
+    authority.gateRun = await capture(request, head);
+    const identity = { base, head, tree, planDigest, verdict: "pass" };
+    authority.handoff = await retain({ ...identity, session: "session-" + day, reviewerFamily: "anthropic",
+      implementerFamily: "openai", verifierSha256: "a".repeat(64), change, issue: null, kind: "worktree-review",
+      full: true, readOnly: true, independent: true, findings: [], coverageLimitations: [], waivers: [] });
+    authority.observation = await retain({ upstreamPrUrl, baseBranch: upstreamBranch, baseSha: base, headSha: head,
+      state: "OPEN", draft: false, requiredChecks: [{ name: "ci", headSha: head, status: "PENDING" }],
+      observedAt: "2026-12-0" + day + "T00:00:00.000Z" });
+    const input = { ...request, contributionAuthority: await retain(authority), observation: authority.observation,
+      gateEvidence: rows(head, authority.gateRun), reviewEvidence: { ...identity, handoff: authority.handoff } };
+    const command = day === 1 ? "contribute" : "renew-contribution";
+    if (day > 1) Object.assign(input, { previous: authority.latest, reason: "upstream-advance" });
+    for (const patch of [{ gateEvidence: [] }, { reviewEvidence: null }, { upstreamPrUrl: upstreamPrUrl + "/bad" },
+      { planDigest: "b".repeat(64) }, ...(day === 1 ? [] : [{ previous: null }])]) {
+      await assert.rejects(run(command, { ...input, ...patch }));
+    }
+    const result = await run(command, input);
+    assert.equal(result.stage, "contributed");
+    assert.equal(result.checkpoint.planDigest, planDigest);
+    assert.equal(result.checkpoint.lineage?.previous.sha256 ?? null, authority.latest?.sha256 ?? null);
+    authority.latest = await retain(result.checkpoint);
+    assert.deepEqual(result.submission, authority.latest);
+    return result.checkpoint;
+  };
+  git(repo, "switch", "-c", "topic");
+  await put("product", "first");
+  const first = commit(repo, "first");
+  await t.test("a foreign review must include the frozen documentation issue", async () => {
+    const selectors = path.join(scratch, "issue-selectors.json");
+    await writeFile(selectors, JSON.stringify({ forkRepository, upstreamRepository, upstreamBranch, originalCodeParentSha }));
+    const reviewFile = path.join(scratch, "issue-review.json");
+    const review = { schemaVersion: 1, change, head: first, planDigest: frozenIssue.planDigest, verdict: "pass",
+      findings: [], reviewer: "independent", reference: "accepted", gates: [
+        { argv, command: argv.join(" "), commit: first, exitCode: 0, evidence: "report" },
+      ] };
+    const check = () => spawnSync(process.execPath, [guard, "review", "--repo", repo, "--change", change,
+      "--integration-mode", integrationMode, "--foreign-input", selectors, "--openspec-store", issueStore,
+      "--store-plan", issuePlan, "--store-target", storeParentSha, "--store-parent", storeParentSha,
+      "--base", originalCodeParentSha, "--head", first, "--expect-plan", frozenIssue.planDigest,
+      "--issue", issue, "--review", reviewFile], { env, encoding: "utf8" });
+    await writeFile(reviewFile, JSON.stringify({ ...review, issueUrl: issue }));
+    const accepted = check();
+    assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+    await writeFile(reviewFile, JSON.stringify(review));
+    const missing = check();
+    assert.equal(missing.status, 1);
+    assert.match(JSON.parse(missing.stdout).error, /issue identity mismatch/);
+  });
+  await submit(originalCodeParentSha, first, 1);
+  git(repo, "switch", "main");
+  await put("readme", "unrelated");
+  const base = commit(repo, "advance");
+  git(repo, "switch", "-c", "renewed");
+  await put("product", "reviewed");
+  const head = commit(repo, "feedback");
+  for (const [file, name] of [["sub/AGENTS.md", "forbidden"], ["outside.txt", "out-of-scope"]]) {
+    await t.test("renew-contribution rejects " + name + " changes", async () => {
+      git(repo, "switch", "-c", name, head);
+      await mkdir(path.dirname(path.join(repo, file)), { recursive: true });
+      await put(file, "unapproved");
+      const codeHeadSha = commit(repo, name);
+      await assert.rejects(run("renew-contribution", { ...request, codeParentSha: base, codeHeadSha,
+        contributionAuthority: await retain(authority), previous: authority.latest, reason: "upstream-advance" }),
+      /Product commit outside external Goal Contract scope|Forbidden or out-of-delta contribution path/);
+      git(repo, "switch", "renewed");
+    });
+  }
+  const latest = await submit(base, head, 2);
+  await writeFile(tasks, "- [x] 1.1 Update product\n");
+  commit(store, "complete");
+  git(repo, "switch", "main");
+  await put("readme", "upstream drift");
+  const integrationBase = commit(repo, "before landing");
+  const landing = (integrationStrategy, integrated) => ({ integrationStrategy, integrationBase, integrated, verified: integrated });
+  git(repo, "switch", "-c", "extra");
+  await put("readme", "maintainer edit");
+  await put("product", "reviewed");
+  assert.throws(() => verifyLanding(repo, latest, landing("squash", commit(repo, "extra"))), /submitted delta/);
+  git(repo, "switch", "-c", "transient", integrationBase);
+  await mkdir(path.join(repo, "sub"));
+  await put("sub/AgEnTs.md", "transient");
+  commit(repo, "forbidden intermediate");
+  await rm(path.join(repo, "sub/AgEnTs.md"));
+  await put("product", "reviewed");
+  const transient = commit(repo, "remove forbidden file");
+  assert.throws(() => verifyLanding(repo, latest, landing("rebase", transient)), /Forbidden/);
+  const { submittedPaths } = await import("../skills/software-development/openspec-delivery/scripts/delivery-evaluation.mjs");
+  assert.throws(() => submittedPaths(repo, integrationBase, transient, contract.scope), /Forbidden/);
+  git(repo, "switch", "-c", "rebased", integrationBase);
+  await put("product", "intermediate");
+  commit(repo, "first replay");
+  await put("product", "reviewed");
+  const rebase = commit(repo, "second replay");
+  git(repo, "switch", "-c", "merge", integrationBase);
+  git(repo, "merge", "--no-ff", "renewed", "-m", "merge");
+  const merge = git(repo, "rev-parse", "HEAD");
+  git(repo, "switch", "main");
+  await put("product", "reviewed");
+  const integrated = commit(repo, "squash");
+  await put("readme", "after");
+  const verified = commit(repo, "verified");
+  const prepareFinish = async (integrationStrategy, integrated, verified) => {
+    const mergeEvidence = await retain({ upstreamPrUrl, baseBranch: upstreamBranch, headSha: head, state: "MERGED",
+      integrationStrategy, integrationBase, integrated, verified, observedAt: "2026-12-03T00:00:00.000Z" });
+    const pins = { ...authority, mergeEvidence };
+    const input = { ...request, target: verified, integrationStrategy, integrated, verified, submission: authority.latest,
+      integrationReference: upstreamPrUrl, mergeEvidence, contributionAuthority: await retain(pins) };
+    pins.integratedRun = await capture(input, verified);
+    return { ...input, integratedGates: rows(verified, pins.integratedRun), contributionAuthority: await retain(pins) };
+  };
+  const finish = await prepareFinish("squash", integrated, verified);
+  const variants = [];
+  for (const [strategy, landingHead] of [["merge", merge], ["rebase", rebase]]) {
+    git(repo, "switch", "--detach", landingHead);
+    variants.push(await prepareFinish(strategy, landingHead, landingHead));
+  }
+  await mkdir(path.dirname(path.join(store, archived)), { recursive: true });
+  await rename(active, path.join(store, archived));
+  await mkdir(path.join(store, "openspec/specs/example"), { recursive: true });
+  await writeFile(path.join(store, "openspec/specs/example/spec.md"),
+    "---\nmetadata_version: 1\nartifact: spec\ncapability: example\n---\n# Example\n## Requirements\n" + requirement);
+  const archive = commit(store, "archive");
+  const archiveBranch = git(store, "branch", "--show-current");
+  for (const input of variants) {
+    await t.test(input.integrationStrategy + " finish and offline receipt replay", async () => {
+      git(repo, "switch", "--detach", input.verified);
+      git(store, "switch", "-c", "receipt-" + input.integrationStrategy, archive);
+      const closing = { ...input, storeArchiveSha: archive, storeTarget: archive };
+      const sealed = await run("finish", closing);
+      assert.equal(sealed.receipt.integrationStrategy, input.integrationStrategy);
+      assert.equal(sealed.receipt.integrated, input.integrated);
+      assert.equal(sealed.receipt.codeHeadSha, head);
+      const receipt = path.join(store, sealed.receiptPath);
+      await mkdir(path.dirname(receipt));
+      await writeFile(receipt, stableJson(sealed.receipt) + "\n");
+      const storeTarget = commit(store, "receipt " + input.integrationStrategy);
+      const replayed = await run("finish", { ...closing, storeTarget, receipt,
+        "receipt-path": sealed.receiptPath, receiptSha256: sealed.receiptSha256 });
+      assert.deepEqual(replayed.receipt, sealed.receipt);
+      assert.equal(replayed.receiptSha256, sealed.receiptSha256);
+    });
+  }
+  git(repo, "switch", "main");
+  git(store, "switch", archiveBranch);
+  finish.storeArchiveSha = finish.storeTarget = archive;
+  for (const patch of [{ integrationStrategy: undefined }, { integratedGates: [] }, { verified: first },
+    { integrated: head }, { integrationReference: upstreamPrUrl + "0" }]) {
+    await assert.rejects(run("finish", { ...finish, ...patch }));
+  }
+  const result = await run("finish", finish);
+  assert.equal(result.receipt.codeHeadSha, head);
+  assert.equal(result.receipt.issue, null);
+  const file = path.join(store, result.receiptPath);
+  await mkdir(path.dirname(file));
+  await writeFile(file, stableJson(result.receipt) + "\n");
+  const storeTarget = commit(store, "receipt");
+  const replay = { ...finish, storeTarget, receipt: file, receiptSha256: result.receiptSha256, "receipt-path": result.receiptPath };
+  assert.deepEqual((await run("finish", replay)).receipt, result.receipt);
+  const copy = { repo: path.join(scratch, "moved-code"), openspecStore: path.join(scratch, "moved-store"),
+    evidenceDirectory: path.join(scratch, "moved-proof") };
+  for (const [from, to] of [[repo, copy.repo], [store, copy.openspecStore], [evidenceDirectory, copy.evidenceDirectory]]) {
+    await cp(from, to, { recursive: true });
+  }
+  const pins = path.join(scratch, "foreign.json");
+  await writeFile(pins, JSON.stringify({ forkRepository, upstreamRepository, upstreamBranch, originalCodeParentSha,
+    upstreamPrUrl, integrationReference: upstreamPrUrl, contributionAuthority: finish.contributionAuthority,
+    evidenceDirectory: copy.evidenceDirectory, receiptSha256: result.receiptSha256 }));
+  const cli = spawnSync(process.execPath, [guard, "receipt", "--repo", copy.repo, "--change", change,
+    "--integration-mode", integrationMode, "--foreign-input", pins, "--openspec-store", copy.openspecStore,
+    "--store-plan", request.storePlan, "--store-target", storeTarget, "--store-parent", storeParentSha,
+    "--store-archive", finish.storeArchiveSha, "--base", base, "--code-head", head, "--expect-plan", planDigest,
+    "--issue", "null", "--target", verified, "--receipt", path.join(copy.openspecStore, result.receiptPath),
+    "--receipt-path", result.receiptPath], { env, encoding: "utf8" });
+  assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+  assert.deepEqual(JSON.parse(cli.stdout).receipt, result.receipt);
+  const ordinary = { repo, openspecStore: store, storeTarget, change, receipt: file };
+  for (const mode of ["operator", undefined]) {
+    await assert.rejects(run("finish", { ...ordinary, integrationMode: mode }), /Foreign receipt/);
+  }
+  await assert.rejects(verifyReceiptEvidence({ repo, change, receipt: file, directEditCustody: {} }), /Foreign receipt/);
+  const direct = Buffer.from(JSON.stringify({ schemaVersion: 2, directEditCustody: {} }));
+  const other = path.join(scratch, "direct.json");
+  await writeFile(other, direct);
+  await assert.rejects(run("finish", { ...replay, receipt: other, receiptSha256: sha256(direct) }), /Foreign receipt/);
+  await writeFile(path.join(evidenceDirectory, latest.reviewEvidence.handoff.sha256), "{}");
+  await assert.rejects(run("finish", replay), /digest mismatch/);
+}

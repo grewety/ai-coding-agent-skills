@@ -9,6 +9,7 @@ import { parseArgs, promisify } from "node:util";
 import { createRepresentation, verifyRepresentation, assertCloseoutReadbacks, maxInput, maxCommands, maxStream,
   portableGateCommands, readBounded, readJson, scopedPath, separate, sha256, stableJson, verifyCapture, verifyGateRun, verifyGateBundle } from "./evidence-retention.mjs";
 import { candidate, checkoutObservation, standaloneCheckoutObservation, proveTaskCompletion } from "./change-guard.mjs";
+import { integratedGateSnapshot } from "./external-verification.mjs";
 import { gitEnvironment } from "./git-environment.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 import { recordsPath, renameRecordsFile, requireLongPaths, scratchQuarantine } from "./agent-configuration.mjs";
@@ -155,9 +156,12 @@ export async function captureGateBundle(request, { prepareSnapshot = snapshot } 
   const tree = git(repo, 'rev-parse', `${head}^{tree}`);
   let identity = null;
   if (request.plan !== undefined) {
-    const checked = candidate({ ...request, 'expect-plan': request.planDigest }, false);
+    const foreign = request.integrationMode === "external-upstream";
+    const checked = foreign && request.verified !== undefined ? integratedGateSnapshot(request) :
+      candidate({ ...request, 'expect-plan': request.planDigest }, false);
     need(checked.tree === tree, 'Candidate tree mismatch');
-    identity = { implementation: repo, change: request.change, plan: request.plan, planDigest: checked.planDigest, mode: request.mode ?? 'task-guided' };
+    identity = { implementation: repo, change: request.change, plan: request.plan, planDigest: checked.planDigest,
+      mode: request.mode ?? 'task-guided', ...(foreign ? { integrationMode: request.integrationMode, detached: true } : {}) };
   }
   need(git(repo, 'rev-parse', `${head}^{commit}`) === head, 'Revision must be an exact commit SHA');
   const root = layout ? gateScratch(layout, request.change) : realpathSync(mkdtempSync(path.join(os.tmpdir(), 'delivery-gates-')));

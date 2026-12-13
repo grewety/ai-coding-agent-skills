@@ -12,7 +12,7 @@ Your project selects its own policy. Installing a skill adds instructions and su
 
 ## Can I keep planning private?
 
-Yes. Use an [external store](../multi-repo/zero-footprint-fork-contributions.md) for a foreign fork. Check both the tracked diff and untracked files before submitting changes.
+Yes. Use an [external store](../multi-repo/zero-footprint-fork-contributions.md) for a foreign fork. Select `--integration-mode external-upstream` for maintainer merges. A contributed checkpoint records a reviewed submission. Only verified integration and store closeout can support shipment. Check both the tracked diff and untracked files before submitting changes.
 
 ## Where do I mark work complete?
 

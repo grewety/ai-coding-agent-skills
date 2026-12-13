@@ -1363,3 +1363,44 @@ test("Supervisor observes Herdr with a mock and supervises one native-session re
   assert.deepEqual(wake(unblockWake), finishBinding);
   assert.equal(pending, undefined);
 });
+
+test("foreign fork guides require full review on each renewal and separate shipment evidence", async () => {
+  for (const file of ["docs/openspec-operator-tutorial.md", "docs-lab/multi-repo/zero-footprint-fork-contributions.md"]) {
+    const source = (await guide(file)).replace(/\s+/g, " ");
+    for (const term of ["--integration-mode external-upstream", "renew-contribution", "fresh full independent read-only review",
+      "codeHeadSha", "zero waivers", "receipt"]) assert.ok(source.includes(term), file + " lacks " + term);
+  }
+  const fork = await guide("docs-lab/multi-repo/zero-footprint-fork-contributions.md");
+  assert.match(fork, /brief-ship --shipped-commit/);
+  assert.match(fork, /leave the brief in Contributed/);
+});
+
+test("foreign custody guidance distinguishes writer checks from offline replay", async () => {
+  const root = "skills/software-development/openspec-delivery/references/";
+  const reference = async name => (await guide(root + name + ".md")).replace(/\s+/g, " ");
+  const guard = await reference("guard");
+  for (const token of ["--integration-mode external-upstream", "--foreign-input", "--issue null",
+    "ancestor(head, integrated)", "whole-tree equality", "verifyLanding", "renew-contribution"]) {
+    assert.ok(guard.includes(token), token);
+  }
+  const integration = await reference("integration");
+  for (const source of [guard, integration]) {
+    for (const term of ["verifierSha256", "contributionAuthority.handoff", "unique session"]) {
+      assert.ok(source.includes(term), term);
+    }
+  }
+  for (const name of ["operator-workflow", "delivery-policy"]) {
+    const source = await reference(name);
+    assert.ok(source.includes("--integration-mode external-upstream"));
+    assert.ok(source.includes("contributed"));
+    assert.doesNotMatch(source, /the guard does not support squash\/rebase mapping/i);
+  }
+  const fork = await guide("docs-lab/multi-repo/zero-footprint-fork-contributions.md");
+  for (const source of [integration, fork]) {
+    for (const term of ["observedAt", "baseSha", "codeParentSha", "refreeze"]) assert.ok(source.includes(term), term);
+  }
+  for (const source of [integration, fork, await reference("workspace")]) {
+    assert.match(source, /Never merge `upstream\/<default>` into the feature branch/);
+    assert.ok(source.includes("submittedPaths"));
+  }
+});

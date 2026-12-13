@@ -694,7 +694,7 @@ the shared closure grant. On resume, reconcile the original closure SHA, PR,
 protected merge and per-member specs, archives, receipts and issue dispositions
 before any further write. Never replay a settled merge or issue close.
 
-`finish <name>` covers the named change's protected publication/integration,
+In operator mode, `finish <name>` covers the named change's protected publication/integration,
 post-merge verification, receipt and native archive, record-only closure PR,
 issue closure after acceptance, and clean dedicated workspace retirement. It
 never approves findings or risk, relaxes protection, deletes branches, publishes
@@ -710,8 +710,15 @@ planning defect for native plan correction/reapproval, never tick prospective
 outcomes or silently exclude those boxes. Keep terminal workflow obligations in
 the lifecycle contract, not self-referential candidate-completion tasks.
 
-Use `integration.md` and `guard.md`. Preserve candidate ancestry; the guard does
-not support squash/rebase mapping. Required checks and human review are actual
+Use `integration.md` and `guard.md`. Omitted or explicit `operator` mode
+requires reviewed ancestry and preserves external-store whole-tree checks.
+For a two-root fork with `--integration-mode external-upstream`, follow the
+[foreign contribution procedure](integration.md#foreign-contributions).
+Stop at contributed and leave integration to maintainers. After a verified
+merge, squash or rebase, check the exact landing and containing-target gates
+before separately authorized store archive and offline receipt replay.
+
+Required checks and human review are actual
 project prerequisites, not configurable obstacles to bypass. Review and gates
 must bind any changed candidate. Verify every remote write by exact readback;
 unknown outcomes require readback before retry, not another PR or duplicate push.
