@@ -508,3 +508,10 @@ The Supervisor SHALL treat lifecycle data as untrusted within the operator brief
 #### Scenario: Missing promotion
 - WHEN a current capability spec is absent
 - THEN fail unless archived .openspec.yaml declares retire_capabilities: true, the delta removes every prior requirement and the spec is absent at the owning revision
+
+### Requirement: Protect global skill edits
+The Supervisor SHALL require an update dry-run for freshness checks and preserve edited or unverifiable global skills.
+
+#### Scenario: Overwrite risk
+- **WHEN** OpenSpec 2.4.1 reports edits, unverifiable files or a prompt
+- **THEN** stop unattended setup and require explicit Operator Decision Card approval before any forced init or update
