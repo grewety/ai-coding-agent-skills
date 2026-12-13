@@ -35,6 +35,8 @@ checks when no roster, claim configuration or ledger refs exist. GitHub hosting
 alone leaves this mode available. Reserve `brief-new --owner` for shared projects. Online doctor and reconcile check the latest
 completed main runs for the wiki and registered GitHub repositories.
 
+For a locally bound project, `brief-claim acquire` and `brief-claim steal` verify the product checkout, store and OpenSpec readiness. Without a local binding, ledger-only claims still require the protected ledger and all applicable custody checks. A lease never authorizes dispatch. Recheck the clean checkouts before wave admission.
+
 Shared brief writers need an operator-confirmed `owner:` on the shared
 project roster and a live protected lease. Run `node scripts/wiki.mjs brief-claim --help`
 for acquire, renew, release, inspect, settle, card and publication verification

@@ -636,12 +636,13 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     const js = paths.join(bin, "node_modules/@fission-ai/openspec/bin/openspec.js");
     const npm = binary.endsWith(".cmd") || platform === "darwin";
     const calls = [];
-    const observe = online => envProbe(bin, { platform, env: { PATH: bin }, home: bin, online,
+    const observe = online => envProbe(bin, { platform, env: { PATH: bin, OPENSPEC_NO_UPDATE_CHECK: "1" }, home: bin, online,
       filesystem: { statSync: name => ({ isFile: () => [file, js].includes(name) }),
         realpathSync: () => npm ? js : file, accessSync() {} },
       vaultRoot: () => bin, baseline: () => ({}), wikiCheck: () => [], verifyPrivate() {},
       command(program, args, options) {
         calls.push([program, args, options.shell]);
+        assert.equal(options.env.OPENSPEC_NO_UPDATE_CHECK, online ? undefined : "1");
         if (version === "2.3.9" && args.includes("version")) return { status: 1, stderr: "unknown command 'version'" };
         return { status: 0, stdout: args.includes("--version") ? version : JSON.stringify({
           schemaVersion: 1, version, update: { status: "available", command: "private" },

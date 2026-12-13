@@ -10,6 +10,8 @@ change: openspec-supervisor-prerequisite-and-2-4-1-delta-evaluation-01m9qp79zyf9
 
 The 2.4.0 adoption covered presets and stores. The 2.4.1 upgrade set a numeric floor in wiki-env-probe, which still infers origin from paths and uses --version. Discovery alone leaves admission and skill drift unresolved. The local 2.4.1 npm installation returned schemaVersion 1, version 2.4.1 and install scope global with packageManager npm. The installed version-check module reports standalone scope with a null package manager for standalone binaries.
 
+With background checks disabled, the installed OpenSpec 2.4.1 CLI returned `{"worksets":[],"status":[]}` for `openspec workset list --json`. Its `openspec config list --json` returned a top-level object with `featureFlags`, `profile`, `delivery` and `telemetry`. The probe looks for optional `worksetRoots` at that same level. The observed defaults omitted it. No telemetry values or private paths are retained.
+
 ## Goals / Non-Goals
 
 Give the Supervisor a repeatable, actionable result for each managed checkout before reserving work. Preserve manual diagnostics, existing installation choices and the Node 22.20.0+ runtime for repository scripts. No new store, opener, installer automation, remote check by default or interactive UI.
@@ -32,7 +34,7 @@ Evidence comes from the installed CLI help, command and option registry, global-
 | --- | --- | --- |
 | version --json, -V/--version, version --check | Integrated in this change | Offline identity first. Registry checks need explicit online permission and remain advisory. |
 | install [version] | Integrated in this change | Document operator-selected pinned standalone installation and PATH verification alongside npm. No installer invocation by probes. |
-| workset create --member --tool, list/ls --json, open --tool, remove --yes | Integrated in this change | Personal views only. Check conflicts against approved worksetRoots and canonical linked roots. Never enumerate private members in reports or launch an opener during admission. |
+| workset create --member --tool, list/ls --json, open --tool, remove --yes | Integrated in this change | Personal views only. Check approved worksetRoots and exclude the primary product checkout, linked worktrees and external stores. Never enumerate private members in reports or launch an opener during admission. |
 | store setup --path --[no-]init-git --remote, register --id --yes, unregister, bind, unbind, remove --yes, list, doctor | Already integrated | Explicit store selection and independent registration checks remain mandatory. Mutations need separate authority. |
 | doctor, context, --store | Already integrated | Verify the effective root. Defer context --code-workspace --force exports because they write local bindings. |
 | init --tools --language --profile --scope --[no-]copilot-cloud --no-animation --force, update --dry-run --json --force | Already integrated | Preserve scoped installation and preview rules. This change consumes preview evidence only. Forced operations require a separate Operator decision. |

@@ -84,19 +84,32 @@ fixtureTest("Supervisor lifecycle digest matches wiki inspection with and withou
 
 fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant", async () => {
   const { supervisorReadiness } = await loadWiki("wiki-env-probe");
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), "supervisor-pin-")));
+  const scratch = await realpath(await mkdtemp(path.join(tmpdir(), "supervisor-pin-")));
+  const root = path.join(scratch, "product");
   try {
+    await mkdir(root);
     const marker = "<!-- openspec-minimum: 2.5.0 -->";
     const calls = [];
     const check = (options = {}, store) => supervisorReadiness(root, offlineOpenSpec(root, { ...options, calls }), store);
     assert.equal(check().status, "skip");
     assert.equal(calls.length, 0);
-    await write(root, "AGENTS.md", marker);
+    const prose = "Use openspec-minimum for higher floors. Example: <!-- openspec-minimum: 9.0.0 -->";
+    await write(root, "AGENTS.md", prose);
+    assert.equal(check().status, "skip");
+    await write(root, "AGENTS.md", marker + "\n" + prose);
     assert.match(supervisorReadiness(root, { env: {} }).message, /missing/);
     const outdated = check({ version: "2.4.1" });
     assert.equal(outdated.status, "fail");
     assert.match(outdated.message, /2.5.0/);
     assert.equal(check({ version: "2.10.0" }).status, "ok");
+    const posix = offlineOpenSpec(root, { calls, report: { status: 0, stdout: JSON.stringify({
+      schemaVersion: 1, version: "2.5.0", install: { scope: "global", packageManager: "npm" },
+    }) } });
+    posix.filesystem.realpathSync = file => path.posix.join(path.posix.dirname(file),
+      "node_modules/@fission-ai/openspec/bin/openspec.js");
+    const symlinked = supervisorReadiness(root, posix);
+    assert.equal(symlinked.status, "ok");
+    assert.match(symlinked.message, /npm/);
     for (const binary of ["openspec.cmd", "openspec.ps1"]) {
       const first = calls.length;
       const result = check({ binary });
@@ -117,16 +130,17 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
     }
     gitIn(root, "init", "-qb", "main");
     commitFixture(root);
-    const personal = path.join(root, "private-member");
-    const linked = path.join(root, "linked");
-    const store = path.join(root, "external-store");
+    const personal = path.join(scratch, "private-member");
+    const linked = path.join(scratch, "linked");
+    const store = path.join(scratch, "external-store");
     await mkdir(personal);
     await mkdir(store);
-    gitIn(root, "worktree", "add", "-qb", "change/example", linked);
     const stat = await lstat(personal, { bigint: true });
     const pin = { path: personal, device: String(stat.dev), inode: String(stat.ino), uid: String(stat.uid) };
     const inspect = (member, roots) => check({ config: roots ? { worksetRoots: roots } : {},
       worksets: [{ name: "private-name", members: [{ path: member }] }] }, store);
+    assert.equal(inspect(root).status, "fail");
+    gitIn(root, "worktree", "add", "-qb", "change/example", linked);
     assert.equal(inspect(personal, [pin]).status, "ok");
     const alias = path.join(root, "alias");
     await symlink(personal, alias, process.platform === "win32" ? "junction" : "dir");
@@ -146,7 +160,7 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
     await write(root, "AGENTS.md", marker + "\n" + marker);
     assert.equal(check({ version: "3.0.0" }).status, "fail");
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    await rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
   for (const file of ["SKILL.md", "references/driver-safeguards.md"]) {
     const source = await readFile(new URL("release-train-supervisor/" + file, skills), "utf8");

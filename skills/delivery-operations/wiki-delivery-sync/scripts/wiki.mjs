@@ -63,10 +63,25 @@ import { portfolioArgs, portfolioCommands, portfolioPlanOptions, renderPortfolio
 
 export { briefMove, briefNew, briefShip, extractChangeIdToken, locateActiveBrief, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
 
-function main() {
+function checkClaimReadiness(root, project, probe) {
+  const local = localWikiBindings(root);
+  const binding = local && readBindings(local).find(entry => entry.project_key === project);
+  if (!binding) return;
+  requireProject(root, project, "brief-claim");
+  const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
+  const { repository, repository_root: bound, repository_host: host } = binding;
+  if (projectRepository(profile, project) !== repository || boundRepositoryState(bound, repository, host) !== "verified") {
+    throw new Error("Cannot verify the bound product checkout for this claim");
+  }
+  const store = resolveStore(root, profile, binding, probe.listStores);
+  const readiness = supervisorReadiness(bound, probe, store.openspecStoreRoot);
+  if (readiness.status === "fail") throw new Error(readiness.message);
+}
+
+export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
   let parsed;
   try {
-    parsed = parseWikiArgs(process.argv.slice(2), portfolioArgs, observationArgs);
+    parsed = parseWikiArgs(argv, portfolioArgs, observationArgs);
   } catch (error) {
     console.error(`${error.message}\nHint: run "node scripts/wiki.mjs --help" for usage.`);
     process.exitCode = 1;
@@ -188,10 +203,7 @@ function main() {
       if (positionals.length !== 2) throw new Error("Select one brief-claim action");
       const options = { ...values, action: positionals[1] };
       if (["acquire", "steal"].includes(options.action)) {
-        const project = requireProject(root, options.project, command);
-        const checks = assertWaveCheckouts(root, project, undefined, { readinessLint: true });
-        const prerequisite = checks.get(project);
-        if (prerequisite?.status === "fail") throw new Error(prerequisite.message);
+        checkClaimReadiness(root, options.project, probe);
       }
       if (options.action === "watch") {
         watchClaim(root, options, { onEvent: (event) => console.log(JSON.stringify(event)) }).catch((error) => {
@@ -199,7 +211,7 @@ function main() {
           process.exitCode = error.exitCode ?? 1;
         });
       } else {
-        print(runClaim(root, options));
+        print(runClaim(root, options, claimProvider));
       }
       return;
     }
@@ -671,5 +683,5 @@ function classifyCommitRelation(cwd, expectedHead, actualHead) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  runWikiCli(process.argv.slice(2));
 }

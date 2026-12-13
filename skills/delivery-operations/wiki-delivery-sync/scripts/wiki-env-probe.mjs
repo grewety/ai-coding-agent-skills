@@ -40,7 +40,7 @@ function probeContext(options) {
   const get = (name) => env[name] ?? (windows ? Object.entries(env)
     .find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1] : undefined);
   const pickEnv = (keys) => Object.fromEntries(keys.flatMap((key) => get(key) ? [[key, get(key)]] : []));
-  const childEnv = pickEnv(["PATH", "SystemRoot", "WINDIR", "OPENSPEC_NO_UPDATE_CHECK"]);
+  const childEnv = pickEnv(["PATH", "SystemRoot", "WINDIR"]);
   Object.assign(childEnv, { NO_COLOR: "1", CI: "1", DO_NOT_TRACK: "1", DISABLE_TELEMETRY: "1",
     DISABLE_AUTOUPDATER: "1", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_OPTIONAL_LOCKS: "0",
     PYTHON_MANAGER_AUTOMATIC_INSTALL: "false" });
@@ -189,7 +189,10 @@ function verifyWorksets(run, root, storeRoot, hooks) {
   if (!Array.isArray(worksets) || !Array.isArray(status) || status.length ||
       (pins !== undefined && (!Array.isArray(pins) || !pins.length))) return false;
   if (!pins && !worksets.length) return true;
-  const protectedRoots = discoverWorktrees(root).filter(wt => !wt.isPrimary).map(wt => canonicalDirectory(wt.path));
+  const protectedRoots = [canonicalDirectory(root)];
+  for (const wt of discoverWorktrees(root)) {
+    if (!wt.isPrimary) protectedRoots.push(canonicalDirectory(wt.path));
+  }
   for (const active of hooks.activeWorktrees ?? []) protectedRoots.push(canonicalDirectory(active));
   if (!sameNativePath(root, storeRoot)) protectedRoots.push(canonicalDirectory(storeRoot));
   const approved = new Set();
@@ -223,7 +226,7 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
     const stat = fs.lstatSync(policy, { throwIfNoEntry: false });
     if (stat && (!stat.isFile() || stat.size > limit)) return fail("verify the project AGENTS.md");
     const text = stat ? fs.readFileSync(policy, "utf8") : "";
-    const pins = text.split(/\r?\n/).filter(line => /openspec-minimum/i.test(line));
+    const pins = text.split(/\r?\n/).filter(line => /^\s*<!--\s*openspec-minimum(?:\s*:|\s|-->)/i.test(line));
     if (pins.length) {
       const value = /^<!-- openspec-minimum: ([0-9.]+) -->$/.exec(pins[0])?.[1];
       if (pins.length !== 1 || !stableVersion.test(value)) return fail("invalid or duplicate openspec-minimum");

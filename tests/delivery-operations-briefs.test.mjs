@@ -197,7 +197,39 @@ fixtureTest("protected claim roster and offline observations preserve custody", 
   let time = Date.parse("2026-03-01T10:00:00.000Z");
   const fixture = claimFixtureProvider(remote, () => time);
   const opts = (action, id, fields = {}) => ({ action, project: "demo", "change-id": id, owner: "alice", ...fields });
-  const acquire = runClaim(one, opts("acquire", first), fixture);
+  const { runWikiCli } = await loadWiki("wiki");
+  const acquireCli = (vault, change, claimProvider, probe) => {
+    const output = [];
+    const log = t.mock.method(console, "log", text => output.push(text));
+    try {
+      runWikiCli(["brief-claim", "acquire", "--project", "demo", "--change-id", change,
+        "--owner", "alice", "--root", vault, "--json"], { claimProvider, probe });
+    } finally {
+      log.mock.restore();
+    }
+    assert.equal(output.length, 1);
+    const result = JSON.parse(output[0]);
+    assert.equal(result.result, "acquire");
+    return result;
+  };
+  await t.test("bound claim checks the product CLI without requiring a clean wave checkout", async sub => {
+    const seed = await seedProtectedClaims(sub);
+    const vault = path.join(seed.root, "bound");
+    const product = path.join(seed.root, "product");
+    gitIn(seed.root, "clone", seed.remote, vault);
+    gitIn(seed.root, "init", "-qb", "main", product);
+    gitIn(product, "remote", "add", "origin", "https://github.com/fixture/product.git");
+    commitFixture(product);
+    await write(product, "AGENTS.md", "<!-- openspec-minimum: 2.5.0 -->\n");
+    await mkdir(path.join(vault, "_meta"));
+    await write(vault, ".git/info/exclude", "_meta/local.md\n");
+    const projects = [{ project_key: "demo", project_path: "projects/demo", repository: "fixture/product", repository_root: product }];
+    await write(vault, privateNote, "---\nprojects: " + JSON.stringify(projects) + "\n---\n");
+    const calls = [];
+    acquireCli(vault, seed.first, claimFixtureProvider(seed.remote, () => time), offlineOpenSpec(seed.root, { calls }));
+    assert.ok(calls.some(({ argv }) => argv.join(" ") === "update --dry-run --json"));
+  });
+  const acquire = acquireCli(one, first, fixture, { env: {} });
   const protectedRefs = () => gitIn(remote, "for-each-ref", "--format=%(refname) %(objectname)");
   const protectedTree = () => snapshotFiles(path.join(one, "projects"));
   const priorRefs = protectedRefs();
