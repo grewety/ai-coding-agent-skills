@@ -23,6 +23,11 @@ test("external store selectors reject overlapping and noncanonical roots before 
   assert.throws(() => check(repo, nested + path.sep + ".."), /normalized/);
   assert.throws(() => check(repo, "../store"), /normalized/);
   assert.throws(() => parseGuardArguments(["candidate", "--store-plan", "HEAD"]), /selection/);
+  for (const command of ["candidate", "review"]) {
+    const args = [command, "--openspec-store", repo, "--store-plan", "HEAD"];
+    assert.throws(() => parseGuardArguments(args), /--base is required/);
+    assert.throws(() => parseGuardArguments([...args, "--base", ""]), /--base is required/);
+  }
   assert.throws(() => parseGuardArguments(["candidate", "--openspec-store", repo, "--openspec-store", nested]), /duplicate/);
 });
 

@@ -193,11 +193,15 @@ async function externalStoreLifecycle(t) {
   git(store, "switch", "-c", "invalid-promotion");
   await writeFile(spec, promoted.replace("SHALL change", "SHALL differ"));
   const invalid = commit(store, "Incorrect promotion");
-  await assert.rejects(deliveryCommand("finish", { ...finish, storeArchiveSha: invalid }), /differs from the delta/);
+  await assert.rejects(deliveryCommand("finish", { ...finish, storeArchiveSha: invalid, storeTarget: invalid }), /differs from the delta/);
   git(store, "switch", "change/fixture");
   git(store, "restore", "--source", invalid, "--staged", "--worktree", "--", "openspec");
   await writeFile(spec, promoted);
   finish.storeArchiveSha = request.storeArchiveSha = commit(store, "Archive and promote");
+  await t.test("reject an archive confined to the change branch", async () => {
+    await assert.rejects(deliveryCommand("finish", finish), /ancestry/);
+  });
+  git(store, "update-ref", storeTarget, request.storeArchiveSha, request.storeParentSha);
   await assert.rejects(deliveryCommand("finish", { ...finish, gates: [] }), /gate evidence/);
   const result = await deliveryCommand("finish", finish);
   await assert.rejects(deliveryCommand("finish", { ...finish, review: { ...review, reference: path.join(repo, "review") } }),
@@ -207,12 +211,14 @@ async function externalStoreLifecycle(t) {
   const file = path.join(store, result.receiptPath);
   await mkdir(path.dirname(file));
   await writeFile(file, JSON.stringify(result.receipt));
-  commit(store, "Publish receipt");
+  const published = commit(store, "Publish receipt");
   const replay = { ...request, issue, target: request.head, receipt: file, "receipt-path": result.receiptPath };
+  await assert.rejects(deliveryCommand("finish", replay), /ancestry/);
+  git(store, "update-ref", storeTarget, published, request.storeArchiveSha);
   const { receiptSha256 } = await deliveryCommand("finish", replay);
   assert.equal(receiptSha256.length, 64);
   const copy = { ...request, repo: clone(repo, "code-replay"), openspecStore: clone(store, "store-replay"),
-    storeTarget: request.storeParentSha, issue, verified: request.head, archive: archived,
+    storeTarget: "refs/remotes/origin/integrated", issue, verified: request.head, archive: archived,
     receiptSha256, committedReceiptPath: result.receiptPath };
   const receiptFile = path.join(copy.openspecStore, result.receiptPath);
   git(copy.repo, "switch", "--detach", request.head);
@@ -227,9 +233,9 @@ async function externalStoreLifecycle(t) {
   git(store, "switch", "-c", "tampered", request.storeArchiveSha);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify({ ...result.receipt, codeParentSha: request.head }));
-  commit(store, "Commit a receipt with false lineage");
+  const tampered = commit(store, "Commit a receipt with false lineage");
   assert.equal(git(store, "status", "--porcelain"), "");
-  await assert.rejects(deliveryCommand("finish", replay), /differs from verified bindings/);
+  await assert.rejects(deliveryCommand("finish", { ...replay, storeTarget: tampered }), /differs from verified bindings/);
   git(store, "switch", "change/fixture");
   await mkdir(path.join(repo, "sub"));
   await writeFile(path.join(repo, "sub/AGENTS.md"), "invalid");

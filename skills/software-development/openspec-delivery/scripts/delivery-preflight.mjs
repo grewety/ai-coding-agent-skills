@@ -11,6 +11,7 @@ export function parseGuardArguments(argv) {
     return parseSingleGuard(argv);
   }
   const [command, ...args] = argv;
+  const requiresBase = ["candidate", "review"].includes(command);
   const legacy = [command];
   const selectors = {};
   for (let i = 0; i < args.length; i++) {
@@ -21,6 +22,7 @@ export function parseGuardArguments(argv) {
     }
     const key = match[1];
     const value = match[2] ?? args[++i];
+    if (requiresBase && key === "base") need(value?.trim() && !value.startsWith("--"), "--base is required");
     need(value && !value.startsWith("--") && !Object.hasOwn(selectors, key), "Invalid or duplicate external selector");
     selectors[key] = value;
   }
@@ -31,7 +33,10 @@ export function parseGuardArguments(argv) {
   if (["candidate", "review", "policy-context"].includes(command) && !legacy.some(arg => /^--plan(?:=|$)/.test(arg))) {
     legacy.push("--plan", storePlan);
   }
-  if (["candidate", "review"].includes(command)) legacy.push("--base", selectors.base ?? "");
+  if (requiresBase) {
+    need(selectors.base, "--base is required");
+    legacy.push("--base", selectors.base);
+  }
   const parsed = parseSingleGuard(legacy);
   Object.assign(parsed.options, selectors, { openspecStore, storePlan, storeParentSha: selectors["store-parent"],
     storeArchiveSha: selectors["store-archive"], storeTarget: selectors["store-target"], codeHeadSha: selectors["code-head"] });
@@ -464,7 +469,7 @@ function customPlanningTree(repo, ref, layout, budget) {
   return tree;
 }
 
-function planningWorktree(repo, change, custom = false, adrParent, unattended = false) {
+function planningWorktree(repo, change, custom = false, adrParent, unattended = false, externalInventory) {
   repository(repo);
   const layout = planningLayout(change, custom);
   const [config, selection] = layout.required;
@@ -549,6 +554,7 @@ function planningWorktree(repo, change, custom = false, adrParent, unattended = 
       const after = fstatSync(descriptor);
       need(total === info.size && after.mtimeMs === info.mtimeMs && after.ctimeMs === info.ctimeMs, `Planning input changed during read: ${file}`);
       const bytes = buffer.subarray(0, total);
+      if (externalInventory && file === `${prefix}proposal.md`) externalInventory.proposal = bytes;
       const isTasks = file === `${prefix}tasks.md`;
       if (!custom || isTasks) {
         const source = decode(bytes, `Planning input is not valid UTF-8: ${file}`);

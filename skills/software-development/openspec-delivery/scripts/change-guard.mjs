@@ -177,12 +177,13 @@ function externalParent(o, storeHead, draft) {
     "External change already exists at the store parent");
   if (draft) {
     clean(repo, codeParentSha, false);
-    const draft = draftPolicyContextImpl({ repo: store, change, parent, target: storeTarget }, true);
+    const inventory = {};
+    const draft = draftPolicyContextImpl({ repo: store, change, parent, target: storeTarget }, inventory);
     requireThat(draft.changedPaths.every(file => file.startsWith(prefix) && Object.hasOwn(draft.inputs, file)),
       "Draft exceeds external planning scope");
     const proposal = prefix + "proposal.md";
-    const goal = draftGoal(change, proposal, readBounded(path.join(store, proposal), planningLimits.fileBytes),
-      draft, { policyRevision: parent });
+    requireThat(inventory.proposal, "Missing external draft proposal");
+    const goal = draftGoal(change, proposal, inventory.proposal, draft, { policyRevision: parent });
     return { ...draft, ...policy, ...roots, ...identity, goal };
   }
   const plan = commit(store, storePlan);
@@ -244,6 +245,8 @@ export const externalSnapshot = scopedGit(function externalSnapshot(o, phase = "
   }
   if (closing) {
     const archiveSha = commit(store, o.storeArchiveSha);
+    ancestor(store, archiveSha, context.target);
+    if (phase === "receipt") ancestor(store, storeHead, context.target);
     const parents = commitParents(store, archiveSha);
     requireThat(parents.length === 1, "Expected single-parent external archive");
     progress = parents[0];
@@ -620,7 +623,7 @@ function policyContextImpl(o, { allowUnintegratedParent = false } = {}) {
     inventory: result.inventory, changedPaths };
 }
 export const draftPolicyContext = scopedGit(o => draftPolicyContextImpl(o));
-function draftPolicyContextImpl(o, externalInventory = false) {
+function draftPolicyContextImpl(o, externalInventory) {
   if (externalSelection(o)) return externalDraft(o);
   const { repo, target, change } = o;
   const context = integratedPolicyContext(repo, o.parent, target);
@@ -629,7 +632,8 @@ function draftPolicyContextImpl(o, externalInventory = false) {
   requireThat(git(repo, "rev-parse", "HEAD").trim() === draftHead, "Draft checkout is not at the declared integrated parent or predecessor");
   if (o.draftHead) requireThat(policyContext({ ...o, plan: draftHead }).parent === parent,
     "Superseded plan does not share the integrated draft parent");
-  const draft = planningWorktree(repo, change, Boolean(context.lowTouch || externalInventory), context.intentAdr && parent, o.unattended);
+  const draft = planningWorktree(repo, change, Boolean(context.lowTouch || externalInventory),
+    context.intentAdr && parent, o.unattended, externalInventory);
   const changes = git(repo, "diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", parent, "--");
   const untracked = git(repo, "ls-files", "--others", "--exclude-standard", "-z");
   const staged = git(repo, "diff", "--cached", "--name-only", "-z", "--no-renames", parent, "--");
