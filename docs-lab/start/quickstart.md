@@ -75,6 +75,8 @@ Follow [registration and private setup](../multi-repo/delivery-wiki-and-skills.m
 
 ## Propose
 
+Codex uses `$openspec-...`. For direct skills in Claude Code, Antigravity and other slash-command clients, use `/openspec-propose`, `/openspec-next` and `/openspec-delivery` instead.
+
 Return to `/work/acme-notes` in your agent. Check that `docs/install.md` exists and the README lacks the link. Ask Codex for `$openspec-propose link-install-guide` with a goal of reaching the guide in one click and preserving existing links. In this repository’s workflow a short proposal can create a worktree and issue, prepare a reviewed plan and continue under bounded authority. Request a draft explicitly if you want to stop at planning.
 
 Record the returned full change name once. In the linked worktree reported by the Driver, find `openspec/changes/<change_id>/` with `.openspec.yaml`, `proposal.md`, `design.md`, `tasks.md` and the project’s `specs/<capability>/spec.md` delta. Read the proposal, delta, design and `tasks.md`. Require a test for a missing destination and review the allowed files and cost limits. Resolve findings before approval.

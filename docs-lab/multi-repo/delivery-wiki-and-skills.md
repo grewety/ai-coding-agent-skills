@@ -16,7 +16,7 @@ Check the remote, checkout and proposed vault files. With separate vault write a
 
 ## Private vault example
 
-At the vault root run `node scripts/wiki.mjs env-probe --root . --json` privately. Match the remote and canonical checkout to the approved registration. The first block shows the frontmatter of the gitignored `_meta/local.md` followed by a sample body below. Preserve existing frontmatter byte for byte during body edits, including a one-line JSON projects list. Let `project-add` manage bindings.
+At the vault root run `node scripts/wiki.mjs env-probe --root . --json` privately. Match the remote and canonical checkout to the approved registration. In the gitignored `_meta/local.md`, `projects:` accepts either a block YAML list as shown below or a one-line flow-style JSON list. Preserve the existing frontmatter byte for byte when editing the body. Let `project-add` manage bindings.
 
 ```yaml
 ---

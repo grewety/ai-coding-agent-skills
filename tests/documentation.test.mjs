@@ -18,6 +18,31 @@ const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
 const guide = file => readFile(new URL("../" + file, import.meta.url), "utf8");
 
+function bareWikiInvocation(source) {
+  const plain = source
+    .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, "$1")
+    .replace(/<\/?(?:code|strong|em|span|b|i)\b[^>]*>/gi, "")
+    .replace(/[`*_~]/g, "");
+  const globalNote = /\b(?:globally installed|installed (?:the (?:npm )?package |@grewety\/delivery-wiki |it )?globally|(?:after|with) (?:a )?global install(?:ation)?)\b/i;
+  return plain.split(/(?<=[.!?])\s+|\r?\n\s*\r?\n/).find(sentence =>
+    /(?<![\w/.-])delivery-wiki\s+[\w-]/.test(sentence) && !globalNote.test(sentence));
+}
+
+test("wiki invocation scanner distinguishes prose commands from qualified references", () => {
+  for (const example of [
+    "Run delivery-wiki doctor.", "Try **delivery-wiki** *wave-plan*.",
+    "Use `delivery-wiki doctor`.", "Run [delivery-wiki reconcile](cli.md).",
+    "<code>delivery-wiki</code>\nproject-add", "Without a global install, run delivery-wiki doctor.",
+  ]) assert.ok(bareWikiInvocation(example), example);
+  for (const example of [
+    "npx @grewety/delivery-wiki doctor", "@grewety/delivery-wiki package",
+    "https://example.org/delivery-wiki guide", "delivery-wiki-and-skills.md",
+    "After global installation, use `delivery-wiki doctor`.",
+    "If you installed @grewety/delivery-wiki globally, run delivery-wiki doctor.",
+    "Use bare `delivery-wiki` only if you separately installed the npm package globally.",
+  ]) assert.equal(bareWikiInvocation(example), undefined, example);
+});
+
 test("wiki command examples work without a global executable", async () => {
   for (const tree of ["docs", "docs-lab"]) {
     const dir = new URL("../" + tree + "/", import.meta.url);
@@ -27,7 +52,7 @@ test("wiki command examples work without a global executable", async () => {
       for (const [, block] of source.matchAll(/^[ \t]*(?:~~~|```).*\n([\s\S]*?)^[ \t]*(?:~~~|```)[ \t]*\r?$/gm)) {
         assert.doesNotMatch(block, /(?:^|[;&|>$(])[\t ]*delivery-wiki(?:\s|$)/m, file);
       }
-      assert.doesNotMatch(source, /`delivery-wiki\s+[\w-]/, file);
+      assert.equal(bareWikiInvocation(source), undefined, file);
     }
   }
 });
