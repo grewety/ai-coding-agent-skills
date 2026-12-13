@@ -10,7 +10,8 @@ The read-only snapshot CLI SHALL distinguish base and head repositories, retain 
 - **WHEN** an upstream PR references a contributor fork with a differently owned branch
 - **THEN** the snapshot reads the PR, commits, checks, review threads and Actions runs against the upstream base repository and binds CI evidence to the observed head SHA
 - **AND** the output exposes baseRepository and headRepository separately and a boolean isCrossFork that is true when their repository identities differ
-- **AND** omitted authority defaults to external when isCrossFork is true and operator otherwise
+- **AND** omitted `--merge-authority` defaults to operator for both cross-fork and same-repository PRs, preserving existing classification and recovery advice
+- **AND** Supervisor passes the project's effective merge_authority explicitly, selecting `--merge-authority external` for foreign upstream projects
 
 #### Scenario: Explicit authority takes precedence
 - **WHEN** a maintainer passes `--merge-authority operator` on a cross-fork PR
@@ -106,7 +107,7 @@ The CLI SHALL report one state from the evidence. It SHALL evaluate definitive C
 
 #### Scenario: Review blocks an otherwise successful external PR
 - **WHEN** under effective external authority only maintainer review blocks an otherwise successful PR with mergeStateStatus BLOCKED
-- **THEN** the snapshot preserves BLOCKED and reports RUNNING with `"maintainerWait": true` and `"maintainerWaitReason": "review_blocked"` so Supervisor can hand off without polling for CLEAN
+- **THEN** the snapshot reports `"mergeStateStatus": "BLOCKED"`, `"state": "RUNNING"`, `"maintainerWait": true` and `"maintainerWaitReason": "review_blocked"` so Supervisor can hand off without polling for CLEAN
 
 #### Scenario: Upstream recovery requires maintainer authority
 - **WHEN** an observation under effective external authority establishes RUNNER_OUTAGE_RERUNNABLE or WEBHOOK_MISSING_REOPENABLE
