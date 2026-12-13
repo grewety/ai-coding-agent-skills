@@ -3,6 +3,9 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
 import { reconcileWorkspace } from "./change-workspace.mjs";
+import { externalSelection } from "./delivery-preflight.mjs";
+import { externalSnapshot, externalDraft } from "./change-guard.mjs";
+import { scopedPath } from "./evidence-retention.mjs";
 import { deliveryFeasibility, createPlanningHelpers, nativeGroups, checkedPreflight } from "./delivery-preflight.mjs";
 import { admissionDecision, deliveryDecision, deliveryObservations, deliveryPolicyFor, draftGoal, deliveryGrant } from "./delivery-control.mjs";
 import { closeoutStatus, deliveryStatus, proposalStatus } from "./delivery-status.mjs";
@@ -326,7 +329,39 @@ function failureStatus(input, detail) {
   return decorateStatus(deliveryStatus({ change: input.change, failure: true }), input, null, { detail });
 }
 
+function externalCommand(command, input) {
+  const request = { ...input, repo: input.repo ?? scopedPath(process.cwd()) };
+  switch (command) {
+    case "proposal":
+    case "preflight":
+      return externalDraft(request);
+    case "freeze":
+      return externalSnapshot(request, "freeze");
+    case "status":
+      return request.storePlan === undefined ? externalDraft(request) : externalSnapshot(request);
+    case "evaluate":
+      return externalSnapshot(request);
+    case "records-paths": {
+      const snapshot = externalSnapshot(request);
+      return { ...repositoryRecords(request), store: snapshot.store, codeHeadSha: snapshot.head };
+    }
+    case "gate-capture": {
+      const snapshot = externalSnapshot(request);
+      need(Array.isArray(request.gates) && same(request.gates.map(gate => gate.argv), snapshot.gates),
+        "External gates differ from approved commands");
+      return captureGateBundle({ ...request, plan: snapshot.plan, mode: snapshot.mode, planDigest: snapshot.planDigest });
+    }
+    case "archive-change":
+      return archiveChange(request);
+    case "finish":
+      return protectedFinish(request);
+    default:
+      throw new Error("Unsupported external store operation");
+  }
+}
+
 export async function deliveryCommand(command, input, options) {
+  if (externalSelection(input)) return externalCommand(command, input);
   if (command === "finish-readiness" && input.directEdit) return directEditReadiness(input.directEdit, verifyHandover);
   switch (command) {
     case "records-paths": return repositoryRecords(input);

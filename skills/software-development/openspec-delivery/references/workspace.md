@@ -1,5 +1,30 @@
 # Automatic workspace lifecycle
 
+## External Git store
+
+For an explicitly selected zero-footprint fork, keep two canonical absolute
+checkout roots. Pass the product as `repo` in delivery JSON or `--repo` to the
+guard. Use `--openspec-store STORE` or `openspecStore` for the other repository.
+Both must be real, disjoint Git roots with separate Git common directories.
+No links, traversal, ignored build output or conflicting active change is allowed.
+Use a fresh clean checkout for each. Native OpenSpec commands run in STORE.
+Never bind the product checkout or add product-side OpenSpec files.
+
+Pin the product `base` and `storeParentSha` before drafting. STORE must already
+track `openspec/config.yaml`. Optional tracked `.openspec-store/store.yaml`
+uses a literal top-level `id: fork-store` with lowercase alphanumeric segments
+separated by single hyphens. Without it, the ID is derived from the canonical
+store path. Moving either root requires fresh approval.
+
+Run `delivery-cli.mjs proposal --input INPUT --openspec-store STORE` to inspect
+the draft. The authorized Driver commits only the new change in STORE, leaving
+the product at base. Add `--store-plan SHA` (JSON `storePlan`) to `freeze` to
+verify this single-parent commit. Retain the returned digest independently.
+Use the same selectors with `status` and `evaluate`, supplying product `head`
+and approved `planDigest`. These checks grant no execution or publication.
+See [policy](delivery-policy.md#external-planning) and
+[closeout](integration.md#external-store-closeout).
+
 Load before setup, bootstrap, integrated verification or retirement. Use the
 host's `terminal` tool for commands, resolving scripts from this loaded package.
 The helper is read-only. It returns exact argument arrays, not authority, locks,

@@ -9,6 +9,10 @@
   declarations, missing references and CLI readiness offline in
   `wiki-delivery-sync` 1.19.0 (`delivery-operations` 1.26.0).
 
+- Verify external Git-backed OpenSpec plans, product changes and archive
+  receipts without adding delivery files to a fork. `openspec-delivery`
+  1.25.0 ships in `openspec-development` 1.25.0.
+
 - Coordinate forks without product-side delivery files. `wiki-delivery-sync`
   1.18.0 resolves external OpenSpec stores and `release-train-supervisor`
   1.16.0 documents dispatch and review in `delivery-operations` 1.25.0.

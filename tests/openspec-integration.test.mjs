@@ -62,6 +62,121 @@ async function fixture(t, options = {}) {
   return { scratch, repo, base, head, name };
 }
 
+async function externalStoreLifecycle(t) {
+  const { deliveryCommand } = await import("../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs");
+  const { scratch, repo: store } = await fixture(t, { name: "prior-change" });
+  const repo = path.join(scratch, "product");
+  await mkdir(repo);
+  git(repo, "init", "-b", "main");
+  git(repo, "config", "user.name", "Fixture");
+  git(repo, "config", "user.email", "fixture@example.invalid");
+  await writeFile(path.join(repo, "product.txt"), "old");
+  const base = commit(repo, "Product parent");
+  await mkdir(path.join(store, ".openspec-store"));
+  const metadata = path.join(store, ".openspec-store/store.yaml");
+  await writeFile(metadata, "id: bad--id\n");
+  const bad = commit(store, "Invalid identity");
+  const request = { repo, change, openspecStore: store, base, storeParentSha: bad };
+  await assert.rejects(deliveryCommand("proposal", request), /store ID/);
+  await writeFile(metadata, "id: fork-store\n");
+  request.storeParentSha = commit(store, "Store parent");
+  const contract = { schemaVersion: 1, outcome: "Update product", scope: ["product.txt"], gates: [["node", "check.mjs"]],
+    invariants: ["Keep existing API"], nonGoals: ["No release"], acceptance: ["Product updated"], adaptableAssumptions: [],
+    localAuthority: { commits: true, stop: "Stop before publication" }, budgets: { minutes: 30, corrections: 2 } };
+  const proposal = ["# Proposal", "```openspec-goal-contract", JSON.stringify(contract), "```", ""].join("\n");
+  const requirement = "### Requirement: Product\nThe product SHALL change.\n\n#### Scenario: Update\n- **WHEN** requested\n- **THEN** update\n";
+  const active = path.join(store, changeRoot);
+  await mkdir(path.join(active, "specs/example"), { recursive: true });
+  await writeFile(path.join(active, ".openspec.yaml"), "schema: spec-driven\n");
+  await writeFile(path.join(active, "proposal.md"), proposal);
+  await writeFile(path.join(active, "specs/example/spec.md"), "## ADDED Requirements\n\n" + requirement);
+  const tasks = path.join(active, "tasks.md");
+  await writeFile(tasks, "- [ ] 1.1 Update product\n");
+  assert.equal((await deliveryCommand("proposal", request)).mode, "goal-first");
+  request.storePlan = commit(store, "Freeze plan");
+  const frozen = await deliveryCommand("freeze", request);
+  assert.equal(frozen.store.storeId, "fork-store");
+  request.planDigest = frozen.planDigest;
+  await writeFile(path.join(repo, "product.txt"), "new");
+  request.head = commit(repo, "Implement");
+  assert.equal((await deliveryCommand("status", request)).tasksComplete, false);
+  assert.throws(() => candidate({ ...request, planDigest: "0".repeat(64) }), /digest mismatch/);
+  assert.throws(() => candidate({ ...request, storePlan: "HEAD" }), /literal commit/);
+  await writeFile(tasks, "- [x] 1.1 Update product\n");
+  assert.throws(() => candidate(request), /Dirty checkout/);
+  commit(store, "Accept task");
+  assert.equal((await deliveryCommand("evaluate", request)).tasksComplete, true);
+  const input = path.join(scratch, "input.json");
+  const { openspecStore, storePlan, ...fields } = request;
+  await writeFile(input, JSON.stringify(fields));
+  const cli = path.join(path.dirname(guard), "delivery-cli.mjs");
+  const run = (...args) => JSON.parse(execFileSync(process.execPath, args, { env, encoding: "utf8" }));
+  const flags = ["--openspec-store", store, "--store-plan", storePlan];
+  assert.equal(run(cli, "evaluate", "--input", input, ...flags).planDigest, frozen.planDigest);
+  assert.equal(run(guard, "candidate", "--repo", repo, "--change", change, ...flags, "--store-parent", request.storeParentSha,
+    "--base", base, "--head", request.head, "--expect-plan", request.planDigest).tasksComplete, true);
+  const { archiveChange } = await import("../skills/software-development/openspec-delivery/scripts/records-maintenance.mjs");
+  const { createRepresentation } = await import("../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs");
+  const spec = path.join(store, "openspec/specs/example/spec.md");
+  const issue = "https://github.com/example/product/issues/1";
+  const gates = [{ command: "node check.mjs", argv: contract.gates[0], commit: request.head, exitCode: 0, evidence: "report" }];
+  const review = { schemaVersion: 1, change, issueUrl: issue, head: request.head, planDigest: request.planDigest,
+    verdict: "pass", findings: [], reviewer: "independent", reference: "review", gates };
+  const finish = { ...request, issue, target: request.head, integrated: request.head, verified: request.head,
+    integrationReference: "https://github.com/example/product/pull/2", review, gates };
+  const archive = await archiveChange(finish, async ({ cwd, argv, revision }) => {
+    assert.equal(cwd, store);
+    if (argv[1] === "context") {
+      const stdout = createRepresentation({
+        original: Buffer.from(JSON.stringify({ root: { path: store, source: "nearest", role: "openspec_root" } })),
+        provenance: { source: "stdout", command: argv, environmentScope: "local", exitStatus: 0,
+          observedAt: new Date().toISOString(), revision, scope: "archive", pagination: "complete",
+          readbackType: "lossless-representation" },
+        labels: { representation: "lossless-representation", completeness: "complete", confidentiality: "restricted" },
+      });
+      return { exitStatus: 0, stdout };
+    }
+    if (argv[1] === "archive") {
+      await mkdir(path.dirname(path.join(store, archived)), { recursive: true });
+      await rename(active, path.join(store, archived));
+      await mkdir(path.dirname(spec), { recursive: true });
+      await writeFile(spec, "# Example\n## Requirements\n" + requirement);
+    }
+    return { exitStatus: 0 };
+  });
+  assert.equal(archive.archive, archived);
+  assert.deepEqual(archive.stamped, ["openspec/specs/example/spec.md"]);
+  const promoted = await readFile(spec, "utf8");
+  git(store, "switch", "-c", "invalid-promotion");
+  await writeFile(spec, promoted.replace("SHALL change", "SHALL differ"));
+  const invalid = commit(store, "Incorrect promotion");
+  await assert.rejects(deliveryCommand("finish", { ...finish, storeArchiveSha: invalid }), /differs from the delta/);
+  git(store, "switch", "change/fixture");
+  git(store, "restore", "--source", invalid, "--staged", "--worktree", "--", "openspec");
+  await writeFile(spec, promoted);
+  finish.storeArchiveSha = request.storeArchiveSha = commit(store, "Archive and promote");
+  await assert.rejects(deliveryCommand("finish", { ...finish, gates: [] }), /gate evidence/);
+  const result = await deliveryCommand("finish", finish);
+  assert.equal(result.receipt.store.storeArchiveSha, request.storeArchiveSha);
+  const file = path.join(store, result.receiptPath);
+  await mkdir(path.dirname(file));
+  await writeFile(file, JSON.stringify(result.receipt));
+  commit(store, "Publish receipt");
+  const replay = { ...request, issue, target: request.head, receipt: file, "receipt-path": result.receiptPath };
+  assert.equal((await deliveryCommand("finish", replay)).receiptSha256.length, 64);
+  assert.equal(run(guard, "receipt", "--repo", repo, "--change", change, ...flags, "--store-parent", request.storeParentSha,
+    "--base", base, "--code-head", request.head, "--expect-plan", request.planDigest, "--store-archive", request.storeArchiveSha,
+    "--issue", issue, "--target", request.head, "--receipt", file, "--receipt-path", result.receiptPath).archive, archived);
+  await writeFile(input, JSON.stringify({ ...result.receipt, codeRepo: store }));
+  await assert.rejects(deliveryCommand("finish", { ...replay, receipt: input }), /published bytes/);
+  assert.equal(git(repo, "ls-files"), "product.txt");
+  await writeFile(path.join(repo, ".openspec.yaml"), "invalid");
+  commit(repo, "Forbidden intermediate file");
+  git(repo, "rm", ".openspec.yaml");
+  const head = commit(repo, "Remove forbidden file");
+  assert.throws(() => candidate({ ...fields, openspecStore, storePlan, head }), /outside external/);
+}
+
 test("repeated immutable planning reads retain live topology checks", async (t) => {
   const f = await fixture(t);
   const previous = process.env;
@@ -591,6 +706,7 @@ test("OpenSpec receipt refuses evidence that is not one regular bounded JSON obj
 });
 
 test("OpenSpec receipt permits exact archival plus new evidence, never unverified product changes", async (t) => {
+  await t.test("external store binds goal, product commits, task completion, promotion and published receipt", externalStoreLifecycle);
   const f = await integrated(t);
   const originalReceipt = await readFile(f.file);
   const planFiles = [".openspec.yaml", "proposal.md", "tasks.md", "specs/example/spec.md"];

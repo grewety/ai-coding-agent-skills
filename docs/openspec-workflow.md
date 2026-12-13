@@ -1,5 +1,17 @@
 # OpenSpec SDLC
 
+## Zero-footprint forks
+
+An adopting fork can explicitly select a separate Git-backed OpenSpec checkout
+with `--openspec-store STORE`. Pin both parents and keep native planning,
+task progress, promoted specs and evidence in that checkout. After the Driver
+commits the store plan, use `--store-plan SHA` for freeze, status, evaluation
+and finish. The product needs no AGENTS.md or openspec directory. Approval,
+review and publication authority remain separate. Follow the
+[workspace procedure](../skills/software-development/openspec-delivery/references/workspace.md#external-git-store)
+and [archive and receipt procedure](../skills/software-development/openspec-delivery/references/integration.md#external-store-closeout).
+Omitting the store keeps the single-repository workflow.
+
 The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
 
 This distribution supports one lifecycle: OpenSpec for specification and task
@@ -955,8 +967,8 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.24.25 and `openspec-next` 0.11.3 in
-`openspec-development` 1.24.25, and core skill 0.38.24 in
+Current source versions are delivery 1.25.0 and `openspec-next` 0.11.3 in
+`openspec-development` 1.25.0, and core skill 0.38.24 in
 `autonomous-orchestration` 1.28.24. The `delivery-operations` bundle is 1.26.0,
 Supervisor is 1.17.0, and wiki sync is 1.19.0. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)

@@ -19,6 +19,9 @@ import { taskCompletionMatches, verifyCheckpointGrant, verifyCheckpointIdentity,
   verifyFinishIssue, verifyPublicationReadiness, verifyReviewBinding } from "./delivery-evaluation.mjs";
 export { taskCompletionMatches } from "./delivery-evaluation.mjs";
 import { verifyWaivedFindings } from "./waived-receipt.mjs";
+import { commit, externalSnapshot } from "./change-guard.mjs";
+import { externalSelection } from "./delivery-preflight.mjs";
+import { verifyEvidenceIdentity, verifyReceiptCustody, verifyReceiptReview, verifyReceiptGates } from "./delivery-evaluation.mjs";
 
 export { protectedCheckDecision } from "./external-verification.mjs";
 
@@ -241,7 +244,36 @@ export async function replayTaskGuidedFinish(request, options) {
 
 export const { replayFinishReviewProvenance, replayDirectEditCustody } = createFinishReplay({ need, same, policyContext, readFinishCheckpoint, readFinishAnchor, readFinishRemote, publication, time, protectedEvidence, gatePass, verifyFinishPrFix, verifyPrFixIntegration, integratedFinishGate, verifyGovernedImplementation, bound, sha, ancestor, closureReviewPass, verifyGovernedReview, digest, sealedObservation, path, privateRecords, retainedPath, retainedFile, text, separate, goalSnapshot, evidenceCommand, verifyRepresentation, directEditReview });
 
+// Offline closeout only. The Driver commits the returned receipt as a separate
+// child so its archive SHA never depends on the receipt's own bytes.
+export function externalFinish(input, replay = false, beforeArchive = false) {
+  const receiptBytes = replay ? readBounded(input.receipt, 1024 * 1024) : undefined;
+  const retained = replay ? parseStrictJson(receiptBytes) : input;
+  const { integrated, verified, integrationReference, review, gates } = retained;
+  const snapshot = externalSnapshot({ ...input, receiptBytes },
+    replay ? "receipt" : beforeArchive ? "integrated" : "archive");
+  const { codeRepo, codeParentSha, codeHeadSha, openspecStore, store, change, mode, base, head, plan, planDigest, archive } = snapshot;
+  const receipt = { schemaVersion: 1, change, issueUrl: input.issue, mode, codeRepo, codeParentSha, codeHeadSha,
+    openspecStore, store, base, head, plan, planDigest, archive, integrated, verified, integrationReference, review, gates };
+  need(!replay || same(receipt, retained) && (input.integrated === undefined || input.integrated === integrated) &&
+    (input.verified === undefined || input.verified === verified) &&
+    (input.receiptSha256 === undefined || sha256(receiptBytes) === input.receiptSha256),
+  "External receipt differs from verified bindings");
+  verifyEvidenceIdentity(receipt, input);
+  verifyReceiptCustody(receipt, input);
+  ancestor(codeRepo, head, commit(codeRepo, integrated));
+  ancestor(codeRepo, integrated, commit(codeRepo, verified));
+  need(verified === input.target && exactTree(codeRepo, integrated) === snapshot.tree,
+    "External integration or verified target mismatch");
+  verifyReceiptReview(receipt, snapshot, input);
+  verifyReceiptGates(receipt, snapshot, verified, undefined, snapshot);
+  if (beforeArchive) return { ...snapshot, integrated, verified };
+  return { ...snapshot, integrated, verified, receipt, receiptPath: archive + "/evidence/receipt.json",
+    ...(replay ? { receiptSha256: sha256(receiptBytes) } : {}), remoteWrites: false, profileWrites: false };
+}
+
 export async function protectedFinish(input, readiness, now = Date.now(), verifyHandover, triggerCommand) {
+  if (externalSelection(input)) return externalFinish(input, input.receipt !== undefined);
   const state = readFinishCheckpoint(input, now);
   const { checkpoint, grant, records, identity, read } = state;
   const { prs, keepWorktree, closureHead, deadline, triggerGrant: creditRef } = checkpoint;

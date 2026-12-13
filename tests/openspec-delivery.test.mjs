@@ -12,6 +12,19 @@ const read = (file) => readFile(new URL(`../${file}`, import.meta.url), "utf8");
 const deliveryScripts = "skills/software-development/openspec-delivery/scripts";
 const reviewerScripts = "skills/autonomous-ai-agents/autonomous-implementation-review/scripts";
 
+test("external store policy defaults only in the absence of a root contributor policy", async () => {
+  const { externalStorePolicy } = await import(`../${deliveryScripts}/delivery-policy.mjs`);
+  const context = { ok: true, contractInputs: {} };
+  const config = "schema: spec-driven\n";
+  assert.equal(externalStorePolicy(context, config).executionAuthorized, false);
+  assert.equal(externalStorePolicy(context, config).goalFirstOptIn, true);
+  const explicit = { ...context, contractInputs: { "AGENTS.md": "hash" } };
+  assert.throws(() => externalStorePolicy(explicit, config), /Goal-First/);
+  assert.throws(() => externalStorePolicy(context, "openspec-delivery-mode: unknown"), /Unsupported/);
+  assert.equal(externalStorePolicy({ ...explicit, goalFirstOptIn: true }, config).mode, "goal-first");
+  assert.throws(() => externalStorePolicy({ ...explicit, goalFirstOptIn: true, proofLevel: "receipt-only" }, config), /compatible/);
+});
+
 test("delivery entrypoints retain the same helper bindings", async () => {
   for (const [source, destination, names] of [
     ["evidence-retention", "adr-guard", ["stableJson", "verifyStrictGateReport", "verifyChildGatePolicy", "portableGateCommands"]],

@@ -12,8 +12,12 @@ import { createPlanningInventory, guardReceiptOptions, parseGuardArguments, veri
 import { integratedContractPolicy, goalContentPaths, goalContentDigest, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
 
 import { checkoutObservation, ignoredOutputs } from "./change-workspace.mjs";
+import { externalSelection, externalRoots, externalStoreId } from "./delivery-preflight.mjs";
+import { externalStorePolicy } from "./delivery-policy.mjs";
+import { draftGoal } from "./delivery-control.mjs";
 
-import { archivePattern, archivesIn, isRegular, verifyArchiveEdge } from "./adr-guard.mjs";
+import { archivePattern, archivesIn, isRegular, verifyArchiveEdge, checkPromotion } from "./adr-guard.mjs";
+import { capabilitySpec } from "./planning-inventory.mjs";
 import { confineAdrDraft, createAdrGuard } from "./adr-guard.mjs";
 
 import { need as requireThat, text, parseGuardTree, verifyTaskEdits,
@@ -145,8 +149,154 @@ function committedOutputHashesImpl(repo, ref, paths, maxBytes) {
   }));
 }
 
+function externalParent(o, storeHead, draft) {
+  const { repo, openspecStore: store, change, storePlan, storeParentSha } = o;
+  const codeParentSha = commit(repo, o.base ?? o.codeParentSha);
+  const parent = commit(store, storeParentSha ?? o.parent);
+  requireThat((o.parent === undefined || parent === o.parent) && (o.codeParentSha === undefined || codeParentSha === o.codeParentSha) &&
+    (!draft || storeHead === parent && storePlan === undefined && o.storeArchiveSha === undefined && o.plan === undefined),
+    "External store parent mismatch");
+  const config = committedDocument(store, parent, "openspec/config.yaml");
+  const policy = externalStorePolicy(integratedPolicyContext(store, parent, o.storeTarget ?? parent), config);
+  const storeId = externalStoreId(store, parent, committedDocument);
+  requireThat(o.storeId === undefined || o.storeId === storeId, "External store ID mismatch");
+  const identity = { codeRepo: repo, codeParentSha, openspecStore: store, storeId, storeParentSha: parent, change };
+  const prefix = root(change);
+  const parentTree = entries(store, parent);
+  requireThat(![...parentTree.keys()].some(file => file.startsWith(prefix)) && !archivesIn(parentTree, change).length,
+    "External change already exists at the store parent");
+  if (draft) {
+    clean(repo, codeParentSha, false);
+    const draft = draftPolicyContextImpl({ repo: store, change, parent, target: parent }, true);
+    requireThat(draft.changedPaths.every(file => file.startsWith(prefix) && Object.hasOwn(draft.inputs, file)),
+      "Draft exceeds external planning scope");
+    const proposal = prefix + "proposal.md";
+    const goal = draftGoal(change, proposal, readBounded(path.join(store, proposal), planningLimits.fileBytes),
+      draft, { policyRevision: parent });
+    return { ...draft, ...policy, ...identity, goal };
+  }
+  const plan = commit(store, storePlan);
+  requireThat((o.plan === undefined || o.plan === plan) && stableJson(commitParents(store, plan)) === stableJson([parent]),
+    "External plan requires the exact single store parent");
+  const approved = planning(store, plan, change, true);
+  requireThat(!approved.complete && changedFiles(store, parent, plan).every(file =>
+    file.startsWith(prefix) && Object.hasOwn(approved.inputs, file)), "Expected a planning-only external commit with open tasks");
+  const specs = planningLayout(change).specs;
+  const deltas = Object.keys(approved.inputs).filter(file => file.startsWith(specs + "/") && file.endsWith("/spec.md"));
+  requireThat(deltas.length && deltas.every(file => capabilitySpec(specs, file)), "Expected canonical external delta specs");
+  const goal = goalSnapshot(store, plan, change, parent, approved);
+  const planDigest = sha256(stableJson({ ...identity, storePlanSha: plan, goal: goal.digest, inventory: approved.digest }));
+  return { ...policy, ...identity, plan, storePlanSha: plan, planDigest, goal, approved, inputs: approved.inputs,
+    modes: approved.modes, inventory: approved.inventory };
+}
+
+export const externalDraft = scopedGit(o => externalParent(o, externalRoots(o), true));
+
+function checkCodeRange(repo, base, head, scope) {
+  ancestor(repo, base, head);
+  const history = git(repo, "rev-list", "--parents", base + ".." + head).trim().split("\n").filter(Boolean);
+  for (const edge of history) {
+    const [sha, parent] = edge.split(" ");
+    requireThat(parent && changedFiles(repo, parent, sha).every(file => safePlanningPath(file) &&
+      !/^(?:openspec|\.openspec\.yaml|_meta|AGENTS\.md)(?:\/|$)/i.test(file) && withinScope(file, scope)),
+    "Product commit outside external Goal Contract scope");
+  }
+}
+
+export const externalSnapshot = scopedGit(function externalSnapshot(o, phase = "candidate") {
+  const { repo, change, openspecStore: store, storePlan: plan } = o;
+  const storeHead = externalRoots(o);
+  clean(store, storeHead, false);
+  const context = externalParent(o, storeHead, false);
+  const { codeParentSha: base, storeParentSha, storeId, goal, planDigest, approved } = context;
+  const head = commit(repo, o.head ?? o.codeHeadSha ?? (phase === "freeze" ? base : undefined));
+  const closing = phase === "archive" || phase === "receipt";
+  const integrated = closing || phase === "integrated";
+  const target = integrated ? commit(repo, o.target) : head;
+  clean(repo, target, false);
+  requireThat((o.codeParentSha === undefined || o.codeParentSha === base) && (o.codeHeadSha === undefined || o.codeHeadSha === head) &&
+    (o.mode === undefined || o.mode === "goal-first") && (closing || o.storeArchiveSha === undefined),
+  "Conflicting external lineage selectors");
+  if (!integrated && o.target !== undefined) ancestor(repo, base, commit(repo, o.target));
+  if (phase === "freeze") requireThat(head === base && storeHead === plan, "Freeze requires unchanged code and exact store plan");
+  if (phase !== "freeze" || o["expect-plan"] !== undefined || o.planDigest !== undefined) {
+    requireThat((o["expect-plan"] ?? o.planDigest) === planDigest && (o.planDigest === undefined || o.planDigest === planDigest),
+      "Approved plan digest mismatch");
+  }
+  checkCodeRange(repo, base, head, goal.contract.scope);
+  const tree = exactTree(repo, head);
+  let progress = storeHead;
+  let archive;
+  if (integrated) {
+    ancestor(repo, head, target);
+    checkCodeRange(repo, head, target, goal.contract.scope);
+    requireThat(exactTree(repo, target) === tree, "Verified product tree differs from reviewed candidate");
+  }
+  if (closing) {
+    const archiveSha = commit(store, o.storeArchiveSha);
+    const parents = commitParents(store, archiveSha);
+    requireThat(parents.length === 1, "Expected single-parent external archive");
+    progress = parents[0];
+    const after = entries(store, archiveSha);
+    const archives = archivesIn(after, change);
+    requireThat(archives.length === 1 && ![...after.keys()].some(file => file.startsWith(root(change))),
+      "Expected one external archive and no active change");
+    archive = archives[0].slice(0, -1);
+    const before = entries(store, progress);
+    const remaining = new Map(after);
+    const specs = planningLayout(change).specs;
+    for (const file of Object.keys(approved.inputs)) {
+      const capability = capabilitySpec(specs, file);
+      if (!capability) continue;
+      const promoted = "openspec/specs/" + capability + "/spec.md";
+      checkPromotion({ capability, delta: committedDocument(store, plan, file),
+        current: committedDocument(store, archiveSha, promoted),
+        previous: before.has(promoted) ? committedDocument(store, progress, promoted) : undefined });
+      requireThat(after.get(promoted).mode === (before.get(promoted)?.mode ?? "100644"), "Unexpected promoted spec mode");
+      if (before.has(promoted)) remaining.set(promoted, before.get(promoted));
+      else remaining.delete(promoted);
+    }
+    verifyArchiveEdge(before, remaining, change, archiveSha);
+    if (phase === "archive") requireThat(storeHead === archiveSha, "Unexpected external archive head");
+    else {
+      const file = archive + "/evidence/receipt.json";
+      requireThat(stableJson(commitParents(store, storeHead)) === stableJson([archiveSha]) &&
+        stableJson(changedFiles(store, archiveSha, storeHead)) === stableJson([file]) &&
+        !after.has(file) && isRegular(entries(store, storeHead, [file]).get(file)) &&
+        o["receipt-path"] === file && o.receiptBytes.equals(runGit(store, MAX_EVIDENCE_BYTES, ["cat-file", "blob", storeHead + ":" + file])),
+      "External receipt commit or published bytes mismatch");
+    }
+  }
+  let current = approved;
+  if (progress !== plan) {
+    const tasks = root(change) + "tasks.md";
+    requireThat(stableJson(commitParents(store, progress)) === stableJson([plan]) &&
+      stableJson(changedFiles(store, plan, progress)) === stableJson([tasks]), "Expected only external native task progress");
+    current = planning(store, progress, change, true);
+    requireThat(current.complete && current.digest === approved.digest, "External planning inputs or tasks changed");
+    const before = committedDocument(store, plan, tasks);
+    verifyTaskEdits(before, committedDocument(store, progress, tasks), taskLines(before).states,
+      approved.taskStates.map(task => task.id));
+  }
+  if (integrated) requireThat(current.complete, "Incomplete external tasks");
+  const gates = goal.contract.gates;
+  requireThat(Boolean(o["gate-run"]) === Boolean(o["gate-run-sha256"]), "Provide both --gate-run and --gate-run-sha256");
+  if (o["gate-run"]) {
+    const bytes = readBounded(o["gate-run"]);
+    requireThat(sha256(bytes) === o["gate-run-sha256"] && verifyGateRun(JSON.parse(decode(bytes, "Invalid gate evidence")),
+      { implementation: repo, head, tree, mode: "goal-first", plan, planDigest, change, gates }).passed, "Invalid external gate run");
+  }
+  clean(store, storeHead, false);
+  clean(repo, target, false);
+  const binding = { storeId, storeParentSha, storePlanSha: plan, storeArchiveSha: o.storeArchiveSha ?? null, planDigest };
+  return { ok: true, change, mode: "goal-first", base, head, plan, planDigest, tree, gates, codeRepo: repo, codeParentSha: base,
+    codeHeadSha: head, openspecStore: store, store: binding, storeHead, progress, tasksComplete: current.complete,
+    ...(closing ? { archive } : {}), ...(phase === "freeze" ? { context } : {}) };
+});
+
 export const candidate = scopedGit(candidateImpl);
 function candidateImpl(o, requireCheckout = true) {
+  if (externalSelection(o)) return externalSnapshot(o);
   const { repo, change, target } = o;
   repository(repo);
   const base = commit(repo, o.base);
@@ -270,7 +420,13 @@ function fresh(repo, verified, target, change, limit) {
   requireThat(archives.length <= 1, "Duplicate canonical change archives");
   if (archives.length) requireThat(![...after.keys()].some((file) => file.startsWith(root(change))), "Both active and archived canonical change exist");
 }
-export const verifyArchive = scopedGit(verifyArchiveImpl);
+export const verifyArchive = scopedGit(async options => {
+  if (!externalSelection(options)) return verifyArchiveImpl(options);
+  const result = await receipt({ ...options, receipt: options.receiptFile, "receipt-path": options.committedReceiptPath });
+  requireThat(result.receiptSha256 === options.receiptSha256 && result.archive === options.archive &&
+    result.verified === options.verified, "External archive reference mismatch");
+  return result;
+});
 async function verifyArchiveImpl({ repo, change, verified, head, archive, receiptSha256, receiptFile, committedReceiptPath,
   issue, policyTarget, integrationReference, prFixLineage, verifyHandover, finishCheckpoint, finishRemote, directEditCustody, directClosure }) {
   repository(repo);
@@ -305,6 +461,10 @@ function receiptPath(value, change) {
   return value;
 }
 async function receipt(o, requireCheckout = true) {
+  if (externalSelection(o)) {
+    const { externalFinish } = await import("./protected-finish.mjs");
+    return externalFinish(o, true);
+  }
   const { repo, change, "receipt-path": publishedPath, directEditCustody, finishCheckpoint, finishRemote,
     prFixLineage, verifyHandover } = o;
   const record = evidence(o.receipt, [1, 2, 3]);
@@ -434,6 +594,7 @@ function commitParents(repo, ref) {
 
 export const policyContext = scopedGit(policyContextImpl);
 function policyContextImpl(o, { allowUnintegratedParent = false } = {}) {
+  if (externalSelection(o)) return externalSnapshot(o, "freeze").context;
   const { repo, target, change } = o;
   repository(repo);
   const plan = commit(repo, o.plan);
@@ -446,8 +607,9 @@ function policyContextImpl(o, { allowUnintegratedParent = false } = {}) {
   return { ...context, ...(intentDriven ? { intentDriven } : {}), change, plan, planDigest: result.digest, inputs: result.inputs, ...(context.lowTouch ? { modes: result.modes } : {}),
     inventory: result.inventory, changedPaths };
 }
-export const draftPolicyContext = scopedGit(draftPolicyContextImpl);
-function draftPolicyContextImpl(o) {
+export const draftPolicyContext = scopedGit(o => draftPolicyContextImpl(o));
+function draftPolicyContextImpl(o, externalInventory = false) {
+  if (externalSelection(o)) return externalDraft(o);
   const { repo, target, change } = o;
   const context = integratedPolicyContext(repo, o.parent, target);
   const { parent } = context;
@@ -455,7 +617,7 @@ function draftPolicyContextImpl(o) {
   requireThat(git(repo, "rev-parse", "HEAD").trim() === draftHead, "Draft checkout is not at the declared integrated parent or predecessor");
   if (o.draftHead) requireThat(policyContext({ ...o, plan: draftHead }).parent === parent,
     "Superseded plan does not share the integrated draft parent");
-  const draft = planningWorktree(repo, change, Boolean(context.lowTouch), context.intentAdr && parent, o.unattended);
+  const draft = planningWorktree(repo, change, Boolean(context.lowTouch || externalInventory), context.intentAdr && parent, o.unattended);
   const changes = git(repo, "diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", parent, "--");
   const untracked = git(repo, "ls-files", "--others", "--exclude-standard", "-z");
   const staged = git(repo, "diff", "--cached", "--name-only", "-z", "--no-renames", parent, "--");
@@ -471,6 +633,17 @@ async function main() {
   const { repo, change, parent, target, plan } = o;
   const success = (value) => print({ ok: true, ...value });
   repository(repo);
+  if (externalSelection(o)) {
+    if (command === "planning-worktree") return print(externalDraft(o));
+    if (command === "planning") return success(externalSnapshot(o, "freeze"));
+    if (command === "review") {
+      const snapshot = candidate(o);
+      const review = evidence(o.review).value;
+      verifyEvidenceReview(review, snapshot, o);
+      verifyReceiptGates({ review, gates: review.gates }, snapshot, snapshot.head, undefined, snapshot);
+      return success(snapshot);
+    }
+  }
   if (command === "planning-worktree") {
     requireThat(Boolean(parent) === Boolean(target), "Provide both draft parent and integrated target");
     const policy = parent && integratedPolicyContext(repo, parent, target);

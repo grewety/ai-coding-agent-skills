@@ -9,6 +9,7 @@ import { retirementInventory } from "./change-workspace.mjs";
 import { git as guardedGit, gitEnvironment } from "./git-environment.mjs";
 import { readBounded, readJson, scopedPath, sha256, verifyRepresentation } from "./evidence-retention.mjs";
 import { repository, commit, committedDocument } from "./change-guard.mjs";
+import { externalSelection, externalRoots } from "./delivery-preflight.mjs";
 import { capabilitySpec, planningLayout } from "./planning-inventory.mjs";
 import { captureCommand } from "./evidence-cli.mjs";
 import { archivePromotionState, checkPromotion, specIdentity } from "./adr-guard.mjs";
@@ -95,7 +96,15 @@ function archiveSpecTree(root) {
   return JSON.stringify(visit(root));
 }
 
-export async function archiveChange({ repo, change, base, promotionBase }, run = captureCommand) {
+export async function archiveChange(input, run = captureCommand) {
+  if (externalSelection(input)) {
+    const { externalFinish } = await import("./protected-finish.mjs");
+    const snapshot = externalFinish(input, false, true);
+    const result = await archiveChange({ repo: snapshot.openspecStore, change: snapshot.change,
+      base: snapshot.progress, promotionBase: snapshot.store.storeParentSha }, run);
+    return { ...result, store: snapshot.store, codeRepo: snapshot.codeRepo, codeHeadSha: snapshot.head };
+  }
+  const { repo, change, base, promotionBase } = input;
   repository(scopedPath(repo));
   const { directory, specs } = planningLayout(change);
   const assertClean = () => {
@@ -176,10 +185,16 @@ export async function archiveChange({ repo, change, base, promotionBase }, run =
   return { ok: true, change, base, skipSpecs, stamped, archive: `openspec/changes/archive/${archived}` };
 }
 
-export function repositoryRecords({ repo, project, change, configRoot, recordsRoot, cacheRoot, hostConfig }) {
+export function repositoryRecords(input) {
+  const { repo, project, change, configRoot, recordsRoot, cacheRoot, hostConfig } = input;
+  if (externalSelection(input)) externalRoots(input);
   const primary = git(repo, "worktree", "list", "--porcelain", "-z").split("\0")[0].slice("worktree ".length);
   const layout = resolveRecordsLayout({ repo, project: project ?? path.basename(primary), change,
     configRoot, recordsRoot, cacheRoot, hostConfig });
+  if (externalSelection(input)) {
+    need([layout.config, layout.state, layout.hostConfig, layout.cache, input.output].filter(Boolean)
+      .every(item => disjoint(input.openspecStore, item)), "External store overlaps delivery records");
+  }
   for (const root of [layout.config, layout.state, layout.cache]) recordsPath(root);
   const checkoutRoots = git(repo, "worktree", "list", "--porcelain", "-z").split("\0")
     .filter((line) => line.startsWith("worktree ")).map((line) => path.normalize(line.slice(9)));
@@ -290,6 +305,7 @@ function quarantineAge(file, match) {
 }
 
 export function pruneRecords({ repo, target, ttlDays = 7, dryRun = false, ...input }, now = Date.now()) {
+  need(!externalSelection(input), "Preserve external records pending independent shipment verification");
   need(typeof dryRun === "boolean" && Number.isSafeInteger(ttlDays) && ttlDays > 0 && ttlDays <= 36500, "Invalid TTL or dry-run option");
   need(recordsPath(repo) && realpathSync(git(repo, "rev-parse", "--show-toplevel")) === repo, "Prune requires a canonical checkout root");
   need(!git(repo, "for-each-ref", "--format=%(refname)", "refs/replace/") &&
@@ -435,6 +451,7 @@ export async function runDeliveryCli(deliveryCommand, argv) {
     const watchCommand = command === "pr-watch";
     const pathOptions = ["repo", "target", "project", "change", "config-root", "records-root", "cache-root", "host-config", "ttl-days"];
     const { values } = parseArgs({ args, options: { input: { type: "string", multiple: true }, json: { type: "boolean" },
+      "openspec-store": { type: "string", multiple: true }, "store-plan": { type: "string", multiple: true },
       "settle-all": { type: "boolean" }, ...(watchCommand ? { repo: { type: "string", multiple: true }, help: { type: "boolean" } } : {}),
       ...(recordsCommand ? { "dry-run": { type: "boolean" },
         ...Object.fromEntries(pathOptions.map((key) => [key, { type: "string" }])) } : {}) } });
@@ -447,6 +464,13 @@ export async function runDeliveryCli(deliveryCommand, argv) {
     need(values.input ? values.input.length === 1 : recordsCommand, "Expected one --input JSON file");
     need(!values["settle-all"] || command === "pr-watch", "--settle-all is only valid for pr-watch");
     const input = values.input ? readJson(values.input[0]) : {};
+    for (const [option, key] of [["openspec-store", "openspecStore"], ["store-plan", "storePlan"]]) {
+      const selection = values[option];
+      if (!selection) continue;
+      need(selection.length === 1 && selection[0] && (input[key] === undefined || input[key] === selection[0]),
+        "Conflicting external store selection");
+      input[key] = selection[0];
+    }
     if (watchCommand && values.repo) {
       const [repository] = values.repo;
       need(values.repo.length === 1 && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) &&
