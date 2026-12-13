@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { checkPromotion } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 import { checkModifiedSpecSemantics } from "../scripts/spec-semantic-lint.mjs";
 import { projectSpec } from "../scripts/project-openspec-spec.mjs";
+import { checkArchiveProjection } from "../scripts/check-candidate-contracts.mjs";
 import { validateMetadata } from "../scripts/validate-openspec-metadata.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -787,16 +788,30 @@ test("OpenSpec 2.4 nested retirement needs explicit authority after all operatio
   await writeFile(path.join(repo, "openspec/specs", capability, "spec.md"), current);
   await writeFile(path.join(active, "specs", capability, "spec.md"), delta);
   const failure = /Removing all requirements requires retire_capabilities: true/;
-  assert.throws(() => projectSpec(current, delta, change, capability), failure);
+  const checkProjection = () => {
+    const records = [];
+    checkArchiveProjection(repo, { record: row => records.push(row), fail: assert.fail, warn: assert.fail },
+      (root, file) => readFileSync(path.join(root, file), "utf8"));
+    assert.deepEqual(records, [{ change, spec: "openspec/specs/nested/example/spec.md",
+      currentBytes: Buffer.byteLength(current), projectedBytes: 0 }]);
+  };
+  checkProjection();
+  assert.throws(() => projectSpec(current, delta, change, capability, { retireCapabilities: false }), failure);
   await assert.rejects(validateMetadata({ root: repo }), failure);
   const config = path.join(active, ".openspec.yaml");
   await writeFile(config, "schema: spec-driven\nretire_capabilities: false");
+  checkProjection();
   await assert.rejects(validateMetadata({ root: repo }), failure);
   await writeFile(config, "schema: spec-driven\nretire_capabilities: true");
+  checkProjection();
   await validateMetadata({ root: repo });
   const retired = projectSpec(current, delta, change, capability, { retireCapabilities: true });
   assert.equal(retired, "");
   assert.equal(Buffer.byteLength(retired), 0);
+  const empty = "## Requirements\n";
+  assert.equal(projectSpec(empty, delta, change, capability, { retireCapabilities: false }), empty);
+  assert.throws(() => projectSpec(undefined, delta, change, capability, { retireCapabilities: true }),
+    /New capability delta adds no requirements: nested\/example/);
   const add = "## ADDED Requirements\n### Requirement: Replacement\nNew\n";
   assert.match(projectSpec(current, delta + add, change, capability), /Requirement: Replacement/);
   assert.match(projectSpec(undefined, add, change, capability), /# nested\/example Specification/);

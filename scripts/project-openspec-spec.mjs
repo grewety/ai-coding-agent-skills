@@ -32,7 +32,7 @@ const requirementBlocks = lines => markdownBlocks(lines, /^###[ \t]*Requirement:
 const requirementText = block => [block.header, rawMarkdown(block.lines)].join("\n").trimEnd();
 
 // A retired capability has no archive file and contributes zero projected bytes.
-export function projectSpec(current, delta, change, capability, { retireCapabilities = false } = {}) {
+export function projectSpec(current, delta, change, capability, options) {
   const incoming = sections(delta);
   const operation = name => incoming.filter(section => section.name?.toLowerCase() === name);
   const purpose = rawMarkdown(operation("purpose")[0]?.lines ?? []).trim() ||
@@ -95,11 +95,13 @@ export function projectSpec(current, delta, change, capability, { retireCapabili
       }
     }
   }
+  if (!changed) return baseline;
   if (!order.length) {
-    if (retireCapabilities !== true) throw new Error("Removing all requirements requires retire_capabilities: true");
+    if (current === undefined) throw new Error("New capability delta adds no requirements: " + capability);
+    // Archive sizing omits policy. Active metadata validation always supplies a boolean.
+    if (options?.retireCapabilities === false) throw new Error("Removing all requirements requires retire_capabilities: true");
     return "";
   }
-  if (!changed) return baseline;
   const joinSections = blocks => blocks.map(({ header, lines }) => [header, rawMarkdown(lines)].filter(Boolean).join("\n")).join("\n");
   const output = [
     joinSections(existing.slice(0, requirementsIndex)).trimEnd(),

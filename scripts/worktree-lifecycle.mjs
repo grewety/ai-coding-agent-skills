@@ -307,15 +307,25 @@ function bindingFile(project) {
   return file;
 }
 
-async function readBinding(paths, project, file) {
+async function readBinding(project, file) {
   const { readClosed } = await handoff();
   const { parseDocument } = await import("yaml");
-  const doc = parseDocument(new TextDecoder("utf-8", { fatal: true }).decode(await readClosed(file, bindingLimit)));
+  const bytes = await readClosed(file, bindingLimit);
+  const doc = parseDocument(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   if (doc.errors.length || doc.warnings.length) throw new Error("Invalid store binding YAML");
   const data = doc.toJS({ maxAliasCount: 0 });
   if (![data?.store, data?.project, data?.path].every(value => typeof value === "string" && value.trim()) ||
       data.version !== undefined && data.version !== 1) throw new Error("Invalid store binding");
-  if (data.project !== realpathSync.native(project)) throw new Error("Store binding project mismatch");
+  if (!path.isAbsolute(data.project) || data.project.split(windows ? /[\\/]/ : "/").includes("..") ||
+      !checkedPath(data.project).isDirectory() || !samePath(realpathSync.native(data.project), realpathSync.native(project)) ||
+      directoryIdentity(data.project) !== directoryIdentity(project)) {
+    throw new Error("Store binding project mismatch");
+  }
+  return { data, bytes };
+}
+
+async function sourceBinding(paths, file) {
+  const { data } = await readBinding(paths.repo, file);
   const store = data.path;
   if (!path.isAbsolute(store) || store !== path.resolve(store) || !checkedPath(store).isDirectory() ||
       store !== realpathSync.native(store) ||
@@ -349,17 +359,30 @@ async function bindingCleanup(paths, file) {
     if (!info.isFile() || info.nlink !== 1n) throw new Error("Unexpected local store binding entry");
     return [name, removalIdentity(info)];
   }));
-  const binding = await readBinding(paths, worktree, file);
-  const { readClosed } = await handoff();
+  const { data: binding, bytes } = await readBinding(worktree, file);
+  const { readClosed, writeClosed } = await handoff();
+  const ignoreBytes = await readClosed(ignore, 2);
   if (binding.version !== 1 || Object.keys(binding).length !== 4 ||
-      readdirSync(local).length !== 2 || !(await readClosed(ignore, 2)).equals(Buffer.from("*\n"))) {
+      readdirSync(local).length !== 2 || !ignoreBytes.equals(Buffer.from("*\n"))) {
     throw new Error("Unexpected local store binding contents");
   }
   if (git(worktree, "ls-files", "-z", "--", localDirectory) ||
       git(worktree, "ls-tree", "-z", "HEAD", "--", localDirectory)) {
     throw new Error("Local store binding is tracked");
   }
-  return inventory => {
+  const removed = new Map();
+  const root = removalIdentity(checkedPath(worktree, { bigint: true }));
+  async function restore() {
+    if (!removed.size || !exists(worktree)) return;
+    if (removalIdentity(checkedPath(worktree, { bigint: true })) !== root) {
+      throw new Error("Worktree root changed before binding restoration");
+    }
+    for (const directory of [path.dirname(local), local]) {
+      if (!checkedPath(directory, { allowMissing: true })) mkdirSync(directory, { mode: 0o700 });
+    }
+    for (const [name, content] of [...removed].reverse()) await writeClosed(name, content);
+  }
+  function unlinkBinding(inventory) {
     if (pair.some(name => inventory.get(name) !== snapshot.get(name)) || readdirSync(local).length !== 2) {
       throw new Error("Local store binding changed before retirement");
     }
@@ -368,6 +391,7 @@ async function bindingCleanup(paths, file) {
         throw new Error("Local store binding changed before unlink");
       }
       unlinkSync(name);
+      removed.set(name, name === file ? bytes : ignoreBytes);
       inventory.delete(name);
     }
     for (const directory of [local, path.dirname(local)]) {
@@ -378,7 +402,8 @@ async function bindingCleanup(paths, file) {
       rmdirSync(directory);
       inventory.delete(directory);
     }
-  };
+  }
+  return { unlinkBinding, restore };
 }
 
 // Keep unbound calls synchronous and load YAML and closed I/O only for dedicated stores.
@@ -386,7 +411,7 @@ export function createWorktree(options) {
   const paths = lifecyclePaths(options.repo, options.worktree, true);
   const file = bindingFile(paths.repo);
   if (!file) return createCheckout(options, paths);
-  return readBinding(paths, paths.repo, file).then(binding => createCheckout(options, paths, binding));
+  return sourceBinding(paths, file).then(binding => createCheckout(options, paths, binding));
 }
 
 function createCheckout({
@@ -444,7 +469,21 @@ function createCheckout({
   };
   if (!binding) return finish();
   linkedBranch(paths, branch);
-  return propagateBinding(paths, binding).then(finish);
+  return propagateBinding(paths, binding).then(finish, error => {
+    let status = "worktree removal failed";
+    try {
+      linkedBranch(paths, branch);
+      if (git(worktree, "rev-parse", "HEAD").trimEnd() !== commit) throw new Error("Branch moved");
+      clean(worktree);
+      git(repo, "worktree", "remove", "--", worktree);
+      status = "worktree removed, branch cleanup failed";
+      git(repo, "update-ref", "-d", `refs/heads/${branch}`, commit);
+    } catch (rollback) {
+      throw new Error(`${error.message}. Rollback for ${worktree} (${branch}): ${status}: ${rollback.message}`,
+        { cause: error });
+    }
+    throw error;
+  });
 }
 
 function packageWitness(target, allowMissing = false) {
@@ -456,7 +495,7 @@ function packageWitness(target, allowMissing = false) {
   return { dev: info.dev, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs };
 }
 
-function dependencyDirectoryIdentity(target) {
+function directoryIdentity(target) {
   if (!target) return null;
   const { dev, ino } = checkedPath(target, { bigint: true });
   return `${dev}:${ino}`;
@@ -579,7 +618,18 @@ export function retireWorktree({
   const finish = cleanup => retireCheckout(paths, { branch, skipFf, deleting, forceBranch, removeCopiedNodeModules,
     unlink, remove, removeDirectory, wait, hook, cleanup });
   const file = bindingFile(worktree);
-  return file ? bindingCleanup(paths, file).then(finish) : finish();
+  if (!file) return finish();
+  return bindingCleanup(paths, file).then(async cleanup => {
+    try {
+      return finish(cleanup);
+    } catch (error) {
+      try { await cleanup.restore(); }
+      catch (restore) {
+        throw new Error(`${error.message}. Store binding restoration failed: ${restore.message}`, { cause: error });
+      }
+      throw error;
+    }
+  });
 }
 
 function retireCheckout(paths, { branch, skipFf, deleting, forceBranch, removeCopiedNodeModules,
@@ -609,7 +659,7 @@ function retireCheckout(paths, { branch, skipFf, deleting, forceBranch, removeCo
     throw new Error("Worktree node_modules does not point to the primary dependency directory");
   }
   const before = packageWitness(target, copied);
-  const primaryDirectoryBefore = copied && !before && dependencyDirectoryIdentity(target);
+  const primaryDirectoryBefore = copied && !before && directoryIdentity(target);
   const remoteMain = "refs/remotes/origin/main";
   const primaryMain = "refs/heads/main";
   const useRemote = !skipFf && git(repo, "remote").split(/\r?\n/).includes("origin") && hasRef(repo, remoteMain);
@@ -623,14 +673,14 @@ function retireCheckout(paths, { branch, skipFf, deleting, forceBranch, removeCo
   const inventory = new Map([[worktree, removalIdentity(checkedPath(worktree, { bigint: true }))]]);
   checkRemovalTree(worktree, { link: copied ? null : link, worktree, copiedRoot: copied ? link : null, containedLinks, inventory });
   if (cleanup) {
-    cleanup(inventory);
+    cleanup.unlinkBinding(inventory);
     clean(worktree, Boolean(info));
   }
   if (copied) {
     for (const file of containedLinks) unlinkSync(file);
     if (!checkedPath(link).isDirectory()) throw new Error("Worktree node_modules changed before removal");
     rmSync(link, { recursive: true, maxRetries: 6, retryDelay: 50 });
-    if (primaryDirectoryBefore && primaryDirectoryBefore !== dependencyDirectoryIdentity(dependencyDirectory(repo))) {
+    if (primaryDirectoryBefore && primaryDirectoryBefore !== directoryIdentity(dependencyDirectory(repo))) {
       throw new Error("Primary node_modules identity changed during copied dependency cleanup");
     }
   } else if (info) unlink(link);

@@ -1208,6 +1208,55 @@ function boundFixture(t) {
   return { repo, worktree, store, binding, file, create };
 }
 
+test("dedicated store accepts equivalent project spelling and retires without the store", t => {
+  const { repo, worktree, store, binding, file, create } = boundFixture(t);
+  const project = process.platform === "win32"
+    ? repo.replaceAll("\\", "/").replace(/^\w:/, drive => drive.toLowerCase())
+    : repo + "/.";
+  fs.writeFileSync(file, JSON.stringify({ ...binding, project }));
+  assert.equal(create().propagatedStoreBinding, true);
+  fs.rmdirSync(store);
+  assert.equal(lifecycle(repo, worktree, "retire").ok, true);
+  assert.equal(fs.existsSync(worktree), false);
+});
+
+test("failed Git removal restores the exact local store files", async t => {
+  const { retireWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const { repo, worktree, create } = boundFixture(t);
+  create();
+  const local = path.join(worktree, "openspec", ".local");
+  const files = ["store-checkout.yaml", ".gitignore"].map(name => path.join(local, name));
+  fs.appendFileSync(files[0], "# preserve this comment\n");
+  const bytes = files.map(file => fs.readFileSync(file));
+  await assert.rejects(retireWorktree({ repo, worktree, remove() {
+    for (const file of files) assert.equal(fs.existsSync(file), false);
+    throw new Error("simulated Git refusal");
+  } }), /simulated Git refusal/);
+  assert.deepEqual(files.map(file => fs.readFileSync(file)), bytes);
+  assert.equal(lifecycle(repo, worktree, "retire").ok, true);
+});
+
+test("failed store propagation rolls back the new checkout and branch", async t => {
+  const { createWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const { repo, worktree } = boundFixture(t);
+  const mkdir = fs.mkdirSync;
+  try {
+    fs.mkdirSync = (directory, ...args) => {
+      if (directory === path.join(worktree, "openspec", ".local")) throw new Error("binding mkdir failed");
+      return mkdir(directory, ...args);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(createWorktree({ repo, worktree, branch: "topic", linkNodeModules: false }),
+      /binding mkdir failed/);
+  } finally {
+    fs.mkdirSync = mkdir;
+    syncBuiltinESMExports();
+  }
+  assert.equal(fs.existsSync(worktree), false);
+  assert.equal(git(repo, "branch", "--list", "topic"), "");
+  assert.equal(git(repo, "worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
+});
+
 test("dedicated store follows the linked project and retirement preserves foreign state", async t => {
   const { parse } = await import("yaml");
   const { repo, worktree, store, binding, file, create } = boundFixture(t);
@@ -1223,6 +1272,7 @@ test("dedicated store follows the linked project and retirement preserves foreig
   fs.writeFileSync(dirty, "pending");
   assert.throws(retire, /must be clean/);
   assert.equal(fs.readFileSync(linked, "utf8"), linkedBytes);
+  assert.equal(fs.readFileSync(path.join(local, ".gitignore"), "utf8"), "*\n");
   fs.unlinkSync(dirty);
   const ignore = path.join(local, ".gitignore");
   fs.writeFileSync(ignore, "!\n");

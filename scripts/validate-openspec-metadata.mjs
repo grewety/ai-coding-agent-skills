@@ -264,7 +264,8 @@ export async function validateMetadata({ root = defaultRoot, requireIssue = fals
     if (!current) continue;
     const { projectSpec } = await import("./project-openspec-spec.mjs");
     try {
-      projectSpec(current, source, change, capability, { retireCapabilities: changes.get(change)?.retire_capabilities });
+      const retireCapabilities = changes.get(change)?.retire_capabilities;
+      projectSpec(current, source, change, capability, { retireCapabilities: Boolean(retireCapabilities) });
     } catch (error) {
       throw new Error(`${relative}: ${error.message}`, { cause: error });
     }
