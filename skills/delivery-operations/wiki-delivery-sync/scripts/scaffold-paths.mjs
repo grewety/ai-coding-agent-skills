@@ -303,24 +303,33 @@ export function configFields(source, health) {
       const selected = ["presets", "lifecycle"].includes(key);
       const placement = ["skillsScope", "githubCopilot"].includes(key);
       if (health === "placement") keep = placement;
-      else if (planning) keep = selected || placement || key === "operations";
+      else if (health === "operations") keep = key === "operations";
+      else if (planning) keep = selected;
       else keep = key === "store" || (health && key === "references");
       if (health === true && (selected || ["context", "rules", "operations"].includes(key))) rows.push(key + ":");
     } else if (!found) throw new Error("Invalid top-level indentation");
-    if (keep) rows.push(line);
+    if (!keep) continue;
+    // Only guidance can be a list in a valid operations mapping. Treat plain
+    // prose containing a colon as text without relaxing lifecycle parsing.
+    const prose = health === "operations" && /^( +- +)([^\s"'[{!&*|>].*?: .*)$/.exec(line);
+    rows.push(prose ? prose[1] + JSON.stringify(prose[2]) : line);
   }
   return parseConfig(rows.join("\n"));
 }
 
-export function readConfig(root, health = false) {
+export function readConfigSource(root) {
   for (const name of ["openspec/config.yaml", "openspec/config.yml"]) {
     const file = safeTarget(root, name);
     const info = nodeInfo(file);
     if (!info) continue;
     if (!info.isFile() || info.size > 1048576) throw new Error("Unsafe OpenSpec config");
-    return configFields(readText(file), health);
+    return readText(file);
   }
-  return {};
+  return "";
+}
+
+export function readConfig(root, health = false) {
+  return configFields(readConfigSource(root), health);
 }
 
 function declaration(value, pointer) {

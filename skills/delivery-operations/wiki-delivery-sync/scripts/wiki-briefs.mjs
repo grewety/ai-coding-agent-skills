@@ -6,7 +6,7 @@ import {
   moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, sha256Hex, todayUtc, ulidPattern,
   upsertField, validCalendarDate, validChangeId,
 } from "./lib.mjs";
-import { configFields, nodeInfo, parseConfig, projectSettings, readBindings, readConfig, safeTarget } from "./scaffold-paths.mjs";
+import { configFields, nodeInfo, parseConfig, projectSettings, readBindings, readConfig, readConfigSource, safeTarget } from "./scaffold-paths.mjs";
 import { claimProjectConfigured, checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
@@ -719,15 +719,10 @@ export function inspectPlanning(root, profile = {}, binding = {}) {
   const names = new Set();
   const issues = [];
   const summary = { status: "unconfigured", lifecycle_sha256: null, auto_triggers: [], issues };
+  let source;
   try {
-    const config = readConfig(root, "planning");
-    const { presets = [], lifecycle } = config;
-    const settings = projectSettings(config);
-    if (binding.repository_root && binding.repository_root !== root) {
-      const { skillsScope, githubCopilot } = readConfig(binding.repository_root, "placement");
-      settings.skillsScope = projectSettings({ skillsScope, githubCopilot }).skillsScope;
-    }
-    Object.assign(summary, settings);
+    source = readConfigSource(root);
+    const { presets = [], lifecycle } = configFields(source, "planning");
     const { blocks, uninspected } = presetBlocks(root, presets, names, issues);
     if (lifecycle !== undefined) blocks.push(lifecycle);
     if (lifecycle !== undefined || presets.length) {
@@ -757,6 +752,23 @@ export function inspectPlanning(root, profile = {}, binding = {}) {
   } catch (error) {
     summary.status = "invalid";
     issues.push(/^Invalid |^Duplicate |^Unsafe local/.test(error.message) ? error.message : "Invalid lifecycle or presets YAML");
+  }
+  if (source !== undefined) {
+    try {
+      const { operations } = configFields(source, "operations");
+      summary.operations = projectSettings({ operations }).operations;
+    } catch (error) {
+      summary.status = "invalid";
+      issues.push(/^Invalid operations/.test(error.message) ? error.message : "Invalid operations YAML");
+    }
+    try {
+      const { skillsScope, githubCopilot } = binding.repository_root && binding.repository_root !== root
+        ? readConfig(binding.repository_root, "placement") : configFields(source, "placement");
+      summary.skillsScope = projectSettings({ skillsScope, githubCopilot }).skillsScope;
+    } catch (error) {
+      summary.status = "invalid";
+      issues.push(/^Invalid (skillsScope|githubCopilot)/.test(error.message) ? error.message : "Invalid skill placement YAML");
+    }
   }
   const findings = [...issues];
   try { inspectChanges(root, names, findings); }

@@ -664,6 +664,22 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     const pin = { trusted_lifecycle_sha256: summary.lifecycle_sha256 };
     assert.deepEqual(inspectPlanning(repo, {}, pin).findings, []);
     assert.deepEqual(inspectPlanning(repo, pin, { lifecycle_policy: "hold" }).findings, summary.issues);
+    const guidance = "operations:\n  archive:\n    guidance:\n      - Before archiving: run npm test";
+    await config(guidance + "\n" + source);
+    const clean = inspectPlanning(repo, {}, pin);
+    assert.deepEqual(clean.findings, []);
+    assert.deepEqual(clean.lifecycle.operations, ["archive"]);
+    assert.equal(clean.lifecycle.lifecycle_sha256, summary.lifecycle_sha256);
+    assert.deepEqual(clean.lifecycle.auto_triggers, summary.auto_triggers);
+    for (const bad of ["skillsScope: local", "githubCopilot: { cloudAgent: 1 }", "operations: []",
+      "operations: { other: {} }", "operations: { apply: { guidance: text } }", "operations: ["]) {
+      await config(bad + "\n" + source);
+      const invalid = inspectPlanning(repo, {}, pin).lifecycle;
+      assert.equal(invalid.status, "invalid", bad);
+      assert.match(invalid.issues.join(), /Invalid/);
+      assert.equal(invalid.lifecycle_sha256, summary.lifecycle_sha256, bad);
+      assert.deepEqual(invalid.auto_triggers, summary.auto_triggers, bad);
+    }
     await config(source.replace("build", "tests"));
     assert.match(inspectPlanning(repo, pin).findings.join(), /untrusted/);
     for (const bad of [source + "\nlifecycle: {}", source.replace("verify:", "verify: &unsafe"),
@@ -946,7 +962,9 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     await write(store, "openspec/config.yml", "references: [fork-one, { id: missing, remote: https://example.invalid }]");
     verify(/Unavailable OpenSpec reference: missing/);
     await write(store, "openspec/config.yml", [
-      "skillsScope: global", "operations: { archive: {}, apply: { guidance: [Review] } }",
+      "skillsScope: ignored-in-store", "githubCopilot: { cloudAgent: ignored }",
+      "operations:", "  apply: { guidance: [Review] }", "  archive:", "    guidance:",
+      "      - Before archiving: run npm test",
       "lifecycle:", "  actions: { check: { instructions: Review } }",
       "  triggers: [{ on: custom.review, action: check, mode: auto }]",
     ].join("\n"));
@@ -961,6 +979,8 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
       assert.deepEqual(result.operations, ["apply", "archive"]);
     }
     assert.equal(lifecycle.lifecycle_sha256, summary.lifecycle_sha256);
+    assert.equal(summary.status, "ok");
+    assert.deepEqual(summary.auto_triggers, lifecycle.auto_triggers);
     assert.deepEqual(lifecycle.auto_triggers, [{ on: "custom.review", action: "check", mode: "auto" }]);
     const { renderOverview } = await loadWiki("wiki-env-probe");
     assert.ok(renderOverview(probe).includes("alpha lifecycle ok, SHA-256 " + summary.lifecycle_sha256 + ", automatic triggers 1."));
