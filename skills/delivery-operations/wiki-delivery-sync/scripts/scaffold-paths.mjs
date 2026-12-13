@@ -180,7 +180,7 @@ export function parseConfig(source) {
     }).join("\n");
     if (marker[0] === ">") body = body.replace(/(\S)\n(?=\S)/g, "$1 ");
     if (marker[1] === "+") return body + (rows[index] ? "\n" : "");
-    return body.trimEnd() + (marker[1] === "-" ? "" : "\n");
+    return body.trimEnd() + (marker[1] === "-" || (!rows[index] && !/\n$/.test(source)) ? "" : "\n");
   }
   const rows = [];
   let literalIndent = -1;

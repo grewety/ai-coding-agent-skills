@@ -719,8 +719,9 @@ export function inspectPlanning(root, profile = {}, binding = {}) {
       for (const block of blocks) collectLifecycle(block, actions, triggers);
       const ordered = Object.fromEntries(Object.keys(actions).sort().map(id => [id, actions[id]]));
       summary.status = "ok";
-      const links = presets.map(({ repo, sha, path, use }) =>
-        repo ? { repo, sha, use: [...use] } : { path, use: [...use] });
+      const links = presets.map(({ repo, sha, path: dir, use }) => repo
+        ? { repo: repo.trim(), sha: sha.toLowerCase(), use: [...use] }
+        : { path: dir.trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "") || ".", use: [...use] });
       summary.lifecycle_sha256 = sha256Hex(JSON.stringify({
         ...(links.length && { presets: links }), actions: ordered, triggers,
       }));

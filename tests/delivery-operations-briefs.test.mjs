@@ -655,6 +655,7 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     assert.equal(summary.auto_triggers.length, 1);
     assert.match(summary.issues.join(), /untrusted mode: auto/);
     const { parseConfig } = await loadWiki("scaffold-paths");
+    assert.equal(parseConfig("text: |\n  Review").text, "Review");
     for (const [marker, ending] of [["|", "\n"], ["|-", ""], ["|+", "\n\n\n"]]) {
       assert.equal(parseConfig("text: " + marker + "\n  Review\n\n\nnext: yes").text, "Review" + ending);
     }
@@ -676,8 +677,11 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     await write(repo, "openspec/packs/presets/demo.yaml", source);
     const remote = sha => "{ repo: org/repo, sha: " + sha.repeat(40) + ", use: [remote] }";
     await config("presets: [{ path: packs, use: [demo] }, " + remote("a") + "]");
-    assert.notEqual(inspect().lifecycle_sha256, summary.lifecycle_sha256);
+    const linked = inspect().lifecycle_sha256;
+    assert.notEqual(linked, summary.lifecycle_sha256);
     assert.equal(inspect().auto_triggers.length, 1);
+    await config("presets: [{ path: ./packs/, use: [demo] }, " + remote("A") + "]");
+    assert.equal(inspect().lifecycle_sha256, linked);
     const trusted = { lifecycle_policy: "trusted" };
     const repin = () => ({ ...trusted, trusted_lifecycle_sha256: inspect().lifecycle_sha256 });
     await config("presets: [" + remote("a") + "]");
