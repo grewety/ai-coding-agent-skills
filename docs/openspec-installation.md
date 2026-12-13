@@ -1,7 +1,6 @@
-# Install the upstream OpenSpec prerequisites
+# OpenSpec prerequisite contracts
 
-This is the prerequisite guide for the [OpenSpec SDLC](openspec-workflow.md), not
-an installer or permission to execute a change. Complete four separate steps:
+Follow [installation](../docs-lab/start/installation.md#add-upstream-workflows) for setup. The [OpenSpec SDLC](openspec-workflow.md) requires four independent checks.
 
 1. Make OpenSpec CLI **2.4.1** available through its npm package on Node
    **22.20.0+**, with Git, in the actual execution host. A Desktop account upload
@@ -159,11 +158,7 @@ and `openspec store --help` before proposing configuration changes.
   a second task list. The Driver alone writes Git and the repository's native
   `tasks.md`.
 
-For a read-only update preview, run `openspec update --dry-run --json`.
-Inspect `changes`, `notes` and `failures`. The boolean `asks` tells automation
-whether an interactive update would prompt, even if no files would change.
-Stop unattended updates on failures, missing or invalid fields, or `asks: true`.
-A false value grants no permission to update.
+For the preview contract see [project settings](#openspec-241-project-settings). Inspect `changes`, `notes` and `failures` even for an empty update. The boolean `asks` indicates whether a prompt would appear.
 
 ## OpenSpec 2.4.1 project settings
 
@@ -186,22 +181,7 @@ Inspect `globalSkills.changes` when present. An `edit` of `edited` or
 `unknown` requires review even with `asks: false`. Preserve the files and
 show the affected paths and overwrite risk. A preview grants no writes.
 
-Example for a project with local planning files, following the
-[2.4.1 release](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.4.1).
-
-```yaml
-schema: spec-driven
-skillsScope: project
-githubCopilot: { cloudAgent: false }
-context: Keep installation offline.
-rules:
-  proposal: [Describe compatibility risks.]
-operations:
-  apply:
-    guidance: [Run scoped tests.]
-  archive:
-    guidance: [Verify the integrated revision.]
-```
+See the [project configuration example](../docs-lab/customize/project-config.md#set-the-defaults) and the [2.4.1 release](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.4.1).
 
 ## CLI and release alignment
 

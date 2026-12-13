@@ -18,6 +18,57 @@ const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
 const guide = file => readFile(new URL("../" + file, import.meta.url), "utf8");
 
+test("published intake and scheduling separate observations from grants", async () => {
+  const supervision = await guide("docs-lab/guides/release-train-supervision.md");
+  for (const token of ["trusted_approvers", "wave:approved", "/wave-approve", "wave:hold", "/hold",
+    "source_issue_sha256", "pull requests", "Decision Gate", "Refinery"]) assert.ok(supervision.includes(token), token);
+  const wiki = await guide("docs-lab/multi-repo/delivery-wiki-and-skills.md");
+  for (const host of ["Orca AutomationService", "POSIX cron", "systemd", "Windows Task Scheduler", "Hermes cron"])
+    assert.ok(wiki.includes(host), host);
+  const cli = await guide("docs-lab/reference/cli.md");
+  for (const command of ["issue-intake", "heartbeat", "portfolio-digest"])
+    assert.ok(cli.includes("node scripts/wiki.mjs " + command + " "), command);
+});
+
+test("site explains host isolation, discovery, planning and recovery", async () => {
+  for (const [page, terms] of [
+    ["customize/reviewer-and-worker-backends", ["Hindsight", "/mcp/<repo-slug>/", "wiki-shared", "HINDSIGHT_API_KEY",
+      "auto_recall", "auto_retain", "_meta/local.md", "private records", "memory access and ingestion",
+      "Drivers and Reviewers no memory mounts", "external MCP", "node PACKAGE/scripts/detect-agents.mjs",
+      "setup.mjs REQUEST.json --confirm PREVIEW_SHA256"]],
+    ["customize/project-config", ["githubCopilot", "skillsScope", "presets", "lifecycle", "Dataview", "github_issue"]],
+    ["reference/supported-tools", ["skills.sh", "SkillsLLM", "plugin.json", "Kilo", "Pi"]],
+    ["start/installation", ["openspec install", "detect-agents.mjs", "setup.mjs"]],
+    ["guides/planning-and-delivery", ["propose-to-freeze", "propose-to-finish-ready"]],
+    ["help/troubleshooting", ["ADR 005", "prune", "receipt", "timeout"]]
+  ]) {
+    const source = await guide("docs-lab/" + page + ".md");
+    for (const term of terms) assert.ok(source.includes(term), page + " needs " + term);
+  }
+});
+
+test("repository entry points route walkthroughs to the owning site page", async () => {
+  for (const [file, page] of Object.entries({
+    "getting-started": "start/quickstart",
+    "openspec-operator-tutorial": "guides/planning-and-delivery",
+    "claude-installation": "start/installation",
+    "package-installation": "reference/supported-tools",
+    "openspec-workflow": "guides/planning-and-delivery",
+    "delivery-operations": "guides/release-train-supervision",
+    "openspec-installation": "customize/project-config",
+    "environment-preparation": "start/environment-preparation",
+  })) {
+    const source = await guide("docs/" + file + ".md");
+    assert.ok(source.includes("](../docs-lab/" + page + ".md"), file);
+    for (const [, target, anchor] of source.matchAll(/\]\(\.\.\/docs-lab\/([\w/-]+\.md)(?:#([\w-]+))?\)/g)) {
+      const owner = await guide("docs-lab/" + target);
+      if (anchor) assert.ok(owner.split("\n").some(line => /^#+ /.test(line) &&
+        line.replace(/^#+ /, "").trim().toLowerCase().replace(/[^a-z0-9 -]/g, "").replaceAll(" ", "-") === anchor),
+      file + " links to " + target + "#" + anchor);
+    }
+  }
+});
+
 function bareWikiInvocation(source) {
   const plain = source
     .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, "$1")
@@ -100,8 +151,8 @@ test("private binding and setup prompts cover host checks and live qualification
       prompt.includes(probe) && prompt.includes("live") && prompt.includes("dispatch")), site);
   }
   const start = await guide("docs/getting-started.md");
-  assert.match(start, /repository_root: "\/work\/acme-notes"/);
-  assert.match(start, /> Start read-only\..*https:\/\/orca\.dev\/.*https:\/\/herdr\.dev\//);
+  assert.match(wiki, /repository_root: "\/work\/acme-notes"/);
+  assert.match(roles, /read-only[\s\S]*https:\/\/orca\.dev\/[\s\S]*https:\/\/herdr\.dev\//);
   for (const file of ["quickstart", "environment-preparation", "delivery-wiki-and-skills", "reviewer-and-worker-backends"]) {
     assert.ok(start.includes(file + ".md"), file);
   }
@@ -192,10 +243,12 @@ test("beginner and autonomous guides preserve the navigation and delivery contra
     [start, [
       "## Stage 1: One repository", "## Stage 2: Delivery wiki", "## Stage 3: Optional review",
       "Product repository", "Operational Delivery Wiki", "Local host state", "Independent Reviewer",
-      "core.longpaths", "install.sh", "install.ps1", "npx @grewety/delivery-wiki init",
-      "project-add", "scripts/wiki.mjs doctor", "scripts/wiki.mjs reconcile",
-      "Freeze the plan", "Merge and archive",
+      "core.longpaths",
     ]],
+    [await guide("docs-lab/start/installation.md"), ["install.sh", "install.ps1"]],
+    [await guide("docs-lab/start/quickstart.md"), ["npx @grewety/delivery-wiki init", "project-add"]],
+    [await guide("docs-lab/multi-repo/delivery-wiki-and-skills.md"), ["scripts/wiki.mjs doctor", "scripts/wiki.mjs reconcile"]],
+    [await guide("docs-lab/guides/planning-and-delivery.md"), ["Freeze the plan", "Merge and archive"]],
     [train, [
       "briefs/next/", "overlap-check", "wave-plan", "check:candidate", "Refinery", "wave-recap", "0% carried context",
       "orchestration worker-start", "phase-brief.md", "500 characters", "worker_done",
@@ -576,16 +629,17 @@ test("local installation docs distinguish source, migration, profile scope, and 
 
 test("directory-discovery instructions separate installation telemetry from authenticated submission", async () => {
   const source = await readFile(installation, "utf8");
+  const tools = await guide("docs-lab/reference/supported-tools.md");
   assert.match(source, /## Discovery on skill directories/);
-  assert.match(source, /npx skills add grewety\/ai-coding-agent-skills --list/);
-  assert.match(source, /--skill openspec-delivery --agent claude-code/);
-  assert.match(source, /anonymous installation telemetry/);
-  assert.match(source, /DISABLE_TELEMETRY=1/);
+  assert.match(tools, /npx skills add grewety\/ai-coding-agent-skills --list/);
+  assert.match(tools, /--skill openspec-delivery --agent claude-code/);
+  assert.match(tools, /anonymous installation telemetry/);
+  assert.match(tools, /DISABLE_TELEMETRY=1/);
   assert.match(source, /https:\/\/skillsllm\.com\/submit/);
   assert.match(source, /GitHub OAuth/);
   assert.match(source, /FAQ.*root.*SKILL\.md/is);
   assert.match(source, /dummy root skill/);
-  assert.match(source, /https:\/\/skills\.sh\/docs\/faq/);
+  assert.match(tools, /https:\/\/skills\.sh\/docs\/faq/);
 });
 
 test("autonomous goal documentation distinguishes orchestration from polling", async () => {

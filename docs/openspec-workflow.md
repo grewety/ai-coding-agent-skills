@@ -527,27 +527,13 @@ Do not patch installed adapters or add another propose skill.
 
 ## Demo: field-notes
 
-`field-notes` is a synthetic notes application. It is not this repository, and
-the issue and pull-request numbers below are placeholders. Do not create them
-unless the operator of that project asks.
+Use the [first project walkthrough](../docs-lab/start/quickstart.md) for setup and [planning and delivery](../docs-lab/guides/planning-and-delivery.md) for execution. The synthetic field-notes cases below define review boundaries. Parallel specification is allowed, but dependent implementation waits for the accepted integrated prerequisite. Issue closure alone is insufficient.
 
-The narrative uses short labels for readability. Durable references and later
-commands use the full identity, not a moving directory. The suffixes below are synthetic examples;
-actual proposals receive freshly generated ULIDs. Existing unsuffixed packages
-remain valid and are not renamed.
-
-The operator wants two deliveries that can be specified at the same time:
-
-| Label | Full change name | What it is | Depends on |
-| --- | --- | --- | --- |
-| `pin-note` | `pin-note-01arz3ndektsv4rrffq69g5fav` | A person can pin one note from the note screen | nothing |
-| `export-notes` | `export-notes-01arz3ndektsv4rrffq69g5faw` | A command writes the notes to a file | nothing |
-| `pin-note-sync` | `pin-note-sync-01arz3ndektsv4rrffq69g5fax` | A second device receives the pin | integrated `pin-note` |
-
-`pin-note` and `export-notes` are parallel. `pin-note-sync` may be specified
-immediately, against the `pin-note` proposal, but its implementation waits for
-the accepted integrated revision of `pin-note`. A closed issue is not that
-revision.
+| Synthetic change | Dependency |
+| --- | --- |
+| `pin-note-01arz3ndektsv4rrffq69g5fav` | Independent, documented by example issue 40 |
+| `export-notes-01arz3ndektsv4rrffq69g5faw` | Independent |
+| `pin-note-sync-01arz3ndektsv4rrffq69g5fax` | Integrated pin-note |
 
 ### Specify `pin-note`
 
@@ -575,21 +561,9 @@ progress in `tasks.md`.
 
 ### Implement one Task-Guided group
 
-In this Task-Guided example, the operator has approved the frozen plan and wants
-to grant execution for the next local group. They send:
+Resolve the approved change by full name. Reuse its isolated branch and enforce one writer. Select only the eligible native task group under the retained grant.
 
-```text
-/openspec-next pin-note
-```
-
-It resolves the existing full name, confirms recovery, prepares/reuses and
-bootstraps the dedicated worktree, and refuses a second writer for that change.
-It selects task group 1 from the actual tasks and approval, not this example.
-The branch is `change/pin-note-01arz3ndektsv4rrffq69g5fav`.
-Keep it through specification, implementation and review.
-
-The Driver follows `/openspec-apply-change` for that group and records commands,
-paths and results. It verifies exact-SHA gates and independent review before
+The Driver records commands, paths and results during `/openspec-apply-change` and verifies exact-SHA gates and independent review before
 recording proved boxes in `tasks.md`. Verify and review the final SHA again if
 recording progress changes it. The Driver mediates stock apply checkbox writes.
 An explicitly selected qualified sub-worker may perform scoped edits, subject to
@@ -638,26 +612,7 @@ commit after acceptance needs fresh evidence. The Driver owns progress.
 
 ### Review on a pull request
 
-When the candidate is a clean commit, for example `abc1111`, and the operator
-asks for review, open a pull request whose body names that SHA and the change:
-
-```text
-Title: Pin a note
-Body:  Change: pin-note-01arz3ndektsv4rrffq69g5fav
-       Candidate: abc1111
-       Documents: https://github.com/example/field-notes/issues/40
-```
-
-The pull request is the review record of `abc1111`. It is not a copy of
-`tasks.md`. If the candidate becomes `def2222`, the previous review does not
-count. Do not put a closing keyword in an implementation commit or in the
-implementation pull-request body while later acceptance is still required.
-Use factual receipt links and retain the acceptance readback for explicit issue closure.
-
-`/openspec-delivery` then uses its read-only guard. The review record
-cites issue 40 because the operator already created that documentation issue.
-The citation is not a reason to create an issue, and the guard does not call
-GitHub.
+A protected implementation PR must name the full change, exact candidate SHA and verified documentation issue. A changed head invalidates direct review. Keep task progress in `tasks.md` and closing keywords out of implementation commits and PR bodies. Require explicit closure after acceptance readback.
 
 Terminal delivery is one short authorization after the independent verdict on the
 actual frozen SHA, disposition of every finding, and positive finish readiness.

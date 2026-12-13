@@ -23,13 +23,7 @@ before dispatch. Keep the Supervisor unmuted and global preferences unchanged.
 
 ## Dormant heartbeat and portfolio digest
 
-Run these examples from a selected vault with a private absolute
-`RECORDS_ROOT`. The two commands read local evidence by default.
-
-```sh
-node scripts/wiki.mjs heartbeat --all-projects --max-drivers 3 --json
-node scripts/wiki.mjs portfolio-digest --all-projects --period weekly
-```
+See [vault commands](../docs-lab/reference/cli.md#intake-and-reports) for offline observations and separately authorized writes.
 
 Heartbeat returns schema version 1 with `action`, `reason`, `selected`,
 `projects`, `halts`, `signals` and `proposed`. `dispatch` is a recommendation
@@ -83,22 +77,7 @@ step in `next_action` in JSON or as a note in the digest's text output.
 
 ### Optional scheduling
 
-These examples assume operator-approved scheduling. Use an absolute local
-Node executable, vault and records binding in the scheduler. The heartbeat
-remains offline and read-only with the example flags.
-
-| Scheduler | Example wiring |
-| --- | --- |
-| Orca AutomationService | Set `--precheck /absolute/heartbeat-dispatch` on a scheduled automation. Have the wrapper exit zero only for a valid version-1 `dispatch`. Manual Run Now bypasses the precheck. [Orca automations](https://github.com/stablyai/orca/blob/main/skill-guides/orca-cli/references/automations.md) |
-| POSIX cron | `*/5 * * * * /absolute/heartbeat-observe` runs the read-only heartbeat wrapper. |
-| systemd | Set `OnCalendar=*:0/5` in a timer and `ExecStart=/absolute/heartbeat-observe` in its service. [systemd.timer](https://freedesktop.org/software/systemd/man/latest/systemd.timer.html) |
-| Windows Task Scheduler | Set a five-minute repetition trigger, Program to `node.exe`, and Arguments to `"<vault>/scripts/wiki.mjs" heartbeat --root "<vault>" --records-root "<records>" --all-projects --json`. [Task Scheduler CLI](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-create) |
-| Hermes cron | Place the read-only wrapper at `heartbeat-observe.sh` under the profile scripts directory and use `hermes cron create "every 5m" --no-agent --script heartbeat-observe.sh --deliver local`. [Hermes script jobs](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/guides/operate-teams-meeting-pipeline.md#option-1-hermes-cron-recommended-if-you-already-run-the-hermes-gateway) |
-
-Schedule the digest separately with the desired period and omit `--write`
-unless the job is authorized to update the vault. Treat invalid JSON, an
-unknown schema or a command error as a stop. A consumer can record the
-read-only result without waking a model for idle or halted projects.
+See [external scheduling](../docs-lab/multi-repo/delivery-wiki-and-skills.md#schedule-a-read-only-check). Require valid version-1 JSON and stop on command errors or unknown schemas.
 
 Use the Supervisor's [Driver safeguards](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md) for private dispatch, worktree retirement, check settlement and planning scope review.
 
@@ -795,20 +774,7 @@ remote actions require their applicable operator grants and observed results.
 
 ### Intake from public GitHub issues
 
-Set `repo: owner/repository` and pin trusted maintainers in the project's
-`PROJECT.md`. Use a comma-separated scalar or a YAML list of GitHub logins
-paired with stable numeric account IDs.
-
-```yaml
-trusted_approvers:
-  - example-maintainer:123456
-```
-
-```sh
-node scripts/wiki.mjs issue-intake --project sample-widget --online --json
-node scripts/wiki.mjs issue-intake --project sample-widget --input sample-issues.json --json
-node scripts/wiki.mjs issue-intake --project sample-widget --online --write --max-proposals 5
-```
+See [public issue approval](../docs-lab/guides/release-train-supervision.md#screen-public-issues) and [intake commands](../docs-lab/reference/cli.md#intake-and-reports). The project binds the repository and trusted_approvers as login and numeric ID pairs in a scalar or list.
 
 Intake is read-only unless you pass `--write`. Use `--online` to read open
 GitHub issues, label events, comments and issue edit timestamps with `gh`.
@@ -819,13 +785,7 @@ title, body, state and label names. GraphQL snapshots taken before and after
 the REST reads also verify the last edit timestamp. Incomplete label snapshots
 or a change in label membership stop intake. Comment activity can advance the
 general update timestamp without invalidating the issue revision.
-For replay, provide `{"issues":[...]}` with REST-shaped issue rows and nested
-`labels`, `events` and `comments` arrays. Use `last_edited_at` for the latest
-edit, with `null` for an unedited body. A replay can stage Later briefs.
-
-A maintainer can apply `wave:approved` or post a single-line
-`/wave-approve track=maintenance priority=7 sha256=<prefix> scope=src/widget.js`.
-All four options are optional. Use comma-separated relative paths for scope.
+Replay input follows the [CLI snapshot format](../docs-lab/reference/cli.md#intake-and-reports). A replay can stage only Later briefs. Approval options are track, priority, a matching SHA-256 prefix and a comma-separated scope of relative paths. Reject edited approval comments.
 `/wave-approve` requires the pinned numeric user ID and login and an
 `author_association` of `OWNER`, `MEMBER`, or `COLLABORATOR`. Approval must
 follow the latest issue edit. The `wave:approved` and `wave:hold` labels also
@@ -835,9 +795,7 @@ GitHub's timeline `labeled` event omits that field. Applying labels requires
 repository triage or collaborator permission.
 [Issue event types](https://docs.github.com/en/rest/using-the-rest-api/issue-event-types#labeled) ·
 [Managing labels](https://docs.github.com/en/issues/using-labels-and-milestones-to-track-work/managing-labels)
-Use `wave:hold` or `/hold reason` to pause an issue. Remove the hold signal to
-resume evaluation. Scanner reports without a concrete file, symbol, repro
-command or explicitly reviewed scope remain in Later.
+A trusted hold takes precedence over approval. Scanner reports require a concrete file, symbol, repro command or explicitly reviewed scope.
 
 Live approved, actionable issues enter Next. All other new issues go to Later
 for review. Writes default to five new briefs and preserve all existing
@@ -851,9 +809,7 @@ or `wave-plan --online`. The pinned hash binds the original title and body.
 slug. Promotion and wave selection block these briefs with
 `issue-approval-missing-pin` when the pin is absent. Manually authored briefs
 can carry a GitHub issue reference without a source hash.
-If the issue changes, obtain a fresh maintainer approval and have the
-authorized wiki writer review the revision and update the pin before retrying.
-Review externally closed issues before any lane or custody change.
+Source drift invalidates approval until the authorized writer reconciles the pin with a freshly approved revision. External closure requires review before any lane or custody change.
 
 ## Async governance and Hermes supervision
 

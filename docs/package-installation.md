@@ -14,16 +14,10 @@ Search the project URL (the project path is required):
 hermes skills search https://grewety.github.io/ai-coding-agent-skills/
 ```
 
-Install an individual skill and its advertised support files through the well-known adapter:
+See [scanned installation](../docs-lab/start/installation.md#hermes) for individual packages. The following reference uses a named profile and the published endpoint.
 
 ```sh
-hermes skills install well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/openspec-delivery --category software-development
-```
-
-To target a named profile, add `-p <profile>`; for example:
-
-```sh
-hermes -p hermes-dev skills install well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/openspec-delivery --category software-development
+hermes -p hermes-dev skills install "well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/openspec-delivery" --category software-development
 ```
 
 Install the workflow skills (POSIX shell; omit `-p hermes-dev` to use the active profile):
@@ -57,14 +51,7 @@ hermes -p hermes-dev skills install "well-known:https://grewety.github.io/ai-cod
 hermes -p hermes-dev skills install "well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/test-driven-development" --category software-development
 ```
 
-The commands use the published endpoint, not this checkout:
-
-```sh
-hermes -p hermes-dev skills install "well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/openspec-delivery" --category software-development
-hermes -p hermes-dev skills install "well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/openspec-next" --category software-development
-hermes -p hermes-dev skills install "well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/git-commit-message" --category software-development
-hermes -p hermes-dev skills install "well-known:https://grewety.github.io/ai-coding-agent-skills/.well-known/skills/capability-wireframes" --category software-development
-```
+The example loop covers all four workflow companions. Each installation must preserve advertised support files and stop on scan failure.
 
 OpenSpec's CLI and native workflows remain [separate prerequisites](openspec-installation.md#hermes-selected-profile-scanning-and-enablement).
 Check all seven installed/enabled upstream skills in the intended profile; the
@@ -464,51 +451,11 @@ this collection to a catalog or guarantee a listing.
 
 ### skills.sh
 
-The [skills.sh FAQ](https://skills.sh/docs/faq) describes automatic listing through
-anonymous installation telemetry from the `skills` CLI. There is no separate
-registry publish command or submission form for this route. This public repository
-already contains discoverable SKILL.md packages; a root SKILL.md is not required.
-
-Inspect the available packages without installing:
-
-```sh
-npx skills add grewety/ai-coding-agent-skills --list
-```
-
-After reviewing the selected package, a genuine user installation can use:
-
-```sh
-npx skills add grewety/ai-coding-agent-skills --skill openspec-delivery --agent claude-code
-```
-
-The default scope is the current project; add `--global` for a personal install.
-Choose explicit skill names rather than `--all` or `--skill '*'`. The `skills` CLI
-is not the Hermes installer, and its installation/audit behavior must not be
-presented as Hermes scanner approval. Review replacement prompts and preserve
-existing edits.
-
-When install telemetry is enabled, genuine installations contribute to the
-directory's indexing/ranking. Do not manufacture installs to inflate the listing.
-Users can opt out with `DISABLE_TELEMETRY=1` or `DO_NOT_TRACK=1`; opted-out installs
-should not be relied on to seed leaderboard visibility. A `--list` discovery check
-is not an installation and does not establish a directory entry.
-
-Indexing and ranking belong to skills.sh. Use the GitHub or well-known
-installation routes independently of directory visibility.
-
-References: [skills.sh documentation](https://skills.sh/docs) and
-[upstream skills CLI](https://github.com/vercel-labs/skills#telemetry).
+See [catalog discovery](../docs-lab/reference/supported-tools.md#find-a-package) for inspection, installation and opt-out. A public package needs no dummy root skill. The [upstream CLI](https://github.com/vercel-labs/skills#telemetry) controls telemetry and ranking. Installation outside Hermes provides no Hermes scanner approval.
 
 ### SkillsLLM (skillsllm.com)
 
-The verified SkillsLLM site is `https://skillsllm.com`. Its
-[submission page](https://skillsllm.com/submit) requires GitHub OAuth:
-
-1. Sign in as the operator and submit `https://github.com/grewety/ai-coding-agent-skills`.
-2. Describe it as a collection of **nine** categorized Agent Skills packages and
-   retain the README's installation and security boundaries.
-3. Confirm the platform accepts the collection layout, wait for its scanning and
-   catalog policy checks, and read back the resulting listing before claiming success.
+[Submission](https://skillsllm.com/submit) requires GitHub OAuth and operator authority. Describe the public repository as a collection of **nine** categorized Agent Skills packages. Verify listing readback after scanning and policy review.
 
 There are two material catalog constraints to resolve with the operator/site:
 
