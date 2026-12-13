@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { date, digest, exists, gitIn, note, privateFixtureDirectory, read, removeScratch, run, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
 
 export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommendedIds, blockersFor }) {
+
+
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
     const { vault, repo, put, plan } = await waveFixture(t);
     const category = "skills/delivery-operations";
@@ -53,14 +55,14 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.20.0");
+    assert.equal(recorded?.skill_version, "1.21.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
     const manifest = JSON.parse(await read(root, manifestFile));
     for (const file of [claims, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
       "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
-      "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs"]) {
+      "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs"]) {
       delete manifest[file];
       await rm(path.join(root, file));
     }
@@ -89,6 +91,43 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
   });
 
   test("wave-plan favors eligible improvements, suggests narrower paths and emits advisory JSON", async (t) => {
+    await t.test("rotation and recap carry bounds, audit shipped fixes and validate seven answers", async (t) => {
+      const { vault, root, invoke, put } = await waveFixture(t);
+      const handover = path.join(root, "handover.md");
+      const prompt = path.join(root, "rotation.md");
+      const args = ["wave-plan", "--project", "alpha", "--emit-rotation", "--handover-file", handover,
+        "--rotation-file", prompt, "--pause-file", path.join(root, "pause"), "--hold", "one", "--hold", "two", "--pointer"];
+      assert.throws(() => invoke(...args), /empty next lane/);
+      assert.equal(await exists(prompt), false);
+      const next = await put("next-item");
+      const pointer = invoke(...args);
+      assert.ok(pointer.length <= 500 && !pointer.includes("\n"));
+      assert.match(await read(root, "rotation.md"), /one \| two/);
+      assert.equal(JSON.parse(await read(root, "handover.md")).recommendation.briefs[0].changeId, next);
+      const shipped = await put("fix", {}, { lane: "shipped/2026-01" });
+      const file = "projects/alpha/briefs/shipped/2026-01/" + shipped + ".md";
+      await write(vault, file, (await read(vault, file)).replace("lane: shipped/2026-01", "lane: shipped"));
+      const pitfalls = "runbooks/pitfalls.md";
+      await write(vault, pitfalls, "## Active Rules\n1. Done [fix: [[" + shipped + "]]]\n2. Pending\n3. Keep [external]\n");
+      const record = { schema_version: 1, project: "alpha", wave_id: "wave-retro", date, state: "completed",
+        friction_log: { source: "log.json", sha256: "a".repeat(64) } };
+      const recap = (...flags) => JSON.parse(invoke("wave-recap", "--project", "alpha", "--evidence-root", root,
+        "--wave-record", "wave.json", ...flags));
+      await write(root, "wave.json", JSON.stringify(record));
+      assert.deepEqual(recap().pitfalls_audit, { active_count: 3, target_max: 15, untracked_count: 1,
+        shipped_fix_links: [shipped], needs_pruning: true });
+      const { RETROSPECTIVE_KEYS, validateRetrospective } = await loadWiki("wiki-wave-recap");
+      const answers = Object.fromEntries(RETROSPECTIVE_KEYS.map((key) => [key, "answer"]));
+      assert.equal(RETROSPECTIVE_KEYS.length, 7);
+      assert.throws(() => validateRetrospective({ ...answers, speed_critical_path: " " }));
+      await write(root, "wave.json", JSON.stringify({ ...record, retrospective: {} }));
+      assert.throws(() => recap("--prune-pitfalls"), /seven retrospective/);
+      await write(root, "wave.json", JSON.stringify(record));
+      await write(root, "answers.json", JSON.stringify(answers));
+      assert.deepEqual(recap("--retrospective", "answers.json", "--prune-pitfalls", "--write-recap").retrospective, answers);
+      assert.equal(await read(vault, pitfalls), "## Active Rules\n1. Pending\n2. Keep [external]\n");
+      assert.match(await read(vault, "logs/wave-recaps/alpha/wave-retro.md"), /## Retrospective[\s\S]*### 7/);
+    });
     const { invoke, put, plan, repo, vault } = await waveFixture(t);
     const improvement = await put("improve", { track: "loop-improvement", scope_paths: "src/one", priority: 1 }, {
       body: "## Scope\n- `phase/guard?`\n- `scope.concept`\n",
@@ -212,6 +251,47 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
   });
 
   test("wave-recap audits closed evidence, classifies feedback and independently gates writes", async (t) => {
+    await t.test("session thresholds and visible successor verification use synthetic transcripts and adapters", async (t) => {
+      const root = await scratch(t);
+      const { checkSessionSize, buildAgentLaunchCommand, executeRotation } = await loadWiki("session-rotation");
+      await write(root, "log", '{"type":"compaction"}');
+      assert.equal(checkSessionSize({ transcript: path.join(root, "log") }).status, "rotate_required");
+      assert.equal(checkSessionSize({ usedPct: 90 }).status, "rotate_required");
+      for (const agent of ["pi", "opencode", "gemini", "kilo"]) {
+        assert.throws(() => buildAgentLaunchCommand({ agent, pointer: "Continue" }), /fail-closed/);
+      }
+      assert.ok(buildAgentLaunchCommand({ agent: "codex", pointer: "Continue", wikiRoot: root })
+        .args.includes("--dangerously-bypass-approvals-and-sandbox"));
+      const recordsRoot = path.join(root, "records");
+      await mkdir(recordsRoot, { mode: 0o700 });
+      privateFixtureDirectory(recordsRoot);
+      for (const adapter of ["orca", "herdr"]) {
+        const options = { adapter, wikiRoot: root, recordsRoot, wave: adapter, wavesRemaining: 2,
+          deadline: new Date(Date.now() + 600000).toISOString(), currentTerminal: "old" };
+        const runner = (command, args) => {
+          let stdout = "";
+          if (command === process.execPath) {
+            assert.ok(args.includes("--dry-run"));
+            stdout = args.includes("--pointer") ? "Continue" : JSON.stringify({ rotation_prompt: "full",
+              handover: { recommendation: { mode: "sequential", briefs: [{}] } } });
+          } else if (args[1] === "create") stdout = JSON.stringify({ result: { handle: "new" } });
+          else if (args[1] === "split") stdout = "new";
+          else if (args[1] === "read") stdout = "Working";
+          else if (args[1] === "list") {
+            const panes = ["new", "old", "stale", "driver"].map((id) => ({ id, handle: id, worktreePath: root,
+              cwd: root, status: "idle", title: id === "driver" ? "Driver" : "Supervisor" }));
+            stdout = JSON.stringify(adapter === "orca" ? { result: { terminals: panes } } : panes);
+          }
+          return { status: 0, stdout };
+        };
+        assert.equal(executeRotation({ ...options, dryRun: true }, runner).safeToRetirePredecessor, false);
+        assert.equal(await exists(path.join(recordsRoot, "waves", adapter)), false);
+        const result = executeRotation(options, runner);
+        assert.equal(result.safeToRetirePredecessor, true);
+        assert.deepEqual(result.closedStaleHandles, ["stale"]);
+        assert.equal(await readFile(result.rotationFile, "utf8"), "full\n");
+      }
+    });
     const { root, vault, repo, invoke, put } = await waveFixture(t);
     const records = path.join(root, "records");
     await mkdir(records);

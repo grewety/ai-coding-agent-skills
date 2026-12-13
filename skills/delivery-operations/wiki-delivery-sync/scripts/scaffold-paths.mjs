@@ -1,8 +1,6 @@
-import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { text } from "./wiki-help.mjs";
 import { assertUnlinkedPath, readText, localGitEnv, sameNativePath, slugPattern } from "./lib.mjs";
 
 export function nodeInfo(file) {
@@ -648,110 +646,9 @@ export function verifiedProjectBinding(root, { project, repository, repositoryRo
     ...(repositoryHost ? { repository_host: selectedHost } : {}) };
 }
 
-const scriptsV16 = ["lib.mjs", "wiki.mjs", "wiki-check.mjs", "wiki-overlap.mjs", "wiki-wave.mjs", "wiki-wave-recap.mjs", "scaffold.mjs"];
-export const claimsPath = "scripts/wiki-claims.mjs";
-const hygieneScripts = ["record-io.mjs", "wiki-help.mjs", "wiki-runtime.mjs", "wiki-transition.mjs"];
-const extractedScripts = ["scaffold-paths.mjs", "wiki-briefs.mjs", "wiki-publication-evidence.mjs"];
-const envProbeScript = "wiki-env-probe.mjs";
-const portfolioScript = "wiki-portfolio.mjs";
-const heartbeatScript = "wiki-heartbeat.mjs";
-export const issueIntakeScript = "wiki-issue-intake.mjs";
-export const scriptNames = [...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts, ...extractedScripts, envProbeScript, portfolioScript, heartbeatScript, issueIntakeScript];
-export const bootstrapPath = "scripts/bootstrap.mjs";
-export const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
-export const runtimePreClaims = [...runtimeV16, bootstrapPath];
-export const runtimePreHygiene = [...runtimePreClaims, claimsPath];
-export const runtimePreExtraction = [...runtimePreHygiene, ...hygieneScripts.map((name) => `scripts/${name}`)];
-export const runtimePreEnvProbe = [...runtimePreExtraction, ...extractedScripts.map((name) => `scripts/${name}`)];
-export const runtimePrePortfolio = [...runtimePreEnvProbe, `scripts/${envProbeScript}`];
-export const runtimePreHeartbeat = [...runtimePrePortfolio, `scripts/${portfolioScript}`];
-export const runtimePreIssueIntake = [...runtimePreHeartbeat, `scripts/${heartbeatScript}`];
-export const runtimeNames = [...runtimePreIssueIntake, `scripts/${issueIntakeScript}`];
-export const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
-export const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
-export const ownershipPath = "scripts/runtime-manifest.json";
-
-const portablePath = (name) => typeof name === "string" &&
-  Buffer.from(name).toString("utf8") === name &&
-  name.split("/").every((part) => part && part !== "." && part !== ".." && !/[\\:\x00-\x1f\x7f]/.test(part));
-
-export function canonicalBaseline(entries) {
-  const seen = new Set();
-  for (const { path: name, sha256 } of entries) {
-    if (!portablePath(name) || typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) || seen.has(name)) {
-      throw new Error("Invalid or duplicate baseline entry");
-    }
-    seen.add(name);
-  }
-  // UTF-8 byte order preserves Unicode code point order for well-formed strings.
-  const manifest = entries.map(({ path, sha256 }) => ({ path, sha256 }))
-    .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
-  const baseline_revision = createHash("sha256").update(manifest.map(({ path, sha256 }) => `${path}\0${sha256}\n`).join("")).digest("hex");
-  return { manifest, baseline_revision };
-}
-
-const hexHash = /^[a-f0-9]{64}$/;
-
-function historicalStarterPath(name) {
-  return name !== ownershipPath && !/(?:^|\/)local\.md$/.test(name) &&
-    (!name.startsWith("_meta/") || name === "_meta/voice.md") &&
-    (!name.startsWith("projects/") || name.startsWith("projects/wiki/")) &&
-    name.split("/").every((part) => !part.startsWith(".") || [".gitignore", ".githooks", ".gitkeep"].includes(part));
-}
-
-export function parseBaselineGeneration(bytes, index, previousHash) {
-  const record = JSON.parse(bytes.toString("utf8"));
-  const { manifest, baseline_revision } = canonicalBaseline(record.manifest);
-  const validDate = (value) => typeof value === "string" &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value;
-  const event = index === 1 ? ["init", "established"] : ["upgrade"];
-  if (record.schemaVersion !== 1 || typeof record.skill_version !== "string" ||
-      !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(record.skill_version) ||
-      !event.includes(record.event) || !validDate(record.recorded_at) ||
-      record.previous_sha256 !== previousHash ||
-      baseline_revision !== record.baseline_revision ||
-      manifest.length === 0 || manifest.some(({ path }) => !historicalStarterPath(path)) ||
-      !Array.isArray(record.customizations) || record.customizations.some((entry, i, entries) =>
-        !manifest.some(({ path }) => path === entry.path) ||
-        (record.skill_version === "1.6.0" ? runtimeV16 :
-          manifest.some(({ path }) => path === `scripts/${issueIntakeScript}`) ? runtimeNames :
-            manifest.some(({ path }) => path === "scripts/scaffold-paths.mjs") ? runtimePreIssueIntake :
-            manifest.some(({ path }) => path === "scripts/wiki-runtime.mjs") ? runtimePreExtraction :
-              manifest.some(({ path }) => path === claimsPath) ? runtimePreHygiene : runtimePreClaims).includes(entry.path) ||
-        !["missing", "differs"].includes(entry.status) || entries.findIndex(({ path }) => path === entry.path) !== i ||
-        (entry.sha256 !== undefined && (entry.status !== "differs" ||
-          typeof entry.sha256 !== "string" || !hexHash.test(entry.sha256))))) {
-    throw new Error("Invalid baseline evidence");
-  }
-  const canonical = { schemaVersion: 1, skill_version: record.skill_version, manifest, baseline_revision,
-    event: record.event, recorded_at: record.recorded_at, previous_sha256: record.previous_sha256,
-    customizations: record.customizations.map(({ path, status, sha256 }) =>
-      ({ path, status, ...(sha256 !== undefined ? { sha256 } : {}) })) };
-  if (!bytes.equals(text(JSON.stringify(canonical, null, 2)))) throw new Error("Noncanonical baseline evidence");
-  return canonical;
-}
-
-export function parseRuntimeOwnership(manifestBytes, recorded) {
-  const previous = JSON.parse(manifestBytes);
-  if (!previous || typeof previous !== "object" || Array.isArray(previous) ||
-      Object.values(previous).some((value) => typeof value !== "string" || !hexHash.test(value)) ||
-      manifestBytes.toString("utf8").replace(/[ \r\n\t]/g, "") !== JSON.stringify(previous)) {
-    throw new Error("Ambiguous runtime ownership");
-  }
-  const owned = Object.keys(previous ?? {}).sort();
-  const owns = (inventory) => {
-    const sorted = [...inventory].sort();
-    return owned.length === sorted.length && owned.every((name, index) => name === sorted[index]);
-  };
-  const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimePreHygiene, runtimePreExtraction,
-    runtimePreEnvProbe, runtimePrePortfolio, runtimePreHeartbeat, runtimePreIssueIntake, runtimeNames];
-  // A reconciled vault can retain its baseline-verified bootstrap while restoring
-  // a pre-wave or pre-recap runtime. Historical manifests never claim it.
-  if (recorded?.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {
-    inventories.push([...runtimePreWave, bootstrapPath], [...runtimePreRecap, bootstrapPath]);
-  }
-  if (!inventories.some(owns)) {
-    throw new Error("Ambiguous runtime ownership");
-  }
-  return { previous, owned };
-}
+export {
+  claimsPath, issueIntakeScript, scriptNames, bootstrapPath, runtimeV16, runtimePreClaims,
+  runtimePreHygiene, runtimePreExtraction, runtimePreEnvProbe, runtimePrePortfolio,
+  runtimePreHeartbeat, runtimePreIssueIntake, runtimePreSessionRotation, runtimeNames, runtimePreRecap, runtimePreWave,
+  ownershipPath, canonicalBaseline, parseBaselineGeneration, parseRuntimeOwnership,
+} from "./wiki-runtime.mjs";

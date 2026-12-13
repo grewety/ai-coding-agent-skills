@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import {
-  atomicWrite, claimSnapshot, fileSnapshot, git, gitValue, githubIdentity, isAncestor,
+  atomicWrite, claimSnapshot, fileSnapshot, git, gitValue, isAncestor,
   lanes, localGitEnv, matchesBriefIdentity, refuse, requireCard, requireEvidence, wikiGitObjectId,
   observeProtection, onlineSnapshot, openLedger, parseFrontmatter, privateFile,
   readPrivate, readSnapshot, rosterEdit, runGit, runRosterAction, safeVaultPath, savePrivate,
@@ -593,7 +593,8 @@ export function checkOwnerEdits(root, projectName, files, fixture, operator = pr
 export function claimProjectConfigured(root, project) {
   const profile = safeVaultPath(root, "projects/" + project + "/PROJECT.md");
   return gitValue(root, ["config", "--get", "wiki.claimRemote"]) !== null ||
-    Boolean(githubIdentity(gitValue(root, ["remote", "get-url", "origin"]))) ||
-    Boolean(gitValue(root, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/wiki-claims/"])) ||
+    Boolean(gitValue(root, ["for-each-ref", "--count=1", "--format=%(refname)",
+      "refs/wiki-claims/", "refs/remotes/origin/claims", "refs/heads/claims"])) ||
+    ["", "HEAD"].some((revision) => ownerFields(root, revision, "projects/" + project + "/PROJECT.md").owners !== undefined) ||
     (existsSync(profile) && parseFrontmatter(readFileSync(profile, "utf8")).data.owners !== undefined);
 }

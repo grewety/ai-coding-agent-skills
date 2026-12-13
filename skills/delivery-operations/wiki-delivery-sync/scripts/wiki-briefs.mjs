@@ -7,15 +7,24 @@ import {
   upsertField, validCalendarDate, validChangeId,
 } from "./lib.mjs";
 import { configFields, nodeInfo, parseConfig, readBindings, readConfig, safeTarget } from "./scaffold-paths.mjs";
-import { checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
+import { claimProjectConfigured, checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
+
+function verifyCustody(root, values, owner, options) {
+  if (owner !== undefined || claimProjectConfigured(root, values.project)) {
+    return checkLaneCustody(root, values, owner, options);
+  }
+  options.checkLocal();
+}
 
 export function briefNew(root, values, { fixture, mint = generateChangeId } = {}) {
   const project = requireProject(root, values.project, "brief-new");
   const lane = requireLane(values.lane, "brief-new");
   if (!["later", "parked"].includes(lane)) throw new Error("New briefs must enter Later or Parked");
-  const owner = requireIntakeOwner(root, project, values.owner, fixture);
+  const owner = claimProjectConfigured(root, project) ? requireIntakeOwner(root, project, values.owner, fixture) :
+    values.owner === undefined ? undefined : requireSingleLine(values.owner, "Owner", "brief-new");
+  if (owner !== undefined && !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner)) throw new Error("Invalid public operator handle");
   const title = requireSingleLine(values.title, "Title", "brief-new");
   if (!values.slug) {
     throw new Error('Missing --slug.\nHint: run "node scripts/wiki.mjs brief-new --help" for an example.');
@@ -47,14 +56,14 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
     if (blocker) throw new Error("Cannot promote GitHub issue brief: " + blocker);
   }
   if (path.resolve(source) === path.resolve(destination)) {
-    checkLaneCustody(root, values, data.owner, { dryRun, checkLocal, fixture });
+    verifyCustody(root, values, data.owner, { dryRun, checkLocal, fixture });
     return `[dry-run] brief-move: no-op (${relFrom} is already in ${lane})`;
   }
   if (existsSync(destination)) {
     throw new Error(`Destination already exists: ${relTo}`);
   }
   const commit = !dryRun && prepareTransition(root, values, [source, destination], `wiki: move ${changeId} to ${lane}`, original, fixture);
-  checkLaneCustody(root, values, data.owner, { dryRun, checkLocal, fixture });
+  verifyCustody(root, values, data.owner, { dryRun, checkLocal, fixture });
   if (dryRun) {
     return `[dry-run] brief-move: ${relFrom} -> ${relTo}`;
   }
@@ -94,7 +103,7 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   if (!/^(?:[a-f0-9]{7,40}|[a-f0-9]{64})$/i.test(values.commit) ||
       !/^(?:none|[a-f0-9]{64})$/i.test(values.receipt ?? "none")) throw new Error("Invalid shipment commit or receipt");
   const commit = !dryRun && prepareTransition(root, values, [source, destination], `wiki: ship ${changeId}`, original, fixture);
-  const custody = checkLaneCustody(root, values, identity.owner, { dryRun, ship: true, checkLocal, fixture });
+  const custody = verifyCustody(root, values, identity.owner, { dryRun, ship: true, checkLocal, fixture });
   if (dryRun) {
     return `[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`;
   }
@@ -113,6 +122,7 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
     const written = updateAndMove(root, source, destination, original, text, checkRevision, Boolean(commit));
     commit?.(written, checkRevision);
   } catch (error) {
+    if (!custody) throw error;
     throw new Error(`Shipment interrupted after retaining publication-pending custody at ${custody.head}. Reconcile before resuming the shipment. ${error.message}`, { cause: error });
   }
   return `brief-ship ok`;
@@ -245,7 +255,7 @@ function briefTemplate(project, changeId, slug, title, lane, owner) {
     `change_id: ${changeId}`,
     "github_issue: null",
     `lane: ${lane}`,
-    `owner: ${owner}`,
+    ...(owner === undefined ? [] : [`owner: ${owner}`]),
     "status: brief",
     `updated: ${todayUtc()}`,
     "---",
