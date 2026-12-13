@@ -162,9 +162,9 @@ advisory evidence for the existing protected settlement procedure.
   is 1.22.0, and Supervisor is 1.19.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
-- For Hermes, use the [published endpoint and normal scanner](../README.md#install-with-hermes).
+- For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
 - For a targeted native install, select the client's user or project skills
-  directory in the [copy guide](../README.md#advanced-native-directory-installation).
+  directory in the [copy guide](package-installation.md#advanced-native-directory-installation).
   Copy the complete reviewed `skills/delivery-operations/<skill-name>/`
   directory into it as `<skill-name>/`. Check every selected destination for a
   collision or symlink before copying. The repository bulk recipes select all

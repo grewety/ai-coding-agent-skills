@@ -771,7 +771,7 @@ own identity, scope, gates and acceptance boundary.
 
 ## What each skill adds
 
-The [companion skills table](../README.md#sdlc) identifies each package's
+The [companion skills table](environment-preparation.md#sdlc) identifies each package's
 boundary. Keep Git and native task writes with one Driver. After
 exact gate and review evidence, update native progress in the same change.
 Use the delivery runtime for policy, worktree reconciliation and status, and

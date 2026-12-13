@@ -21,21 +21,21 @@ const packages = {
 const names = Object.keys(packages);
 
 async function setup(t) {
-  const readme = await readFile(path.join(root, "README.md"), "utf8");
-  const helper = readme.match(/```sh\n(# Native installation helper\n[\s\S]*?)\n```/)?.[1];
-  assert.ok(helper, "README must provide an executable native installation helper");
+  const guide = await readFile(path.join(root, "docs/package-installation.md"), "utf8");
+  const helper = guide.match(/```sh\n(# Native installation helper\n[\s\S]*?)\n```/)?.[1];
+  assert.ok(helper, "Installation guide must provide an executable native installation helper");
   const scratch = await mkdtemp(path.join(os.tmpdir(), "native-skill-install-"));
   t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   await cp(path.join(root, "skills"), path.join(scratch, "ai-coding-agent-skills-review", "skills"), { recursive: true });
   const home = path.join(scratch, "home");
   await mkdir(home);
-  return { readme, helper, scratch, home, env: { ...process.env, HOME: home, PI_CODING_AGENT_DIR: "" } };
+  return { guide, helper, scratch, home, env: { ...process.env, HOME: home, PI_CODING_AGENT_DIR: "" } };
 }
 
 test("documented recipes copy nine complete packages to each native user location", async (t) => {
   const f = await setup(t);
   for (const [heading, directory] of [["Claude Code", ".claude/skills"], ["Codex", ".agents/skills"], ["Kilo", ".kilo/skills"], ["Pi", ".agents/skills"]]) {
-    const section = f.readme.split(`### ${heading}\n`)[1]?.split(/\n### |\n## /)[0];
+    const section = f.guide.split(`### ${heading}\n`)[1]?.split(/\n### |\n## /)[0];
     assert.ok(section, `missing ${heading} installation section`);
     const command = section.match(/```sh\n([\s\S]*?)\n```/)?.[1];
     assert.ok(command, `missing ${heading} executable recipe`);
@@ -80,7 +80,7 @@ test("documented recipes copy nine complete packages to each native user locatio
 
 test("the documented Pi-specific recipe respects an isolated configured directory", async (t) => {
   const f = await setup(t);
-  const section = f.readme.split("### Pi\n")[1]?.split(/\n### |\n## /)[0];
+  const section = f.guide.split("### Pi\n")[1]?.split(/\n### |\n## /)[0];
   assert.ok(section);
   const [, dedicated] = [...section.matchAll(/```sh\n([\s\S]*?)\n```/g)];
   assert.ok(dedicated);
@@ -102,7 +102,7 @@ test("native helper refuses collisions before copying any other skill", async (t
 });
 
 test("native instructions retain support-file and host-tool caveats", async () => {
-  const source = await readFile(path.join(root, "README.md"), "utf8");
+  const source = await readFile(path.join(root, "docs/package-installation.md"), "utf8");
   assert.match(source, /native installs do not run the Hermes security scanner/i);
   assert.match(source, /Hermes-specific tool names/);
   assert.match(source, /\.claude\/skills/);
