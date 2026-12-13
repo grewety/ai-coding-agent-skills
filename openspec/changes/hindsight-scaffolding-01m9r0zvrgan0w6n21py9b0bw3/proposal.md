@@ -69,7 +69,7 @@ The Driver may freeze this plan locally. Implementation requires Supervisor char
     "Fail closed for unknown roles or unsafe bindings. Autonomous Drivers and independent Reviewers get no external memory plugins or mounts. Exclude all reviewer memory, dialectic Honcho and global agy flat mounts.",
     "Keep real origins, secrets and local configuration private and ignored. Preserve approval, preview, baseline, ownership, path safety and unmanaged content.",
     "Keep wiki at most 42 files, SKILL.md at most 24000 bytes, scripts at most 50000 bytes with two-space indentation and projected delivery-wiki spec at most 36000 bytes.",
-    "Root AGENTS.md, README and docs changes are version lines only. Companion tests outside the two behavior suites change only version assertions."
+    "Parallel companions (root AGENTS.md, README.md and the four listed docs) may change only wiki 1.25.0 to 1.26.0 and operations 1.32.0 to 1.33.0 pin lines. Companion tests outside the two behavior suites change only version assertions."
   ],
   "nonGoals": [
     "No SDK, server or container management, live memory calls, installed profile changes, public config writes, docs restructuring, push, PR, integration, release or archive."
