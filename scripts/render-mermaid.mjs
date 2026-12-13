@@ -122,8 +122,10 @@ function parseFlow(rows) {
         const content = rest.slice(open.length).trimStart();
         const end = content.indexOf(close, content.startsWith('"') ? content.indexOf('"', 1) + 1 : 0);
         if (end < 0) fail();
-        const raw = content.slice(0, end);
-        if (!raw.startsWith('"') && raw.includes(open)) fail();
+        const raw = content.slice(0, end).trimEnd();
+        // A shorter shape prefix must not consume a cylinder, parallelogram
+        // or other unsupported shape as ordinary label text.
+        if (!raw.startsWith('"') && (raw.includes(open) || /^[([{/\\]/.test(raw))) fail();
         item.label = unquote(raw, fail);
         item.shape = kind;
         rest = content.slice(end + close.length).trimStart();
@@ -343,7 +345,7 @@ function sequence(rows, id) {
       svg += caption(box, middle + offset, y + box.h / 2, "note");
       descriptions.push(`Note ${note} ${from.label}${to === from ? "" : ", " + to.label}: ${label}`);
     } else {
-      const line = y + box.h;
+      const line = y + box.h + 5;
       const self = from === to;
       const path = `M${from.x} ${line}` + (self ? "h38v20h-38" : "H" + to.x);
       svg += edge(path, arrow.endsWith(">>") ? id : id + "_open", arrow.startsWith("--") ? "dashed" : "solid");

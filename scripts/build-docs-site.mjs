@@ -277,10 +277,9 @@ code, pre { background: var(--panel); border-radius: .35rem; padding: .1rem .25r
 pre, .table { overflow: auto; max-width: 100% }
 pre { padding: 1rem; margin-top: .4rem }
 pre code { padding: 0; font-size: inherit }
-.mermaid-figure { margin: 1.5rem 0; background: var(--paper); overflow: auto }
+.mermaid-figure { margin: 1.5rem 0; background: var(--paper); overflow-x: auto }
 .mermaid-diagram {
   display: block; margin: auto; max-width: 100%; height: auto; font: 15px system-ui,sans-serif;
-  min-width: calc(attr(width px, 0px) * .8);
 }
 .mermaid-diagram text { text-anchor: middle; fill: var(--ink) }
 .mermaid-diagram .group { fill: var(--panel); stroke: var(--rule) }

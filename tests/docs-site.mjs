@@ -84,6 +84,7 @@ test("all guides and anchors resolve from source and published routes", async (t
   const css = await read(output, "docs/assets/docs.css");
   assert.match(css, /prefers-color-scheme/);
   assert.match(css, /\.mermaid-diagram\s*\{[^}]*max-width: 100%; height: auto/);
+  assert.doesNotMatch(css, /attr\(\s*width\b/);
   await writeFile(path.join(output, "docs/stale.html"), "obsolete");
   await buildDistribution({ root, output });
   assert.deepEqual(await hashes(output), inventory);
@@ -164,6 +165,26 @@ test("flowchart direction positions nodes and separates return arrows", () => {
     else assert.ok(Number(ay) < Number(by));
     const tips = [...html.matchAll(/L([\d.,]+)" marker-end=/g)].map(match => match[1]);
     assert.equal(new Set(tips).size, 3);
+  }
+});
+
+test("Mermaid rejects unsupported shape delimiters but preserves quoted labels", () => {
+  for (const shape of ["A[(db)]", "A[/x/]", "A[\\x\\]", "A{{x}}", "A>x]", "A((x))",
+    "A[[x]]", "A[{x}]", "A(/x/)", "A[ (db) ]", "A[x]) --> B", "A([x])]"]) {
+    assert.throws(() => diagrams("flowchart TD\n" + shape), /Mermaid.*README\.md:7:/, shape);
+  }
+  const html = diagrams('flowchart TD\nA["(quoted)"] --> B(["/path/"]) --> C("{text}")');
+  for (const label of ["(quoted)", "/path/", "{text}"]) assert.ok(html.includes(">" + label + "</text>"));
+});
+
+test("Mermaid sequence captions leave clearance above message strokes", () => {
+  const html = diagrams("sequenceDiagram\nA->>B: Read<br/>request\nB-->>A: Reply\nA->>A: Retry");
+  const lines = [...html.matchAll(/<path class="edge \w+" d="M[\d.]+ ([\d.]+)[Hh]/g)];
+  const boxes = [...html.matchAll(/<rect class="caption" x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"/g)];
+  assert.equal(lines.length, 3);
+  assert.equal(boxes.length, lines.length);
+  for (const [i, [, top, height]] of boxes.entries()) {
+    assert.ok(Number(lines[i][1]) >= Number(top) + Number(height) + 5);
   }
 });
 
