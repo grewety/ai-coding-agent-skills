@@ -57,8 +57,26 @@ const hygieneRules = [
 const genericWindowsHome = /(?:^|[\s"'\x60(=])(?:%USERPROFILE%|\$env:USERPROFILE|\$\{(?:env:)?USERPROFILE\}|\$USERPROFILE|%HOMEDRIVE%%HOMEPATH%|[a-z]:[\\/]Users[\\/](?:%USERNAME%|\$env:USERNAME|\$\{env:USERNAME\}))$/i;
 
 const textExtensions = new Set([
+  ".toml", ".ini", ".conf", ".jsonc", ".env",
   ".md", ".mjs", ".js", ".yml", ".yaml", ".json", ".txt", ".sh", ".gitignore",
 ]);
+
+// Keep expressions compatible with both Git ERE and JavaScript. Only request
+// filenames from the index, including when a staged secret was edited away.
+const memoryPatterns = [
+  "HINDSIGHT_" + "API_KEY",
+  "https?://[^/ \"'<>]+/mcp(/|[ \"']|$)",
+  "hindsight[_-]?((api|base)[_-]?)?(url|origin|endpoint)[\"' \t]*[:=][ \"'\t]*https?://",
+  "(authorization[\"' \t]*[:=][ \"'\t]*(bearer|basic)[ \t]+|x-(hindsight-)?api-key[\"' \t]*[:=][ \"'\t]*)[a-z0-9._~+/-]+",
+];
+const memoryLeak = new RegExp(memoryPatterns.join("|"), "i");
+
+function stagedMemoryLeaks(root) {
+  const result = git(root, ["grep", "--cached", "-ilzE", ...memoryPatterns.flatMap(pattern => ["-e", pattern]), "--"],
+    { allowFailure: true });
+  if (result.status !== 0 && result.status !== 1) throw new Error("Cannot verify staged memory hygiene");
+  return new Set(result.stdout.split("\0").filter(Boolean));
+}
 
 const checkHelp = `Usage:
   node scripts/wiki-check.mjs [--root <dir>] [--strict] [--help]
@@ -74,10 +92,12 @@ export function checkVault(root, options = {}) {
   const today = options.today ?? todayUtc();
   const findings = [];
   const { files, indexedSymlinks } = scannedFiles(root);
+  const memoryFiles = stagedMemoryLeaks(root);
   if (files.includes("_meta/local.md")) {
     findings.push(fail("_meta/local.md", 1, "tracked-local", "Machine-local bindings must stay gitignored"));
   }
   for (const file of files) {
+    if (/(^|\/)\.agents\/plugins\/local-memory(\/|$)/i.test(file)) memoryFiles.add(file);
     if (file === ".obsidian" || file.startsWith(".obsidian/")) {
       findings.push(fail(file, 1, "tracked-obsidian", "Personal Obsidian state must stay gitignored"));
     }
@@ -117,11 +137,15 @@ export function checkVault(root, options = {}) {
       continue;
     }
     const text = readFileSync(absolute, "utf8");
+    if (memoryLeak.test(text)) memoryFiles.add(file);
     if (text.includes("\0")) continue;
     scanHygiene(file, text, findings);
     if (file.endsWith(".md")) markdown.set(file, text);
   }
 
+  for (const file of memoryFiles) {
+    findings.push(fail(file, 1, "hindsight", "Keep memory configuration and credentials private (content redacted)"));
+  }
   const headingsByFile = new Map();
   for (const [file, text] of markdown) {
     headingsByFile.set(file, extractHeadings(text));
@@ -165,6 +189,12 @@ export function checkVault(root, options = {}) {
   checkLogs(markdown, findings);
   checkHot(markdown.get("hot.md"), findings);
   checkOrphans(markdown, incomingLinks, findings);
+  // Link and metadata diagnostics may quote the offending value too.
+  for (const item of findings) {
+    if (item.rule !== "hindsight" && (memoryFiles.has(item.file) || memoryLeak.test(item.message))) {
+      item.message = "Content redacted due to memory hygiene findings";
+    }
+  }
   return findings;
 }
 
@@ -767,7 +797,7 @@ function recordIncoming(incomingLinks, targetFile, sourceFile) {
 }
 
 function isText(file) {
-  if (file === ".gitignore") return true;
+  if (file === ".gitignore" || path.basename(file).startsWith(".env")) return true;
   return textExtensions.has(path.extname(file));
 }
 

@@ -18,6 +18,68 @@ import { offlineOpenSpec, testWaveTrain } from "./delivery-operations-wave-train
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 const loadSupervisor = (name) => import(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));
 
+fixtureTest("Hindsight pairing locks verified banks and rejects unsafe local setup", async t => {
+  const { root, vault, repo } = await repoPair(t);
+  const { initVault, addProject, hindsightSnippet } = await loadWiki("scaffold");
+  boot(initVault, vault);
+  const beta = path.join(root, "beta");
+  await mkdir(beta);
+  gitIn(beta, "init", "-q");
+  gitIn(beta, "remote", "add", "origin", "https://github.com/team/beta.git");
+  for (const [project, repositoryRoot] of [["alpha", repo], ["beta", beta]]) {
+    await registerProject(root, vault, () => addProject(vault, {
+      project, repositoryRoot, repository: "team/" + project, confirm: true,
+    }));
+    assert.throws(() => hindsightSnippet(vault, "pairing", project), /ignored/);
+    await write(repositoryRoot, ".gitignore", "/.agents/plugins/local-memory/\n");
+    const snippet = hindsightSnippet(vault, "pairing", project);
+    assert.equal(snippet.mcpServers.hindsight.url, "<hindsight-origin>/mcp/" + project + "/");
+    assert.deepEqual(snippet.mcpServers.hindsight.headers, { Authorization: "Bearer <local-secret>" });
+    assert.doesNotMatch(JSON.stringify(snippet), /wiki-shared|https?:|repository_root/);
+    assert.equal(await exists(path.join(repositoryRoot, ".agents")), false);
+  }
+  for (const invalid of ["../alpha", "alpha%2f", "wiki-shared", "unknown", undefined]) {
+    assert.throws(() => hindsightSnippet(vault, "pairing", invalid));
+  }
+  const bindings = await read(vault, "_meta/local.md");
+  for (const repository of ["other/ALPHA", "other/wiki-shared", "other/.."]) {
+    await write(vault, "_meta/local.md", bindings.replace("team/beta", repository));
+    assert.throws(() => hindsightSnippet(vault, "pairing", "beta"), /ambiguous memory bank/);
+  }
+  await write(vault, "_meta/local.md", bindings);
+  gitIn(repo, "remote", "set-url", "origin", "https://github.com/team/different.git");
+  assert.throws(() => hindsightSnippet(vault, "pairing", "alpha"));
+  await mkdir(path.join(beta, ".agents/plugins/local-memory"), { recursive: true });
+  await write(beta, ".agents/plugins/local-memory/other", "tracked");
+  gitIn(beta, "add", "-f", ".agents");
+  assert.throws(() => hindsightSnippet(vault, "pairing", "beta"));
+});
+
+fixtureTest("Hindsight hygiene catches indexed secrets and plugin paths without disclosing values", async t => {
+  const { vault } = await repoPair(t);
+  const { initVault } = await loadWiki("scaffold");
+  const { checkVault } = await loadWiki("wiki-check");
+  boot(initVault, vault);
+  const plugin = ".agents/plugins/local-memory/.mcp.json";
+  await mkdir(path.dirname(path.join(vault, plugin)), { recursive: true });
+  await write(vault, plugin, "{}");
+  await write(vault, "_meta/local.md", "\nHINDSIGHT_API_KEY=private-value\n", "a");
+  gitIn(vault, "add", "--all");
+  const leaks = () => checkVault(vault).filter(item => item.rule === "hindsight");
+  assert.deepEqual(leaks(), []);
+  await write(vault, ".env", "HINDSIGHT_API_KEY=private-value");
+  await write(vault, "config.json", '{"Authorization":"Bearer private-value"}');
+  await write(vault, "notes.md", "[[https://private-value.internal/mcp/alpha/]]");
+  await write(vault, "agent.toml", 'HINDSIGHT_API_URL = "https://private-value.internal"');
+  await write(vault, "headers", "X-API-Key: private-value");
+  gitIn(vault, "add", "-f", plugin, ".env", "config.json", "notes.md", "agent.toml", "headers");
+  await write(vault, ".env", "clean working copy");
+  const findings = leaks();
+  assert.deepEqual(findings.map(item => item.file).sort(), [plugin, ".env", "config.json", "notes.md", "agent.toml", "headers"].sort());
+  assert.ok(findings.every(item => item.severity === "fail"));
+  assert.doesNotMatch(JSON.stringify(checkVault(vault)), /private-value/);
+});
+
 fixtureTest("Supervisor lifecycle digest matches wiki inspection with and without preset links", async () => {
   const { checkUpdatePreview } = await import("./openspec-cli-compatibility.mjs");
   const preview = { changes: [], notes: [], failures: [], asks: false };

@@ -76,7 +76,7 @@ See [host-specific requests](docs/standalone-orchestration.md) for Codex and mar
 | `intent-driven-testing` | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Extract executable scenarios from specifications. |
 | `intent-driven-testing` | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Build one tested behavior at a time. |
 
-The `delivery-operations` bundle is 1.32.0, wiki sync is 1.25.0, and Supervisor is 1.20.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+The `delivery-operations` bundle is 1.33.0, wiki sync is 1.26.0, and Supervisor is 1.20.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
 ## Start a delivery wiki
 

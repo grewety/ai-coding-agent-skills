@@ -8,6 +8,10 @@ projects:
 
 # Private delivery environment
 
+## Hindsight (off by default)
+
+Only a wiki Supervisor may opt into `<hindsight-origin>/mcp/` with `X-Bank-Id: wiki-shared`. Use `memory_mode: "tools"`, `auto_recall: false`, `auto_retain: false`. Keep the origin in the ignored local copy and resolve `<local-secret>` privately through the host secret store.
+
 ## Project Checkouts
 
 - Sample Widget uses the canonical checkout in the binding above. Reciprocal repository pointer verification is pending.

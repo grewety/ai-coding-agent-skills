@@ -8,7 +8,7 @@ change: hindsight-scaffolding-01m9r0zvrgan0w6n21py9b0bw3
 
 ## 1. Local outcome
 
-- [ ] 1.1 Deliver isolated opt-in Hindsight onboarding and public leak prevention with all three checkpoints verified.
+- [x] 1.1 Deliver isolated opt-in Hindsight onboarding and public leak prevention with all three checkpoints verified.
 
 ### Deliverable checkpoints
 

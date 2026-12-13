@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.25.0
+version: 1.26.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -11,6 +11,8 @@ Respect OpenSpec 2.4.1 `skillsScope` during setup. For skill freshness, run `ope
 Use plain Markdown links and one authorized writer for affected vault records. The adopting project's instructions and OpenSpec records govern scope, tasks, evidence and authority. A wiki lane, a pointer, or installation grants no authority to edit either root, run delivery or write to GitHub.
 
 ## 1. Scaffold and read back the vault
+
+Hindsight is optional and disabled by default. Follow [private memory setup](references/local-environment-onboarding.md#optional-hindsight) for Antigravity (agy), Hermes, Codex or Claude Code. Only interactive pairing on a verified product bank and wiki Supervisors on `wiki-shared` may opt in. Require `memory_mode: "tools"`, `auto_recall: false` and `auto_retain: false`. Exclude dialectic Honcho and global agy flat memory mounts. Give autonomous Drivers and Independent Reviewers clean sessions without memory plugins or mounts. Stop if isolation is uncertain.
 
 For a zero-footprint fork, use the [external store procedure](references/bootstrap-and-migration.md#external-openspec-stores).
 Keep the binding in the vault and use `--store <id>` for OpenSpec operations.

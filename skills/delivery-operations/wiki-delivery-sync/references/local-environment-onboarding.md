@@ -2,6 +2,24 @@
 
 For an adopted project, declare a higher minimum on one line in root AGENTS.md, for example `<!-- openspec-minimum: 2.5.0 -->`. Verify PATH with `openspec version --json`. The first npm or standalone executable must satisfy both the pin and 2.4.1. Use `env-probe --online` only for authorized registry lookup. Rerun doctor and wave-plan --readiness-lint after operator remediation.
 
+## Optional Hindsight
+
+Leave external memory off unless the operator opts in for a specific role and root. Keep autonomous Drivers and Independent Reviewers in separate clean sessions with no memory plugins or mounts. Exclude all reviewer memory, dialectic Honcho and global agy flat memory mounts. Verify the effective tools and mounts before dispatch. Stop on inherited access, unknown roles or uncertain isolation.
+
+1. Use the approved vault runtime after init or upgrade. Preserve existing private notes. Review any missing ignore rule separately in each selected checkout. The starter ignores `/.agents/plugins/local-memory/`. On an existing repository, add that rule to its local Git exclude file under separate authority. Verify the directory and both candidate files are ignored and untracked. Do not write to zero-footprint products.
+2. From the vault root, run **one** read-only example in the authorized role. Substitute a registered project key for `sample-widget` when pairing. The helper verifies the private binding, project identity and Git remote. It derives the lowercase repository basename and rejects unsafe slugs, duplicate bank names and the reserved shared bank. Never pass an origin or credential.
+
+```sh
+node --input-type=module -e "const { hindsightSnippet } = await import(new URL('scripts/scaffold.mjs', import.meta.url)); console.log(JSON.stringify(hindsightSnippet(process.cwd(), 'pairing', 'sample-widget'), null, 2))"
+node --input-type=module -e "const { hindsightSnippet } = await import(new URL('scripts/scaffold.mjs', import.meta.url)); console.log(JSON.stringify(hindsightSnippet(process.cwd(), 'supervisor'), null, 2))"
+```
+
+3. Treat the result as an inert example. For Antigravity (agy) review a workspace-local `mcp_config.json` example. For Claude Code review a private `.mcp.json` example. For Hermes or Codex map the same server URL and headers to a separately isolated client profile. Keep examples under the ignored plugin directory. These snippets do not configure client discovery or activate plugins. Verify the selected client supports the isolation and controls before use. Otherwise leave memory disabled.
+4. Keep the actual origin in ignored `_meta/local.md` or private workspace config and resolve `HINDSIGHT_API_KEY` from the host secret store only at use. Never paste credentials into commands, output, tracked files or agent prompts. Require `memory_mode: "tools"`, `auto_recall: false`, `auto_retain: false`. Invoke tools explicitly.
+5. Pairing uses only `<hindsight-origin>/mcp/<repo-slug>/` with no bank header. Wiki Supervisors use `<hindsight-origin>/mcp/` with `X-Bank-Id: wiki-shared`. Require bank-scoped credentials and verify the service denies cross-bank access. A header alone cannot guarantee isolation. Check for collisions beyond this vault before enabling a bank.
+
+Run `node scripts/wiki-check.mjs --strict` before committing. Resolve redacted findings privately. To disable access, disconnect the role-local server and remove only its approved local settings. Recheck the session inventory.
+
 ## OpenSpec 2.4.1 project settings
 
 Use OpenSpec 2.4.1 on Node 22.20.0+. Commit
