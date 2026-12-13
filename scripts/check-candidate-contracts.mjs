@@ -4,7 +4,7 @@ import { projectSpec } from "./project-openspec-spec.mjs";
 import { checkModifiedSpecSemantics } from "./spec-semantic-lint.mjs";
 
 export const companionGuides = [
-  "README.md", "docs/claude-installation.md", "docs/openspec-installation.md",
+  "docs/environment-preparation.md", "docs/claude-installation.md", "docs/openspec-installation.md",
   "docs/openspec-workflow.md", "docs/worker-runtime.md",
 ];
 
@@ -264,7 +264,13 @@ export function checkDocTestPaths(repo, { fail }, read) {
     guides.push(...readdirSync(docs).filter(file => file.endsWith(".md")).sort().map(file => "docs/" + file));
   }
   for (const file of guides) {
-    const refs = read(repo, file).matchAll(/(?<![\w./\\-])((?:\.{1,2}\/(?:[\w.-]+\/)*)?tests\/[\w.-]+\.test\.mjs)\b/g);
+    const source = read(repo, file);
+    if (file === "README.md") {
+      const lines = source.split(/\r\n?|\n/).length - Number(/[\r\n]$/.test(source));
+      if (lines > 300) fail("README.md exceeds 300 lines");
+      if (Buffer.byteLength(source) > 16_000) fail("README.md exceeds 16000 UTF-8 bytes");
+    }
+    const refs = source.matchAll(/(?<![\w./\\-])((?:\.{1,2}\/(?:[\w.-]+\/)*)?tests\/[\w.-]+\.test\.mjs)\b/g);
     const targets = new Set(Array.from(refs, ([, name]) =>
       name.startsWith(".") ? path.posix.join(path.posix.dirname(file), name) : name));
     for (const target of targets) {
