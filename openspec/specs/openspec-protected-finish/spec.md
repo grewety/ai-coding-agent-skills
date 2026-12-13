@@ -251,3 +251,10 @@ A finish-credit decision SHALL refuse a new reservation when the reopened journa
 - **WHEN** a reader opens the journal after another writer has published a reservation and before its outcome is settled
 - **THEN** the reader observes the pending reservation and returns `FINISH_TRIGGER_OUTCOME_PENDING`
 - **AND** the journal still contains exactly the original reservation
+
+### Requirement: External archive custody
+External finish SHALL verify integrated product ancestry, completed native tasks, immutable archive relocation and promoted requirements in the store.
+
+#### Scenario: Reject invalid custody
+- **WHEN** a promoted requirement differs from its frozen delta
+- **THEN** finish rejects the archive
