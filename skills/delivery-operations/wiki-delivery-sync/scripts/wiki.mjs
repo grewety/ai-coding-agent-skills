@@ -107,7 +107,7 @@ export function mainHealthChecks(root, bindings, options) {
       continue;
     }
     const route = { ...target, fork };
-    targets.set("repos/" + fork + "/actions/runs?branch=main&per_page=30", route);
+    targets.set("github.com/" + fork.toLowerCase(), route);
     try {
       if (!route.branch) {
         const info = api("github.com", "repos/" + target.repo);
@@ -129,16 +129,21 @@ export function mainHealthChecks(root, bindings, options) {
       }
     }
   }
-  if (!targets.size) return checks.concat(localHealthChecks(root, bindings, options));
+  if (!targets.size || (options.githubApi && !options.mainCiApi && !options.checkMainCi)) {
+    return checks.concat(localHealthChecks(root, bindings, options));
+  }
   // The installed runtime inventories the wiki and bound origins. Route only the
   // external projects through their upstream target, preserving all other checks.
   const routes = new Map();
   const mainCiApi = (host, endpoint) => {
-    const target = targets.get(endpoint);
+    const match = /^repos\/([^/]+\/[^/]+)\/actions\/runs\?(.*)$/.exec(endpoint);
+    const target = match && targets.get(host + "/" + match[1].toLowerCase());
     if (!target) return api(host, endpoint);
     if (!target.branch) throw new Error("Unverified branch");
     routes.set(host + "/" + target.fork + " ", { label: host + "/" + target.repo + " ", branch: target.branch });
-    return api(host, "repos/" + target.repo + "/actions/runs?branch=" + encodeURIComponent(target.branch) + "&per_page=30");
+    const query = new URLSearchParams(match[2]);
+    query.set("branch", target.branch);
+    return api(host, "repos/" + target.repo + "/actions/runs?" + query);
   };
   for (const check of localHealthChecks(root, bindings, { ...options, mainCiApi })) {
     for (const [prefix, route] of routes) {

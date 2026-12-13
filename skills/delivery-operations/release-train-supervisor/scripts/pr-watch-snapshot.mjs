@@ -382,7 +382,7 @@ async function classify({ pr, commit, external }, checks, threads, runs, api, pr
     return { state: "RUNNER_OUTAGE_RERUNNABLE", reruns: external ? outage.reruns.map(({ command, ...evidence }) => evidence) : outage.reruns };
   }
   const checksPassed = checks.every(checkPassed);
-  if (external && checksPassed && pr.reviewDecision === "REVIEW_REQUIRED" && pr.mergeStateStatus === "BLOCKED") {
+  if (external && checks.length && checksPassed && pr.reviewDecision === "REVIEW_REQUIRED" && pr.mergeStateStatus === "BLOCKED") {
     return { state: "RUNNING", maintainerWait: true, maintainerWaitReason: "review_blocked" };
   }
   if (checks.length && checksPassed && pr.mergeStateStatus === "CLEAN") return { state: "CLEAN" };
@@ -426,12 +426,15 @@ async function observe({ owner, repo, pr: number, external }, transport, now) {
   const pr = await query(SNAPSHOT_QUERY);
   const baseRepository = pr.baseRepository?.nameWithOwner;
   const headRepository = pr.headRepository?.nameWithOwner;
-  const identity = {};
-  if (external || pr.baseRepository !== undefined || pr.headRepository !== undefined) {
+  if (external) {
     requireEvidence(baseRepository?.toLowerCase() === (owner + "/" + repo).toLowerCase() &&
       /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(headRepository), "PR repository identity unavailable");
-    Object.assign(identity, { baseRepository, headRepository, baseRefName: pr.baseRefName, isCrossFork: baseRepository.toLowerCase() !== headRepository.toLowerCase() });
   }
+  const identity = {};
+  if (baseRepository) identity.baseRepository = baseRepository;
+  if (headRepository) identity.headRepository = headRepository;
+  if (pr.baseRefName) identity.baseRefName = pr.baseRefName;
+  if (baseRepository && headRepository) identity.isCrossFork = baseRepository.toLowerCase() !== headRepository.toLowerCase();
   const commit = pr.commits?.nodes?.[0]?.commit;
   requireEvidence(commit?.oid === pr.headRefOid, "GitHub check rollup is not bound to the PR head");
   const checks = readChecks(commit);
@@ -447,7 +450,11 @@ async function observe({ owner, repo, pr: number, external }, transport, now) {
   const output = { ...result, ...identity, repository: `${owner}/${repo}`, pr: number,
     head: pr.headRefOid, mergeStateStatus: pr.mergeStateStatus, unresolvedThreads: threads.length,
     workflowRuns: runs.count,
-    ...(external && { reviewDecision: pr.reviewDecision, requiredChecks: checks.filter(check => check.required).map(({ name, status }) => ({ name, status })) }) };
+    ...(external && {
+      observedAt: new Date(now).toISOString(),
+      reviewDecision: pr.reviewDecision,
+      requiredChecks: checks.filter(check => check.required).map(({ name, status }) => ({ name, status })),
+    }) };
   requireEvidence(Buffer.byteLength(JSON.stringify(output)) <= 64 * 1024, "Snapshot exceeds the output byte limit");
   return output;
 }

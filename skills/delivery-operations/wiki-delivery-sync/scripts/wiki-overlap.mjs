@@ -62,7 +62,8 @@ export function createOverlapCheck(root, project, { wave = false, online = false
     } catch {
       continue;
     }
-    if (target && (!/^[a-f0-9]{64}$/i.test(item.data.receipt_sha256) || !/^[a-f0-9]{40}$/i.test(item.data.shipped_commit))) continue;
+    if (target && Object.hasOwn(item.data, "upstream_pr") &&
+        (!/^[a-f0-9]{64}$/i.test(item.data.receipt_sha256) || !/^[a-f0-9]{40}$/i.test(item.data.shipped_commit))) continue;
     if (matchesBriefIdentity(item, project, "shipped") && validShippedBrief(item) &&
         !activeLaneById.has(id) && (!shippedClaims || (shippedClaims.get(id) === 1 && !activeClaims.has(id)))) shippedIds.add(id);
   }

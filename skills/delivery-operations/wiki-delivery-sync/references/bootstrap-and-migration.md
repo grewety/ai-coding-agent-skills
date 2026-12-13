@@ -244,3 +244,5 @@ node "$WIKI_SKILL/scripts/wiki.mjs" reconcile --root "$VAULT_ROOT"
 ## Add the contribution lane
 
 New projects include `briefs/contributed/.gitkeep`. Preview `upgrade --dry-run` and confirm the exact preview with `--confirm --preview-id ID`. Reconcile owned runtime differences under the normal replacement procedure first. Repeat preview after replacement. Keep unmanaged notes intact. For an existing board, separately authorize adding the Contributed query from the release train template immediately before Shipped. An empty lane grants no merge authority.
+
+When a project adopts external merge authority, earlier Shipped briefs without `upstream_pr` retain their operator evidence on the fork. Leave those records intact. Shipments with `upstream_pr` require upstream evidence, a full 40-digit hexadecimal commit ID and a 64-digit hexadecimal receipt digest.

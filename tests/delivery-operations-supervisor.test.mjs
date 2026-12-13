@@ -778,7 +778,7 @@ fixtureTest("Supervisor heartbeat wiring preserves authority and requires compar
 });
 
 fixtureTest("Refinery serializes one origin and requires bound rebase, gates, merge and main CI", async (t) => {
-  await t.test("cross-fork snapshots preserve operator advice and classify external waits", async () => {
+  await t.test("cross-fork snapshots preserve operator advice and classify external waits", async t => {
     const { snapshot } = await loadSupervisor("pr-watch-snapshot");
     const { refinery, handoffContribution } = await loadSupervisor("wave-train");
     const head = "c".repeat(40);
@@ -818,6 +818,37 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
     assert.equal(operator.headRepository, "fork/widget");
     assert.equal(operator.baseRepository, "upstream/widget");
     assert.equal(operator.state, "WEBHOOK_MISSING_REOPENABLE");
+    await t.test("operator identity survives a deleted fork or transfer, external identity stays strict", async () => {
+      const { headRepository, baseRepository } = pr;
+      try {
+        pr.headRepository = null;
+        const deleted = await observe();
+        assert.equal(deleted.state, operator.state);
+        assert.equal(deleted.baseRepository, "upstream/widget");
+        assert.equal(deleted.isCrossFork, undefined);
+        await assert.rejects(observe("external"), /repository identity/);
+        pr.headRepository = headRepository;
+        pr.baseRepository = { nameWithOwner: "renamed/widget" };
+        const transferred = await observe();
+        assert.equal(transferred.baseRepository, "renamed/widget");
+        assert.equal(transferred.isCrossFork, true);
+        assert.equal(transferred.state, operator.state);
+        await assert.rejects(observe("external"), /repository identity/);
+      } finally {
+        Object.assign(pr, { headRepository, baseRepository });
+      }
+    });
+    await t.test("review blocking without checks still investigates missing CI", async () => {
+      const rollup = pr.commits.nodes[0].commit.statusCheckRollup;
+      try {
+        rollup.contexts = connection([]);
+        const missing = await observe("external");
+        assert.equal(missing.state, "WEBHOOK_MISSING_REOPENABLE");
+        assert.equal(missing.maintainerWaitReason, undefined);
+      } finally {
+        rollup.contexts = connection([check]);
+      }
+    });
     const waiting = await observe("external");
     assert.equal(waiting.state, "RUNNING");
     assert.equal(waiting.mergeStateStatus, "BLOCKED");
@@ -831,12 +862,31 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
         upstream_pr: args["upstream-pr"], contributed_date: args["contributed-date"], contributed_commit: args["contributed-commit"] }),
       retireTimers: id => retired.push(id),
     };
-    await assert.rejects(handoffContribution({ ...handoff, reviewHead: "b".repeat(40) }), /reviewed/);
-    await assert.rejects(handoffContribution({ ...handoff, branch: "other" }), /unverified/);
-    await assert.rejects(handoffContribution({ ...handoff, moveBrief: () => null }), /Reconcile/);
+    const now = Date.parse("2026-01-02T00:00:00Z");
+    const submit = (changes = {}, options = {}) => handoffContribution({
+      ...handoff, ...changes,
+    }, { now, ...options });
+    assert.equal(waiting.observedAt, new Date(now).toISOString());
+    for (const observedAt of [undefined, "yesterday", new Date(now + 1).toISOString(), new Date(now - 900001).toISOString()]) {
+      await assert.rejects(submit({ snapshot: { ...waiting, observedAt } }), /fresh/);
+    }
+    await assert.rejects(submit({}, { now: now + 101, maxSnapshotAgeMs: 100 }), /fresh/);
+    const running = { ...waiting, maintainerWait: false, requiredChecks: [] };
+    await assert.rejects(submit({ snapshot: running }), /unverified/);
+    await assert.rejects(submit({ snapshot: { ...waiting, requiredChecks: [{ status: "FAILURE" }] } }), /unverified/);
+    await assert.rejects(submit({ snapshot: { ...waiting, state: "GITHUB_ACTIONS_OUTAGE" } }), /unverified/);
+    await assert.rejects(submit({ reviewHead: "b".repeat(40) }), /reviewed/);
+    await assert.rejects(submit({ branch: "other" }), /unverified/);
+    await assert.rejects(submit({ moveBrief: () => null }), /Reconcile/);
     assert.deepEqual(retired, []);
-    assert.equal((await handoffContribution(handoff)).lane, "contributed");
+    assert.equal((await submit()).lane, "contributed");
     assert.deepEqual(retired, [handoff.changeId]);
+    assert.equal((await submit({ snapshot: { ...running, requiredChecks: [{ status: "PENDING" }] } })).lane, "contributed");
+    pr.mergeStateStatus = "CLEAN";
+    const clean = await observe("external");
+    assert.equal(clean.state, "CLEAN");
+    assert.equal((await submit({ snapshot: clean })).lane, "contributed");
+    pr.mergeStateStatus = "BLOCKED";
     pr.reviewDecision = null;
     assert.equal((await observe("external")).adviceWithheld, true);
     check.conclusion = "ACTION_REQUIRED";

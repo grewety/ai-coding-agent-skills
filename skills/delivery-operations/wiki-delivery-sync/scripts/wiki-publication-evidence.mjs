@@ -234,6 +234,9 @@ function associatedPulls(ledger, project, id, state) {
 export function publicationEvidence(ledger, project, item, online) {
   if (item.lane !== "shipped") return { published: false };
   requireEvidence(validShippedBrief(item), "Shipped brief fails validation");
+  // A project's later adoption of external authority cannot move an earlier
+  // operator shipment or its cached evidence to a different repository.
+  if (project.target && !Object.hasOwn(item.data, "upstream_pr")) project = { ...project, target: null };
   if (project.target) {
     requireEvidence(/^[a-f0-9]{64}$/i.test(item.data.receipt_sha256) && /^[a-f0-9]{40}$/i.test(item.data.shipped_commit),
       "Missing external receipt or integrated commit");
@@ -249,7 +252,7 @@ export function publicationEvidence(ledger, project, item, online) {
       Math.abs(ledger.now() - cache.observedAt) <= freshness, "Target publication evidence is missing or stale");
     return cache;
   }
-  const numbers = pullNumbers(project.target ? item.data.upstream_pr ?? item.data.prs : item.data.prs, project);
+  const numbers = pullNumbers(project.target ? item.data.upstream_pr : item.data.prs, project);
   const target = defaultBranchEvidence(ledger, project);
   const commit = repositoryApi(ledger, project, "/commits/" + item.data.shipped_commit, { missing: true });
   let published = false;

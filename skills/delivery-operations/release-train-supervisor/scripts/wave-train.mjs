@@ -485,10 +485,26 @@ function verifyLiveStage(root, stage, proof, state) {
   }
 }
 
+const pendingChecks = new Set(["EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED", "WAITING"]);
+
+function handoffReady(snapshot) {
+  if (!Array.isArray(snapshot.requiredChecks) || !snapshot.requiredChecks.every(({ status }) =>
+    pendingChecks.has(status) || ["SUCCESS", "SKIPPED", "NEUTRAL", "ACTION_REQUIRED"].includes(status))) return false;
+  if (snapshot.state === "CLEAN") return true;
+  if (snapshot.state !== "RUNNING") return false;
+  return snapshot.maintainerWait === true || [snapshot.requiredChecks, snapshot.activeChecks, snapshot.jobs]
+    .some(items => Array.isArray(items) && items.some(item => pendingChecks.has(item?.status)));
+}
+
 // The Supervisor supplies freshly verified evidence and the two authorized adapters.
 // A failed writer readback leaves monitoring intact for reconciliation.
 export async function handoffContribution({ project, branch, changeId, head, gateHead, reviewHead, snapshot,
-  moveBrief, retireTimers }) {
+  moveBrief, retireTimers }, { now = Date.now(), maxSnapshotAgeMs = 15 * 60 * 1000 } = {}) {
+  const stamp = snapshot?.observedAt;
+  const observed = typeof stamp === "string" ? Date.parse(stamp) : NaN;
+  requireRefinery(Number.isFinite(observed) && new Date(observed).toISOString() === stamp.replace(/(\d\d:\d\d:\d\d)Z$/, "$1.000Z") &&
+    Number.isSafeInteger(now) && Number.isSafeInteger(maxSnapshotAgeMs) && maxSnapshotAgeMs > 0 &&
+    observed <= now && now - observed <= maxSnapshotAgeMs, "A fresh external PR snapshot is required");
   const repository = project.upstream_repository;
   const target = project.upstream_branch ?? branch;
   const fork = project.repo ?? project.repository;
@@ -499,12 +515,10 @@ export async function handoffContribution({ project, branch, changeId, head, gat
   requireRefinery(snapshot.isCrossFork === true && snapshot.baseRepository?.toLowerCase() === repository.toLowerCase() &&
     snapshot.headRepository?.toLowerCase() === fork.toLowerCase() && snapshot.baseRefName === target &&
     snapshot.reviewDecision !== "CHANGES_REQUESTED" && snapshot.head === head && Number.isSafeInteger(snapshot.pr) && snapshot.pr > 0 &&
-    ["RUNNING", "CLEAN"].includes(snapshot.state) && Array.isArray(snapshot.requiredChecks) &&
-    snapshot.requiredChecks.every(({ status }) => ["SUCCESS", "SKIPPED", "NEUTRAL", "ACTION_REQUIRED",
-      "EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED", "WAITING"].includes(status)),
+    handoffReady(snapshot),
   "External submission is unverified or required checks failed");
   const url = "https://github.com/" + repository + "/pull/" + snapshot.pr;
-  const date = new Date().toISOString().slice(0, 10);
+  const date = new Date(now).toISOString().slice(0, 10);
   const note = await moveBrief({ project: project.project_key, "change-id": changeId, lane: "contributed",
     "upstream-pr": url, "contributed-date": date, "contributed-commit": head });
   requireRefinery(note?.change_id === changeId && note.project === project.project_key && note.lane === "contributed" &&

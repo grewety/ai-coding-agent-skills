@@ -1203,6 +1203,29 @@ fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at
     assert.match(report.messages.join(" "), /resume-required/);
     assert.doesNotMatch(report.messages.join(" "), /worktree drift|github drift|github verification pending/);
     assert.ok(calls.includes("repos/maintainers/alpha/actions/runs?branch=stable&per_page=30"));
+    await t.test("custom upstream CI uses the supplied transport and leaves operator CI intact", async () => {
+      const profile = "projects/alpha/PROJECT.md";
+      const before = await read(vault, profile);
+      const wiki = "projects/wiki/PROJECT.md";
+      const wikiBefore = await read(vault, wiki);
+      try {
+        await write(vault, profile, before.replace("type: project", "type: project\nupstream_branch: release/1"));
+        await write(vault, wiki, wikiBefore.replace("type: project", "type: project\nrepo: team/wiki"));
+        const options = { online: true, githubApi: mainCiApi, observePr: () => ({ ...pr, baseRefName: "release/1" }) };
+        calls.length = 0;
+        mainHealthChecks(vault, [], options);
+        assert.deepEqual(calls, []);
+        const result = reconcile(vault, { ...options, checkMainCi: true, changeId: id });
+        assert.ok(calls.includes("repos/maintainers/alpha/actions/runs?branch=release%2F1&per_page=30"));
+        assert.ok(calls.includes("repos/team/wiki/actions/runs?branch=main&per_page=30"));
+        assert.ok(!calls.some(path => path.startsWith("repos/team/alpha/actions/")));
+        assert.match(result.messages.join(" "), /maintainers\/alpha release\/1 CI passed/);
+        assert.match(result.messages.join(" "), /team\/wiki main CI passed/);
+      } finally {
+        await write(vault, profile, before);
+        await write(vault, wiki, wikiBefore);
+      }
+    });
     pr.headRefOid = "a".repeat(40);
     assert.match(inspect(), /drift/);
     pr.headRefOid = head;
@@ -1251,6 +1274,37 @@ fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at
     assert.equal(publication().published, true);
     merged.merge_commit_sha = head;
     assert.equal(publication().published, false);
+    await t.test("legacy shipments retain operator evidence after adopting external authority", async () => {
+      const { createOverlapCheck } = await loadWiki("wiki-overlap");
+      const dependent = await seedExistingBrief(vault, project, "dependent", "Dependent");
+      const source = base + "now/" + dependent + ".md";
+      await write(vault, source, (await read(vault, source)).replace("depends_on: none", "depends_on: " + id));
+      const blocked = () => createOverlapCheck(vault, project)([dependent]).conflicts
+        .some(row => row.type === "unmet_prerequisite");
+      const path = file("shipped/2026-02");
+      const saved = await read(vault, path);
+      const record = data => ({ lane: "shipped", data, file: path });
+      assert.equal(blocked(), false);
+      for (const invalid of [{ receipt_sha256: "none" }, { shipped_commit: ship.commit.slice(0, 7) }]) {
+        const data = { ...shipped, ...invalid };
+        await write(vault, path, markdown({ data, body: "# Submission\n" }));
+        assert.equal(blocked(), true);
+        assert.throws(() => publicationEvidence(ledger, shared, record(data), true), /external receipt/);
+      }
+      const legacy = { ...shipped, receipt_sha256: "none", shipped_commit: ship.commit.slice(0, 7), prs: "42" };
+      delete legacy.upstream_pr;
+      await write(vault, path, markdown({ data: legacy, body: "# Legacy\n" }));
+      assert.equal(blocked(), false);
+      const legacyLedger = { ...ledger, api(host, endpoint) {
+        assert.ok(endpoint.startsWith("repos/team/alpha"));
+        if (endpoint === "repos/team/alpha") return { data: { full_name: "team/alpha", default_branch: "stable" } };
+        if (endpoint.endsWith("/pulls/42")) return { data: { ...merged, base: { repo: { full_name: "team/alpha" } } } };
+        if (endpoint.endsWith("/commits/aaaaaaa")) return { data: { sha: ship.commit } };
+        return ledger.api(host, endpoint.replace("team/alpha", target.repo));
+      } };
+      assert.equal(publicationEvidence(legacyLedger, shared, record(legacy), true).published, true);
+      await write(vault, path, saved);
+    });
     const parked = briefNew(vault, { ...intake, slug: "abandoned" });
     gitIn(vault, "add", "--all");
     briefMove(vault, { project, "change-id": parked, lane: "parked" });
