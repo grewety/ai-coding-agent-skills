@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Static Mermaid diagrams in documentation
-The documentation builder SHALL convert supported Mermaid fences into deterministic, accessible inline SVG at build time using only Node and local stylesheet classes.
+The documentation builder SHALL convert supported Mermaid fences into deterministic, accessible inline SVG at build time using only Node and local stylesheet classes. It SHALL add no npm dependencies and keep `docs.js` free of `innerHTML` and `eval`.
 
 #### Scenario: Render workflow diagrams
 - **WHEN** a flowchart uses TD, TB, LR or RL direction, subgraphs, quoted or multiline labels with `<br/>`, rectangles, rounded nodes, diamonds, stadiums, chained links, cycles or annotated solid, dotted and thick arrows

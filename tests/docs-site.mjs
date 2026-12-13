@@ -58,6 +58,8 @@ test("all guides and anchors resolve from source and published routes", async (t
     const html = await read(output, route);
     assert.doesNotMatch(html, /<(?:link|script)\b[^>]*(?:src|href)="(?:https?:)?\/\//i);
     if (!route.startsWith("docs/")) continue;
+    assert.ok(html.includes('http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; style-src \'self\'; base-uri \'none\'; object-src \'none\'"'));
+    assert.doesNotMatch(html, /<style\b|\sstyle\s*=|<pre class="mermaid">/i);
     assert.match(html, /aria-current="page"/);
     assert.match(html, /<details[^>]*><summary>Browse guides/);
     assert.match(html, /<button hidden id="theme" aria-pressed="false">/);
@@ -71,11 +73,17 @@ test("all guides and anchors resolve from source and published routes", async (t
       if (target.hash) assert.ok((await read(output, key)).includes('id="' + target.hash.slice(1) + '"'));
     }
   }
-  assert.match(await read(output, "docs/start/overview.html"), /<pre class="mermaid">/);
+  const overview = await read(output, "docs/start/overview.html");
+  assert.match(overview, /<figure class="mermaid-figure" tabindex="0"><svg class="mermaid-diagram" role="img" aria-label="[^"]+" viewBox="0 0 \d+ \d+" width="\d+"><title>[^<]+<\/title><defs><marker/);
+  assert.match(overview, />Independent review<\/text>/);
+  assert.match(overview, />Findings<\/text>/);
+  assert.equal(overview.match(/marker-end=/g).length, 8);
   const client = await read(output, "docs/assets/docs.js");
   assert.doesNotMatch(client, /innerHTML|eval\(|https?:/);
   assert.match(client, /clipboard\.writeText\(code\.textContent\)/);
-  assert.match(await read(output, "docs/assets/docs.css"), /prefers-color-scheme/);
+  const css = await read(output, "docs/assets/docs.css");
+  assert.match(css, /prefers-color-scheme/);
+  assert.match(css, /\.mermaid-diagram\s*\{[^}]*max-width: 100%; height: auto/);
   await writeFile(path.join(output, "docs/stale.html"), "obsolete");
   await buildDistribution({ root, output });
   assert.deepEqual(await hashes(output), inventory);
@@ -96,6 +104,76 @@ test("all guides and anchors resolve from source and published routes", async (t
   const actual = Object.entries(await hashes(output)).filter(([key]) => key !== "index.html").sort();
   assert.deepEqual(actual, expected);
   assert.equal(Object.keys(inventory).filter(key => key.endsWith(".zip")).length, 14);
+});
+
+function diagrams(...sources) {
+  const body = sources.map(source => "```mermaid\n" + source + "\n```").join("\n\n");
+  return buildDocsSite(new Map([["README.md", Buffer.from("# Guide\n\nRead this.\n\n" + body)]])).get("docs/index.html");
+}
+
+test("the documentation Mermaid corpus renders every connection and message", async () => {
+  const families = new Set();
+  for (const dir of ["docs", "docs-lab"]) {
+    for (const file of await readdir(path.join(root, dir), { recursive: true })) {
+      if (!file.endsWith(".md")) continue;
+      const source = await read(path.join(root, dir), file);
+      for (const [, body] of source.matchAll(/^\x60{3}mermaid\r?\n([\s\S]*?)^\x60{3}\s*$/gm)) {
+        families.add(body.split(/\r?\n/)[0].trim());
+        const html = diagrams(body);
+        assert.match(html, /<svg class="mermaid-diagram"/, file);
+        assert.equal(html.match(/marker-end=/g)?.length, body.match(/-->|-\.->|==>|->>/g)?.length, file);
+        assert.doesNotMatch(html, /NaN|undefined|Infinity|<style\b|\sstyle=/);
+      }
+    }
+  }
+  for (const header of ["flowchart TB", "flowchart TD", "flowchart LR", "sequenceDiagram"]) assert.ok(families.has(header));
+});
+
+test("Mermaid variants preserve text, arrows and unique local markers", () => {
+  const html = diagrams(
+    'flowchart RL\nsubgraph G["Group"]\nA["One<br/>Two"] -.->|"later"| B(Round) ==> C{Ready} --> D([Done])\nend',
+    'sequenceDiagram\nactor A as Reader\nparticipant B as Site\nA->B: Read\nB-->A: Reply\nNote over A,B: <script> & "safe"\nNote right of B: Done'
+  );
+  for (const label of ["Group", "One", "Two", "later", "Round", "Ready", "Done", "Reader", "Site", "Read", "Reply"]) {
+    assert.ok(html.includes(">" + label + "</text>"), label);
+  }
+  assert.match(html, /<polygon /);
+  assert.match(html, /<rect class="node" [^>]*rx="12"/);
+  assert.match(html, /<rect class="node" [^>]*height="40" rx="20"/);
+  assert.match(html, /class="actor"/);
+  assert.match(html, /class="edge dashed" [^>]*_open\)/);
+  assert.match(html, /class="edge dotted"/);
+  assert.match(html, /class="edge thick"/);
+  assert.match(html, /&lt;script&gt; &amp; &quot;safe&quot;/);
+  assert.doesNotMatch(html, /<script>|<br\/>|<style\b|\sstyle=/);
+  const ids = [...html.matchAll(/<marker id="([^"]+)"/g)].map(match => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  const refs = [...html.matchAll(/marker-end="url\(#([^)]+)\)"/g)];
+  assert.equal(refs.length, 5);
+  for (const [, id] of refs) assert.ok(ids.includes(id));
+});
+
+test("flowchart direction positions nodes and separates return arrows", () => {
+  for (const direction of ["LR", "RL", "TD", "TB"]) {
+    const html = diagrams("flowchart " + direction + "\nA-->B\nB-->A\nC-->A");
+    const nodes = [...html.matchAll(/<text x="([\d.]+)" y="([\d.]+)">[AB]<\/text>/g)];
+    const [, ax, ay] = nodes[0];
+    const [, bx, by] = nodes[1];
+    if (direction === "LR") assert.ok(Number(ax) < Number(bx));
+    else if (direction === "RL") assert.ok(Number(ax) > Number(bx));
+    else assert.ok(Number(ay) < Number(by));
+    const tips = [...html.matchAll(/L([\d.,]+)" marker-end=/g)].map(match => match[1]);
+    assert.equal(new Set(tips).size, 3);
+  }
+});
+
+test("invalid Mermaid fails the build with Markdown source context", () => {
+  for (const body of ["pie", "flowchart BT\nA", "flowchart TD", "flowchart LR\nA -->",
+    "flowchart TB\nA[unfinished", "flowchart TD\nsubgraph G\nA", "flowchart TD\nA -->|oops B",
+    "flowchart TD\nA --> B garbage", "sequenceDiagram\nA->>B", "sequenceDiagram\nNote over A:",
+    "sequenceDiagram\nloop repeat", "sequenceDiagram\nA--->>B: Bad arrow", "flowchart TD\n%%{init: {}}%%\nA"]) {
+    assert.throws(() => diagrams(body), /Mermaid.*README\.md:\d+/, body);
+  }
 });
 
 test("tables preserve escaped and inline code pipes and reject incomplete rows", () => {
