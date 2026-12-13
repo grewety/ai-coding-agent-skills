@@ -515,3 +515,10 @@ The Supervisor SHALL require an update dry-run for freshness checks and preserve
 #### Scenario: Overwrite risk
 - **WHEN** OpenSpec 2.4.1 reports edits, unverifiable files or a prompt
 - **THEN** stop unattended setup and require explicit Operator Decision Card approval before any forced init or update
+
+### Requirement: Supervisor OpenSpec readiness
+Startup, doctor and wave-plan --readiness-lint SHALL verify the host CLI against each project minimum and check skill freshness offline.
+
+#### Scenario: Unready host
+- **WHEN** the CLI is absent, outdated or unverified, or skills drift
+- **THEN** report the blocker before claim or dispatch and require remediation.
