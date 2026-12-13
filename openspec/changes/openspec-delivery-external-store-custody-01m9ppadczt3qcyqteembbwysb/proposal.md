@@ -60,7 +60,8 @@ Delivery scripts, operator references and distribution metadata change together.
   "invariants": [
     "Preserve single-root checks and receipt formats",
     "No product-side delivery files",
-    "Require both Git histories"
+    "Require both Git histories",
+    "Never weaken planDigest, archive immutability, or receipt.json verification guarantees; fail closed on missing store commits or mismatched store/code bindings."
   ],
   "nonGoals": [
     "Non-Git stores or remote publication"
