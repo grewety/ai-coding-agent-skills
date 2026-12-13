@@ -8,7 +8,7 @@ import { childEnv, fullOid, git, immutableReads, inspectAttributeFree, inspectIm
 import { planningBudget, planningLayout, planningLimits, safePlanningPath } from "./planning-inventory.mjs";
 import { readBounded, sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { createPrFixRange } from "./pr-fix-lineage.mjs";
-import { createPlanningInventory, guardReceiptOptions, parseGuardArguments, verifyMechanicalCompanions } from "./delivery-preflight.mjs";
+import { createPlanningInventory, guardReceiptOptions, parseExternalGuardArguments, verifyMechanicalCompanions } from "./delivery-preflight.mjs";
 import { integratedContractPolicy, goalContentPaths, goalContentDigest, goalContractIdentity, readGoalContract, withinScope } from "./delivery-control.mjs";
 
 import { checkoutObservation, ignoredOutputs } from "./change-workspace.mjs";
@@ -645,7 +645,7 @@ function draftPolicyContextImpl(o, externalInventory) {
 const print = (value) => writeFileSync(1, `${JSON.stringify(value)}\n`);
 async function main() {
   childEnv();
-  const { command, options: o } = parseGuardArguments(process.argv.slice(2));
+  const { command, options: o } = parseExternalGuardArguments(process.argv.slice(2));
   const { repo, change, parent, target, plan } = o;
   const success = (value) => print({ ok: true, ...value });
   repository(repo);

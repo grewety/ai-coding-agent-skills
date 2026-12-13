@@ -11,7 +11,11 @@ import { historicalWaivedReceipt, waivedReceiptProvenance, verifyWaivedReceiptAu
   verifyWaivedFindings } from "../skills/software-development/openspec-delivery/scripts/waived-receipt.mjs";
 
 test("external store selectors reject overlapping and noncanonical roots before inventory", async (t) => {
-  const { externalRoots, parseGuardArguments } = await import("../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs");
+  const { externalRoots, parseExternalGuardArguments } = await import("../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs");
+  assert.strictEqual(
+    (await import("../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs")).parseGuardArguments,
+    (await import("../skills/software-development/openspec-delivery/scripts/change-workspace.mjs")).parseGuardArguments
+  );
   const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "guard-roots-")));
   t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const nested = path.join(repo, "nested");
@@ -22,13 +26,13 @@ test("external store selectors reject overlapping and noncanonical roots before 
   assert.throws(() => check(nested, repo), /disjoint/);
   assert.throws(() => check(repo, nested + path.sep + ".."), /normalized/);
   assert.throws(() => check(repo, "../store"), /normalized/);
-  assert.throws(() => parseGuardArguments(["candidate", "--store-plan", "HEAD"]), /selection/);
+  assert.throws(() => parseExternalGuardArguments(["candidate", "--store-plan", "HEAD"]), /selection/);
   for (const command of ["candidate", "review"]) {
     const args = [command, "--openspec-store", repo, "--store-plan", "HEAD"];
-    assert.throws(() => parseGuardArguments(args), /--base is required/);
-    assert.throws(() => parseGuardArguments([...args, "--base", ""]), /--base is required/);
+    assert.throws(() => parseExternalGuardArguments(args), /--base is required/);
+    assert.throws(() => parseExternalGuardArguments([...args, "--base", ""]), /--base is required/);
   }
-  assert.throws(() => parseGuardArguments(["candidate", "--openspec-store", repo, "--openspec-store", nested]), /duplicate/);
+  assert.throws(() => parseExternalGuardArguments(["candidate", "--openspec-store", repo, "--openspec-store", nested]), /duplicate/);
 });
 
 test("native Windows planning output maps to the exact POSIX inventory", () => {

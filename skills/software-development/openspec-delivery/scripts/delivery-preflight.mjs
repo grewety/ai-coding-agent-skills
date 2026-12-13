@@ -1,12 +1,12 @@
 import { parseGuardArguments as parseSingleGuard } from "./change-workspace.mjs";
-export { guardReceiptOptions } from "./change-workspace.mjs";
+export { guardReceiptOptions, parseGuardArguments } from "./change-workspace.mjs";
 import { scopedPath, separate } from "./evidence-retention.mjs";
 import { repositoryTopology, git } from "./git-environment.mjs";
 
 export const externalSelection = o => o.openspecStore !== undefined || o.storePlan !== undefined ||
   o.storeParentSha !== undefined || o.storeArchiveSha !== undefined || o.storeTarget !== undefined;
 
-export function parseGuardArguments(argv) {
+export function parseExternalGuardArguments(argv) {
   if (!argv.some(arg => /^--(?:openspec-store|store-plan|store-parent|store-archive|store-target)(?:=|$)/.test(arg))) {
     return parseSingleGuard(argv);
   }
