@@ -644,6 +644,91 @@ test('mechanical union rejects a transient unreviewed non-companion edit', (t) =
     union: { oldParent, newParent, scope: [skill] } }), /range-diff|mapping|patch differs/);
 });
 
+test('live companion discovery selects the wiki scaffold only for its owner', () => {
+  const repo = path.resolve(import.meta.dirname, '..');
+  const parent = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const wiki = 'skills/delivery-operations/wiki-delivery-sync';
+  const delivery = 'skills/software-development/openspec-delivery';
+  const scaffold = `${wiki}/scripts/scaffold.mjs`;
+  const selected = discoverMechanicalCompanions({ repo, parent, scope: [wiki] });
+  assert.deepEqual(selected.packages.map(({ skill }) => skill), [wiki]);
+  assert.ok(selected.packages[0].paths.includes(scaffold));
+  assert.ok(!selected.assertions.some(({ path }) => path === scaffold));
+  const other = discoverMechanicalCompanions({ repo, parent, scope: [delivery] });
+  assert.deepEqual(other.packages.map(({ skill }) => skill), [delivery]);
+  assert.ok(!other.packages[0].paths.includes(scaffold));
+});
+
+function companionFixture(t, skill = 'skills/software-development/example-skill') {
+  const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'package-companion-'));
+  t.after(() => rmSync(repo, removeTempDirOptions));
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  mkdirSync(path.join(repo, skill, 'scripts'), { recursive: true });
+  const write = (file, body) => writeFileSync(path.join(repo, file), body);
+  const declare = (...paths) => {
+    const marker = JSON.stringify({ packages: { [skill]: paths } });
+    write('AGENTS.md', `<!-- openspec-mechanical-companions: ${marker} -->\n`);
+    git('add', 'AGENTS.md');
+    git('commit', '-qm', 'declare companions');
+    return git('rev-parse', 'HEAD');
+  };
+  return { repo, skill, git, write, declare };
+}
+
+test('invalid companion declarations fail before scope filtering', (t) => {
+  const { repo, skill, declare } = companionFixture(t);
+  for (const file of [
+    `${skill}.md`, `${skill}-extra/file.md`, 'skills/delivery-operations/other/file.md',
+    `${skill}/SKILL.md`, 'openspec/changes/example/tasks.md', `${skill}/../other/file.md`,
+    `${skill}/scripts\\..\\..\\other\\file.md`,
+  ]) {
+    const parent = declare(file);
+    assert.throws(() => discoverMechanicalCompanions({ repo, parent, scope: ['README.md'] }),
+      /Invalid companion package declaration/, file);
+  }
+});
+
+test('selected package companions require regular Git blobs', (t) => {
+  const { repo, skill, git, write, declare } = companionFixture(t);
+  const script = `${skill}/scripts/version.mjs`;
+  const link = `${skill}/link`;
+  write(script, 'export const version = "1.0.0";\n');
+  git('add', script);
+  // Construct a symlink entry without requiring Windows symlink privileges.
+  git('update-index', '--add', '--cacheinfo', '120000', git('hash-object', script), link);
+  for (const file of [`${skill}/missing.md`, `${skill}/scripts`, link]) {
+    const parent = declare(file);
+    assert.throws(() => discoverMechanicalCompanions({ repo, parent, scope: [skill] }),
+      /Missing regular companion/, file);
+  }
+});
+
+test('package companion verification requires an exact assertion even for a matching version bump', (t) => {
+  const { repo, skill, git, write, declare } = companionFixture(t, 'skills/delivery-operations/wiki-delivery-sync');
+  const file = `${skill}/scripts/version.mjs`;
+  const scaffold = `${skill}/scripts/scaffold.mjs`;
+  const update = (version) => {
+    write(`${skill}/SKILL.md`, `---\nname: wiki-delivery-sync\nversion: ${version}\n---\n`);
+    write(file, `// wiki-delivery-sync\nexport const version = "${version}";\n`);
+    write(scaffold, `const skillVersion = "${version}";\n`);
+    git('add', skill);
+  };
+  update('1.0.0');
+  const parent = declare(file, scaffold);
+  update('1.0.1');
+  git('commit', '-qm', 'version');
+  const proof = { repo, parent, plan: parent, head: git('rev-parse', 'HEAD'), scope: [skill] };
+  assert.equal(verifyMechanicalCompanions({ ...proof, paths: [file] }), true);
+  assert.throws(() => verifyMechanicalCompanions({ ...proof, paths: [scaffold] }), /Non-mechanical/);
+  write(file, '// wiki-delivery-sync\nexport const version = computeVersion();\n');
+  git('commit', '-qam', 'change logic');
+  assert.throws(() => verifyMechanicalCompanions({ ...proof, head: git('rev-parse', 'HEAD'), paths: [file] }),
+    /Non-mechanical/);
+});
+
 test('declared companions discover exact assertions and admit only scoped mechanical edits', (t) => {
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'mechanical-companion-'));
   t.after(() => rmSync(repo, removeTempDirOptions));

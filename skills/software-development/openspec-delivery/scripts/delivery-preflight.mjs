@@ -142,7 +142,8 @@ function companionDeclaration(repo, parent, scope) {
   const selected = [];
   for (const [skill, paths] of Object.entries(data.packages)) {
     need(/^skills\/[a-z0-9-]+\/[a-z0-9-]+$/.test(skill) && Array.isArray(paths) && paths.length <= 64 &&
-      paths.every((file) => relative(file) && !file.startsWith('skills/') && !file.startsWith('openspec/changes/')) &&
+      paths.every((file) => relative(file) && !file.includes('\\') && !file.startsWith('openspec/changes/') &&
+        (!file.startsWith('skills/') || (file.startsWith(`${skill}/`) && file !== `${skill}/SKILL.md`))) &&
       new Set(paths).size === paths.length, 'Invalid companion package declaration');
     if (scope.some((root) => skill === root || skill.startsWith(`${root}/`) || root.startsWith(`${skill}/`))) {
       selected.push({ skill, paths });

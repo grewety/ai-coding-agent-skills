@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `openspec-delivery` 1.29.1 in `openspec-development` 1.29.1 fixes companion discovery. `companionDeclaration` now accepts declared files inside their own package, such as `wiki-delivery-sync/scripts/scaffold.mjs`, while excluding the package's canonical `SKILL.md`. The scaffold lacks an exact version assertion, so `verifyMechanicalCompanions` still rejects edits to it. Include the scaffold explicitly in Goal Contract scope for wiki version bumps.
+
 - Wiki delivery sync and CLI 1.32.2 in delivery-operations 1.40.2 support citations to pinned manual titles. When a manual snapshot includes `title_sha256`, callers building an analysis envelope must supply matching title bytes alongside the body. Body-only input fails closed for these snapshots. Snapshots without a title pin still accept the body alone.
 
 - Wiki delivery sync and CLI 1.32.1 in delivery-operations 1.40.1 reverify retained approvals and revocations during offline wiki-check. Decisions that need live GitHub evidence fail the offline check.
