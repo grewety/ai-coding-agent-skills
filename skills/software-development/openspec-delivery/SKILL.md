@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.29.1
+version: 1.29.2
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -15,10 +15,9 @@ metadata:
 
 Use `scripts/detect-agents.mjs` to inspect hosts and `scripts/setup.mjs` for exact external previews and separately confirmed writes. Pilots require independent qualification and run authority. CLI and MCP harnesses use clean standalone detached clones at the committed SHA. Read `workspace.md` for `--openspec-store`.
 
-Preserve a reviewed committed candidate and truthful post-merge evidence for one
-OpenSpec change in a project that explicitly selects this workflow. This is a
-Driver procedure, not a scheduler, distributed lock, approval service or
-GitHub API client, and installing OpenSpec or this package never selects it.
+Preserve a reviewed candidate and truthful post-merge evidence under explicit
+project adoption. Installation grants nothing. This Driver procedure provides
+no scheduler, lock, approval service or GitHub client.
 Read [integrated low-touch delivery](references/delivery-policy.md#integrated-low-touch-delivery) for the
 prospective planning, result review, paid authority, local harness and finish
 contracts. Exact approval, bounded local execution and protected finish remain
@@ -63,9 +62,7 @@ detached gate snapshot in cache and seal its evidence in state. See
 
 ## When to Use
 
-- The project's contributor contract uses OpenSpec for the selected change.
-  Installing this package does not select that workflow or transfer another
-  project's records.
+- Require explicit project adoption. Installation transfers no records.
 - An operator authorizes bounded specification, implementation, review,
   documentation or recovery. A planning-only request ends at
   proposal/spec/design/tasks plus a bounded issue write only when the project's
@@ -77,9 +74,7 @@ detached gate snapshot in cache and seal its evidence in state. See
   Under the inherited policy or a draft-only restriction, stop at the
   uncommitted draft after applicable review. An approval reply uses the
   original retained display; dispatch still requires the separate local grant.
-- Do not use to create a second task tracker, or to require a GitHub issue
-  before local specification can begin. The selected policy requires the verified
-  issue before plan approval, not before drafting.
+- Keep one task tracker. Draft without an issue. Verify it before plan approval.
 
 ## Prerequisites
 
@@ -107,8 +102,10 @@ detached gate snapshot in cache and seal its evidence in state. See
   repository's native `tasks.md`, the sole task authority.
 - Respect 2.4.1 `skillsScope` and store `operations`. Inspect
   `openspec update --dry-run --json`. Stop on `asks: true`, invalid data,
-  failures or edited/unknown global files. Never auto-pass `--force`.
-  Preview grants no write access.
+  failures or edited/unknown global files. Exception: `onlyRoutes` allows 2.4.1 read-only readiness with a sole `legacy-artifacts` note, empty changes and failures, global changes absent or empty and only verified tracked `.windsurf/workflows/openspec-*.md` pointers to local `skills/.../SKILL.md`. Keep routes intact.
+  Verify bounded, link-free regular files per [policy](references/delivery-policy.md).
+  Setup stops on prompts. Preview grants no writes. Never auto-pass `--force`.
+  `openspec init --force` and `openspec update --force` require explicit Operator Decision Card approval.
 - Explicit project policy naming target, required gates, evidence retention and
   source/deployment completion boundaries.
 - For a documentation or review record: a real issue or pull request with explicit
@@ -227,8 +224,7 @@ allows null. Use `contribute` or `renew-contribution` and stop at contributed.
 
 ## Short invocation
 
-Use the installed client's spelling. These examples select `pin-note` under
-the same project authority boundary:
+Use client syntax under the same project authority:
 
 | Host | Local delivery | Protected finish |
 | --- | --- | --- |
@@ -236,7 +232,7 @@ the same project authority boundary:
 | Hermes or direct Claude Code skill | `/openspec-delivery pin-note` | `/openspec-delivery finish pin-note` |
 | Claude Code with the marketplace plugin enabled | `/openspec-development:openspec-delivery pin-note` | `/openspec-development:openspec-delivery finish pin-note` |
 
-The Hermes/direct forms show the available verbs:
+Hermes/direct verbs:
 
 ```text
 /openspec-delivery <name>
@@ -248,8 +244,7 @@ The Hermes/direct forms show the available verbs:
 
 `<name>` may be the full name or an unambiguous short slug. With no name, or
 `next`, reuse only verified current-change context; otherwise select through
-`openspec-next`. A longer prompt is not required. Never ask the operator to type
-a ULID or remember a worktree path. Load [references/operator-workflow.md](references/operator-workflow.md#continuation-from-repository-truth).
+`openspec-next`. Never request a ULID or worktree path from the operator. Load [references/operator-workflow.md](references/operator-workflow.md#continuation-from-repository-truth).
 
 - Default / `next`: deliver the single approved Goal-First outcome or resume the
   next unfinished task group in approved Task-Guided delivery. Create/reuse its isolated checkout,
@@ -280,7 +275,7 @@ a ULID or remember a worktree path. Load [references/operator-workflow.md](refer
   bind its verified URL, then stop. No implementation, commits or PR. Reuse
   does not authorize rewriting an existing issue. No second task list.
 
-For narrower work, append only the exception: `group 1`, `no commits`, or
+Narrow scope with `group 1`, `no commits`, or
 `keep the worktree`. Persist no permission flag in task frontmatter. Earlier
 restrictions continue until explicitly lifted; a bare `next` never cancels them.
 

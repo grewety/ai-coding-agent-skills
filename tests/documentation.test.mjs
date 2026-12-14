@@ -18,6 +18,15 @@ const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
 const guide = file => readFile(new URL("../" + file, import.meta.url), "utf8");
 
+test("Supervisor host OAuth leaves token admission intact", async () => {
+  for (const file of ["AGENTS.md", "docs/openspec-review-configuration.md", "docs/claude-reviewer.md"]) {
+    const text = (await guide(file)).replace(/\s+/g, " ");
+    assert.match(text, /Supervisor.{0,100}scripts\/run-readonly-review\.mjs --host-auth.{0,80}Claude host OAuth/, file);
+    assert.match(text, /review-candidate\.mjs.{0,60}budget\.mode: "tokens".{0,80}requires.{0,60}tokenQualification.{0,40}digest/, file);
+    if (file !== "AGENTS.md") assert.match(text, /Block token-mode launch on missing or mismatched pins/, file);
+  }
+});
+
 test("root instructions fit the Codex byte limit and retain both closing sections", async () => {
   const source = await guide("AGENTS.md");
   const bytes = Buffer.byteLength(source, "utf8");
