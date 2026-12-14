@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.37.0, wiki sync
-  is 1.30.0, and Supervisor is 1.21.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.38.0, wiki sync
+  is 1.31.0, and Supervisor is 1.22.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -746,6 +746,8 @@ published work. Custody refusals are `claimed` 2, `foreign-claim` 3,
 `needs-operator-card` 10. Refusals leave authoritative state unchanged.
 
 ## Run wiki intake and closeout
+
+After capture, an operator can request [isolated requirements analysis](../skills/delivery-operations/release-train-supervisor/references/contribution-analyst.md) through a trusted host integration. Supply local source bytes matching the selected snapshot. Preview writes no analysis. Only explicit save creates private records under `$RECORDS_ROOT/intake/analyses/`. Verify citations and judge suggestions manually. Keep all prose out of briefs and privileged sessions. If isolation is uncertain, inspect the source manually without launching an analyst.
 
 1. Follow the [wiki playbook](../skills/delivery-operations/wiki-delivery-sync/SKILL.md)
    to scaffold or reconcile a vault with plain Markdown. For in-repo projects verify reciprocal

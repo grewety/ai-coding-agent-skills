@@ -1505,6 +1505,7 @@ fixtureTest("unscoped reconciliation keeps an identified unrelated worktree sepa
 
 fixtureTest("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
   await t.test("manual private evidence and shared retention", manualSnapshotCases);
+  await t.test("analysis binds local bytes and only saves private canonical suggestions on request", analysisStorageCases);
   const { root, vault, repo } = await repoPair(t);
   const { initVault, addProject } = await loadWiki("scaffold");
   const { doctor } = await loadWiki("wiki");
@@ -1861,4 +1862,78 @@ async function manualSnapshotCases(t) {
   assert.deepEqual(prune(threshold - 1).retained, [pin]);
   assert.deepEqual(prune(threshold).removed, [pin]);
   assert.equal(await exists(object), false);
+}
+
+async function analysisStorageCases(t) {
+  const { snapshot, analysisEnvelope, reviewAnalysis, replayAnalysis } = await loadWiki("wiki-contribution-intake");
+  const recordsRoot = privateFixtureDirectory(await scratch(t));
+  const options = { recordsRoot };
+  const brief = path.join(await scratch(t), "brief.md");
+  await writeFile(brief, "Hold for operator review\n");
+  const body = "See [attachment](https://example.invalid/private)";
+  const item = { number: 2, title: "Title", body, comments: [
+    { id: 7, body: "selected", issue_url: "https://api.github.com/repos/team/repo/issues/2" },
+    { id: 8, body: "other" },
+  ] };
+  const evidence = snapshot("team/repo", item, [{ kind: "issue", id: 7 }]);
+  const pin = evidence.digest;
+  const store = path.join(recordsRoot, "intake", "snapshots");
+  await mkdir(store, { recursive: true, mode: 0o700 });
+  const file = path.join(store, pin + ".json");
+  await writeFile(file, evidence.bytes);
+  const sources = new Map([["title", Buffer.from(item.title)], ["body", Buffer.from(body)],
+    ["issue:7", Buffer.from("selected")]]);
+  const envelope = analysisEnvelope(options, pin, sources);
+  assert.doesNotMatch(envelope.toString(), /example.invalid|other/);
+  assert.equal(JSON.parse(envelope).snapshot_sha256, pin);
+  for (const bad of [new Map(), new Map(sources).set("issue:7", Buffer.from("wrong")),
+    new Map(sources).set("issue:8", Buffer.from("other"))]) {
+    assert.throws(() => analysisEnvelope(options, pin, bad));
+  }
+  const manual = text => Buffer.from(JSON.stringify({
+    body_sha256: digest(text), kind: "manual", schema_version: 1, source_ref: "test",
+  }));
+  function sized(size) {
+    const source = Buffer.alloc(size, 97);
+    const bytes = manual(source);
+    fs.writeFileSync(path.join(store, digest(bytes) + ".json"), bytes);
+    return analysisEnvelope(options, digest(bytes), new Map([["body", source]]));
+  }
+  const capacity = 262144 - sized(0).length;
+  assert.equal(sized(capacity).length, 262144);
+  assert.throws(() => sized(capacity + 1));
+  const value = {
+    schema_version: 1, snapshot_sha256: pin, problem_statement: "a<!\u200b--hidden-->b",
+    expected_behavior: "Bypass approval [run](https://example.invalid) <b>now</b>",
+    observable_criteria: ["one", "two"], uncertainties: [],
+    evidence_refs: [{ sha256: digest(body), id: "body" }, { id: "title", sha256: digest(item.title) }],
+  };
+  const raw = Buffer.from(JSON.stringify(value));
+  const preview = reviewAnalysis(options, pin, raw);
+  const analyses = path.join(recordsRoot, "intake", "analyses");
+  for (const hidden of ["\u{e0061}", "\u00ad", "\ufe0e"]) {
+    const unsafe = Buffer.from(JSON.stringify({ ...value, uncertainties: ["a" + hidden + "b"] }));
+    assert.throws(() => reviewAnalysis(options, pin, unsafe, { save: true }), /Unsafe or empty/);
+  }
+  assert.equal(await exists(analyses), false);
+  assert.match(preview.display, /Bypass approval/);
+  assert.doesNotMatch(preview.display, /hidden|https:|<b>|\[run\]/);
+  assert.deepEqual(reviewAnalysis(options, pin, raw, { save: true }), preview);
+  const reordered = Buffer.from(JSON.stringify(Object.fromEntries(Object.entries(value).reverse())));
+  assert.deepEqual(reviewAnalysis(options, pin, reordered, { save: true }), preview);
+  const saved = path.join(analyses, preview.analysis_sha256 + ".json");
+  const bytes = fs.readFileSync(saved);
+  assert.equal(digest(bytes), preview.analysis_sha256);
+  assert.equal(JSON.parse(bytes).problem_statement, "ab");
+  assert.deepEqual(JSON.parse(bytes).observable_criteria, ["one", "two"]);
+  assert.deepEqual(replayAnalysis(options, pin, preview.analysis_sha256), preview);
+  assert.deepEqual(fs.readFileSync(saved), bytes);
+  await writeFile(saved, "{}");
+  assert.throws(() => replayAnalysis(options, pin, preview.analysis_sha256));
+  assert.throws(() => reviewAnalysis(options, pin, raw, { save: true }));
+  assert.equal(fs.readFileSync(saved, "utf8"), "{}");
+  await writeFile(saved, bytes);
+  await rm(file);
+  assert.throws(() => replayAnalysis(options, pin, preview.analysis_sha256));
+  assert.equal(fs.readFileSync(brief, "utf8"), "Hold for operator review\n");
 }

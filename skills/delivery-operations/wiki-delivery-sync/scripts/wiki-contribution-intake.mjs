@@ -26,7 +26,7 @@ function encode(value) {
   return { value, bytes, digest: sha256Hex(bytes) };
 }
 
-function attachments(body) {
+function attachments(body, ranges) {
   const result = [];
   // Consume each destination once, including unterminated titles. A failed
   // match must never rescan a long run of whitespace or nested openers.
@@ -52,6 +52,7 @@ function attachments(body) {
     opener.lastIndex = cursor;
     if (end === start || body[cursor] !== ")") continue;
     result.push({ kind: match[1] ? "image" : "link", target_sha256: sha256Hex(body.slice(start, end)) });
+    ranges?.push([start, end]);
     requireEvidence(result.length <= 3000, "Too many attachment descriptors");
   }
   return result;
@@ -167,11 +168,11 @@ export function manualEvidence(options) {
   return encode(value);
 }
 
-function directory(options, create = false) {
+function directory(options, create = false, collection = "snapshots") {
   const root = options["records-root"] ?? options.recordsRoot ?? process.env.RECORDS_ROOT;
   requireEvidence(typeof root === "string" && path.normalize(root) === root, "Set a normalized absolute RECORDS_ROOT outside Git");
   let current = privateRecordsRoot(root);
-  for (const name of ["intake", "snapshots"]) {
+  for (const name of ["intake", collection]) {
     current = path.join(current, name);
     if (create) {
       try { mkdirSync(current, { mode: 0o700 }); }
@@ -327,4 +328,155 @@ export function pruneEvidence(root, project, options, inventory, now = Date.now(
     });
   }
   return { removed, retained };
+}
+
+const outputLimit = 65536;
+const proseKeys = ["problem_statement", "expected_behavior", "observable_criteria", "uncertainties"];
+
+function citations(value) {
+  const items = new Map();
+  function add(id, pin) {
+    requireEvidence(hash(pin) && !items.has(id), "Invalid or ambiguous evidence item");
+    items.set(id, pin);
+  }
+  requireEvidence(value?.schema_version === 1, "Unknown snapshot version");
+  add("body", value.body_sha256);
+  if (value.kind === "manual") {
+    validateManual(value, value.source_ref);
+    return items;
+  }
+  const pr = value.kind === "pr";
+  const keys = ["schema_version", "kind", "repository", "number", "title_sha256", "body_sha256", "attachments", "comments"];
+  if (pr) keys.push("base", "head", "merge_base", "diff_sha256");
+  const descriptors = list => Array.isArray(list) && list.length <= 3000 && list.every(entry =>
+    entry && fields(entry, ["kind", "target_sha256"]) && ["image", "link"].includes(entry.kind) && hash(entry.target_sha256));
+  requireEvidence(fields(value, keys) && (pr || value.kind === "issue") && positive(value.number) &&
+    typeof value.repository === "string" && value.repository.trim() && Array.isArray(value.comments) &&
+    descriptors(value.attachments) && (!pr || (sha(value.base) && sha(value.head) &&
+      sha(value.merge_base) && hash(value.diff_sha256))), "Invalid contribution snapshot");
+  add("title", value.title_sha256);
+  for (const row of value.comments) {
+    requireEvidence(positive(row?.id) && fields(row, ["kind", "id", "body_sha256", "attachments"]) &&
+      descriptors(row.attachments) && (row.kind === "issue" || (pr && row.kind === "review")),
+      "Invalid selected comment");
+    add(row.kind + ":" + row.id, row.body_sha256);
+  }
+  return items;
+}
+
+// Sources are local UTF-8 bytes. Never serialize the snapshot, paths or provider metadata.
+export function analysisEnvelope(options, digest, sources) {
+  const items = citations(readSnapshot(options, digest));
+  requireEvidence(sources instanceof Map && sources.size === items.size, "Expected exact source set");
+  const evidence = [];
+  let remaining = maximum;
+  for (const [id, pin] of items) {
+    const raw = sources.get(id);
+    requireEvidence(Buffer.isBuffer(raw) && raw.length <= remaining && sha256Hex(raw) === pin,
+      "Missing, oversized or changed source");
+    remaining -= raw.length;
+    const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw);
+    const ranges = [];
+    attachments(source, ranges);
+    let offset = 0;
+    let text = "";
+    for (const [start, end] of ranges) {
+      text += source.slice(offset, start) + "[omitted]";
+      offset = end;
+    }
+    evidence.push({ id, sha256: pin, text: text + source.slice(offset) });
+  }
+  return encode({ snapshot_sha256: digest, evidence }).bytes;
+}
+
+function decodeAnalysis(bytes) {
+  requireEvidence(Buffer.isBuffer(bytes) && bytes.length <= outputLimit, "Invalid analysis size");
+  try {
+    const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    const value = JSON.parse(source);
+    // Compare key tokens with surviving properties, including escaped duplicate spellings.
+    const count = text => Array.from(text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g))
+      .filter(match => match[1]).length;
+    requireEvidence(count(source) === count(JSON.stringify(value)));
+    return value;
+  } catch {
+    throw new Error("Invalid or duplicate analysis JSON");
+  }
+}
+
+function cleanProse(text, limit) {
+  const bounded = s => typeof s === "string" && s.isWellFormed() && s.trim() && Buffer.byteLength(s) <= limit;
+  requireEvidence(bounded(text), "Invalid prose field");
+  const clean = text.replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu, "")
+    .replace(/<!--((?:(?!<!--|-->)[\s\S])*)-->/gu, (whole, body) => {
+      requireEvidence(!/^(?:>|->)|--!>|<!-$/.test(body), "Malformed HTML comment");
+      return "";
+    });
+  const unsafe = /<!--|-->|[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Cf}\ufe00-\ufe0f\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+  requireEvidence(bounded(clean) && !unsafe.test(clean),
+    "Unsafe or empty analysis prose");
+  return clean;
+}
+
+export function validateAnalysis(bytes, digest, snapshotValue) {
+  requireEvidence(encode(snapshotValue).digest === digest, "Changed snapshot");
+  const items = citations(snapshotValue);
+  const value = decodeAnalysis(bytes);
+  requireEvidence(value?.schema_version === 1 && value.snapshot_sha256 === digest &&
+    fields(value, ["schema_version", "snapshot_sha256", ...proseKeys, "evidence_refs"]), "Invalid analysis schema");
+  for (const key of proseKeys.slice(0, 2)) value[key] = cleanProse(value[key], 4096);
+  for (const key of proseKeys.slice(2)) {
+    const list = value[key];
+    requireEvidence(Array.isArray(list) && list.length <= 16 &&
+      (key === "uncertainties" || list.length > 0), "Invalid analysis list");
+    value[key] = list.map(text => cleanProse(text, 1024));
+  }
+  const refs = value.evidence_refs;
+  requireEvidence(Array.isArray(refs) && refs.length >= 1 && refs.length <= 32, "Invalid citation count");
+  const seen = new Set();
+  for (const ref of refs) {
+    requireEvidence(ref && fields(ref, ["id", "sha256"]) && items.has(ref.id) &&
+      items.get(ref.id) === ref.sha256 && !seen.has(ref.id), "Invalid analysis citation");
+    seen.add(ref.id);
+  }
+  const result = encode(value);
+  requireEvidence(result.bytes.length <= outputLimit, "Oversized canonical analysis");
+  return result;
+}
+
+function displayAnalysis({ digest, value }) {
+  // Quote each value on one line and encode punctuation so even auto-links stay inert.
+  const quote = text => JSON.stringify(text).replace(/[!-/:-@[-\x60{-~\u2028\u2029]/gu,
+    char => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"));
+  const lines = ["Untrusted suggestions for manual review", "Snapshot " + value.snapshot_sha256];
+  for (const key of proseKeys) {
+    for (const text of [value[key]].flat()) lines.push(key + " " + quote(text));
+  }
+  for (const ref of value.evidence_refs) lines.push("Evidence " + ref.id + " " + ref.sha256);
+  return { analysis_sha256: digest, display: lines.join("\n") };
+}
+
+export function reviewAnalysis(options, snapshotDigest, bytes, { save = false } = {}) {
+  requireEvidence(typeof save === "boolean", "Expected explicit save flag");
+  const result = validateAnalysis(bytes, snapshotDigest, readSnapshot(options, snapshotDigest));
+  if (save) {
+    const file = path.join(directory(options, true, "analyses"), result.digest + ".json");
+    withPrivateRecordUpdate(file, () => {
+      const prior = readBytes(file, outputLimit, { missing: true });
+      requireEvidence(!prior || prior.equals(result.bytes), "Analysis collision");
+      if (!prior) publishBytes(file, result.bytes);
+      requireEvidence(readBytes(file, outputLimit).equals(result.bytes), "Analysis readback failed");
+    });
+  }
+  return displayAnalysis(result);
+}
+
+export function replayAnalysis(options, snapshotDigest, digest) {
+  requireEvidence(hash(digest), "Invalid analysis digest");
+  const file = path.join(directory(options, false, "analyses"), digest + ".json");
+  const bytes = readBytes(file, outputLimit);
+  requireEvidence(sha256Hex(bytes) === digest, "Changed analysis");
+  const result = validateAnalysis(bytes, snapshotDigest, readSnapshot(options, snapshotDigest));
+  requireEvidence(result.bytes.equals(bytes), "Noncanonical analysis");
+  return displayAnalysis(result);
 }

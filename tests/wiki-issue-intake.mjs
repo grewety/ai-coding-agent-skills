@@ -356,6 +356,7 @@ fixtureTest("issue intake fails closed on malformed configuration and an inconsi
     assert.ok(findings.some(({ rule }) => rule === "source-issue-sha256"));
   }
   await t.test("bounded PR capture verifies comments, drift and exact limits", contributionCases);
+  await t.test("analysis validates strict UTF-8, citations and idempotent prose at exact limits", analysisValidationCases);
   await t.test("bad captures leave healthy issues and PRs eligible", isolatedCaptures);
   await t.test("linked vault discovery reuses selected comments and verifies pruning custody", linkedCapture);
   await t.test("active lanes require a source pin for intake slugs", async (t) => {
@@ -628,4 +629,55 @@ async function linkedCapture(t) {
   await write(records, index, original);
   assert.deepEqual(prune().removed, [data.evidence_sha256]);
   assert.deepEqual(await snapshotFiles(records), []);
+}
+
+async function analysisValidationCases() {
+  const { snapshot, validateAnalysis } = await loadWiki("wiki-contribution-intake");
+  const rows = Array.from({ length: 31 }, (_, i) => comment("text " + i, {
+    id: i + 1, issue_url: "https://api.github.com/repos/fixture/wiki/issues/1",
+  }));
+  const pr = snapshot("fixture/wiki", issue(1, { comments: rows, reviews: [{
+    id: 1, body: "review", pull_request_url: "https://api.github.com/repos/fixture/wiki/pulls/1",
+  }] }), [...rows.map(({ id }) => ({ kind: "issue", id })), { kind: "review", id: 1 }],
+  { base: "a".repeat(40), head: "b".repeat(40), merge_base: "c".repeat(40), diff_sha256: digest("diff") });
+  const refs = pr.value.comments.map(row => ({ id: row.kind + ":" + row.id, sha256: row.body_sha256 }));
+  const valid = {
+    schema_version: 1, snapshot_sha256: pr.digest,
+    problem_statement: "é — €<!\u200B--hide-->\u061c\u200c\u200d\u200e\u200f\u202a\u202e\u2060\u2066\u2069\u206f\ufeff",
+    expected_behavior: "é".repeat(2048), observable_criteria: Array(16).fill("a".repeat(1024)),
+    uncertainties: Array(16).fill("b".repeat(1024)), evidence_refs: refs,
+  };
+  const decode = bytes => validateAnalysis(bytes, pr.digest, pr.value);
+  const check = changes => decode(Buffer.from(JSON.stringify({ ...valid, ...changes })));
+  const raw = Buffer.from(JSON.stringify(valid));
+  const result = decode(Buffer.concat([raw, Buffer.alloc(65536 - raw.length, 32)]));
+  assert.equal(result.value.problem_statement, "é — €");
+  assert.deepEqual(decode(result.bytes), result);
+  assert.equal(check({ problem_statement: "a\tb\nc", uncertainties: [] }).value.problem_statement, "a\tb\nc");
+  assert.throws(() => decode(Buffer.concat([raw, Buffer.alloc(65537 - raw.length, 32)])));
+  const duplicate = raw.toString().replace('"id":', '"\\u0069d":"issue:1","id":');
+  for (const bad of [Buffer.from(duplicate), Buffer.from('{"schema_version":1,' + raw.toString().slice(1)),
+    Buffer.from("{"), Buffer.concat([Buffer.of(0xff), raw]), Buffer.concat([Buffer.from("\ufeff"), raw])]) {
+    assert.throws(() => decode(bad));
+  }
+  for (const key of ["lane", "owner", "scope_paths", "priority", "commands", "approval", "policy", "other"]) {
+    assert.throws(() => check({ [key]: true }));
+    assert.throws(() => check({ evidence_refs: [{ ...refs[0], [key]: true }] }));
+  }
+  for (const problem_statement of [" ", "<!--hidden-->", "a<!--", "a-->", "a<!--<!--x-->",
+    "a\u00adb", "a\u{e0000}b", "a\u{e0061}b", "a\u{e007f}b", "a\ufe0eb", "a\u{e0100}b", "a\u{e01ef}b",
+    "a<!-->bad-->", "a<!--bad--!>-->", "a\ud800", "é".repeat(2049), "a\x1b]8;;url\x07", "a\x1b]52;c;x\x07",
+    "a\x1b[2J", "a\x9b2J", "a\x9d52;c;x", ...Array.from({ length: 160 }, (_, n) => n)
+      .filter(n => (n < 32 && n !== 9 && n !== 10) || n >= 127).map(n => "a" + String.fromCharCode(n))]) {
+    assert.throws(() => check({ problem_statement }));
+  }
+  for (const evidence_refs of [[], [refs[0], refs[0]], [...refs, { id: "body", sha256: pr.value.body_sha256 }],
+    ...["issue:01", "review:1", "issue:99", "body", "title", 1].map(id => [{ ...refs[0], id }])]) {
+    assert.throws(() => check({ evidence_refs }));
+  }
+  for (const changes of [{ schema_version: "1" }, { snapshot_sha256: digest("foreign") },
+    { observable_criteria: [] }, { observable_criteria: Array(17).fill("a") }, { uncertainties: ["a".repeat(1025)] },
+    { uncertainties: [123] }, { expected_behavior: undefined }, { expected_behavior: {} }]) {
+    assert.throws(() => check(changes));
+  }
 }
