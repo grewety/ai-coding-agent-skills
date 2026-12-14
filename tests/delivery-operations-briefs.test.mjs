@@ -1519,7 +1519,8 @@ async function retainedProofCases(t) {
     wikiScripts, { recursive: true });
   const load = name => import(pathToFileURL(path.join(wikiScripts, name + ".mjs")));
   const { checkVault } = await load("wiki-check");
-  const { canonical, recordState, storeEvidence } = await load("wiki-contribution-intake");
+  const { admissionTuple, canonical, recordState, storeEvidence } = await load("wiki-contribution-intake");
+  const { parseFrontmatter } = await load("lib");
   const { issueIntake, contributionAdmission } = await load("wiki-issue-intake");
   const env = process.env;
   t.after(() => { process.env = env; });
@@ -1571,11 +1572,13 @@ async function retainedProofCases(t) {
   const signature = value => sign(null, Buffer.from(canonical(value)), privateKey).toString("base64");
   await mkdir(path.join(recordsRoot, "intake", "decisions"), { mode: 0o700 });
   const { file: decision, ledger, history } = recordState({ tuple: { change_id } }, options);
+  const { data, body } = parseFrontmatter(text);
+  const { prints } = admissionTuple(root, "wiki", data, { snapshot: evidence, body, paths: [] }, options);
   // Rebuild the checksum and history too, so corruption reaches the proof check.
-  async function retain(record, append = history) {
+  async function retain(record, append = history, fingerprints = prints) {
     const bytes = canonical(record);
     const row = append({ revision: record.decision_revision, decided_at: record.decided_at,
-      status: record.status, digest: digest(bytes), prints: {} });
+      status: record.status, digest: digest(bytes), prints: fingerprints });
     await writeFile(decision, bytes);
     await writeFile(row.file, row.next);
     await writeFile(ledger, row.high);
@@ -1589,7 +1592,7 @@ async function retainedProofCases(t) {
   await retain(approved);
   clean();
   await retain({ ...approved, proof: { signature: signature("unrelated") } });
-  reject();
+  reject("Invalid operator signature");
   const { briefMove } = await load("wiki-briefs");
   async function revoke(prove) {
     const append = recordState({ tuple: { change_id } }, options).history;
@@ -1601,7 +1604,7 @@ async function retainedProofCases(t) {
     assert.throws(() => briefMove(root, { ...options, manualConfirmation, "change-id": change_id,
       lane: "next" }, { dryRun: true }), /Decision revoked/);
     await retain({ ...revoked, proof: approved.proof }, append);
-    reject();
+    reject(payload.operator.auth_method === "ed25519" ? "Invalid operator signature" : "Invalid bridge pairing");
   }
   for (const patch of [
     { reviewed_brief_sha256: digest("other") }, { admission_policy_sha256: digest("other") },
@@ -1611,19 +1614,25 @@ async function retainedProofCases(t) {
   ]) {
     const altered = { ...payload, ...patch };
     await retain({ ...altered, proof: { signature: signature(altered) } });
-    reject();
+    reject(patch.status ? "Invalid decision status" : "Admission drift: decision");
   }
   await retain(approved);
   await writeFile(decision, canonical({ ...approved, decision_revision: 2 }));
-  reject();
+  reject("Decision revision or proof changed");
   await rm(decision);
-  reject();
+  reject("Decision revision or proof changed");
   await retain(approved);
   await rm(ledger);
   reject();
   await retain(approved);
   await write(root, file, text + "Changed review\n");
+  const changedBody = digest(canonical(body + "Changed review\n"));
+  reject("Admission drift: review.body " + prints["review.body"].slice(0, 8) + " -> " + changedBody.slice(0, 8));
+  await retain(approved, history, { ...prints, "review.body": "/private" });
   reject();
+  await retain(approved, history, { ...prints, "review.private_note": digest("private") });
+  reject();
+  await retain(approved);
   await write(root, file, text);
   const snapshot = path.join(recordsRoot, "intake", "snapshots", evidence_sha256 + ".json");
   const bytes = fs.readFileSync(snapshot);
@@ -1631,15 +1640,33 @@ async function retainedProofCases(t) {
   reject();
   await writeFile(snapshot, bytes);
   await write(root, profile, await read(root, profile) + "\nChanged policy\n");
-  reject();
+  reject("Admission drift: PROJECT.md");
   await configure("ed25519");
   await write(configRoot, keyFile, canonical({ ...JSON.parse(await read(configRoot, keyFile)), public_key: "AAAA" }));
-  reject();
+  reject("Admission drift: operator_public_key_sha256");
   await write(configRoot, keyFile, '{"secret":"PRIVATE"');
   reject();
   await configure("ed25519");
-  await write(configRoot, runtime, canonical({ ...JSON.parse(await read(configRoot, runtime)), wiki_sha256: digest("old") }));
-  reject();
+  const open = fs.openSync;
+  let blocked = false;
+  try {
+    fs.openSync = (target, ...args) => {
+      if (target !== path.join(configRoot, keyFile)) return open(target, ...args);
+      blocked = true;
+      throw new Error("EACCES: permission denied, open " + target);
+    };
+    syncBuiltinESMExports();
+    reject();
+    assert.ok(blocked);
+  } finally {
+    fs.openSync = open;
+    syncBuiltinESMExports();
+  }
+  const current = JSON.parse(await read(configRoot, runtime));
+  for (const mismatch of [{ wiki_sha256: digest("old") }, { wikiScripts: path.join(wikiScripts, "other") }]) {
+    await write(configRoot, runtime, canonical({ ...current, ...mismatch }));
+    reject("Unverified admission runtime");
+  }
   await rm(path.join(configRoot, runtime));
   clean();
   await configure("ed25519");
@@ -1664,14 +1691,14 @@ async function retainedProofCases(t) {
   clean();
   for (const key of ["card_id", "channel_binding", "responder_binding", "selected_option"]) {
     await retain({ ...bridge, proof: { ...proof, [key]: digest("changed") } });
-    reject();
+    reject(key === "card_id" ? "Invalid operator signature" : "Invalid bridge pairing");
   }
   await retain({ ...bridge, proof });
   const entry = proof.ledger_ref + ".json";
   const original = JSON.parse(await read(gateway, entry));
   for (const key of ["channel_binding", "responder_binding", "signature"]) {
     await write(gateway, entry, canonical({ ...original, [key]: signature("other") }));
-    reject();
+    reject(key === "signature" ? "Invalid operator signature" : "Invalid gateway pairing");
   }
   await write(gateway, entry, canonical(original));
   await revoke(bridgeProof);

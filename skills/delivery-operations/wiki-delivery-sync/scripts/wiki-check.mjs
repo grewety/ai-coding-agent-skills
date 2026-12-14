@@ -529,10 +529,7 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
       try {
         inspectLocalIntake(root, project, data, body, options);
       } catch (error) {
-        const safe = ["records-root-ambiguous", "config-root-ambiguous", "Missing intake markers",
-          "Missing or conflicting intake pins", "Mismatched local evidence", "Live intake verification required"];
-        findings.push(fail(file, 1, "intake-admission",
-          safe.includes(error.message) ? error.message : "Cannot verify local intake evidence or decision"));
+        findings.push(fail(file, 1, "intake-admission", intakeDiagnostic(error.message)));
       }
     }
     if (data.change_id) {
@@ -543,6 +540,43 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
       }
     }
   }
+}
+
+const intakeMessages = new Set([
+  "records-root-ambiguous", "config-root-ambiguous", "Missing intake markers",
+  "Missing or conflicting intake pins", "Mismatched local evidence", "Live intake verification required",
+  "Unverified admission runtime", "Invalid operator signature", "Invalid operator proof",
+  "Invalid bridge pairing", "Invalid gateway pairing", "Invalid gateway session binding",
+  "Decision revision or proof changed", "Invalid decision revision", "Invalid decision status",
+  "Missing scope paths", "Missing intake_decision_auth", "Invalid verifier",
+  "Admission drift: PROJECT.md", "Admission drift: operator_id", "Admission drift: bridge_verifier_sha256",
+  "Admission drift: operator_public_key_sha256", "Admission drift: bridge_binding_sha256", "Admission drift: decision",
+]);
+
+// Both fingerprint names and old values can come from an untrusted ledger.
+const driftFields = new Set([
+  "policy.trusted_approvers", "policy.trusted_lifecycle_sha256", "policy.lifecycle_policy",
+  "policy.merge_authority", "policy.intake_decision_auth", "policy.rule",
+  "auth.method", "auth.operator_id", "auth.operator_public_key_sha256", "auth.bridge_binding_sha256",
+  "auth.bridge_verifier_sha256", "paths.required", "paths.paths_sha256", "evidence.schema_version",
+  "evidence.kind", "evidence.source_ref", "evidence.title_sha256", "evidence.body_sha256",
+  "review.title", "review.type", "review.project", "review.slug", "review.change_id", "review.evidence_sha256",
+  "review.intake_origin", "review.source_ref", "review.owner", "review.scope_paths", "review.reviewed_outcome",
+  "review.requirements", "review.criteria", "review.exclusions", "review.effects", "review.analysis_sha256",
+  "review.body", "review.scope",
+]);
+
+function intakeDiagnostic(message) {
+  if (intakeMessages.has(message)) return message;
+  const prefix = "Admission drift: ";
+  if (typeof message === "string" && message.startsWith(prefix)) {
+    const changes = message.slice(prefix.length).split(", ");
+    if (changes.length <= 8 && changes.every(change => {
+      const match = /^([a-z0-9._]+) (?:missing|[a-f0-9]{8}) -> (?:missing|[a-f0-9]{8})$/.exec(change);
+      return match && driftFields.has(match[1]);
+    })) return message;
+  }
+  return "Cannot verify local intake evidence or decision";
 }
 
 function inspectLocalIntake(root, project, data, body, options) {
