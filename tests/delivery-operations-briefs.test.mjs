@@ -1774,6 +1774,7 @@ fixtureTest("wiki readiness lint checks scope and reports missing dependencies o
     }
   });
   await t.test("manual private evidence and shared retention", manualSnapshotCases);
+  await t.test("manual title sources and citations require a matching snapshot pin", manualTitleCases);
   await t.test("analysis binds local bytes and only saves private canonical suggestions on request", analysisStorageCases);
   const { root, vault, repo } = await repoPair(t);
   const { initVault, addProject } = await loadWiki("scaffold");
@@ -2184,6 +2185,51 @@ async function manualSnapshotCases(t) {
   assert.deepEqual(prune(threshold - 1).retained, [pin]);
   assert.deepEqual(prune(threshold).removed, [pin]);
   assert.equal(await exists(object), false);
+}
+
+async function manualTitleCases(t) {
+  const { manualEvidence, analysisEnvelope, reviewAnalysis } = await loadWiki("wiki-contribution-intake");
+  const recordsRoot = privateFixtureDirectory(await scratch(t));
+  const store = path.join(recordsRoot, "intake", "snapshots");
+  await mkdir(store, { recursive: true, mode: 0o700 });
+  const file = path.join(recordsRoot, "input.json");
+  const body = Buffer.from("The export is empty");
+  const title = Buffer.from("Export failure");
+  const bodyRef = { id: "body", sha256: digest(body) };
+  const titleRef = { id: "title", sha256: digest(title) };
+  const bodyOnly = new Map([["body", body]]);
+  const both = new Map(bodyOnly).set("title", title);
+  for (const titled of [false, true]) {
+    await writeFile(file, JSON.stringify({
+      schema_version: 1, kind: "manual", source_ref: "report", body_sha256: bodyRef.sha256,
+      ...(titled ? { title_sha256: titleRef.sha256 } : {}),
+    }), { mode: 0o600 });
+    const { bytes, digest: pin } = manualEvidence({
+      "source-origin": "external-manual", "source-ref": "report", "evidence-file": file,
+    });
+    await writeFile(path.join(store, pin + ".json"), bytes);
+    const envelope = sources => analysisEnvelope({ recordsRoot }, pin, sources);
+    const review = evidence_refs => reviewAnalysis({ recordsRoot }, pin, Buffer.from(JSON.stringify({
+      schema_version: 1, snapshot_sha256: pin, problem_statement: "Empty export",
+      expected_behavior: "Export rows", observable_criteria: ["Rows present"], uncertainties: [], evidence_refs,
+    })));
+    const sources = titled ? both : bodyOnly;
+    const { evidence } = JSON.parse(envelope(sources));
+    assert.deepEqual(evidence, [...sources].map(([id, raw]) => ({ id, text: raw.toString(), sha256: digest(raw) })));
+    assert.doesNotThrow(() => review([bodyRef]));
+    if (!titled) {
+      assert.throws(() => envelope(both), /Expected exact source set/);
+      assert.throws(() => review([titleRef]), /Invalid analysis citation/);
+      continue;
+    }
+    assert.doesNotThrow(() => review([titleRef, bodyRef]));
+    assert.doesNotThrow(() => review([titleRef]));
+    assert.throws(() => envelope(bodyOnly), /Expected exact source set/);
+    assert.throws(() => envelope(new Map(both).set("title", body)), /changed source/);
+    for (const refs of [[{ id: "title" }], [{ id: "title", sha256: bodyRef.sha256 }], [titleRef, titleRef]]) {
+      assert.throws(() => review(refs), /Invalid analysis citation/);
+    }
+  }
 }
 
 async function analysisStorageCases(t) {
