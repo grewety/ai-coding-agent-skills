@@ -563,20 +563,29 @@ const driftFields = new Set([
   "review.title", "review.type", "review.project", "review.slug", "review.change_id", "review.evidence_sha256",
   "review.intake_origin", "review.source_ref", "review.owner", "review.scope_paths", "review.reviewed_outcome",
   "review.requirements", "review.criteria", "review.exclusions", "review.effects", "review.analysis_sha256",
-  "review.body", "review.scope",
+  "review.body", "review.scope", "review.scope_specs", "review.github_issue", "review.source_issue_sha256",
+  "review.depends_on", "review.track", "review.gate", "review.priority", "review.priority_class",
+  "review.classification", "review.urgent", "review.fixes_main_ci", "review.parallel_companions",
+  "review.drift_key", "review.signal_key", "review.roi_metric", "review.roi_result",
+  "review.upstream_pr", "review.contributed_date", "review.contributed_commit", "review.head_repository",
+  "review.head_branch", "review.branch", "review.worktree_branch", "review.pr_head",
+  "review.summary", "review.receipt_sha256", "review.shipped_date", "review.shipped_commit",
 ]);
 
 function intakeDiagnostic(message) {
   if (intakeMessages.has(message)) return message;
   const prefix = "Admission drift: ";
-  if (typeof message === "string" && message.startsWith(prefix)) {
-    const changes = message.slice(prefix.length).split(", ");
-    if (changes.length <= 8 && changes.every(change => {
-      const match = /^([a-z0-9._]+) (?:missing|[a-f0-9]{8}) -> (?:missing|[a-f0-9]{8})$/.exec(change);
-      return match && driftFields.has(match[1]);
-    })) return message;
+  const fallback = "Cannot verify local intake evidence or decision";
+  if (typeof message !== "string" || !message.startsWith(prefix)) return fallback;
+  const changes = message.slice(prefix.length).split(", ");
+  if (changes.length > 8) return fallback;
+  const safeChanges = [];
+  for (const change of changes) {
+    const match = /^([a-z0-9._]+) (?:missing|[a-f0-9]{8}) -> (?:missing|[a-f0-9]{8})$/.exec(change);
+    if (!match) return fallback;
+    if (driftFields.has(match[1])) safeChanges.push(change);
   }
-  return "Cannot verify local intake evidence or decision";
+  return safeChanges.length ? prefix + safeChanges.join(", ") : fallback;
 }
 
 function inspectLocalIntake(root, project, data, body, options) {

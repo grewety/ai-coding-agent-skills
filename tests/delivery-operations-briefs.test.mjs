@@ -1591,6 +1591,20 @@ async function retainedProofCases(t) {
   const approved = { ...payload, proof: { signature: signature(payload) } };
   await retain(approved);
   clean();
+  // Simulate fields removed since approval, including a previous issue pin.
+  const removed = ["depends_on", "gate", "github_issue", "source_issue_sha256", "track"];
+  const previous = Object.fromEntries(removed.map(field => ["review." + field, digest(field)]));
+  const stale = { ...approved, reviewed_brief_sha256: digest("previous brief") };
+  const expected = "Admission drift: " + removed.map(field =>
+    "review." + field + " " + digest(field).slice(0, 8) + " -> missing").join(", ");
+  await retain(stale, history, { ...prints, ...previous });
+  reject(expected);
+  await retain(stale, history, { ...prints, "review.private_note": digest("private"), ...previous });
+  reject(expected);
+  await retain(stale, history, { ...prints, "review.private_note": digest("private") });
+  reject();
+  await retain(stale, history, { ...prints, ...previous, "review.private_note": "not-hex!" });
+  reject();
   await retain({ ...approved, proof: { signature: signature("unrelated") } });
   reject("Invalid operator signature");
   const { briefMove } = await load("wiki-briefs");
@@ -1627,11 +1641,12 @@ async function retainedProofCases(t) {
   await retain(approved);
   await write(root, file, text + "Changed review\n");
   const changedBody = digest(canonical(body + "Changed review\n"));
-  reject("Admission drift: review.body " + prints["review.body"].slice(0, 8) + " -> " + changedBody.slice(0, 8));
+  const bodyDrift = "Admission drift: review.body " + prints["review.body"].slice(0, 8) + " -> " + changedBody.slice(0, 8);
+  reject(bodyDrift);
   await retain(approved, history, { ...prints, "review.body": "/private" });
   reject();
   await retain(approved, history, { ...prints, "review.private_note": digest("private") });
-  reject();
+  reject(bodyDrift);
   await retain(approved);
   await write(root, file, text);
   const snapshot = path.join(recordsRoot, "intake", "snapshots", evidence_sha256 + ".json");
