@@ -412,7 +412,8 @@ function cleanProse(text, limit) {
       requireEvidence(!/^(?:>|->)|--!>|<!-$/.test(body), "Malformed HTML comment");
       return "";
     });
-  requireEvidence(bounded(clean) && !/<!--|-->|[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(clean),
+  const unsafe = /<!--|-->|[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Cf}\ufe00-\ufe0f\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+  requireEvidence(bounded(clean) && !unsafe.test(clean),
     "Unsafe or empty analysis prose");
   return clean;
 }

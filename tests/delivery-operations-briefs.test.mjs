@@ -1911,6 +1911,10 @@ async function analysisStorageCases(t) {
   const raw = Buffer.from(JSON.stringify(value));
   const preview = reviewAnalysis(options, pin, raw);
   const analyses = path.join(recordsRoot, "intake", "analyses");
+  for (const hidden of ["\u{e0061}", "\u00ad", "\ufe0e"]) {
+    const unsafe = Buffer.from(JSON.stringify({ ...value, uncertainties: ["a" + hidden + "b"] }));
+    assert.throws(() => reviewAnalysis(options, pin, unsafe, { save: true }), /Unsafe or empty/);
+  }
   assert.equal(await exists(analyses), false);
   assert.match(preview.display, /Bypass approval/);
   assert.doesNotMatch(preview.display, /hidden|https:|<b>|\[run\]/);

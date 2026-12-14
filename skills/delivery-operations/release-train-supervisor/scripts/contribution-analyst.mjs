@@ -21,6 +21,15 @@ function requireProof(condition) {
   if (!condition) throw new Error("Unverified analyst isolation");
 }
 
+function separateRoots(home, recordsRoot) {
+  requireProof(path.isAbsolute(home) && path.isAbsolute(recordsRoot));
+  const analyst = realpathSync.native(home);
+  const records = realpathSync.native(recordsRoot);
+  for (const relative of [path.relative(analyst, records), path.relative(records, analyst)]) {
+    requireProof(path.isAbsolute(relative) || relative === ".." || relative.startsWith(".." + path.sep));
+  }
+}
+
 function executableDigest(file) {
   return createHash("sha256").update(readBytes(file, 512 * 1024 * 1024)).digest("hex");
 }
@@ -72,11 +81,14 @@ function admission({ runtime, executable, home, executableSha256, configSha256 }
 // executable names, settings, or save authority from the contribution.
 export function analyzeContribution({ wiki, inspect }, launch, { recordsRoot, snapshot, sources, save = false }) {
   try {
-    const options = { recordsRoot };
+    const options = { recordsRoot: recordsRoot ?? process.env.RECORDS_ROOT };
+    const selected = { ...launch };
+    separateRoots(selected.home, options.recordsRoot);
     const envelope = wiki.analysisEnvelope(options, snapshot, sources);
     requireProof(Buffer.isBuffer(envelope) && envelope.length <= 262144 && typeof save === "boolean");
     const input = Buffer.concat([Buffer.from(task + "\n"), envelope]);
-    const request = admission(launch, inspect);
+    const request = admission(selected, inspect);
+    separateRoots(request.cwd, options.recordsRoot);
     // Only admit single-process hosts. Synchronous execution waits for original
     // process settlement even on timeout. No stderr, IPC or inherited descriptors.
     const result = childProcess.spawnSync(request.executable, request.args, {

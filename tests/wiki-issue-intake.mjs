@@ -665,6 +665,7 @@ async function analysisValidationCases() {
     assert.throws(() => check({ evidence_refs: [{ ...refs[0], [key]: true }] }));
   }
   for (const problem_statement of [" ", "<!--hidden-->", "a<!--", "a-->", "a<!--<!--x-->",
+    "a\u00adb", "a\u{e0000}b", "a\u{e0061}b", "a\u{e007f}b", "a\ufe0eb", "a\u{e0100}b", "a\u{e01ef}b",
     "a<!-->bad-->", "a<!--bad--!>-->", "a\ud800", "é".repeat(2049), "a\x1b]8;;url\x07", "a\x1b]52;c;x\x07",
     "a\x1b[2J", "a\x9b2J", "a\x9d52;c;x", ...Array.from({ length: 160 }, (_, n) => n)
       .filter(n => (n < 32 && n !== 9 && n !== 10) || n >= 127).map(n => "a" + String.fromCharCode(n))]) {

@@ -19,6 +19,10 @@ const result = analyzeContribution({ wiki, inspect }, {
 
 ## Host contract
 
+Keep the analyst home and records root separate. Neither canonical directory may equal or contain the other.
+
+Set `externalAuth` true only when a trusted host wrapper or proxy authenticates inference outside the analyst process. It must keep reusable credentials out of the analyst home, child environment, arguments and input. The helper supplies only `HOME`, `USERPROFILE`, `XDG_CONFIG_HOME` and, for Hermes, `HERMES_HOME`. A host may preserve a minimal OS-required system root only when `inspect` independently verifies its necessity and exact value. If that boundary cannot be proved, use manual inspection.
+
 Use an independently trusted synchronous `inspect(request)` adapter. It must read effective runtime settings and sandbox policy for the supplied fresh nonce, exact executable, arguments, working directory, environment, handles and config file. Return the observed runtime, nonce and independently measured lowercase SHA-256 values as `executableSha256` and `configSha256`. Never echo expected values as proof. Reject unknown versions, unsupported flags, mutable launch inputs, ambient configuration or persistent state. The probe must not receive the report.
 
 - For `hermes` the private HERMES_HOME contains only the approved `config.yaml`. Verify effective empty toolsets, disabled memory, no session recording and no transcripts including all inherited settings. The command uses one-shot safe mode with no tools and stdin.

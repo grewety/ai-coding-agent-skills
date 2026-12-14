@@ -2381,6 +2381,7 @@ fixtureTest("Driver handover reports only to the same qualified Herdr pane and p
 async function analystLaunchCases(t) {
   const { analyzeContribution } = await loadSupervisor("contribution-analyst");
   const home = privateFixtureDirectory(await scratch(t));
+  const recordsRoot = privateFixtureDirectory(await scratch(t));
   const executable = path.join(await scratch(t), "synthetic-client");
   await writeFile(executable, "fixture");
   const mcp = path.join(home, "empty-mcp.json");
@@ -2423,8 +2424,21 @@ async function analystLaunchCases(t) {
     };
   }
   const runAnalysis = (overrides = {}, probe = inspect) =>
-    analyzeContribution({ wiki, inspect: probe }, { ...launch, ...overrides }, {});
+    analyzeContribution({ wiki, inspect: probe }, { ...launch, ...overrides }, { recordsRoot });
   const manual = { status: "manual" };
+  const child = path.join(home, "records");
+  await mkdir(child, { mode: 0o700 });
+  let envelopes = 0;
+  const monitored = { ...wiki, analysisEnvelope() {
+    envelopes++;
+    return wiki.analysisEnvelope();
+  } };
+  for (const root of [home, path.dirname(home), child]) {
+    assert.deepEqual(analyzeContribution({ wiki: monitored, inspect }, launch, { recordsRoot: root }), manual);
+  }
+  assert.equal(envelopes, 0);
+  assert.equal(calls.length, 0);
+  await fs.promises.rmdir(child);
   assert.deepEqual(runAnalysis({ runtime: undefined }), manual);
   assert.deepEqual(runAnalysis({}, null), manual);
   for (const bad of [{ history: undefined }, { memory: true }, { nonce: "old" }, { noInheritedHandles: false },
