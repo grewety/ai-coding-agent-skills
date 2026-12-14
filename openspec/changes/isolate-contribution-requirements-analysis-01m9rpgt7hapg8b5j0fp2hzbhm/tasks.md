@@ -6,7 +6,7 @@ change: isolate-contribution-requirements-analysis-01m9rpgt7hapg8b5j0fp2hzbhm
 
 ## 1. Local outcome
 
-- [ ] 1.1 Deliver isolated, evidence-bound requirements review with all four acceptance criteria below.
+- [x] 1.1 Deliver isolated, evidence-bound requirements review with all four acceptance criteria below.
 
   1. **Isolation** — Verify explicit Hermes and Claude denial before launch. Prove uncertain configurations invoke no analyst and offer manual review only.
   2. **Evidence** — Bind bounded input and strict v1 output to a verified snapshot. Exercise invalid fields, forged citations, size limits, private save and tampered replay.
