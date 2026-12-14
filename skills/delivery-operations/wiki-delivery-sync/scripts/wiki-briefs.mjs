@@ -79,6 +79,7 @@ export function briefNew(root, values, { fixture, mint = generateChangeId } = {}
   if (evidence) {
     text = upsertField(text, "intake_origin", "external-manual");
     text = upsertField(text, "evidence_sha256", evidence.digest);
+    text = upsertField(text, "source_ref", evidence.value.source_ref);
     storeEvidence(values)(evidence, root, project, changeId);
   }
   const written = atomicWrite(destination, text,
@@ -111,9 +112,9 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
     else throw new Error("Expected now to contributed or contributed to now or parked");
   }
   validateContribution(parseFrontmatter(text).data, lane, target);
-  if (lane === "next" || lane === "now") {
-    const blocker = checkIssueIntakeAdmission(root, project, data, { online: values.online, gh: fixture?.issueGh });
-    if (blocker) throw new Error("Cannot promote GitHub issue brief: " + blocker);
+  if (lane === "next" || lane === "now" || lane === "contributed") {
+    const blocker = checkIssueIntakeAdmission(root, project, data, { ...values, gh: fixture?.issueGh });
+    if (blocker) throw new Error("Cannot promote intake brief: " + blocker);
   }
   if (path.resolve(source) === path.resolve(destination)) {
     verifyCustody(root, values, data.owner, { dryRun, checkLocal, fixture });
@@ -129,7 +130,7 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   }
   text = upsertField(text, "project", project);
   text = upsertField(text, "lane", lane);
-  if (from !== "contributed" && (lane === "next" || lane === "now") && Object.hasOwn(data, "source_issue_sha256")) {
+  if (from !== "contributed" && (lane === "next" || lane === "now") && Object.hasOwn(data, "evidence_sha256")) {
     text = upsertField(text, "status", "ready");
   }
   text = upsertField(text, "updated", todayUtc());

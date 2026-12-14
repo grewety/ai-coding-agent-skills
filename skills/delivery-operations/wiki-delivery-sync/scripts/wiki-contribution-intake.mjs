@@ -1,4 +1,11 @@
-import { mkdirSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
+import { githubDecision, decisionHistory, previewDetails } from "./wiki-issue-intake.mjs";
+export { githubDecision };
+import { mkdirSync, readdirSync, realpathSync, unlinkSync, lstatSync } from "node:fs";
+import { createPublicKey, verify } from "node:crypto";
+import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { assertUnlinkedPath, parseFrontmatter, parseTrustedApprovers, projectRepository } from "./lib.mjs";
+import { standaloneRoots, resolveStore, mergeStoreOptions, readBindings } from "./scaffold-paths.mjs";
 import path from "node:path";
 import { git, gitCheckoutPaths, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
 import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, withPrivateRecordUpdate } from "./record-io.mjs";
@@ -11,11 +18,11 @@ const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const fields = (value, names) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).length === names.length && names.every(key => Object.hasOwn(value, key));
 
-function requireEvidence(ok, message = "Invalid contribution evidence") {
+export function requireEvidence(ok, message = "Invalid contribution evidence") {
   if (!ok) throw new Error(message);
 }
 
-function canonical(value) {
+export function canonical(value) {
   return JSON.stringify(value, (_, item) => item && typeof item === "object" && !Array.isArray(item) ?
     Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 }
@@ -143,7 +150,8 @@ export function pullSnapshot(repository, number, selection = [], gh) {
   const comments = discussion("issue", pr.comments, "issues/" + number);
   const reviews = discussion("review", pr.reviews, route);
   requireEvidence(canonical(read()) === canonical(pr), "PR changed during capture");
-  return { state: pr.state, evidence: snapshot(repository, { ...pr, comments, reviews }, selection, {
+  const paths = files.flatMap(file => [file.filename, ...(file.previous_filename ? [file.previous_filename] : [])]);
+  return { state: pr.state, paths, evidence: snapshot(repository, { ...pr, comments, reviews }, selection, {
     base, head, merge_base: diff.merge_base_commit.sha, diff_sha256: sha256Hex(canonical(files)),
   }) };
 }
@@ -151,7 +159,9 @@ export function pullSnapshot(repository, number, selection = [], gh) {
 export const manualKeys = ["source-origin", "source-ref", "evidence-file", "evidence-sha256"];
 
 function validateManual(value, ref) {
-  requireEvidence(fields(value, ["schema_version", "kind", "source_ref", "body_sha256"]) &&
+  const title = Object.hasOwn(value ?? {}, "title_sha256");
+  requireEvidence(fields(value, ["schema_version", "kind", "source_ref", "body_sha256", ...(title ? ["title_sha256"] : [])]) &&
+    (!title || hash(value.title_sha256)) &&
     value.schema_version === 1 && value.kind === "manual" && typeof ref === "string" &&
     /^[A-Za-z0-9][A-Za-z0-9._:#/-]{0,255}$/.test(ref) && value.source_ref === ref &&
     hash(value.body_sha256), "Invalid manual snapshot or source reference");
@@ -479,4 +489,351 @@ export function replayAnalysis(options, snapshotDigest, digest) {
   const result = validateAnalysis(bytes, snapshotDigest, readSnapshot(options, snapshotDigest));
   requireEvidence(result.bytes.equals(bytes), "Noncanonical analysis");
   return displayAnalysis(result);
+}
+
+const digestOf = value => sha256Hex(canonical(value));
+const unsafePart = /[. ]$|:|~[0-9]+|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const protectedRoots = new Set(("skills .github .githooks .claude .claude-plugin .codex .codex-plugin .cursor " +
+  ".cursor-plugin .windsurf .agents com.github.copilot scripts packages openspec").split(" "));
+const sensitiveName = /hook|install|memory|permission|approval|publish|validat|^package.*\.json$|^settings.*\.json$|^\.env|^bun\.lock/;
+const protectedNames = new Set(("agents.md claude.md gemini.md .mcp.json .npmrc plugin.json project.md " +
+  ".agent .agy .gemini .antigravity .cursorrules .windsurfrules .clinerules .vscode yarn.lock " +
+  "pnpm-lock.yaml cargo.lock poetry.lock uv.lock").split(" "));
+
+export function classifyAdmissionPaths(paths) {
+  requireEvidence(Array.isArray(paths) && paths.length && paths.length <= 2048, "Missing candidate paths");
+  const normalized = [...new Set(paths.map(value => {
+    requireEvidence(typeof value === "string" && !/\p{Cc}/u.test(value) &&
+      value.split(/[\\/]/).every(part => part && !unsafePart.test(part)), "Unsafe candidate path");
+    return value.replaceAll("\\", "/").toLowerCase();
+  }))].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  const sensitive = normalized.filter(name => {
+    const parts = name.split("/");
+    return protectedRoots.has(parts[0]) || /[*?[\]{}]/.test(name) ||
+      parts.some(part => protectedNames.has(part) || sensitiveName.test(part));
+  });
+  return { required: sensitive.length > 0, paths_sha256: digestOf(normalized), sensitive };
+}
+
+export function decisionAuth(input) {
+  if (input === undefined) return null;
+  requireEvidence(typeof input === "string" && !/[\n\r]/.test(input), "Invalid intake_decision_auth");
+  const value = decodeAnalysis(Buffer.from(input));
+  const pin = value?.method === "ed25519" ? "operator_public_key_sha256" :
+    value?.method === "decision-gate-bridge" ? "bridge_binding_sha256" : null;
+  requireEvidence(fields(value, ["method", "operator_id", ...(pin ? [pin] : [])]) &&
+    typeof value.operator_id === "string" && /^[a-zA-Z0-9_.@-]{1,128}$/.test(value.operator_id) &&
+    (pin ? hash(value[pin]) : value.method === "github-approver"), "Invalid intake_decision_auth");
+  return value;
+}
+
+function exists(file) {
+  return Boolean(lstatSync(file, { throwIfNoEntry: false }));
+}
+
+export function admissionRoots(project, options = {}) {
+  requireEvidence(typeof project === "string" && /^[a-z][a-z0-9-]*$/.test(project), "Invalid project");
+  const env = process.env;
+  const defaults = standaloneRoots(project, { paths: path, windows: process.platform === "win32",
+    home: homedir(), absolute: v => typeof v === "string" && path.isAbsolute(v),
+    get: key => key.startsWith("OPENSPEC_") ? undefined : env[key] });
+  function resolve(kind, xdg, ...sources) {
+    if (env[xdg] !== undefined) {
+      requireEvidence(path.isAbsolute(env[xdg]), "Invalid XDG root");
+      sources.push(defaults[kind + "Root"]);
+    }
+    const selected = sources.filter(v => v !== undefined);
+    const roots = selected.map(file => {
+      requireEvidence(typeof file === "string" && path.isAbsolute(file) && path.normalize(file) === file,
+        "Invalid admission root");
+      for (let cursor = file; ; cursor = path.dirname(cursor)) {
+        if (exists(cursor)) {
+          assertUnlinkedPath(cursor);
+          break;
+        }
+        requireEvidence(path.dirname(cursor) !== cursor, "Unverified root");
+      }
+      return exists(file) ? realpathSync.native(file) : file;
+    });
+    requireEvidence(new Set(roots).size <= 1, kind + "-root-ambiguous");
+    return roots[0] ?? defaults[kind + "Root"];
+  }
+  const recordsRoot = resolve("records", "XDG_STATE_HOME", options.recordsRoot, options["records-root"],
+    env.RECORDS_ROOT, env.OPENSPEC_DELIVERY_RECORDS_ROOT);
+  const configRoot = resolve("config", "XDG_CONFIG_HOME", options.configRoot, options["config-root"],
+    env.OPENSPEC_DELIVERY_CONFIG_ROOT);
+  return { recordsRoot, configRoot };
+}
+
+function runtime(root, project, options) {
+  const { configRoot, recordsRoot } = options;
+  privateRecordsRoot(configRoot);
+  const pin = readPrivateJson(path.join(configRoot, "intake-runtime.json"), outputLimit);
+  const scripts = path.dirname(fileURLToPath(import.meta.url));
+  const checkout = gitCheckoutPaths(scripts);
+  const primary = checkout && checkout.common === checkout.directory && checkout.top === pin?.primary;
+  requireEvidence(pin && pin.project === project && pin.vault === realpathSync.native(root) &&
+    pin.recordsRoot === recordsRoot && scripts === pin.wikiScripts && (!checkout || primary) &&
+    pin.wiki_sha256 === sha256Hex(readBytes(fileURLToPath(import.meta.url), maximum)), "Unverified admission runtime");
+  const file = path.join(root, "projects", project, "PROJECT.md");
+  assertUnlinkedPath(file);
+  const bytes = readBytes(file, maximum);
+  requireEvidence(pin.project_sha256 === sha256Hex(bytes), "Admission drift: PROJECT.md");
+  const profile = parseFrontmatter(bytes.toString("utf8")).data;
+  const repository = projectRepository(profile, project)?.toLowerCase();
+  requireEvidence(repository && repository === pin.repository, "Unverified admission repository");
+  const local = path.join(root, "_meta", "local.md");
+  const rows = exists(local) ? readBindings(readBytes(local, maximum).toString("utf8"), root) : [];
+  const selected = rows.find(row => row.project_key === project) ?? {};
+  mergeStoreOptions(selected, options);
+  resolveStore(root, profile, selected);
+  return { profile, repository, pin };
+}
+
+export function intakeSignal(brief) {
+  return ["source_issue_sha256", "intake_origin", "evidence_sha256", "analysis_sha256", "reviewed_outcome", "review_revoked"]
+    .some(key => Object.hasOwn(brief, key)) ||
+    Object.keys(brief).some(key => /^intake[-_]/.test(key)) ||
+    [brief.slug, brief.change_id].some(value => typeof value === "string" &&
+      /^(?:github-(?:issue|pr)-\d+|external-manual-|intake-)/.test(value));
+}
+
+export function legacyAbsence(root, project, brief, options, { structural = false } = {}) {
+  const { recordsRoot, configRoot } = admissionRoots(project, options);
+  const explicit = options.recordsRoot ?? options["records-root"] ?? process.env.RECORDS_ROOT ??
+    process.env.OPENSPEC_DELIVERY_RECORDS_ROOT;
+  if (!exists(recordsRoot)) {
+    requireEvidence(!explicit && !exists(path.join(configRoot, "intake-runtime.json")), "Unverified records root");
+    return;
+  }
+  const intake = path.join(recordsRoot, "intake");
+  if (explicit) privateRecordsRoot(recordsRoot);
+  if (!exists(intake) && !exists(path.join(configRoot, "intake-runtime.json"))) return;
+  const snapshots = path.join(intake, "snapshots");
+  privateRecordsRoot(intake);
+  if (!structural) {
+    privateRecordsRoot(configRoot);
+    const pin = readPrivateJson(path.join(configRoot, "intake-runtime.json"), outputLimit);
+    requireEvidence(pin?.project === project && pin.recordsRoot === recordsRoot &&
+      pin.vault === realpathSync.native(root), "Unverified records binding");
+  }
+  if (!validChangeId(brief.change_id)) return;
+  requireEvidence(!exists(path.join(intake, "decisions", brief.change_id + ".json")), "Missing intake markers");
+  requireEvidence(exists(snapshots), "Unverified intake inventory");
+  privateRecordsRoot(snapshots);
+  const ref = binding(root, project, brief.change_id);
+  for (const name of readdirSync(snapshots)) {
+    if (name.endsWith(".refs.json")) {
+      requireEvidence(exists(path.join(snapshots, name.slice(0, -10) + ".json")), "Missing snapshot");
+      continue;
+    }
+    requireEvidence(/^[a-f0-9]{64}\.json$/.test(name), "Unverified snapshot inventory");
+    const digest = name.slice(0, 64);
+    const rows = references(snapshots, digest);
+    if (!rows.some(row => row.vault === ref.vault && row.project === project)) continue;
+    const value = readObject(snapshots, digest);
+    const url = "https://github.com/" + value.repository + "/issues/" + value.number;
+    requireEvidence(!rows.some(row => matches(row, ref)) && !(brief.source_ref && brief.source_ref === value.source_ref) &&
+      !(value.kind === "issue" && [url, String(value.number)].includes(brief.github_issue)), "Missing intake markers");
+  }
+}
+
+function anchor(profile, options) {
+  const auth = decisionAuth(profile.intake_decision_auth);
+  requireEvidence(auth, "Missing intake_decision_auth");
+  if (auth.method === "github-approver") return { auth };
+  const file = options.operatorKeyConfig ?? path.join(options.configRoot, "intake-operator-key.json");
+  assertUnlinkedPath(file);
+  privateRecordsRoot(path.dirname(file));
+  const key = readPrivateJson(file, outputLimit);
+  requireEvidence(key?.operator_id === auth.operator_id && key.project === options.project &&
+    key.method === auth.method, "Admission drift: operator_id");
+  const bridge = auth.method === "decision-gate-bridge";
+  const bytes = Buffer.from(bridge ? key.verifier : key.public_key, "base64");
+  requireEvidence(sha256Hex(bytes) === (bridge ? key.verifier_sha256 : auth.operator_public_key_sha256),
+    "Admission drift: " + (bridge ? "bridge_verifier_sha256" : "operator_public_key_sha256"));
+  const verifier = createPublicKey({ key: bytes, format: "der", type: "spki" });
+  requireEvidence(verifier.asymmetricKeyType === "ed25519", "Invalid verifier");
+  if (bridge) {
+    // These are hashes of durable gateway pairings, independent of session tokens.
+    const { channelBinding, responderBinding } = key;
+    requireEvidence(hash(channelBinding) && hash(responderBinding) &&
+      digestOf({ channelBinding, responderBinding }) === auth.bridge_binding_sha256, "Admission drift: bridge_binding_sha256");
+    auth.bridge_verifier_sha256 = key.verifier_sha256;
+  }
+  return { auth, verifier, key };
+}
+
+export function outcome(brief) {
+  const value = decodeAnalysis(Buffer.from(brief.reviewed_outcome ?? ""));
+  const names = ["requirements", "criteria", "exclusions", "effects"];
+  requireEvidence(fields(value, names) && names.every(key => typeof value[key] === "string" &&
+    value[key].trim() && Buffer.byteLength(value[key]) <= 4096 && !/[\p{Cc}\p{Cf}]/u.test(value[key])),
+  "Invalid reviewed_outcome");
+  return value;
+}
+
+function fingerprints(groups) {
+  const result = {};
+  for (const [prefix, group] of Object.entries(groups)) {
+    for (const [key, value] of Object.entries(group)) result[prefix + "." + key] = digestOf(value);
+  }
+  return result;
+}
+
+export function admissionTuple(root, project, brief, source, options) {
+  const { profile, repository, pin } = runtime(root, project, options);
+  const { auth, verifier, key } = anchor(profile, { ...options, project });
+  const { change_id, evidence_sha256, analysis_sha256 = null } = brief;
+  const evidence = source.snapshot;
+  const source_ref = evidence.kind === "manual" ? evidence.source_ref :
+    repository + "/" + evidence.kind + "/" + evidence.number;
+  requireEvidence(validChangeId(change_id) && brief.project === project &&
+    (evidence.kind === "manual" || evidence.repository === repository), "Invalid admission binding");
+  if (analysis_sha256 !== null) replayAnalysis(options, evidence_sha256, analysis_sha256);
+  const scope = brief.scope_paths?.split(",") ?? [];
+  requireEvidence(scope.length, "Missing scope paths");
+  const { sensitive, ...paths } = classifyAdmissionPaths([...scope, ...source.paths]);
+  const reviewed = outcome(brief);
+  const { lane, status, stage, updated, next_action, worktree_head, prs, review_revoked, ...stable } = brief;
+  const review = { ...stable, ...reviewed, source_ref, analysis_sha256, body: source.body, scope };
+  const policy = { trusted_approvers: [...parseTrustedApprovers(profile)].sort(),
+    trusted_lifecycle_sha256: profile.trusted_lifecycle_sha256 ?? null,
+    lifecycle_policy: profile.lifecycle_policy ?? null, merge_authority: profile.merge_authority ?? null,
+    intake_decision_auth: auth, rule: "B2.3-v1" };
+  const tuple = { schema_version: 1, project, repository, change_id, source_ref, evidence_sha256,
+    reviewed_brief_sha256: digestOf(review), admission_policy_sha256: digestOf(policy) };
+  const prints = fingerprints({ policy, auth, review, evidence, paths });
+  const context = { tuple, prints, auth, verifier, key, paths, sensitive, reviewed, scope, profile };
+  writers.set(context, { source, options, pin });
+  return context;
+}
+
+const writers = new WeakMap();
+
+function signed(key, data, signature) {
+  const bytes = Buffer.from(signature, "base64");
+  requireEvidence(bytes.length === 64 && bytes.toString("base64") === signature &&
+    verify(null, Buffer.from(canonical(data)), key, bytes), "Invalid operator signature");
+}
+
+function verifyDecision(context, payload, proof, source, options) {
+  const { auth, key, verifier } = context;
+  if (auth.method === "github-approver") {
+    requireEvidence(proof, "Missing GitHub proof");
+    githubDecision(context, payload, source, proof);
+  } else if (auth.method === "ed25519") {
+    requireEvidence(fields(proof, ["signature"]), "Invalid operator proof");
+    signed(verifier, payload, proof.signature);
+  } else {
+    requireEvidence(fields(proof, ["card_id", "selected_option", "channel_binding", "responder_binding", "ledger_ref"]) &&
+      proof.channel_binding === key.channelBinding && proof.responder_binding === key.responderBinding &&
+      proof.selected_option === payload.status && hash(proof.ledger_ref) &&
+      typeof proof.card_id === "string" && proof.card_id.length > 0, "Invalid bridge pairing");
+    const session = options.sessionBindings;
+    requireEvidence(session === undefined || (session?.channelBinding === proof.channel_binding &&
+      session.responderBinding === proof.responder_binding), "Invalid gateway session binding");
+    const dir = path.join(options.configRoot, "gateway-ledger");
+    privateRecordsRoot(dir);
+    const entry = readPrivateJson(path.join(dir, proof.ledger_ref + ".json"), outputLimit);
+    requireEvidence(entry?.channel_binding === key.channelBinding &&
+      entry.responder_binding === key.responderBinding, "Invalid gateway pairing");
+    signed(verifier, { proof, payload_sha256: digestOf(payload) }, entry.signature);
+  }
+}
+
+export function recordState(context, options, advancing = false) {
+  const { change_id } = context.tuple;
+  const dir = path.join(options.recordsRoot, "intake", "decisions");
+  const file = path.join(dir, change_id + ".json");
+  const ledger = path.join(options.configRoot, "decision-" + change_id + ".json");
+  const last = readPrivateJson(ledger, maximum);
+  if (advancing && last) requireEvidence(last.revision < Number.MAX_SAFE_INTEGER, "Decision revision overflow");
+  const history = decisionHistory(ledger, last);
+  if (!exists(dir) && !last) return { file, ledger, history };
+  privateRecordsRoot(dir);
+  const bytes = readBytes(file, maximum, { missing: true });
+  if (!last && !bytes) return { file, ledger, history };
+  requireEvidence(bytes && last?.digest === sha256Hex(bytes), "Decision revision or proof changed");
+  const record = JSON.parse(bytes.toString("utf8"));
+  requireEvidence(encode(record).bytes.equals(bytes) && positive(record.decision_revision) &&
+    record.decision_revision === last.revision && record.change_id === change_id &&
+    record.status === last.status && record.decided_at === last.decided_at, "Invalid decision revision");
+  return { file, ledger, last, record, history };
+}
+
+function decisionPayload(context, revision, time, status, acknowledged) {
+  const { tuple, auth, paths } = context;
+  requireEvidence(positive(revision) && typeof time === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(time) &&
+    Number.isFinite(Date.parse(time)) && Date.parse(time) <= Date.now(), "Invalid decision revision or timestamp");
+  return { ...tuple, decision_revision: revision, status, security_ack: { ...paths, acknowledged },
+    operator: { actor: auth.operator_id, auth_method: auth.method }, decided_at: time };
+}
+
+export function readAdmission(context, source, options) {
+  const { record, last } = recordState(context, options);
+  requireEvidence(record?.status === "approved", record ? "Decision revoked" : "Missing admission decision");
+  const { proof, ...payload } = record;
+  const expected = decisionPayload(context, record.decision_revision, record.decided_at, "approved", context.paths.required);
+  if (canonical(payload) !== canonical(expected)) {
+    const keys = new Set([...Object.keys(context.prints), ...Object.keys(last.prints)]);
+    const drift = [...keys].filter(k => last.prints[k] !== context.prints[k] && /^[a-zA-Z0-9._]+$/.test(k))
+      .slice(0, 8).map(k => k + " " + (last.prints[k] ?? "missing").slice(0, 8) +
+        " -> " + (context.prints[k] ?? "missing").slice(0, 8));
+    throw new Error("Admission drift: " + (drift.join(", ") || "decision"));
+  }
+  verifyDecision(context, expected, proof, source, options);
+  return { ...context.tuple, decision_revision: payload.decision_revision, decided_at: payload.decided_at,
+    outcome: context.reviewed, scope: context.scope };
+}
+
+export function operatorDecision(context, source, options) {
+  const state = recordState(context, options, true);
+  const { record, file, ledger } = state;
+  const revision = (record?.decision_revision ?? 0) + 1;
+  const status = options.revoke ? "revoked" : "approved";
+  if (options.revoke) {
+    requireEvidence(record?.status === "approved" && record.source_ref === context.tuple.source_ref &&
+      record.evidence_sha256 === context.tuple.evidence_sha256, "No matching approval to revoke");
+    context.paths = { required: record.security_ack.required, paths_sha256: record.security_ack.paths_sha256 };
+  }
+  const time = options.decidedAt ?? new Date().toISOString();
+  const payload = decisionPayload(context, revision, time, status, context.paths.required);
+  if (options.preview) {
+    return { payload, canonical: canonical(payload), ...previewDetails(context),
+      outcome: context.reviewed, revision: source.snapshot.head ?? context.tuple.evidence_sha256 };
+  }
+  const writer = writers.get(context);
+  const script = path.resolve(process.argv[1] ?? ".");
+  requireEvidence(writer?.source === source && writer.options === options &&
+    script === path.join(writer.pin.supervisorScripts, "contribution-admission.mjs") &&
+    sha256Hex(readBytes(script, maximum)) === writer.pin.writer_sha256, "Unverified operator writer");
+  writers.delete(context);
+  requireEvidence(process.stdin.isTTY === true && process.stdout.isTTY === true &&
+    !Object.keys(process.env).some(k => /^(?:CODEX_|CLAUDE|AGY_|HERMES_|ORCA_TERMINAL_HANDLE$|HC_TERMINAL_ID$)/i.test(k)),
+  "Interactive operator required");
+  requireEvidence(Boolean(options.approve) !== Boolean(options.revoke) && (options.approve || record?.status === "approved"),
+    "Expected approval or revocation of an approved decision");
+  requireEvidence(Boolean(options.securityAck) === (!options.revoke && context.paths.required), "Check security acknowledgment");
+  let proof = options.proof;
+  if (context.auth.method === "github-approver") {
+    const live = githubDecision(context, payload, source);
+    proof = live.proof;
+    payload.decided_at = live.decided_at;
+  }
+  requireEvidence(Date.parse(payload.decided_at) <= Date.now() &&
+    (!record || Date.parse(payload.decided_at) > Date.parse(record.decided_at)), "Stale decision");
+  verifyDecision(context, payload, proof, source, options);
+  const bytes = encode({ ...payload, proof }).bytes;
+  directory(options, true, "decisions");
+  return withPrivateRecordUpdate(file, () => {
+    requireEvidence(recordState(context, options).last?.digest === state.last?.digest, "Concurrent decision");
+    const history = state.history({ revision, digest: sha256Hex(bytes), status, decided_at: payload.decided_at,
+      tuple: context.tuple, prints: context.prints });
+    publishBytes(history.file, history.next, { replace: Boolean(record) });
+    publishBytes(file, bytes, { replace: Boolean(record) });
+    publishBytes(ledger, history.high, { replace: Boolean(record) });
+    requireEvidence(recordState(context, options).last.digest === sha256Hex(bytes), "Decision readback failed");
+    return { status, revision };
+  });
 }

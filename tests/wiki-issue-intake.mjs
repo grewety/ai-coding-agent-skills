@@ -80,8 +80,11 @@ async function vault(t, approvers = "trusted_approvers: maintainer:574518,second
   const root = await scratch(t);
   const records = privateFixtureDirectory(await scratch(t));
   const previous = process.env.RECORDS_ROOT;
+  const stateHome = process.env.XDG_STATE_HOME;
+  delete process.env.XDG_STATE_HOME;
   process.env.RECORDS_ROOT = records;
   t.after(() => {
+    if (stateHome !== undefined) process.env.XDG_STATE_HOME = stateHome;
     if (previous === undefined) delete process.env.RECORDS_ROOT;
     else process.env.RECORDS_ROOT = previous;
   });
@@ -114,7 +117,14 @@ async function assertSlugRecognition(t) {
   for (const slug of ["github-issue-0", "github-issue-abc", "manual-maintenance", null, undefined, 123, coercible]) {
     assert.equal(isIntakeBriefSlug(slug), false, typeof slug);
   }
-  assert.equal(checkIssueIntakeAdmission(root, "wiki", { slug: coercible }), null);
+  // This independent scratch vault has no records binding to the parent fixture.
+  const inherited = process.env.RECORDS_ROOT;
+  delete process.env.RECORDS_ROOT;
+  try {
+    assert.equal(checkIssueIntakeAdmission(root, "wiki", { slug: coercible }), null);
+  } finally {
+    if (inherited !== undefined) process.env.RECORDS_ROOT = inherited;
+  }
 }
 
 async function assertBriefMoveRejectsUnpinnedIntake(t) {
@@ -196,13 +206,48 @@ fixtureTest("issue intake requires the pinned account and a valid association", 
     [false, false, false, false, true, false, false, false, true, false]);
   assert.deepEqual(result.issues.filter(({ held }) => held).map(({ number }) => number), [9]);
   assert.deepEqual(result.created.map(({ lane, status }) => [lane, status]),
-    [["later", "triage"], ["later", "triage"], ["later", "triage"], ["later", "triage"], ["next", "ready"], ["later", "triage"]]);
+    [["later", "triage"], ["later", "triage"], ["later", "triage"], ["later", "triage"], ["later", "ready"], ["later", "triage"]]);
   const next = result.created[4];
   assert.match(next.change_id, /^github-issue-5-[0-7][0-9a-hjkmnp-tv-z]{25}$/);
   assert.equal(note(await read(root, briefPath(next))).data.github_issue, "https://github.com/fixture/wiki/issues/5");
 });
 
 fixtureTest("issue intake pins canonical source and accepts only fresh, hash-bound command options", async (t) => {
+  await t.test("review admission classifies portable scope and rejects ambiguous paths", async () => {
+    const { classifyAdmissionPaths, decisionAuth } = await loadWiki("wiki-contribution-intake");
+    for (const name of ["skills/a", ".GitHub/a", ".Codex\\settings.json", "sub/.agent/config", "nested/.cursorrules",
+      "x/Cargo.lock", "x/.vscode/config", "package-lock.json", "lib/permissions", "a/CLAUDE.md", "uv.lock",
+      "scripts", "AGENTS.md", "myHook", "ops/approval", "memory.md", "release/publish.js", "src/**"]) {
+      assert.equal(classifyAdmissionPaths([name]).required, true, name);
+    }
+    for (const path of ["../a", "C:" + "\\foo", "/" + "/server/x", "a//b", "AGENTS.md.", "x ", "a:b", "a~1", "nul.txt", "a/COM9"]) {
+      assert.throws(() => classifyAdmissionPaths([path]), /path/);
+    }
+    assert.equal(classifyAdmissionPaths(["src/widget.js"]).required, false);
+    assert.throws(() => decisionAuth('{"method":"ed25519","method":"github-approver","operator_id":"a"}'));
+  });
+
+  await t.test("GitHub admission binds the entire live comment including actor and optional security digest", async () => {
+    const { githubDecision } = await loadWiki("wiki-contribution-intake");
+    const context = { auth: { operator_id: maintainer.login }, profile: { trusted_approvers: "maintainer:574518" } };
+    const payload = { repository: "fixture/wiki", evidence_sha256: digest("e"), reviewed_brief_sha256: digest("b"),
+      admission_policy_sha256: digest("p"), decision_revision: 3, status: "approved",
+      security_ack: { required: true, paths_sha256: digest("paths") } };
+    const directive = "/wave-admit evidence=" + digest("e") + " brief=" + digest("b") +
+      " policy=" + digest("p") + " rev=3 security-ack=" + digest("paths");
+    const live = overrides => ({ snapshot: { number: 12 }, latest: Date.parse(created), comments: [comment(directive,
+      { issue_url: "https://api.github.com/repos/fixture/wiki/issues/12", ...overrides })] });
+    const result = githubDecision(context, payload, live());
+    assert.equal(result.proof.body_sha256, digest(directive));
+    assert.equal(result.decided_at, approvedAt);
+    for (const altered of [{ user: { ...maintainer, id: 1 } }, { author_association: "NONE" }, { updated_at: editedAt },
+      { body: directive + "\n" }, { body: directive.split(" security-ack")[0] }, { body: directive.replace("rev=3", "rev=2") }]) {
+      assert.throws(() => githubDecision(context, payload, live(altered)), /Unverified/);
+    }
+    assert.throws(() => githubDecision(context, { ...payload, status: "revoked" }, live()));
+    assert.equal(githubDecision(context, { ...payload, status: "revoked" },
+      live({ body: directive.replace("/wave-admit", "/hold") })).proof.id, 9001);
+  });
   const root = await vault(t, "trusted_approvers:\n  - 'maintainer:574518'\n  - second:42\n");
   const { issueIntake, checkIssueIntakeAdmission } = await loadWiki("wiki-issue-intake");
   for (const admissionOptions of [{}, options]) {
@@ -228,7 +273,7 @@ fixtureTest("issue intake pins canonical source and accepts only fresh, hash-bou
   const { data } = note(original);
   assert.equal(data.source_issue_sha256, hash);
   assert.equal(data.scope_paths, ".github/workflows/test.yml,src/widget.js");
-  assert.equal(checkIssueIntakeAdmission(root, "wiki", data, { ...options, ...provider([third]) }), null);
+  assert.equal(checkIssueIntakeAdmission(root, "wiki", data, { ...options, ...provider([third]) }), "intake-review-required");
   assert.equal(checkIssueIntakeAdmission(root, "wiki", data), "issue-approval-requires-online");
   const tampered = { ...third, body: "See src/other.js", comments: [comment("/wave-approve",
     { created_at: editedAt, updated_at: editedAt })] };
@@ -266,7 +311,7 @@ fixtureTest("holds, scanner lint and explicit scope are independent of approval"
     [false, false, "needs-details"],
   ]);
   assert.deepEqual(result.created.map(({ lane, status }) => [lane, status]),
-    [["later", "triage"], ["later", "triage"], ["later", "needs-details"], ["next", "ready"], ["later", "needs-details"]]);
+    [["later", "triage"], ["later", "triage"], ["later", "needs-details"], ["later", "ready"], ["later", "needs-details"]]);
 });
 
 fixtureTest("installed CLI replays snapshots safely, caps writes, strips hidden text, and notices closure", async (t) => {
@@ -355,6 +400,7 @@ fixtureTest("issue intake fails closed on malformed configuration and an inconsi
     assert.ok(findings.some(({ rule }) => rule === "trusted-approvers"));
     assert.ok(findings.some(({ rule }) => rule === "source-issue-sha256"));
   }
+  await t.test("live operator admission, revocation and renewal for PRs and issues", githubAdmissionCases);
   await t.test("bounded PR capture verifies comments, drift and exact limits", contributionCases);
   await t.test("analysis validates strict UTF-8, citations and idempotent prose at exact limits", analysisValidationCases);
   await t.test("bad captures leave healthy issues and PRs eligible", isolatedCaptures);
@@ -402,9 +448,9 @@ async function assertActiveLanePins(t, issueIntake, checkVault) {
     .map(({ file }) => file).sort(), unpinned.sort());
 }
 
-function pullProvider({ count = 300, files = count, drift, incomplete, foreign, commits = 1 } = {}) {
-  const base = "a".repeat(40);
-  const head = "b".repeat(40);
+function pullProvider({ count = 300, files = count, drift, incomplete, foreign, commits = 1, changed } = {}) {
+  const base = (changed === "base" ? "f" : "a").repeat(40);
+  const head = (changed === "head" ? "f" : "b").repeat(40);
   let observations = 0;
   const calls = [];
   return { calls, gh(args) {
@@ -421,7 +467,7 @@ function pullProvider({ count = 300, files = count, drift, incomplete, foreign, 
         base: { sha: base, repo: { full_name: "fixture/wiki", private: false, visibility: "public" } }, head: { sha: head } };
     }
     if (endpoint === repo + "compare/" + base + "..." + head) {
-      return { base_commit: { sha: base }, merge_base_commit: { sha: "c".repeat(40) }, total_commits: commits,
+      return { base_commit: { sha: base }, merge_base_commit: { sha: (changed === "merge_base" ? "f" : "c").repeat(40) }, total_commits: commits,
         commits: Array.from({ length: commits }, () => ({ sha: head })), files: Array.from({ length: files }, (_, n) => ({
           filename: "src/" + n, sha: base, status: "modified", additions: 2, deletions: 1, patch: "ignored",
         })) };
@@ -598,9 +644,9 @@ async function linkedCapture(t) {
   await write(records, index, JSON.stringify({ ...binding, refs: [{ ...binding.refs[0], vault: digest("other vault") }] }));
   assertMissingBinding();
   await write(records, index, original);
-  assert.equal(checkIssueIntakeAdmission(linked, "wiki", data, { ...options, ...discussion("first") }), null);
+  assert.equal(checkIssueIntakeAdmission(linked, "wiki", data, { ...options, ...discussion("first") }), "intake-review-required");
   assert.equal(checkIssueIntakeAdmission(linked, "wiki", data, { ...options, ...discussion("edited") }),
-    "external-evidence-changed");
+    "Admission drift: comments.issue.17");
   assert.equal(issueIntake(root, options, discussion("edited")).issues[0].status, "evidence-changed");
 
   const prune = (...extra) => JSON.parse(run(process.execPath, [path.join(root, "scripts/wiki.mjs"),
@@ -679,5 +725,102 @@ async function analysisValidationCases() {
     { observable_criteria: [] }, { observable_criteria: Array(17).fill("a") }, { uncertainties: ["a".repeat(1025)] },
     { uncertainties: [123] }, { expected_behavior: undefined }, { expected_behavior: {} }]) {
     assert.throws(() => check(changes));
+  }
+}
+
+async function githubAdmissionCases(t) {
+  const { cp, readFile } = await import("node:fs/promises");
+  const { pathToFileURL } = await import("node:url");
+  const auth = { method: "github-approver", operator_id: maintainer.login };
+  const root = await vault(t, "trusted_approvers: maintainer:574518\nintake_decision_auth: " + JSON.stringify(auth) + "\n");
+  const configHome = await scratch(t);
+  const configRoot = path.join(configHome, "openspec-delivery", "wiki");
+  await mkdir(configRoot, { recursive: true, mode: 0o700 });
+  privateFixtureDirectory(configRoot);
+  const previousConfig = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = configHome;
+  t.after(() => {
+    if (previousConfig === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = previousConfig;
+  });
+  const recordsRoot = process.env.RECORDS_ROOT;
+  const installed = await scratch(t);
+  const wikiScripts = path.join(installed, "wiki");
+  const supervisorScripts = path.join(installed, "supervisor");
+  const packages = new URL("../skills/delivery-operations/", import.meta.url);
+  await cp(new URL("wiki-delivery-sync/scripts", packages), wikiScripts, { recursive: true });
+  await cp(new URL("release-train-supervisor/scripts", packages), supervisorScripts, { recursive: true });
+  const cli = path.join(supervisorScripts, "contribution-admission.mjs");
+  const { issueIntake, contributionAdmission } = await import(pathToFileURL(path.join(wikiScripts, "wiki-issue-intake.mjs")));
+  const { briefShip } = await loadWiki("wiki-briefs");
+  const { checkVault } = await loadWiki("wiki-check");
+  const pin = { project: "wiki", repository: "fixture/wiki", vault: root, recordsRoot, wikiScripts, supervisorScripts,
+    writer_sha256: digest(await readFile(cli)), project_sha256: digest(await read(root, projectPath)),
+    wiki_sha256: digest(await readFile(path.join(wikiScripts, "wiki-contribution-intake.mjs"))) };
+  await write(configRoot, "intake-runtime.json", JSON.stringify(pin));
+  const original = { env: process.env, script: process.argv[1], stdin: process.stdin.isTTY, stdout: process.stdout.isTTY };
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(?:CODEX_|CLAUDE|AGY_|HERMES_|ORCA_TERMINAL_HANDLE|HC_TERMINAL_ID|OPENSPEC_DELIVERY_)/i.test(key)));
+  for (const pr of [false, true]) {
+    const number = pr ? 42 : 13;
+    const source = issue(number, { created_at: "2019-01-01T00:00:00Z", comments: [
+      comment("/wave-approve", { created_at: "2019-01-02T00:00:00Z", updated_at: "2019-01-02T00:00:00Z" }),
+    ] });
+    const pulls = pullProvider({ count: 1 });
+    const gh = pr ? args => {
+      if (args.at(-1).endsWith("/issues/42/comments?per_page=100")) return [source.comments];
+      if (args.at(-1).endsWith("/issues/42")) return { ...source, pull_request: {}, comments: source.comments.length };
+      return pulls.gh(args);
+    } : provider([source]).gh;
+    const row = issueIntake(root, { ...options, write: true, ...(pr && { pr: "42" }) }, { gh }).created[0];
+    const file = briefPath(row);
+    const outcome = { requirements: "Display", criteria: "Visible", exclusions: "Writes", effects: "none" };
+    await write(root, file, (await read(root, file)).replace("---\n", "---\nscope_paths: src/widget.js\nreviewed_outcome: " +
+      JSON.stringify(outcome) + "\n"));
+    const inspect = input => {
+      try {
+        process.env = env;
+        process.argv[1] = cli;
+        process.stdin.isTTY = process.stdout.isTTY = true;
+        return contributionAdmission(root, "wiki", row.change_id, { configRoot, recordsRoot, online: true, gh, ...input });
+      } finally {
+        process.env = original.env;
+        process.argv[1] = original.script;
+        process.stdin.isTTY = original.stdin;
+        process.stdout.isTTY = original.stdout;
+      }
+    };
+    if (pr) {
+      for (const changed of ["base", "head", "merge_base"]) {
+        assert.throws(() => inspect(pullProvider({ count: 1, changed })), { message: "Admission drift: evidence." + changed });
+      }
+    }
+    const post = (revision, revoke) => {
+      const { payload } = inspect({ preview: true, revoke });
+      assert.equal(payload.decision_revision, revision);
+      const time = "2020-01-0" + revision + "T00:00:00Z";
+      const body = (revoke ? "/hold" : "/wave-admit") + " evidence=" + payload.evidence_sha256 +
+        " brief=" + payload.reviewed_brief_sha256 + " policy=" + payload.admission_policy_sha256 + " rev=" + revision;
+      source.comments.push(comment(body, { id: 9010 + revision, created_at: time, updated_at: time,
+        issue_url: "https://api.github.com/repos/fixture/wiki/issues/" + number }));
+    };
+    post(1, false);
+    assert.equal(inspect({ approve: true }).revision, 1);
+    assert.equal(inspect().decision_revision, 1);
+    assert.deepEqual(checkVault(root, { configRoot, recordsRoot }).filter(finding => finding.file === file), []);
+    post(2, true);
+    assert.throws(() => inspect(), /held/);
+    assert.equal(inspect({ revoke: true }).status, "revoked");
+    assert.deepEqual(checkVault(root, { configRoot, recordsRoot }).filter(finding => finding.file === file), []);
+    assert.throws(() => inspect(), /revoked|held/);
+    post(3, false);
+    assert.equal(inspect({ approve: true }).revision, 3);
+    assert.equal(inspect().decision_revision, 3);
+    source.comments.push(comment("/hold", { id: 9020 }));
+    assert.throws(() => inspect(), /held/);
+    source.state = "closed";
+    source.merged = pr;
+    assert.equal(briefShip(root, { project: "wiki", "change-id": row.change_id, summary: "Integrated",
+      commit: "a".repeat(40), receipt: "b".repeat(64) }, { fixture: { issueGh: gh } }), "brief-ship ok");
   }
 }

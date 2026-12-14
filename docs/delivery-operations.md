@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.38.0, wiki sync
-  is 1.31.0, and Supervisor is 1.22.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.39.0, wiki sync
+  is 1.32.0, and Supervisor is 1.23.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -816,7 +816,7 @@ repository triage or collaborator permission.
 [Managing labels](https://docs.github.com/en/issues/using-labels-and-milestones-to-track-work/managing-labels)
 A trusted hold takes precedence over approval. Scanner reports require a concrete file, symbol, repro command or explicitly reviewed scope.
 
-Live approved, actionable issues enter Next. All other new issues go to Later
+All new issue briefs enter Later, including live approved, actionable issues,
 for review. Writes default to five new briefs and preserve all existing
 bindings. In a claim-enabled vault set `WIKI_OPERATOR` to a rostered writer.
 Only the bounded report includes sanitized issue excerpts. Draft scope,
@@ -828,6 +828,7 @@ or `wave-plan --online`. The pinned hash binds the original title and body.
 slug. Promotion and wave selection block these briefs with
 `issue-approval-missing-pin` when the pin is absent. Manually authored briefs
 can carry a GitHub issue reference without a source hash.
+Offline `wiki-check` validates structure and local bindings. It permits intake awaiting review and structurally valid revocations. Older manual briefs may lack `source_ref`. They pass offline checks, but the authorized writer must verify and record that reference before promotion, wave selection or dispatch. Offline validation grants no admission. Parking a withdrawn contribution preserves its evidence and requires no new approval to proceed. The [operator procedure](../skills/delivery-operations/release-train-supervisor/references/contribution-analyst.md#reviewed-admission) covers fresh manual confirmation, revision history and dispatch checks. After integration, `brief-ship` verifies shipment identity and applicable commit and receipt evidence without requiring the source to remain open.
 Source drift invalidates approval until the authorized writer reconciles the pin with a freshly approved revision. External closure requires review before any lane or custody change.
 
 ## Async governance and Hermes supervision
@@ -868,6 +869,14 @@ Even after the replacement brief ships, a stale entry for the old vault in `inta
 
 `node scripts/wiki.mjs issue-intake --project <name> --online --json` reads public issues only. Add `--pr 42` for one PR or `--include-prs` for both. Repeat `--comment 42:issue:17` or `--comment 42:review:23` to select discussion by target, kind and ID. Approval still examines all issue commands and holds. PR evidence includes base, head, merge base and a digest of the effective file changes. Links and images yield only type and target digest. Incomplete pages, uncertain identities, changed pins, more than 300 files, unproven completeness at 300 or more than 256 KiB of canonical evidence block capture. No checkout, attachment fetch, installation or execution is authorized.
 
-For a manual preview use `node scripts/wiki.mjs issue-intake --project <name> --manual --source-origin external-manual --source-ref report-42 --evidence-file <snapshot.json>`. Supply a JSON object with `schema_version` 1, `kind` equal to `manual`, matching `source_ref` and the lowercase SHA-256 of the transferred body in `body_sha256`. Use a short opaque reference without secrets. Replace the file option with `--evidence-sha256 <hex>` to reuse verified private evidence. Manual intake excludes online and replay modes. Only authorized `--write` creates intake briefs. PRs and manual transfers enter Later for review. Only live issue approval can select Next. The same origin, reference and evidence options on `brief-new` immediately create a Later or Parked brief. Ordinary briefs require no evidence. Inbound evidence grants no outbound PR authority.
+For a manual preview use `node scripts/wiki.mjs issue-intake --project <name> --manual --source-origin external-manual --source-ref report-42 --evidence-file <snapshot.json>`. Supply a JSON object with `schema_version` 1, `kind` equal to `manual`, matching `source_ref` and the lowercase SHA-256 of the transferred body in `body_sha256`. Use a short opaque reference without secrets. For local title and body verification, include the title digest in `title_sha256`. At admission, independently recheck the original body bytes against the snapshot using the [manual confirmation procedure](../skills/delivery-operations/release-train-supervisor/references/contribution-analyst.md#reviewed-admission). Replace the file option with `--evidence-sha256 <hex>` to reuse verified private evidence. Manual intake excludes online and replay modes. Only authorized `--write` creates intake briefs. PRs and manual transfers enter Later for review. The same origin, reference and evidence options on `brief-new` immediately create a Later or Parked brief. Ordinary briefs require no evidence. Inbound evidence grants no outbound PR authority.
+
+### Review before promotion
+
+Follow the [standalone admission procedure](../skills/delivery-operations/release-train-supervisor/references/contribution-analyst.md) for private pins, preview, approval and revocation. Keep configuration and its revision ledger outside agent write access. If that separation is unavailable, stop. The Supervisor can relay a reference or show a preview. It cannot issue a decision. A human with globally exported agent settings can open a fresh independent terminal and use `env -u CLAUDE_CONFIG_DIR -u CODEX_HOME node "$cli" --preview ...` or clear `$env:CLAUDE_CONFIG_DIR = $null` and `$env:CODEX_HOME = $null` in that PowerShell session. Never scrub an agent session to impersonate an operator.
+
+For decision-gate-bridge, channelBinding and responderBinding are hashes of long-lived operator and gateway pairing values. Session changes leave the policy unchanged. Rotating either binding or the ledger verifier requires review. For github-approver, local invocation only relays a live unedited `/wave-admit` or `/hold` comment. Verify the pinned numeric ID and login, OWNER, MEMBER or COLLABORATOR association, exact tuple, body_sha256 and created_at on every read. Local input cannot select a substitute actor or verb. Offline inspection cannot authorize a live GitHub transition.
+
+Recheck every promotion, status change, wave selection and planning dispatch. Holds and drift block even previously reviewed requests. Preserve private records, inspect the reported fields and obtain a fresh decision before continuing. Approval grants no execution, spend, publication or integration authority.
 
 Only with separate pruning authority run `node scripts/wiki.mjs issue-intake --project <name> --prune-evidence --write`. This removes private objects and their bindings only when all references have verified shipment on the vault's protected `origin/main` for at least seven days. Active, uncertain and cross-project references retain the object. Preserve orphaned records for reconciliation.

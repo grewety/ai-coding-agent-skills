@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { lstatSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
@@ -72,8 +76,148 @@ function verifyPrompt(prompt) {
   }
 }
 
+export function reviewedPlanningPrompt(result) {
+  const { project, repository, change_id, evidence_sha256, reviewed_brief_sha256,
+    admission_policy_sha256, decision_revision, outcome, scope } = result;
+  need(changeId.test(change_id) && /^[a-z][a-z0-9-]*$/.test(project) &&
+    /^[\w.-]+\/[\w.-]+$/.test(repository) && Number.isSafeInteger(decision_revision) && decision_revision > 0 &&
+    [evidence_sha256, reviewed_brief_sha256, admission_policy_sha256].every(pin => /^[a-f0-9]{64}$/.test(pin)),
+  "Unverified planning identity");
+  const { requirements, criteria, exclusions, effects } = outcome;
+  need(Array.isArray(scope) && scope.length && [requirements, criteria, exclusions, effects, ...scope]
+    .every(value => typeof value === "string" && value.trim() && !control.test(value)), "Invalid reviewed fields");
+  return "Prepare only the OpenSpec proposal for the reviewed outcome. No side effects are authorized.\n" +
+    JSON.stringify({ project, repository, change_id, requirements, criteria, exclusions, effects, scope,
+      evidence_sha256, reviewed_brief_sha256, admission_policy_sha256, decision_revision });
+}
+
+// Unknown-project discovery is advisory until a matching record is found.
+// Explicit roots and a selected project's stores must always be readable.
+function probeStore(optional, read) {
+  try {
+    return read();
+  } catch (error) {
+    if (!optional) throw error;
+    return undefined;
+  }
+}
+
+function intakeAssociation(records, change, optional) {
+  if (!records || !changeId.test(change)) return false;
+  if (optional && (typeof records !== "string" || !path.isAbsolute(records))) return false;
+  const base = path.join(records, "intake");
+  const present = file => probeStore(optional, () => lstatSync(file, { throwIfNoEntry: false }));
+  if (!present(base)) return false;
+  if (!optional) verifyPrivateDirectory(base);
+  if (present(path.join(base, "decisions", change + ".json"))) return true;
+  const snapshots = path.join(base, "snapshots");
+  if (!present(snapshots)) return false;
+  if (!optional) verifyPrivateDirectory(snapshots);
+  const names = probeStore(optional, () => readdirSync(snapshots)) ?? [];
+  for (const name of names) {
+    if (!name.endsWith(".refs.json")) continue;
+    const bytes = probeStore(optional, () => readBytes(path.join(snapshots, name), 1024 * 1024));
+    if (!bytes) continue;
+    const matches = probeStore(optional && !bytes.includes(change), () =>
+      JSON.parse(bytes).refs.some(row => row.change_id === change));
+    if (matches) return true;
+  }
+  return false;
+}
+
+function projectDirectories(home, project) {
+  const base = path.join(home, "openspec-delivery");
+  if (project !== undefined) {
+    need(typeof project === "string" && /^[a-z][a-z0-9-]*$/.test(project), "Invalid admission project");
+    return [path.join(base, project)];
+  }
+  const names = probeStore(true, () => readdirSync(base)) ?? [];
+  return names.filter(name => /^[a-z][a-z0-9-]*$/.test(name)).map(name => path.join(base, name));
+}
+
+function signalledBrief(vault, project, change) {
+  if (!vault || !project || !changeId.test(change)) return false;
+  return ["now", "next", "later", "parked", "contributed"].some(lane => {
+    const file = path.join(vault, "projects", project, "briefs", lane, change + ".md");
+    return lstatSync(file, { throwIfNoEntry: false }) &&
+      /^(?:intake[-_]|source_issue_sha256:|evidence_sha256:|analysis_sha256:|reviewed_outcome:|review_revoked:)/m
+        .test(readBytes(file, 256 * 1024).toString("utf8"));
+  });
+}
+
+function intakeMarkers(brief) {
+  return Object.keys(brief ?? {}).some(key =>
+    /^(?:intake[-_]|source_issue_sha256$|evidence_sha256$|analysis_sha256$|reviewed_outcome$|review_revoked$)/.test(key));
+}
+
+function associatedRoots(options) {
+  const { change, recordsRoot, admission } = options;
+  const env = process.env;
+  const windows = process.platform === "win32";
+  const local = windows ? env.LOCALAPPDATA ?? path.join(homedir(), "AppData", "Local") : path.join(homedir(), ".local", "state");
+  const config = windows ? env.APPDATA ?? path.join(homedir(), "AppData", "Roaming") : path.join(homedir(), ".config");
+  const project = options.project ?? admission?.project;
+  need(!admission?.project || project === admission.project, "Conflicting admission project");
+  const explicit = new Set([recordsRoot, env.RECORDS_ROOT, env.OPENSPEC_DELIVERY_RECORDS_ROOT, admission?.recordsRoot]);
+  const candidates = new Set(explicit);
+  for (const dir of projectDirectories(env.XDG_STATE_HOME ?? local, project)) {
+    candidates.add(dir);
+    candidates.add(path.join(dir, "state"));
+  }
+  const configured = new Set([env.OPENSPEC_DELIVERY_CONFIG_ROOT, options.configRoot, admission?.configRoot]);
+  const configs = new Set([...configured, ...projectDirectories(env.XDG_CONFIG_HOME ?? config, project)]);
+  let signal = signalledBrief(options.vault, project, change);
+  for (const dir of configs) {
+    if (!dir) continue;
+    const optional = project === undefined && !configured.has(dir);
+    const pin = probeStore(optional, () => {
+      const file = path.join(dir, "intake-runtime.json");
+      if (!lstatSync(file, { throwIfNoEntry: false })) return;
+      verifyPrivateDirectory(dir);
+      return JSON.parse(readBytes(file, recordLimit));
+    });
+    if (!pin) continue;
+    if (!optional) explicit.add(pin.recordsRoot);
+    candidates.add(pin.recordsRoot);
+    signal ||= probeStore(optional, () => signalledBrief(pin.vault, pin.project, change));
+  }
+  const roots = [...candidates].filter(root => intakeAssociation(root, change, project === undefined && !explicit.has(root)));
+  return { signal, roots };
+}
+
+export function verifyPlanningTransport(prompt, options = {}) {
+  const { change, admission, agent } = options;
+  const required = admission !== undefined || intakeMarkers(options.brief) ||
+    /^(?:github-(?:issue|pr)-\d+-|external-manual-|intake-)/.test(change);
+  if (!required && !changeId.test(change)) return;
+  const { signal, roots } = associatedRoots(options);
+  if (!required && !signal && !roots.length) return;
+  need(admission && changeId.test(change) && admission.change === change && admission.project &&
+    typeof admission.vault === "string" && path.isAbsolute(admission.vault), "Missing contribution admission context");
+  const records = admission.recordsRoot ?? roots[0] ?? options.recordsRoot;
+  need(roots.every(root => root === records), "records-root-ambiguous");
+  const args = [fileURLToPath(new URL("./contribution-admission.mjs", import.meta.url)), "--preflight",
+    "--change", change, "--project", admission.project, "--vault", admission.vault];
+  if (records) args.push("--records-root", records);
+  if (admission.configRoot) args.push("--config-root", admission.configRoot);
+  if (admission.online === true) args.push("--online");
+  let input;
+  if (admission.manualConfirmation !== undefined) {
+    input = Buffer.from(JSON.stringify(admission.manualConfirmation));
+    need(input.length <= 2 * 1024 * 1024, "Oversized manual confirmation");
+    args.push("--manual-confirmation", "-");
+  }
+  if (agent === "hermes" || admission.hermesProfile !== undefined) args.push("--agent", "hermes");
+  if (admission.hermesProfile !== undefined) args.push("--hermes-profile", admission.hermesProfile);
+  const result = JSON.parse(execFileSync(process.execPath, args, { timeout: 90000, maxBuffer: recordLimit,
+    windowsHide: true, input, stdio: [input ? "pipe" : "ignore", "pipe", "ignore"] }));
+  need(result.change === change && typeof result.prompt === "string" && Buffer.from(result.prompt).equals(Buffer.from(prompt)),
+    "Reviewed planning bytes differ");
+}
+
 export function prepareDriverPrompt(prompt, options) {
   verifyPrompt(prompt);
+  verifyPlanningTransport(prompt, options);
   if (prompt.length <= promptLimit && !/\p{Cc}/u.test(prompt)) return prompt;
   return storeDriverBrief(prompt, options).pointer;
 }

@@ -2,10 +2,12 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.22.0
+version: 1.23.0
 ---
 
 # Supervise a release train
+
+For intake, use the [reviewed admission procedure](references/contribution-analyst.md) before promotion and every planning dispatch. Relay only authenticated decision references. Keep operator writes separate from Supervisor sessions and verify the exact projected prompt before sending.
 
 Respect OpenSpec 2.4.1 `skillsScope` during setup. For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
 

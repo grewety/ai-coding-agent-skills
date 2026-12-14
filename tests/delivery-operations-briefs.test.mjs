@@ -1306,10 +1306,16 @@ fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at
       await write(vault, path, saved);
     });
     const parked = briefNew(vault, { ...intake, slug: "abandoned" });
+    const withdrawn = base + "contributed/" + parked + ".md";
+    await write(vault, withdrawn, (await read(vault, withdrawn)).replace("---\n",
+      "---\nintake_origin: external-manual\nsource_ref: report\nevidence_sha256: " + digest("report") +
+      "\nreview_revoked: true\n"));
+    assert.throws(() => briefMove(vault, { project, "change-id": parked, lane: "now" }), /held/);
     gitIn(vault, "add", "--all");
     briefMove(vault, { project, "change-id": parked, lane: "parked" });
     const closed = parseFrontmatter(await read(vault, base + "parked/" + parked + ".md")).data;
     assert.equal(closed.status, "parked");
+    assert.equal(closed.review_revoked, "true");
     assert.equal(closed.upstream_pr, url);
     assert.equal(closed.contributed_commit, undefined);
     await write(vault, file("contributed"), original);
@@ -1504,6 +1510,42 @@ fixtureTest("unscoped reconciliation keeps an identified unrelated worktree sepa
 });
 
 fixtureTest("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
+  await t.test("vault hooks check legacy associations without installed runtime or project digest checks", async t => {
+    const root = await scratch(t);
+    const recordsRoot = privateFixtureDirectory(await scratch(t));
+    const configRoot = privateFixtureDirectory(await scratch(t));
+    gitIn(root, "init", "-qb", "main");
+    boot((await loadWiki("scaffold")).initVault, root);
+    const { briefNew, briefMove } = await loadWiki("wiki-briefs");
+    const { checkVault } = await loadWiki("wiki-check");
+    const change = briefNew(root, { project: "wiki", lane: "later", slug: "ordinary", title: "Ordinary" });
+    const profile = "projects/wiki/PROJECT.md";
+    const original = await read(root, profile);
+    const pin = { project: "wiki", vault: root, recordsRoot, wikiScripts: await scratch(t),
+      wiki_sha256: digest("installed copy"), project_sha256: digest(original) };
+    await mkdir(path.join(recordsRoot, "intake", "snapshots"), { recursive: true, mode: 0o700 });
+    await write(configRoot, "intake-runtime.json", JSON.stringify(pin));
+    await write(root, profile, original + "\nLocal project edit.\n");
+    const roots = { recordsRoot, configRoot };
+    const env = process.env;
+    try {
+      process.env = Object.fromEntries(Object.entries(env).filter(([key]) =>
+        !/^(?:XDG_(?:STATE|CONFIG)_HOME|RECORDS_ROOT|OPENSPEC_DELIVERY_)/i.test(key)));
+      assert.deepEqual(checkVault(root, roots), []);
+      assert.match(briefMove(root, { ...roots, project: "wiki", "change-id": change, lane: "next" },
+        { dryRun: true }), /dry-run/);
+      await write(configRoot, "intake-runtime.json", JSON.stringify({ ...pin, recordsRoot: root }));
+      assert.deepEqual(checkVault(root, roots), []);
+      for (const kind of ["records", "config"]) {
+        assert.ok(checkVault(root, { ...roots, [kind + "-root"]: root }).some(row => row.message === kind + "-root-ambiguous"));
+      }
+      await mkdir(path.join(recordsRoot, "intake", "decisions"), { mode: 0o700 });
+      await write(recordsRoot, "intake/decisions/" + change + ".json", "{}");
+      assert.ok(checkVault(root, roots).some(row => row.message === "Missing intake markers"));
+    } finally {
+      process.env = env;
+    }
+  });
   await t.test("manual private evidence and shared retention", manualSnapshotCases);
   await t.test("analysis binds local bytes and only saves private canonical suggestions on request", analysisStorageCases);
   const { root, vault, repo } = await repoPair(t);
@@ -1784,8 +1826,13 @@ fixtureTest("split overlap helpers retain conflict detection through the public 
 });
 
 async function manualSnapshotCases(t) {
+  const stateHome = process.env.XDG_STATE_HOME;
+  delete process.env.XDG_STATE_HOME;
+  if (stateHome !== undefined) t.after(() => { process.env.XDG_STATE_HOME = stateHome; });
   const root = await scratch(t);
-  const records = privateFixtureDirectory(await scratch(t));
+  const xdg = privateFixtureDirectory(await scratch(t));
+  const records = path.join(xdg, "openspec-delivery", "wiki");
+  await mkdir(records, { recursive: true, mode: 0o700 });
   gitIn(root, "init", "-qb", "main");
   boot((await loadWiki("scaffold")).initVault, root);
   const { issueIntake, checkIssueIntakeAdmission } = await loadWiki("wiki-issue-intake");
@@ -1827,8 +1874,56 @@ async function manualSnapshotCases(t) {
   const { data } = note(original);
   assert.equal(data.intake_origin, "external-manual");
   assert.equal(data.evidence_sha256, pin);
+  const { verifyPlanningTransport } = await import("../skills/delivery-operations/release-train-supervisor/scripts/driver-prompt.mjs");
+  const prompt = { change: second, recordsRoot: await scratch(t) };
+  assert.throws(() => verifyPlanningTransport("raw", { ...prompt, brief: data }), /admission context/);
+  process.env.XDG_STATE_HOME = xdg;
+  try {
+    assert.throws(() => verifyPlanningTransport("raw", prompt), /admission context/);
+    assert.deepEqual(checkVault(root, { recordsRoot: records }).filter(row => row.file === relative(second)), []);
+  } finally {
+    delete process.env.XDG_STATE_HOME;
+  }
+  await t.test("legacy manual briefs pass offline validation but cannot be promoted or planned", async t => {
+    const { briefMove } = await loadWiki("wiki-briefs");
+    const { planWave } = await loadWiki("wiki-wave");
+    const configRoot = privateFixtureDirectory(await scratch(t));
+    await write(configRoot, "intake-runtime.json", JSON.stringify({ project: "wiki", recordsRoot: records }));
+    const legacy = original.replace(/^source_ref:.*\n/m, "");
+    assert.notEqual(legacy, original);
+    const roots = { project: "wiki", recordsRoot: records, configRoot,
+      manualConfirmation: { source_ref: input.source_ref, evidence_sha256: pin, body: "report" } };
+    const env = process.env;
+    const later = relative(second);
+    const at = lane => later.replace("/later/", "/" + lane + "/");
+    try {
+      process.env = Object.fromEntries(Object.entries(env).filter(([key]) =>
+        !/^(?:XDG_CONFIG_HOME|RECORDS_ROOT|OPENSPEC_DELIVERY_)/i.test(key)));
+      for (const bad of ["null", '"   "', "bad\tref", "other"]) {
+        await write(root, later, original.replace(/^source_ref:.*$/m, "source_ref: " + bad));
+        assert.ok(checkVault(root, roots).some(row => row.file === later && row.rule === "intake-admission"));
+      }
+      await write(root, later, legacy);
+      assert.deepEqual(checkVault(root, roots), []);
+      briefMove(root, { ...roots, "change-id": second, lane: "parked" });
+      assert.deepEqual(checkVault(root, roots), []);
+      for (const lane of ["next", "now"]) {
+        assert.throws(() => briefMove(root, { ...roots, "change-id": second, lane }), /external-evidence-unverified/);
+      }
+      const next = legacy.replace("lane: later", "lane: next");
+      await write(root, at("next"), next);
+      await rm(path.join(root, at("parked")));
+      const result = planWave(root, roots);
+      assert.ok(result.excluded.some(row => row.brief.changeId === second &&
+        row.blockers.some(blocker => blocker.type === "external-evidence-unverified")), JSON.stringify(result.excluded));
+      await rm(path.join(root, at("next")));
+    } finally {
+      process.env = env;
+      await write(root, later, original);
+    }
+  });
   assert.equal(data.contributed_commit, undefined);
-  assert.equal(checkIssueIntakeAdmission(root, "wiki", data, { recordsRoot: records }), null);
+  assert.equal(checkIssueIntakeAdmission(root, "wiki", data, { recordsRoot: records }), "intake-review-required");
   for (const replacement of ["", "evidence_sha256: invalid"]) {
     await write(root, relative(second), original.replace(/^evidence_sha256: .+$/m, replacement));
     assert.ok(checkVault(root).some(row => row.rule === "evidence-sha256"));

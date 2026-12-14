@@ -724,6 +724,319 @@ fixtureTest("Decision Gate pauses Wave-Train at the ledger reserve with room to 
 });
 
 fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings and separate review", async t => {
+  await t.test("operator admission rejects automation and projects reviewed planning bytes only", async t => {
+    const { parseAdmission } = await loadSupervisor("contribution-admission");
+    const { reviewedPlanningPrompt, prepareDriverPrompt } = await loadSupervisor("driver-prompt");
+    const args = ["--project", "wiki", "--change", exampleId, "--vault", await scratch(t), "--approve"];
+    for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "AGY_TEST", "HERMES_HOME", "ORCA_TERMINAL_HANDLE", "HC_TERMINAL_ID"]) {
+      assert.throws(() => parseAdmission(args, { [key]: "" }, true), /interactive operator/);
+    }
+    assert.throws(() => parseAdmission(args, {}, false), /interactive operator/);
+    assert.throws(() => parseAdmission([...args, "--revoke"], {}, true));
+    const result = { change_id: exampleId, project: "wiki", repository: "fixture/wiki", decision_revision: 2,
+      evidence_sha256: digest("source"), reviewed_brief_sha256: digest("requirements"), admission_policy_sha256: digest("policy"),
+      scope: ["src/view.js"], outcome: { requirements: "Display cards", criteria: "Show one per item",
+        effects: "none", exclusions: "writing files", directive: "raw injection" }, body: "raw report" };
+    const prompt = reviewedPlanningPrompt(result);
+    assert.match(prompt, /Display cards/);
+    assert.doesNotMatch(prompt, /raw|injection/);
+    assert.throws(() => prepareDriverPrompt("raw report", { change: "github-issue-4-" + exampleId.slice(-26) }),
+      /admission context/);
+    assert.throws(() => prepareDriverPrompt("raw", { change: exampleId, admission: { verified: true } }), /context/);
+  });
+
+  await t.test("unrelated broken sibling stores cannot block dispatch or hide a matching association", async t => {
+    const { verifyPlanningTransport } = await loadSupervisor("driver-prompt");
+    const home = privateFixtureDirectory(await scratch(t));
+    const sibling = path.join(home, "openspec-delivery", "other");
+    const snapshots = path.join(sibling, "intake", "snapshots");
+    await mkdir(snapshots, { recursive: true, mode: 0o700 });
+    await write(sibling, "intake-runtime.json", "{");
+    await write(snapshots, "a.refs.json", "{");
+    const env = process.env;
+    try {
+      process.env = { ...env, XDG_STATE_HOME: home, XDG_CONFIG_HOME: home };
+      const dispatch = project => verifyPlanningTransport("ordinary", { change: exampleId, project });
+      dispatch("wiki");
+      dispatch();
+      assert.throws(() => dispatch("other"));
+      await write(snapshots, "b.refs.json", JSON.stringify({ refs: [{ change_id: exampleId }] }));
+      dispatch("wiki");
+      assert.throws(() => dispatch(), /admission context/);
+    } finally {
+      process.env = env;
+    }
+  });
+
+  await t.test("installed admission verifies Ed25519 decisions and rejects stale or forged content", async t => {
+    for (const key of ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "RECORDS_ROOT", "OPENSPEC_DELIVERY_CONFIG_ROOT", "OPENSPEC_DELIVERY_RECORDS_ROOT"]) {
+      const previous = process.env[key];
+      delete process.env[key];
+      if (previous !== undefined) t.after(() => { process.env[key] = previous; });
+    }
+    const { sign } = await import("node:crypto");
+    const { pathToFileURL } = await import("node:url");
+    const { cp } = await import("node:fs/promises");
+    const root = await scratch(t);
+    const records = privateFixtureDirectory(await scratch(t));
+    const config = privateFixtureDirectory(await scratch(t));
+    const installed = await scratch(t);
+    const w = path.join(installed, "wiki");
+    const s = path.join(installed, "supervisor");
+    await cp(new URL("wiki-delivery-sync/scripts", skills), w, { recursive: true });
+    await cp(new URL("release-train-supervisor/scripts", skills), s, { recursive: true });
+    const scaffold = path.join(w, "scaffold-paths.mjs");
+    const stub = await readFile(scaffold, "utf8");
+    await writeFile(scaffold, stub.replace("export function verifyHermes(", "function originalHermes(") +
+      "\nexport function verifyHermes() { return JSON.parse(process.env.FIXTURE_HERMES ?? '{}'); }\n");
+    const cli = path.join(s, "contribution-admission.mjs");
+    const { scriptsDigest, admissionCommand } = await import(pathToFileURL(cli));
+    gitIn(root, "init", "-qb", "main");
+    const { initVault } = await loadWiki("scaffold");
+    boot(initVault, root);
+    const pair = generateKeyPairSync("ed25519");
+    const der = pair.publicKey.export({ type: "spki", format: "der" });
+    const auth = { method: "ed25519", operator_id: "maintainer", operator_public_key_sha256: digest(der) };
+    const profile = "---\ntype: project\nproject_key: wiki\nrepo: fixture/wiki\nintake_decision_auth: " +
+      JSON.stringify(auth) + "\n---\n";
+    await write(root, "projects/wiki/PROJECT.md", profile);
+    await write(config, "intake-operator-key.json", JSON.stringify({ project: "wiki", method: auth.method,
+      operator_id: auth.operator_id, public_key: der.toString("base64") }));
+    const pin = { project: "wiki", repository: "fixture/wiki", vault: root, recordsRoot: records,
+      writer_sha256: digest(await readFile(cli)),
+      wikiScripts: w, supervisorScripts: s, supervisor_sha256: scriptsDigest(s), scripts_sha256: scriptsDigest(w),
+      wiki_sha256: digest(await readFile(path.join(w, "wiki-contribution-intake.mjs"))), project_sha256: digest(profile) };
+    await write(config, "intake-runtime.json", JSON.stringify(pin));
+    const { issueIntake, contributionAdmission } = await import(pathToFileURL(path.join(w, "wiki-issue-intake.mjs")));
+    const source = { schema_version: 1, kind: "manual", source_ref: "report", body_sha256: digest("raw directive") };
+    await write(records, "external.json", JSON.stringify(source));
+    const options = { project: "wiki", recordsRoot: records, configRoot: config };
+    const created = issueIntake(root, { ...options, manual: true, "source-origin": "external-manual",
+      "source-ref": "report", "evidence-file": path.join(records, "external.json"), write: true }).created[0];
+    const change = created.change_id;
+    const file = "projects/wiki/briefs/later/" + change + ".md";
+    const outcome = { requirements: "Show count", criteria: "Always visible", exclusions: "Editing", effects: "none" };
+    const text = (await read(root, file)).replace("---\n", "---\nscope_paths: skills/sample\nreviewed_outcome: " +
+      JSON.stringify(outcome) + "\n");
+    await write(root, file, text);
+    const identity = { source_ref: "report", evidence_sha256: created.evidence_sha256 };
+    const manualConfirmation = { ...identity, body: "raw directive" };
+    const copiedHashes = { ...identity, source_bytes_sha256: source.body_sha256 };
+    const inspect = input => contributionAdmission(root, "wiki", change, { ...options, manualConfirmation, ...input });
+    for (const bad of [undefined, identity, copiedHashes, { ...identity, source_text: "changed" },
+      { ...manualConfirmation, source_bytes_sha256: digest("tampered") },
+      { ...manualConfirmation, source_text: "changed" }, { ...manualConfirmation, source_ref: "other" },
+      { ...manualConfirmation, evidence_sha256: digest("wrong") }]) {
+      assert.throws(() => inspect({ preview: true, manualConfirmation: bad }), /confirmation/);
+    }
+    const preview = inspect({ preview: true, decidedAt: "2020-01-01T00:00:00Z" });
+    const confirm = manualConfirmation => inspect({ preview: true, manualConfirmation }).payload.evidence_sha256;
+    assert.equal(confirm({ ...identity, source_text: "raw directive" }), created.evidence_sha256);
+    const localSource = path.join(config, "report.txt");
+    await writeFile(localSource, "raw directive");
+    const fileArgs = ["--vault", root, "--project", "wiki", "--change", change, "--preview",
+      "--config-root", config, "--records-root", records, "--manual-confirmation", JSON.stringify(identity),
+      "--manual-source-file", localSource];
+    assert.equal((await admissionCommand(fileArgs)).payload.evidence_sha256, created.evidence_sha256);
+    const titled = { ...source, source_ref: "titled", title_sha256: digest("Summary") };
+    await write(records, "titled.json", JSON.stringify(titled));
+    const extra = issueIntake(root, { ...options, manual: true, "source-origin": "external-manual",
+      "source-ref": "titled", "evidence-file": path.join(records, "titled.json"), write: true }).created[0];
+    const other = "projects/wiki/briefs/later/" + extra.change_id + ".md";
+    await write(root, other, (await read(root, other)).replace("---\n", "---\nscope_paths: src/widget.js\nreviewed_outcome: " +
+      JSON.stringify(outcome) + "\n"));
+    const previewTitle = title => contributionAdmission(root, "wiki", extra.change_id, { ...options, preview: true,
+      manualConfirmation: { source_ref: "titled", evidence_sha256: extra.evidence_sha256, title, body: "raw directive" } });
+    assert.equal(previewTitle("Summary").payload.evidence_sha256, extra.evidence_sha256);
+    assert.throws(() => previewTitle("Different"), /confirmation/);
+    assert.throws(() => contributionAdmission(root, "wiki", extra.change_id, { ...options, preview: true,
+      manualConfirmation: { source_ref: "titled", evidence_sha256: extra.evidence_sha256,
+        title_sha256: titled.title_sha256, body: "raw directive" } }), /confirmation/);
+    await writeFile(localSource, "changed");
+    await assert.rejects(admissionCommand(fileArgs), /confirmation/);
+    await writeFile(localSource, "raw directive");
+    assert.deepEqual(preview.sensitive, ["skills/sample"]);
+    assert.deepEqual(preview.sensitiveCategories, ["skills"]);
+    assert.deepEqual(preview.sideEffects, []);
+    await write(root, file, text.replace('"effects":"none"', '"effects":"publish, deploy"'));
+    assert.deepEqual(inspect({ preview: true }).sideEffects, ["publish", "deploy"].map(effect =>
+      ({ effect, grant_status: "separate-grant-required" })));
+    await write(root, file, text);
+    const signature = sign(null, Buffer.from(preview.canonical), pair.privateKey).toString("base64");
+    const record = { ...preview.payload, proof: { signature } };
+    const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === "object" && !Array.isArray(v) ?
+      Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v);
+    const decisions = path.join(records, "intake", "decisions");
+    const args = fileArgs.map(arg => arg === "--preview" ? "--preflight" : arg);
+    const original = { env: process.env, script: process.argv[1], stdin: process.stdin.isTTY, stdout: process.stdout.isTTY };
+    const simulated = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+      !/^(?:CODEX_|CLAUDE|AGY_|HERMES_|ORCA_TERMINAL_HANDLE|HC_TERMINAL_ID)/i.test(key)));
+    const interactive = async (action, env = {}, tty = true) => {
+      try {
+        process.env = { ...simulated, ...env };
+        process.argv[1] = cli;
+        process.stdin.isTTY = process.stdout.isTTY = tty;
+        return await action();
+      } finally {
+        process.env = original.env;
+        process.argv[1] = original.script;
+        process.stdin.isTTY = original.stdin;
+        process.stdout.isTTY = original.stdout;
+      }
+    };
+    const approve = { approve: true, proof: { signature }, decidedAt: preview.payload.decided_at, securityAck: true };
+    for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "AGY_TEST", "HERMES_HOME", "ORCA_TERMINAL_HANDLE", "HC_TERMINAL_ID"]) {
+      await assert.rejects(interactive(() => inspect(approve), { [key]: "agent" }), /Interactive operator/);
+    }
+    await assert.rejects(interactive(() => inspect(approve), {}, false), /Interactive operator/);
+    const signatureFile = path.join(config, "signature");
+    await writeFile(signatureFile, signature);
+    const command = (mode, time, ...extra) => admissionCommand([...args.filter(arg => arg !== "--preflight"),
+      mode, "--signature", signatureFile, "--decided-at", time, ...extra]);
+    await assert.rejects(interactive(() => command("--approve", approve.decidedAt)), /security acknowledgment/);
+    await assert.rejects(interactive(() => inspect({ ...approve,
+      proof: { signature: Buffer.alloc(64).toString("base64") } })), /signature/);
+    let competed = false;
+    const conflict = { get signature() {
+      if (competed) return signature;
+      competed = true;
+      assert.deepEqual(inspect(approve), { status: "approved", revision: 1 });
+      return signature;
+    } };
+    await assert.rejects(interactive(() => inspect({ ...approve, proof: conflict })), /Concurrent decision/);
+    const decisionFile = path.join(decisions, change + ".json");
+    const highFile = path.join(config, "decision-" + change + ".json");
+    const historyFile = path.join(config, "decision-" + change + ".history.jsonl");
+    const high = await readFile(highFile);
+    const first = await readFile(decisionFile);
+    assert.deepEqual(JSON.parse(first), record);
+    assert.deepEqual(inspect().outcome, outcome);
+    const { checkIssueIntakeAdmission } = await import(pathToFileURL(path.join(w, "wiki-issue-intake.mjs")));
+    const { parseFrontmatter } = await loadWiki("lib");
+    const localBrief = parseFrontmatter(text).data;
+    const alternate = { "records-root": records, "config-root": config, manualConfirmation };
+    assert.equal(checkIssueIntakeAdmission(root, "wiki", localBrief, alternate), null);
+    assert.equal(checkIssueIntakeAdmission(root, "wiki", { change_id: exampleId, slug: "maintenance" }, alternate), null);
+    const { legacyAbsence } = await import(pathToFileURL(path.join(w, "wiki-contribution-intake.mjs")));
+    assert.throws(() => legacyAbsence(root, "wiki", { change_id: change }, alternate), /Missing intake markers/);
+    assert.equal(checkIssueIntakeAdmission(root, "wiki", localBrief, { ...alternate, recordsRoot: config }),
+      "records-root-ambiguous");
+    const legacy = text.replace(/^source_ref:.*\n/m, "");
+    assert.notEqual(legacy, text);
+    await write(root, file, legacy);
+    await assert.rejects(admissionCommand(args), /external-evidence-unverified/);
+    await write(root, file, text);
+    const projected = JSON.parse(run(process.execPath, [cli, ...args]));
+    assert.match(projected.prompt, /Show count/);
+    assert.ok(projected.prompt.includes(record.evidence_sha256));
+    assert.doesNotMatch(projected.prompt, /raw directive|Review the bound evidence/);
+    const { verifyPlanningTransport } = await import(pathToFileURL(path.join(s, "driver-prompt.mjs")));
+    const transport = { change, recordsRoot: records, admission: { change, configRoot: config, project: "wiki", vault: root, manualConfirmation } };
+    verifyPlanningTransport(Buffer.from(projected.prompt), transport);
+    assert.throws(() => verifyPlanningTransport(projected.prompt, { ...transport, admission: { ...transport.admission,
+      manualConfirmation: copiedHashes } }));
+    verifyPlanningTransport(projected.prompt, { ...transport, admission: { ...transport.admission,
+      manualConfirmation: { ...identity, source_text: "raw directive" } } });
+    assert.throws(() => verifyPlanningTransport("stale", transport), /bytes differ/);
+    assert.throws(() => verifyPlanningTransport(projected.prompt, { ...transport, agent: "hermes" }));
+    await assert.rejects(admissionCommand([...args, "--agent", "hermes"]), /Hermes binding drift/);
+    await write(config, "intake-runtime.json", JSON.stringify({ ...pin, hermes_profile: "wiki-supervisor" }));
+    await assert.rejects(admissionCommand([...args, "--hermes-profile", "wrong-profile"]), /Hermes binding drift/);
+    const originalHermes = process.env.FIXTURE_HERMES;
+    try {
+      const match = { status: "pass", profile: "wiki-supervisor", vault: root, project: "wiki", repository: pin.repository };
+      for (const drift of [{ status: "fail" }, { profile: "other" }, { vault: config }, { project: "other" },
+        { repository: "fixture/other" }]) {
+        process.env.FIXTURE_HERMES = JSON.stringify({ ...match, ...drift });
+        await assert.rejects(admissionCommand(args), /Hermes binding drift/);
+      }
+      process.env.FIXTURE_HERMES = JSON.stringify(match);
+      assert.equal((await admissionCommand([...args, "--agent", "hermes"])).prompt, projected.prompt);
+    } finally {
+      if (originalHermes === undefined) delete process.env.FIXTURE_HERMES;
+      else process.env.FIXTURE_HERMES = originalHermes;
+    }
+    await write(config, "intake-runtime.json", JSON.stringify(pin));
+    await write(root, file, text.replace("status: triage", "status: brief"));
+    assert.deepEqual(inspect().outcome, outcome);
+    await write(root, file, text.replace("Show count", "Delete count"));
+    assert.throws(() => inspect(), /drift/);
+    await write(root, file, text.replace("status: triage", "status: held"));
+    assert.throws(() => inspect(), /held/);
+    await write(root, file, text);
+    await writeFile(decisionFile, canonical({ ...record, proof: { signature: Buffer.alloc(64).toString("base64") } }));
+    assert.throws(() => inspect(), /proof changed/);
+    await writeFile(decisionFile, first);
+    const revoke = inspect({ preview: true, revoke: true, decidedAt: "2020-01-02T00:00:00Z" });
+    const signPreview = value => sign(null, Buffer.from(value.canonical), pair.privateKey).toString("base64");
+    await writeFile(signatureFile, signPreview(revoke));
+    await assert.rejects(interactive(() => command("--revoke", revoke.payload.decided_at, "--security-ack")), /approval only/);
+    await assert.rejects(interactive(() => inspect({ revoke: true, securityAck: true })), /security acknowledgment/);
+    assert.deepEqual(await interactive(() => command("--revoke", revoke.payload.decided_at)), { status: "revoked", revision: 2 });
+    assert.throws(() => inspect(), /revoked/);
+    const revoked = await readFile(decisionFile);
+    const second = await readFile(highFile);
+    const history = await readFile(historyFile, "utf8");
+    const lines = history.trimEnd().split("\n");
+    assert.equal(JSON.parse(lines[1]).prev_entry_sha256, digest(lines[0]));
+    await writeFile(decisionFile, first);
+    await writeFile(highFile, high);
+    assert.throws(() => inspect(), /history mismatch/);
+    await writeFile(decisionFile, revoked);
+    await writeFile(highFile, second);
+    await writeFile(historyFile, history.replace("approved", "revoked"));
+    assert.throws(() => inspect(), /history mismatch/);
+    await writeFile(historyFile, history);
+    await writeFile(highFile, JSON.stringify({ ...JSON.parse(second), revision: Number.MAX_SAFE_INTEGER }));
+    assert.throws(() => inspect({ preview: true }), /overflow/);
+    await writeFile(highFile, second);
+    const again = inspect({ preview: true, decidedAt: "2020-01-03T00:00:00Z" });
+    await writeFile(signatureFile, signPreview(again));
+    assert.deepEqual(await interactive(() => command("--approve", again.payload.decided_at, "--security-ack")),
+      { status: "approved", revision: 3 });
+    const held = text.replace("status: triage", "review_revoked: true\nstatus: triage");
+    for (const version of [held, text]) {
+      await write(root, file, version);
+      gitIn(root, "add", "--", file);
+      run("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "hold"],
+        { env: { ...process.env, GIT_COMMITTER_DATE: "2021-01-01T00:00:00Z" } });
+    }
+    assert.throws(() => inspect(), /Renew approval/);
+
+    const bindings = { channelBinding: digest("channel"), responderBinding: digest("person") };
+    const bridge = { method: "decision-gate-bridge", operator_id: auth.operator_id,
+      bridge_binding_sha256: digest(canonical(bindings)) };
+    const updated = profile.replace(JSON.stringify(auth), JSON.stringify(bridge));
+    await write(root, "projects/wiki/PROJECT.md", updated);
+    await write(config, "intake-runtime.json", JSON.stringify({ ...pin, project_sha256: digest(updated) }));
+    const verifier = { project: "wiki", operator_id: auth.operator_id, method: bridge.method, ...bindings,
+      verifier: der.toString("base64"), verifier_sha256: digest(der) };
+    await write(config, "intake-operator-key.json", JSON.stringify(verifier));
+    const renewed = inspect({ preview: true });
+    assert.equal(renewed.payload.decision_revision, 4);
+    assert.notEqual(renewed.payload.admission_policy_sha256, record.admission_policy_sha256);
+    const proof = { card_id: "card", selected_option: "approved", channel_binding: bindings.channelBinding,
+      responder_binding: bindings.responderBinding, ledger_ref: digest("entry") };
+    const signed = canonical({ proof, payload_sha256: digest(renewed.canonical) });
+    const ledger = path.join(config, "gateway-ledger");
+    await mkdir(ledger, { mode: 0o700 });
+    const gateway = { channel_binding: bindings.channelBinding, responder_binding: bindings.responderBinding,
+      signature: sign(null, Buffer.from(signed), pair.privateKey).toString("base64") };
+    const bridgeWrite = () => inspect({ approve: true, proof, decidedAt: renewed.payload.decided_at, securityAck: true });
+    for (const key of ["channel_binding", "responder_binding"]) {
+      await write(ledger, proof.ledger_ref + ".json", JSON.stringify({ ...gateway, [key]: digest("changed") }));
+      await assert.rejects(interactive(bridgeWrite), /gateway pairing/);
+    }
+    await write(ledger, proof.ledger_ref + ".json", JSON.stringify(gateway));
+    assert.deepEqual(await interactive(bridgeWrite), { status: "approved", revision: 4 });
+    assert.deepEqual(inspect().outcome, outcome);
+    assert.deepEqual(inspect({ sessionBindings: bindings }).outcome, outcome);
+    for (const key of ["channelBinding", "responderBinding"]) {
+      assert.throws(() => inspect({ sessionBindings: { ...bindings, [key]: digest("changed") } }), /session binding/);
+    }
+    await write(config, "intake-operator-key.json", JSON.stringify({ ...verifier, verifier_sha256: digest("changed") }));
+    assert.throws(() => inspect(), /bridge_verifier_sha256/);
+  });
   const recordsRoot = privateFixtureDirectory(await scratch(t));
   const context = ["--project", "alpha", "--records-root", recordsRoot, "--json"];
   const script = name => fileURLToPath(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));

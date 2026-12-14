@@ -80,7 +80,7 @@ For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), 
 
 For [private evidence snapshots](docs/delivery-operations.md#external-contribution-evidence), preview issues by default and opt into inbound PRs explicitly.
 
-The `delivery-operations` bundle is 1.38.0, wiki sync is 1.31.0, and Supervisor is 1.22.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+The `delivery-operations` bundle is 1.39.0, wiki sync is 1.32.0, and Supervisor is 1.23.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
 ## Start a delivery wiki
 

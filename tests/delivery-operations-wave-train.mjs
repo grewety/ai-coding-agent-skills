@@ -37,9 +37,15 @@ export function offlineOpenSpec(home, { version = "2.5.0", binary = "openspec", 
 }
 
 export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommendedIds, blockersFor }) {
-
-
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
+    await t.test("wave refuses cleared provenance on declared manual intake", async child => {
+      const { vault, put, plan } = await waveFixture(child);
+      const change = await put("manual-gap", { intake_origin: "external-manual" });
+      const result = plan("--project", "alpha");
+      assert.ok(!recommendedIds(result).includes(change));
+      assert.match(JSON.stringify(blockersFor(result, change)), /external-evidence-unverified|intake-review-required/);
+      assert.ok(await exists(path.join(vault, "projects/alpha/briefs/next", change + ".md")));
+    });
     await t.test("waiting submissions neither dispatch nor release dependent work", async child => {
       const { put, plan, vault } = await waveFixture(child);
       const profile = "projects/alpha/PROJECT.md";
@@ -114,7 +120,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.31.0");
+    assert.equal(recorded?.skill_version, "1.32.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
