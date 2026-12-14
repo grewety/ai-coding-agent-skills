@@ -348,7 +348,7 @@ function admissionOwner(root, project) {
 function captureHold(number, error) {
   const reasons = [
     "Set a normalized absolute RECORDS_ROOT outside Git", "Snapshot missing from the selected RECORDS_ROOT",
-    "Cannot verify the private snapshot directory under RECORDS_ROOT",
+    "Cannot verify the private snapshot directory under RECORDS_ROOT", "Missing evidence binding",
     "GitHub issue changed during intake", "GitHub issue revision is unverifiable",
     "GitHub issue approval changed before writing", "Incomplete issue comments",
     "Incomplete GitHub issue pagination", "Repeated GitHub issue page", "Repeated GitHub issue entry",

@@ -582,6 +582,21 @@ async function linkedCapture(t) {
     discussion("first")).issues[0];
   assert.equal(inaccessible.status, "held");
   assert.equal(inaccessible.reason, "Cannot verify the private snapshot directory under RECORDS_ROOT");
+  const index = "intake/snapshots/" + data.evidence_sha256 + ".refs.json";
+  const original = await read(records, index);
+  const binding = JSON.parse(original);
+  const assertMissingBinding = () => {
+    const held = issueIntake(linked, options, discussion("first")).issues[0];
+    assert.equal(held.status, "held");
+    assert.equal(held.reason, "Missing evidence binding");
+    assert.equal(checkIssueIntakeAdmission(linked, "wiki", data, { ...options, ...discussion("first") }),
+      "external-evidence-unverified");
+  };
+  await unlink(path.join(records, index));
+  assertMissingBinding();
+  await write(records, index, JSON.stringify({ ...binding, refs: [{ ...binding.refs[0], vault: digest("other vault") }] }));
+  assertMissingBinding();
+  await write(records, index, original);
   assert.equal(checkIssueIntakeAdmission(linked, "wiki", data, { ...options, ...discussion("first") }), null);
   assert.equal(checkIssueIntakeAdmission(linked, "wiki", data, { ...options, ...discussion("edited") }),
     "external-evidence-changed");
@@ -606,10 +621,7 @@ async function linkedCapture(t) {
   run("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "shipment"],
     { env: { ...process.env, GIT_AUTHOR_DATE: "2001-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z" } });
   gitIn(root, "update-ref", "refs/remotes/origin/main", "HEAD");
-  const index = "intake/snapshots/" + data.evidence_sha256 + ".refs.json";
-  const original = await read(records, index);
-  const binding = JSON.parse(original);
-  for (const changed of [{ project: "other" }, { change_id: "missing-" + data.change_id.slice(-26) }]) {
+  for (const changed of [{ vault: digest("other vault") }, { project: "other" }, { change_id: "missing-" + data.change_id.slice(-26) }]) {
     await write(records, index, JSON.stringify({ ...binding, refs: [{ ...binding.refs[0], ...changed }] }));
     assert.deepEqual(prune().retained, [data.evidence_sha256]);
   }

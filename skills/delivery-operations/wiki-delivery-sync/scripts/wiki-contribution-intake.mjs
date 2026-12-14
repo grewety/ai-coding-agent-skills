@@ -210,6 +210,7 @@ function indexFile(dir, digest) {
 
 function references(dir, digest) {
   const record = readPrivateJson(indexFile(dir, digest), 1024 * 1024);
+  requireEvidence(record !== undefined, "Missing evidence binding");
   requireEvidence(record?.digest === digest && Array.isArray(record.refs) && record.refs.length &&
     record.refs.every(row => hash(row?.vault) && validChangeId(row.change_id) && typeof row.project === "string" &&
       Number.isFinite(Date.parse(row.observed_at))), "Uncertain evidence references");
