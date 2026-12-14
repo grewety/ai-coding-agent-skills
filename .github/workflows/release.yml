@@ -147,3 +147,15 @@ jobs:
         run: |
           (cd npm-assets && sha256sum --strict --check SHA256SUMS.txt)
           npm publish "./npm-assets/grewety-delivery-wiki-${GITHUB_REF_NAME#v}.tgz" --access public --ignore-scripts
+
+  npm-token-retired:
+    needs: verify
+    if: vars.DELIVERY_WIKI_NPM_MODE == 'token'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - run: |
+          echo 'Token-based npm publishing (DELIVERY_WIKI_NPM_MODE=token) has been retired; configure npm Trusted Publishing and set DELIVERY_WIKI_NPM_MODE=oidc or unset it.'
+          exit 1

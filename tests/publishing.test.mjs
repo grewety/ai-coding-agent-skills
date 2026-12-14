@@ -115,7 +115,7 @@ test("the release workflow preserves least privilege across verification and pub
   assert.equal(pages.jobs.deploy["runs-on"], "ubuntu-latest");
   assert.deepEqual(pages.jobs.deploy.permissions, { pages: "write", "id-token": "write" });
   const { verify, "github-release": github, "npm-oidc": oidc } = release.jobs;
-  assert.deepEqual(Object.keys(release.jobs).sort(), ["github-release", "npm-oidc", "verify"]);
+  assert.deepEqual(Object.keys(release.jobs).sort(), ["github-release", "npm-oidc", "npm-token-retired", "verify"]);
   assert.equal(verify.permissions, undefined);
   assert.deepEqual(github.permissions, { contents: "write" });
   assert.deepEqual(oidc.permissions, { contents: "read", "id-token": "write" });
@@ -134,6 +134,25 @@ test("the release workflow preserves least privilege across verification and pub
       }
     }
   }
+});
+
+test("retired token mode fails without credentials and gives migration instructions", async () => {
+  const { jobs } = parse(await readFile(path.join(root, ".github/workflows/release.yml"), "utf8"));
+  const retired = jobs["npm-token-retired"];
+  const message = "Token-based npm publishing (DELIVERY_WIKI_NPM_MODE=token) has been retired; configure npm Trusted Publishing and set DELIVERY_WIKI_NPM_MODE=oidc or unset it.";
+  assert.deepEqual(retired, {
+    needs: "verify",
+    if: "vars.DELIVERY_WIKI_NPM_MODE == 'token'",
+    "runs-on": "ubuntu-latest",
+    "timeout-minutes": 5,
+    permissions: { contents: "read" },
+    steps: [{ run: "echo '" + message + "'\nexit 1\n" }],
+  });
+  await assert.rejects(execFileAsync("bash", ["-e", "-c", retired.steps[0].run]), error => {
+    assert.equal(error.code, 1);
+    assert.equal(error.stdout.trim(), message);
+    return true;
+  });
 });
 
 test("the publishing tag guards reject wrong ref types, malformed tags and moved annotated tags", async () => {

@@ -604,7 +604,9 @@ workflow after tests and build verify the inputs. To publish to npm, configure
 `release.yml` as the trusted publisher for the package in npm and set the
 repository variable `DELIVERY_WIKI_NPM_MODE` to `oidc`. The job uses Node 24
 on a GitHub-hosted runner. Leave the variable unset to skip npm publication.
-The former token mode also skips npm publication.
+Selecting `token` fails the read-only `npm-token-retired` job after verification.
+It prints migration instructions without accessing secrets. The GitHub Release
+job depends only on verification and can still publish.
 See [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/).
 
 Before live publication, enable a GitHub repository ruleset that prevents

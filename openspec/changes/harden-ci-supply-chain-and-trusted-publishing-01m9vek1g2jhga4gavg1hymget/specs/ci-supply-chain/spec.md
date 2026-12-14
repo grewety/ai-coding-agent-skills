@@ -2,12 +2,13 @@
 
 ### Requirement: Preserve verification and least-privilege Pages publishing
 
-CI and Pages SHALL default to `contents: read`. Each native job and Pages build
-SHALL run `npm ci --ignore-scripts` and `npm run build` on Node 22. Each native OS
-and Pages SHALL cover the full `npm test` inventory. Fast CI SHALL use Node 22.
-Node setup SHALL set `package-manager-cache: false`. Within CI and Pages, only
-Pages deploy SHALL have `pages: write` and `id-token: write`. Deployment SHALL
-require a successful Pages build.
+Fast CI, native CI jobs, the Pages build, release verification and benchmark
+runs SHALL use `npm ci --ignore-scripts`. CI and Pages SHALL use Node 22 and
+default to `contents: read`. Node setup SHALL set `package-manager-cache: false`.
+Each native job and Pages SHALL run `npm run build`. Each native OS and Pages
+SHALL cover the full `npm test` inventory.
+Within CI and Pages, only Pages deploy SHALL have `pages: write` and
+`id-token: write` and SHALL require a successful Pages build.
 
 #### Scenario: Install locked dependencies
 
@@ -53,6 +54,12 @@ The release workflow SHALL accept only numeric `vX.Y.Z` tags, verify release inp
 
 #### Scenario: Trusted Publishing is disabled
 
-- **WHEN** the variable is unset or selects the retired token mode
+- **WHEN** the variable is unset
 - **THEN** npm publication is skipped and the GitHub Release remains independently gated by verification
 - **AND** local packaging and tests record only local evidence
+
+#### Scenario: An operator selects the retired token mode
+
+- **WHEN** verification succeeds with `DELIVERY_WIKI_NPM_MODE` set to `token`
+- **THEN** the read-only `npm-token-retired` job prints migration instructions and exits 1 without secrets or npm publication
+- **AND** the GitHub Release job depends only on verification
