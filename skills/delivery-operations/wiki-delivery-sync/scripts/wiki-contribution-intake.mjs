@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import path from "node:path";
-import { git, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
+import { git, gitCheckoutPaths, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
 import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, withPrivateRecordUpdate } from "./record-io.mjs";
 
 const maximum = 256 * 1024;
@@ -28,8 +28,30 @@ function encode(value) {
 
 function attachments(body) {
   const result = [];
-  for (const match of body.matchAll(/(!?)\[[^[\]\r\n]*\]\(\s*(?:<([^>\r\n]+)>|([^\s)]+))(?:[ \t]+[^)\r\n]*)?\)/g)) {
-    result.push({ kind: match[1] ? "image" : "link", target_sha256: sha256Hex(match[2] ?? match[3]) });
+  // Consume each destination once, including unterminated titles. A failed
+  // match must never rescan a long run of whitespace or nested openers.
+  const opener = /(!?)\[[^[\]\r\n]*\]\(/g;
+  for (let match; (match = opener.exec(body));) {
+    let cursor = opener.lastIndex;
+    while (body[cursor] === " " || body[cursor] === "\t") cursor++;
+    const angled = body[cursor] === "<";
+    if (angled) cursor++;
+    const start = cursor;
+    const stop = angled ? /[>\r\n]/ : /[\s)]/;
+    while (cursor < body.length && !stop.test(body[cursor])) cursor++;
+    const end = cursor;
+    if (angled && body[cursor] === ">") cursor++;
+    else if (angled) {
+      opener.lastIndex = cursor;
+      continue;
+    }
+    const title = body[cursor] === " " || body[cursor] === "\t";
+    if (title) {
+      while (cursor < body.length && !/[)\r\n]/.test(body[cursor])) cursor++;
+    }
+    opener.lastIndex = cursor;
+    if (end === start || body[cursor] !== ")") continue;
+    result.push({ kind: match[1] ? "image" : "link", target_sha256: sha256Hex(body.slice(start, end)) });
     requireEvidence(result.length <= 3000, "Too many attachment descriptors");
   }
   return result;
@@ -85,7 +107,8 @@ export function pullSnapshot(repository, number, selection = [], gh) {
   const { base, head } = pr;
   const diff = get("compare/" + base + "..." + head);
   requireEvidence(diff?.base_commit?.sha === base && sha(diff.merge_base_commit?.sha) &&
-    Array.isArray(diff.commits) && diff.commits.at(-1)?.sha === head && diff.total_commits === diff.commits.length &&
+    Array.isArray(diff.commits) && diff.commits.length <= 250 && diff.commits.at(-1)?.sha === head &&
+    diff.total_commits === diff.commits.length &&
     diff.truncated !== true && Array.isArray(diff.files) && diff.files.length === pr.count,
     "Incomplete GitHub compare evidence");
   const seen = new Set();
@@ -175,7 +198,9 @@ function readSnapshot(options, digest) {
 
 function binding(root, project, change_id) {
   requireEvidence(validChangeId(change_id));
-  return { vault: sha256Hex(realpathSync.native(root)), project, change_id };
+  const checkout = gitCheckoutPaths(root);
+  const identity = checkout?.common ?? root;
+  return { vault: sha256Hex(realpathSync.native(identity)), project, change_id };
 }
 
 function indexFile(dir, digest) {
