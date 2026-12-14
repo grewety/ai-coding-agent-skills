@@ -384,6 +384,11 @@ test("current installation guidance matches package versions and preserves hando
   const core = await version("skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md");
   const plugin = (name) => marketplace.plugins.find((p) => p.name === name).version;
   const escaped = (v) => v.replaceAll(".", "\\.");
+  for (const relative of ["README.md", "AGENTS.md", "skills/software-development/AGENTS.md", "docs/worker-runtime.md"]) {
+    const source = await readFile(new URL(relative, root), "utf8");
+    assert.match(source, new RegExp(`delivery ${escaped(delivery)}\\b`, "i"), relative);
+    assert.ok(source.includes(`\`openspec-development\` ${plugin("openspec-development")}`), relative);
+  }
   for (const [relative, label] of [
     ["docs/claude-reviewer.md", "core skill"],
     ["docs/worker-runtime.md", "orchestration"],
