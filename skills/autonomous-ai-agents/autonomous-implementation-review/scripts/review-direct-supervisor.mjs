@@ -209,6 +209,60 @@ export async function superviseReview(python, launch, { cwd, timeoutMs, signal, 
   });
 }
 
+function diffDirectories(workspace) {
+  try {
+    const marker = path.join(workspace, ".git");
+    let gitDir = marker;
+    const info = lstatSync(marker);
+    if (info.isSymbolicLink() || !(info.isDirectory() || info.isFile())) return null;
+    if (info.isFile()) {
+      const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readGitText(marker));
+      if (!match) return null;
+      gitDir = path.resolve(workspace, match[1]);
+    }
+    let common = gitDir;
+    try { common = path.resolve(gitDir, readGitText(path.join(gitDir, "commondir")).trim()); }
+    catch (error) { if (error.code !== "ENOENT") return null; }
+    return { gitDir, common };
+  } catch { return null; }
+}
+
+export function readGitText(file) {
+  return readStoreFile(file, 65536).bytes.toString("utf8");
+}
+
+function readStoreFile(indexPath, limit) {
+  const stat = lstatSync(indexPath, { bigint: true });
+  const stable = (entry) => entry.isFile() && !entry.isSymbolicLink() &&
+    ["dev", "ino", "size", "mtimeNs", "ctimeNs"].every(key => entry[key] === stat[key]);
+  need(stable(stat) && stat.ino !== 0n && stat.size <= limit, "Unsafe or oversized Git metadata");
+  // Only an initially missing file may be treated as optional.
+  try {
+    let fd, bytes;
+    try {
+      fd = openSync(indexPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const opened = fstatSync(fd, { bigint: true });
+      need(stable(opened) && stable(lstatSync(indexPath, { bigint: true })), "Git metadata changed before read");
+      const size = Number(stat.size);
+      const buffer = Buffer.alloc(size + 1);
+      let offset = 0;
+      while (offset < buffer.length) {
+        const count = readSync(fd, buffer, offset, buffer.length - offset, null);
+        if (!count) break;
+        offset += count;
+      }
+      const readStat = fstatSync(fd, { bigint: true });
+      need(offset === size && stable(readStat), "Git metadata changed during read");
+      bytes = buffer.subarray(0, size);
+    } finally { if (fd !== undefined) closeSync(fd); }
+    need(stable(lstatSync(indexPath, { bigint: true })), "Git metadata replaced during read");
+    return { bytes, stat };
+  } catch (error) {
+    if (error.code === "ENOENT") throw new Error("Git metadata disappeared during read", { cause: error });
+    throw error;
+  }
+}
+
 function attributeFreeDiffStore(workspace, base, target, oldTree, newTree, verifiedStore, git) {
   if (!sha(base) || !sha(target)) return null;
   const store = verifiedStore(workspace);
@@ -217,36 +271,14 @@ function attributeFreeDiffStore(workspace, base, target, oldTree, newTree, verif
   const attributes = ".gitattributes";
   if ([...names].some((name) => !relative(name) || name.split("/").at(-1) === attributes)) return null;
   try {
-    const marker = path.join(workspace, ".git");
-    let gitDir = marker;
-    if (lstatSync(marker).isFile()) {
-      const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(marker, "utf8"));
-      if (!match) return null;
-      gitDir = path.resolve(workspace, match[1]);
-    }
-    let common = gitDir;
-    try { common = path.resolve(gitDir, readFileSync(path.join(gitDir, "commondir"), "utf8").trim()); }
-    catch (error) { if (error.code !== "ENOENT") return null; }
-    const indexPath = path.join(gitDir, "index"), indexStat = lstatSync(indexPath, { bigint: true });
-    if (!indexStat.isFile() || indexStat.size > 32n * 1024n * 1024n) return null;
-    const sameIndex = (stat, fields) => fields.every((key) => stat[key] === indexStat[key]);
-    let index, fd;
-    try {
-      fd = openSync(indexPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const opened = fstatSync(fd, { bigint: true });
-      if (!sameIndex(opened, ["dev", "ino", "size"])) return null;
-      index = Buffer.alloc(Number(indexStat.size));
-      let offset = 0;
-      while (offset < index.length) { const n = readSync(fd, index, offset, index.length - offset, null); if (!n) return null; offset += n; }
-      const readStat = fstatSync(fd, { bigint: true });
-      if (!sameIndex(readStat, ["size", "mtimeNs", "ctimeNs"])) return null;
-    } finally { if (fd !== undefined) closeSync(fd); }
-    const indexAfter = lstatSync(indexPath, { bigint: true });
+    const directories = diffDirectories(workspace);
+    if (!directories) return null;
+    const { gitDir, common } = directories;
+    const { bytes: index, stat: indexStat } = readStoreFile(path.join(gitDir, "index"), 32 * 1024 * 1024);
     if (index.length < 32 || index.toString("ascii", 0, 4) !== "DIRC" || index.readUInt32BE(4) !== 2 ||
         index.readUInt32BE(8) > Math.floor((index.length - 32) / 64) ||
         !createHash("sha1").update(index.subarray(0, -20)).digest().equals(index.subarray(-20)) ||
-        index.includes(Buffer.from(attributes)) || index.includes(Buffer.from("link")) ||
-        !sameIndex(indexAfter, ["dev", "ino", "size", "mtimeNs", "ctimeNs"])) return null;
+        index.includes(Buffer.from(attributes)) || index.includes(Buffer.from("link"))) return null;
     const files = new Set([gitDir, common].map((dir) => path.join(dir, "info/attributes")));
     files.add(path.join(workspace, attributes));
     const changed = [];

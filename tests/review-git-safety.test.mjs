@@ -5,7 +5,11 @@ import { spawnSync } from "node:child_process";
 import { mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildExport, changedEntries, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { makePrivateTempDir } from "./helpers/private-temp.mjs";
+import { readGitText } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
+import { buildExport, changedEntries, inspectLocalStore, tree, verifiedGitRoot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { readReviewBlobBatch, reviewGitRoots, withReviewGitSnapshot } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { directFixture, session } from "./review-direct-fixture.mjs";
 import { directAdapter, directReviewHost, installedReviewer, reviewerAuthVariable, reviewerProvider, worktreeReviewAdapter, worktreeReviewerFamily } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
@@ -13,6 +17,59 @@ import { launchWorktreeReview, reviewWorktree, worktreeGitArgs, worktreeReviewRe
 import { prFixRange } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 import { gitEnvironment, inspectAttributeFree } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 import { simpleGitConfig } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
+
+test("local store checks optional and unsafe Git metadata", async t => {
+  const root = fs.realpathSync(makePrivateTempDir("store-", t));
+  const dir = path.join(root, "store");
+  await mkdir(path.join(dir, "objects"), { recursive: true });
+  await writeFile(path.join(dir, "HEAD"), "ref: refs/heads/main\n");
+  const config = "[core]\nrepositoryformatversion = 0\nbare = false\n";
+  await writeFile(path.join(dir, "config"), config);
+  await writeFile(path.join(root, ".git"), "gitdir: store\n");
+  assert.ok(inspectLocalStore(root));
+  for (const [name, text] of [[".git", "gitdir: store\n"], ["commondir", "."], ["config", config], ["packed-refs", ""]]) {
+    const file = path.join(name === ".git" ? root : dir, name);
+    await writeFile(file, text.padEnd(65537));
+    assert.throws(() => readGitText(file), /oversized/);
+    assert.equal(inspectLocalStore(root), null, name);
+    await rm(file);
+    await mkdir(file);
+    assert.equal(inspectLocalStore(root), null, name);
+    await fs.promises.rmdir(file);
+    const target = path.join(root, "target");
+    await writeFile(target, text);
+    try {
+      await symlink(target, file, "file");
+      assert.equal(inspectLocalStore(root), null, name);
+      await rm(file);
+    } catch (error) {
+      if (process.platform !== "win32" || error.code !== "EPERM") throw error;
+      t.diagnostic("File symlinks require Windows privileges");
+    }
+    await writeFile(file, text);
+    assert.ok(inspectLocalStore(root), name);
+  }
+});
+
+test("Git text accepts exactly 64 KiB and rejects growth without returning a prefix", async t => {
+  const file = path.join(makePrivateTempDir("growth-", t), "config");
+  const text = "é".repeat(32768);
+  await writeFile(file, text);
+  assert.equal(readGitText(file), text);
+  const read = fs.readSync;
+  const probe = t.mock.method(fs, "readSync", (...args) => {
+    if (args[2] === 0) fs.appendFileSync(file, "more");
+    return read(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => readGitText(file), /changed during read/);
+    assert.equal(probe.mock.calls[0].arguments[3], 65537);
+  } finally {
+    probe.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 test("review Git configuration rejects bare stores", () => {
   const config = "[core]\nrepositoryformatversion = 0\nbare = ";
