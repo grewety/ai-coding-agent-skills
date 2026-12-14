@@ -1,10 +1,11 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { release } from "node:os";
 import { fileURLToPath } from "node:url";
-import { readBytes, verifyPrivateDirectory } from "./record-io.mjs";
+import { assertContainedPath, publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
 const hash = data => createHash("sha256").update(data).digest("hex");
 const canonical = value => JSON.stringify(value, Object.keys(value).sort());
@@ -74,7 +75,7 @@ function syncDir(dir) {
 }
 
 function create(dir, name, data) {
-  fs.writeFileSync(path.join(dir, name), data, { mode: 0o600, flag: "wx", flush: true });
+  publishBytes(assertContainedPath(dir, name), Buffer.from(data, "utf8"));
   syncDir(dir);
 }
 
@@ -465,12 +466,12 @@ export function treeDigest(directory, tools = native) {
   const digest = createHash("sha256");
   function walk(dir) {
     for (const name of fs.readdirSync(dir).sort()) {
-      const file = path.join(dir, name);
+      const file = assertContainedPath(dir, name);
       const stat = tools.stat(file);
       check((stat.isFile() || stat.isDirectory()) && !(stat.mode & 0o6022), "unsafe-tree");
       if (directory === tools.runtime) check(stat.uid === 0, "runtime-owner");
       digest.update(JSON.stringify([path.relative(directory, file), stat.mode,
-        stat.isFile() ? hash(fs.readFileSync(file)) : null]));
+        stat.isFile() ? hash(readBytes(file, 67108864)) : null]));
       if (stat.isDirectory()) walk(file);
     }
   }
@@ -498,7 +499,7 @@ export function qualified(site, tools = native) {
   exact(q, ["schema_version", "expires_at", "host", "provider", "kernel", "runtime_sha256",
     "binary_sha256", "cleanup_policy_sha256", "probe_sha256", "evaluator_sha256", "record_io_sha256"]);
   check(q.host === site.host && q.provider === site.provider && q.kernel === release() &&
-    q.binary_sha256 === hash(fs.readFileSync(file)) &&
+    q.binary_sha256 === hash(readBytes(file, 67108864)) &&
     q.evaluator_sha256 === hash(readBytes(evaluator, 46000)) &&
     q.record_io_sha256 === hash(readBytes(recordIO, 46000)) &&
     q.cleanup_policy_sha256 === hash(readBytes(cleanup, 65536)) &&
@@ -533,11 +534,44 @@ export function escapedExcerpt(evidence) {
 export function resourceGroup(root, g) {
   const settings = { "cpu.max": "10000 10000", "memory.max": String(g.memory_bytes),
     "memory.swap.max": "0", "memory.oom.group": "1", "pids.max": "64" };
-  const write = (file, value) => fs.writeFileSync(path.join(root, file), value);
-  const get = file => {
-    check(/^[a-z.]+$/.test(file), "control-file");
-    return fs.readFileSync(path.join(root, file), "utf8").trim();
-  };
+  // Pin kernel controls before launch. The synchronous sampler must never reopen a path.
+  const readers = new Map();
+  const writers = new Map();
+  const streams = [];
+  async function pin(file, writable) {
+    const target = assertContainedPath(root, file);
+    const info = fs.lstatSync(target);
+    check(info.isFile() && info.nlink === 1 && fs.realpathSync.native(target) === target, "control-file");
+    const flags = (writable ? fs.constants.O_WRONLY | fs.constants.O_TRUNC : fs.constants.O_RDONLY) |
+      fs.constants.O_NOFOLLOW;
+    const stream = writable ? fs.createWriteStream(target, { flags }) : fs.createReadStream(target, { flags });
+    streams.push(stream);
+    const [fd] = await once(stream, "open");
+    const opened = fs.fstatSync(fd);
+    check(opened.dev === info.dev && opened.ino === info.ino && opened.nlink === 1, "control-drift");
+    (writable ? writers : readers).set(file, fd);
+  }
+  async function closeControls() {
+    readers.clear();
+    writers.clear();
+    await Promise.all(streams.splice(0).map(async stream => {
+      if (stream.closed) return;
+      const closed = once(stream, "close");
+      stream.destroy();
+      await closed;
+    }));
+  }
+  function write(file, value) {
+    check(writers.has(file), "control-file");
+    check(fs.writeSync(writers.get(file), value, 0, "utf8") === Buffer.byteLength(value), "control-write");
+  }
+  const buffer = Buffer.alloc(65536);
+  function get(file) {
+    check(readers.has(file), "control-file");
+    const count = fs.readSync(readers.get(file), buffer, 0, buffer.length, 0);
+    check(count < buffer.length, "control-size");
+    return utf8(buffer.subarray(0, count)).trim();
+  }
   const counter = (file, field) => {
     const row = get(file).split("\n").find(line => line.startsWith(field + " "));
     const value = Number(row?.split(" ")[1]);
@@ -546,12 +580,20 @@ export function resourceGroup(root, g) {
   };
   function verifyLimits() {
     for (const [file, limit] of Object.entries(settings)) check(get(file) === limit, "resource-drift");
-    fs.accessSync(root + "/cgroup.kill", fs.constants.W_OK);
+    check(writers.has("cgroup.kill"), "kill-unavailable");
   }
   return {
-    setup() {
-      for (const [file, limit] of Object.entries(settings)) write(file, limit);
-      verifyLimits();
+    async setup() {
+      try {
+        for (const file of [...Object.keys(settings), "cgroup.kill"]) await pin(file, true);
+        for (const file of [...Object.keys(settings), "cgroup.procs", "cpu.stat", "memory.peak",
+          "memory.events", "cgroup.events"]) await pin(file, false);
+        for (const [file, limit] of Object.entries(settings)) write(file, limit);
+        verifyLimits();
+      } catch (error) {
+        await closeControls();
+        throw error;
+      }
     },
     attest() {
       verifyLimits();
@@ -576,12 +618,16 @@ export function resourceGroup(root, g) {
       write("cgroup.kill", "1");
     },
     async settle(monitor) {
-      this.kill();
-      for (let i = 0; i < 100 && counter("cgroup.events", "populated"); i++) {
-        await new Promise(resolve => setTimeout(resolve, 20));
+      try {
+        this.kill();
+        for (let i = 0; i < 100 && counter("cgroup.events", "populated"); i++) {
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        check(counter("cgroup.events", "populated") === 0, "group-busy");
+        this.sample(monitor);
+      } finally {
+        await closeControls();
       }
-      check(counter("cgroup.events", "populated") === 0, "group-busy");
-      this.sample(monitor);
       fs.rmdirSync(root);
     },
   };
@@ -747,7 +793,7 @@ export function linuxControls(site, tools = native) {
       const dir = path.join(tools.groupRoot, name);
       fs.mkdirSync(dir);
       group = tools.resourceGroup(dir, g);
-      group.setup();
+      await group.setup();
       source = fs.mkdtempSync(path.join(tools.state, "scratch", name + "-"));
       materialize(g.commit_sha, (type, oid) => sourceObject(type, oid, tools), source);
       fs.chmodSync(source, 0o555);

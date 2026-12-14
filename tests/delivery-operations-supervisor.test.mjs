@@ -2989,9 +2989,11 @@ fixtureTest("evaluation stub cgroup files exercise resourceGroup limits and sett
   const { api, site, grant } = await evaluationHost(t);
   const dir = site.history;
   const group = api.resourceGroup(dir, grant);
-  await write(dir, "cgroup.kill", "");
-  await write(dir, "cgroup.procs", "");
-  group.setup();
+  for (const file of ["cgroup.kill", "cgroup.procs", "cpu.max", "memory.max", "memory.swap.max",
+    "memory.oom.group", "pids.max", "cgroup.events", "cpu.stat", "memory.peak", "memory.events"]) {
+    await write(dir, file, "");
+  }
+  await group.setup();
   assert.equal(await read(dir, "memory.max"), String(grant.memory_bytes));
   assert.equal(await read(dir, "memory.swap.max"), "0");
   assert.equal(await read(dir, "cpu.max"), "10000 10000");
@@ -3015,6 +3017,20 @@ fixtureTest("evaluation stub cgroup files exercise resourceGroup limits and sett
   assert.equal(fs.existsSync(dir), false);
 });
 
+fixtureTest("evaluation cgroup controls refuse linked or missing files without creating replacements", {
+  skip: process.platform !== "linux" ? "Linux cgroup control fixture requires Linux" : false,
+}, async t => {
+  const { api, site, grant } = await evaluationHost(t);
+  const victim = path.join(site.anchor, "untouched");
+  await writeFile(victim, "sentinel");
+  await symlink(victim, path.join(site.history, "cpu.max"));
+  await assert.rejects(async () => api.resourceGroup(site.history, grant).setup());
+  assert.equal(await readFile(victim, "utf8"), "sentinel");
+  fs.unlinkSync(path.join(site.history, "cpu.max"));
+  await assert.rejects(async () => api.resourceGroup(site.history, grant).setup());
+  assert.deepEqual(await readdir(site.history), []);
+});
+
 fixtureTest("evaluation stubbed bootstrap checks mount, namespace and descriptor gates", {
   skip: process.platform !== "linux" ? "Stubbed bootstrap uses Linux proc files" : false,
 }, async () => {
@@ -3022,6 +3038,14 @@ fixtureTest("evaluation stubbed bootstrap checks mount, namespace and descriptor
   // Exercise the real gate without requiring a delegated mount namespace on CI.
   const setup = String.raw`
 import builtins, io, os, sys, types
+if sys.argv[6] == "fd":
+  os.pipe()
+else:
+  for fd in [int(name) for name in os.listdir("/proc/self/fd") if int(name) > 2]:
+    try:
+      os.close(fd)
+    except OSError:
+      pass
 original = builtins.open
 def fixture_open(file, *args, **kwargs):
   if file == "/proc/self/status":
@@ -3052,7 +3076,8 @@ os.statvfs = statvfs
   const mask = "12 1 0:2 /null /proc/kcore rw,nosuid shared:5 - devtmpfs udev rw";
   const run = (rows, fault = "") => childProcess.spawnSync("python3",
     ["-I", "-S", "-c", setup + bootstrap, "65536", "a,b,c,d,e,f", "0:42", "/bin/true", rows.join("\n") + "\n", fault],
-    { input: "1", encoding: "utf8", timeout: 5000 });
+    { input: "1", encoding: "utf8", timeout: 5000,
+      stdio: fault === "fd" ? "pipe" : ["pipe", "pipe", "pipe", "pipe"] });
   for (const rows of [[pivot, root, work], [root, shm, mask, work], [root, work, "14 1 0:5 / /dev rw - tmpfs tmpfs rw"]]) {
     const clean = run(rows);
     assert.equal(clean.status, 0, clean.stderr);
@@ -3063,7 +3088,7 @@ os.statvfs = statvfs
     "12 1 0:2 /other /proc/kcore rw - devtmpfs udev rw", "12 1 0:42 / /dev rw - tmpfs tmpfs rw",
     "12 1 0:2 /host /dev/shm rw - tmpfs tmpfs rw", "12 1 0:2 / / rw - tmpfs tmpfs rw"];
   for (const [rows, fault] of [[[pivot, work]], ...badMounts.map(row => [[root, work, row]]),
-    ...["/dev/shm", "/work", "NoNewPrivs", "CapEff"].map(field => [[root, work, shm], field])]) {
+    ...["/dev/shm", "/work", "NoNewPrivs", "CapEff", "fd"].map(field => [[root, work, shm], field])]) {
     const result = run(rows, fault);
     assert.equal(result.status, 125, result.stderr || JSON.stringify({ rows, fault }));
     assert.equal(result.stdout, "");
