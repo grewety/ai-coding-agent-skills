@@ -547,18 +547,13 @@ function verifyManualSource(stored, brief, options) {
   const invalid = "Missing or mismatched fresh manual confirmation";
   requireEvidence(confirmation?.source_ref === stored.source_ref &&
     confirmation.evidence_sha256 === brief.evidence_sha256, invalid);
-  const { source_text, source_file, source_bytes_sha256, title, body } = confirmation;
+  const { source_text, source_file, title, body } = confirmation;
   const inputs = [source_text, body, source_file].filter(value => value !== undefined);
-  requireEvidence(inputs.length <= 1 && (inputs.length || source_bytes_sha256 === stored.body_sha256), invalid);
-  if (source_bytes_sha256 !== undefined) requireEvidence(source_bytes_sha256 === stored.body_sha256, invalid);
-  if (title !== undefined) {
-    requireEvidence(typeof title === "string" && confirmation.title_sha256 === undefined &&
-      sha256Hex(title) === stored.title_sha256, invalid);
-  } else {
-    requireEvidence(confirmation.title_sha256 === stored.title_sha256, invalid);
+  requireEvidence(inputs.length === 1 && typeof inputs[0] === "string" &&
+    confirmation.source_bytes_sha256 === undefined && confirmation.title_sha256 === undefined, invalid);
+  if (stored.title_sha256 !== undefined || title !== undefined) {
+    requireEvidence(typeof title === "string" && sha256Hex(title) === stored.title_sha256, invalid);
   }
-  if (!inputs.length) return;
-  requireEvidence(typeof inputs[0] === "string", invalid);
   const bytes = source_file === undefined ? Buffer.from(inputs[0]) : readBytes(path.resolve(source_file), 256 * 1024);
   requireEvidence(sha256Hex(bytes) === stored.body_sha256, invalid);
 }

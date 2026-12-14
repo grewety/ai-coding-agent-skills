@@ -551,7 +551,9 @@ function inspectLocalIntake(root, project, data, options) {
   const pr = /^github-pr-[1-9]\d*$/.test(data.slug);
   if (!issueBodyHashPattern.test(data.evidence_sha256) || issue !== Object.hasOwn(data, "source_issue_sha256") ||
     (issue ? data.intake_origin !== undefined : data.intake_origin !== (pr ? "github-pr" : "external-manual")) ||
-    (!issue && !pr && (!data.source_ref || /^github-(?:issue|pr)-/.test(data.slug))) ||
+    (!issue && !pr && /^github-(?:issue|pr)-/.test(data.slug)) ||
+    (data.source_ref !== undefined && (typeof data.source_ref !== "string" ||
+      !data.source_ref.trim() || /\p{Cc}/u.test(data.source_ref))) ||
     (data.analysis_sha256 !== undefined && !issueBodyHashPattern.test(data.analysis_sha256)) ||
     (data.review_revoked !== undefined && !["true", "false"].includes(data.review_revoked))) {
     throw new Error("Missing or conflicting intake pins");
@@ -559,7 +561,7 @@ function inspectLocalIntake(root, project, data, options) {
   if (data.reviewed_outcome !== undefined) outcome(data);
   if (!local || !bound) return;
   const snapshot = boundSnapshot(root, project, data, roots);
-  if (snapshot.kind === "manual" && snapshot.source_ref !== data.source_ref ||
+  if (snapshot.kind === "manual" && data.source_ref !== undefined && snapshot.source_ref !== data.source_ref ||
     issue && data.slug !== "github-issue-" + snapshot.number) throw new Error("Mismatched local evidence");
   const { record } = recordState({ tuple: data }, roots);
   if (record && (record.schema_version !== 1 || record.project !== project || record.change_id !== data.change_id ||

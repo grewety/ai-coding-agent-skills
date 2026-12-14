@@ -820,9 +820,10 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
       JSON.stringify(outcome) + "\n");
     await write(root, file, text);
     const identity = { source_ref: "report", evidence_sha256: created.evidence_sha256 };
-    const manualConfirmation = { ...identity, source_bytes_sha256: source.body_sha256 };
+    const manualConfirmation = { ...identity, body: "raw directive" };
+    const copiedHashes = { ...identity, source_bytes_sha256: source.body_sha256 };
     const inspect = input => contributionAdmission(root, "wiki", change, { ...options, manualConfirmation, ...input });
-    for (const bad of [undefined, identity, { ...identity, source_text: "changed" },
+    for (const bad of [undefined, identity, copiedHashes, { ...identity, source_text: "changed" },
       { ...manualConfirmation, source_bytes_sha256: digest("tampered") },
       { ...manualConfirmation, source_text: "changed" }, { ...manualConfirmation, source_ref: "other" },
       { ...manualConfirmation, evidence_sha256: digest("wrong") }]) {
@@ -848,8 +849,12 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
       manualConfirmation: { source_ref: "titled", evidence_sha256: extra.evidence_sha256, title, body: "raw directive" } });
     assert.equal(previewTitle("Summary").payload.evidence_sha256, extra.evidence_sha256);
     assert.throws(() => previewTitle("Different"), /confirmation/);
+    assert.throws(() => contributionAdmission(root, "wiki", extra.change_id, { ...options, preview: true,
+      manualConfirmation: { source_ref: "titled", evidence_sha256: extra.evidence_sha256,
+        title_sha256: titled.title_sha256, body: "raw directive" } }), /confirmation/);
     await writeFile(localSource, "changed");
     await assert.rejects(admissionCommand(fileArgs), /confirmation/);
+    await writeFile(localSource, "raw directive");
     assert.deepEqual(preview.sensitive, ["skills/sample"]);
     assert.deepEqual(preview.sensitiveCategories, ["skills"]);
     assert.deepEqual(preview.sideEffects, []);
@@ -862,8 +867,7 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
     const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === "object" && !Array.isArray(v) ?
       Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v);
     const decisions = path.join(records, "intake", "decisions");
-    const args = ["--vault", root, "--project", "wiki", "--change", change, "--preflight",
-      "--config-root", config, "--records-root", records, "--manual-confirmation", JSON.stringify(manualConfirmation)];
+    const args = fileArgs.map(arg => arg === "--preview" ? "--preflight" : arg);
     const original = { env: process.env, script: process.argv[1], stdin: process.stdin.isTTY, stdout: process.stdout.isTTY };
     const simulated = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       !/^(?:CODEX_|CLAUDE|AGY_|HERMES_|ORCA_TERMINAL_HANDLE|HC_TERMINAL_ID)/i.test(key)));
@@ -917,6 +921,11 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
     assert.throws(() => legacyAbsence(root, "wiki", { change_id: change }, alternate), /Missing intake markers/);
     assert.equal(checkIssueIntakeAdmission(root, "wiki", localBrief, { ...alternate, recordsRoot: config }),
       "records-root-ambiguous");
+    const legacy = text.replace(/^source_ref:.*\n/m, "");
+    assert.notEqual(legacy, text);
+    await write(root, file, legacy);
+    await assert.rejects(admissionCommand(args), /external-evidence-unverified/);
+    await write(root, file, text);
     const projected = JSON.parse(run(process.execPath, [cli, ...args]));
     assert.match(projected.prompt, /Show count/);
     assert.ok(projected.prompt.includes(record.evidence_sha256));
@@ -924,6 +933,8 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
     const { verifyPlanningTransport } = await import(pathToFileURL(path.join(s, "driver-prompt.mjs")));
     const transport = { change, recordsRoot: records, admission: { change, configRoot: config, project: "wiki", vault: root, manualConfirmation } };
     verifyPlanningTransport(Buffer.from(projected.prompt), transport);
+    assert.throws(() => verifyPlanningTransport(projected.prompt, { ...transport, admission: { ...transport.admission,
+      manualConfirmation: copiedHashes } }));
     verifyPlanningTransport(projected.prompt, { ...transport, admission: { ...transport.admission,
       manualConfirmation: { ...identity, source_text: "raw directive" } } });
     assert.throws(() => verifyPlanningTransport("stale", transport), /bytes differ/);

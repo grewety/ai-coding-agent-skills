@@ -84,6 +84,21 @@ function trustedRuntime(values) {
   return { pin, configRoot };
 }
 
+async function readConfirmation(values) {
+  const value = values["manual-confirmation"];
+  if (value === undefined) return undefined;
+  if (value !== "-") return JSON.parse(value);
+  need(values.preflight && !process.stdin.isTTY, "Expected private preflight input");
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    need(size <= 2 * 1024 * 1024, "Oversized manual confirmation");
+    chunks.push(chunk);
+  }
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+}
+
 export async function admissionCommand(args) {
   const values = parseAdmission(args);
   const { pin, configRoot } = trustedRuntime(values);
@@ -92,7 +107,7 @@ export async function admissionCommand(args) {
   const { project, vault, change } = values;
   const proof = values.signature ? { signature: readBytes(values.signature, 1024).toString("ascii").trim() } :
     values["bridge-proof"] ? readPrivateJson(values["bridge-proof"], 16384) : undefined;
-  const manualConfirmation = values["manual-confirmation"] === undefined ? undefined : JSON.parse(values["manual-confirmation"]);
+  const manualConfirmation = await readConfirmation(values);
   if (values["manual-source-file"] !== undefined) {
     need(manualConfirmation && manualConfirmation.source_file === undefined, "Supply one source file and manual confirmation");
     manualConfirmation.source_file = values["manual-source-file"];

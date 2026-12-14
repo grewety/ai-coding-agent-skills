@@ -201,27 +201,16 @@ export function verifyPlanningTransport(prompt, options = {}) {
   if (records) args.push("--records-root", records);
   if (admission.configRoot) args.push("--config-root", admission.configRoot);
   if (admission.online === true) args.push("--online");
-  if (admission.manualConfirmation) {
-    const { source_text, body, title, ...confirmation } = admission.manualConfirmation;
-    if (title !== undefined) {
-      need(typeof title === "string" && confirmation.title_sha256 === undefined, "Invalid manual title");
-      confirmation.title_sha256 = createHash("sha256").update(title).digest("hex");
-    }
-    need(source_text === undefined || body === undefined, "Use a single manual source");
-    if (source_text !== undefined || body !== undefined) {
-      const text = source_text === undefined ? body : source_text;
-      need(typeof text === "string" && confirmation.source_file === undefined, "Invalid manual source");
-      const digest = createHash("sha256").update(text).digest("hex");
-      need(confirmation.source_bytes_sha256 === undefined || confirmation.source_bytes_sha256 === digest,
-        "Manual source changed");
-      confirmation.source_bytes_sha256 = digest;
-    }
-    args.push("--manual-confirmation", JSON.stringify(confirmation));
+  let input;
+  if (admission.manualConfirmation !== undefined) {
+    input = Buffer.from(JSON.stringify(admission.manualConfirmation));
+    need(input.length <= 2 * 1024 * 1024, "Oversized manual confirmation");
+    args.push("--manual-confirmation", "-");
   }
   if (agent === "hermes" || admission.hermesProfile !== undefined) args.push("--agent", "hermes");
   if (admission.hermesProfile !== undefined) args.push("--hermes-profile", admission.hermesProfile);
   const result = JSON.parse(execFileSync(process.execPath, args, { timeout: 90000, maxBuffer: recordLimit,
-    windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }));
+    windowsHide: true, input, stdio: [input ? "pipe" : "ignore", "pipe", "ignore"] }));
   need(result.change === change && typeof result.prompt === "string" && Buffer.from(result.prompt).equals(Buffer.from(prompt)),
     "Reviewed planning bytes differ");
 }

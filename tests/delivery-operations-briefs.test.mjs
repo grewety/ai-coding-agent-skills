@@ -1884,6 +1884,44 @@ async function manualSnapshotCases(t) {
   } finally {
     delete process.env.XDG_STATE_HOME;
   }
+  await t.test("legacy manual briefs pass offline validation but cannot be promoted or planned", async t => {
+    const { briefMove } = await loadWiki("wiki-briefs");
+    const { planWave } = await loadWiki("wiki-wave");
+    const configRoot = privateFixtureDirectory(await scratch(t));
+    await write(configRoot, "intake-runtime.json", JSON.stringify({ project: "wiki", recordsRoot: records }));
+    const legacy = original.replace(/^source_ref:.*\n/m, "");
+    assert.notEqual(legacy, original);
+    const roots = { project: "wiki", recordsRoot: records, configRoot,
+      manualConfirmation: { source_ref: input.source_ref, evidence_sha256: pin, body: "report" } };
+    const env = process.env;
+    const later = relative(second);
+    const at = lane => later.replace("/later/", "/" + lane + "/");
+    try {
+      process.env = Object.fromEntries(Object.entries(env).filter(([key]) =>
+        !/^(?:XDG_CONFIG_HOME|RECORDS_ROOT|OPENSPEC_DELIVERY_)/i.test(key)));
+      for (const bad of ["null", '"   "', "bad\tref", "other"]) {
+        await write(root, later, original.replace(/^source_ref:.*$/m, "source_ref: " + bad));
+        assert.ok(checkVault(root, roots).some(row => row.file === later && row.rule === "intake-admission"));
+      }
+      await write(root, later, legacy);
+      assert.deepEqual(checkVault(root, roots), []);
+      briefMove(root, { ...roots, "change-id": second, lane: "parked" });
+      assert.deepEqual(checkVault(root, roots), []);
+      for (const lane of ["next", "now"]) {
+        assert.throws(() => briefMove(root, { ...roots, "change-id": second, lane }), /external-evidence-unverified/);
+      }
+      const next = legacy.replace("lane: later", "lane: next");
+      await write(root, at("next"), next);
+      await rm(path.join(root, at("parked")));
+      const result = planWave(root, roots);
+      assert.ok(result.excluded.some(row => row.brief.changeId === second &&
+        row.blockers.some(blocker => blocker.type === "external-evidence-unverified")), JSON.stringify(result.excluded));
+      await rm(path.join(root, at("next")));
+    } finally {
+      process.env = env;
+      await write(root, later, original);
+    }
+  });
   assert.equal(data.contributed_commit, undefined);
   assert.equal(checkIssueIntakeAdmission(root, "wiki", data, { recordsRoot: records }), "intake-review-required");
   for (const replacement of ["", "evidence_sha256: invalid"]) {
