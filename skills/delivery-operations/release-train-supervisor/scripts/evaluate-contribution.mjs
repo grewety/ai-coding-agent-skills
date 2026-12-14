@@ -229,6 +229,24 @@ const command = (file, args, env = clean) => execFileSync(file, args, {
   env, cwd: "/", timeout: 5000, maxBuffer: 16777216, stdio: ["ignore", "pipe", "ignore"],
 });
 
+function mountRows(raw) {
+  const rows = raw.split(/\r?\n/).filter(Boolean).map(line => {
+    const [pre, post] = line.split(" - ");
+    const fields = pre.split(" ");
+    check(fields.length >= 6 && fields[4] && /^\d+:\d+$/.test(fields[2]) && post, "invalid-mountinfo");
+    const point = fields[4].replace(/\\([0-7]{3})/g, (_, oct) => String.fromCharCode(Number.parseInt(oct, 8)));
+    return { point, device: fields[2], kind: post.split(" ")[0] };
+  });
+  check(rows.length, "empty-mountinfo");
+  return rows;
+}
+
+export function parseMountPoints(raw) {
+  return mountRows(raw).map(row => row.point);
+}
+
+const mountInfo = () => fs.readFileSync("/proc/self/mountinfo", "utf8");
+
 // Only direct module tests supply collaborators. The CLI always uses this closed host binding.
 const native = Object.freeze({
   policy, state, runtime, mirror, groupRoot, engine, sandbox, engineEnv, command, spawn,
@@ -237,7 +255,7 @@ const native = Object.freeze({
   platform: process.platform, uid: () => process.getuid(), euid: () => process.geteuid(),
   machine: () => fs.readFileSync("/etc/machine-id", "utf8").trim(),
   controllers: () => fs.readFileSync("/sys/fs/cgroup/contribution-evaluation/cgroup.subtree_control", "utf8"),
-  mounts: () => fs.readFileSync("/proc/self/mountinfo", "utf8").split("\n").map(line => line.split(" ")[4]),
+  mountInfo, mounts: () => parseMountPoints(mountInfo()),
   namespace: ns => fs.readlinkSync("/proc/self/ns/" + ns),
   entries: fs.readdirSync, stat: fs.lstatSync, verifyPrivateDirectory, resourceGroup,
 });
@@ -246,15 +264,32 @@ const native = Object.freeze({
 // The runtime is pinned and contains no startup customizations or contribution files.
 export const mountPolicy = String.raw`
 def verify_mounts(lines):
-  work = False
+  mounts = []
   for line in lines:
+    if not line.strip():
+      continue
     pre, post = line.split(" - ", 1)
     m = pre.split()
-    root, point, kind = m[3], m[4], post.split()[0]
-    writable = "rw" in m[5].split(",")
+    mounts.append((m[2], m[3], m[4], m[5].split(","), post.split()[0]))
+  ro_root = any(point == "/" and "ro" in opts for _, _, point, opts, _ in mounts)
+  require(ro_root)
+  host_tmpfs = set(sys.argv[3].split(","))
+  work = False
+  shm = False
+  for dev, root, point, opts, kind in mounts:
+    writable = "rw" in opts
+    if writable and kind == "tmpfs":
+      require(dev not in host_tmpfs)
     if point == "/work":
       require(not work and writable and root == "/" and kind == "tmpfs")
       work = True
+    elif point == "/dev/shm":
+      require(not shm and root == "/" and kind == "tmpfs")
+      size = os.statvfs(point)
+      require(size.f_blocks * size.f_frsize <= int(sys.argv[1]))
+      shm = True
+    elif writable and point == "/":
+      require(ro_root and root == "/newroot" and kind == "tmpfs")
     elif writable:
       pseudo = root == "/" and point in ("/proc", "/dev", "/dev/pts", "/dev/mqueue") and kind in (
         "proc", "tmpfs", "devtmpfs", "devpts", "mqueue")
@@ -291,13 +326,14 @@ resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 os.write(1, b"READY\n")
 require(os.read(0, 1) == b"1")
 os.dup2(os.open("/dev/null", os.O_RDONLY), 0)
-os.execve(sys.argv[3], sys.argv[3:], {})
+os.execve(sys.argv[4], sys.argv[4:], {})
 `;
 
-export function providerArgs(g, source, name, namespaces) {
+export function providerArgs(g, source, name, namespaces, hostMounts) {
   const size = String(Math.floor(g.memory_bytes / 4096) * 4096);
   check(Number(size) > 0, "scratch-limit");
-  const gate = ["-I", "-S", "-c", bootstrap, size, namespaces, ...g.argv];
+  const devices = mountRows(hostMounts).filter(row => row.kind === "tmpfs").map(row => row.device);
+  const gate = ["-I", "-S", "-c", bootstrap, size, namespaces, [...new Set(devices)].join(","), ...g.argv];
   if (g.provider === "bwrap") {
     return ["--unshare-all", "--disable-userns", "--die-with-parent", "--new-session",
       "--cap-drop", "ALL", "--clearenv", "--ro-bind", runtime, "/", "--proc", "/proc",
@@ -310,7 +346,8 @@ export function providerArgs(g, source, name, namespaces) {
     "--image-volume=ignore", "--entrypoint=" + python, "--volume=" + source + ":/src:ro",
     "--tmpfs=/work:rw,nosuid,nodev,size=" + size, "--workdir=/work", "--cgroups=disabled",
     "--http-proxy=false", "--no-hosts", "--no-hostname", "--dns=none", "--log-driver=none", "--unsetenv-all",
-    "--pid=private", "--ipc=private", "--uts=private", "--user=65534:65534", "sha256:" + g.runtime_sha256, ...gate];
+    "--pid=private", "--ipc=private", "--shm-size=65536", "--uts=private", "--user=65534:65534",
+    "sha256:" + g.runtime_sha256, ...gate];
 }
 
 export function materialize(head, load, destination) {
@@ -605,7 +642,7 @@ export function containedProcess(g, source, name, group, monitor, releaseGate, t
   const launcher = g.provider === "bwrap" ? ["/usr/bin/setpriv", "--no-new-privs", sandbox] : [engine];
   const namespaces = ["user", "mnt", "pid", "ipc", "uts", "net"].map(tools.namespace).join(",");
   const child = tools.spawn("/bin/sh", ["-c", wrapper, "evaluation", tools.groupRoot + "/" + name,
-    ...launcher, ...providerArgs(g, source, name, namespaces)], {
+    ...launcher, ...providerArgs(g, source, name, namespaces, tools.mountInfo())], {
     env: g.provider === "bwrap" ? clean : tools.engineEnv(), cwd: "/", stdio: ["pipe", "pipe", "pipe"],
   });
   let ready = false, failure, exited = false;
@@ -743,7 +780,13 @@ export function linuxControls(site, tools = native) {
           ok = false;
         }
       }
-      if (source && ok) removeSource(source, tools);
+      if (source && ok) {
+        try {
+          removeSource(source, tools);
+        } catch {
+          ok = false;
+        }
+      }
       return ok;
     },
   };

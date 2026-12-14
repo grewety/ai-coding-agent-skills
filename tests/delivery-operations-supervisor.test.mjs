@@ -2887,7 +2887,8 @@ fixtureTest("evaluation binds both providers and never falls back to host execut
     const { api, site, grant, launches, controls, run, initialize } = await evaluationHost(t, provider);
     initialize();
     for (const platform of ["win32", "darwin"]) assert.throws(() => api.requireLinux(platform), /unsupported/);
-    const args = api.providerArgs(grant, "/fixture/source", "fixture", "ns");
+    const args = api.providerArgs(grant, "/fixture/source", "fixture", "ns", hostMountInfo);
+    assert.equal(args.at(-grant.argv.length - 1), "0:42");
     assert.deepEqual(args.slice(-grant.argv.length), grant.argv);
     if (provider === "bwrap") {
       assert.deepEqual(args.slice(0, 7), ["--unshare-all", "--disable-userns", "--die-with-parent",
@@ -2896,7 +2897,7 @@ fixtureTest("evaluation binds both providers and never falls back to host execut
         ["--ro-bind", "/fixture/source", "/src"]);
     } else {
       for (const flag of ["--pull=never", "--cap-drop=ALL", "--read-only", "--security-opt=no-new-privileges:true",
-        "--network=none", "--no-hosts", "--no-hostname", "--dns=none", "--image-volume=ignore",
+        "--network=none", "--no-hosts", "--no-hostname", "--dns=none", "--ipc=private", "--shm-size=65536", "--image-volume=ignore",
         "--entrypoint=/usr/bin/python3", "--volume=/fixture/source:/src:ro"]) {
         assert.ok(args.includes(flag), flag);
       }
@@ -2982,8 +2983,8 @@ fixtureTest("evaluation source materialization verifies git objects and rejects 
   assert.throws(() => checkout(leaf("source"), Buffer.alloc(16777217)), /object-limit/);
 });
 
-fixtureTest("evaluation delegates CPU, swap, memory and PID limits before accepting a gate", {
-  skip: process.platform !== "linux" ? "Linux kernel-namespace fixture requires Linux" : false,
+fixtureTest("evaluation stub cgroup files exercise resourceGroup limits and settlement", {
+  skip: process.platform !== "linux" ? "Stub cgroup settlement fixture requires Linux" : false,
 }, async t => {
   const { api, site, grant } = await evaluationHost(t);
   const dir = site.history;
@@ -2998,12 +2999,24 @@ fixtureTest("evaluation delegates CPU, swap, memory and PID limits before accept
   assert.throws(() => group.attest(), /group-proof/);
   await write(dir, "memory.swap.max", "max");
   assert.throws(() => group.attest(), /resource-drift/);
-  group.kill();
-  assert.equal(await read(dir, "cgroup.kill"), "1");
+  await write(dir, "memory.swap.max", "0");
+  await write(dir, "cgroup.events", "populated 0\n");
+  await write(dir, "cpu.stat", "usage_usec 12500\n");
+  await write(dir, "memory.peak", "32768\n");
+  await write(dir, "memory.events", "oom 0\n");
+  const usage = [];
+  await group.settle({ usage(...sample) {
+    usage.push(sample);
+    assert.equal(fs.readFileSync(path.join(dir, "cgroup.kill"), "utf8"), "1");
+    // Unlike kernel control files, regular fixture files prevent rmdir.
+    for (const file of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, file));
+  } });
+  assert.deepEqual(usage, [[12.5, 32768, false]]);
+  assert.equal(fs.existsSync(dir), false);
 });
 
-fixtureTest("evaluation bootstrap checks live proc inputs and rejects writable file binds", {
-  skip: process.platform !== "linux" ? "Linux kernel-namespace fixture requires Linux" : false,
+fixtureTest("evaluation stubbed bootstrap checks mount, namespace and descriptor gates", {
+  skip: process.platform !== "linux" ? "Stubbed bootstrap uses Linux proc files" : false,
 }, async () => {
   const { bootstrap } = await loadSupervisor("evaluate-contribution");
   // Exercise the real gate without requiring a delegated mount namespace on CI.
@@ -3016,35 +3029,56 @@ def fixture_open(file, *args, **kwargs):
     assert any(line.startswith("NoNewPrivs:") for line in rows)
     assert any(line.startswith("CapEff:") for line in rows)
     fields = dict(NoNewPrivs="1", CapEff="0", CapPrm="0", CapBnd="0", CapAmb="0")
-    if sys.argv[4] in fields:
-      fields[sys.argv[4]] = "0" if sys.argv[4] == "NoNewPrivs" else "1"
+    if sys.argv[6] in fields:
+      fields[sys.argv[6]] = "0" if sys.argv[6] == "NoNewPrivs" else "1"
     return io.StringIO("".join(k + ": " + v + "\n" for k,v in fields.items()))
   if file == "/proc/net/dev":
     return io.StringIO("".join(original(file).readlines()[:2]) + "lo: 0\n")
   if file == "/proc/self/mountinfo":
-    lines = [line for line in original(file) if "ro" in line.split()[5].split(",")]
-    lines.append("11 1 0:1 / /work rw - tmpfs tmpfs rw\n")
-    lines.append(sys.argv[4] + "\n")
-    return io.StringIO("".join(lines))
+    assert any(line.split()[4] == "/" for line in original(file))
+    return io.StringIO(sys.argv[5])
   return original(file, *args, **kwargs)
 builtins.open = fixture_open
 os.getcwd = lambda: "/work"
-os.statvfs = lambda p: types.SimpleNamespace(f_flag=os.ST_RDONLY, f_blocks=1, f_frsize=4096)
+def statvfs(point):
+  blocks = 17 if point == sys.argv[6] else 16
+  return types.SimpleNamespace(f_flag=os.ST_RDONLY, f_blocks=blocks, f_frsize=4096)
+os.statvfs = statvfs
 `;
+  const root = "10 1 8:1 /runtime / ro,relatime - ext4 /dev/root rw";
+  const pivot = "9 1 0:4 /newroot / rw,nosuid - tmpfs tmpfs rw";
+  const work = "11 1 0:1 / /work rw - tmpfs tmpfs rw";
+  const shm = "13 1 0:3 / /dev/shm rw,nodev - tmpfs shm rw,size=64k";
   const mask = "12 1 0:2 /null /proc/kcore rw,nosuid shared:5 - devtmpfs udev rw";
-  const run = value => childProcess.spawnSync("python3",
-    ["-I", "-S", "-c", setup + bootstrap, "4096", "a,b,c,d,e,f", "/bin/true", value],
+  const run = (rows, fault = "") => childProcess.spawnSync("python3",
+    ["-I", "-S", "-c", setup + bootstrap, "65536", "a,b,c,d,e,f", "0:42", "/bin/true", rows.join("\n") + "\n", fault],
     { input: "1", encoding: "utf8", timeout: 5000 });
-  const clean = run(mask);
-  assert.equal(clean.status, 0, clean.stderr);
-  assert.equal(clean.stdout, "READY\n");
-  for (const bad of ["12 1 0:2 /ctr/hostname /etc/hostname rw - tmpfs tmpfs rw",
+  for (const rows of [[pivot, root, work], [root, shm, mask, work], [root, work, "14 1 0:5 / /dev rw - tmpfs tmpfs rw"]]) {
+    const clean = run(rows);
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.equal(clean.stdout, "READY\n");
+  }
+  const badMounts = ["12 1 0:2 /ctr/hostname /etc/hostname rw - tmpfs tmpfs rw",
     "12 1 0:2 /dir /dev rw - tmpfs tmpfs rw", "12 1 0:2 / /tmp rw - tmpfs tmpfs rw",
-    "12 1 0:2 /other /proc/kcore rw - devtmpfs udev rw", "NoNewPrivs", "CapEff"]) {
-    const result = run(bad);
-    assert.equal(result.status, 125, result.stderr);
+    "12 1 0:2 /other /proc/kcore rw - devtmpfs udev rw", "12 1 0:42 / /dev rw - tmpfs tmpfs rw",
+    "12 1 0:2 /host /dev/shm rw - tmpfs tmpfs rw", "12 1 0:2 / / rw - tmpfs tmpfs rw"];
+  for (const [rows, fault] of [[[pivot, work]], ...badMounts.map(row => [[root, work, row]]),
+    ...["/dev/shm", "/work", "NoNewPrivs", "CapEff"].map(field => [[root, work, shm], field])]) {
+    const result = run(rows, fault);
+    assert.equal(result.status, 125, result.stderr || JSON.stringify({ rows, fault }));
     assert.equal(result.stdout, "");
   }
+});
+
+const hostMountInfo = "27 1 8:1 / / rw,relatime - ext4 /dev/root rw\n" +
+  "33 27 0:42 / /shared\\040files rw,nosuid shared:5 - tmpfs tmpfs rw\n";
+
+fixtureTest("evaluation mountinfo drops empty rows and decodes escaped path bytes once", async () => {
+  const { parseMountPoints } = await loadSupervisor("evaluate-contribution");
+  assert.deepEqual(parseMountPoints(hostMountInfo), ["/", "/shared files"]);
+  assert.deepEqual(parseMountPoints("1 2 0:1 / /a\\011b\\012c\\134040 rw - tmpfs tmpfs rw\r\n\r\n"),
+    ["/a\tb\nc\\040"]);
+  assert.throws(() => parseMountPoints("1 2 0:1 /\n"), /mountinfo/);
 });
 
 fixtureTest("evaluation teardown handles read-only files, mounted staging and residual directories", async t => {
@@ -3057,8 +3091,11 @@ fixtureTest("evaluation teardown handles read-only files, mounted staging and re
   fs.chmodSync(path.join(source, "tool"), 0o555);
   fs.chmodSync(source, 0o555);
   assert.match(api.treeDigest(source), /^[0-9a-f]{64}$/);
-  assert.throws(() => api.removeSource(source, { mounts: () => [source] }), /staging-mounted/);
-  assert.throws(() => api.removeSource(source, { mounts: () => [], entries: () => ["source"] }), /staging-remains/);
+  const encoded = source.replaceAll("\\", "\\134").replaceAll(" ", "\\040");
+  const mounted = () => api.parseMountPoints(hostMountInfo + "35 27 0:1 / " + encoded + " rw - tmpfs tmpfs rw\n");
+  assert.throws(() => api.removeSource(source, { mounts: mounted }), /staging-mounted/);
+  const mounts = () => api.parseMountPoints(hostMountInfo);
+  assert.throws(() => api.removeSource(source, { mounts, entries: () => ["source"] }), /staging-remains/);
   assert.equal(fs.existsSync(source), false);
 });
 
@@ -3098,7 +3135,8 @@ fixtureTest("evaluation guarded launch requires READY and kills on watchdog loss
     const group = {
       attest: () => events.push("attest"), sample: () => events.push("sample"), kill: () => events.push("kill"),
     };
-    const tools = { spawn: recordingChildren(events, behavior), namespace: String, groupRoot: "fixture" };
+    const tools = { spawn: recordingChildren(events, behavior), namespace: String, groupRoot: "fixture",
+      mountInfo: () => hostMountInfo };
     controls.launch = (g, monitor) => api.guardedLaunch(g, "source", "test", group, monitor,
       () => events.push("release"), tools);
     const result = await run();
@@ -3155,7 +3193,8 @@ async function evaluationRuntime(t, provider) {
   const tools = {
     policy, runtime, mirror, state, groupRoot, evaluator, recordIO, sandbox: executable, engine: executable,
     platform: "linux", machine: () => machine, uid: () => 1000, euid: () => 1000,
-    controllers: () => "cpu memory pids", namespace: String, mounts: () => [], entries: fs.readdirSync,
+    controllers: () => "cpu memory pids", namespace: String, mountInfo: () => hostMountInfo,
+    mounts: () => api.parseMountPoints(hostMountInfo), entries: fs.readdirSync,
     stat(file) {
       const info = fs.lstatSync(file);
       info.uid = 0;
@@ -3230,6 +3269,15 @@ fixtureTest("evaluation production controls verify real Git pins and settle both
       ...(provider === "podman" ? ["removed"] : []),
     ]);
     assert.deepEqual(await readdir(path.join(tools.state, "scratch")), []);
+    if (provider === "bwrap") {
+      const blocked = api.linuxControls(site, { ...tools, mounts: () => api.parseMountPoints("invalid") });
+      await blocked.prepare(grant);
+      assert.equal(await blocked.dispose(grant), false);
+      const staging = path.join(tools.state, "scratch");
+      const retained = await readdir(staging);
+      assert.equal(retained.length, 1);
+      api.removeSource(path.join(staging, retained[0]), tools);
+    }
   }
 });
 
