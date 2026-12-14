@@ -15,8 +15,9 @@ import { lintNextBriefs } from "./wiki-overlap.mjs";
 import { supervisorReadiness } from "./wiki-env-probe.mjs";
 import { checkOwnerEdits, claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
 import { validChangeId } from "./lib.mjs";
-import { decisionAuth } from "./wiki-contribution-intake.mjs";
-import { checkIssueIntakeAdmission, isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
+import { readPrivateJson } from "./record-io.mjs";
+import { admissionRoots, boundSnapshot, decisionAuth, intakeSignal, legacyAbsence, outcome, recordState } from "./wiki-contribution-intake.mjs";
+import { isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
 import {
   datePattern,
   git,
@@ -523,8 +524,11 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
     }
     validateBrief(file, project, parts, data, today, staleDays, findings);
     if (lanes.includes(parts[0]) && validChangeId(data.change_id)) {
-      const blocker = checkIssueIntakeAdmission(root, project, data, options);
-      if (blocker) findings.push(fail(file, 1, "intake-admission", blocker));
+      try {
+        inspectLocalIntake(root, project, data, options);
+      } catch (error) {
+        findings.push(fail(file, 1, "intake-admission", error.message));
+      }
     }
     if (data.change_id) {
       if (seen.has(data.change_id)) {
@@ -534,6 +538,38 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
       }
     }
   }
+}
+
+function inspectLocalIntake(root, project, data, options) {
+  const roots = admissionRoots(project, options);
+  const local = existsSync(path.join(roots.recordsRoot, "intake"));
+  const runtime = path.join(roots.configRoot, "intake-runtime.json");
+  const bound = existsSync(runtime);
+  if (local && bound) {
+    const pin = readPrivateJson(runtime, 65536);
+    if (pin?.project !== project || pin.recordsRoot !== roots.recordsRoot) throw new Error("Unverified records binding");
+  }
+  if (!intakeSignal(data)) {
+    if (local && bound) legacyAbsence(root, project, data, roots);
+    return;
+  }
+  const issue = isIntakeBriefSlug(data.slug);
+  const pr = /^github-pr-[1-9]\d*$/.test(data.slug);
+  if (!issueBodyHashPattern.test(data.evidence_sha256) || issue !== Object.hasOwn(data, "source_issue_sha256") ||
+    (issue ? data.intake_origin !== undefined : data.intake_origin !== (pr ? "github-pr" : "external-manual")) ||
+    (!issue && !pr && (!data.source_ref || /^github-(?:issue|pr)-/.test(data.slug))) ||
+    (data.analysis_sha256 !== undefined && !issueBodyHashPattern.test(data.analysis_sha256)) ||
+    (data.review_revoked !== undefined && !["true", "false"].includes(data.review_revoked))) {
+    throw new Error("Missing or conflicting intake pins");
+  }
+  if (data.reviewed_outcome !== undefined) outcome(data);
+  if (!local || !bound) return;
+  const snapshot = boundSnapshot(root, project, data, roots);
+  if (snapshot.kind === "manual" && snapshot.source_ref !== data.source_ref ||
+    issue && data.slug !== "github-issue-" + snapshot.number) throw new Error("Mismatched local evidence");
+  const { record } = recordState({ tuple: data }, roots);
+  if (record && (record.status !== "approved" || !record.proof || record.project !== project ||
+    record.evidence_sha256 !== data.evidence_sha256)) throw new Error("Invalid or revoked local decision");
 }
 
 function validateBrief(file, project, parts, data, today, staleDays, findings) {

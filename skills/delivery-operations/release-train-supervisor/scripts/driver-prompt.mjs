@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { lstatSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
@@ -103,18 +104,72 @@ function intakeAssociation(records, change) {
     JSON.parse(readBytes(path.join(snapshots, name), 1024 * 1024)).refs.some(row => row.change_id === change));
 }
 
-export function verifyPlanningTransport(prompt, { change, admission, recordsRoot } = {}) {
-  const records = recordsRoot ?? process.env.OPENSPEC_DELIVERY_RECORDS_ROOT ?? process.env.RECORDS_ROOT;
-  if (!admission && !/^(?:github-(?:issue|pr)-\d+-|external-manual-|intake-)/.test(change) &&
-    !intakeAssociation(records, change)) return;
+function projectDirectories(home) {
+  const base = path.join(home, "openspec-delivery");
+  if (!lstatSync(base, { throwIfNoEntry: false })) return [];
+  return readdirSync(base).filter(name => /^[a-z][a-z0-9-]*$/.test(name)).map(name => path.join(base, name));
+}
+
+function signalledBrief(vault, project, change) {
+  if (!vault || !project || !changeId.test(change)) return false;
+  return ["now", "next", "later", "parked", "contributed"].some(lane => {
+    const file = path.join(vault, "projects", project, "briefs", lane, change + ".md");
+    return lstatSync(file, { throwIfNoEntry: false }) &&
+      /^(?:intake[-_]|source_issue_sha256:|evidence_sha256:|analysis_sha256:|reviewed_outcome:|review_revoked:)/m
+        .test(readBytes(file, 256 * 1024).toString("utf8"));
+  });
+}
+
+function intakeMarkers(brief) {
+  return Object.keys(brief ?? {}).some(key =>
+    /^(?:intake[-_]|source_issue_sha256$|evidence_sha256$|analysis_sha256$|reviewed_outcome$|review_revoked$)/.test(key));
+}
+
+function associatedRoots(options) {
+  const { change, recordsRoot, admission } = options;
+  const env = process.env;
+  const windows = process.platform === "win32";
+  const local = windows ? env.LOCALAPPDATA ?? path.join(homedir(), "AppData", "Local") : path.join(homedir(), ".local", "state");
+  const config = windows ? env.APPDATA ?? path.join(homedir(), "AppData", "Roaming") : path.join(homedir(), ".config");
+  const candidates = new Set([recordsRoot, env.RECORDS_ROOT, env.OPENSPEC_DELIVERY_RECORDS_ROOT, admission?.recordsRoot]);
+  for (const dir of projectDirectories(env.XDG_STATE_HOME ?? local)) {
+    candidates.add(dir);
+    candidates.add(path.join(dir, "state"));
+  }
+  const configs = new Set([env.OPENSPEC_DELIVERY_CONFIG_ROOT, options.configRoot, admission?.configRoot,
+    ...projectDirectories(env.XDG_CONFIG_HOME ?? config)]);
+  let signal = signalledBrief(options.vault, options.project, change);
+  for (const dir of configs) {
+    if (!dir) continue;
+    const file = path.join(dir, "intake-runtime.json");
+    if (!lstatSync(file, { throwIfNoEntry: false })) continue;
+    verifyPrivateDirectory(dir);
+    const pin = JSON.parse(readBytes(file, recordLimit));
+    candidates.add(pin.recordsRoot);
+    signal ||= signalledBrief(pin.vault, pin.project, change);
+  }
+  return { signal, roots: [...candidates].filter(root => intakeAssociation(root, change)) };
+}
+
+export function verifyPlanningTransport(prompt, options = {}) {
+  const { change, admission, agent } = options;
+  const required = admission !== undefined || intakeMarkers(options.brief) ||
+    /^(?:github-(?:issue|pr)-\d+-|external-manual-|intake-)/.test(change);
+  if (!required && !changeId.test(change)) return;
+  const { signal, roots } = associatedRoots(options);
+  if (!required && !signal && !roots.length) return;
   need(admission && changeId.test(change) && admission.change === change && admission.project &&
-    path.isAbsolute(admission.vault), "Missing contribution admission context");
+    typeof admission.vault === "string" && path.isAbsolute(admission.vault), "Missing contribution admission context");
+  const records = admission.recordsRoot ?? roots[0] ?? options.recordsRoot;
+  need(roots.every(root => root === records), "records-root-ambiguous");
   const args = [fileURLToPath(new URL("./contribution-admission.mjs", import.meta.url)), "--preflight",
     "--change", change, "--project", admission.project, "--vault", admission.vault];
   if (records) args.push("--records-root", records);
   if (admission.configRoot) args.push("--config-root", admission.configRoot);
   if (admission.online === true) args.push("--online");
-  if (admission.hermesProfile) args.push("--hermes-profile", admission.hermesProfile);
+  if (admission.manualConfirmation) args.push("--manual-confirmation", JSON.stringify(admission.manualConfirmation));
+  if (agent === "hermes" || admission.hermesProfile !== undefined) args.push("--agent", "hermes");
+  if (admission.hermesProfile !== undefined) args.push("--hermes-profile", admission.hermesProfile);
   const result = JSON.parse(execFileSync(process.execPath, args, { timeout: 90000, maxBuffer: recordLimit,
     windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }));
   need(result.change === change && typeof result.prompt === "string" && Buffer.from(result.prompt).equals(Buffer.from(prompt)),

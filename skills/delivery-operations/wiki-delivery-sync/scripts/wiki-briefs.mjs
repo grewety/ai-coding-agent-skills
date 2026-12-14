@@ -154,8 +154,6 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   const originalText = original.bytes.toString("utf8");
   const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
   const identity = parseFrontmatter(originalText).data;
-  const blocker = checkIssueIntakeAdmission(root, project, identity, { ...values, gh: fixture?.issueGh });
-  if (blocker) throw new Error("Cannot ship brief: " + blocker);
   if (identity.change_id !== changeId || identity.project !== project) throw new Error("Brief identity does not match selected project and change");
   const target = contributionTarget(root, project);
   const lane = path.basename(path.dirname(source));

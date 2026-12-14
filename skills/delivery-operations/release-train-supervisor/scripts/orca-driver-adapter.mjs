@@ -99,6 +99,10 @@ function transportPrompt(input) {
   const { binding, qualification, requestText, journal } = input;
   return prepareDriverPrompt(requestText, {
     admission: binding.admission,
+    agent: binding.agent,
+    vault: binding.vault,
+    project: binding.project,
+    brief: binding.brief,
     recordsRoot: qualification.promptRecordsRoot,
     change: binding.change,
     request: journal.request,

@@ -13,7 +13,7 @@ const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const modes = ["preview", "approve", "revoke", "preflight"];
 const switches = [...modes, "security-ack", "online", "preview-revocation"];
 const strings = ["project", "change", "vault", "operator-key-config", "records-root", "config-root",
-  "signature", "bridge-proof", "decided-at", "hermes-profile"];
+  "signature", "bridge-proof", "decided-at", "hermes-profile", "agent", "manual-confirmation"];
 
 function need(ok, message) {
   if (!ok) throw new Error(message);
@@ -26,6 +26,7 @@ export function parseAdmission(args, env = process.env, interactive = process.st
   const names = tokens.filter(token => token.kind === "option").map(token => token.name);
   need(new Set(names).size === names.length && modes.filter(name => values[name]).length === 1,
     "Select exactly one admission mode without duplicate options");
+  need(values.agent === undefined || ["codex", "claude", "agy", "grok", "hermes"].includes(values.agent), "Invalid agent");
   const writing = values.approve || values.revoke;
   if (writing) {
     need(interactive && !Object.keys(env).some(name =>
@@ -93,16 +94,26 @@ export async function admissionCommand(args) {
     values["bridge-proof"] ? readPrivateJson(values["bridge-proof"], 16384) : undefined;
   const result = contributionAdmission(vault, project, change, {
     configRoot, recordsRoot: values["records-root"], operatorKeyConfig: values["operator-key-config"],
+    manualConfirmation: values["manual-confirmation"] === undefined ? undefined : JSON.parse(values["manual-confirmation"]),
     preview: values.preview, approve: values.approve, revoke: values.revoke || values["preview-revocation"],
     securityAck: values["security-ack"], decidedAt: values["decided-at"], proof, online: values.online,
   });
   if (!values.preflight) return result;
   const selected = values["hermes-profile"] ?? pin.hermes_profile;
-  if (selected !== undefined) {
-    const { verifyHermes } = await load("scaffold-paths");
+  if (values.agent === "hermes" || selected !== undefined) {
+    need(typeof selected === "string" && selected.length && (!pin.hermes_profile || pin.hermes_profile === selected),
+      "Hermes binding drift");
+    const { verifyHermes, readBindings } = await load("scaffold-paths");
     const observed = verifyHermes(vault, project);
     need(observed.status === "pass" && observed.profile === selected &&
-      (!pin.hermes_profile || pin.hermes_profile === selected), "Hermes binding drift");
+      (observed.vault === undefined || observed.vault === vault) &&
+      (observed.project === undefined || observed.project === project) &&
+      (observed.repository === undefined || observed.repository === pin.repository), "Hermes binding drift");
+    if (project !== "wiki") {
+      const note = readBytes(path.join(vault, "_meta", "local.md"), 1024 * 1024).toString("utf8");
+      const binding = readBindings(note, vault).find(row => row.project_key === project);
+      need(binding?.repository?.toLowerCase() === pin.repository, "Hermes binding drift");
+    }
   }
   return { change, prompt: reviewedPlanningPrompt(result) };
 }

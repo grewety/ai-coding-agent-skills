@@ -6,15 +6,12 @@ import {
 } from "./lib.mjs";
 import { readBytes, readPrivateJson, publishBytes } from "./record-io.mjs";
 import {
-  admissionRoots, admissionTuple, intakeSignal, legacyAbsence, operatorDecision, readAdmission,
+  canonical, requireEvidence, admissionRoots, admissionTuple, intakeSignal, legacyAbsence, operatorDecision, readAdmission,
   boundSnapshot, manualKeys, manualEvidence, pruneEvidence, pullSnapshot, selectComments, snapshot, storeEvidence,
 } from "./wiki-contribution-intake.mjs";
 import { locateActiveBrief, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
 import { claimProjectConfigured, requireIntakeOwner } from "./wiki-claims.mjs";
 import { subcommandHelp } from "./wiki-help.mjs";
-
-const cliOptions = new Set(["project", "online", "input", "write", "max-proposals", "json", "root",
-  "records-root", "manual", ...manualKeys, "pr", "include-prs", "comment", "prune-evidence"]);
 
 export const INTAKE_SLUG_RE = /^github-issue-[1-9]\d*$/;
 
@@ -23,6 +20,8 @@ export function isIntakeBriefSlug(slug) {
 }
 
 export function runIssueIntake(root, { positionals, values }, optionNames) {
+  const cliOptions = new Set(["project", "online", "input", "write", "max-proposals", "json", "root",
+    "records-root", "manual", ...manualKeys, "pr", "include-prs", "comment", "prune-evidence"]);
   const single = optionNames.filter(name => name !== "comment");
   if (new Set(single).size !== single.length || positionals.length !== 1 || optionNames.some((name) => !cliOptions.has(name))) {
     throw new Error(subcommandHelp["issue-intake"]);
@@ -104,7 +103,18 @@ function labelDecision(issue, name, approvers) {
   return null;
 }
 
-function classify(issue, approvers, previous) {
+function activeHold(comments, approvers, holds) {
+  for (const row of comments) {
+    if (!pinnedActor(approvers, row.user) || !/^\/hold\b/.test(row.body?.trim())) continue;
+    const tuple = /^\/hold evidence=[a-f0-9]{64} brief=[a-f0-9]{64} policy=[a-f0-9]{64} rev=([1-9]\d*)(?: security-ack=[a-f0-9]{64})?$/.exec(row.body);
+    if (!tuple || !holds || !Number.isSafeInteger(Number(tuple[1])) ||
+      row.created_at !== row.updated_at || !associations.has(row.author_association)) return true;
+    holds.push({ revision: Number(tuple[1]), time: timestamp(row.created_at) });
+  }
+  return false;
+}
+
+function classify(issue, approvers, previous, holds) {
   const body = issue.body ?? "";
   const hash = sha256Hex(issue.title.trim() + "\n\n" + body.replace(/\r\n/g, "\n").trim());
   const displayedTitle = sanitize(issue.title);
@@ -118,7 +128,7 @@ function classify(issue, approvers, previous) {
   const trustedComments = issue.comments.filter((comment) =>
     pinnedActor(approvers, comment.user) && associations.has(comment.author_association));
   const held = Boolean(labelDecision(issue, "wave:hold", approvers) ||
-    trustedComments.some(({ body }) => typeof body === "string" && /^\/hold(?:[ \t][^\r\n]*)?$/.test(body.trim())));
+    activeHold(trustedComments, approvers, holds));
   const commands = trustedComments.flatMap((comment) => {
     const time = timestamp(comment.created_at);
     if (!(time >= latest) || comment.updated_at !== comment.created_at) return [];
@@ -535,6 +545,7 @@ function liveSource(root, project, brief, options) {
   const { online, gh = ghJson } = options;
   const issuePin = Object.hasOwn(brief, "source_issue_sha256");
   if (isIntakeBriefSlug(brief.slug) && !issuePin) throw new Error("issue-approval-missing-pin");
+  const holds = [];
   let issue, repository, approvers;
   if (issuePin) {
     if (!online) throw new Error("issue-approval-requires-online");
@@ -545,16 +556,21 @@ function liveSource(root, project, brief, options) {
       throw new Error("issue-approval-invalid-reference");
     }
     issue = issueProvider(repository, gh).read(number);
-    const { status } = classify(issue, approvers, brief);
+    const { status } = classify(issue, approvers, brief, holds);
+    if (holds.length && !options.revoke && issue.labels.some(label => label.name === "wave:hold")) throw new Error("held");
     if (status !== "ready" && !options.revoke) throw new Error(status);
   }
   let stored;
   try { stored = boundSnapshot(root, project, brief, options); }
   catch { throw new Error("external-evidence-unverified"); }
-  const source = { snapshot: stored, paths: [], comments: [], latest: 0 };
+  const source = { holds, snapshot: stored, paths: [], comments: [], latest: 0 };
   if (stored.kind === "manual") {
     if (issuePin || brief.source_ref !== stored.source_ref || brief.intake_origin !== "external-manual" ||
       /^(github-issue-|github-pr-)/.test(brief.slug)) throw new Error("external-evidence-unverified");
+    const confirmation = options.manualConfirmation ?? JSON.parse(process.env.WIKI_MANUAL_CONFIRMATION ?? "null");
+    if (confirmation?.source_ref !== stored.source_ref || confirmation.evidence_sha256 !== brief.evidence_sha256) {
+      throw new Error("Missing fresh manual confirmation");
+    }
     return source;
   }
   if (stored.kind === "pr" && !issuePin) {
@@ -577,7 +593,7 @@ function liveSource(root, project, brief, options) {
       pages.flat().length !== state.comments) throw new Error("Incomplete PR approval history");
     source.comments = pages.flat();
     if (!options.revoke && (state.labels.some(label => label.name === "wave:hold") ||
-      source.comments.some(row => pinnedActor(approvers, row.user) && /^\/hold\b/.test(row.body.trim())))) {
+      activeHold(source.comments, approvers, holds))) {
       throw new Error("held");
     }
     source.latest = timestamp(state.created_at);
@@ -619,6 +635,7 @@ export function contributionAdmission(root, project, change, input = {}) {
   }
   source.body = body;
   const context = admissionTuple(root, project, data, source, options);
+  if (source.holds?.length && context.auth.method !== "github-approver" && !input.revoke) throw new Error("held");
   if (input.revoke && !input.online && context.auth.method === "github-approver") {
     throw new Error("Live operator confirmation required");
   }
@@ -642,10 +659,82 @@ export function checkIssueIntakeAdmission(root, project, brief, options = {}) {
     if (Object.keys({ ...brief, ...actual }).some(k => actual[k] !== brief[k] &&
       !(typeof brief[k] === "number" && String(brief[k]) === actual[k]))) return "intake-brief-changed";
     contributionAdmission(root, project, brief.change_id, { online: options.online, gh: options.gh,
-      recordsRoot: options.recordsRoot, configRoot: options.configRoot });
+      ...admissionRoots(project, options), operatorKeyConfig: options.operatorKeyConfig,
+      manualConfirmation: options.manualConfirmation });
     return null;
   } catch (error) {
     return /^(issue-approval-|external-evidence-|inbound-pr-|approval-stale-|Admission drift:|Missing admission|Decision |Invalid operator|Renew approval|records-root-|config-root-|held$|closed$|triage$|needs-details$)/.test(error.message) ?
       error.message : "intake-review-required";
   }
+}
+
+export function githubDecision(context, payload, source, proof) {
+  // Local invocation only relays the pinned live actor's exact directive.
+  const { repository, evidence_sha256, reviewed_brief_sha256, admission_policy_sha256,
+    decision_revision, security_ack, status } = payload;
+  const verb = status === "approved" ? "/wave-admit" : "/hold";
+  const directive = verb + " evidence=" + evidence_sha256 + " brief=" + reviewed_brief_sha256 +
+    " policy=" + admission_policy_sha256 + " rev=" + decision_revision +
+    (security_ack.required ? " security-ack=" + security_ack.paths_sha256 : "");
+  const rows = source.comments.filter(row => row.body === directive);
+  const row = rows[0];
+  const actor = context.auth.operator_id;
+  requireEvidence(rows.length === 1 && validNumber(row.id) && row.user?.login?.toLowerCase() === actor &&
+    parseTrustedApprovers(context.profile).get(row.user.id) === actor &&
+    ["OWNER", "MEMBER", "COLLABORATOR"].includes(row.author_association) &&
+    row.issue_url?.toLowerCase() === "https://api.github.com/repos/" + repository + "/issues/" + source.snapshot.number &&
+    row.created_at === row.updated_at && Date.parse(row.created_at) >= source.latest, "Unverified /wave-admit or /hold");
+  if (status === "approved" && source.holds?.some(hold =>
+    decision_revision <= hold.revision || !(timestamp(row.created_at) > hold.time))) throw new Error("held");
+  const observed = { repository, issue_number: source.snapshot.number, kind: "comment",
+    id: row.id, body_sha256: sha256Hex(row.body) };
+  if (proof) requireEvidence(canonical(proof) === canonical(observed) && payload.decided_at === row.created_at,
+    "Changed GitHub proof");
+  return { proof: observed, decided_at: row.created_at };
+}
+
+// Preserve the exact prior prefix under the decision lock. The private high-water
+// record authenticates the tail, including its link to every preceding line.
+export function decisionHistory(ledger, last) {
+  const file = ledger.slice(0, -5) + ".history.jsonl";
+  const limit = 16 * 1024 * 1024;
+  const bytes = readBytes(file, limit, { missing: true });
+  const invalid = "Decision history mismatch";
+  requireEvidence(Boolean(bytes) === (last !== undefined), invalid);
+  let link = null;
+  let revision = 0;
+  if (bytes) {
+    const lines = new TextDecoder("utf-8", { fatal: true }).decode(bytes).split("\n");
+    requireEvidence(lines.pop() === "" && lines.length === last.revision, invalid);
+    for (const line of lines) {
+      const row = JSON.parse(line);
+      requireEvidence(row.revision === ++revision && row.prev_entry_sha256 === link &&
+        issueBodyHashPattern.test(row.digest) && canonical(row) === line, invalid);
+      link = sha256Hex(line);
+    }
+    const { entry_sha256, ...tail } = last;
+    requireEvidence(entry_sha256 === link && canonical(tail) === lines.at(-1), invalid);
+  }
+  return entry => {
+    requireEvidence(entry.revision === revision + 1 && Number.isSafeInteger(entry.revision), invalid);
+    const row = { ...entry, prev_entry_sha256: link };
+    const line = canonical(row);
+    const high = Buffer.from(canonical({ ...row, entry_sha256: sha256Hex(line) }));
+    const next = Buffer.concat([bytes ?? Buffer.alloc(0), Buffer.from(line + "\n")]);
+    requireEvidence(next.length <= limit && high.length <= 256 * 1024, "Decision history full");
+    return { file, next, high };
+  };
+}
+
+export function previewDetails({ sensitive, scope, reviewed }) {
+  const rules = { skills: /^skills\//, ci: /^\.github\//, scripts: /^scripts\//, packages: /^packages\//,
+    hooks: /hook/, installers: /install/, memory: /memory/, permissions: /permission/, approval: /approval/,
+    publishing: /publish/, validators: /validat/ };
+  const categories = sensitive.flatMap(name => {
+    const matches = Object.keys(rules).filter(key => rules[key].test(name));
+    return matches.length ? matches : ["instructions"];
+  });
+  const effects = reviewed.effects === "none" ? [] : reviewed.effects.split(/[,;]/).map(s => s.trim()).filter(Boolean);
+  return { sensitive, scope, sensitiveCategories: [...new Set(categories)].sort(),
+    sideEffects: effects.map(effect => ({ effect, grant_status: "separate-grant-required" })) };
 }

@@ -828,6 +828,7 @@ or `wave-plan --online`. The pinned hash binds the original title and body.
 slug. Promotion and wave selection block these briefs with
 `issue-approval-missing-pin` when the pin is absent. Manually authored briefs
 can carry a GitHub issue reference without a source hash.
+Offline `wiki-check` validates structure and local bindings. It permits staged intake awaiting review and grants no admission. The [operator procedure](../skills/delivery-operations/release-train-supervisor/references/contribution-analyst.md#reviewed-admission) covers fresh manual confirmation, revision history and dispatch checks. After integration, `brief-ship` verifies shipment identity and applicable commit and receipt evidence without requiring the source to remain open.
 Source drift invalidates approval until the authorized writer reconciles the pin with a freshly approved revision. External closure requires review before any lane or custody change.
 
 ## Async governance and Hermes supervision

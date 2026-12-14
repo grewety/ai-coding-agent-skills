@@ -1788,7 +1788,9 @@ async function manualSnapshotCases(t) {
   delete process.env.XDG_STATE_HOME;
   if (stateHome !== undefined) t.after(() => { process.env.XDG_STATE_HOME = stateHome; });
   const root = await scratch(t);
-  const records = privateFixtureDirectory(await scratch(t));
+  const xdg = privateFixtureDirectory(await scratch(t));
+  const records = path.join(xdg, "openspec-delivery", "wiki");
+  await mkdir(records, { recursive: true, mode: 0o700 });
   gitIn(root, "init", "-qb", "main");
   boot((await loadWiki("scaffold")).initVault, root);
   const { issueIntake, checkIssueIntakeAdmission } = await loadWiki("wiki-issue-intake");
@@ -1830,6 +1832,16 @@ async function manualSnapshotCases(t) {
   const { data } = note(original);
   assert.equal(data.intake_origin, "external-manual");
   assert.equal(data.evidence_sha256, pin);
+  const { verifyPlanningTransport } = await import("../skills/delivery-operations/release-train-supervisor/scripts/driver-prompt.mjs");
+  const prompt = { change: second, recordsRoot: await scratch(t) };
+  assert.throws(() => verifyPlanningTransport("raw", { ...prompt, brief: data }), /admission context/);
+  process.env.XDG_STATE_HOME = xdg;
+  try {
+    assert.throws(() => verifyPlanningTransport("raw", prompt), /admission context/);
+    assert.deepEqual(checkVault(root, { recordsRoot: records }).filter(row => row.file === relative(second)), []);
+  } finally {
+    delete process.env.XDG_STATE_HOME;
+  }
   assert.equal(data.contributed_commit, undefined);
   assert.equal(checkIssueIntakeAdmission(root, "wiki", data, { recordsRoot: records }), "intake-review-required");
   for (const replacement of ["", "evidence_sha256: invalid"]) {

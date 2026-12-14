@@ -1,3 +1,5 @@
+import { githubDecision, decisionHistory, previewDetails } from "./wiki-issue-intake.mjs";
+export { githubDecision };
 import { mkdirSync, readdirSync, realpathSync, unlinkSync, lstatSync } from "node:fs";
 import { createPublicKey, verify } from "node:crypto";
 import { homedir } from "node:os";
@@ -16,11 +18,11 @@ const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const fields = (value, names) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).length === names.length && names.every(key => Object.hasOwn(value, key));
 
-function requireEvidence(ok, message = "Invalid contribution evidence") {
+export function requireEvidence(ok, message = "Invalid contribution evidence") {
   if (!ok) throw new Error(message);
 }
 
-function canonical(value) {
+export function canonical(value) {
   return JSON.stringify(value, (_, item) => item && typeof item === "object" && !Array.isArray(item) ?
     Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 }
@@ -587,7 +589,7 @@ function runtime(root, project, options) {
 }
 
 export function intakeSignal(brief) {
-  return ["source_issue_sha256", "intake_origin", "evidence_sha256", "analysis_sha256", "reviewed_outcome"]
+  return ["source_issue_sha256", "intake_origin", "evidence_sha256", "analysis_sha256", "reviewed_outcome", "review_revoked"]
     .some(key => Object.hasOwn(brief, key)) ||
     Object.keys(brief).some(key => /^intake[-_]/.test(key)) ||
     [brief.slug, brief.change_id].some(value => typeof value === "string" &&
@@ -607,8 +609,7 @@ export function legacyAbsence(root, project, brief, options) {
   if (!exists(intake) && !exists(path.join(configRoot, "intake-runtime.json"))) return;
   const snapshots = path.join(intake, "snapshots");
   privateRecordsRoot(intake);
-  const { pin } = runtime(root, project, { configRoot, recordsRoot });
-  requireEvidence(pin.recordsRoot === recordsRoot, "Unverified records binding");
+  runtime(root, project, { configRoot, recordsRoot });
   if (!validChangeId(brief.change_id)) return;
   requireEvidence(!exists(path.join(intake, "decisions", brief.change_id + ".json")), "Missing intake markers");
   requireEvidence(exists(snapshots), "Unverified intake inventory");
@@ -656,7 +657,7 @@ function anchor(profile, options) {
   return { auth, verifier, key };
 }
 
-function outcome(brief) {
+export function outcome(brief) {
   const value = decodeAnalysis(Buffer.from(brief.reviewed_outcome ?? ""));
   const names = ["requirements", "criteria", "exclusions", "effects"];
   requireEvidence(fields(value, names) && names.every(key => typeof value[key] === "string" &&
@@ -709,29 +710,6 @@ function signed(key, data, signature) {
     verify(null, Buffer.from(canonical(data)), key, bytes), "Invalid operator signature");
 }
 
-export function githubDecision(context, payload, source, proof) {
-  // Local invocation only relays the pinned live actor's exact directive.
-  const { repository, evidence_sha256, reviewed_brief_sha256, admission_policy_sha256,
-    decision_revision, security_ack, status } = payload;
-  const verb = status === "approved" ? "/wave-admit" : "/hold";
-  const directive = verb + " evidence=" + evidence_sha256 + " brief=" + reviewed_brief_sha256 +
-    " policy=" + admission_policy_sha256 + " rev=" + decision_revision +
-    (security_ack.required ? " security-ack=" + security_ack.paths_sha256 : "");
-  const rows = source.comments.filter(row => row.body === directive);
-  const row = rows[0];
-  const actor = context.auth.operator_id;
-  requireEvidence(rows.length === 1 && positive(row.id) && row.user?.login?.toLowerCase() === actor &&
-    parseTrustedApprovers(context.profile).get(row.user.id) === actor &&
-    ["OWNER", "MEMBER", "COLLABORATOR"].includes(row.author_association) &&
-    row.issue_url?.toLowerCase() === "https://api.github.com/repos/" + repository + "/issues/" + source.snapshot.number &&
-    row.created_at === row.updated_at && Date.parse(row.created_at) >= source.latest, "Unverified /wave-admit or /hold");
-  const observed = { repository, issue_number: source.snapshot.number, kind: "comment",
-    id: row.id, body_sha256: sha256Hex(row.body) };
-  if (proof) requireEvidence(canonical(proof) === canonical(observed) && payload.decided_at === row.created_at,
-    "Changed GitHub proof");
-  return { proof: observed, decided_at: row.created_at };
-}
-
 function verifyDecision(context, payload, proof, source, options) {
   const { auth, key, verifier } = context;
   if (auth.method === "github-approver") {
@@ -748,25 +726,30 @@ function verifyDecision(context, payload, proof, source, options) {
     const dir = path.join(options.configRoot, "gateway-ledger");
     privateRecordsRoot(dir);
     const entry = readPrivateJson(path.join(dir, proof.ledger_ref + ".json"), outputLimit);
+    requireEvidence(entry?.channel_binding === key.channelBinding &&
+      entry.responder_binding === key.responderBinding, "Invalid gateway pairing");
     signed(verifier, { proof, payload_sha256: digestOf(payload) }, entry.signature);
   }
 }
 
-function recordState(context, options) {
+export function recordState(context, options, advancing = false) {
   const { change_id } = context.tuple;
   const dir = path.join(options.recordsRoot, "intake", "decisions");
   const file = path.join(dir, change_id + ".json");
   const ledger = path.join(options.configRoot, "decision-" + change_id + ".json");
   const last = readPrivateJson(ledger, maximum);
-  if (!exists(dir) && !last) return { file, ledger };
+  if (advancing && last) requireEvidence(last.revision < Number.MAX_SAFE_INTEGER, "Decision revision overflow");
+  const history = decisionHistory(ledger, last);
+  if (!exists(dir) && !last) return { file, ledger, history };
   privateRecordsRoot(dir);
   const bytes = readBytes(file, maximum, { missing: true });
-  if (!last && !bytes) return { file, ledger };
+  if (!last && !bytes) return { file, ledger, history };
   requireEvidence(bytes && last?.digest === sha256Hex(bytes), "Decision revision or proof changed");
   const record = JSON.parse(bytes.toString("utf8"));
   requireEvidence(encode(record).bytes.equals(bytes) && positive(record.decision_revision) &&
-    record.decision_revision === last.revision && record.change_id === change_id, "Invalid decision revision");
-  return { file, ledger, last, record };
+    record.decision_revision === last.revision && record.change_id === change_id &&
+    record.status === last.status && record.decided_at === last.decided_at, "Invalid decision revision");
+  return { file, ledger, last, record, history };
 }
 
 function decisionPayload(context, revision, time, status, acknowledged) {
@@ -795,7 +778,7 @@ export function readAdmission(context, source, options) {
 }
 
 export function operatorDecision(context, source, options) {
-  const state = recordState(context, options);
+  const state = recordState(context, options, true);
   const { record, file, ledger } = state;
   const revision = (record?.decision_revision ?? 0) + 1;
   const status = options.revoke ? "revoked" : "approved";
@@ -807,7 +790,7 @@ export function operatorDecision(context, source, options) {
   const time = options.decidedAt ?? new Date().toISOString();
   const payload = decisionPayload(context, revision, time, status, context.paths.required);
   if (options.preview) {
-    return { payload, canonical: canonical(payload), sensitive: context.sensitive, scope: context.scope,
+    return { payload, canonical: canonical(payload), ...previewDetails(context),
       outcome: context.reviewed, revision: source.snapshot.head ?? context.tuple.evidence_sha256 };
   }
   const writer = writers.get(context);
@@ -821,7 +804,7 @@ export function operatorDecision(context, source, options) {
   "Interactive operator required");
   requireEvidence(Boolean(options.approve) !== Boolean(options.revoke) && (options.approve || record?.status === "approved"),
     "Expected approval or revocation of an approved decision");
-  requireEvidence(options.revoke || Boolean(options.securityAck) === context.paths.required, "Check security acknowledgment");
+  requireEvidence(Boolean(options.securityAck) === (!options.revoke && context.paths.required), "Check security acknowledgment");
   let proof = options.proof;
   if (context.auth.method === "github-approver") {
     const live = githubDecision(context, payload, source);
@@ -835,9 +818,11 @@ export function operatorDecision(context, source, options) {
   directory(options, true, "decisions");
   return withPrivateRecordUpdate(file, () => {
     requireEvidence(recordState(context, options).last?.digest === state.last?.digest, "Concurrent decision");
-    const high = encode({ revision, digest: sha256Hex(bytes), prints: context.prints }).bytes;
+    const history = state.history({ revision, digest: sha256Hex(bytes), status, decided_at: payload.decided_at,
+      tuple: context.tuple, prints: context.prints });
+    publishBytes(history.file, history.next, { replace: Boolean(record) });
     publishBytes(file, bytes, { replace: Boolean(record) });
-    publishBytes(ledger, high, { replace: Boolean(record) });
+    publishBytes(ledger, history.high, { replace: Boolean(record) });
     requireEvidence(recordState(context, options).last.digest === sha256Hex(bytes), "Decision readback failed");
     return { status, revision };
   });
