@@ -62,6 +62,7 @@ function checkWorkflowActions(source, workflowPath) {
 
   const workflow = document.toJS();
   assertMapping(workflow, workflowPath);
+  assert.doesNotMatch(JSON.stringify(workflow), /NPM_TOKEN|NODE_AUTH_TOKEN/i, workflowPath + ": npm tokens are forbidden");
   const jobs = readKeyword(workflow, "jobs", workflowPath);
   assertMapping(jobs, `${workflowPath}: jobs`);
   for (const [jobId, job] of Object.entries(jobs)) {
@@ -75,6 +76,9 @@ function checkWorkflowActions(source, workflowPath) {
     for (const [index, step] of steps.entries()) {
       const stepLocation = `${location}.steps[${index}]`;
       assertMapping(step, stepLocation);
+      assert.doesNotMatch(step.run ?? "",
+        /\b(?:npm|Invoke-TimedNpm)\s+ci\b(?![ \t]+--ignore-scripts[ \t]*$)/im,
+        stepLocation + ": use npm ci --ignore-scripts");
       checkReference(document, [...jobKeys, "steps", index], step, stepLocation);
     }
   }
@@ -94,7 +98,7 @@ async function checkWorkflowDirectory(directory) {
   }
 }
 
-test("all workflow files pin external references and disable checkout persistence and Node caching", async () => {
+test("all workflow files enforce action pins, checkout, cache and npm safeguards", async () => {
   await checkWorkflowDirectory(fileURLToPath(new URL("../.github/workflows/", import.meta.url)));
 });
 
@@ -292,14 +296,14 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     assert.equal(setupNode?.with["node-version"], 22);
   }
   assert.deepEqual(native.steps.filter(({ run }) => run?.startsWith("npm ")), [
-    { run: "npm ci" },
+    { run: "npm ci --ignore-scripts" },
     { if: "matrix.total_shards == 1", run: "npm test" },
     { if: "matrix.total_shards > 1", run: "npm run test:shard -- --shard ${{ matrix.shard }}/${{ matrix.total_shards }}" },
     { run: "npm run build" },
   ]);
   assert.equal(fast["runs-on"], "ubuntu-latest");
   assert.deepEqual(fast.steps.flatMap(({ run }) => run?.trimEnd().split("\n") ?? []), [
-    "npm ci",
+    "npm ci --ignore-scripts",
     'npm install --prefix "$RUNNER_TEMP/ci-openspec" --no-save --ignore-scripts @fission-ai/openspec@2.4.1',
     'test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.4.1',
     '"$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" validate --all --strict',
@@ -347,6 +351,7 @@ test("Pages deploys only the read-only main build's artifact on push or dispatch
   assert.equal(build.if,
     "${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || needs.check_dispatch.result == 'success') }}");
   const dispatchGuard = checkDispatch.steps[0];
+  assert.ok(jobs.build.steps.some(({ run }) => run === "npm ci --ignore-scripts"));
   const [guard, checkout] = jobs.build.steps;
   assert.equal(dispatchGuard.run, guard.run);
   assert.equal(checkout.with.ref, "${{ github.sha }}");
@@ -418,7 +423,7 @@ test("versioned release checks protection, event identity and actual Git ancestr
   });
   assert.equal(commitGuard.id, "verified");
   assert.deepEqual(commitGuard.env, { REF_PROTECTED: "${{ github.ref_protected }}" });
-  assert.equal(verify.steps.findIndex(({ run }) => run === "npm ci"), 4);
+  assert.equal(verify.steps.findIndex(({ run }) => run === "npm ci --ignore-scripts"), 4);
 
   const cwd = await mkdtemp(path.join(tmpdir(), "release-ancestry-"));
   t.after(() => rm(cwd, removeTempDirOptions));
@@ -742,6 +747,17 @@ function checkoutFixture({ ref = fixtureSha, comment = " # v6", inputs = "\n    
       - uses: actions/checkout@${ref}${comment}${inputs}
 `;
 }
+
+test("workflow checks reject unsafe installs and stored npm credentials", () => {
+  for (const run of ["npm ci", "run_timed npm ci", "Invoke-TimedNpm ci", "npm ci --ignore-scripts=false"]) {
+    assert.throws(() => checkWorkflowActions(JSON.stringify({ jobs: { build: { steps: [{ run }] } } }), "fixture.yml"),
+      /use npm ci --ignore-scripts/);
+  }
+  for (const value of ["secrets.NPM_TOKEN", "NODE_AUTH_TOKEN"]) {
+    assert.throws(() => checkWorkflowActions(JSON.stringify({ env: { AUTH: value }, jobs: {} }), "fixture.yml"),
+      /npm tokens are forbidden/);
+  }
+});
 
 test("workflow check accepts an explicitly configured SHA-pinned checkout", () => {
   checkWorkflowActions(checkoutFixture(), "fixture.yml");

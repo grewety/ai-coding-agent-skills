@@ -236,7 +236,7 @@ jobs:
             return "$status"
           }
 
-          run_timed npm ci
+          run_timed npm ci --ignore-scripts
           if [[ "$TOTAL_SHARDS" == 1 ]]; then
             run_timed npm test
           else
@@ -260,7 +260,7 @@ jobs:
             if ($status -ne 0) { exit $status }
           }
 
-          Invoke-TimedNpm ci
+          Invoke-TimedNpm ci --ignore-scripts
           if ($env:TOTAL_SHARDS -eq '1') {
             Invoke-TimedNpm test
           } else {

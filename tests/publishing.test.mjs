@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -94,7 +94,7 @@ test("the release workflow preserves least privilege across verification and pub
   assert.equal(native.strategy.matrix, "${{ fromJSON(needs.classify.outputs.matrix) }}");
   assert.equal(native["runs-on"], "${{ matrix.os }}");
   assert.match(native.steps[0].run, /core\.autocrlf false[\s\S]*core\.longpaths true/);
-  for (const command of ["npm ci", "npm test", "npm run test:shard -- --shard ${{ matrix.shard }}/${{ matrix.total_shards }}", "npm run build"]) {
+  for (const command of ["npm ci --ignore-scripts", "npm test", "npm run test:shard -- --shard ${{ matrix.shard }}/${{ matrix.total_shards }}", "npm run build"]) {
     assert.ok(native.steps.some(({ run }) => run === command), `missing verify-native step: ${command}`);
   }
   assert.equal(ci.jobs.verify.name, "verify");
@@ -114,19 +114,14 @@ test("the release workflow preserves least privilege across verification and pub
   assert.equal(runnerFor(upstream, "refs/tags/main"), "ubuntu-latest");
   assert.equal(pages.jobs.deploy["runs-on"], "ubuntu-latest");
   assert.deepEqual(pages.jobs.deploy.permissions, { pages: "write", "id-token": "write" });
-  const { verify, "github-release": github, "npm-oidc": oidc, "npm-token": token } = release.jobs;
-  assert.deepEqual(Object.keys(release.jobs).sort(), ["github-release", "npm-oidc", "npm-token", "verify"]);
+  const { verify, "github-release": github, "npm-oidc": oidc } = release.jobs;
+  assert.deepEqual(Object.keys(release.jobs).sort(), ["github-release", "npm-oidc", "verify"]);
   assert.equal(verify.permissions, undefined);
   assert.deepEqual(github.permissions, { contents: "write" });
   assert.deepEqual(oidc.permissions, { contents: "read", "id-token": "write" });
-  assert.deepEqual(token.permissions, { contents: "read" });
-  for (const job of [github, oidc, token]) assert.equal(job.needs, "verify");
+  for (const job of [github, oidc]) assert.equal(job.needs, "verify");
   assert.equal(oidc.if, "vars.DELIVERY_WIKI_NPM_MODE == 'oidc'");
-  assert.equal(token.if, "vars.DELIVERY_WIKI_NPM_MODE == 'token'");
-  assert.doesNotMatch(JSON.stringify(oidc), /NPM_TOKEN|NODE_AUTH_TOKEN/);
-  assert.match(JSON.stringify(token), /secrets\.NPM_TOKEN/);
-  assert.match(token.steps.at(-1).run, /NPM_TOKEN is missing/);
-  for (const job of [github, oidc, token]) {
+  for (const job of [github, oidc]) {
     assert.equal(job.steps.at(-2).name, "Require the verified tag target");
     assert.equal(job.steps.at(-2).run, github.steps.at(-2).run);
   }
@@ -160,21 +155,4 @@ test("the publishing tag guards reject wrong ref types, malformed tags and moved
   assert.equal(await execute(mockRemote, { ...env, MOCK_TAGS: `${commit}\trefs/tags/v1.2.3` }), 0);
   assert.equal(await execute(mockRemote, { ...env, MOCK_TAGS: `${tagObject}\trefs/tags/v1.2.3\n${commit}\trefs/tags/v1.2.3^{}` }), 0);
   assert.equal(await execute(mockRemote, { ...env, MOCK_TAGS: `${commit}\trefs/tags/v1.2.3\n${moved}\trefs/tags/v1.2.3^{}` }), 1);
-});
-
-test("the explicit token publishing step reports a missing secret without invoking npm", {skip: process.platform !== "linux"}, async (t) => {
-  const { jobs } = parse(await readFile(path.join(root, ".github/workflows/release.yml"), "utf8"));
-  const scratch = await mkdtemp(path.join(os.tmpdir(), "wiki-token-fixture-"));
-  t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
-  const { stdout } = await execFileAsync("sh", ["-c", "command -v bash"]);
-  const marker = path.join(scratch, "npm-called");
-  await writeFile(path.join(scratch, "npm"), '#!/bin/sh\nprintf "called\\n" >> "$NPM_CALLS"\n', { mode: 0o700 });
-  await assert.rejects(() => execFileAsync(stdout.trim(), ["-e", "-o", "pipefail", "-c", jobs["npm-token"].steps.at(-1).run], {
-    cwd: scratch, env: { PATH: scratch, NODE_AUTH_TOKEN: "", NPM_CALLS: marker },
-  }), (error) => {
-    assert.equal(error.code, 1);
-    assert.match(error.stdout, /Token publishing is selected, but NPM_TOKEN is missing/);
-    return true;
-  });
-  await assert.rejects(() => lstat(marker), { code: "ENOENT" });
 });
