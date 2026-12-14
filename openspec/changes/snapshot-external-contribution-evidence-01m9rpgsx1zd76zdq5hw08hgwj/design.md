@@ -34,7 +34,7 @@ Accept explicit comment IDs qualified by kind and verify ownership against the s
 
 ### Distribution and verification
 
-Keep flag routing in wiki.mjs and classification in wiki-issue-intake.mjs. Share canonicalization, manual checks and storage in the sole new wiki-contribution-intake.mjs module. Register it in wiki-runtime.mjs runtimeNames and scaffold.mjs scriptNames, retaining historical inventories and upgrade checks. Synchronize help, skill, npm CLI, bundle, starter, contracts and operator docs. Keep delivery-wiki unchanged at 35,995 bytes. Verify the wiki inventory grows from 39 to at most 40 files and measure each script, especially wiki.mjs at 44,071 baseline bytes.
+Keep flag routing in wiki.mjs and classification in wiki-issue-intake.mjs. Share canonicalization, manual checks and storage in the sole new wiki-contribution-intake.mjs module. Register it once in wiki-runtime.mjs, which defines both scriptNames and runtimeNames. scaffold-paths.mjs re-exports these inventories and scaffold.mjs imports them. Retain historical inventories and upgrade checks. Synchronize help, skill, npm CLI, bundle, starter, contracts and operator docs. Keep delivery-wiki unchanged at 35,995 bytes. Verify the wiki inventory grows from 39 to at most 40 files and measure each script, especially wiki.mjs at 44,071 baseline bytes.
 
 Extend tests/wiki-issue-intake.mjs through its existing tests/delivery-operations-briefs.test.mjs import. Use synthetic provider responses, isolated private roots and fixed clocks. Assert request lists and zero attachment or fork calls, refusal before writes, byte-stable replay and shared retention. Exercise existing packaging and documentation suites without adding a shard entry.
 

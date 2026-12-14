@@ -530,6 +530,11 @@ function checkBriefs(project, markdown, today, staleDays, findings, target) {
 }
 
 function validateBrief(file, project, parts, data, today, staleDays, findings) {
+  if ((Object.hasOwn(data, "intake_origin") || Object.hasOwn(data, "evidence_sha256")) &&
+      (typeof data.evidence_sha256 !== "string" || !issueBodyHashPattern.test(data.evidence_sha256) ||
+       (Object.hasOwn(data, "intake_origin") && !["external-manual", "github-pr"].includes(data.intake_origin)))) {
+    findings.push(fail(file, 1, "evidence-sha256", "External intake requires a known origin and valid evidence_sha256"));
+  }
   const hasPin = Object.hasOwn(data, "source_issue_sha256");
   if (!hasPin && parts.length === 2 && lanes.includes(parts[0]) && isIntakeBriefSlug(data.slug)) {
     findings.push(fail(file, 1, "source-issue-sha256", "Intake briefs require source_issue_sha256"));

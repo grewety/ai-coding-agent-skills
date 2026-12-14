@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.36.0, wiki sync
-  is 1.29.0, and Supervisor is 1.21.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.37.0, wiki sync
+  is 1.30.0, and Supervisor is 1.21.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -855,3 +855,13 @@ Follow the [fork tutorial](../docs-lab/multi-repo/zero-footprint-fork-contributi
 The handoff is Now → `briefs/contributed/` → Shipped. Start from the verified upstream revision. Publish to origin and target the upstream PR only with separate grants. Pass `--merge-authority external` to the read-only PR snapshot. Require local gates and independent review on the exact open non-draft head and verify both repositories and target branch. Pending workflows and maintainer waits are eligible. Failed required checks block handoff. Skip Refinery and retire active timers only after the writer verifies the move.
 
 Keep one filename. Record upstream_pr, contributed_commit and contributed_date. Online doctor and reconcile inspect target CI and the exact submitted head. Feedback, rebase or a failed required check returns work to Now. Park closed unmerged or superseded work. Keep the PR URL and clear the submission stamp on exit. Only verified integration, receipt and archive permit shipment and dependency release. Stop when squash or rebase prevents custody verification.
+
+## External contribution evidence
+
+Set `RECORDS_ROOT` to an existing absolute, owner-private directory outside Git. Intake and brief creation accept `--records-root <dir>` as an override. Keep the same root available through the environment for admission and wave planning. Authorized writes bind `evidence_sha256` to private canonical UTF-8 JSON under `intake/snapshots/<sha256>.json`. Keep the adjacent reference records private. The digest excludes observation time, change ID and lane.
+
+`node scripts/wiki.mjs issue-intake --project <name> --online --json` reads public issues only. Add `--pr 42` for one PR or `--include-prs` for both. Repeat `--comment 42:issue:17` or `--comment 42:review:23` to select discussion by target, kind and ID. Approval still examines all issue commands and holds. PR evidence includes base, head, merge base and a digest of the effective file changes. Links and images yield only type and target digest. Incomplete pages, uncertain identities, changed pins, more than 300 files, unproven completeness at 300 or more than 256 KiB of canonical evidence block capture. No checkout, attachment fetch, installation or execution is authorized.
+
+For a manual preview use `node scripts/wiki.mjs issue-intake --project <name> --manual --source-origin external-manual --source-ref report-42 --evidence-file <snapshot.json>`. Supply a JSON object with `schema_version` 1, `kind` equal to `manual`, matching `source_ref` and the lowercase SHA-256 of the transferred body in `body_sha256`. Use a short opaque reference without secrets. Replace the file option with `--evidence-sha256 <hex>` to reuse verified private evidence. Manual intake excludes online and replay modes. Only authorized `--write` creates intake briefs. PRs and manual transfers enter Later for review. Only live issue approval can select Next. The same origin, reference and evidence options on `brief-new` immediately create a Later or Parked brief. Ordinary briefs require no evidence. Inbound evidence grants no outbound PR authority.
+
+Only with separate pruning authority run `node scripts/wiki.mjs issue-intake --project <name> --prune-evidence --write`. This removes private objects and their bindings only when all references have verified shipment on the vault's protected `origin/main` for at least seven days. Active, uncertain and cross-project references retain the object. Preserve orphaned records for reconciliation.

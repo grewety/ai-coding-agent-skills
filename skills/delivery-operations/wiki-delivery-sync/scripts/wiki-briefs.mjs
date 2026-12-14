@@ -9,6 +9,7 @@ import {
 import { configFields, nodeInfo, parseConfig, projectSettings, readBindings, readConfig, readConfigSource, safeTarget } from "./scaffold-paths.mjs";
 import { claimProjectConfigured, checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
 import { prepareTransition } from "./wiki-transition.mjs";
+import { manualKeys, manualEvidence, storeEvidence } from "./wiki-contribution-intake.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
 
 function verifyCustody(root, values, owner, options) {
@@ -64,6 +65,7 @@ export function briefNew(root, values, { fixture, mint = generateChangeId } = {}
   if (!values.slug) {
     throw new Error('Missing --slug.\nHint: run "node scripts/wiki.mjs brief-new --help" for an example.');
   }
+  const evidence = manualKeys.some(key => Object.hasOwn(values, key)) ? manualEvidence(values) : null;
   const changeId = mint(values.slug);
   const destination = activeBriefPath(root, project, lane, changeId);
   if (existsSync(destination)) throw new Error(`Brief already exists: ${changeId}`);
@@ -74,6 +76,11 @@ export function briefNew(root, values, { fixture, mint = generateChangeId } = {}
     text = upsertField(text, "depends_on", "none");
   }
   const commit = prepareTransition(root, values, [destination], `wiki: create ${changeId}`, null, fixture);
+  if (evidence) {
+    text = upsertField(text, "intake_origin", "external-manual");
+    text = upsertField(text, "evidence_sha256", evidence.digest);
+    storeEvidence(values)(evidence, root, project, changeId);
+  }
   const written = atomicWrite(destination, text,
     { createOnly: true, captureIdentity: Boolean(commit) });
   commit?.(written);

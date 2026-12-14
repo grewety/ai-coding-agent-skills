@@ -562,7 +562,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.36\.0/);
+      assert.match(source, /1\.37\.0/);
       assert.match(source, /Supervisor is 1\.21\.1/);
     }
   }
@@ -973,7 +973,7 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
     "decisions/index.md", "runbooks/index.md", "runbooks/adapters/README.md", "projects/wiki/PROJECT.md",
     "projects/wiki/TRAIN.md", "docs/getting-started.md", ".githooks/pre-commit", "assets/pre-commit", "logs/.gitkeep",
     ...["now", "next", "later", "parked", "contributed", "shipped"].map((lane) => `projects/wiki/briefs/${lane}/.gitkeep`),
-    ...["bootstrap", "lib", "record-io", "scaffold", "scaffold-paths", "session-rotation", "wiki", "wiki-briefs", "wiki-check", "wiki-claims",
+    ...["bootstrap", "lib", "record-io", "scaffold", "scaffold-paths", "session-rotation", "wiki", "wiki-briefs", "wiki-check", "wiki-claims", "wiki-contribution-intake",
       "wiki-env-probe", "wiki-heartbeat", "wiki-help", "wiki-issue-intake", "wiki-overlap", "wiki-portfolio", "wiki-publication-evidence", "wiki-runtime", "wiki-transition", "wiki-wave",
       "wiki-wave-recap"].map((script) => `scripts/${script}.mjs`),
   ].sort();

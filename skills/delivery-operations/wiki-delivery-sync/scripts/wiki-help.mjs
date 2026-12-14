@@ -124,8 +124,13 @@ ${memoryGuide}
 
 export const subcommandHelp = {
   "issue-intake": `Usage:
-  node scripts/wiki.mjs issue-intake --project <name> [--online | --input <json-file>] [--write] [--max-proposals <n>] [--json] [--root <dir>]
+  node scripts/wiki.mjs issue-intake --project <name> [--online [--pr <number> | --include-prs] | --input <json-file> | --manual | --prune-evidence] [--records-root <dir>] [--write] [--max-proposals <n>] [--json] [--root <dir>]
 
+For selected comments repeat --comment <number>:issue:<id> or --comment <number>:review:<id>.
+--manual requires --source-origin external-manual --source-ref <ref> and either
+--evidence-file <snapshot.json> or --evidence-sha256 <hex>. Preview unless --write.
+--prune-evidence --write removes only verified seven-day shipped private snapshots.
+Use an absolute private --records-root outside Git or set RECORDS_ROOT.
 Offline and read-only by default. --input replays issue snapshots. --online reads GitHub.
 --write creates at most five missing briefs by default. Only live approval can create Next briefs.
 `,
@@ -164,7 +169,7 @@ Preview initialization before writing. Existing conflicting files require reconc
 Preview offline. Use --replace-runtime on both steps to install verified runtime changes. Otherwise reconcile manually and preview again.
 Establishing a legacy baseline requires its own preview and confirmation.`,
   "brief-new": `Usage:
-  node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked|contributed> [--upstream-pr URL --contributed-date YYYY-MM-DD --contributed-commit SHA] [--owner <handle>] [--commit [--message <text>]] [--root <dir>]
+  node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked|contributed> [--records-root <dir>] [--source-origin external-manual --source-ref <ref> (--evidence-file <path> | --evidence-sha256 <hex>)] [--upstream-pr URL --contributed-date YYYY-MM-DD --contributed-commit SHA] [--owner <handle>] [--commit [--message <text>]] [--root <dir>]
 
 Description:
   Mint a new brief with an invariant <slug>-<ulid> filename in briefs/<lane>/.
@@ -361,6 +366,15 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
       ...portfolioArgs,
       ...observationArgs,
       input: { type: "string" },
+      manual: { type: "boolean" },
+      "source-origin": { type: "string" },
+      "source-ref": { type: "string" },
+      "evidence-file": { type: "string" },
+      "evidence-sha256": { type: "string" },
+      pr: { type: "string" },
+      "include-prs": { type: "boolean" },
+      comment: { type: "string", multiple: true },
+      "prune-evidence": { type: "boolean" },
       root: { type: "string" },
       project: { type: "string" },
       repository: { type: "string" },

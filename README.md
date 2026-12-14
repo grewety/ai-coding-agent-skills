@@ -78,7 +78,9 @@ See [host-specific requests](docs/standalone-orchestration.md) for Codex and mar
 
 For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), set `merge_authority: external` and `upstream_repository`. Move reviewed PRs from Now to `briefs/contributed/` while maintainers decide. Only verified shipment releases dependencies. OpenSpec Delivery 1.29.0 in `openspec-development` 1.29.0 supports `--integration-mode external-upstream` with a separate store for [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions).
 
-The `delivery-operations` bundle is 1.36.0, wiki sync is 1.29.0, and Supervisor is 1.21.1. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+For [private evidence snapshots](docs/delivery-operations.md#external-contribution-evidence), preview issues by default and opt into inbound PRs explicitly.
+
+The `delivery-operations` bundle is 1.37.0, wiki sync is 1.30.0, and Supervisor is 1.21.1. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
 ## Start a delivery wiki
 

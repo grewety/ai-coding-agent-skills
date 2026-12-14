@@ -62,6 +62,7 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 - With `merge_authority: external`, Supervisor targets verified upstream from fork without Refinery. Track reviewed submissions in `briefs/contributed/` until feedback, closure or verified integration, receipt and archive. Preserve operator defaults and offline reads.
 - Wiki owns roster-backed leases on its verified append-only GitHub ledger. Separate [lease custody](docs/delivery-operations.md#claim-and-renew-wiki-briefs) from Supervisor wave dispatch and worktree ownership records and grants. Recheck custody and dependencies before each authorized publication.
 - Separate portable wiki bootstrap baseline provenance from runtime ownership and vault writes from target writes. Keep upgrade previews offline. Require fresh previews for adoption and runtime replacement, separate preview and explicit confirmation for legacy establishment. Preserve unmanaged files.
+- Wiki owns bounded metadata-only external intake. Keep evidence private and preserve live issue approval checks.
 - Wiki owns scaffold and bootstrap. Verify hosted ZIPs before extraction or execution. Ship canonical bytes in npm tarball. Include every imported runtime module in starter and installed ownership manifest. Retain supported historical inventories. Separate scoped version-tag verification and publishing jobs per [distribution](docs/delivery-operations.md).
 - Keep wiki doctor Git/GitHub and partial-clone baseline checks local by default. Reject links in supplied and Git-reported paths before comparing native canonical roots.
 - Read-only wiki planner recommends next briefs and separates later observations. Require fresh evidence, explicit confirmation and applicable phase grants before Supervisor dispatch.
@@ -101,7 +102,7 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 - For OpenSpec Delivery, Autonomous Implementation Review and Wiki Delivery Sync scripts, warn at 46,000 bytes and fail above 50,000 bytes. Use uniform two-space indentation across all skill scripts. Never pack lines or use ad hoc whitespace or indentation tricks solely to meet byte caps.
 - Current distribution versions are OpenSpec Delivery 1.29.0 in `openspec-development` 1.29.0 and Autonomous Implementation Review 0.38.25 in `autonomous-orchestration` 1.28.25.
 - Keep the optional reviewer package at 45 packaged files or fewer. Keep shared delivery helpers byte-identical across packages.
-- Keep wiki delivery sync 1.29.0 in delivery-operations 1.36.0 at 42 packaged files or fewer. Keep the projected delivery wiki spec at 36,000 bytes or fewer and release train supervision spec at 34,000 bytes or fewer.
+- Keep wiki delivery sync 1.30.0 in delivery-operations 1.37.0 at 42 packaged files or fewer. Keep the projected delivery wiki spec at 36,000 bytes or fewer and release train supervision spec at 34,000 bytes or fewer.
 - Operational documentation states the supported SDLC, its execution boundaries, and the companion skills. It does not infer that another project has adopted this workflow from installation.
 
 ## Verification
