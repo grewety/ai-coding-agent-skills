@@ -6,7 +6,7 @@ change: snapshot-external-contribution-evidence-01m9rpgsx1zd76zdq5hw08hgwj
 
 ## 1. Local outcome
 
-- [ ] 1.1 Deliver independently verified external contribution intake with all three outcomes below.
+- [x] 1.1 Deliver independently verified external contribution intake with all three outcomes below.
 
   1. **Private storage and replay** — Deduplicate canonical snapshots across changes and lanes. Retain shared evidence until every reference has verified shipment at least seven days earlier.
   2. **Bounded intake** — Verify declared manual origin, opt-in PR comparisons and selected comments. Preserve issue approvals and holds. Hold uncertain, changed, incomplete or oversized evidence.
