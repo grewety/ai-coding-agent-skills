@@ -6,7 +6,7 @@ change: wave-drift-d1db5355777aa2edd891-01m9rxjq00j96zjfxhg6shmc64
 
 ## 1. Local outcome
 
-- [ ] 1.1 Support digest-bound manual title evidence without changing body-only analysis, synchronize wiki and plugin patch releases with their guides and assertions, and prove the acceptance scenarios through the existing briefs tests, all Goal Contract gates and independent exact-candidate acceptance.
+- [x] 1.1 Support digest-bound manual title evidence without changing body-only analysis, synchronize wiki and plugin patch releases with their guides and assertions, and prove the acceptance scenarios through the existing briefs tests, all Goal Contract gates and independent exact-candidate acceptance.
 
 ## Scope
 
