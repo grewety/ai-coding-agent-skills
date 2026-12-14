@@ -223,17 +223,49 @@ const python = "/usr/bin/python3";
 const engine = "/usr/bin/podman";
 const sandbox = "/usr/bin/bwrap";
 const groupRoot = "/sys/fs/cgroup/contribution-evaluation";
-const binary = provider => provider === "bwrap" ? sandbox : engine;
 const clean = { PATH: "/usr/bin:/bin", LANG: "C" };
 const engineEnv = () => ({ ...clean, HOME: state + "/engine", XDG_RUNTIME_DIR: "/run/user/" + process.getuid() });
 const command = (file, args, env = clean) => execFileSync(file, args, {
   env, cwd: "/", timeout: 5000, maxBuffer: 16777216, stdio: ["ignore", "pipe", "ignore"],
 });
 
+// Only direct module tests supply collaborators. The CLI always uses this closed host binding.
+const native = Object.freeze({
+  policy, state, runtime, mirror, groupRoot, engine, sandbox, engineEnv, command, spawn,
+  evaluator: fileURLToPath(import.meta.url),
+  recordIO: fileURLToPath(new URL("./record-io.mjs", import.meta.url)),
+  platform: process.platform, uid: () => process.getuid(), euid: () => process.geteuid(),
+  machine: () => fs.readFileSync("/etc/machine-id", "utf8").trim(),
+  controllers: () => fs.readFileSync("/sys/fs/cgroup/contribution-evaluation/cgroup.subtree_control", "utf8"),
+  mounts: () => fs.readFileSync("/proc/self/mountinfo", "utf8").split("\n").map(line => line.split(" ")[4]),
+  namespace: ns => fs.readlinkSync("/proc/self/ns/" + ns),
+  entries: fs.readdirSync, stat: fs.lstatSync, verifyPrivateDirectory, resourceGroup,
+});
+
 // Only this trusted, isolated bootstrap runs before the parent releases the signed argv.
 // The runtime is pinned and contains no startup customizations or contribution files.
-const bootstrap = String.raw`
-import os, sys, resource
+export const mountPolicy = String.raw`
+def verify_mounts(lines):
+  work = False
+  for line in lines:
+    pre, post = line.split(" - ", 1)
+    m = pre.split()
+    root, point, kind = m[3], m[4], post.split()[0]
+    writable = "rw" in m[5].split(",")
+    if point == "/work":
+      require(not work and writable and root == "/" and kind == "tmpfs")
+      work = True
+    elif writable:
+      pseudo = root == "/" and point in ("/proc", "/dev", "/dev/pts", "/dev/mqueue") and kind in (
+        "proc", "tmpfs", "devtmpfs", "devpts", "mqueue")
+      device = point in ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty")
+      mask = point.startswith(("/proc/", "/sys/")) and kind == "devtmpfs" and root in ("/null", "/dev/null")
+      require(pseudo or (device and stat.S_ISCHR(os.stat(point).st_mode)) or mask)
+  require(work)
+`;
+
+export const bootstrap = String.raw`
+import os, sys, resource, stat
 def require(value):
   if not value:
     os._exit(125)
@@ -249,12 +281,9 @@ require(os.statvfs("/").f_flag & os.ST_RDONLY)
 require(all(line.split(":")[0].strip() == "lo" for line in open("/proc/net/dev").readlines()[2:]))
 work = os.statvfs("/work")
 require(work.f_blocks * work.f_frsize <= int(sys.argv[1]))
-mounts = [line.split() for line in open("/proc/self/mountinfo")]
-require(any(m[4] == "/work" and m[m.index("-")+1] == "tmpfs" for m in mounts))
-for m in mounts:
-  if "rw" in m[5].split(","):
-    device = m[4] in ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty")
-    require(device or m[m.index("-")+1] in ("tmpfs", "devpts", "proc", "mqueue"))
+${mountPolicy}
+with open("/proc/self/mountinfo") as mounts:
+  verify_mounts(mounts)
 for fd in os.listdir("/proc/self/fd"):
   if int(fd) > 2:
     require(not os.path.exists("/proc/self/fd/" + fd))
@@ -280,7 +309,7 @@ export function providerArgs(g, source, name, namespaces) {
     "--security-opt=no-new-privileges:true", "--network=none", "--read-only", "--read-only-tmpfs=false",
     "--image-volume=ignore", "--entrypoint=" + python, "--volume=" + source + ":/src:ro",
     "--tmpfs=/work:rw,nosuid,nodev,size=" + size, "--workdir=/work", "--cgroups=disabled",
-    "--http-proxy=false", "--no-hosts", "--dns=none", "--log-driver=none", "--unsetenv-all",
+    "--http-proxy=false", "--no-hosts", "--no-hostname", "--dns=none", "--log-driver=none", "--unsetenv-all",
     "--pid=private", "--ipc=private", "--uts=private", "--user=65534:65534", "sha256:" + g.runtime_sha256, ...gate];
 }
 
@@ -289,6 +318,7 @@ export function materialize(head, load, destination) {
   function object(type, oid) {
     check(++count <= 4096, "source-count");
     const data = load(type, oid);
+    check(data.length <= 16777216, "object-limit");
     bytes += data.length;
     check(bytes <= 67108864 && createHash("sha1").update(type + " " + data.length + "\0")
       .update(data).digest("hex") === oid, "object-integrity");
@@ -330,71 +360,78 @@ export function materialize(head, load, destination) {
   visit(tree[1], destination, 0);
 }
 
-function git(...args) {
-  return command("/usr/bin/git", ["--no-pager", "--no-replace-objects", "--git-dir=" + mirror,
+function git(tools, ...args) {
+  const { mirror } = tools;
+  return tools.command("/usr/bin/git", ["--no-pager", "--no-replace-objects", "--git-dir=" + mirror,
     "-c", "safe.directory=" + mirror, ...args], { ...clean, GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_TERMINAL_PROMPT: "0" });
 }
 
-function comparison(site) {
+export function comparison(site, tools = native) {
+  const { policy } = tools;
   const observation = signed(read(policy, "comparison.json"), site.publicKey);
   exact(observation, ["schema_version", "expires_at", "observed_at", "project", "repository",
     "snapshot_sha256", "commit_sha", "merge_base_sha", "base_sha"]);
   const age = Date.now() - Date.parse(observation.observed_at);
   check(age >= 0 && age <= 60000 && Date.parse(observation.expires_at) - Date.now() <= 60000, "stale-source");
-  const head = utf8(git("rev-parse", "--verify", "refs/evaluation/head^{commit}")).trim();
-  const base = utf8(git("rev-parse", "--verify", "refs/evaluation/base^{commit}")).trim();
+  const head = utf8(git(tools, "rev-parse", "--verify", "refs/evaluation/head^{commit}")).trim();
+  const base = utf8(git(tools, "rev-parse", "--verify", "refs/evaluation/base^{commit}")).trim();
   check(/^[0-9a-f]{40}$/.test(head) && /^[0-9a-f]{40}$/.test(base) &&
     observation.commit_sha === head && observation.base_sha === base &&
-    utf8(git("merge-base", "--all", base, head)).trim() === observation.merge_base_sha &&
-    hash(readBytes(policy + "/snapshot.json", 16777216)) === observation.snapshot_sha256, "comparison-drift");
+    utf8(git(tools, "merge-base", "--all", base, head)).trim() === observation.merge_base_sha &&
+    hash(readBytes(path.join(policy, "snapshot.json"), 16777216)) === observation.snapshot_sha256, "comparison-drift");
   return observation;
 }
 
-function sourceObject(type, oid) {
-  return git("cat-file", type, oid);
-}
-
-function trusted(target) {
-  check(fs.realpathSync.native(target) === target, "redirected-trust");
-  for (let cursor = target; ; cursor = path.dirname(cursor)) {
-    const stat = fs.lstatSync(cursor);
-    check(stat.uid === 0 && !(stat.mode & 0o022) && (stat.isDirectory() ||
-      (cursor === target && stat.isFile() && stat.nlink === 1)), "trust-custody");
-    if (cursor === "/") break;
+export function sourceObject(type, oid, tools = native) {
+  try {
+    return git(tools, "cat-file", type, oid);
+  } catch (error) {
+    if (error.code === "ENOBUFS" || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ||
+      /maxBuffer/i.test(error.message)) throw new Hold("object-limit");
+    throw error;
   }
 }
 
-function openSite() {
-  requireLinux(process.platform);
-  check(process.getuid() > 0 && process.getuid() === process.geteuid(), "privileged-host");
-  trusted(state);
-  trusted(policy);
-  trusted(policy + "/operator.pem");
-  trusted(policy + "/provider");
-  trusted(policy + "/establishment");
+function trusted(target, tools) {
+  check(fs.realpathSync.native(target) === target, "redirected-trust");
+  for (let cursor = target; ; cursor = path.dirname(cursor)) {
+    const stat = tools.stat(cursor);
+    check(stat.uid === 0 && !(stat.mode & 0o022) && (stat.isDirectory() ||
+      (cursor === target && stat.isFile() && stat.nlink === 1)), "trust-custody");
+    if (cursor === path.dirname(cursor)) break;
+  }
+}
+
+export function openSite(tools = native) {
+  const { policy, state } = tools;
+  requireLinux(tools.platform);
+  check(tools.uid() > 0 && tools.uid() === tools.euid(), "privileged-host");
+  for (const target of [state, policy, ...["operator.pem", "provider", "establishment"].map(f => path.join(policy, f))]) {
+    trusted(target, tools);
+  }
   const provider = read(policy, "provider").trim();
-  const machine = fs.readFileSync("/etc/machine-id", "utf8").trim();
+  const machine = tools.machine();
   check(/^[0-9a-f]{32}$/.test(machine), "host-identity");
   check(providers.includes(provider), "provider");
   const site = {
-    host: hash(machine + ":" + process.getuid()),
+    host: hash(machine + ":" + tools.uid()),
     establishment: read(policy, "establishment").trim(),
     provider, publicKey: createPublicKey(read(policy, "operator.pem")),
-    anchor: state + "/anchor", history: state + "/history",
+    anchor: path.join(state, "anchor"), history: path.join(state, "history"),
   };
-  for (const dir of [site.anchor, site.history, state + "/scratch"]) verifyPrivateDirectory(dir);
+  for (const dir of [site.anchor, site.history, path.join(state, "scratch")]) tools.verifyPrivateDirectory(dir);
   return site;
 }
 
-function treeDigest(directory) {
+export function treeDigest(directory, tools = native) {
   const digest = createHash("sha256");
   function walk(dir) {
     for (const name of fs.readdirSync(dir).sort()) {
       const file = path.join(dir, name);
-      const stat = fs.lstatSync(file);
+      const stat = tools.stat(file);
       check((stat.isFile() || stat.isDirectory()) && !(stat.mode & 0o6022), "unsafe-tree");
-      if (directory === runtime) check(stat.uid === 0, "runtime-owner");
+      if (directory === tools.runtime) check(stat.uid === 0, "runtime-owner");
       digest.update(JSON.stringify([path.relative(directory, file), stat.mode,
         stat.isFile() ? hash(fs.readFileSync(file)) : null]));
       if (stat.isDirectory()) walk(file);
@@ -404,43 +441,48 @@ function treeDigest(directory) {
   return digest.digest("hex");
 }
 
-function podman(...args) {
-  return utf8(command(engine, args, engineEnv())).trim();
+function podman(tools, ...args) {
+  return utf8(tools.command(tools.engine, args, tools.engineEnv())).trim();
 }
 
-function qualified(site) {
+export function qualified(site, tools = native) {
+  const { policy, state, runtime, mirror, groupRoot, evaluator, recordIO } = tools;
   check(read(policy, "establishment").trim() === site.establishment &&
     read(policy, "provider").trim() === site.provider &&
     hash(createPublicKey(read(policy, "operator.pem")).export({ type: "spki", format: "der" })) ===
       binding(site).key_sha256, "trust-drift");
-  const file = binary(site.provider);
-  for (const target of [file, mirror, policy + "/cleanup", policy + "/qualification.json"]) trusted(target);
+  const file = site.provider === "bwrap" ? tools.sandbox : tools.engine;
+  const cleanup = path.join(policy, "cleanup");
+  for (const target of [file, evaluator, recordIO, mirror, cleanup, path.join(policy, "qualification.json")]) {
+    trusted(target, tools);
+  }
   check(!(fs.statSync(file).mode & 0o6000), "privileged-binary");
   const q = signed(read(policy, "qualification.json"), site.publicKey);
   exact(q, ["schema_version", "expires_at", "host", "provider", "kernel", "runtime_sha256",
-    "binary_sha256", "cleanup_policy_sha256", "probe_sha256", "evaluator_sha256"]);
+    "binary_sha256", "cleanup_policy_sha256", "probe_sha256", "evaluator_sha256", "record_io_sha256"]);
   check(q.host === site.host && q.provider === site.provider && q.kernel === release() &&
     q.binary_sha256 === hash(fs.readFileSync(file)) &&
-    q.evaluator_sha256 === hash(fs.readFileSync(fileURLToPath(import.meta.url))) &&
-    q.cleanup_policy_sha256 === hash(readBytes(policy + "/cleanup", 65536)) &&
+    q.evaluator_sha256 === hash(readBytes(evaluator, 46000)) &&
+    q.record_io_sha256 === hash(readBytes(recordIO, 46000)) &&
+    q.cleanup_policy_sha256 === hash(readBytes(cleanup, 65536)) &&
     sha.test(q.probe_sha256) && sha.test(q.runtime_sha256), "qualification-drift");
-  const probe = readBytes(policy + "/probe.json", 65536);
+  const probe = readBytes(path.join(policy, "probe.json"), 65536);
   check(hash(probe) === q.probe_sha256, "probe-binding");
   const evidence = JSON.parse(utf8(probe));
   for (const field of ["namespaces", "mounts", "credentials", "network", "limits", "interruption", "disposal"]) {
     check(evidence[field] === true, "probe-incomplete");
   }
   check(fs.realpathSync.native(groupRoot) === groupRoot, "delegation-path");
-  const delegated = fs.readFileSync("/sys/fs/cgroup/contribution-evaluation/cgroup.subtree_control", "utf8");
+  const delegated = tools.controllers();
   check(["cpu", "memory", "pids"].every(c => delegated.trim().split(" ").includes(c)), "missing-delegation");
   fs.accessSync(groupRoot, fs.constants.W_OK);
   if (site.provider === "bwrap") {
-    trusted(runtime);
-    check(treeDigest(runtime) === q.runtime_sha256, "runtime-drift");
+    trusted(runtime, tools);
+    check(treeDigest(runtime, tools) === q.runtime_sha256, "runtime-drift");
   } else {
-    verifyPrivateDirectory(state + "/engine");
-    check(podman("info", "--format", "{{.Host.Security.Rootless}}") === "true", "rootless-required");
-    const id = podman("image", "inspect", "--format", "{{.Id}}", "sha256:" + q.runtime_sha256);
+    tools.verifyPrivateDirectory(path.join(state, "engine"));
+    check(podman(tools, "info", "--format", "{{.Host.Security.Rootless}}") === "true", "rootless-required");
+    const id = podman(tools, "image", "inspect", "--format", "{{.Id}}", "sha256:" + q.runtime_sha256);
     check(id.replace(/^sha256:/, "") === q.runtime_sha256, "image-drift");
   }
   return q;
@@ -530,8 +572,8 @@ while True:
       stop(3)
 `;
 
-async function guardedLaunch(g, source, name, group, monitor, releaseGate) {
-  const guard = spawn(python, ["-I", "-S", "-c", watchdog, groupRoot + "/" + name,
+export async function guardedLaunch(g, source, name, group, monitor, releaseGate, tools = native) {
+  const guard = tools.spawn(python, ["-I", "-S", "-c", watchdog, tools.groupRoot + "/" + name,
     String(g.cpu_ms), String(g.elapsed_ms)], { cwd: "/", env: clean, stdio: ["pipe", "pipe", "ignore"] });
   let finished = false;
   guard.stdin.on("error", () => {});
@@ -548,7 +590,7 @@ async function guardedLaunch(g, source, name, group, monitor, releaseGate) {
       guard.stdout.once("data", data => resolve(data.toString() === "1"));
     })]);
     check(armed && !monitor.signal.aborted, "watchdog-unavailable");
-    return await containedProcess(g, source, name, group, monitor, releaseGate);
+    return await containedProcess(g, source, name, group, monitor, releaseGate, tools);
   } finally {
     finished = true;
     guard.stdin.end("D");
@@ -557,15 +599,14 @@ async function guardedLaunch(g, source, name, group, monitor, releaseGate) {
   }
 }
 
-function containedProcess(g, source, name, group, monitor, releaseGate) {
+export function containedProcess(g, source, name, group, monitor, releaseGate, tools = native) {
   // The trusted shell moves itself before exec. All variable inputs are positional arguments.
   const wrapper = 'printf "%s" "$$" > "$1/cgroup.procs" || exit 125; shift; exec "$@"';
   const launcher = g.provider === "bwrap" ? ["/usr/bin/setpriv", "--no-new-privs", sandbox] : [engine];
-  const namespaces = ["user", "mnt", "pid", "ipc", "uts", "net"]
-    .map(ns => fs.readlinkSync("/proc/self/ns/" + ns)).join(",");
-  const child = spawn("/bin/sh", ["-c", wrapper, "evaluation", groupRoot + "/" + name,
+  const namespaces = ["user", "mnt", "pid", "ipc", "uts", "net"].map(tools.namespace).join(",");
+  const child = tools.spawn("/bin/sh", ["-c", wrapper, "evaluation", tools.groupRoot + "/" + name,
     ...launcher, ...providerArgs(g, source, name, namespaces)], {
-    env: g.provider === "bwrap" ? clean : engineEnv(), cwd: "/", stdio: ["pipe", "pipe", "pipe"],
+    env: g.provider === "bwrap" ? clean : tools.engineEnv(), cwd: "/", stdio: ["pipe", "pipe", "pipe"],
   });
   let ready = false, failure, exited = false;
   const marker = Buffer.from("READY\n");
@@ -623,9 +664,9 @@ function containedProcess(g, source, name, group, monitor, releaseGate) {
   });
 }
 
-function removeSource(source) {
+export function removeSource(source, tools = native) {
   const parent = path.dirname(source);
-  const mounts = fs.readFileSync("/proc/self/mountinfo", "utf8").split("\n").map(line => line.split(" ")[4]);
+  const mounts = tools.mounts();
   check(!mounts.some(m => m === source || m.startsWith(source + "/")), "staging-mounted");
   function drop(dir) {
     fs.chmodSync(dir, 0o700);
@@ -635,18 +676,19 @@ function removeSource(source) {
       if (stat.isDirectory()) drop(file);
       else {
         check(stat.isFile() && stat.nlink === 1, "staging-drift");
+        if (process.platform === "win32") fs.chmodSync(file, 0o600);
         fs.unlinkSync(file);
       }
     }
     fs.rmdirSync(dir);
   }
   drop(source);
-  check(!fs.readdirSync(parent).includes(path.basename(source)), "staging-remains");
+  check(!tools.entries(parent).includes(path.basename(source)), "staging-remains");
 }
 
-function containerExists(name) {
+function containerExists(name, tools) {
   try {
-    podman("container", "exists", name);
+    podman(tools, "container", "exists", name);
     return true;
   } catch (error) {
     if (error.status === 1 && !error.signal) return false;
@@ -654,36 +696,35 @@ function containerExists(name) {
   }
 }
 
-function linuxControls(site) {
+export function linuxControls(site, tools = native) {
   let group, source, name, sealed, container = false;
   return {
-    inspect(g) {
-      const proof = qualified(site);
-      const current = comparison(site);
-      if (!source && current.commit_sha === g.commit_sha) materialize(g.commit_sha, sourceObject);
+    inspect() {
+      const proof = qualified(site, tools);
+      const current = comparison(site, tools);
       return { ...current, provider: proof.provider, runtime_sha256: proof.runtime_sha256,
         cleanup_policy_sha256: proof.cleanup_policy_sha256 };
     },
     async prepare(g) {
       name = "evaluation-" + g.run_id;
-      const dir = groupRoot + "/" + name;
+      const dir = path.join(tools.groupRoot, name);
       fs.mkdirSync(dir);
-      group = resourceGroup(dir, g);
+      group = tools.resourceGroup(dir, g);
       group.setup();
-      source = fs.mkdtempSync(state + "/scratch/" + name + "-");
-      materialize(g.commit_sha, sourceObject, source);
+      source = fs.mkdtempSync(path.join(tools.state, "scratch", name + "-"));
+      materialize(g.commit_sha, (type, oid) => sourceObject(type, oid, tools), source);
       fs.chmodSync(source, 0o555);
-      sealed = treeDigest(source);
-      if (g.provider === "podman") check(!containerExists(name), "name-collision");
+      sealed = treeDigest(source, tools);
+      if (g.provider === "podman") check(!containerExists(name, tools), "name-collision");
     },
     launch(g, monitor) {
       container = g.provider === "podman";
       const start = performance.now();
       return guardedLaunch(g, source, name, group, monitor, () => {
-        check(treeDigest(source) === sealed, "staging-drift");
+        check(treeDigest(source, tools) === sealed, "staging-drift");
         inspect(site, g, this);
         check(performance.now() - start < g.elapsed_ms, "elapsed-limit");
-      });
+      }, tools);
     },
     async dispose(g, monitor) {
       let ok = true;
@@ -696,13 +737,13 @@ function linuxControls(site) {
       }
       if (container) {
         try {
-          if (containerExists(name)) podman("rm", "--force", "--time=0", name);
-          if (containerExists(name)) ok = false;
+          if (containerExists(name, tools)) podman(tools, "rm", "--force", "--time=0", name);
+          if (containerExists(name, tools)) ok = false;
         } catch {
           ok = false;
         }
       }
-      if (source && ok) removeSource(source);
+      if (source && ok) removeSource(source, tools);
       return ok;
     },
   };

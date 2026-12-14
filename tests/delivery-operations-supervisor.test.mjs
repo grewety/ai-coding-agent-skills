@@ -5,7 +5,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir, userInfo } from "node:os";
+import { release as osRelease, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -2856,7 +2856,7 @@ async function evaluationHost(t, provider = "bwrap") {
     api.initialize(site, init);
     site.establishment = digest(init);
   };
-  return { api, site, init, controls, launches, run, grant, initialize };
+  return { api, site, init, controls, launches, run, grant, initialize, signRecord };
 }
 
 fixtureTest("evaluation ledger requires setup, excludes concurrent replay and detects deleted history", async t => {
@@ -2896,7 +2896,8 @@ fixtureTest("evaluation binds both providers and never falls back to host execut
         ["--ro-bind", "/fixture/source", "/src"]);
     } else {
       for (const flag of ["--pull=never", "--cap-drop=ALL", "--read-only", "--security-opt=no-new-privileges:true",
-        "--network=none", "--image-volume=ignore", "--entrypoint=/usr/bin/python3", "--volume=/fixture/source:/src:ro"]) {
+        "--network=none", "--no-hosts", "--no-hostname", "--dns=none", "--image-volume=ignore",
+        "--entrypoint=/usr/bin/python3", "--volume=/fixture/source:/src:ro"]) {
         assert.ok(args.includes(flag), flag);
       }
     }
@@ -2978,6 +2979,7 @@ fixtureTest("evaluation source materialization verifies git objects and rejects 
   for (const tree of [leaf(".git"), leaf(".."), leaf("link", "120000"), leaf("module", "160000"),
     Buffer.concat([leaf("File"), leaf("file")])]) assert.throws(() => checkout(tree));
   assert.throws(() => checkout(leaf("source"), Buffer.from("changed")));
+  assert.throws(() => checkout(leaf("source"), Buffer.alloc(16777217)), /object-limit/);
 });
 
 fixtureTest("evaluation delegates CPU, swap, memory and PID limits before accepting a gate", {
@@ -2998,4 +3000,266 @@ fixtureTest("evaluation delegates CPU, swap, memory and PID limits before accept
   assert.throws(() => group.attest(), /resource-drift/);
   group.kill();
   assert.equal(await read(dir, "cgroup.kill"), "1");
+});
+
+fixtureTest("evaluation bootstrap checks live proc inputs and rejects writable file binds", {
+  skip: process.platform !== "linux" ? "Linux kernel-namespace fixture requires Linux" : false,
+}, async () => {
+  const { bootstrap } = await loadSupervisor("evaluate-contribution");
+  // Exercise the real gate without requiring a delegated mount namespace on CI.
+  const setup = String.raw`
+import builtins, io, os, sys, types
+original = builtins.open
+def fixture_open(file, *args, **kwargs):
+  if file == "/proc/self/status":
+    rows = original(file).readlines()
+    assert any(line.startswith("NoNewPrivs:") for line in rows)
+    assert any(line.startswith("CapEff:") for line in rows)
+    fields = dict(NoNewPrivs="1", CapEff="0", CapPrm="0", CapBnd="0", CapAmb="0")
+    if sys.argv[4] in fields:
+      fields[sys.argv[4]] = "0" if sys.argv[4] == "NoNewPrivs" else "1"
+    return io.StringIO("".join(k + ": " + v + "\n" for k,v in fields.items()))
+  if file == "/proc/net/dev":
+    return io.StringIO("".join(original(file).readlines()[:2]) + "lo: 0\n")
+  if file == "/proc/self/mountinfo":
+    lines = [line for line in original(file) if "ro" in line.split()[5].split(",")]
+    lines.append("11 1 0:1 / /work rw - tmpfs tmpfs rw\n")
+    lines.append(sys.argv[4] + "\n")
+    return io.StringIO("".join(lines))
+  return original(file, *args, **kwargs)
+builtins.open = fixture_open
+os.getcwd = lambda: "/work"
+os.statvfs = lambda p: types.SimpleNamespace(f_flag=os.ST_RDONLY, f_blocks=1, f_frsize=4096)
+`;
+  const mask = "12 1 0:2 /null /proc/kcore rw,nosuid shared:5 - devtmpfs udev rw";
+  const run = value => childProcess.spawnSync("python3",
+    ["-I", "-S", "-c", setup + bootstrap, "4096", "a,b,c,d,e,f", "/bin/true", value],
+    { input: "1", encoding: "utf8", timeout: 5000 });
+  const clean = run(mask);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(clean.stdout, "READY\n");
+  for (const bad of ["12 1 0:2 /ctr/hostname /etc/hostname rw - tmpfs tmpfs rw",
+    "12 1 0:2 /dir /dev rw - tmpfs tmpfs rw", "12 1 0:2 / /tmp rw - tmpfs tmpfs rw",
+    "12 1 0:2 /other /proc/kcore rw - devtmpfs udev rw", "NoNewPrivs", "CapEff"]) {
+    const result = run(bad);
+    assert.equal(result.status, 125, result.stderr);
+    assert.equal(result.stdout, "");
+  }
+});
+
+fixtureTest("evaluation teardown handles read-only files, mounted staging and residual directories", async t => {
+  const { api, site } = await evaluationHost(t);
+  const source = path.join(site.history, "source");
+  await mkdir(source);
+  await write(source, "data", "contents");
+  await write(source, "tool", "#!/bin/false");
+  fs.chmodSync(path.join(source, "data"), 0o444);
+  fs.chmodSync(path.join(source, "tool"), 0o555);
+  fs.chmodSync(source, 0o555);
+  assert.match(api.treeDigest(source), /^[0-9a-f]{64}$/);
+  assert.throws(() => api.removeSource(source, { mounts: () => [source] }), /staging-mounted/);
+  assert.throws(() => api.removeSource(source, { mounts: () => [], entries: () => ["source"] }), /staging-remains/);
+  assert.equal(fs.existsSync(source), false);
+});
+
+function recordingChildren(events, behavior = "pass") {
+  return (file, args, options) => {
+    const guard = file === "/usr/bin/python3";
+    assert.ok(guard || file === "/bin/sh");
+    events.push(guard ? "watchdog" : "provider");
+    if (!guard) {
+      assert.ok(args.includes("--unshare-all") || args.includes("--no-hostname"));
+      assert.deepEqual(options.stdio, ["pipe", "pipe", "pipe"]);
+    }
+    const script = guard ? `
+      process.stdout.write("1");
+      process.stdin.once("data", data => process.exit(data.toString() === "D" ? 0 : 1));
+      if (process.argv[1] === "timeout") setTimeout(() => process.exit(2), 500);
+    ` : `
+      process.stdout.write(process.argv[1] === "bad" ? "NOTREADY" : "READY\\n");
+      process.stdin.once("data", data => {
+        if (data.toString() !== "1") process.exit(33);
+        process.stdout.write("first");
+        process.stderr.write("second");
+      });
+      if (process.argv[1] === "timeout") setInterval(() => {}, 1000);
+    `;
+    return childProcess.spawn(process.execPath, ["-e", script, behavior], { stdio: options.stdio });
+  };
+}
+
+fixtureTest("evaluation guarded launch requires READY and kills on watchdog loss or combined output", async t => {
+  for (const [behavior, expected] of [["bad", "prelaunch-proof"], ["pass", "log-limit"], ["timeout", "elapsed-limit"]]) {
+    const { api, initialize, controls, grant, run } = await evaluationHost(t);
+    initialize();
+    grant.elapsed_ms = 10000;
+    grant.log_bytes = behavior === "pass" ? 8 : 32;
+    const events = [];
+    const group = {
+      attest: () => events.push("attest"), sample: () => events.push("sample"), kill: () => events.push("kill"),
+    };
+    const tools = { spawn: recordingChildren(events, behavior), namespace: String, groupRoot: "fixture" };
+    controls.launch = (g, monitor) => api.guardedLaunch(g, "source", "test", group, monitor,
+      () => events.push("release"), tools);
+    const result = await run();
+    assert.equal(result.status, expected);
+    assert.ok(events.includes("kill"));
+    if (behavior === "bad") assert.ok(!events.includes("release"));
+    if (behavior === "pass") {
+      assert.equal(result.log_bytes, 8);
+      assert.ok(events.indexOf("attest") >= 0 && events.indexOf("release") > events.indexOf("attest"));
+      assert.ok(events.lastIndexOf("sample") > events.indexOf("release"));
+    }
+  }
+});
+
+async function evaluationRuntime(t, provider) {
+  const { api, site: fixture, grant, signRecord } = await evaluationHost(t, provider);
+  const state = path.dirname(fixture.anchor);
+  const policy = path.join(state, "policy");
+  const runtime = path.join(policy, "runtime");
+  const mirror = path.join(policy, "objects.git");
+  const groupRoot = path.join(state, "groups");
+  const repo = path.join(state, "repo");
+  const scratch = path.join(state, "scratch");
+  const machine = "1".repeat(32);
+  const events = [];
+  for (const folder of [policy, runtime, groupRoot, repo, scratch, path.join(state, "engine")]) {
+    await mkdir(folder, { mode: 0o700 });
+  }
+  gitIn(repo, "init", "-q");
+  commitFixture(repo);
+  grant.merge_base_sha = gitIn(repo, "rev-parse", "HEAD");
+  await write(repo, "source", "plain bytes");
+  gitIn(repo, "add", "source");
+  commitFixture(repo);
+  grant.commit_sha = gitIn(repo, "rev-parse", "HEAD");
+  gitIn(repo, "init", "--bare", mirror);
+  fs.cpSync(path.join(repo, ".git", "objects"), path.join(mirror, "objects"), { recursive: true });
+  gitIn(mirror, "update-ref", "refs/evaluation/head", grant.commit_sha);
+  gitIn(mirror, "update-ref", "refs/evaluation/base", grant.merge_base_sha);
+  const evaluator = fileURLToPath(new URL("release-train-supervisor/scripts/evaluate-contribution.mjs", skills));
+  const recordIO = path.join(path.dirname(evaluator), "record-io.mjs");
+  const executable = path.join(policy, provider);
+  await write(policy, provider, "provider bytes");
+  await write(policy, "provider", provider);
+  await write(policy, "operator.pem", fixture.publicKey.export({ type: "spki", format: "pem" }));
+  await write(policy, "establishment", "pending");
+  await write(policy, "cleanup", "cleanup");
+  await write(policy, "snapshot.json", "snapshot");
+  const probe = JSON.stringify({ namespaces: true, mounts: true, credentials: true, network: true,
+    limits: true, interruption: true, disposal: true });
+  await write(policy, "probe.json", probe);
+  let container = false;
+  const spawn = recordingChildren(events);
+  const tools = {
+    policy, runtime, mirror, state, groupRoot, evaluator, recordIO, sandbox: executable, engine: executable,
+    platform: "linux", machine: () => machine, uid: () => 1000, euid: () => 1000,
+    controllers: () => "cpu memory pids", namespace: String, mounts: () => [], entries: fs.readdirSync,
+    stat(file) {
+      const info = fs.lstatSync(file);
+      info.uid = 0;
+      info.mode &= ~0o022;
+      return info;
+    },
+    verifyPrivateDirectory: dir => assert.ok(fs.statSync(dir).isDirectory()),
+    engineEnv: () => ({}),
+    command(file, args, env) {
+      if (file === "/usr/bin/git") {
+        assert.equal(env.GIT_NO_LAZY_FETCH, "1");
+        assert.equal(env.GIT_ALLOW_PROTOCOL, "");
+        if (args.includes("cat-file")) events.push("object");
+        return childProcess.execFileSync("git", args, { env: { ...process.env, ...env, PATH: process.env.PATH } });
+      }
+      assert.equal(file, executable);
+      if (args[0] === "info") return Buffer.from("true");
+      if (args[0] === "image") return Buffer.from(grant.runtime_sha256);
+      if (args[0] === "container" && !container) throw Object.assign(Error("absent"), { status: 1 });
+      if (args[0] === "rm") {
+        assert.deepEqual(args.slice(1), ["--force", "--time=0", "evaluation-" + grant.run_id]);
+        events.push("removed");
+        container = false;
+      }
+      return Buffer.alloc(0);
+    },
+    spawn(file, args, options) {
+      if (file === "/bin/sh" && provider === "podman") container = true;
+      return spawn(file, args, options);
+    },
+    resourceGroup: dir => ({
+      setup: () => events.push("setup"), attest: () => events.push("attest"), sample: () => events.push("sample"),
+      kill: () => events.push("kill"), settle() { events.push("settle"); fs.rmdirSync(dir); },
+    }),
+  };
+  if (provider === "bwrap") grant.runtime_sha256 = api.treeDigest(runtime, tools);
+  grant.elapsed_ms = 20000;
+  const site = api.openSite(tools);
+  assert.equal(site.host, digest(machine + ":1000"));
+  const common = { schema_version: 1, expires_at: new Date(Date.now() + 55000).toISOString() };
+  const init = signRecord({ ...common, action: "initialize", host: site.host, provider,
+    key_sha256: digest(site.publicKey.export({ type: "spki", format: "der" })) });
+  api.initialize(site, init);
+  await write(policy, "establishment", digest(init));
+  const qualification = { ...common, host: site.host, provider, kernel: osRelease(),
+    runtime_sha256: grant.runtime_sha256, binary_sha256: digest("provider bytes"),
+    cleanup_policy_sha256: digest("cleanup"), probe_sha256: digest(probe),
+    evaluator_sha256: digest(await readFile(evaluator)), record_io_sha256: digest(await readFile(recordIO)) };
+  const comparison = { ...common, observed_at: new Date().toISOString(), project: grant.project,
+    repository: grant.repository, commit_sha: grant.commit_sha, merge_base_sha: grant.merge_base_sha,
+    base_sha: grant.merge_base_sha, snapshot_sha256: grant.snapshot_sha256 };
+  await write(policy, "qualification.json", signRecord(qualification));
+  await write(policy, "comparison.json", signRecord(comparison));
+  return { api, tools, site: api.openSite(tools), events, grant, signRecord, qualification, comparison };
+}
+
+fixtureTest("evaluation production controls verify real Git pins and settle both recorded providers", async t => {
+  for (const provider of ["bwrap", "podman"]) {
+    const { api, tools, site, events, grant, signRecord, qualification, comparison } = await evaluationRuntime(t, provider);
+    assert.deepEqual(api.qualified(site, tools), qualification);
+    assert.deepEqual(api.comparison(site, tools), comparison);
+    const controls = api.linuxControls(site, tools);
+    const raw = signRecord(grant);
+    assert.equal((await api.evaluate(site, "preflight", raw, controls)).status, "ready");
+    assert.deepEqual(events, []);
+    const result = await api.evaluate(site, "run", raw, controls);
+    assert.equal(result.status, "completed", JSON.stringify({ result, events }));
+    assert.equal(result.log_bytes, 11);
+    assert.equal(result.disposed, true);
+    assert.deepEqual(events.filter(e => e !== "sample"), [
+      "setup", "object", "object", "object", "watchdog", "provider", "attest", "settle",
+      ...(provider === "podman" ? ["removed"] : []),
+    ]);
+    assert.deepEqual(await readdir(path.join(tools.state, "scratch")), []);
+  }
+});
+
+fixtureTest("evaluation rejects stale comparisons, package drift and oversized Git responses", async t => {
+  const { api, tools, site, signRecord, qualification, comparison } = await evaluationRuntime(t, "bwrap");
+  for (const field of ["evaluator_sha256", "record_io_sha256"]) {
+    await write(tools.policy, "qualification.json", signRecord({ ...qualification, [field]: digest("changed") }));
+    assert.throws(() => api.qualified(site, tools), /qualification-drift/);
+  }
+  await write(tools.policy, "qualification.json", signRecord(qualification));
+  for (const file of [tools.evaluator, tools.recordIO, path.dirname(tools.recordIO)]) {
+    const stat = target => {
+      const info = tools.stat(target);
+      if (target === file) info.uid = 1000;
+      return info;
+    };
+    assert.throws(() => api.qualified(site, { ...tools, stat }), /trust-custody/);
+  }
+  assert.throws(() => api.openSite({ ...tools, policy: path.join(tools.policy, "runtime") + path.sep + ".." }),
+    /redirected-trust/);
+  for (const delta of [{ observed_at: new Date(0).toISOString() }, { commit_sha: comparison.base_sha },
+    { merge_base_sha: comparison.commit_sha }]) {
+    await write(tools.policy, "comparison.json", signRecord({ ...comparison, ...delta }));
+    assert.throws(() => api.comparison(site, tools), delta.observed_at ? /stale-source/ : /comparison-drift/);
+  }
+  await write(tools.policy, "comparison.json", signRecord(comparison));
+  await write(tools.policy, "snapshot.json", "other");
+  assert.throws(() => api.comparison(site, tools), /comparison-drift/);
+  for (const code of ["ENOBUFS", "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"]) {
+    const command = () => { throw Object.assign(Error("limit"), { code }); };
+    assert.throws(() => api.sourceObject("blob", comparison.commit_sha, { ...tools, command }), /object-limit/);
+  }
 });
