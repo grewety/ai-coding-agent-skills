@@ -6,7 +6,7 @@ change: contain-contributed-code-evaluation-01m9rpgtwmy3ca75q2p0td6ev5
 
 ## 1. Local outcome
 
-- [ ] 1.1 Deliver the standalone evaluator for one separately granted operation on an exact contribution comparison, with disposable isolation, bounded evidence, verified teardown, synchronized distribution and independent exact-candidate acceptance.
+- [x] 1.1 Deliver the standalone evaluator for one separately granted operation on an exact contribution comparison, with disposable isolation, bounded evidence, verified teardown, synchronized distribution and independent exact-candidate acceptance.
 
   1. Demonstrate exact grant consumption, replay and drift refusal, and unchanged non-executing intake.
   2. Verify Bubblewrap and rootless container controls, all four limits, unsupported host refusal, inert output and persistent holds after uncertain cleanup.
