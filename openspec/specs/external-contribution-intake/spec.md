@@ -338,6 +338,23 @@ At every read, brief-move, wave-plan, wiki-check and contribution-admission disp
 - **WHEN** a process sharing the operator's OS user alters or forges a record without valid proof, or verification becomes unavailable
 - **THEN** brief-move refuses mutation, wave-plan excludes the brief, wiki-check reports failure and dispatch preflight blocks the send even after a previous successful check
 
+#### Scenario: Bound offline decision
+
+- **WHEN** wiki-check finds local intake, its runtime binding and a retained approved or revoked decision
+- **THEN** it SHALL reconstruct admissionTuple from the current brief including its body, bound snapshot, trusted policy and verified path inputs and authenticate the canonical payload for the actual status and latest revision
+- **AND** it SHALL report intake-admission for missing or inconsistent evidence, operator or policy drift, forged proof, unavailable comparison paths or required live GitHub verification even when local checksums match
+
+#### Scenario: Authentic revocation
+
+- **WHEN** an offline-verifiable revocation matches the current tuple and passes all proof checks
+- **THEN** wiki-check SHALL accept its authenticity and the revoked decision SHALL remain ineligible for admission
+
+#### Scenario: Structural validation without a retained decision
+
+- **WHEN** local intake or its runtime binding is absent, or a bound brief has neither decision nor corresponding ledger
+- **THEN** wiki-check SHALL preserve existing structural and applicable local evidence checks without requiring decision proof or granting admission
+- **AND** ordinary legacy briefs SHALL retain their existing validation
+
 ### Requirement: Fresh admission at every transition
 
 Wiki and Supervisor SHALL require current matching admission before any intake lane promotion (including brief-move to next or now), any intake status or stage rewrite, wave-plan selection and every planning dispatch or retry. They SHALL preserve ADR 006 live checks and refuse incomplete evidence, holds, revocation and ambiguous origin without mutating the brief or dispatching it.
