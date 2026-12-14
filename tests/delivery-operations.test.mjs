@@ -1,4 +1,4 @@
-import { fixtureTest } from "./test-shards.mjs";
+import { fixtureTest, testChildEnvironment } from "./test-shards.mjs";
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -46,7 +46,13 @@ async function portfolioFixture(t, { prepare, listStores } = {}) {
     return id;
   };
   const at = "2026-01-12T12:00:00Z";
-  const invoke = (command, ...args) => run(process.execPath, [path.join(vault, "scripts/wiki.mjs"), command, "--root", vault, ...args]);
+  const invoke = (command, ...args) => {
+    const env = { ...process.env };
+    // This portfolio uses one shared store across both projects.
+    if (args.includes("--records-root")) delete env.XDG_STATE_HOME;
+    return run(process.execPath, [path.join(vault, "scripts/wiki.mjs"), command, "--root", vault, ...args],
+      { env: testChildEnvironment(env) });
+  };
   const portfolio = (command, args, now = at) => JSON.parse(invoke(command,
     "--records-root", records, ...(now === null ? [] : ["--now", now]), "--json", ...args));
   const plan = (limit = 3, now = at) => portfolio("wave-plan", ["--all-projects", "--portfolio", "--max-drivers", String(limit)], now);

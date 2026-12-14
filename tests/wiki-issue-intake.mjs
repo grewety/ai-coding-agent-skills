@@ -733,7 +733,16 @@ async function githubAdmissionCases(t) {
   const { pathToFileURL } = await import("node:url");
   const auth = { method: "github-approver", operator_id: maintainer.login };
   const root = await vault(t, "trusted_approvers: maintainer:574518\nintake_decision_auth: " + JSON.stringify(auth) + "\n");
-  const configRoot = privateFixtureDirectory(await scratch(t));
+  const configHome = await scratch(t);
+  const configRoot = path.join(configHome, "openspec-delivery", "wiki");
+  await mkdir(configRoot, { recursive: true, mode: 0o700 });
+  privateFixtureDirectory(configRoot);
+  const previousConfig = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = configHome;
+  t.after(() => {
+    if (previousConfig === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = previousConfig;
+  });
   const recordsRoot = process.env.RECORDS_ROOT;
   const installed = await scratch(t);
   const wikiScripts = path.join(installed, "wiki");
@@ -751,7 +760,7 @@ async function githubAdmissionCases(t) {
   await write(configRoot, "intake-runtime.json", JSON.stringify(pin));
   const original = { env: process.env, script: process.argv[1], stdin: process.stdin.isTTY, stdout: process.stdout.isTTY };
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/^(?:CODEX_|CLAUDE|AGY_|HERMES_|ORCA_TERMINAL_HANDLE|HC_TERMINAL_ID|XDG_CONFIG_HOME|OPENSPEC_DELIVERY_)/i.test(key)));
+    !/^(?:CODEX_|CLAUDE|AGY_|HERMES_|ORCA_TERMINAL_HANDLE|HC_TERMINAL_ID|OPENSPEC_DELIVERY_)/i.test(key)));
   for (const pr of [false, true]) {
     const number = pr ? 42 : 13;
     const source = issue(number, { created_at: "2019-01-01T00:00:00Z", comments: [
