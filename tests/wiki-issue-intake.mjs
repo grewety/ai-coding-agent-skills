@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { unlink } from "node:fs/promises";
+import { mkdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fixtureTest } from "./test-shards.mjs";
 import {
-  boot, commitFixture, digest, gitIn, loadWiki, markdown, note, read, run, scratch, snapshotFiles, write,
+  boot, commitFixture, digest, gitIn, loadWiki, privateFixtureDirectory, markdown, note, read, run, scratch, snapshotFiles, write,
 } from "./delivery-operations-fixture.mjs";
 
 const created = "2026-12-01T10:00:00Z";
@@ -68,16 +68,23 @@ function provider(rows, { beforeRevision = {}, afterRevision = {}, restIssue = {
     const row = issues.get(Number(match[1]));
     assert.ok(row, route);
     if (match[2] === "timeline") return [row.events];
-    if (match[2] === "comments") {
-      return [holdBeforeWrite && calls.get(row.number) > 2 ? [...row.comments, comment("/hold")] : row.comments];
-    }
-    return { ...row, labels: labelConnection(row.labels).nodes, ...restIssue };
+    const comments = holdBeforeWrite && calls.get(row.number) > 2 ?
+      [...row.comments, comment("/hold", { id: 9002 })] : row.comments;
+    if (match[2] === "comments") return [comments];
+    return { ...row, comments: comments.length, labels: labelConnection(row.labels).nodes, ...restIssue };
   } };
 }
 
 async function vault(t, approvers = "trusted_approvers: maintainer:574518,second:42\n",
   repository = "repo: fixture/wiki\nrepo_visibility: public\n") {
   const root = await scratch(t);
+  const records = privateFixtureDirectory(await scratch(t));
+  const previous = process.env.RECORDS_ROOT;
+  process.env.RECORDS_ROOT = records;
+  t.after(() => {
+    if (previous === undefined) delete process.env.RECORDS_ROOT;
+    else process.env.RECORDS_ROOT = previous;
+  });
   gitIn(root, "init", "-qb", "main");
   const { initVault } = await loadWiki("scaffold");
   boot(initVault, root);
@@ -248,8 +255,8 @@ fixtureTest("holds, scanner lint and explicit scope are independent of approval"
   const { issueIntake } = await loadWiki("wiki-issue-intake");
   const scan = "Scanner found a generic issue. Review recommended.";
   const result = issueIntake(root, { ...options, write: true }, provider([
-    issue(1, { labels: ["wave:hold", "wave:approved"], events: [label("wave:hold"), label("wave:approved")] }),
-    issue(2, { comments: [comment("/wave-approve"), comment("/hold verify impact")] }),
+    issue(1, { labels: ["wave:hold", "wave:approved"], events: [label("wave:hold"), label("wave:approved", { id: 7002 })] }),
+    issue(2, { comments: [comment("/wave-approve"), comment("/hold verify impact", { id: 9002 })] }),
     issue(3, { body: scan, comments: [comment("/wave-approve")] }),
     issue(4, { body: scan, comments: [comment("/wave-approve scope=src/widget.js")] }),
     issue(5, { body: scan, comments: [comment("/wave-approve scope=../widget.js")] }),
@@ -302,30 +309,34 @@ fixtureTest("issue intake fails closed on malformed configuration and an inconsi
     assertBoundedPagination(root, issueIntake);
   });
   const row = issue(1, { labels: ["wiki", "wave:approved"], comments: [comment("/wave-approve")] });
+  const expectHold = (overrides, reason) => {
+    const result = issueIntake(root, { ...options, write: true }, provider([row], overrides));
+    assert.deepEqual(result.created, []);
+    assert.equal(result.issues[0].status, "held");
+    assert.match(result.issues[0].reason, reason);
+  };
   for (const afterRevision of [{ body: "Edited during read" }, { title: "Renamed during read" },
     { lastEditedAt: editedAt }, { state: "CLOSED" },
     { labels: labelConnection([...row.labels, "wave:hold"]) }, { labels: labelConnection(["wiki"]) }]) {
-    assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { afterRevision })),
-      /GitHub issue changed during intake/);
+    expectHold({ afterRevision }, /GitHub issue changed during intake/);
   }
   const briefs = path.join(root, "projects/wiki/briefs");
   const before = await snapshotFiles(briefs);
   for (const labels of [null, { ...labelConnection(row.labels), pageInfo: { hasNextPage: true } },
     { ...labelConnection(row.labels), totalCount: 3 }, labelConnection([null]), labelConnection(["wiki", "wiki"])]) {
     for (const snapshot of ["beforeRevision", "afterRevision"]) {
-      assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { [snapshot]: { labels } })),
-        /GitHub issue revision is unverifiable/, snapshot);
+      expectHold({ [snapshot]: { labels } }, /GitHub issue revision is unverifiable/);
       assert.deepEqual(await snapshotFiles(briefs), before);
     }
   }
   for (const restIssue of [{ title: "Renamed during read" }, { body: "Edited during read" }, { state: "closed" },
     { labels: labelConnection(["wiki"]).nodes }, { labels: null }, { labels: undefined }]) {
-    assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { restIssue })),
-      /GitHub issue changed during intake/);
+    expectHold({ restIssue }, /GitHub issue changed during intake/);
     assert.deepEqual(await snapshotFiles(briefs), before);
   }
-  assert.throws(() => issueIntake(root, { ...options, write: true }, provider([row], { holdBeforeWrite: true })),
-    /GitHub issue approval changed before writing/);
+  expectHold({ restIssue: { comments: 2 } }, /Incomplete issue comments/);
+  expectHold({ holdBeforeWrite: true }, /GitHub issue approval changed before writing/);
+  assert.deepEqual(await snapshotFiles(briefs), before);
   const result = issueIntake(root, { ...options, write: true }, provider([row], {
     restIssue: { updated_at: editedAt },
     afterRevision: { updatedAt: editedAt, labels: labelConnection([...row.labels].reverse()) },
@@ -344,6 +355,9 @@ fixtureTest("issue intake fails closed on malformed configuration and an inconsi
     assert.ok(findings.some(({ rule }) => rule === "trusted-approvers"));
     assert.ok(findings.some(({ rule }) => rule === "source-issue-sha256"));
   }
+  await t.test("bounded PR capture verifies comments, drift and exact limits", contributionCases);
+  await t.test("bad captures leave healthy issues and PRs eligible", isolatedCaptures);
+  await t.test("linked vault discovery reuses selected comments and verifies pruning custody", linkedCapture);
   await t.test("active lanes require a source pin for intake slugs", async (t) => {
     await assertActiveLanePins(t, issueIntake, checkVault);
   });
@@ -385,4 +399,233 @@ async function assertActiveLanePins(t, issueIntake, checkVault) {
   await write(root, manualPath, manual);
   assert.deepEqual(checkVault(root).filter(({ rule }) => rule === "source-issue-sha256")
     .map(({ file }) => file).sort(), unpinned.sort());
+}
+
+function pullProvider({ count = 300, files = count, drift, incomplete, foreign, commits = 1 } = {}) {
+  const base = "a".repeat(40);
+  const head = "b".repeat(40);
+  let observations = 0;
+  const calls = [];
+  return { calls, gh(args) {
+    const endpoint = args.at(-1);
+    calls.push(endpoint);
+    assert.deepEqual(args.slice(0, -1), ["api", "--hostname", "github.com", "--method", "GET"]);
+    const repo = "repos/fixture/wiki/";
+    if (endpoint === repo + "issues?state=open&per_page=100&page=1") return [{ number: 42, pull_request: {} }];
+    if (endpoint === repo + "pulls/42") {
+      observations++;
+      return { number: 42, title: drift && observations > 2 ? "Changed" : "Widget",
+        body: "![image](https://example.invalid/private) [link](https://example.invalid/)",
+        state: "open", changed_files: count, comments: 1, review_comments: 1,
+        base: { sha: base, repo: { full_name: "fixture/wiki", private: false, visibility: "public" } }, head: { sha: head } };
+    }
+    if (endpoint === repo + "compare/" + base + "..." + head) {
+      return { base_commit: { sha: base }, merge_base_commit: { sha: "c".repeat(40) }, total_commits: commits,
+        commits: Array.from({ length: commits }, () => ({ sha: head })), files: Array.from({ length: files }, (_, n) => ({
+          filename: "src/" + n, sha: base, status: "modified", additions: 2, deletions: 1, patch: "ignored",
+        })) };
+    }
+    if (endpoint === repo + "issues/42/comments?per_page=100&page=1") return incomplete ? [] :
+      [{ id: 17, body: "issue", issue_url: "https://api.github.com/" + repo + "issues/42" }];
+    if (endpoint === repo + "pulls/42/comments?per_page=100&page=1") return [
+      { id: 23, body: "review", pull_request_url: "https://api.github.com/" + repo + (foreign ? "pulls/43" : "pulls/42") }];
+    assert.fail(endpoint);
+  } };
+}
+
+async function contributionCases(t) {
+  const root = await vault(t);
+  const { issueIntake } = await loadWiki("wiki-issue-intake");
+  const { snapshot } = await loadWiki("wiki-contribution-intake");
+  const source = pullProvider();
+  assert.deepEqual(issueIntake(root, options, source).pulls, []);
+  assert.equal(source.calls.length, 1);
+  const selectedIssue = issue(11, { comments: [
+    comment("selected", { id: 8, issue_url: "https://api.github.com/repos/fixture/wiki/issues/11" }),
+    comment("/hold", { id: 9 }),
+  ] });
+  const selected = { ...options, comment: ["11:issue:8"] };
+  const calls = [];
+  const issueSource = provider([selectedIssue]);
+  const held = issueIntake(root, selected, { gh(args) {
+    calls.push(args.at(-1));
+    return issueSource.gh(args);
+  } });
+  assert.equal(held.issues[0].status, "held");
+  assert.equal(held.issues[0].held, true);
+  assert.equal(calls.some(route => /\/(?:pulls|compare)\//.test(route)), false);
+  assert.match(issueIntake(root, { ...selected, comment: ["11:issue:7"] }, provider([selectedIssue])).issues[0].reason, /Missing/);
+  const flags = { ...options, pr: "42", comment: ["42:issue:17", "42:review:23"] };
+  const preview = issueIntake(root, flags, source).pulls[0];
+  assert.deepEqual(preview.comments.map(row => row.body_sha256), [digest("issue"), digest("review")]);
+  assert.deepEqual(preview.attachments.map(item => item.kind), ["image", "link"]);
+  assert.doesNotMatch(JSON.stringify(preview), /example\.invalid|ignored/);
+  assert.equal(issueIntake(root, { ...options, "include-prs": true, comment: [...flags.comment].reverse() },
+    source).pulls[0].evidence_sha256, preview.evidence_sha256);
+  const before = await snapshotFiles(root);
+  for (const bad of [{ count: 301 }, { files: 299 }, { commits: 251 }, { incomplete: true }, { foreign: true }, { drift: true }]) {
+    const rejected = issueIntake(root, { ...flags, write: true }, pullProvider(bad));
+    assert.deepEqual(rejected.created, []);
+    assert.equal(rejected.pulls[0].status, "held");
+    assert.match(rejected.pulls[0].reason, /300 files|Incomplete|Foreign|changed/);
+  }
+  assert.deepEqual(await snapshotFiles(root), before);
+  assert.deepEqual(await snapshotFiles(process.env.RECORDS_ROOT), []);
+  const result = issueIntake(root, { ...flags, write: true }, source);
+  assert.equal(result.created[0].lane, "later");
+  const data = note(await read(root, briefPath(result.created[0]))).data;
+  assert.equal(data.evidence_sha256, preview.evidence_sha256);
+  assert.equal(data.intake_origin, "github-pr");
+  assert.equal(data.upstream_pr, undefined);
+  for (const mode of [{ pr: "42" }, { "include-prs": true }]) {
+    const replay = issueIntake(root, { ...options, ...mode }, source);
+    assert.deepEqual(replay.created, []);
+    assert.equal(replay.pulls[0].existing, true);
+    assert.equal(replay.pulls[0].status, "triage");
+    assert.equal(replay.pulls[0].evidence_sha256, data.evidence_sha256);
+    assert.deepEqual(replay.pulls[0].comments, preview.comments);
+  }
+  const changed = issueIntake(root, { ...flags, comment: ["42:issue:17"] }, source);
+  assert.equal(changed.pulls[0].status, "held");
+  assert.deepEqual(changed.created, []);
+  const bytes = await read(process.env.RECORDS_ROOT, "intake/snapshots/" + data.evidence_sha256 + ".json");
+  assert.equal(digest(bytes), data.evidence_sha256);
+  assert.equal(JSON.stringify(JSON.parse(bytes)), bytes);
+
+  const encoded = body => snapshot("fixture/wiki", issue(1, { body })).bytes.length;
+  const link = "[x](target)";
+  const fixed = encoded("") - 1;
+  const unit = encoded(link) - fixed;
+  const links = Math.floor((262144 - fixed) / unit);
+  const images = 262144 - fixed - links * unit;
+  const payload = n => ("!" + link).repeat(n) + link.repeat(links - n);
+  assert.equal(encoded(payload(images)), 262144);
+  assert.throws(() => encoded(payload(images + 1)), /256 KiB/);
+}
+
+async function isolatedCaptures(t) {
+  const root = await vault(t);
+  const { issueIntake } = await loadWiki("wiki-issue-intake");
+  const { snapshot } = await loadWiki("wiki-contribution-intake");
+  const long = "[a](b" + " \t".repeat(32500);
+  assert.deepEqual(snapshot("fixture/wiki", issue(1, { body: long })).value.attachments, []);
+  const parsed = snapshot("fixture/wiki", issue(1, { body: long + "\n![image](<url> \"caption\")" }));
+  assert.deepEqual(parsed.value.attachments, [{ kind: "image", target_sha256: digest("url") }]);
+  const rows = [
+    issue(1, { body: "[a](b)".repeat(3001) }),
+    issue(2, { body: "[a](b)".repeat(2800) }),
+    issue(3), issue(4), issue(5), issue(6),
+  ];
+  const fromIssues = provider(rows);
+  const fromPulls = pullProvider({ count: 1 });
+  const timeline = Array.from({ length: 11 }, (_, page) =>
+    Array.from({ length: 100 }, (_, i) => ({ id: page * 100 + i + 1, event: "assigned" })));
+  timeline[10][0] = { id: 1, event: "commented" };
+  const mixed = { gh(args) {
+    const route = args.at(-1);
+    if (route.includes("/issues?state=")) {
+      return [...rows.map(({ number }) => ({ number })), { number: 41, pull_request: {} }, { number: 42, pull_request: {} }];
+    }
+    if (route.includes("/issues/3/timeline")) return [timeline[0], timeline[0]];
+    if (route.includes("/issues/4/timeline")) return [timeline[0], [{ id: 1, event: "assigned" }]];
+    if (route.includes("/issues/5/timeline")) return [[], timeline[1]];
+    if (route.includes("/issues/6/timeline")) return timeline;
+    if (route.endsWith("/pulls/41")) return { ...fromPulls.gh([...args.slice(0, -1), "repos/fixture/wiki/pulls/42"]),
+      number: 41, changed_files: 301 };
+    if (route.includes("/pulls/") || route.includes("/compare/")) return fromPulls.gh(args);
+    return fromIssues.gh(args);
+  } };
+  for (const write of [false, true]) {
+    const result = issueIntake(root, { ...options, write, "include-prs": true, "max-proposals": "2" }, mixed);
+    assert.deepEqual(result.issues.map(row => row.status), ["held", "held", "held", "held", "held", "triage"]);
+    assert.deepEqual(result.issues.slice(0, 5).map(row => row.reason), [
+      "Too many attachment descriptors", "Snapshot exceeds 256 KiB", "Repeated GitHub issue page",
+      "Repeated GitHub issue entry", "Incomplete GitHub issue pagination",
+    ]);
+    assert.deepEqual(result.pulls.map(row => row.status), ["held", "triage"]);
+    assert.deepEqual(result.created.map(row => row.change_id.slice(0, -27)), write ? ["github-issue-6", "github-pr-42"] : []);
+    assert.equal((await snapshotFiles(process.env.RECORDS_ROOT)).length, write ? 4 : 0);
+  }
+}
+
+async function linkedCapture(t) {
+  const root = await vault(t);
+  const records = process.env.RECORDS_ROOT;
+  const { issueIntake, checkIssueIntakeAdmission } = await loadWiki("wiki-issue-intake");
+  const discussion = text => provider([issue(8, { comments: [
+    comment("/wave-approve"), comment(text, { id: 17, issue_url: "https://api.github.com/repos/fixture/wiki/issues/8" }),
+  ] })]);
+  const flags = { ...options, comment: ["8:issue:17"], write: true };
+  const result = issueIntake(root, flags, discussion("first"));
+  const created = result.created[0];
+  const { data } = note(await read(root, briefPath(created)));
+  assert.match(data.source_issue_sha256, /^[a-f0-9]{64}$/);
+  assert.match(data.evidence_sha256, /^[a-f0-9]{64}$/);
+  assert.equal(data.source_issue_sha256, result.issues[0].source_issue_sha256);
+  assert.equal(data.evidence_sha256, result.issues[0].evidence_sha256);
+  gitIn(root, "add", ".");
+  commitFixture(root);
+  const linked = path.join(await scratch(t), "linked");
+  gitIn(root, "worktree", "add", "--detach", linked, "HEAD");
+  const found = issueIntake(linked, options, discussion("first")).issues[0];
+  assert.equal(found.status, "ready");
+  assert.equal(found.evidence_sha256, data.evidence_sha256);
+  try {
+    delete process.env.RECORDS_ROOT;
+    const missing = issueIntake(linked, options, discussion("first")).issues[0];
+    assert.equal(missing.status, "held");
+    assert.equal(missing.reason, "Set a normalized absolute RECORDS_ROOT outside Git");
+  } finally {
+    process.env.RECORDS_ROOT = records;
+  }
+  const inaccessible = issueIntake(linked, { ...options, "records-root": path.join(records, "absent") },
+    discussion("first")).issues[0];
+  assert.equal(inaccessible.status, "held");
+  assert.equal(inaccessible.reason, "Cannot verify the private snapshot directory under RECORDS_ROOT");
+  const index = "intake/snapshots/" + data.evidence_sha256 + ".refs.json";
+  const original = await read(records, index);
+  const binding = JSON.parse(original);
+  const assertMissingBinding = () => {
+    const held = issueIntake(linked, options, discussion("first")).issues[0];
+    assert.equal(held.status, "held");
+    assert.equal(held.reason, "Missing evidence binding");
+    assert.equal(checkIssueIntakeAdmission(linked, "wiki", data, { ...options, ...discussion("first") }),
+      "external-evidence-unverified");
+  };
+  await unlink(path.join(records, index));
+  assertMissingBinding();
+  await write(records, index, JSON.stringify({ ...binding, refs: [{ ...binding.refs[0], vault: digest("other vault") }] }));
+  assertMissingBinding();
+  await write(records, index, original);
+  assert.equal(checkIssueIntakeAdmission(linked, "wiki", data, { ...options, ...discussion("first") }), null);
+  assert.equal(checkIssueIntakeAdmission(linked, "wiki", data, { ...options, ...discussion("edited") }),
+    "external-evidence-changed");
+  assert.equal(issueIntake(root, options, discussion("edited")).issues[0].status, "evidence-changed");
+
+  const prune = (...extra) => JSON.parse(run(process.execPath, [path.join(root, "scripts/wiki.mjs"),
+    "issue-intake", "--root", root, "--project", "wiki", "--records-root", records,
+    "--prune-evidence", "--write", "--json", ...extra]));
+  for (const conflict of [["--online"], ["--manual"], ["--input", "input.json"], ["--pr", "42"],
+    ["--include-prs"], ["--comment", "8:issue:17"]]) {
+    assert.throws(() => prune(...conflict), error => /standalone/.test(error.stderr));
+  }
+  assert.deepEqual(prune().retained, [data.evidence_sha256]);
+  const month = "projects/wiki/briefs/shipped/2001-01";
+  await mkdir(path.join(root, month), { recursive: true });
+  await write(root, month + "/" + data.change_id + ".md", markdown({ body: "# Shipped\n", data: {
+    ...data, status: "shipped", lane: "shipped", shipped_date: "2001-01-01",
+    shipped_commit: "a".repeat(40), receipt_sha256: digest("receipt"),
+  } }));
+  await unlink(path.join(root, briefPath(created)));
+  gitIn(root, "add", "projects/wiki/briefs");
+  run("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "shipment"],
+    { env: { ...process.env, GIT_AUTHOR_DATE: "2001-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z" } });
+  gitIn(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  for (const changed of [{ vault: digest("other vault") }, { project: "other" }, { change_id: "missing-" + data.change_id.slice(-26) }]) {
+    await write(records, index, JSON.stringify({ ...binding, refs: [{ ...binding.refs[0], ...changed }] }));
+    assert.deepEqual(prune().retained, [data.evidence_sha256]);
+  }
+  await write(records, index, original);
+  assert.deepEqual(prune().removed, [data.evidence_sha256]);
+  assert.deepEqual(await snapshotFiles(records), []);
 }

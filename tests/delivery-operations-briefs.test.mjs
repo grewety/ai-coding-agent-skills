@@ -1504,6 +1504,7 @@ fixtureTest("unscoped reconciliation keeps an identified unrelated worktree sepa
 });
 
 fixtureTest("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
+  await t.test("manual private evidence and shared retention", manualSnapshotCases);
   const { root, vault, repo } = await repoPair(t);
   const { initVault, addProject } = await loadWiki("scaffold");
   const { doctor } = await loadWiki("wiki");
@@ -1780,3 +1781,84 @@ fixtureTest("split overlap helpers retain conflict detection through the public 
   assert.equal(pathsOverlap("src/shared", "src/shared/file.mjs"), true);
   assert.ok(overlapCheck(root, { project: "wiki", changeIds: ids }).conflicts.some((entry) => entry.type === "path_overlap"));
 });
+
+async function manualSnapshotCases(t) {
+  const root = await scratch(t);
+  const records = privateFixtureDirectory(await scratch(t));
+  gitIn(root, "init", "-qb", "main");
+  boot((await loadWiki("scaffold")).initVault, root);
+  const { issueIntake, checkIssueIntakeAdmission } = await loadWiki("wiki-issue-intake");
+  const { briefNew, readLaneBriefs, readShippedBriefs } = await loadWiki("wiki-briefs");
+  const { pruneEvidence } = await loadWiki("wiki-contribution-intake");
+  const { checkVault } = await loadWiki("wiki-check");
+  const input = { source_ref: "report-1", kind: "manual", schema_version: 1, body_sha256: digest("report") };
+  const file = path.join(records, "input.json");
+  await writeFile(file, JSON.stringify(input, null, 2));
+  const common = { project: "wiki", "source-origin": "external-manual", "source-ref": "report-1", "records-root": records };
+  const manual = { ...common, manual: true, "evidence-file": file };
+  const preview = JSON.parse(run(process.execPath, [path.join(root, "scripts/wiki.mjs"), "issue-intake", "--root", root,
+    "--project", "wiki", "--manual", "--source-origin", "external-manual", "--source-ref", "report-1",
+    "--records-root", records, "--evidence-file", file, "--json"]));
+  assert.equal(preview.created.length, 0);
+  assert.equal(await exists(path.join(records, "intake")), false);
+  for (const invalid of [{ online: true }, { input: file }, { "source-ref": "other" },
+    { "evidence-sha256": preview.evidence_sha256 }, { "source-origin": "unknown" }, { "records-root": root }]) {
+    assert.throws(() => issueIntake(root, { ...manual, ...invalid, write: true }));
+  }
+  const created = issueIntake(root, { ...manual, write: true }).created[0];
+  await writeFile(file, JSON.stringify({ ...input, body_sha256: digest("edited") }));
+  assert.throws(() => issueIntake(root, { ...manual, write: true }), /changed/);
+  await writeFile(file, JSON.stringify(input));
+  assert.equal(issueIntake(root, manual).existing, true);
+  const pin = preview.evidence_sha256;
+  const object = path.join(records, "intake", "snapshots", pin + ".json");
+  const bytes = fs.readFileSync(object);
+  assert.equal(digest(bytes), pin);
+  assert.equal(bytes.toString(), JSON.stringify(input, Object.keys(input).sort()));
+  const options = { ...common, "evidence-sha256": pin, title: "Review report", lane: "later", slug: "review-report" };
+  assert.throws(() => briefNew(root, { ...options, lane: "contributed" }), /outbound/);
+  const second = run(process.execPath, [path.join(root, "scripts/wiki.mjs"), "brief-new", "--root", root,
+    "--project", "wiki", "--slug", options.slug, "--title", options.title, "--lane", "later",
+    "--records-root", records, "--source-origin", "external-manual", "--source-ref", "report-1", "--evidence-sha256", pin]);
+  assert.deepEqual(fs.readFileSync(object), bytes);
+  const relative = id => "projects/wiki/briefs/later/" + id + ".md";
+  const original = await read(root, relative(second));
+  const { data } = note(original);
+  assert.equal(data.intake_origin, "external-manual");
+  assert.equal(data.evidence_sha256, pin);
+  assert.equal(data.contributed_commit, undefined);
+  assert.equal(checkIssueIntakeAdmission(root, "wiki", data, { recordsRoot: records }), null);
+  for (const replacement of ["", "evidence_sha256: invalid"]) {
+    await write(root, relative(second), original.replace(/^evidence_sha256: .+$/m, replacement));
+    assert.ok(checkVault(root).some(row => row.rule === "evidence-sha256"));
+  }
+  await write(root, relative(second), original);
+  await writeFile(object, "{}");
+  assert.equal(checkIssueIntakeAdmission(root, "wiki", data, { recordsRoot: records }), "external-evidence-unverified");
+  assert.throws(() => briefNew(root, options), /Changed/);
+  await writeFile(object, bytes);
+  const ship = async id => {
+    const brief = note(await read(root, relative(id)));
+    Object.assign(brief.data, { lane: "shipped", status: "shipped", shipped_date: "2026-01-01",
+      shipped_commit: "a".repeat(40), receipt_sha256: digest("receipt") });
+    const month = "projects/wiki/briefs/shipped/2026-01";
+    await mkdir(path.join(root, month), { recursive: true });
+    await write(root, month + "/" + id + ".md", markdown(brief));
+    await rm(path.join(root, relative(id)));
+    gitIn(root, "add", "projects/wiki/briefs");
+    commitFixture(root);
+  };
+  const prune = now => pruneEvidence(root, "wiki", common, () =>
+    [...readLaneBriefs(root, "wiki", "later"), ...readShippedBriefs(root, "wiki")], now);
+  await ship(created.change_id);
+  gitIn(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  assert.deepEqual(prune(Date.now() + 8 * 86400000).retained, [pin]);
+  await ship(second);
+  const recorded = Number(gitIn(root, "log", "-1", "--format=%ct")) * 1000;
+  const threshold = Math.max(recorded, Date.parse("2026-01-01")) + 7 * 86400000;
+  assert.deepEqual(prune(threshold).retained, [pin]);
+  gitIn(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  assert.deepEqual(prune(threshold - 1).retained, [pin]);
+  assert.deepEqual(prune(threshold).removed, [pin]);
+  assert.equal(await exists(object), false);
+}

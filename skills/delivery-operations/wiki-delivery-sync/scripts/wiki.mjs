@@ -236,6 +236,8 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
   try {
     const selectedRoot = path.resolve(values.root ?? vaultRoot());
     if (command === "issue-intake") return runIssueIntake(selectedRoot, parsed, optionNames);
+    if (supplied(["manual", "pr", "include-prs", "comment", "prune-evidence"])) throw new Error("Expected issue-intake");
+    requireCommand(supplied(["source-origin", "source-ref", "evidence-file", "evidence-sha256"]), ["brief-new"], "Expected brief-new");
     if (command === "heartbeat" || command === "portfolio-digest") {
       validateObservationArgs(command, optionNames, positionals);
       const result = command === "heartbeat" ? heartbeat(selectedRoot, values) : portfolioDigest(selectedRoot, values);
@@ -275,7 +277,7 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     }
     if (values.report) throw new Error("--report requires env-probe");
     const root = ["doctor", "reconcile", "wave-plan"].includes(command) ? canonicalCheckoutRoot(selectedRoot) : selectedRoot;
-    requireCommand(supplied(["records-root"]), ["runtime-state", "view", "reconcile"], "--records-root requires runtime-state, view or reconcile");
+    requireCommand(supplied(["records-root"]), ["runtime-state", "view", "reconcile", "brief-new"], "--records-root requires runtime-state, view or reconcile, brief-new or issue-intake");
     requireCommand(values.commit || supplied(["message"]), ["brief-new", "brief-move", "brief-ship", "log-new"],
       "--commit and --message require a durable brief or log transition");
     if (values.message !== undefined && !values.commit) throw new Error("--message requires --commit");

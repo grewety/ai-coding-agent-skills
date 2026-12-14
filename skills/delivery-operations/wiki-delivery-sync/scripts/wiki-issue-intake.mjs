@@ -5,11 +5,15 @@ import {
   parseTrustedApprovers, projectRepository, safeVaultPath, sha256Hex, todayUtc, withLock,
 } from "./lib.mjs";
 import { readBytes, readPrivateJson, publishBytes } from "./record-io.mjs";
+import {
+  boundSnapshot, manualKeys, manualEvidence, pruneEvidence, pullSnapshot, selectComments, snapshot, storeEvidence,
+} from "./wiki-contribution-intake.mjs";
 import { projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
 import { claimProjectConfigured, requireIntakeOwner } from "./wiki-claims.mjs";
 import { subcommandHelp } from "./wiki-help.mjs";
 
-const cliOptions = new Set(["project", "online", "input", "write", "max-proposals", "json", "root"]);
+const cliOptions = new Set(["project", "online", "input", "write", "max-proposals", "json", "root",
+  "records-root", "manual", ...manualKeys, "pr", "include-prs", "comment", "prune-evidence"]);
 
 export const INTAKE_SLUG_RE = /^github-issue-[1-9]\d*$/;
 
@@ -18,13 +22,18 @@ export function isIntakeBriefSlug(slug) {
 }
 
 export function runIssueIntake(root, { positionals, values }, optionNames) {
-  if (positionals.length !== 1 || optionNames.some((name) => !cliOptions.has(name))) {
+  const single = optionNames.filter(name => name !== "comment");
+  if (new Set(single).size !== single.length || positionals.length !== 1 || optionNames.some((name) => !cliOptions.has(name))) {
     throw new Error(subcommandHelp["issue-intake"]);
   }
-  const result = issueIntake(root, values);
+  const supplied = Object.fromEntries(optionNames.map(name => [name, values[name]]));
+  const result = issueIntake(root, supplied);
+  if (result.source === "prune" || result.source === "manual") return console.log(JSON.stringify(result, null, 2));
   console.log(values.json ? JSON.stringify(result, null, 2) : [
     "Issue intake (" + result.source + ")",
-    ...result.issues.map((row) => "#" + row.number + " " + row.status + (row.externallyClosed ? " (externally closed)" : "")),
+    ...result.issues.map(row => "#" + row.number + " " + row.status + (row.reason ? " " + row.reason : "") +
+      (row.externallyClosed ? " (externally closed)" : "")),
+    ...result.pulls.map(row => "PR #" + row.number + " " + row.status + " " + (row.reason ?? row.evidence_sha256)),
     "Created " + result.created.length + " briefs.",
   ].join("\n"));
 }
@@ -165,13 +174,31 @@ function sameLabels(left, right) {
   return left?.length === right.length && right.every((name, index) => name === left[index]);
 }
 
-function onlineIssues(repository, numbers, { list = false } = {}, gh = ghJson) {
+function issueProvider(repository, gh = ghJson) {
   const base = "repos/" + repository + "/issues";
   const api = (suffix, pages = false) => {
     const data = gh(["api", "--hostname", "github.com", "--method", "GET",
       ...(pages ? ["--paginate", "--slurp"] : []), base + suffix]);
     if (!pages) return data;
-    if (!Array.isArray(data) || !data.every(Array.isArray)) throw new Error("Incomplete GitHub issue pagination");
+    // The provider transport bounds total bytes and elapsed time. Timeline
+    // events and comments can legitimately share the same numeric ID.
+    if (!Array.isArray(data) || !data.length || !data.every((page, i) =>
+      Array.isArray(page) && page.length <= 100 && (i === data.length - 1 || page.length === 100))) {
+      throw new Error("Incomplete GitHub issue pagination");
+    }
+    const seen = new Set();
+    const pagesSeen = new Set();
+    for (const page of data) {
+      const digest = sha256Hex(JSON.stringify(page));
+      if (pagesSeen.has(digest)) throw new Error("Repeated GitHub issue page");
+      pagesSeen.add(digest);
+      for (const entry of page) {
+        if (entry?.id === undefined) continue;
+        const key = JSON.stringify([entry.event ?? "comment", entry.id]);
+        if (seen.has(key)) throw new Error("Repeated GitHub issue entry");
+        seen.add(key);
+      }
+    }
     return data.flat();
   };
   const [owner, name] = repository.split("/");
@@ -195,18 +222,25 @@ function onlineIssues(repository, numbers, { list = false } = {}, gh = ghJson) {
     }
     return { ...issue, labelNames };
   };
-  const open = [];
-  if (list) {
+  const list = (tracked, pulls) => {
+    const open = [];
+    const listed = new Set();
     for (let page = 1; page <= openIssuePageLimit; page++) {
       const rows = api(`?state=open&per_page=${openIssuePageSize}&page=${page}`);
       if (!Array.isArray(rows) || rows.length > openIssuePageSize ||
         rows.some((row) => !validNumber(row?.number))) throw new Error("Invalid GitHub open issue page");
+      for (const row of rows) {
+        if (listed.has(row.number)) throw new Error("Repeated GitHub listing entry");
+        listed.add(row.number);
+      }
+      if (pulls) pulls.push(...rows.filter(row => row.pull_request).map(row => row.number));
       open.push(...rows.filter((row) => !row.pull_request).map(({ number }) => number));
       if (rows.length < openIssuePageSize) break;
       if (page === openIssuePageLimit) throw new Error(`GitHub open issue listing exceeded the ${openIssuePageLimit}-page intake bound`);
     }
-  }
-  return [...new Set([...open, ...numbers])].map((number) => {
+    return [...new Set([...open, ...tracked])];
+  };
+  const read = number => {
     if (!validNumber(number)) throw new Error("Invalid GitHub issue number");
     const route = "/" + number;
     const before = revision(number);
@@ -219,13 +253,15 @@ function onlineIssues(repository, numbers, { list = false } = {}, gh = ghJson) {
     }
     const events = issue.state === "open" ? api(route + "/timeline?per_page=100", true) : [];
     const comments = issue.state === "open" ? api(route + "/comments?per_page=100", true) : [];
+    if (issue.pull_request || (issue.state === "open" && issue.comments !== comments.length)) throw new Error("Incomplete issue comments");
     const after = revision(number);
     if (before.title !== after.title || before.body !== after.body || before.lastEditedAt !== after.lastEditedAt ||
       before.state !== after.state || !sameLabels(before.labelNames, after.labelNames)) {
       throw new Error("GitHub issue changed during intake");
     }
-    return { ...issue, last_edited_at: before.lastEditedAt, events, comments };
-  });
+    return snapshotIssues([{ ...issue, last_edited_at: before.lastEditedAt, events, comments }]).get(number);
+  };
+  return { list, read };
 }
 
 function validNumber(number) {
@@ -236,7 +272,7 @@ function snapshotIssues(rows) {
   const issues = new Map();
   if (!Array.isArray(rows)) throw new Error("Expected an issues array in the issue snapshot");
   for (const issue of rows) {
-    if (!validNumber(issue?.number) || issues.has(issue.number) || !["open", "closed"].includes(issue.state) ||
+    if (!validNumber(issue?.number) || issue.pull_request || issues.has(issue.number) || !["open", "closed"].includes(issue.state) ||
       typeof issue.title !== "string" || !(issue.body == null || typeof issue.body === "string") ||
       !["labels", "events", "comments"].every((key) => Array.isArray(issue[key]) &&
         issue[key].every((entry) => entry && (typeof entry === "object" || (key === "labels" && typeof entry === "string"))))) {
@@ -270,13 +306,22 @@ function existingBriefs(root, project, repository) {
   return briefs;
 }
 
-function createBrief(root, project, url, row, status, owner) {
-  const slug = "github-issue-" + row.number;
+function manualSlug(evidence) {
+  return "external-manual-" + sha256Hex(evidence.value.source_ref).slice(0, 32);
+}
+
+function createBrief(root, project, url, row, status, owner, evidence, persist) {
+  const kind = evidence.value.kind;
+  const slug = kind === "issue" ? "github-issue-" + row.number :
+    kind === "pr" ? "github-pr-" + row.number : manualSlug(evidence);
   const changeId = generateChangeId(slug);
   const lane = status === "ready" ? "next" : "later";
   const fields = {
-    title: "GitHub issue #" + row.number, type: "brief", project, slug, change_id: changeId,
-    github_issue: url, source_issue_sha256: row.source_issue_sha256, lane, status, updated: todayUtc(),
+    title: kind === "issue" ? "GitHub issue #" + row.number : kind === "pr" ? "GitHub PR #" + row.number : "Manual external evidence",
+    type: "brief", project, slug, change_id: changeId, evidence_sha256: evidence.digest,
+    ...(kind === "issue" ? { github_issue: url, source_issue_sha256: row.source_issue_sha256 } :
+      { intake_origin: kind === "pr" ? "github-pr" : "external-manual" }),
+    lane, status, updated: todayUtc(),
     ...(owner && { owner }),
     ...(status === "ready" && row.command?.track && { track: row.command.track }),
     ...(status === "ready" && row.command?.priority && { priority: row.command.priority }),
@@ -284,66 +329,205 @@ function createBrief(root, project, url, row, status, owner) {
   };
   const file = safeVaultPath(root, ["projects", project, "briefs", lane, changeId + ".md"].join("/"));
   const brief = ["---", ...Object.entries(fields).map(([field, value]) => field + ": " + formatYamlScalar(value)),
-    "---", "", "# GitHub issue #" + row.number, "", "Review the bound issue and confirm scope in the vault before planning.", ""].join("\n");
+    "---", "", "# " + fields.title, "", "Review the bound evidence and confirm scope in the vault before planning.", ""].join("\n");
+  persist(evidence, root, project, changeId);
   publishBytes(file, Buffer.from(brief));
-  return { change_id: changeId, lane, status };
+  return { change_id: changeId, lane, status, evidence_sha256: evidence.digest };
 }
 
-export function issueIntake(root, options, { gh } = {}) {
+function inventory(root, project) {
+  return [...lanes.flatMap(lane => readLaneBriefs(root, project, lane, { includeInvalid: true })),
+    ...readShippedBriefs(root, project)];
+}
+
+function admissionOwner(root, project) {
+  return claimProjectConfigured(root, project) ? requireIntakeOwner(root, project) : null;
+}
+
+// Only return fixed local diagnostics. Provider errors can contain private text.
+function captureHold(number, error) {
+  const reasons = [
+    "Set a normalized absolute RECORDS_ROOT outside Git", "Snapshot missing from the selected RECORDS_ROOT",
+    "Cannot verify the private snapshot directory under RECORDS_ROOT", "Missing evidence binding",
+    "GitHub issue changed during intake", "GitHub issue revision is unverifiable",
+    "GitHub issue approval changed before writing", "Incomplete issue comments",
+    "Incomplete GitHub issue pagination", "Repeated GitHub issue page", "Repeated GitHub issue entry",
+    "Missing or ambiguous selected comment", "Foreign or unverifiable comment",
+    "Snapshot exceeds 256 KiB", "Too many attachment descriptors", "Unverified PR or more than 300 files",
+    "Incomplete GitHub compare evidence", "Invalid compare file", "Unverified discussion count",
+    "Incomplete comment pagination", "Duplicate comment page", "PR changed during capture", "PR changed before writing",
+  ];
+  const reason = reasons.includes(error?.message) ? error.message : "Unverifiable contribution evidence";
+  return { number, status: "held", held: true, approved: false, reason };
+}
+
+export function issueIntake(root, options, { gh = ghJson } = {}) {
   const project = requireProject(root, options.project, "issue-intake");
   const cap = Number(options["max-proposals"] ?? 5);
   if (!/^\d+$/.test(options["max-proposals"] ?? "5") || !Number.isSafeInteger(cap)) throw new Error("Invalid --max-proposals");
+  const common = { schema_version: 1, project, issues: [], pulls: [], created: [] };
+  const entries = () => inventory(root, project);
+  if (options["prune-evidence"]) {
+    if (!options.write || Object.keys(options).some(key =>
+      !["project", "root", "json", "records-root", "prune-evidence", "write"].includes(key))) {
+      throw new Error("Pruning requires standalone --prune-evidence --write");
+    }
+    return withLock(root, () => ({ ...common, source: "prune", ...pruneEvidence(root, project, options, entries) }));
+  }
+  if (options.manual) {
+    if (options.online || options.input !== undefined || options.pr !== undefined || options["include-prs"] || options.comment) {
+      throw new Error("--manual excludes --online, --input and provider selections");
+    }
+    const manual = () => {
+      const evidence = manualEvidence(options);
+      const candidates = entries();
+      if (candidates.some(entry => entry.invalid)) throw new Error("Unverifiable brief inventory");
+      const prior = candidates.filter(({ data }) => data.slug === manualSlug(evidence));
+      const existing = prior.length > 0;
+      if (existing) {
+        const { data } = prior[0];
+        if (prior.length !== 1 || data.intake_origin !== "external-manual" || data.evidence_sha256 !== evidence.digest) {
+          throw new Error("Manual evidence changed or ambiguous");
+        }
+        boundSnapshot(root, project, data, options);
+      }
+      if (options.write && cap && !existing) {
+        const owner = admissionOwner(root, project);
+        common.created.push(createBrief(root, project, null, {}, "triage", owner, evidence, storeEvidence(options)));
+      }
+      return { ...common, source: "manual", evidence_sha256: evidence.digest, existing };
+    };
+    return options.write ? withLock(root, manual) : manual();
+  }
+  if (manualKeys.some(key => Object.hasOwn(options, key))) throw new Error("External manual input requires --manual");
   if (options.online && options.input !== undefined) throw new Error("Select one of --online and --input");
   if (options.input === "") throw new Error("--input requires a snapshot file");
+  const specific = options.pr !== undefined;
+  if ((specific && (options["include-prs"] || !/^[1-9]\d*$/.test(options.pr) || !validNumber(+options.pr))) ||
+      ((specific || options["include-prs"]) && !options.online)) throw new Error("Select --online with --pr <number> or --include-prs");
   const apply = () => {
     const { repository, approvers } = profile(root, project);
     const briefs = existingBriefs(root, project, repository);
     const tracked = [...briefs].filter(([, { lane }]) => lane === "next" || lane === "later").map(([number]) => number);
-    const snapshot = options.input === undefined ? null : readPrivateJson(path.resolve(options.input), bufferLimit);
-    if (options.input !== undefined && !Array.isArray(snapshot?.issues)) throw new Error("Expected an issues array in the issue snapshot");
-    const issues = snapshotIssues(options.online ? onlineIssues(repository, tracked, { list: true }, gh) : snapshot?.issues ?? []);
-    const rows = [...issues.values()].sort((a, b) => a.number - b.number).map((issue) => {
-      const existing = briefs.get(issue.number);
-      return { issue, existing, row: classify(issue, approvers, existing?.data) };
-    });
+    const input = options.input === undefined ? null : readPrivateJson(path.resolve(options.input), bufferLimit);
+    if (options.input !== undefined && !Array.isArray(input?.issues)) throw new Error("Expected an issues array in the issue snapshot");
+    const selections = selectComments(options.comment);
+    const selectionFor = (number, existing) => {
+      if (selections.has(number)) return selections.get(number);
+      if (!existing?.data.evidence_sha256) return [];
+      const stored = boundSnapshot(root, project, existing.data, options);
+      if (stored.repository !== repository || stored.number !== number) throw new Error("Mismatched snapshot source");
+      return stored.comments;
+    };
+    const numbers = specific ? [+options.pr] : [];
+    const provider = issueProvider(repository, gh);
+    const replay = snapshotIssues(input?.issues ?? []);
+    const issueNumbers = specific ? [] : options.online ?
+      provider.list(tracked, options["include-prs"] ? numbers : undefined) : [...replay.keys()];
+    if (new Set(numbers).size !== numbers.length || numbers.some(number => issueNumbers.includes(number)) ||
+        [...selections.keys()].some(number => !issueNumbers.includes(number) && !numbers.includes(number))) {
+      throw new Error("Ambiguous source or unmatched comment selection");
+    }
     const created = [];
-    const owner = options.write && cap && rows.some(({ issue, existing }) => issue.state === "open" && !existing) &&
-      claimProjectConfigured(root, project) ? requireIntakeOwner(root, project) : null;
-    const results = rows.map(({ issue, existing, row }) => {
-      const url = "https://github.com/" + repository + "/issues/" + issue.number;
-      if (options.write && issue.state === "open" && !existing && created.length < cap) {
-        const status = row.status === "ready" && options.online ? "ready" : row.status === "needs-details" ? "needs-details" : "triage";
-        if (status === "ready") {
-          const current = snapshotIssues(onlineIssues(repository, [issue.number], {}, gh)).get(issue.number);
+    let save;
+    const persist = (...args) => (save ??= storeEvidence(options))(...args);
+    const results = issueNumbers.sort((a, b) => a - b).map(number => {
+      const url = "https://github.com/" + repository + "/issues/" + number;
+      const existing = briefs.get(number);
+      const mayWrite = options.write && !existing && created.length < cap;
+      let issue, row, evidence;
+      try {
+        issue = options.online ? provider.read(number) : replay.get(number);
+        row = classify(issue, approvers, existing?.data);
+        const selection = selectionFor(number, existing);
+        evidence = snapshot(repository, issue, selection);
+        if (existing?.data.evidence_sha256 && existing.data.evidence_sha256 !== evidence.digest &&
+            row.status !== "approval-stale-body-changed") {
+          Object.assign(row, { status: "evidence-changed", held: true, approved: false });
+        }
+        if (mayWrite && issue.state === "open" && options.online) {
+          const current = provider.read(number);
           const confirmation = classify(current, approvers);
-          if (confirmation.status !== status || confirmation.source_issue_sha256 !== row.source_issue_sha256 ||
-            JSON.stringify(confirmation.command) !== JSON.stringify(row.command)) {
-            throw new Error("GitHub issue approval changed before writing the Next brief");
+          if (confirmation.status !== row.status || confirmation.source_issue_sha256 !== row.source_issue_sha256 ||
+              snapshot(repository, current, selection).digest !== evidence.digest ||
+              JSON.stringify(confirmation.command) !== JSON.stringify(row.command)) {
+            throw new Error("GitHub issue approval changed before writing");
           }
         }
-        created.push({ github_issue: url, ...createBrief(root, project, url, row, status, owner) });
+      } catch (error) {
+        return { ...captureHold(number, error), github_issue: url, existing: Boolean(existing) };
+      }
+      if (mayWrite && issue.state === "open") {
+        const status = row.status === "ready" && options.online ? "ready" : row.status === "needs-details" ? "needs-details" : "triage";
+        created.push({ github_issue: url, ...createBrief(root, project, url, row, status,
+          admissionOwner(root, project), evidence, persist) });
       }
       const { command, ...report } = row;
-      return { ...report, github_issue: url, existing: Boolean(existing),
+      return { ...report, github_issue: url, existing: Boolean(existing), evidence_sha256: evidence.digest,
         externallyClosed: issue.state === "closed" && ["next", "later"].includes(existing?.lane),
         ...(command?.track && { track: command.track }), ...(command?.priority && { priority: Number(command.priority) }) };
     });
-    return { schema_version: 1, project, source: options.online ? "github" : options.input ? "replay" : "offline",
-      issues: results, created };
+    const candidates = numbers.length ? entries() : [];
+    const reports = numbers.map(number => {
+      const matches = candidates.filter(entry => entry.data.slug === "github-pr-" + number);
+      if (matches.length > 1) throw new Error("Ambiguous inbound PR");
+      const existing = matches[0];
+      const mayWrite = options.write && !existing && created.length < cap;
+      let state, evidence;
+      try {
+        const selection = selectionFor(number, existing);
+        const capture = () => pullSnapshot(repository, number, selection, gh);
+        ({ state, evidence } = capture());
+        if (mayWrite && state === "open") {
+          const current = capture();
+          if (current.state !== state || current.evidence.digest !== evidence.digest) throw new Error("PR changed before writing");
+        }
+      } catch (error) {
+        return { ...captureHold(number, error), existing: Boolean(existing) };
+      }
+      const changed = existing && existing.data.evidence_sha256 !== evidence.digest;
+      if (mayWrite && state === "open") {
+        created.push(createBrief(root, project, null, { number }, "triage", admissionOwner(root, project), evidence, persist));
+      }
+      return { status: changed ? "held" : state === "closed" ? "closed" : "triage",
+        existing: Boolean(existing), evidence_sha256: evidence.digest, ...evidence.value };
+    });
+    return { ...common, source: options.online ? "github" : options.input ? "replay" : "offline",
+      issues: results, pulls: reports, created };
   };
   return options.write ? withLock(root, apply) : apply();
 }
 
-export function checkIssueIntakeAdmission(root, project, brief, { online, gh } = {}) {
+export function checkIssueIntakeAdmission(root, project, brief, options = {}) {
+  const { online, gh } = options;
+  if (typeof brief.slug === "string" && /^external-manual-[a-f0-9]{32}$/.test(brief.slug) && brief.intake_origin !== "external-manual") {
+    return "external-evidence-unverified";
+  }
+  const external = Object.hasOwn(brief, "intake_origin") || Object.hasOwn(brief, "evidence_sha256");
   if (!Object.hasOwn(brief, "source_issue_sha256")) {
-    return isIntakeBriefSlug(brief.slug) ? "issue-approval-missing-pin" : null;
+    if (isIntakeBriefSlug(brief.slug)) return "issue-approval-missing-pin";
+    if (typeof brief.slug === "string" && /^github-pr-[1-9]\d*$/.test(brief.slug)) return "inbound-pr-review-required";
+    if (external) {
+      try { boundSnapshot(root, project, brief, options); }
+      catch { return "external-evidence-unverified"; }
+    }
+    return null;
   }
   if (!online) return "issue-approval-requires-online";
   if (!issueBodyHashPattern.test(brief.source_issue_sha256)) return "issue-approval-invalid-pin";
   const { repository, approvers } = profile(root, project);
   const number = issueNumber(brief, repository);
   if (!number) return "issue-approval-invalid-reference";
-  const [issue] = snapshotIssues(onlineIssues(repository, [number], {}, gh)).values();
+  const issue = issueProvider(repository, gh).read(number);
   const { status } = classify(issue, approvers, brief);
-  return status === "ready" ? null : status;
+  if (status !== "ready") return status;
+  if (external) {
+    try {
+      const stored = boundSnapshot(root, project, brief, options);
+      if (stored.kind !== "issue" || snapshot(repository, issue, stored.comments).digest !== brief.evidence_sha256) {
+        return "external-evidence-changed";
+      }
+    } catch { return "external-evidence-unverified"; }
+  }
+  return null;
 }
