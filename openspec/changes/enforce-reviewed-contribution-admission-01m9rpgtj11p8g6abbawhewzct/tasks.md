@@ -6,7 +6,7 @@ change: enforce-reviewed-contribution-admission-01m9rpgtj11p8g6abbawhewzct
 
 ## 1. Local outcome
 
-- [ ] 1.1 Deliver contribution admission bound to the exact operator-reviewed outcome, source and policy through promotion, wave selection and planning dispatch, with synchronized distribution and independent exact-candidate acceptance.
+- [x] 1.1 Deliver contribution admission bound to the exact operator-reviewed outcome, source and policy through promotion, wave selection and planning dispatch, with synchronized distribution and independent exact-candidate acceptance.
 
   1. Verify canonical review, source and policy pins, concise drift reports, ADR 006 checks, manual provenance, revocation and legacy compatibility at each boundary.
   2. Prove deterministic sensitive-path acknowledgment and selected Hermes profile checks. Demonstrate a separately authorized unchanged fixture reaches planning with only reviewed fields and provenance.
