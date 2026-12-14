@@ -66,7 +66,7 @@ Delivery 1.29.1 (in `openspec-development` 1.29.1) also includes
 evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.11.4
 and ships `references/routing.md` and `scripts/next.mjs` for read-only routing to
 delivery. Install both complete packages in the intended host. The separate optional
-`autonomous-orchestration` plugin is 1.28.25 (core skill 0.38.25). Installation, account sync and
+`autonomous-orchestration` plugin is 1.28.26 (core skill 0.38.26). Installation, account sync and
 host execution verification remain separate; package byte checks establish none
 of native client discovery, Desktop acceptance or scanner approval.
 

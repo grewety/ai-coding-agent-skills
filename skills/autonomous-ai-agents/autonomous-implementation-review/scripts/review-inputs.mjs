@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
-import { relocatedPlan, reviewDiff, simpleGitConfig } from "./review-direct-supervisor.mjs";
+import { readGitText as readText, relocatedPlan, reviewDiff, simpleGitConfig } from "./review-direct-supervisor.mjs";
 import { hashBytes as hash, parseStrictJson, privatePath } from "./agent-configuration.mjs";
 import { need, object as plain } from "./role-config.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
@@ -38,19 +38,6 @@ const commitText = (workspace, commit) => gitText(workspace, "rev-parse", "--ver
 const gitMarker = (workspace) => path.join(workspace, ".git");
 const gitKey = (store, args) => store && `${store}\0${JSON.stringify(args)}`;
 const objectOverrides = ["info/grafts", "objects/info/alternates", "objects/info/http-alternates"];
-function readText(file) {
-  const fd = openSync(file, constants.O_RDONLY);
-  try {
-    const size = Math.min(fstatSync(fd).size || 65536, 65536);
-    const chunks = [];
-    for (;;) {
-      const buffer = Buffer.allocUnsafe(size);
-      const count = readSync(fd, buffer);
-      if (!count) return Buffer.concat(chunks).toString("utf8");
-      chunks.push(buffer.subarray(0, count));
-    }
-  } finally { closeSync(fd); }
-}
 
 let windowsGitVerification;
 
@@ -62,7 +49,7 @@ function gitDirectoryFromMarker(workspace, marker) {
 const statIfPresent = (file) => lstatSync(file, { throwIfNoEntry: false });
 
 // Recheck physical identity and mutable topology before reusing cached objects.
-function inspectLocalStore(workspace) {
+export function inspectLocalStore(workspace) {
   try {
     if (realpathSync(workspace) !== workspace) return null;
     const marker = gitMarker(workspace);

@@ -11,7 +11,8 @@ import * as runtime from "../skills/autonomous-ai-agents/autonomous-implementati
 import { directPacketPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import childProcess, { spawnSync } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { chmodSync, realpathSync } from "node:fs";
+import fs, { chmodSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { chmod, copyFile, lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
@@ -28,6 +29,58 @@ import { directFixture, macosOriginalChild, session, windowsDescendant } from ".
 import { makePrivateTempDir, withFixtureTempDir } from "./helpers/private-temp.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture, qualifyFixture } from "./review-direct-cli-fixture.mjs";
+
+test("diff cache declines unsafe marker and commondir before attribute checks", async t => {
+  const root = makePrivateTempDir("diff-store-", t);
+  const dir = path.join(root, "store");
+  await mkdir(dir);
+  const header = Buffer.alloc(12);
+  header.write("DIRC");
+  header.writeUInt32BE(2, 4);
+  await writeFile(path.join(dir, "index"), Buffer.concat([header, createHash("sha1").update(header).digest()]));
+  const marker = path.join(root, ".git");
+  await writeFile(marker, "gitdir: store\n");
+  function check(eligible) {
+    const calls = [];
+    const result = supervisor.reviewDiff(root, ["diff"], "a".repeat(40), "b".repeat(40),
+      new Map(), new Map([["file", { oid: "new" }]]), () => "store", (_, command) => {
+        calls.push(command);
+        return Buffer.from(command === "diff" ? "fresh" : "");
+      });
+    assert.equal(result.toString(), "fresh");
+    assert.deepEqual(calls, eligible ? ["check-attr", "diff", "check-attr"] : ["diff"]);
+  }
+  check(true);
+  for (const [file, text] of [[marker, "gitdir: store"], [path.join(dir, "commondir"), "."]]) {
+    await writeFile(file, text);
+    check(true);
+    const stat = fs.lstatSync;
+    for (const type of ["link", "special", "replaced"]) {
+      let seen = false;
+      const mock = t.mock.method(fs, "lstatSync", (name, options) => {
+        const info = stat(name, options);
+        if (name === file) {
+          if (type === "link") info.isSymbolicLink = () => true;
+          if (type === "special") info.isFile = () => false;
+          if (type === "replaced" && options?.bigint) {
+            if (seen) info.ino += 1n;
+            seen = true;
+          }
+        }
+        return info;
+      });
+      syncBuiltinESMExports();
+      try { check(false); }
+      finally {
+        mock.mock.restore();
+        syncBuiltinESMExports();
+      }
+    }
+    await writeFile(file, text.padEnd(65537));
+    check(false);
+    await writeFile(file, text);
+  }
+});
 
 test("native report evidence and model binding retain the original exports", () => {
   assert.strictEqual(audit.evidenceForReport, parsers.evidenceForReport);
