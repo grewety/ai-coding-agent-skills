@@ -25,7 +25,7 @@ None.
 
 ## Impact
 
-Synchronize the wiki runtime, scaffold, package pins, guidance and existing offline suites. Keep current specs untouched during delivery. Step A permits only validated planning, one local draft commit and private handover. Independent charter acceptance, exact approval and a separate bounded grant precede implementation. The 120 minutes, 12 reviews and 20 packets are cumulative ceilings. Unlimited budget mode retains integrated token, round and attempt limits.
+Synchronize the wiki runtime, scaffold, package pins, guidance and existing offline suites. Keep current specs untouched during delivery. Step A permits validated planning, the local draft and authorized charter corrections, and private handover. Independent charter acceptance, exact approval and a separate bounded grant precede implementation. Cumulative limits are 120 minutes, 4 bounded correction cycles, 12 reviews and 20 packets. Unlimited budget mode retains integrated token, round and attempt limits.
 
 ## Goal Contract
 
@@ -44,7 +44,6 @@ Synchronize the wiki runtime, scaffold, package pins, guidance and existing offl
     "skills/delivery-operations/wiki-delivery-sync/scripts/wiki-runtime.mjs",
     "skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs",
     "skills/delivery-operations/wiki-delivery-sync/SKILL.md",
-    "skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md",
     "skills/delivery-operations/AGENTS.md",
     "README.md",
     "AGENTS.md",
@@ -66,6 +65,7 @@ Synchronize the wiki runtime, scaffold, package pins, guidance and existing offl
     "tests/documentation.test.mjs"
   ],
   "invariants": [
+    "Enforce cumulative ceilings of 120 minutes, 4 bounded correction cycles, 12 reviews and 20 packets across attempts.",
     "Preserve ADR 006 actor pins, holds, approval freshness and source_issue_sha256. Evidence grants no authority. Keep outbound contributions separate.",
     "Keep evidence private outside Git. Hold uncertain origin, invalid pins, drift, incomplete pagination, unverified comparisons, over 300 files or over 262144 canonical bytes.",
     "No fork checkout, link traversal, attachment download, install, execution of contributions, promotion or publication. Use deterministic offline fixtures without credentials or host paths.",

@@ -6,7 +6,11 @@ change: snapshot-external-contribution-evidence-01m9rpgsx1zd76zdq5hw08hgwj
 
 ## 1. Local outcome
 
-- [ ] 1.1 Deliver reproducible private snapshots for issues, opt-in PRs and declared manual transfers with safe retention, synchronized packaging and guidance, offline regression evidence and independent exact-candidate acceptance.
+- [ ] 1.1 Deliver independently verified external contribution intake with all three outcomes below.
+
+  1. **Private storage and replay** — Deduplicate canonical snapshots across changes and lanes. Retain shared evidence until every reference has verified shipment at least seven days earlier.
+  2. **Bounded intake** — Verify declared manual origin, opt-in PR comparisons and selected comments. Preserve issue approvals and holds. Hold uncertain, changed, incomplete or oversized evidence.
+  3. **Verified distribution** — Synchronize the wiki-delivery-sync module, runtime and scaffold inventories, package pins and guidance. Verify file and byte caps, offline regression suites and candidate gates.
 
 ## Scope
 
@@ -26,4 +30,4 @@ Run the Goal Contract's affected Node suites, build, strict OpenSpec validation,
 
 ## Authority
 
-Step A ends at one validated draft commit and private handover. Require accepted charter review, exact approval and separate bounded local grant before implementation. Only the Driver marks completion after independent exact-candidate acceptance. Stop at local finish readiness or earlier for drift, custody uncertainty, missing evidence, governance decisions or exhausted limits.
+Step A ends with the validated local draft, authorized charter corrections and private handover. Require accepted charter review, exact approval and separate bounded local grant before implementation. Only the Driver marks completion after independent exact-candidate acceptance. Stop at local finish readiness or earlier for drift, custody uncertainty, missing evidence, governance decisions or exhausted limits.

@@ -6,7 +6,7 @@ Let maintainers inspect and replay bounded evidence from public contributions wi
 
 ### Requirement: Private reproducible evidence
 
-Wiki Delivery Sync SHALL accept `--records-root <dir>` on `issue-intake` and `brief-new`, default to ADR 005 `RECORDS_ROOT`, and persist authorized snapshots outside Git at `$RECORDS_ROOT/intake/snapshots/<sha256>.json`. It SHALL bind the canonical UTF-8 content digest as `evidence_sha256` independently of observation time, change ID and lane.
+Both `issue-intake` and `brief-new` SHALL accept `--records-root <dir>` (default `RECORDS_ROOT`), store canonical UTF-8 JSON outside Git at `$RECORDS_ROOT/intake/snapshots/<sha256>.json` and bind `evidence_sha256` independently of time, change ID and lane. Explicit private pruning under ADR 005 SHALL retain a snapshot if any reference is active, uncertain or shipped less than seven days ago and remove a snapshot only after verifying every referencing change shipped at least seven days ago.
 
 #### Scenario: Preview and replay
 
@@ -27,7 +27,18 @@ Wiki Delivery Sync SHALL accept `--records-root <dir>` on `issue-intake` and `br
 
 ### Requirement: Declared manual origin
 
-Both `brief-new` and `issue-intake --manual` SHALL support `--source-origin external-manual --source-ref <ref>` with exactly one of `--evidence-file <path>` and `--evidence-sha256 <hex>`. They SHALL verify the evidence against the reference and keep inbound provenance separate from outbound submissions.
+For external transfers, `brief-new` and `issue-intake --manual` SHALL require `--source-origin external-manual --source-ref <ref>` and exactly one of `--evidence-file <path>` or `--evidence-sha256 <hex>`. Both SHALL verify the reference and separate inbound evidence from outbound submissions. Manual intake SHALL reject `--online` and `--input`, validate and preview without writes by default and require `--write` to create or link a brief.
+
+#### Scenario: Manual preview and write
+
+- **WHEN** a maintainer supplies valid manual evidence without `--write`
+- **THEN** intake reports the validated digest without persisting evidence or changing a brief
+- **AND** repeating the request with `--write` creates or links the brief to the verified evidence
+
+#### Scenario: Conflicting manual modes
+
+- **WHEN** a maintainer combines `--manual` with either `--online` or `--input`
+- **THEN** intake rejects the invocation before fetching data or writing records
 
 #### Scenario: Equivalent manual inputs
 
