@@ -353,6 +353,7 @@ function citations(value) {
   add("body", value.body_sha256);
   if (value.kind === "manual") {
     validateManual(value, value.source_ref);
+    if (Object.hasOwn(value, "title_sha256")) add("title", value.title_sha256);
     return items;
   }
   const pr = value.kind === "pr";

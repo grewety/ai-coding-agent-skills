@@ -80,7 +80,7 @@ For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), 
 
 For [private evidence snapshots](docs/delivery-operations.md#external-contribution-evidence), preview issues by default and opt into inbound PRs explicitly.
 
-The `delivery-operations` bundle is 1.40.1, wiki sync is 1.32.1, and Supervisor is 1.24.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+The `delivery-operations` bundle is 1.40.2, wiki sync is 1.32.2, and Supervisor is 1.24.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
 [Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) requires a separately signed single-use grant and a qualified Linux host. Ordinary intake never runs contributed code.
 
