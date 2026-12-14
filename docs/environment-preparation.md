@@ -1,5 +1,7 @@
 # Environment preparation
 
+Only [exceptional evaluation](delivery-operations.md#exceptional-evaluation) needs a dedicated Linux account, delegated cgroup v2, local Git objects, a minimal isolated Python 3 runtime and qualified unprivileged Bubblewrap with setpriv or rootless Podman. Portable tests use synthetic providers and cannot qualify a host.
+
 Use [host preparation](../docs-lab/start/environment-preparation.md) for setup. Require discovery and execution checks in the actual client, plus separate [role setup](configurable-backends.md) and [worker qualification](worker-runtime.md) for independent review.
 
 Before creating Windows verification worktrees, check [Git for Windows long path support](../docs-lab/help/troubleshooting.md#git-for-windows-reports-a-path-too-long).
@@ -123,7 +125,7 @@ which shipped records and quarantined scratch have aged past seven days.
 Current source versions are delivery 1.29.0 and its affected
 `openspec-development` plugin 1.29.0; `openspec-next` is 0.11.4 and
 `autonomous-orchestration` is 1.28.25 (core skill 0.38.25). The `delivery-operations`
-bundle is 1.39.0, wiki sync is 1.32.0, and Supervisor is 1.23.0. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
+bundle is 1.40.0, wiki sync is 1.32.0, and Supervisor is 1.24.0. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Delivery and orchestration ship the same

@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.39.0, wiki sync
-  is 1.32.0, and Supervisor is 1.23.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.40.0, wiki sync
+  is 1.32.0, and Supervisor is 1.24.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -860,6 +860,12 @@ The handoff is Now → `briefs/contributed/` → Shipped. Start from the verifie
 Keep one filename. Record upstream_pr, contributed_commit and contributed_date. Online doctor and reconcile inspect target CI and the exact submitted head. Feedback, rebase or a failed required check returns work to Now. Park closed unmerged or superseded work. Keep the PR URL and clear the submission stamp on exit. Only verified integration, receipt and archive permit shipment and dependency release. Stop when squash or rebase prevents custody verification.
 
 ## External contribution evidence
+
+### Exceptional evaluation
+
+Keep contribution intake, analysis and planning static. If a question requires runtime evidence, an independent evaluator can use the [operator procedure](../skills/delivery-operations/release-train-supervisor/references/contribution-analyst.md#exceptional-evaluation) for one signed operation on the pinned comparison. Preflight grants nothing. Require live qualification of Linux Bubblewrap or rootless Podman and retain private cleanup proof. A failed or uncertain teardown blocks further runs. Never forward output to tools, publish it or retry automatically.
+
+### Snapshot storage
 
 Set `RECORDS_ROOT` to an existing absolute, owner-private directory outside Git. Intake and brief creation accept `--records-root <dir>` as an override. Keep the same root available through the environment for admission and wave planning. Authorized writes bind `evidence_sha256` to private canonical UTF-8 JSON under `intake/snapshots/<sha256>.json`. Keep the adjacent reference records private. The digest excludes observation time, change ID and lane.
 

@@ -1,5 +1,7 @@
 # Exclusive OpenSpec worker runtime
 
+For contributed code see [exceptional evaluation](delivery-operations.md#exceptional-evaluation). The standalone `evaluate-contribution.mjs` command runs separately from `run-implementer.mjs` and shares no worker authority.
+
 See [external AI roles and backend setup](configurable-backends.md) for explicit role settings.
 
 For an adopting parent, use a schema 4 pair with independently pinned schema 2 role bindings and a separate Direct-CLI reviewer host. Use reviewer host schema 4 for token

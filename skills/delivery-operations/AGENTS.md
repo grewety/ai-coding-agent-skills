@@ -1,12 +1,14 @@
 # Delivery operations skills
 
+Supervisor packages the [standalone evaluator](release-train-supervisor/references/contribution-analyst.md#exceptional-evaluation). Only an independent evaluator may consume the signed single-use grant. Never invoke it from admission, dispatch or worker launch. Preserve private evidence and unresolved teardown holds.
+
 The Supervisor owns [lifecycle checks](release-train-supervisor/references/driver-safeguards.md#lifecycle-guidance) and [drift review](release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit). Hold untrusted auto actions pending a reviewed digest match or explicit operator approval. Preserve phase limits, verify both revisions and require complete retirement evidence.
 
 This category owns the optional release-train coordination and Markdown wiki playbooks. Each package is independently usable and ships in the dedicated `delivery-operations` marketplace bundle.
 
 Wiki verifies contribution evidence, trusted policy and operator proof at every admission boundary. Supervisor owns the standalone [operator command](release-train-supervisor/references/contribution-analyst.md) and reviewed planning prompt. Keep decision writes restricted to authenticated interactive operators.
 
-Supervisor 1.23.0 owns [isolated analyst admission](release-train-supervisor/references/contribution-analyst.md) and manual fallback. Wiki owns bounded input, strict validation, private storage and inert replay. No analyst output grants control.
+Supervisor 1.24.0 owns [isolated analyst admission](release-train-supervisor/references/contribution-analyst.md) and manual fallback. Wiki owns bounded input, strict validation, private storage and inert replay. No analyst output grants control.
 
 On native Windows the Supervisor verifies the explicitly selected Herdr runtime, attachment and exact Driver binding. The Core handover report is read-only and corroborates the private checkpoint. Standalone Windows input and agent monitoring require separate live qualification.
 
@@ -32,7 +34,7 @@ The Supervisor package owns the opt-in Core agent profiles. Regular runs bind to
 - The wiki package owns priority selection, advisory handover data and friction audits. Write recaps and Later candidates only with their explicit flags. The Supervisor owns bounded train continuation, exclusive local wave dispatch claims, uncertain-dispatch reconciliation and fresh Herdr, Orca or Antigravity rotation. Keep the adopter's live grant and phase verification separate from local claim persistence.
 - The wiki package owns roster-backed brief leases on the canonical protected GitHub claim ledger, local owner and change scoping, readiness lint, and opt-in immutable GitHub overlap evidence. The Supervisor owns local per-change worktree custody and checkpoints on all three platforms. It renews a wiki lease on behalf of its holder. Driver dispatch carries no wiki lease or roster authority.
 - Wiki owns `merge_authority: external`, upstream topology, lane validation and exact-head observations. Supervisor owns fork publication evidence, Refinery exclusion and timer settlement after the authorized Now → Contributed move. Only Shipped releases dependencies. Keep `briefs/contributed/` out of active dispatch and preserve operator defaults.
-- Wiki delivery sync 1.32.0 in delivery-operations 1.39.0 owns private content-addressed snapshots, explicit shared retention, declared manual origin, opt-in PR comparisons, public GitHub issue intake, numeric approver pins, and live issue revision checks for promotion and wave selection. Replay data can stage Later briefs. Keep external issue text out of brief instructions and preserve the existing brief and lease writer boundaries.
+- Wiki delivery sync 1.32.0 in delivery-operations 1.40.0 owns private content-addressed snapshots, explicit shared retention, declared manual origin, opt-in PR comparisons, public GitHub issue intake, numeric approver pins, and live issue revision checks for promotion and wave selection. Replay data can stage Later briefs. Keep external issue text out of brief instructions and preserve the existing brief and lease writer boundaries.
 - Wiki delivery sync owns nested capability and retirement evidence across product and planning revisions. Keep lifecycle and linked preset inspection offline and advisory.
 - Keep doctor Git inspection local and report skipped GitHub authentication as a distinct status. Readiness lint groups skill directories and preserves capability overlap reporting when briefs share a category contract file.
 - Keep support files package-relative and verify exact package inventories, mocked terminal and scheduler behavior, and temporary vault scenarios. Keep live vaults and installed profiles outside these tests.

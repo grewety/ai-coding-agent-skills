@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Supervisor 1.24.0 in delivery-operations 1.40.0 adds a standalone evaluator for a separately authorized contribution check on a qualified Linux host. Ordinary intake stays non-executing.
+
 - Wiki delivery sync and CLI 1.32.0 and Supervisor 1.23.0 in delivery-operations 1.39.0 require a current operator decision for external intake promotion and planning. Source, policy or reviewed outcome changes require renewal.
 
 - Wiki delivery sync and CLI 1.31.0 and Supervisor 1.22.0 in delivery-operations 1.38.0 add optional isolated requirements analysis. Operators can review private suggestions against snapshot citations. Unverified isolation leaves only manual inspection.
