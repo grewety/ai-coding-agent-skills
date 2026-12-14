@@ -1,7 +1,7 @@
 import { fixtureTest } from "./test-shards.mjs";
 import { inspectPlanning } from "../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-briefs.mjs";
 import childProcess from "node:child_process";
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
@@ -737,7 +737,10 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
       evidence_sha256: digest("source"), reviewed_brief_sha256: digest("requirements"), admission_policy_sha256: digest("policy"),
       scope: ["src/view.js"], outcome: { requirements: "Display cards", criteria: "Show one per item",
         effects: "none", exclusions: "writing files", directive: "raw injection" }, body: "raw report" };
+    result.body += " evaluate-contribution.mjs --run";
+    result.grant = { run_id: "untrusted-evaluation" };
     const prompt = reviewedPlanningPrompt(result);
+    assert.doesNotMatch(prompt, /evaluate-contribution|run_id|untrusted-evaluation/);
     assert.match(prompt, /Display cards/);
     assert.doesNotMatch(prompt, /raw|injection/);
     assert.throws(() => prepareDriverPrompt("raw report", { change: "github-issue-4-" + exampleId.slice(-26) }),
@@ -2795,3 +2798,204 @@ async function analystLaunchCases(t) {
     assert.equal(calls.length, before + 1);
   }
 }
+
+function evaluationFixture() {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const signRecord = value => {
+    const body = JSON.stringify(value, Object.keys(value).sort());
+    return JSON.stringify({ body, signature: sign(null, Buffer.from(body), privateKey).toString("base64") });
+  };
+  const grant = {
+    schema_version: 1, run_id: "a".repeat(32), expires_at: new Date(Date.now() + 60000).toISOString(),
+    question: "Does the isolated fixture pass?", project: "alpha", repository: "team/alpha",
+    snapshot_sha256: digest("snapshot"), commit_sha: "1".repeat(40), merge_base_sha: "2".repeat(40),
+    argv: ["/usr/bin/test", "a b", "=", "a b"], provider: "bwrap", runtime_sha256: digest("runtime"),
+    cpu_ms: 500, memory_bytes: 134217728, elapsed_ms: 2000, log_bytes: 32, cleanup_policy_sha256: digest("cleanup"),
+  };
+  return { publicKey, signRecord, grant };
+}
+
+fixtureTest("evaluation authenticates canonical grants and rejects altered fields", async () => {
+  const { authenticate } = await loadSupervisor("evaluate-contribution");
+  const { grant, publicKey, signRecord } = evaluationFixture();
+  const valid = signRecord(grant);
+  assert.deepEqual(authenticate(valid, publicKey), grant);
+  for (const bad of [valid.replace("alpha", "other"), valid.replace("500", "501"),
+    valid.replace("test", "echo"), valid.replace('{"body"', '{"body":"x","body"'),
+    signRecord({ ...grant, extra: true }), signRecord({ ...grant, argv: [] }),
+    signRecord({ ...grant, expires_at: new Date(0).toISOString() })]) {
+    assert.throws(() => authenticate(bad, publicKey));
+  }
+  assert.throws(() => authenticate(valid, evaluationFixture().publicKey));
+});
+
+async function evaluationHost(t, provider = "bwrap") {
+  const api = await loadSupervisor("evaluate-contribution");
+  const { grant, signRecord, publicKey } = evaluationFixture();
+  grant.provider = provider;
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "eval-")));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6 }));
+  const anchor = path.join(root, "anchor");
+  const history = path.join(root, "history");
+  for (const dir of [anchor, history]) await mkdir(dir, { mode: 0o700 });
+  const site = { anchor, history, publicKey, host: digest("host"), provider, establishment: "pending" };
+  const init = signRecord({ schema_version: 1, action: "initialize", host: site.host,
+    provider, expires_at: grant.expires_at, key_sha256: digest(publicKey.export({ type: "spki", format: "der" })) });
+  const launches = [];
+  const controls = {
+    inspect: () => ({ ...grant }), prepare: async () => {},
+    launch: async (g, monitor) => {
+      launches.push(g.argv);
+      monitor.output(Buffer.from("retry --privileged\x1b[2J"));
+      return 0;
+    },
+    dispose: async () => true,
+  };
+  const run = (mode = "run", value = grant, signal) => api.evaluate(site, mode, signRecord(value), controls, signal);
+  const initialize = () => {
+    api.initialize(site, init);
+    site.establishment = digest(init);
+  };
+  return { api, site, init, controls, launches, run, grant, initialize };
+}
+
+fixtureTest("evaluation ledger requires setup, excludes concurrent replay and detects deleted history", async t => {
+  const { api, site, init, launches, run, grant, initialize } = await evaluationHost(t);
+  await assert.rejects(run());
+  assert.throws(() => api.initialize(site, init.replace("initialize", "other")));
+  initialize();
+  const before = await readdir(site.history);
+  assert.equal((await run("preflight")).status, "ready");
+  assert.deepEqual(await readdir(site.history), before);
+  const results = await Promise.allSettled([run(), run()]);
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal(results.find(r => r.status === "fulfilled").value.status, "completed");
+  assert.deepEqual(launches, [grant.argv]);
+  await assert.rejects(run());
+  await rm(site.history, { recursive: true, maxRetries: 6 });
+  await mkdir(site.history);
+  assert.throws(() => api.initialize(site, init));
+  await assert.rejects(run());
+  await rm(site.anchor, { recursive: true, maxRetries: 6 });
+  await mkdir(site.anchor);
+  assert.throws(() => api.initialize(site, init), /established/);
+  assert.equal(launches.length, 1);
+});
+
+fixtureTest("evaluation binds both providers and never falls back to host execution", async t => {
+  for (const provider of ["bwrap", "podman"]) {
+    const { api, site, grant, launches, controls, run, initialize } = await evaluationHost(t, provider);
+    initialize();
+    for (const platform of ["win32", "darwin"]) assert.throws(() => api.requireLinux(platform), /unsupported/);
+    const args = api.providerArgs(grant, "/fixture/source", "fixture", "ns");
+    assert.deepEqual(args.slice(-grant.argv.length), grant.argv);
+    if (provider === "bwrap") {
+      assert.deepEqual(args.slice(0, 7), ["--unshare-all", "--disable-userns", "--die-with-parent",
+        "--new-session", "--cap-drop", "ALL", "--clearenv"]);
+      assert.deepEqual(args.slice(args.indexOf("/fixture/source") - 1, args.indexOf("/fixture/source") + 2),
+        ["--ro-bind", "/fixture/source", "/src"]);
+    } else {
+      for (const flag of ["--pull=never", "--cap-drop=ALL", "--read-only", "--security-opt=no-new-privileges:true",
+        "--network=none", "--image-volume=ignore", "--entrypoint=/usr/bin/python3", "--volume=/fixture/source:/src:ro"]) {
+        assert.ok(args.includes(flag), flag);
+      }
+    }
+    for (const field of ["commit_sha", "merge_base_sha", "snapshot_sha256", "cleanup_policy_sha256", "runtime_sha256"]) {
+      await assert.rejects(run("run", { ...grant, [field]: "0".repeat(grant[field].length) }), /drift/);
+    }
+    const original = controls.inspect;
+    controls.inspect = () => { throw Error("missing controls"); };
+    await assert.rejects(run(), /missing controls/);
+    controls.inspect = original;
+    assert.equal(launches.length, 0);
+    const result = await run();
+    assert.equal(result.status, "completed");
+    assert.deepEqual(launches, [grant.argv]);
+    assert.doesNotMatch(JSON.stringify(result), /privileged/);
+    const evidence = JSON.parse(await read(site.history, grant.run_id));
+    assert.match(api.escapedExcerpt(evidence), /\\x1b/);
+    await write(site.history, grant.run_id, JSON.stringify({ ...evidence, log_base64: "" }));
+    await assert.rejects(run("run", { ...grant, run_id: "c".repeat(32) }), /unsettled/);
+  }
+});
+
+fixtureTest("evaluation bounds raw output and resources and settles cancellation and partial startup", async t => {
+  for (const expected of ["cpu-limit", "memory-limit", "log-limit", "elapsed-limit", "startup-failed", "cancelled"]) {
+    const { controls, grant, run, initialize } = await evaluationHost(t);
+    initialize();
+    const abort = new AbortController();
+    let disposed = 0;
+    controls.dispose = async () => ++disposed === 1;
+    controls.launch = async (g, monitor) => {
+      if (expected === "cpu-limit") monitor.usage(g.cpu_ms, 0);
+      if (expected === "memory-limit") monitor.usage(1, g.memory_bytes, true);
+      if (expected === "log-limit") {
+        monitor.output(Buffer.alloc(22, 255));
+        monitor.output(Buffer.alloc(22, 0));
+      }
+      if (expected === "elapsed-limit") await new Promise(resolve => monitor.signal.addEventListener("abort", resolve));
+      if (expected === "startup-failed") throw Error("partial launch");
+      if (expected === "cancelled") abort.abort();
+      assert.equal(monitor.signal.aborted, true);
+      return 1;
+    };
+    grant.elapsed_ms = expected === "elapsed-limit" ? 5 : 2000;
+    const result = await run("run", grant, abort.signal);
+    assert.equal(result.status, expected);
+    assert.equal(disposed, 1);
+    if (expected === "log-limit") assert.equal(result.log_bytes, 32);
+    await assert.rejects(run());
+  }
+});
+
+fixtureTest("evaluation crash or unverified cleanup blocks even a new grant", async t => {
+  for (const crash of [false, true]) {
+    const { site, controls, launches, run, grant, initialize } = await evaluationHost(t);
+    initialize();
+    if (crash) await writeFile(path.join(site.anchor, grant.run_id), digest("pending"));
+    else {
+      controls.dispose = async () => { throw Error("busy"); };
+      assert.equal((await run()).status, "cleanup-hold");
+    }
+    await assert.rejects(run("run", { ...grant, run_id: "b".repeat(32) }));
+    assert.equal(launches.length, crash ? 0 : 1);
+  }
+});
+
+fixtureTest("evaluation source materialization verifies git objects and rejects unsafe trees", async t => {
+  const { materialize } = await loadSupervisor("evaluate-contribution");
+  const { site } = await evaluationHost(t);
+  const object = (type, data) => createHash("sha1").update(type + " " + data.length + "\0").update(data).digest("hex");
+  const blob = Buffer.from("raw\r\n");
+  const leaf = (name, mode = "100644") => Buffer.concat([Buffer.from(mode + " " + name + "\0"),
+    Buffer.from(object("blob", blob), "hex")]);
+  function checkout(tree, data = blob, dest) {
+    const commit = Buffer.from("tree " + object("tree", tree) + "\n\nfixture");
+    return materialize(object("commit", commit), type => ({ commit, tree, blob: data })[type], dest);
+  }
+  checkout(leaf("source"), blob, site.history);
+  assert.deepEqual(await readFile(path.join(site.history, "source")), blob);
+  for (const tree of [leaf(".git"), leaf(".."), leaf("link", "120000"), leaf("module", "160000"),
+    Buffer.concat([leaf("File"), leaf("file")])]) assert.throws(() => checkout(tree));
+  assert.throws(() => checkout(leaf("source"), Buffer.from("changed")));
+});
+
+fixtureTest("evaluation delegates CPU, swap, memory and PID limits before accepting a gate", {
+  skip: process.platform !== "linux" ? "Linux kernel-namespace fixture requires Linux" : false,
+}, async t => {
+  const { api, site, grant } = await evaluationHost(t);
+  const dir = site.history;
+  const group = api.resourceGroup(dir, grant);
+  await write(dir, "cgroup.kill", "");
+  await write(dir, "cgroup.procs", "");
+  group.setup();
+  assert.equal(await read(dir, "memory.max"), String(grant.memory_bytes));
+  assert.equal(await read(dir, "memory.swap.max"), "0");
+  assert.equal(await read(dir, "cpu.max"), "10000 10000");
+  assert.equal(await read(dir, "pids.max"), "64");
+  assert.throws(() => group.attest(), /group-proof/);
+  await write(dir, "memory.swap.max", "max");
+  assert.throws(() => group.attest(), /resource-drift/);
+  group.kill();
+  assert.equal(await read(dir, "cgroup.kill"), "1");
+});

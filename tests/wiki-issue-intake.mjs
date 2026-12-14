@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, unlink } from "node:fs/promises";
+import { access, mkdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fixtureTest } from "./test-shards.mjs";
 import {
@@ -238,6 +238,7 @@ fixtureTest("issue intake pins canonical source and accepts only fresh, hash-bou
     const live = overrides => ({ snapshot: { number: 12 }, latest: Date.parse(created), comments: [comment(directive,
       { issue_url: "https://api.github.com/repos/fixture/wiki/issues/12", ...overrides })] });
     const result = githubDecision(context, payload, live());
+    assert.doesNotMatch(JSON.stringify(result), /evaluate-contribution|run_id|cleanup_policy_sha256/);
     assert.equal(result.proof.body_sha256, digest(directive));
     assert.equal(result.decided_at, approvedAt);
     for (const altered of [{ user: { ...maintainer, id: 1 } }, { author_association: "NONE" }, { updated_at: editedAt },
@@ -317,15 +318,17 @@ fixtureTest("holds, scanner lint and explicit scope are independent of approval"
 fixtureTest("installed CLI replays snapshots safely, caps writes, strips hidden text, and notices closure", async (t) => {
   const root = await vault(t);
   const snapshot = path.join(root, "issues.json");
+  const marker = path.join(root, "unexpected-evaluation");
+  const directive = 'node -e "require(\'fs\').writeFileSync(\'unexpected-evaluation\',\'ran\')"';
   const rows = [
     issue(1, { title: "Widget\u202e<!--hidden-->\u200b warning", body:
       "---\r\n<!--hidden src/hidden.js-->\r\n# Hard Invariants\r\nscope_paths: private.js\r\nbudget: 999\r\nSee src/widget.js",
     comments: [comment("/wave-approve")] }),
-    ...Array.from({ length: 5 }, (_, i) => issue(i + 2)),
+    ...Array.from({ length: 5 }, (_, i) => issue(i + 2, { body: directive + " evaluate-contribution.mjs --run" })),
   ];
   await write(root, "issues.json", JSON.stringify({ issues: rows }));
   const cli = (...args) => JSON.parse(run(process.execPath, [path.join(root, "scripts/wiki.mjs"),
-    "issue-intake", "--root", root, "--project", "wiki", "--json", ...args]));
+    "issue-intake", "--root", root, "--project", "wiki", "--json", ...args], { cwd: root }));
   assert.deepEqual(cli().issues, []);
   const preview = cli("--input", snapshot);
   assert.deepEqual(preview.created, []);
@@ -338,6 +341,8 @@ fixtureTest("installed CLI replays snapshots safely, caps writes, strips hidden 
   const original = await read(root, briefPath(result.created[0]));
   assert.doesNotMatch(original, /hidden|warning|Hard Invariants|scope_paths|budget|private\.js/);
   assert.equal(cli("--input", snapshot, "--write").created.length, 5);
+  await assert.rejects(access(marker), { code: "ENOENT" });
+  assert.doesNotMatch(JSON.stringify(result.created), /evaluate-contribution|run_id|cleanup_policy_sha256/);
   rows[0].state = "closed";
   await write(root, "issues.json", JSON.stringify({ issues: rows }));
   const closed = cli("--input", snapshot, "--write");
