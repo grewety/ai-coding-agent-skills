@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
@@ -72,8 +75,55 @@ function verifyPrompt(prompt) {
   }
 }
 
+export function reviewedPlanningPrompt(result) {
+  const { project, repository, change_id, evidence_sha256, reviewed_brief_sha256,
+    admission_policy_sha256, decision_revision, outcome, scope } = result;
+  need(changeId.test(change_id) && /^[a-z][a-z0-9-]*$/.test(project) &&
+    /^[\w.-]+\/[\w.-]+$/.test(repository) && Number.isSafeInteger(decision_revision) && decision_revision > 0 &&
+    [evidence_sha256, reviewed_brief_sha256, admission_policy_sha256].every(pin => /^[a-f0-9]{64}$/.test(pin)),
+  "Unverified planning identity");
+  const { requirements, criteria, exclusions, effects } = outcome;
+  need(Array.isArray(scope) && scope.length && [requirements, criteria, exclusions, effects, ...scope]
+    .every(value => typeof value === "string" && value.trim() && !control.test(value)), "Invalid reviewed fields");
+  return "Prepare only the OpenSpec proposal for the reviewed outcome. No side effects are authorized.\n" +
+    JSON.stringify({ project, repository, change_id, requirements, criteria, exclusions, effects, scope,
+      evidence_sha256, reviewed_brief_sha256, admission_policy_sha256, decision_revision });
+}
+
+function intakeAssociation(records, change) {
+  if (!records || !changeId.test(change)) return false;
+  const base = path.join(records, "intake");
+  if (!lstatSync(base, { throwIfNoEntry: false })) return false;
+  verifyPrivateDirectory(base);
+  if (lstatSync(path.join(base, "decisions", change + ".json"), { throwIfNoEntry: false })) return true;
+  const snapshots = path.join(base, "snapshots");
+  if (!lstatSync(snapshots, { throwIfNoEntry: false })) return false;
+  verifyPrivateDirectory(snapshots);
+  return readdirSync(snapshots).filter(name => name.endsWith(".refs.json")).some(name =>
+    JSON.parse(readBytes(path.join(snapshots, name), 1024 * 1024)).refs.some(row => row.change_id === change));
+}
+
+export function verifyPlanningTransport(prompt, { change, admission, recordsRoot } = {}) {
+  const records = recordsRoot ?? process.env.OPENSPEC_DELIVERY_RECORDS_ROOT ?? process.env.RECORDS_ROOT;
+  if (!admission && !/^(?:github-(?:issue|pr)-\d+-|external-manual-|intake-)/.test(change) &&
+    !intakeAssociation(records, change)) return;
+  need(admission && changeId.test(change) && admission.change === change && admission.project &&
+    path.isAbsolute(admission.vault), "Missing contribution admission context");
+  const args = [fileURLToPath(new URL("./contribution-admission.mjs", import.meta.url)), "--preflight",
+    "--change", change, "--project", admission.project, "--vault", admission.vault];
+  if (records) args.push("--records-root", records);
+  if (admission.configRoot) args.push("--config-root", admission.configRoot);
+  if (admission.online === true) args.push("--online");
+  if (admission.hermesProfile) args.push("--hermes-profile", admission.hermesProfile);
+  const result = JSON.parse(execFileSync(process.execPath, args, { timeout: 90000, maxBuffer: recordLimit,
+    windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }));
+  need(result.change === change && typeof result.prompt === "string" && Buffer.from(result.prompt).equals(Buffer.from(prompt)),
+    "Reviewed planning bytes differ");
+}
+
 export function prepareDriverPrompt(prompt, options) {
   verifyPrompt(prompt);
+  verifyPlanningTransport(prompt, options);
   if (prompt.length <= promptLimit && !/\p{Cc}/u.test(prompt)) return prompt;
   return storeDriverBrief(prompt, options).pointer;
 }

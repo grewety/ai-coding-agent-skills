@@ -14,7 +14,9 @@ import { findLocalBinding, findLocalWorktreeBindings, localWikiBindings, project
 import { lintNextBriefs } from "./wiki-overlap.mjs";
 import { supervisorReadiness } from "./wiki-env-probe.mjs";
 import { checkOwnerEdits, claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
-import { isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
+import { validChangeId } from "./lib.mjs";
+import { decisionAuth } from "./wiki-contribution-intake.mjs";
+import { checkIssueIntakeAdmission, isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
 import {
   datePattern,
   git,
@@ -183,7 +185,7 @@ export function checkVault(root, options = {}) {
     }
   }
   for (const project of projects) {
-    checkProject(project, markdown, today, staleDays, findings);
+    checkProject(root, options, project, markdown, today, staleDays, findings);
     try {
       const prefix = `projects/${project}/briefs/`;
       const candidates = files.filter((file) => file.startsWith(prefix) && !indexedSymlinks.has(file))
@@ -454,7 +456,7 @@ function addGitIdentityChecks(root, label, checks) {
   }
 }
 
-function checkProject(project, markdown, today, staleDays, findings) {
+function checkProject(root, options, project, markdown, today, staleDays, findings) {
   const base = `projects/${project}`;
   const required = ["PROJECT.md", "TRAIN.md"];
   for (const name of required) {
@@ -481,6 +483,7 @@ function checkProject(project, markdown, today, staleDays, findings) {
       const { data, companions, missing } = projectPlaybook(projectFile);
       target = mergeTarget(data);
       storeSettings(data);
+      decisionAuth(data.intake_decision_auth);
       try {
         parseTrustedApprovers(data);
       } catch (error) {
@@ -496,10 +499,10 @@ function checkProject(project, markdown, today, staleDays, findings) {
       findings.push(fail(`${base}/PROJECT.md`, 1, "frontmatter", error.message));
     }
   }
-  checkBriefs(project, markdown, today, staleDays, findings, target);
+  checkBriefs(root, options, project, markdown, today, staleDays, findings, target);
 }
 
-function checkBriefs(project, markdown, today, staleDays, findings, target) {
+function checkBriefs(root, options, project, markdown, today, staleDays, findings, target) {
   const prefix = `projects/${project}/briefs/`;
   const seen = new Map();
   for (const [file, text] of markdown) {
@@ -519,6 +522,10 @@ function checkBriefs(project, markdown, today, staleDays, findings, target) {
       findings.push(fail(file, 1, "contribution", error.message));
     }
     validateBrief(file, project, parts, data, today, staleDays, findings);
+    if (lanes.includes(parts[0]) && validChangeId(data.change_id)) {
+      const blocker = checkIssueIntakeAdmission(root, project, data, options);
+      if (blocker) findings.push(fail(file, 1, "intake-admission", blocker));
+    }
     if (data.change_id) {
       if (seen.has(data.change_id)) {
         findings.push(fail(file, 1, "duplicate-brief", `Duplicate change_id ${data.change_id} (also at ${seen.get(data.change_id)})`));

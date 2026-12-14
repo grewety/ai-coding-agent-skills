@@ -724,6 +724,148 @@ fixtureTest("Decision Gate pauses Wave-Train at the ledger reserve with room to 
 });
 
 fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings and separate review", async t => {
+  await t.test("operator admission rejects automation and projects reviewed planning bytes only", async t => {
+    const { parseAdmission } = await loadSupervisor("contribution-admission");
+    const { reviewedPlanningPrompt, prepareDriverPrompt } = await loadSupervisor("driver-prompt");
+    const args = ["--project", "wiki", "--change", exampleId, "--vault", await scratch(t), "--approve"];
+    for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "AGY_TEST", "HERMES_HOME", "ORCA_TERMINAL_HANDLE", "HC_TERMINAL_ID"]) {
+      assert.throws(() => parseAdmission(args, { [key]: "" }, true), /interactive operator/);
+    }
+    assert.throws(() => parseAdmission(args, {}, false), /interactive operator/);
+    assert.throws(() => parseAdmission([...args, "--revoke"], {}, true));
+    const result = { change_id: exampleId, project: "wiki", repository: "fixture/wiki", decision_revision: 2,
+      evidence_sha256: digest("source"), reviewed_brief_sha256: digest("requirements"), admission_policy_sha256: digest("policy"),
+      scope: ["src/view.js"], outcome: { requirements: "Display cards", criteria: "Show one per item",
+        effects: "none", exclusions: "writing files", directive: "raw injection" }, body: "raw report" };
+    const prompt = reviewedPlanningPrompt(result);
+    assert.match(prompt, /Display cards/);
+    assert.doesNotMatch(prompt, /raw|injection/);
+    assert.throws(() => prepareDriverPrompt("raw report", { change: "github-issue-4-" + exampleId.slice(-26) }),
+      /admission context/);
+    assert.throws(() => prepareDriverPrompt("raw", { change: exampleId, admission: { verified: true } }), /context/);
+  });
+
+  await t.test("installed admission verifies Ed25519 decisions and rejects stale or forged content", async t => {
+    for (const key of ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "RECORDS_ROOT", "OPENSPEC_DELIVERY_CONFIG_ROOT", "OPENSPEC_DELIVERY_RECORDS_ROOT"]) {
+      const previous = process.env[key];
+      delete process.env[key];
+      if (previous !== undefined) t.after(() => { process.env[key] = previous; });
+    }
+    const { sign } = await import("node:crypto");
+    const { pathToFileURL } = await import("node:url");
+    const { cp } = await import("node:fs/promises");
+    const root = await scratch(t);
+    const records = privateFixtureDirectory(await scratch(t));
+    const config = privateFixtureDirectory(await scratch(t));
+    const installed = await scratch(t);
+    const w = path.join(installed, "wiki");
+    const s = path.join(installed, "supervisor");
+    await cp(new URL("wiki-delivery-sync/scripts", skills), w, { recursive: true });
+    await cp(new URL("release-train-supervisor/scripts", skills), s, { recursive: true });
+    const cli = path.join(s, "contribution-admission.mjs");
+    const { scriptsDigest } = await import(pathToFileURL(cli));
+    gitIn(root, "init", "-qb", "main");
+    const { initVault } = await loadWiki("scaffold");
+    boot(initVault, root);
+    const pair = generateKeyPairSync("ed25519");
+    const der = pair.publicKey.export({ type: "spki", format: "der" });
+    const auth = { method: "ed25519", operator_id: "maintainer", operator_public_key_sha256: digest(der) };
+    const profile = "---\ntype: project\nproject_key: wiki\nrepo: fixture/wiki\nintake_decision_auth: " +
+      JSON.stringify(auth) + "\n---\n";
+    await write(root, "projects/wiki/PROJECT.md", profile);
+    await write(config, "intake-operator-key.json", JSON.stringify({ project: "wiki", method: auth.method,
+      operator_id: auth.operator_id, public_key: der.toString("base64") }));
+    const pin = { project: "wiki", repository: "fixture/wiki", vault: root, recordsRoot: records,
+      wikiScripts: w, supervisorScripts: s, supervisor_sha256: scriptsDigest(s), scripts_sha256: scriptsDigest(w),
+      wiki_sha256: digest(await readFile(path.join(w, "wiki-contribution-intake.mjs"))), project_sha256: digest(profile) };
+    await write(config, "intake-runtime.json", JSON.stringify(pin));
+    const { issueIntake, contributionAdmission } = await import(pathToFileURL(path.join(w, "wiki-issue-intake.mjs")));
+    const source = { schema_version: 1, kind: "manual", source_ref: "report", body_sha256: digest("raw directive") };
+    await write(records, "external.json", JSON.stringify(source));
+    const options = { project: "wiki", recordsRoot: records, configRoot: config };
+    const created = issueIntake(root, { ...options, manual: true, "source-origin": "external-manual",
+      "source-ref": "report", "evidence-file": path.join(records, "external.json"), write: true }).created[0];
+    const change = created.change_id;
+    const file = "projects/wiki/briefs/later/" + change + ".md";
+    const outcome = { requirements: "Show count", criteria: "Always visible", exclusions: "Editing", effects: "none" };
+    const text = (await read(root, file)).replace("---\n", "---\nscope_paths: skills/sample\nreviewed_outcome: " +
+      JSON.stringify(outcome) + "\n");
+    await write(root, file, text);
+    const inspect = input => contributionAdmission(root, "wiki", change, { ...options, ...input });
+    const preview = inspect({ preview: true, decidedAt: "2020-01-01T00:00:00Z" });
+    assert.deepEqual(preview.sensitive, ["skills/sample"]);
+    const signature = sign(null, Buffer.from(preview.canonical), pair.privateKey).toString("base64");
+    const record = { ...preview.payload, proof: { signature } };
+    const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === "object" && !Array.isArray(v) ?
+      Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v);
+    const decisions = path.join(records, "intake", "decisions");
+    await mkdir(decisions, { mode: 0o700 });
+    const publish = async value => {
+      await write(decisions, change + ".json", canonical(value));
+      await write(config, "decision-" + change + ".json", JSON.stringify({ revision: 1,
+        digest: digest(canonical(value)), prints: {} }));
+    };
+    await publish(record);
+    assert.deepEqual(inspect().outcome, outcome);
+    const args = ["--vault", root, "--project", "wiki", "--change", change, "--preflight",
+      "--config-root", config, "--records-root", records];
+    const projected = JSON.parse(run(process.execPath, [cli, ...args]));
+    assert.match(projected.prompt, /Show count/);
+    assert.ok(projected.prompt.includes(record.evidence_sha256));
+    assert.doesNotMatch(projected.prompt, /raw directive|Review the bound evidence/);
+    const { verifyPlanningTransport } = await import(pathToFileURL(path.join(s, "driver-prompt.mjs")));
+    const transport = { change, recordsRoot: records, admission: { change, configRoot: config, project: "wiki", vault: root } };
+    verifyPlanningTransport(Buffer.from(projected.prompt), transport);
+    assert.throws(() => verifyPlanningTransport("stale", transport), /bytes differ/);
+    assert.throws(() => run(process.execPath, [cli, ...args, "--hermes-profile", "wrong-profile"]));
+    await write(root, file, text.replace("status: triage", "status: brief"));
+    assert.deepEqual(inspect().outcome, outcome);
+    await write(root, file, text.replace("Show count", "Delete count"));
+    assert.throws(() => inspect(), /drift/);
+    await write(root, file, text.replace("status: triage", "status: held"));
+    assert.throws(() => inspect(), /held/);
+    await write(root, file, text);
+    await publish({ ...record, proof: { signature: Buffer.alloc(64).toString("base64") } });
+    assert.throws(() => inspect(), /signature/);
+    await publish({ ...record, status: "revoked" });
+    assert.throws(() => inspect(), /revoked/);
+    await publish(record);
+    const held = text.replace("status: triage", "review_revoked: true\nstatus: triage");
+    for (const version of [held, text]) {
+      await write(root, file, version);
+      gitIn(root, "add", "--", file);
+      run("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "hold"],
+        { env: { ...process.env, GIT_COMMITTER_DATE: "2021-01-01T00:00:00Z" } });
+    }
+    assert.throws(() => inspect(), /Renew approval/);
+
+    const bindings = { channelBinding: digest("channel"), responderBinding: digest("person") };
+    const bridge = { method: "decision-gate-bridge", operator_id: auth.operator_id,
+      bridge_binding_sha256: digest(canonical(bindings)) };
+    const updated = profile.replace(JSON.stringify(auth), JSON.stringify(bridge));
+    await write(root, "projects/wiki/PROJECT.md", updated);
+    await write(config, "intake-runtime.json", JSON.stringify({ ...pin, project_sha256: digest(updated) }));
+    const verifier = { project: "wiki", operator_id: auth.operator_id, method: bridge.method, ...bindings,
+      verifier: der.toString("base64"), verifier_sha256: digest(der) };
+    await write(config, "intake-operator-key.json", JSON.stringify(verifier));
+    const renewed = inspect({ preview: true });
+    assert.equal(renewed.payload.decision_revision, 2);
+    assert.notEqual(renewed.payload.admission_policy_sha256, record.admission_policy_sha256);
+    const proof = { card_id: "card", selected_option: "approved", channel_binding: bindings.channelBinding,
+      responder_binding: bindings.responderBinding, ledger_ref: digest("entry") };
+    const signed = canonical({ proof, payload_sha256: digest(renewed.canonical) });
+    const ledger = path.join(config, "gateway-ledger");
+    await mkdir(ledger, { mode: 0o700 });
+    await write(ledger, proof.ledger_ref + ".json", JSON.stringify({
+      signature: sign(null, Buffer.from(signed), pair.privateKey).toString("base64"),
+    }));
+    const entry = canonical({ ...renewed.payload, proof });
+    await write(decisions, change + ".json", entry);
+    await write(config, "decision-" + change + ".json", JSON.stringify({ revision: 2, digest: digest(entry), prints: {} }));
+    assert.deepEqual(inspect().outcome, outcome);
+    await write(config, "intake-operator-key.json", JSON.stringify({ ...verifier, verifier_sha256: digest("changed") }));
+    assert.throws(() => inspect(), /bridge_verifier_sha256/);
+  });
   const recordsRoot = privateFixtureDirectory(await scratch(t));
   const context = ["--project", "alpha", "--records-root", recordsRoot, "--json"];
   const script = name => fileURLToPath(new URL(`release-train-supervisor/scripts/${name}.mjs`, skills));

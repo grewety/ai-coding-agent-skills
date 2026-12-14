@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { lookupExecutable } from "./orca-driver-adapter.mjs";
 
 import { publishBytes, readBytes } from "./record-io.mjs";
+import { verifyPlanningTransport } from "./driver-prompt.mjs";
 import { codexArguments, driverBriefDirectory, observeAgentCompletion, storeDriverBrief, validateCorePrompt } from "./driver-prompt.mjs";
 export { coreLiteralPromptMode, observeAgentCompletion } from "./driver-prompt.mjs";
 
@@ -463,6 +464,7 @@ async function execute(request) {
   }
   const promptSource = request.promptFile === undefined ? undefined : regularFile(request.promptFile, 32 * 1024);
   need(!promptSource || inside(records, promptSource), "Prompt file is outside the private evidence root");
+  verifyPlanningTransport(promptSource ? readBytes(promptSource, 32 * 1024) : request.prompt, { ...request, recordsRoot });
   const instruction = path.join(scratch, "instruction.txt");
   need(promptMode !== "stdin" || Buffer.byteLength(request.prompt) <= 32 * 1024,
     "Plain prompt exceeds the private instruction limit");
@@ -502,7 +504,9 @@ async function execute(request) {
       workspace = createTestWorkspace(request, git, scratch, env);
       if (!request.probe) stageTestAuth(request, env, pwsh, records);
     }
-    if (instructionSource) publishBytes(instruction, readBytes(instructionSource, 32 * 1024));
+    const bytes = instructionSource && readBytes(instructionSource, 32 * 1024);
+    verifyPlanningTransport(bytes || request.prompt, { ...request, recordsRoot });
+    if (instructionSource) publishBytes(instruction, bytes);
     const manifest = path.join(scratch, "launch.json");
     const childExit = path.join(scratch, "exit.json");
     const childPid = path.join(scratch, "process.json");

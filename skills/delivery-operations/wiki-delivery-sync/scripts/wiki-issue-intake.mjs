@@ -1,14 +1,15 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import {
-  formatYamlScalar, generateChangeId, githubIdentity, issueBodyHashPattern, lanes, parseFrontmatter,
+  git, gitCheckoutPaths, validChangeId, formatYamlScalar, generateChangeId, githubIdentity, issueBodyHashPattern, lanes, parseFrontmatter,
   parseTrustedApprovers, projectRepository, safeVaultPath, sha256Hex, todayUtc, withLock,
 } from "./lib.mjs";
 import { readBytes, readPrivateJson, publishBytes } from "./record-io.mjs";
 import {
+  admissionRoots, admissionTuple, intakeSignal, legacyAbsence, operatorDecision, readAdmission,
   boundSnapshot, manualKeys, manualEvidence, pruneEvidence, pullSnapshot, selectComments, snapshot, storeEvidence,
 } from "./wiki-contribution-intake.mjs";
-import { projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
+import { locateActiveBrief, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
 import { claimProjectConfigured, requireIntakeOwner } from "./wiki-claims.mjs";
 import { subcommandHelp } from "./wiki-help.mjs";
 
@@ -315,12 +316,13 @@ function createBrief(root, project, url, row, status, owner, evidence, persist) 
   const slug = kind === "issue" ? "github-issue-" + row.number :
     kind === "pr" ? "github-pr-" + row.number : manualSlug(evidence);
   const changeId = generateChangeId(slug);
-  const lane = status === "ready" ? "next" : "later";
+  const lane = "later";
   const fields = {
     title: kind === "issue" ? "GitHub issue #" + row.number : kind === "pr" ? "GitHub PR #" + row.number : "Manual external evidence",
     type: "brief", project, slug, change_id: changeId, evidence_sha256: evidence.digest,
     ...(kind === "issue" ? { github_issue: url, source_issue_sha256: row.source_issue_sha256 } :
-      { intake_origin: kind === "pr" ? "github-pr" : "external-manual" }),
+      { intake_origin: kind === "pr" ? "github-pr" : "external-manual",
+        ...(kind === "manual" && { source_ref: evidence.value.source_ref }) }),
     lane, status, updated: todayUtc(),
     ...(owner && { owner }),
     ...(status === "ready" && row.command?.track && { track: row.command.track }),
@@ -498,36 +500,152 @@ export function issueIntake(root, options, { gh = ghJson } = {}) {
   return options.write ? withLock(root, apply) : apply();
 }
 
-export function checkIssueIntakeAdmission(root, project, brief, options = {}) {
-  const { online, gh } = options;
-  if (typeof brief.slug === "string" && /^external-manual-[a-f0-9]{32}$/.test(brief.slug) && brief.intake_origin !== "external-manual") {
-    return "external-evidence-unverified";
+
+function held(data) {
+  return data.status === "held" || data.review_revoked === "true";
+}
+
+function checkHistory(root, project, brief, time) {
+  if (!gitCheckoutPaths(root)) return;
+  const run = args => git(root, ["--no-replace-objects", ...args]).stdout.trimEnd();
+  const pattern = "projects/" + project + "/briefs/*/" + brief.change_id + ".md";
+  if (run(["rev-parse", "--is-shallow-repository"]) !== "false") throw new Error("Uncertain hold history");
+  const staged = run(["ls-files", "-s", "--", pattern]);
+  const check = id => {
+    const data = parseFrontmatter(run(["cat-file", "blob", id]) + "\n").data;
+    if (data.change_id !== brief.change_id || held(data)) throw new Error("Renew approval after hold");
+  };
+  if (staged) {
+    if (!/^100[67][45][45] [0-9a-f]+ 0\t[^\n]+$/.test(staged)) throw new Error("Uncertain hold history");
+    check(staged.split(" ")[1]);
   }
-  const external = Object.hasOwn(brief, "intake_origin") || Object.hasOwn(brief, "evidence_sha256");
-  if (!Object.hasOwn(brief, "source_issue_sha256")) {
-    if (isIntakeBriefSlug(brief.slug)) return "issue-approval-missing-pin";
-    if (typeof brief.slug === "string" && /^github-pr-[1-9]\d*$/.test(brief.slug)) return "inbound-pr-review-required";
-    if (external) {
-      try { boundSnapshot(root, project, brief, options); }
-      catch { return "external-evidence-unverified"; }
+  if (git(root, ["rev-parse", "--verify", "HEAD"], { allowFailure: true }).status !== 0) return;
+  const revisions = run(["log", "--full-history", "--format=%H %ct", "--", pattern]);
+  for (const row of revisions.split("\n").filter(Boolean)) {
+    const [sha, seconds] = row.split(" ");
+    if (Number(seconds) < Math.floor(Date.parse(time) / 1000)) continue;
+    const entries = run(["ls-tree", "-r", sha, "--", "projects/" + project + "/briefs"]);
+    for (const line of entries.split("\n")) {
+      if (line.endsWith("/" + brief.change_id + ".md")) check(line.split(/\s+/)[2]);
     }
+  }
+}
+
+function liveSource(root, project, brief, options) {
+  const { online, gh = ghJson } = options;
+  const issuePin = Object.hasOwn(brief, "source_issue_sha256");
+  if (isIntakeBriefSlug(brief.slug) && !issuePin) throw new Error("issue-approval-missing-pin");
+  let issue, repository, approvers;
+  if (issuePin) {
+    if (!online) throw new Error("issue-approval-requires-online");
+    if (!issueBodyHashPattern.test(brief.source_issue_sha256)) throw new Error("issue-approval-invalid-pin");
+    ({ repository, approvers } = profile(root, project));
+    const number = issueNumber(brief, repository);
+    if (!number || brief.slug !== "github-issue-" + number || brief.intake_origin !== undefined) {
+      throw new Error("issue-approval-invalid-reference");
+    }
+    issue = issueProvider(repository, gh).read(number);
+    const { status } = classify(issue, approvers, brief);
+    if (status !== "ready" && !options.revoke) throw new Error(status);
+  }
+  let stored;
+  try { stored = boundSnapshot(root, project, brief, options); }
+  catch { throw new Error("external-evidence-unverified"); }
+  const source = { snapshot: stored, paths: [], comments: [], latest: 0 };
+  if (stored.kind === "manual") {
+    if (issuePin || brief.source_ref !== stored.source_ref || brief.intake_origin !== "external-manual" ||
+      /^(github-issue-|github-pr-)/.test(brief.slug)) throw new Error("external-evidence-unverified");
+    return source;
+  }
+  if (stored.kind === "pr" && !issuePin) {
+    if (!online) throw new Error("inbound-pr-review-required");
+    ({ repository, approvers } = profile(root, project));
+    const result = pullSnapshot(repository, stored.number, stored.comments, gh);
+    if (result.state !== "open" || brief.intake_origin !== "github-pr") throw new Error("Invalid PR source");
+    source.paths = result.paths;
+    if (result.evidence.digest !== brief.evidence_sha256) {
+      const field = ["base", "head", "merge_base", "diff_sha256", "title_sha256", "body_sha256", "comments"]
+        .find(k => JSON.stringify(result.evidence.value[k]) !== JSON.stringify(stored[k]));
+      throw new Error("Admission drift: evidence." + (field ?? "source"));
+    }
+    const route = "repos/" + repository + "/issues/" + stored.number;
+    const pages = gh(["api", "--hostname", "github.com", "--method", "GET", "--paginate", "--slurp",
+      route + "/comments?per_page=100"]);
+    const state = gh(["api", "--hostname", "github.com", "--method", "GET", route]);
+    if (state.number !== stored.number || state.state !== "open" || !state.pull_request ||
+      !Array.isArray(state.labels) || !Array.isArray(pages) || !pages.every(Array.isArray) ||
+      pages.flat().length !== state.comments) throw new Error("Incomplete PR approval history");
+    source.comments = pages.flat();
+    if (!options.revoke && (state.labels.some(label => label.name === "wave:hold") ||
+      source.comments.some(row => pinnedActor(approvers, row.user) && /^\/hold\b/.test(row.body.trim())))) {
+      throw new Error("held");
+    }
+    source.latest = timestamp(state.created_at);
+    return source;
+  }
+  if (stored.kind !== "issue" || !issue || issue.number !== stored.number) throw new Error("external-evidence-unverified");
+  let observed;
+  try { observed = snapshot(repository, issue, stored.comments); }
+  catch { throw new Error("Admission drift: evidence.comments unavailable"); }
+  if (observed.digest !== brief.evidence_sha256) {
+    const field = ["title_sha256", "body_sha256"].find(k => stored[k] !== observed.value[k]);
+    if (field) throw new Error("Admission drift: evidence." + field);
+    const changed = stored.comments.find((item, index) => item.body_sha256 !== observed.value.comments[index]?.body_sha256);
+    if (changed) throw new Error("Admission drift: comments." + changed.kind + "." + changed.id);
+    throw new Error("external-evidence-changed");
+  }
+  source.comments = issue.comments;
+  source.latest = timestamp(issue.last_edited_at ?? issue.created_at);
+  return source;
+}
+
+export function contributionAdmission(root, project, change, input = {}) {
+  requireProject(root, project, "contribution-admission");
+  if (!validChangeId(change)) throw new Error("Invalid change identity");
+  const file = locateActiveBrief(root, project, change);
+  const bytes = readBytes(file, 256 * 1024);
+  const { data, body } = parseFrontmatter(bytes.toString("utf8"));
+  if (data.change_id !== change || data.project !== project || data.lane !== path.basename(path.dirname(file)) ||
+    !intakeSignal(data)) throw new Error("Missing intake identity");
+  if (held(data) && !input.revoke) throw new Error("held");
+  const options = { ...input, ...admissionRoots(project, input) };
+  let source;
+  if (input.revoke && !input.online) {
+    // An operator can stop a previously bound local decision during a provider outage.
+    const snapshot = boundSnapshot(root, project, data, options);
+    source = { snapshot, paths: [], comments: [] };
+  } else {
+    source = liveSource(root, project, data, options);
+  }
+  source.body = body;
+  const context = admissionTuple(root, project, data, source, options);
+  if (input.revoke && !input.online && context.auth.method === "github-approver") {
+    throw new Error("Live operator confirmation required");
+  }
+  if (!bytes.equals(readBytes(file, 256 * 1024))) throw new Error("Changed brief");
+  if (input.preview || input.approve || input.revoke) return operatorDecision(context, source, options);
+  const result = readAdmission(context, source, options);
+  checkHistory(root, project, data, result.decided_at);
+  return result;
+}
+
+export function checkIssueIntakeAdmission(root, project, brief, options = {}) {
+  try {
+    if (!intakeSignal(brief)) {
+      legacyAbsence(root, project, brief, options);
+      return null;
+    }
+    if (isIntakeBriefSlug(brief.slug) && !Object.hasOwn(brief, "source_issue_sha256")) return "issue-approval-missing-pin";
+    if (held(brief)) return "held";
+    const file = locateActiveBrief(root, project, brief.change_id);
+    const actual = parseFrontmatter(readBytes(file, 256 * 1024).toString("utf8")).data;
+    if (Object.keys({ ...brief, ...actual }).some(k => actual[k] !== brief[k] &&
+      !(typeof brief[k] === "number" && String(brief[k]) === actual[k]))) return "intake-brief-changed";
+    contributionAdmission(root, project, brief.change_id, { online: options.online, gh: options.gh,
+      recordsRoot: options.recordsRoot, configRoot: options.configRoot });
     return null;
+  } catch (error) {
+    return /^(issue-approval-|external-evidence-|inbound-pr-|approval-stale-|Admission drift:|Missing admission|Decision |Invalid operator|Renew approval|records-root-|config-root-|held$|closed$|triage$|needs-details$)/.test(error.message) ?
+      error.message : "intake-review-required";
   }
-  if (!online) return "issue-approval-requires-online";
-  if (!issueBodyHashPattern.test(brief.source_issue_sha256)) return "issue-approval-invalid-pin";
-  const { repository, approvers } = profile(root, project);
-  const number = issueNumber(brief, repository);
-  if (!number) return "issue-approval-invalid-reference";
-  const issue = issueProvider(repository, gh).read(number);
-  const { status } = classify(issue, approvers, brief);
-  if (status !== "ready") return status;
-  if (external) {
-    try {
-      const stored = boundSnapshot(root, project, brief, options);
-      if (stored.kind !== "issue" || snapshot(repository, issue, stored.comments).digest !== brief.evidence_sha256) {
-        return "external-evidence-changed";
-      }
-    } catch { return "external-evidence-unverified"; }
-  }
-  return null;
 }

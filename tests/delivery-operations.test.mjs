@@ -1304,7 +1304,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.31.0");
+  assert.equal(upgraded.recorded.skill_version, "1.32.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -1539,6 +1539,26 @@ fixtureTest("Windows checkout verification refuses a mounted volume under either
 });
 
 fixtureTest("project registration rejects nested verified roots and allows siblings with the same prefix", async (t) => {
+  await t.test("admission refuses conflicting explicit records and config roots", async t => {
+    const { admissionRoots } = await loadWiki("wiki-contribution-intake");
+    const a = await scratch(t);
+    const b = await scratch(t);
+    const saved = { ...process.env };
+    try {
+      for (const key of ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "OPENSPEC_DELIVERY_RECORDS_ROOT"]) delete process.env[key];
+      process.env.RECORDS_ROOT = a;
+      process.env.OPENSPEC_DELIVERY_CONFIG_ROOT = b;
+      assert.deepEqual(admissionRoots("wiki", { recordsRoot: a, configRoot: b }), { recordsRoot: a, configRoot: b });
+      assert.throws(() => admissionRoots("wiki", { recordsRoot: b }), /records-root-ambiguous/);
+      assert.throws(() => admissionRoots("wiki", { configRoot: a }), /config-root-ambiguous/);
+    } finally {
+      for (const key of ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "OPENSPEC_DELIVERY_RECORDS_ROOT",
+        "RECORDS_ROOT", "OPENSPEC_DELIVERY_CONFIG_ROOT"]) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    }
+  });
   const root = await scratch(t);
   const vault = path.join(root, "vault");
   const elsewhere = path.join(root, "vault-product");

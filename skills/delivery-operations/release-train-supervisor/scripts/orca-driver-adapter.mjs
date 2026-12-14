@@ -98,6 +98,7 @@ function requestBound(requestText, authority, journal) {
 function transportPrompt(input) {
   const { binding, qualification, requestText, journal } = input;
   return prepareDriverPrompt(requestText, {
+    admission: binding.admission,
     recordsRoot: qualification.promptRecordsRoot,
     change: binding.change,
     request: journal.request,

@@ -74,7 +74,7 @@ function assessProject(root, project, next, eligible, excluded, options, claims)
       }
       const issueBlocker = checkIssueIntakeAdmission(root, project, scope.sourceData, options);
       if (issueBlocker) {
-        exclude(issueBlocker, "Refresh the bound GitHub issue and verify current maintainer approval before dispatch.");
+        exclude(issueBlocker, "Recheck the bound source, current operator decision and trusted policy before dispatch.");
         continue;
       }
       if (scope.sourceData.gate === "human-required") {

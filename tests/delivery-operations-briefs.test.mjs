@@ -1784,6 +1784,9 @@ fixtureTest("split overlap helpers retain conflict detection through the public 
 });
 
 async function manualSnapshotCases(t) {
+  const stateHome = process.env.XDG_STATE_HOME;
+  delete process.env.XDG_STATE_HOME;
+  if (stateHome !== undefined) t.after(() => { process.env.XDG_STATE_HOME = stateHome; });
   const root = await scratch(t);
   const records = privateFixtureDirectory(await scratch(t));
   gitIn(root, "init", "-qb", "main");
@@ -1828,7 +1831,7 @@ async function manualSnapshotCases(t) {
   assert.equal(data.intake_origin, "external-manual");
   assert.equal(data.evidence_sha256, pin);
   assert.equal(data.contributed_commit, undefined);
-  assert.equal(checkIssueIntakeAdmission(root, "wiki", data, { recordsRoot: records }), null);
+  assert.equal(checkIssueIntakeAdmission(root, "wiki", data, { recordsRoot: records }), "intake-review-required");
   for (const replacement of ["", "evidence_sha256: invalid"]) {
     await write(root, relative(second), original.replace(/^evidence_sha256: .+$/m, replacement));
     assert.ok(checkVault(root).some(row => row.rule === "evidence-sha256"));
