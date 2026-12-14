@@ -812,11 +812,16 @@ async function githubAdmissionCases(t) {
     post(1, false);
     assert.equal(inspect({ approve: true }).revision, 1);
     assert.equal(inspect().decision_revision, 1);
-    assert.deepEqual(checkVault(root, { configRoot, recordsRoot }).filter(finding => finding.file === file), []);
+    // Neither live issue history nor PR comparison paths are available offline.
+    const expectOfflineFailure = () => assert.deepEqual(
+      checkVault(root, { configRoot, recordsRoot }).filter(finding => finding.file === file),
+      [{ file, line: 1, severity: "fail", rule: "intake-admission", message: "Live intake verification required" }],
+    );
+    expectOfflineFailure();
     post(2, true);
     assert.throws(() => inspect(), /held/);
     assert.equal(inspect({ revoke: true }).status, "revoked");
-    assert.deepEqual(checkVault(root, { configRoot, recordsRoot }).filter(finding => finding.file === file), []);
+    expectOfflineFailure();
     assert.throws(() => inspect(), /revoked|held/);
     post(3, false);
     assert.equal(inspect({ approve: true }).revision, 3);

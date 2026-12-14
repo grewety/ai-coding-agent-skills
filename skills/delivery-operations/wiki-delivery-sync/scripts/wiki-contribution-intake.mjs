@@ -771,10 +771,18 @@ function decisionPayload(context, revision, time, status, acknowledged) {
 }
 
 export function readAdmission(context, source, options) {
-  const { record, last } = recordState(context, options);
+  const state = recordState(context, options);
+  const { record } = state;
   requireEvidence(record?.status === "approved", record ? "Decision revoked" : "Missing admission decision");
+  verifyRetainedDecision(context, source, options, state);
+  return { ...context.tuple, decision_revision: record.decision_revision, decided_at: record.decided_at,
+    outcome: context.reviewed, scope: context.scope };
+}
+
+export function verifyRetainedDecision(context, source, options, { record, last }) {
+  requireEvidence(["approved", "revoked"].includes(record.status), "Invalid decision status");
   const { proof, ...payload } = record;
-  const expected = decisionPayload(context, record.decision_revision, record.decided_at, "approved", context.paths.required);
+  const expected = decisionPayload(context, record.decision_revision, record.decided_at, record.status, context.paths.required);
   if (canonical(payload) !== canonical(expected)) {
     const keys = new Set([...Object.keys(context.prints), ...Object.keys(last.prints)]);
     const drift = [...keys].filter(k => last.prints[k] !== context.prints[k] && /^[a-zA-Z0-9._]+$/.test(k))
@@ -783,8 +791,6 @@ export function readAdmission(context, source, options) {
     throw new Error("Admission drift: " + (drift.join(", ") || "decision"));
   }
   verifyDecision(context, expected, proof, source, options);
-  return { ...context.tuple, decision_revision: payload.decision_revision, decided_at: payload.decided_at,
-    outcome: context.reviewed, scope: context.scope };
 }
 
 export function operatorDecision(context, source, options) {
