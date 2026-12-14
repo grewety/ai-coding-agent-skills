@@ -13,7 +13,7 @@ const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const modes = ["preview", "approve", "revoke", "preflight"];
 const switches = [...modes, "security-ack", "online", "preview-revocation"];
 const strings = ["project", "change", "vault", "operator-key-config", "records-root", "config-root",
-  "signature", "bridge-proof", "decided-at", "hermes-profile", "agent", "manual-confirmation"];
+  "signature", "bridge-proof", "decided-at", "hermes-profile", "agent", "manual-confirmation", "manual-source-file"];
 
 function need(ok, message) {
   if (!ok) throw new Error(message);
@@ -92,9 +92,14 @@ export async function admissionCommand(args) {
   const { project, vault, change } = values;
   const proof = values.signature ? { signature: readBytes(values.signature, 1024).toString("ascii").trim() } :
     values["bridge-proof"] ? readPrivateJson(values["bridge-proof"], 16384) : undefined;
+  const manualConfirmation = values["manual-confirmation"] === undefined ? undefined : JSON.parse(values["manual-confirmation"]);
+  if (values["manual-source-file"] !== undefined) {
+    need(manualConfirmation && manualConfirmation.source_file === undefined, "Supply one source file and manual confirmation");
+    manualConfirmation.source_file = values["manual-source-file"];
+  }
   const result = contributionAdmission(vault, project, change, {
     configRoot, recordsRoot: values["records-root"], operatorKeyConfig: values["operator-key-config"],
-    manualConfirmation: values["manual-confirmation"] === undefined ? undefined : JSON.parse(values["manual-confirmation"]),
+    manualConfirmation,
     preview: values.preview, approve: values.approve, revoke: values.revoke || values["preview-revocation"],
     securityAck: values["security-ack"], decidedAt: values["decided-at"], proof, online: values.online,
   });

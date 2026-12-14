@@ -91,23 +91,48 @@ export function reviewedPlanningPrompt(result) {
       evidence_sha256, reviewed_brief_sha256, admission_policy_sha256, decision_revision });
 }
 
-function intakeAssociation(records, change) {
-  if (!records || !changeId.test(change)) return false;
-  const base = path.join(records, "intake");
-  if (!lstatSync(base, { throwIfNoEntry: false })) return false;
-  verifyPrivateDirectory(base);
-  if (lstatSync(path.join(base, "decisions", change + ".json"), { throwIfNoEntry: false })) return true;
-  const snapshots = path.join(base, "snapshots");
-  if (!lstatSync(snapshots, { throwIfNoEntry: false })) return false;
-  verifyPrivateDirectory(snapshots);
-  return readdirSync(snapshots).filter(name => name.endsWith(".refs.json")).some(name =>
-    JSON.parse(readBytes(path.join(snapshots, name), 1024 * 1024)).refs.some(row => row.change_id === change));
+// Unknown-project discovery is advisory until a matching record is found.
+// Explicit roots and a selected project's stores must always be readable.
+function probeStore(optional, read) {
+  try {
+    return read();
+  } catch (error) {
+    if (!optional) throw error;
+    return undefined;
+  }
 }
 
-function projectDirectories(home) {
+function intakeAssociation(records, change, optional) {
+  if (!records || !changeId.test(change)) return false;
+  if (optional && (typeof records !== "string" || !path.isAbsolute(records))) return false;
+  const base = path.join(records, "intake");
+  const present = file => probeStore(optional, () => lstatSync(file, { throwIfNoEntry: false }));
+  if (!present(base)) return false;
+  if (!optional) verifyPrivateDirectory(base);
+  if (present(path.join(base, "decisions", change + ".json"))) return true;
+  const snapshots = path.join(base, "snapshots");
+  if (!present(snapshots)) return false;
+  if (!optional) verifyPrivateDirectory(snapshots);
+  const names = probeStore(optional, () => readdirSync(snapshots)) ?? [];
+  for (const name of names) {
+    if (!name.endsWith(".refs.json")) continue;
+    const bytes = probeStore(optional, () => readBytes(path.join(snapshots, name), 1024 * 1024));
+    if (!bytes) continue;
+    const matches = probeStore(optional && !bytes.includes(change), () =>
+      JSON.parse(bytes).refs.some(row => row.change_id === change));
+    if (matches) return true;
+  }
+  return false;
+}
+
+function projectDirectories(home, project) {
   const base = path.join(home, "openspec-delivery");
-  if (!lstatSync(base, { throwIfNoEntry: false })) return [];
-  return readdirSync(base).filter(name => /^[a-z][a-z0-9-]*$/.test(name)).map(name => path.join(base, name));
+  if (project !== undefined) {
+    need(typeof project === "string" && /^[a-z][a-z0-9-]*$/.test(project), "Invalid admission project");
+    return [path.join(base, project)];
+  }
+  const names = probeStore(true, () => readdirSync(base)) ?? [];
+  return names.filter(name => /^[a-z][a-z0-9-]*$/.test(name)).map(name => path.join(base, name));
 }
 
 function signalledBrief(vault, project, change) {
@@ -131,24 +156,33 @@ function associatedRoots(options) {
   const windows = process.platform === "win32";
   const local = windows ? env.LOCALAPPDATA ?? path.join(homedir(), "AppData", "Local") : path.join(homedir(), ".local", "state");
   const config = windows ? env.APPDATA ?? path.join(homedir(), "AppData", "Roaming") : path.join(homedir(), ".config");
-  const candidates = new Set([recordsRoot, env.RECORDS_ROOT, env.OPENSPEC_DELIVERY_RECORDS_ROOT, admission?.recordsRoot]);
-  for (const dir of projectDirectories(env.XDG_STATE_HOME ?? local)) {
+  const project = options.project ?? admission?.project;
+  need(!admission?.project || project === admission.project, "Conflicting admission project");
+  const explicit = new Set([recordsRoot, env.RECORDS_ROOT, env.OPENSPEC_DELIVERY_RECORDS_ROOT, admission?.recordsRoot]);
+  const candidates = new Set(explicit);
+  for (const dir of projectDirectories(env.XDG_STATE_HOME ?? local, project)) {
     candidates.add(dir);
     candidates.add(path.join(dir, "state"));
   }
-  const configs = new Set([env.OPENSPEC_DELIVERY_CONFIG_ROOT, options.configRoot, admission?.configRoot,
-    ...projectDirectories(env.XDG_CONFIG_HOME ?? config)]);
-  let signal = signalledBrief(options.vault, options.project, change);
+  const configured = new Set([env.OPENSPEC_DELIVERY_CONFIG_ROOT, options.configRoot, admission?.configRoot]);
+  const configs = new Set([...configured, ...projectDirectories(env.XDG_CONFIG_HOME ?? config, project)]);
+  let signal = signalledBrief(options.vault, project, change);
   for (const dir of configs) {
     if (!dir) continue;
-    const file = path.join(dir, "intake-runtime.json");
-    if (!lstatSync(file, { throwIfNoEntry: false })) continue;
-    verifyPrivateDirectory(dir);
-    const pin = JSON.parse(readBytes(file, recordLimit));
+    const optional = project === undefined && !configured.has(dir);
+    const pin = probeStore(optional, () => {
+      const file = path.join(dir, "intake-runtime.json");
+      if (!lstatSync(file, { throwIfNoEntry: false })) return;
+      verifyPrivateDirectory(dir);
+      return JSON.parse(readBytes(file, recordLimit));
+    });
+    if (!pin) continue;
+    if (!optional) explicit.add(pin.recordsRoot);
     candidates.add(pin.recordsRoot);
-    signal ||= signalledBrief(pin.vault, pin.project, change);
+    signal ||= probeStore(optional, () => signalledBrief(pin.vault, pin.project, change));
   }
-  return { signal, roots: [...candidates].filter(root => intakeAssociation(root, change)) };
+  const roots = [...candidates].filter(root => intakeAssociation(root, change, project === undefined && !explicit.has(root)));
+  return { signal, roots };
 }
 
 export function verifyPlanningTransport(prompt, options = {}) {
@@ -167,7 +201,23 @@ export function verifyPlanningTransport(prompt, options = {}) {
   if (records) args.push("--records-root", records);
   if (admission.configRoot) args.push("--config-root", admission.configRoot);
   if (admission.online === true) args.push("--online");
-  if (admission.manualConfirmation) args.push("--manual-confirmation", JSON.stringify(admission.manualConfirmation));
+  if (admission.manualConfirmation) {
+    const { source_text, body, title, ...confirmation } = admission.manualConfirmation;
+    if (title !== undefined) {
+      need(typeof title === "string" && confirmation.title_sha256 === undefined, "Invalid manual title");
+      confirmation.title_sha256 = createHash("sha256").update(title).digest("hex");
+    }
+    need(source_text === undefined || body === undefined, "Use a single manual source");
+    if (source_text !== undefined || body !== undefined) {
+      const text = source_text === undefined ? body : source_text;
+      need(typeof text === "string" && confirmation.source_file === undefined, "Invalid manual source");
+      const digest = createHash("sha256").update(text).digest("hex");
+      need(confirmation.source_bytes_sha256 === undefined || confirmation.source_bytes_sha256 === digest,
+        "Manual source changed");
+      confirmation.source_bytes_sha256 = digest;
+    }
+    args.push("--manual-confirmation", JSON.stringify(confirmation));
+  }
   if (agent === "hermes" || admission.hermesProfile !== undefined) args.push("--agent", "hermes");
   if (admission.hermesProfile !== undefined) args.push("--hermes-profile", admission.hermesProfile);
   const result = JSON.parse(execFileSync(process.execPath, args, { timeout: 90000, maxBuffer: recordLimit,

@@ -15,7 +15,6 @@ import { lintNextBriefs } from "./wiki-overlap.mjs";
 import { supervisorReadiness } from "./wiki-env-probe.mjs";
 import { checkOwnerEdits, claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
 import { validChangeId } from "./lib.mjs";
-import { readPrivateJson } from "./record-io.mjs";
 import { admissionRoots, boundSnapshot, decisionAuth, intakeSignal, legacyAbsence, outcome, recordState } from "./wiki-contribution-intake.mjs";
 import { isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
 import {
@@ -543,14 +542,9 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
 function inspectLocalIntake(root, project, data, options) {
   const roots = admissionRoots(project, options);
   const local = existsSync(path.join(roots.recordsRoot, "intake"));
-  const runtime = path.join(roots.configRoot, "intake-runtime.json");
-  const bound = existsSync(runtime);
-  if (local && bound) {
-    const pin = readPrivateJson(runtime, 65536);
-    if (pin?.project !== project || pin.recordsRoot !== roots.recordsRoot) throw new Error("Unverified records binding");
-  }
+  const bound = existsSync(path.join(roots.configRoot, "intake-runtime.json"));
   if (!intakeSignal(data)) {
-    if (local && bound) legacyAbsence(root, project, data, roots);
+    if (local && bound) legacyAbsence(root, project, data, roots, { structural: true });
     return;
   }
   const issue = isIntakeBriefSlug(data.slug);
@@ -568,8 +562,11 @@ function inspectLocalIntake(root, project, data, options) {
   if (snapshot.kind === "manual" && snapshot.source_ref !== data.source_ref ||
     issue && data.slug !== "github-issue-" + snapshot.number) throw new Error("Mismatched local evidence");
   const { record } = recordState({ tuple: data }, roots);
-  if (record && (record.status !== "approved" || !record.proof || record.project !== project ||
-    record.evidence_sha256 !== data.evidence_sha256)) throw new Error("Invalid or revoked local decision");
+  if (record && (record.schema_version !== 1 || record.project !== project || record.change_id !== data.change_id ||
+    record.evidence_sha256 !== data.evidence_sha256 || !["approved", "revoked"].includes(record.status) ||
+    !record.proof || typeof record.proof !== "object" || Array.isArray(record.proof) || !Object.keys(record.proof).length)) {
+    throw new Error("Invalid local decision");
+  }
 }
 
 function validateBrief(file, project, parts, data, today, staleDays, findings) {

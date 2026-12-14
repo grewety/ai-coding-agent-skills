@@ -159,7 +159,9 @@ export function pullSnapshot(repository, number, selection = [], gh) {
 export const manualKeys = ["source-origin", "source-ref", "evidence-file", "evidence-sha256"];
 
 function validateManual(value, ref) {
-  requireEvidence(fields(value, ["schema_version", "kind", "source_ref", "body_sha256"]) &&
+  const title = Object.hasOwn(value ?? {}, "title_sha256");
+  requireEvidence(fields(value, ["schema_version", "kind", "source_ref", "body_sha256", ...(title ? ["title_sha256"] : [])]) &&
+    (!title || hash(value.title_sha256)) &&
     value.schema_version === 1 && value.kind === "manual" && typeof ref === "string" &&
     /^[A-Za-z0-9][A-Za-z0-9._:#/-]{0,255}$/.test(ref) && value.source_ref === ref &&
     hash(value.body_sha256), "Invalid manual snapshot or source reference");
@@ -596,7 +598,7 @@ export function intakeSignal(brief) {
       /^(?:github-(?:issue|pr)-\d+|external-manual-|intake-)/.test(value));
 }
 
-export function legacyAbsence(root, project, brief, options) {
+export function legacyAbsence(root, project, brief, options, { structural = false } = {}) {
   const { recordsRoot, configRoot } = admissionRoots(project, options);
   const explicit = options.recordsRoot ?? options["records-root"] ?? process.env.RECORDS_ROOT ??
     process.env.OPENSPEC_DELIVERY_RECORDS_ROOT;
@@ -609,7 +611,12 @@ export function legacyAbsence(root, project, brief, options) {
   if (!exists(intake) && !exists(path.join(configRoot, "intake-runtime.json"))) return;
   const snapshots = path.join(intake, "snapshots");
   privateRecordsRoot(intake);
-  runtime(root, project, { configRoot, recordsRoot });
+  if (!structural) {
+    privateRecordsRoot(configRoot);
+    const pin = readPrivateJson(path.join(configRoot, "intake-runtime.json"), outputLimit);
+    requireEvidence(pin?.project === project && pin.recordsRoot === recordsRoot &&
+      pin.vault === realpathSync.native(root), "Unverified records binding");
+  }
   if (!validChangeId(brief.change_id)) return;
   requireEvidence(!exists(path.join(intake, "decisions", brief.change_id + ".json")), "Missing intake markers");
   requireEvidence(exists(snapshots), "Unverified intake inventory");
@@ -723,6 +730,9 @@ function verifyDecision(context, payload, proof, source, options) {
       proof.channel_binding === key.channelBinding && proof.responder_binding === key.responderBinding &&
       proof.selected_option === payload.status && hash(proof.ledger_ref) &&
       typeof proof.card_id === "string" && proof.card_id.length > 0, "Invalid bridge pairing");
+    const session = options.sessionBindings;
+    requireEvidence(session === undefined || (session?.channelBinding === proof.channel_binding &&
+      session.responderBinding === proof.responder_binding), "Invalid gateway session binding");
     const dir = path.join(options.configRoot, "gateway-ledger");
     privateRecordsRoot(dir);
     const entry = readPrivateJson(path.join(dir, proof.ledger_ref + ".json"), outputLimit);

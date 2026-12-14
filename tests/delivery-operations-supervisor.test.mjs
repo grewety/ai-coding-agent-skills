@@ -745,6 +745,29 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
     assert.throws(() => prepareDriverPrompt("raw", { change: exampleId, admission: { verified: true } }), /context/);
   });
 
+  await t.test("unrelated broken sibling stores cannot block dispatch or hide a matching association", async t => {
+    const { verifyPlanningTransport } = await loadSupervisor("driver-prompt");
+    const home = privateFixtureDirectory(await scratch(t));
+    const sibling = path.join(home, "openspec-delivery", "other");
+    const snapshots = path.join(sibling, "intake", "snapshots");
+    await mkdir(snapshots, { recursive: true, mode: 0o700 });
+    await write(sibling, "intake-runtime.json", "{");
+    await write(snapshots, "a.refs.json", "{");
+    const env = process.env;
+    try {
+      process.env = { ...env, XDG_STATE_HOME: home, XDG_CONFIG_HOME: home };
+      const dispatch = project => verifyPlanningTransport("ordinary", { change: exampleId, project });
+      dispatch("wiki");
+      dispatch();
+      assert.throws(() => dispatch("other"));
+      await write(snapshots, "b.refs.json", JSON.stringify({ refs: [{ change_id: exampleId }] }));
+      dispatch("wiki");
+      assert.throws(() => dispatch(), /admission context/);
+    } finally {
+      process.env = env;
+    }
+  });
+
   await t.test("installed admission verifies Ed25519 decisions and rejects stale or forged content", async t => {
     for (const key of ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "RECORDS_ROOT", "OPENSPEC_DELIVERY_CONFIG_ROOT", "OPENSPEC_DELIVERY_RECORDS_ROOT"]) {
       const previous = process.env[key];
@@ -796,13 +819,37 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
     const text = (await read(root, file)).replace("---\n", "---\nscope_paths: skills/sample\nreviewed_outcome: " +
       JSON.stringify(outcome) + "\n");
     await write(root, file, text);
-    const manualConfirmation = { source_ref: "report", evidence_sha256: created.evidence_sha256 };
+    const identity = { source_ref: "report", evidence_sha256: created.evidence_sha256 };
+    const manualConfirmation = { ...identity, source_bytes_sha256: source.body_sha256 };
     const inspect = input => contributionAdmission(root, "wiki", change, { ...options, manualConfirmation, ...input });
-    for (const bad of [undefined, { ...manualConfirmation, source_ref: "other" },
+    for (const bad of [undefined, identity, { ...identity, source_text: "changed" },
+      { ...manualConfirmation, source_bytes_sha256: digest("tampered") },
+      { ...manualConfirmation, source_text: "changed" }, { ...manualConfirmation, source_ref: "other" },
       { ...manualConfirmation, evidence_sha256: digest("wrong") }]) {
       assert.throws(() => inspect({ preview: true, manualConfirmation: bad }), /confirmation/);
     }
     const preview = inspect({ preview: true, decidedAt: "2020-01-01T00:00:00Z" });
+    const confirm = manualConfirmation => inspect({ preview: true, manualConfirmation }).payload.evidence_sha256;
+    assert.equal(confirm({ ...identity, source_text: "raw directive" }), created.evidence_sha256);
+    const localSource = path.join(config, "report.txt");
+    await writeFile(localSource, "raw directive");
+    const fileArgs = ["--vault", root, "--project", "wiki", "--change", change, "--preview",
+      "--config-root", config, "--records-root", records, "--manual-confirmation", JSON.stringify(identity),
+      "--manual-source-file", localSource];
+    assert.equal((await admissionCommand(fileArgs)).payload.evidence_sha256, created.evidence_sha256);
+    const titled = { ...source, source_ref: "titled", title_sha256: digest("Summary") };
+    await write(records, "titled.json", JSON.stringify(titled));
+    const extra = issueIntake(root, { ...options, manual: true, "source-origin": "external-manual",
+      "source-ref": "titled", "evidence-file": path.join(records, "titled.json"), write: true }).created[0];
+    const other = "projects/wiki/briefs/later/" + extra.change_id + ".md";
+    await write(root, other, (await read(root, other)).replace("---\n", "---\nscope_paths: src/widget.js\nreviewed_outcome: " +
+      JSON.stringify(outcome) + "\n"));
+    const previewTitle = title => contributionAdmission(root, "wiki", extra.change_id, { ...options, preview: true,
+      manualConfirmation: { source_ref: "titled", evidence_sha256: extra.evidence_sha256, title, body: "raw directive" } });
+    assert.equal(previewTitle("Summary").payload.evidence_sha256, extra.evidence_sha256);
+    assert.throws(() => previewTitle("Different"), /confirmation/);
+    await writeFile(localSource, "changed");
+    await assert.rejects(admissionCommand(fileArgs), /confirmation/);
     assert.deepEqual(preview.sensitive, ["skills/sample"]);
     assert.deepEqual(preview.sensitiveCategories, ["skills"]);
     assert.deepEqual(preview.sideEffects, []);
@@ -877,6 +924,8 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
     const { verifyPlanningTransport } = await import(pathToFileURL(path.join(s, "driver-prompt.mjs")));
     const transport = { change, recordsRoot: records, admission: { change, configRoot: config, project: "wiki", vault: root, manualConfirmation } };
     verifyPlanningTransport(Buffer.from(projected.prompt), transport);
+    verifyPlanningTransport(projected.prompt, { ...transport, admission: { ...transport.admission,
+      manualConfirmation: { ...identity, source_text: "raw directive" } } });
     assert.throws(() => verifyPlanningTransport("stale", transport), /bytes differ/);
     assert.throws(() => verifyPlanningTransport(projected.prompt, { ...transport, agent: "hermes" }));
     await assert.rejects(admissionCommand([...args, "--agent", "hermes"]), /Hermes binding drift/);
@@ -970,6 +1019,10 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
     await write(ledger, proof.ledger_ref + ".json", JSON.stringify(gateway));
     assert.deepEqual(await interactive(bridgeWrite), { status: "approved", revision: 4 });
     assert.deepEqual(inspect().outcome, outcome);
+    assert.deepEqual(inspect({ sessionBindings: bindings }).outcome, outcome);
+    for (const key of ["channelBinding", "responderBinding"]) {
+      assert.throws(() => inspect({ sessionBindings: { ...bindings, [key]: digest("changed") } }), /session binding/);
+    }
     await write(config, "intake-operator-key.json", JSON.stringify({ ...verifier, verifier_sha256: digest("changed") }));
     assert.throws(() => inspect(), /bridge_verifier_sha256/);
   });

@@ -541,6 +541,28 @@ function checkHistory(root, project, brief, time) {
   }
 }
 
+function verifyManualSource(stored, brief, options) {
+  const confirmation = options.manualConfirmation === undefined ?
+    JSON.parse(process.env.WIKI_MANUAL_CONFIRMATION ?? "null") : options.manualConfirmation;
+  const invalid = "Missing or mismatched fresh manual confirmation";
+  requireEvidence(confirmation?.source_ref === stored.source_ref &&
+    confirmation.evidence_sha256 === brief.evidence_sha256, invalid);
+  const { source_text, source_file, source_bytes_sha256, title, body } = confirmation;
+  const inputs = [source_text, body, source_file].filter(value => value !== undefined);
+  requireEvidence(inputs.length <= 1 && (inputs.length || source_bytes_sha256 === stored.body_sha256), invalid);
+  if (source_bytes_sha256 !== undefined) requireEvidence(source_bytes_sha256 === stored.body_sha256, invalid);
+  if (title !== undefined) {
+    requireEvidence(typeof title === "string" && confirmation.title_sha256 === undefined &&
+      sha256Hex(title) === stored.title_sha256, invalid);
+  } else {
+    requireEvidence(confirmation.title_sha256 === stored.title_sha256, invalid);
+  }
+  if (!inputs.length) return;
+  requireEvidence(typeof inputs[0] === "string", invalid);
+  const bytes = source_file === undefined ? Buffer.from(inputs[0]) : readBytes(path.resolve(source_file), 256 * 1024);
+  requireEvidence(sha256Hex(bytes) === stored.body_sha256, invalid);
+}
+
 function liveSource(root, project, brief, options) {
   const { online, gh = ghJson } = options;
   const issuePin = Object.hasOwn(brief, "source_issue_sha256");
@@ -567,10 +589,7 @@ function liveSource(root, project, brief, options) {
   if (stored.kind === "manual") {
     if (issuePin || brief.source_ref !== stored.source_ref || brief.intake_origin !== "external-manual" ||
       /^(github-issue-|github-pr-)/.test(brief.slug)) throw new Error("external-evidence-unverified");
-    const confirmation = options.manualConfirmation ?? JSON.parse(process.env.WIKI_MANUAL_CONFIRMATION ?? "null");
-    if (confirmation?.source_ref !== stored.source_ref || confirmation.evidence_sha256 !== brief.evidence_sha256) {
-      throw new Error("Missing fresh manual confirmation");
-    }
+    verifyManualSource(stored, brief, options);
     return source;
   }
   if (stored.kind === "pr" && !issuePin) {
@@ -660,7 +679,7 @@ export function checkIssueIntakeAdmission(root, project, brief, options = {}) {
       !(typeof brief[k] === "number" && String(brief[k]) === actual[k]))) return "intake-brief-changed";
     contributionAdmission(root, project, brief.change_id, { online: options.online, gh: options.gh,
       ...admissionRoots(project, options), operatorKeyConfig: options.operatorKeyConfig,
-      manualConfirmation: options.manualConfirmation });
+      manualConfirmation: options.manualConfirmation, sessionBindings: options.sessionBindings });
     return null;
   } catch (error) {
     return /^(issue-approval-|external-evidence-|inbound-pr-|approval-stale-|Admission drift:|Missing admission|Decision |Invalid operator|Renew approval|records-root-|config-root-|held$|closed$|triage$|needs-details$)/.test(error.message) ?

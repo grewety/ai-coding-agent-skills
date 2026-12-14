@@ -112,9 +112,9 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
     else throw new Error("Expected now to contributed or contributed to now or parked");
   }
   validateContribution(parseFrontmatter(text).data, lane, target);
-  if (lane === "next" || lane === "now" || from === "contributed" || lane === "contributed") {
+  if (lane === "next" || lane === "now" || lane === "contributed") {
     const blocker = checkIssueIntakeAdmission(root, project, data, { ...values, gh: fixture?.issueGh });
-    if (blocker) throw new Error("Cannot promote GitHub issue brief: " + blocker);
+    if (blocker) throw new Error("Cannot promote intake brief: " + blocker);
   }
   if (path.resolve(source) === path.resolve(destination)) {
     verifyCustody(root, values, data.owner, { dryRun, checkLocal, fixture });
