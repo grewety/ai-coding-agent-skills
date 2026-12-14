@@ -347,6 +347,8 @@ function admissionOwner(root, project) {
 // Only return fixed local diagnostics. Provider errors can contain private text.
 function captureHold(number, error) {
   const reasons = [
+    "Set a normalized absolute RECORDS_ROOT outside Git", "Snapshot missing from the selected RECORDS_ROOT",
+    "Cannot verify the private snapshot directory under RECORDS_ROOT",
     "GitHub issue changed during intake", "GitHub issue revision is unverifiable",
     "GitHub issue approval changed before writing", "Incomplete issue comments",
     "Incomplete GitHub issue pagination", "Repeated GitHub issue page", "Repeated GitHub issue entry",
@@ -410,6 +412,13 @@ export function issueIntake(root, options, { gh = ghJson } = {}) {
     const input = options.input === undefined ? null : readPrivateJson(path.resolve(options.input), bufferLimit);
     if (options.input !== undefined && !Array.isArray(input?.issues)) throw new Error("Expected an issues array in the issue snapshot");
     const selections = selectComments(options.comment);
+    const selectionFor = (number, existing) => {
+      if (selections.has(number)) return selections.get(number);
+      if (!existing?.data.evidence_sha256) return [];
+      const stored = boundSnapshot(root, project, existing.data, options);
+      if (stored.repository !== repository || stored.number !== number) throw new Error("Mismatched snapshot source");
+      return stored.comments;
+    };
     const numbers = specific ? [+options.pr] : [];
     const provider = issueProvider(repository, gh);
     const replay = snapshotIssues(input?.issues ?? []);
@@ -430,8 +439,7 @@ export function issueIntake(root, options, { gh = ghJson } = {}) {
       try {
         issue = options.online ? provider.read(number) : replay.get(number);
         row = classify(issue, approvers, existing?.data);
-        const selection = selections.get(number) ?? (existing?.data.evidence_sha256 ?
-          boundSnapshot(root, project, existing.data, options).comments : []);
+        const selection = selectionFor(number, existing);
         evidence = snapshot(repository, issue, selection);
         if (existing?.data.evidence_sha256 && existing.data.evidence_sha256 !== evidence.digest &&
             row.status !== "approval-stale-body-changed") {
@@ -467,7 +475,8 @@ export function issueIntake(root, options, { gh = ghJson } = {}) {
       const mayWrite = options.write && !existing && created.length < cap;
       let state, evidence;
       try {
-        const capture = () => pullSnapshot(repository, number, selections.get(number), gh);
+        const selection = selectionFor(number, existing);
+        const capture = () => pullSnapshot(repository, number, selection, gh);
         ({ state, evidence } = capture());
         if (mayWrite && state === "open") {
           const current = capture();

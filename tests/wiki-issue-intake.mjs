@@ -477,6 +477,17 @@ async function contributionCases(t) {
   assert.equal(data.evidence_sha256, preview.evidence_sha256);
   assert.equal(data.intake_origin, "github-pr");
   assert.equal(data.upstream_pr, undefined);
+  for (const mode of [{ pr: "42" }, { "include-prs": true }]) {
+    const replay = issueIntake(root, { ...options, ...mode }, source);
+    assert.deepEqual(replay.created, []);
+    assert.equal(replay.pulls[0].existing, true);
+    assert.equal(replay.pulls[0].status, "triage");
+    assert.equal(replay.pulls[0].evidence_sha256, data.evidence_sha256);
+    assert.deepEqual(replay.pulls[0].comments, preview.comments);
+  }
+  const changed = issueIntake(root, { ...flags, comment: ["42:issue:17"] }, source);
+  assert.equal(changed.pulls[0].status, "held");
+  assert.deepEqual(changed.created, []);
   const bytes = await read(process.env.RECORDS_ROOT, "intake/snapshots/" + data.evidence_sha256 + ".json");
   assert.equal(digest(bytes), data.evidence_sha256);
   assert.equal(JSON.stringify(JSON.parse(bytes)), bytes);
@@ -559,6 +570,18 @@ async function linkedCapture(t) {
   const found = issueIntake(linked, options, discussion("first")).issues[0];
   assert.equal(found.status, "ready");
   assert.equal(found.evidence_sha256, data.evidence_sha256);
+  try {
+    delete process.env.RECORDS_ROOT;
+    const missing = issueIntake(linked, options, discussion("first")).issues[0];
+    assert.equal(missing.status, "held");
+    assert.equal(missing.reason, "Set a normalized absolute RECORDS_ROOT outside Git");
+  } finally {
+    process.env.RECORDS_ROOT = records;
+  }
+  const inaccessible = issueIntake(linked, { ...options, "records-root": path.join(records, "absent") },
+    discussion("first")).issues[0];
+  assert.equal(inaccessible.status, "held");
+  assert.equal(inaccessible.reason, "Cannot verify the private snapshot directory under RECORDS_ROOT");
   assert.equal(checkIssueIntakeAdmission(linked, "wiki", data, { ...options, ...discussion("first") }), null);
   assert.equal(checkIssueIntakeAdmission(linked, "wiki", data, { ...options, ...discussion("edited") }),
     "external-evidence-changed");

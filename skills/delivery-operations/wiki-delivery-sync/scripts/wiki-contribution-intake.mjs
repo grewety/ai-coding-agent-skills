@@ -185,7 +185,8 @@ function directory(options, create = false) {
 function readObject(dir, digest) {
   requireEvidence(hash(digest), "Invalid evidence_sha256");
   const file = path.join(dir, digest + ".json");
-  const bytes = readBytes(file, maximum);
+  const bytes = readBytes(file, maximum, { missing: true });
+  requireEvidence(bytes, "Snapshot missing from the selected RECORDS_ROOT");
   requireEvidence(sha256Hex(bytes) === digest, "Changed contribution evidence");
   const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   requireEvidence(encode(value).bytes.equals(bytes), "Noncanonical contribution evidence");
@@ -246,13 +247,25 @@ export function storeEvidence(options) {
 
 export function boundSnapshot(root, project, brief, options) {
   const digest = brief.evidence_sha256;
-  const dir = directory(options);
+  let dir;
+  try {
+    dir = directory(options);
+  } catch (error) {
+    if (error.message === "Set a normalized absolute RECORDS_ROOT outside Git") throw error;
+    throw new Error("Cannot verify the private snapshot directory under RECORDS_ROOT", { cause: error });
+  }
   const value = readObject(dir, digest);
   const ref = binding(root, project, brief.change_id);
   requireEvidence(references(dir, digest).some(row => matches(row, ref)), "Missing evidence binding");
-  if (brief.intake_origin === "external-manual") validateManual(value, value.source_ref);
-  else requireEvidence(brief.intake_origin === undefined && value.kind === "issue" && brief.source_issue_sha256,
-    "External evidence requires review");
+  if (brief.intake_origin === "external-manual") {
+    validateManual(value, value.source_ref);
+  } else if (brief.intake_origin === "github-pr") {
+    requireEvidence(value.kind === "pr" && brief.slug === "github-pr-" + value.number &&
+      Array.isArray(value.comments), "Invalid inbound PR binding");
+  } else {
+    requireEvidence(brief.intake_origin === undefined && value.kind === "issue" && brief.source_issue_sha256,
+      "External evidence requires review");
+  }
   return value;
 }
 
