@@ -6,7 +6,7 @@ change: fix-companion-preflight-scaffold-mismatch-01m9ttge313gmakag77v70fk79
 
 ## 1. Local outcome
 
-- [ ] 1.1 Restore discovery of the wiki scaffold within its owning package, prove the path and mechanical edit boundaries in existing tests, synchronize core 1.29.1 manifests, guidance and release notes, and obtain passing Goal Contract gates and independent acceptance of the exact local candidate.
+- [x] 1.1 Restore discovery of the wiki scaffold within its owning package, prove the path and mechanical edit boundaries in existing tests, synchronize core 1.29.1 manifests, guidance and release notes, and obtain passing Goal Contract gates and independent acceptance of the exact local candidate.
 
 ## Scope
 
