@@ -6,7 +6,7 @@ change: wave-drift-c66edf00fbe660a492c3-01m9rxjq006hv58mxz3kg3w300
 
 ## 1. Local outcome
 
-- [ ] 1.1 Make wiki-check authenticate retained approvals and revocations, reject forged or unverifiable decisions, preserve unbound and legacy checks, and deliver the synchronized wiki patch with offline regression coverage and independent exact-candidate acceptance.
+- [x] 1.1 Make wiki-check authenticate retained approvals and revocations, reject forged or unverifiable decisions, preserve unbound and legacy checks, and deliver the synchronized wiki patch with offline regression coverage and independent exact-candidate acceptance.
 
 ## Scope
 
