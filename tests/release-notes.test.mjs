@@ -10,7 +10,7 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const tag = "v1.30.0";
+const tag = "v1.31.0";
 
 async function releaseSource(directory, source = root) {
   await mkdir(directory);
@@ -50,16 +50,16 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.equal(first, await buildReleaseNotes(config));
   assert.match(first, /OpenSpec 2\.4\.1 on Node 22\.20\.0\+/);
   assert.match(first, /\| openspec-next \| 0\.11\.4 \|/);
-  assert.match(first, /\| release-train-supervisor \| 1\.21\.1 \| 23 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.37\.0 \| 2 \|/);
-  assert.match(first, /\| wiki-delivery-sync \| 1\.30\.0 \| 40 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.22\.0 \| 25 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.38\.0 \| 2 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.31\.0 \| 40 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.29\.0 \| 45 \|/);
   assert.match(first, /\| openspec-development \| 1\.29\.0 \| 4 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.25 \| 44 \|/);
   assert.match(first, /\| autonomous-orchestration \| 1\.28\.25 \| 1 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.30.0/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.30.0"', "@grewety/delivery-wiki@1.30.0 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.31.0/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.31.0"', "@grewety/delivery-wiki@1.31.0 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }
@@ -78,6 +78,19 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   await assert.rejects(() => buildReleaseNotes({ ...config, tag: "v01.8.1" }), /exact vX.Y.Z tag/);
   await assert.rejects(() => buildReleaseNotes({ ...config, tag: "v1.8.2" }), /does not match/);
   const changedSource = await releaseSource(path.join(scratch, "changed-source"), config.root);
+  // Retain the previous installer tag fixture independently of the current source pins.
+  const manifest = path.join(changedSource, "packages/delivery-wiki-cli/package.json");
+  const current = await readFile(manifest, "utf8");
+  await writeFile(manifest, JSON.stringify({ ...JSON.parse(current), version: "1.30.0" }));
+  const changelog = path.join(changedSource, "CHANGELOG.md");
+  await writeFile(changelog, (await readFile(changelog, "utf8")).replace("## " + tag, "## v1.30.0"));
+  const previous = await buildReleaseNotes({ root: changedSource, output, tag: "v1.30.0" });
+  for (const expectation of ["https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.30.0/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.30.0"', "@grewety/delivery-wiki@1.30.0 init"]) {
+    assert.ok(previous.includes(expectation), expectation);
+  }
+  await writeFile(manifest, current);
+  await cp(path.join(config.root, "CHANGELOG.md"), changelog);
   const skill = path.join(changedSource, "skills/delivery-operations/release-train-supervisor/SKILL.md");
   await writeFile(skill, (await readFile(skill, "utf8")).replace(/^version: .+$/m, "version: 9.9.9"));
   await assert.rejects(() => buildReleaseNotes({ ...config, root: changedSource }), /canonical source: release-train-supervisor\.zip/);

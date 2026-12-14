@@ -2203,7 +2203,7 @@ fixtureTest("wave-plan is read-only across both roots in all output and error mo
   assert.equal(await exists(calls), false, "planning makes no provider CLI calls");
 });
 
-fixtureTest("Supervisor wave selection preserves the recommendation and gates all launches", async () => {
+fixtureTest("Supervisor wave selection preserves the recommendation and gates all launches", async (t) => {
   const skill = await readFile(new URL("release-train-supervisor/SKILL.md", skills), "utf8");
   const [wave] = skill.split("## 2. Present a Zero-Prompt Wave Decision Card")[1].split("## 3.");
   assert.match(wave, /operator asks to plan the next wave, or when resuming with an empty[\s\S]*?wave-plan --project <name> --json/);
@@ -2215,6 +2215,7 @@ fixtureTest("Supervisor wave selection preserves the recommendation and gates al
   assert.match(wave, /either dispatch option, compare each selected brief with every active Driver's\s+`briefs\/now\/` brief in the same project using `overlap-check`/);
   assert.match(wave, /active scope cannot be verified,[\s\S]*?show the blockers and present a refreshed card/);
   assert.match(wave, /carry no dispatch or promotion authority/);
+  await t.test("contribution analyst admits only fresh, tool-free and history-free launches", analystLaunchCases);
 });
 
 fixtureTest("Driver handover CLI validates before atomic replacement and reads decisions as data", async (t) => {
@@ -2376,3 +2377,94 @@ fixtureTest("Driver handover reports only to the same qualified Herdr pane and p
     assert.deepEqual(observed, expected);
   }
 });
+
+async function analystLaunchCases(t) {
+  const { analyzeContribution } = await loadSupervisor("contribution-analyst");
+  const home = privateFixtureDirectory(await scratch(t));
+  const executable = path.join(await scratch(t), "synthetic-client");
+  await writeFile(executable, "fixture");
+  const mcp = path.join(home, "empty-mcp.json");
+  const empty = '{"mcpServers":{}}';
+  await writeFile(mcp, empty);
+  const launch = { runtime: "claude", home, executable, executableSha256: digest("fixture"), configSha256: digest(empty) };
+  const wiki = {
+    analysisEnvelope: () => Buffer.from("PRIVATE REPORT"),
+    reviewAnalysis: (_, pin, bytes) => ({ display: bytes.toString() }),
+  };
+  const calls = [];
+  let result = { status: 0, signal: null, stdout: Buffer.from("reviewed") };
+  const original = childProcess.spawnSync;
+  t.mock.method(childProcess, "spawnSync", (exe, args, options) => {
+    if (exe !== executable) return original(exe, args, options);
+    calls.push({ exe, args, options });
+    return result;
+  });
+  const ambient = ["GH_TOKEN", "API_KEY", "ORCA_TERMINAL_ID", "NODE_V8_COVERAGE"];
+  for (const key of ambient) {
+    const prior = process.env[key];
+    t.after(() => {
+      if (prior === undefined) delete process.env[key];
+      else process.env[key] = prior;
+    });
+    if (key === "NODE_V8_COVERAGE") delete process.env[key];
+    else process.env[key] = "synthetic";
+  }
+  const seen = new Set();
+  function inspect({ runtime, nonce }) {
+    assert.ok(!seen.has(nonce));
+    seen.add(nonce);
+    return {
+      runtime, nonce, executableSha256: launch.executableSha256, configSha256: launch.configSha256,
+      supported: true, freshSession: true, isolatedProfile: true, externalAuth: true,
+      noInheritedHandles: true, immutableLaunch: true, effectiveToolsets: [],
+      tools: false, shell: false, writes: false, networkTools: false, credentials: false, dispatch: false,
+      routing: false, hooks: false, plugins: false, instructions: false, memory: false, history: false,
+      transcripts: false, subprocesses: false,
+    };
+  }
+  const runAnalysis = (overrides = {}, probe = inspect) =>
+    analyzeContribution({ wiki, inspect: probe }, { ...launch, ...overrides }, {});
+  const manual = { status: "manual" };
+  assert.deepEqual(runAnalysis({ runtime: undefined }), manual);
+  assert.deepEqual(runAnalysis({}, null), manual);
+  for (const bad of [{ history: undefined }, { memory: true }, { nonce: "old" }, { noInheritedHandles: false },
+    { dispatch: true }, { credentials: true }, { hooks: true }, { executableSha256: "wrong" }]) {
+    assert.deepEqual(runAnalysis({}, request => ({ ...inspect(request), ...bad })), manual);
+  }
+  await writeFile(mcp, '{"mcpServers":{"extra":{}}}');
+  assert.deepEqual(runAnalysis(), manual);
+  await writeFile(mcp, empty);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(runAnalysis(), { status: "review", display: "reviewed" });
+  assert.deepEqual(calls[0].args, ["--print", "--tools", "", "--disable-slash-commands", "--setting-sources",
+    "", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", mcp]);
+  assert.deepEqual(calls[0].options.env, { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home });
+  await rm(mcp);
+  const profile = "toolsets: []\n";
+  await writeFile(path.join(home, "config.yaml"), profile);
+  launch.runtime = "hermes";
+  launch.configSha256 = digest(profile);
+  for (const bad of [{ transcripts: true }, { effectiveToolsets: ["shell"] }, { isolatedProfile: false }]) {
+    assert.deepEqual(runAnalysis({}, request => ({ ...inspect(request), ...bad })), manual);
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(runAnalysis().status, "review");
+  assert.deepEqual(calls[1].args, ["chat", "--oneshot", "--safe-mode", "--toolsets", "none", "--query-file", "-"]);
+  assert.deepEqual(calls[1].options.env, { ...calls[0].options.env, HERMES_HOME: home });
+  for (const { args, options } of calls) {
+    assert.doesNotMatch(JSON.stringify(args), /PRIVATE REPORT/);
+    assert.match(options.input.toString(), /PRIVATE REPORT$/);
+    assert.equal(options.shell, false);
+    assert.deepEqual(options.stdio, ["pipe", "pipe", "ignore"]);
+    assert.equal(options.maxBuffer, 65536);
+    assert.equal(options.timeout, 60000);
+    assert.equal(options.killSignal, "SIGKILL");
+  }
+  for (const failure of [{ signal: "SIGKILL" }, { status: 1 }, { error: new Error("timeout") },
+    { stdout: Buffer.alloc(65537) }]) {
+    result = { status: 0, signal: null, stdout: Buffer.from("partial"), ...failure };
+    const before = calls.length;
+    assert.deepEqual(runAnalysis(), manual);
+    assert.equal(calls.length, before + 1);
+  }
+}

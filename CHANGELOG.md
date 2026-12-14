@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Wiki delivery sync and CLI 1.31.0 and Supervisor 1.22.0 in delivery-operations 1.38.0 add optional isolated requirements analysis. Operators can review private suggestions against snapshot citations. Unverified isolation leaves only manual inspection.
+
 - Wiki delivery sync and CLI 1.30.0 in delivery-operations 1.37.0 add private evidence snapshots for issues, opt-in PRs and declared manual transfers, with explicit seven-day shared retention.
 
 - Wiki delivery sync and CLI 1.29.0 and Supervisor 1.21.1 in delivery-operations 1.36.0 verify private Hermes Supervisor profiles against the vault, project and repository before dispatch.
