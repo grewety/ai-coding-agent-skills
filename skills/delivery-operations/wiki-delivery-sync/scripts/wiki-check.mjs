@@ -15,7 +15,10 @@ import { lintNextBriefs } from "./wiki-overlap.mjs";
 import { supervisorReadiness } from "./wiki-env-probe.mjs";
 import { checkOwnerEdits, claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
 import { validChangeId } from "./lib.mjs";
-import { admissionRoots, boundSnapshot, decisionAuth, intakeSignal, legacyAbsence, outcome, recordState } from "./wiki-contribution-intake.mjs";
+import {
+  admissionRoots, admissionTuple, boundSnapshot, decisionAuth, intakeSignal, legacyAbsence, outcome,
+  recordState, verifyRetainedDecision,
+} from "./wiki-contribution-intake.mjs";
 import { isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
 import {
   datePattern,
@@ -507,9 +510,9 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
   const seen = new Map();
   for (const [file, text] of markdown) {
     if (!file.startsWith(prefix)) continue;
-    let data;
+    let data, body;
     try {
-      data = parseFrontmatter(text).data;
+      ({ data, body } = parseFrontmatter(text));
     } catch (error) {
       findings.push(fail(file, 1, "frontmatter", error.message));
       continue;
@@ -524,9 +527,12 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
     validateBrief(file, project, parts, data, today, staleDays, findings);
     if (lanes.includes(parts[0]) && validChangeId(data.change_id)) {
       try {
-        inspectLocalIntake(root, project, data, options);
+        inspectLocalIntake(root, project, data, body, options);
       } catch (error) {
-        findings.push(fail(file, 1, "intake-admission", error.message));
+        const safe = ["records-root-ambiguous", "config-root-ambiguous", "Missing intake markers",
+          "Missing or conflicting intake pins", "Mismatched local evidence", "Live intake verification required"];
+        findings.push(fail(file, 1, "intake-admission",
+          safe.includes(error.message) ? error.message : "Cannot verify local intake evidence or decision"));
       }
     }
     if (data.change_id) {
@@ -539,7 +545,7 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
   }
 }
 
-function inspectLocalIntake(root, project, data, options) {
+function inspectLocalIntake(root, project, data, body, options) {
   const roots = admissionRoots(project, options);
   const local = existsSync(path.join(roots.recordsRoot, "intake"));
   const bound = existsSync(path.join(roots.configRoot, "intake-runtime.json"));
@@ -563,12 +569,15 @@ function inspectLocalIntake(root, project, data, options) {
   const snapshot = boundSnapshot(root, project, data, roots);
   if (snapshot.kind === "manual" && data.source_ref !== undefined && snapshot.source_ref !== data.source_ref ||
     issue && data.slug !== "github-issue-" + snapshot.number) throw new Error("Mismatched local evidence");
-  const { record } = recordState({ tuple: data }, roots);
-  if (record && (record.schema_version !== 1 || record.project !== project || record.change_id !== data.change_id ||
-    record.evidence_sha256 !== data.evidence_sha256 || !["approved", "revoked"].includes(record.status) ||
-    !record.proof || typeof record.proof !== "object" || Array.isArray(record.proof) || !Object.keys(record.proof).length)) {
-    throw new Error("Invalid local decision");
-  }
+  const state = recordState({ tuple: data }, roots);
+  if (!state.record) return;
+  // PR comparison paths and live issue history cannot be recovered from the snapshot.
+  if (issue || pr) throw new Error("Live intake verification required");
+  if (snapshot.kind !== "manual" || snapshot.source_ref !== data.source_ref) throw new Error("Mismatched local evidence");
+  const source = { snapshot, body, paths: [], comments: [] };
+  const context = admissionTuple(root, project, data, source, roots);
+  if (context.auth.method === "github-approver") throw new Error("Live intake verification required");
+  verifyRetainedDecision(context, source, roots, state);
 }
 
 function validateBrief(file, project, parts, data, today, staleDays, findings) {

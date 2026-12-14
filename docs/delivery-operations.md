@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.40.0, wiki sync
-  is 1.32.0, and Supervisor is 1.24.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.40.1, wiki sync
+  is 1.32.1, and Supervisor is 1.24.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -828,7 +828,11 @@ or `wave-plan --online`. The pinned hash binds the original title and body.
 slug. Promotion and wave selection block these briefs with
 `issue-approval-missing-pin` when the pin is absent. Manually authored briefs
 can carry a GitHub issue reference without a source hash.
-Offline `wiki-check` validates structure and local bindings. It permits intake awaiting review and structurally valid revocations. Older manual briefs may lack `source_ref`. They pass offline checks, but the authorized writer must verify and record that reference before promotion, wave selection or dispatch. Offline validation grants no admission. Parking a withdrawn contribution preserves its evidence and requires no new approval to proceed. The [operator procedure](../skills/delivery-operations/release-train-supervisor/references/contribution-analyst.md#reviewed-admission) covers fresh manual confirmation, revision history and dispatch checks. After integration, `brief-ship` verifies shipment identity and applicable commit and receipt evidence without requiring the source to remain open.
+Offline `wiki-check` preserves structural checks for unbound vaults and older manual briefs. With local intake and a runtime binding, it checks the bound snapshot even while a brief awaits a decision. For retained approvals and revocations it also verifies the latest canonical decision against the brief body, evidence, current policy and operator signature or gateway ledger. A retained manual decision requires a matching `source_ref`. A valid revocation still blocks admission.
+
+Retained decisions for `github-issue-<n>` and `github-pr` briefs intentionally fail offline because live issue checks or PR comparison paths are unavailable. The same applies to any `github-approver` decision. A stale `pin.wiki_sha256` after an upgrade also fails verification. Verify the upgraded runtime separately before updating the binding. Never refresh pins automatically to clear a finding.
+
+Offline validation grants no admission. Parking a withdrawn contribution preserves its evidence and requires no new approval to proceed. The [operator procedure](../skills/delivery-operations/release-train-supervisor/references/contribution-analyst.md#reviewed-admission) covers fresh manual confirmation, revision history and dispatch checks. After integration, `brief-ship` verifies shipment identity and applicable commit and receipt evidence without requiring the source to remain open.
 Source drift invalidates approval until the authorized writer reconciles the pin with a freshly approved revision. External closure requires review before any lane or custody change.
 
 ## Async governance and Hermes supervision

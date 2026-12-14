@@ -1,10 +1,11 @@
 import { fixtureTest } from "./test-shards.mjs";
 import "./wiki-issue-intake.mjs";
 import childProcess from "node:child_process";
-import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import fs from "node:fs";
 import assert from "node:assert/strict";
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import {
@@ -1509,7 +1510,191 @@ fixtureTest("unscoped reconciliation keeps an identified unrelated worktree sepa
   assert.ok(result.messages.some((line)=>line.includes("orphan_worktree")&&line.includes(other)));
 });
 
+async function retainedProofCases(t) {
+  const root = await scratch(t);
+  const recordsRoot = privateFixtureDirectory(await scratch(t));
+  const configRoot = privateFixtureDirectory(await scratch(t));
+  const wikiScripts = await scratch(t);
+  await cp(new URL("../skills/delivery-operations/wiki-delivery-sync/scripts", import.meta.url),
+    wikiScripts, { recursive: true });
+  const load = name => import(pathToFileURL(path.join(wikiScripts, name + ".mjs")));
+  const { checkVault } = await load("wiki-check");
+  const { canonical, recordState, storeEvidence } = await load("wiki-contribution-intake");
+  const { issueIntake, contributionAdmission } = await load("wiki-issue-intake");
+  const env = process.env;
+  t.after(() => { process.env = env; });
+  process.env = Object.fromEntries(Object.entries(env).filter(([key]) =>
+    !/^(?:XDG_(?:STATE|CONFIG)_HOME|RECORDS_ROOT|OPENSPEC_DELIVERY_)/i.test(key)));
+  gitIn(root, "init", "-qb", "main");
+  boot((await loadWiki("scaffold")).initVault, root);
+  const options = { project: "wiki", recordsRoot, configRoot };
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const der = publicKey.export({ type: "spki", format: "der" });
+  const bindings = { channelBinding: digest("channel"), responderBinding: digest("operator") };
+  const profile = "projects/wiki/PROJECT.md";
+  const runtime = "intake-runtime.json";
+  const keyFile = "intake-operator-key.json";
+  const pin = { project: "wiki", recordsRoot, vault: root, repository: "fixture/wiki", wikiScripts,
+    wiki_sha256: digest(await read(wikiScripts, "wiki-contribution-intake.mjs")) };
+  async function configure(method) {
+    const auth = { method, operator_id: "maintainer" };
+    const key = { ...auth, project: "wiki" };
+    if (method === "ed25519") {
+      auth.operator_public_key_sha256 = digest(der);
+      key.public_key = der.toString("base64");
+    } else if (method === "decision-gate-bridge") {
+      auth.bridge_binding_sha256 = digest(canonical(bindings));
+      Object.assign(key, bindings, { verifier: der.toString("base64"), verifier_sha256: digest(der) });
+    }
+    const project = "---\ntype: project\nproject_key: wiki\nrepo: fixture/wiki\nintake_decision_auth: " +
+      JSON.stringify(auth) + "\n---\n";
+    await write(root, profile, project);
+    await write(configRoot, runtime, canonical({ ...pin, project_sha256: digest(project) }));
+    await write(configRoot, keyFile, canonical(key));
+  }
+  await configure("ed25519");
+  const evidence = { schema_version: 1, kind: "manual", source_ref: "report", body_sha256: digest("sample") };
+  await write(recordsRoot, "input.json", canonical(evidence));
+  const [{ change_id, evidence_sha256 }] = issueIntake(root, { ...options, manual: true, write: true,
+    "source-origin": "external-manual", "source-ref": "report", "evidence-file": path.join(recordsRoot, "input.json") }).created;
+  const file = "projects/wiki/briefs/later/" + change_id + ".md";
+  const outcome = { requirements: "Count", criteria: "Visible", exclusions: "Editing", effects: "none" };
+  const text = (await read(root, file)).replace("---\n", "---\nscope_paths: skills/sample\nreviewed_outcome: " +
+    JSON.stringify(outcome) + "\n");
+  await write(root, file, text);
+  const manualConfirmation = { source_ref: "report", evidence_sha256, body: "sample" };
+  const inspect = input => contributionAdmission(root, "wiki", change_id, { ...options, manualConfirmation, ...input });
+  const findings = () => checkVault(root, options).filter(row => row.file === file && row.rule === "intake-admission");
+  const clean = () => assert.deepEqual(findings(), []);
+  const reject = (message = "Cannot verify local intake evidence or decision") =>
+    assert.deepEqual(findings().map(row => row.message), [message]);
+  const signature = value => sign(null, Buffer.from(canonical(value)), privateKey).toString("base64");
+  await mkdir(path.join(recordsRoot, "intake", "decisions"), { mode: 0o700 });
+  const { file: decision, ledger, history } = recordState({ tuple: { change_id } }, options);
+  // Rebuild the checksum and history too, so corruption reaches the proof check.
+  async function retain(record, append = history) {
+    const bytes = canonical(record);
+    const row = append({ revision: record.decision_revision, decided_at: record.decided_at,
+      status: record.status, digest: digest(bytes), prints: {} });
+    await writeFile(decision, bytes);
+    await writeFile(row.file, row.next);
+    await writeFile(ledger, row.high);
+    assert.deepEqual(recordState({ tuple: { change_id } }, options).record, record);
+  }
+  await rm(path.join(configRoot, keyFile));
+  clean();
+  await configure("ed25519");
+  const { payload } = inspect({ preview: true, decidedAt: "2025-01-01T00:00:00Z" });
+  const approved = { ...payload, proof: { signature: signature(payload) } };
+  await retain(approved);
+  clean();
+  await retain({ ...approved, proof: { signature: signature("unrelated") } });
+  reject();
+  const { briefMove } = await load("wiki-briefs");
+  async function revoke(prove) {
+    const append = recordState({ tuple: { change_id } }, options).history;
+    const { payload } = inspect({ preview: true, revoke: true, decidedAt: "2025-01-02T00:00:00Z" });
+    const revoked = { ...payload, proof: await prove(payload) };
+    await retain(revoked, append);
+    clean();
+    assert.throws(() => inspect(), /Decision revoked/);
+    assert.throws(() => briefMove(root, { ...options, manualConfirmation, "change-id": change_id,
+      lane: "next" }, { dryRun: true }), /Decision revoked/);
+    await retain({ ...revoked, proof: approved.proof }, append);
+    reject();
+  }
+  for (const patch of [
+    { reviewed_brief_sha256: digest("other") }, { admission_policy_sha256: digest("other") },
+    { evidence_sha256: digest("other") }, { operator: { ...payload.operator, actor: "other" } },
+    { security_ack: { ...payload.security_ack, acknowledged: !payload.security_ack.acknowledged } },
+    { status: "unknown" },
+  ]) {
+    const altered = { ...payload, ...patch };
+    await retain({ ...altered, proof: { signature: signature(altered) } });
+    reject();
+  }
+  await retain(approved);
+  await writeFile(decision, canonical({ ...approved, decision_revision: 2 }));
+  reject();
+  await rm(decision);
+  reject();
+  await retain(approved);
+  await rm(ledger);
+  reject();
+  await retain(approved);
+  await write(root, file, text + "Changed review\n");
+  reject();
+  await write(root, file, text);
+  const snapshot = path.join(recordsRoot, "intake", "snapshots", evidence_sha256 + ".json");
+  const bytes = fs.readFileSync(snapshot);
+  await rm(snapshot);
+  reject();
+  await writeFile(snapshot, bytes);
+  await write(root, profile, await read(root, profile) + "\nChanged policy\n");
+  reject();
+  await configure("ed25519");
+  await write(configRoot, keyFile, canonical({ ...JSON.parse(await read(configRoot, keyFile)), public_key: "AAAA" }));
+  reject();
+  await write(configRoot, keyFile, '{"secret":"PRIVATE"');
+  reject();
+  await configure("ed25519");
+  await write(configRoot, runtime, canonical({ ...JSON.parse(await read(configRoot, runtime)), wiki_sha256: digest("old") }));
+  reject();
+  await rm(path.join(configRoot, runtime));
+  clean();
+  await configure("ed25519");
+  await revoke(value => ({ signature: signature(value) }));
+
+  await rm(decision);
+  await rm(ledger);
+  await rm(ledger.replace(/\.json$/, ".history.jsonl"));
+  await configure("decision-gate-bridge");
+  const gateway = path.join(configRoot, "gateway-ledger");
+  await mkdir(gateway, { mode: 0o700 });
+  async function bridgeProof(value) {
+    const proof = { card_id: "card", selected_option: value.status, channel_binding: bindings.channelBinding,
+      responder_binding: bindings.responderBinding, ledger_ref: digest(value.status) };
+    await write(gateway, proof.ledger_ref + ".json", canonical({ channel_binding: proof.channel_binding,
+      responder_binding: proof.responder_binding, signature: signature({ proof, payload_sha256: digest(canonical(value)) }) }));
+    return proof;
+  }
+  const bridge = inspect({ preview: true, decidedAt: payload.decided_at }).payload;
+  const proof = await bridgeProof(bridge);
+  await retain({ ...bridge, proof });
+  clean();
+  for (const key of ["card_id", "channel_binding", "responder_binding", "selected_option"]) {
+    await retain({ ...bridge, proof: { ...proof, [key]: digest("changed") } });
+    reject();
+  }
+  await retain({ ...bridge, proof });
+  const entry = proof.ledger_ref + ".json";
+  const original = JSON.parse(await read(gateway, entry));
+  for (const key of ["channel_binding", "responder_binding", "signature"]) {
+    await write(gateway, entry, canonical({ ...original, [key]: signature("other") }));
+    reject();
+  }
+  await write(gateway, entry, canonical(original));
+  await revoke(bridgeProof);
+
+  await configure("github-approver");
+  await retain(approved);
+  reject("Live intake verification required");
+  await configure("ed25519");
+  for (const kind of ["issue", "pr"]) {
+    const value = { schema_version: 1, kind, repository: pin.repository, number: 7, comments: [] };
+    const bytes = Buffer.from(canonical(value));
+    const hash = digest(bytes);
+    storeEvidence(options)({ digest: hash, bytes }, root, "wiki", change_id);
+    const marker = kind === "issue" ? "source_issue_sha256: " + digest("issue") : "intake_origin: github-pr";
+    await write(root, file, text.replace(/^slug: .+$/m, "slug: github-" + kind + "-7")
+      .replace(/^intake_origin: .+$/m, marker).replace(evidence_sha256, hash));
+    await retain({ ...approved, evidence_sha256: hash });
+    reject("Live intake verification required");
+  }
+}
+
 fixtureTest("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
+  await t.test("retained decision proof", retainedProofCases);
   await t.test("vault hooks check legacy associations without installed runtime or project digest checks", async t => {
     const root = await scratch(t);
     const recordsRoot = privateFixtureDirectory(await scratch(t));
