@@ -12,14 +12,26 @@ const read = (file) => readFile(new URL(`../${file}`, import.meta.url), "utf8");
 const deliveryScripts = "skills/software-development/openspec-delivery/scripts";
 const reviewerScripts = "skills/autonomous-ai-agents/autonomous-implementation-review/scripts";
 
-test("onlyRoutes permits verified read-only readiness and preserves force approval", async () => {
+test("read-only readiness accepts only verified Windsurf routes and preserves force approval", async () => {
   for (const file of ["AGENTS.md", "docs/openspec-installation.md",
     `${deliveryScripts}/../SKILL.md`, `${deliveryScripts}/../references/delivery-policy.md`]) {
     const text = (await read(file)).replace(/\s+/g, " ");
-    const rule = text.match(/onlyRoutes.{0,650}/)?.[0] ?? "";
-    assert.match(rule, /2\.4\.1 read-only readiness.{0,60}sole `legacy-artifacts`/, file);
-    assert.match(rule, /empty changes and failures.{0,40}global changes absent or empty/, file);
-    assert.match(rule, /verified tracked `\.windsurf\/workflows\/openspec-\*\.md.{0,90}SKILL\.md/, file);
+    assert.doesNotMatch(text, /\bonlyRoutes\b/, file);
+    const rule = text.match(/`asks: true`.{0,850}/)?.[0] ?? "";
+    assert.match(rule, /2\.4\.1 read-only readiness/, file);
+    assert.match(rule, /sole `legacy-artifacts` note/, file);
+    assert.match(rule, /empty changes and failures, global changes absent or empty/, file);
+    assert.match(rule, /all legacy artifacts verified (?:as )?tracked `\.windsurf\/workflows\/openspec-\*\.md`/, file);
+    if (file === "AGENTS.md") {
+      assert.match(rule, /delivery-operations\.md#supervisor-readiness/, file);
+      assert.match(text, /Check boolean `asks` in `openspec update --dry-run --json` before unattended updates\./, file);
+    } else {
+      assert.match(rule, /Supervisor readiness probe/, file);
+      assert.match(rule, /pointers to local `skills\/\.\.\.\/SKILL\.md`/, file);
+      assert.match(rule, /bounded, link-free regular files/, file);
+      assert.match(rule, /Other legacy markers, possible command directories or a global Codex prompts directory block/, file);
+      assert.match(rule, /Never auto-pass `--force`/, file);
+    }
     assert.match(rule, /Keep routes intact/, file);
     assert.match(rule, /Setup (?:and updates still stop|stops) on prompts/, file);
     assert.match(text, /openspec init --force.{0,60}openspec update --force.{0,70}Operator Decision Card approval/, file);

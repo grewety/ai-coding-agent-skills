@@ -15,7 +15,7 @@ For [optional presets and dedicated checkouts](openspec-installation.md#optional
 verify the reviewed revision and binding before dispatch. Stop on a broken
 store. If `openspec update --dry-run --json` returns `asks: true`, route the
 prompt to the operator before any update. For read-only readiness alone,
-apply the [verified onlyRoutes exception](openspec-installation.md) in Delivery 1.29.2.
+apply the [verified Windsurf route exception](delivery-operations.md#supervisor-readiness) in Delivery 1.29.2.
 
 ## Records and scratch retention
 

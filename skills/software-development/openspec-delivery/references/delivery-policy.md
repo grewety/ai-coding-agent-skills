@@ -14,9 +14,9 @@ in the effective store. For quick global configuration reads use
 `openspec config path`, `openspec config list` and `openspec config get <key>`.
 Check the project file separately.
 
-For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. The prompt rule has one exception. Only `onlyRoutes` allows 2.4.1 read-only readiness with a sole `legacy-artifacts` note, empty changes and failures, global changes absent or empty and all legacy artifacts verified tracked `.windsurf/workflows/openspec-*.md` pointers to local `skills/.../SKILL.md`. Keep routes intact.
+For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. For 2.4.1 read-only readiness, the Supervisor readiness probe accepts a sole `legacy-artifacts` note only with empty changes and failures, global changes absent or empty and all legacy artifacts verified as tracked `.windsurf/workflows/openspec-*.md` pointers to local `skills/.../SKILL.md`. Keep routes intact.
 
-Verify every workflow against its committed format and matching local skill using bounded, link-free regular files inside the checkout. Other legacy markers, possible command directories or a global Codex prompts directory block the exception. Setup and updates still stop on prompts. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
+Verify every workflow against its committed format and matching local skill using bounded, link-free regular files inside the checkout. Other legacy markers, possible command directories or a global Codex prompts directory block the exception. Setup and updates still stop on prompts. Never auto-pass `--force`. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
 
 Non-interactive 2.4.1 init and update halt before discarding global edits.
 Inspect `globalSkills.changes` when present. An `edit` of `edited` or

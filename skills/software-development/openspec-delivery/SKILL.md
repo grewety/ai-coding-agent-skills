@@ -15,9 +15,9 @@ metadata:
 
 Use `scripts/detect-agents.mjs` to inspect hosts and `scripts/setup.mjs` for exact external previews and separately confirmed writes. Pilots require independent qualification and run authority. CLI and MCP harnesses use clean standalone detached clones at the committed SHA. Read `workspace.md` for `--openspec-store`.
 
-Preserve a reviewed candidate and truthful post-merge evidence under explicit
-project adoption. Installation grants nothing. This Driver procedure provides
-no scheduler, lock, approval service or GitHub client.
+Preserve a reviewed committed candidate and truthful post-merge evidence for one change.
+The project explicitly selects this workflow. Installing OpenSpec or this package never selects it.
+This Driver procedure provides no scheduler, lock, approval service or GitHub client.
 Read [integrated low-touch delivery](references/delivery-policy.md#integrated-low-touch-delivery) for the
 prospective planning, result review, paid authority, local harness and finish
 contracts. Exact approval, bounded local execution and protected finish remain
@@ -80,7 +80,7 @@ detached gate snapshot in cache and seal its evidence in state. See
 
 - Node 22+ and Git for the packaged read-only `scripts/change-guard.mjs` helper.
   Install the complete package: both Git helpers require `scripts/git-environment.mjs`.
-  Read [references/workspace.md#git-environment](references/workspace.md#git-environment) for the child
+  Read [Git environment](references/workspace.md#git-environment) for the child
   allowlist, trusted configuration selectors and native-platform acceptance limits.
 - Review CLI/native workflows separately. Installation and host execution are external.
 - With the optional OpenSpec 2.4.1 router, apply the adopting
@@ -102,8 +102,13 @@ detached gate snapshot in cache and seal its evidence in state. See
   repository's native `tasks.md`, the sole task authority.
 - Respect 2.4.1 `skillsScope` and store `operations`. Inspect
   `openspec update --dry-run --json`. Stop on `asks: true`, invalid data,
-  failures or edited/unknown global files. Exception: `onlyRoutes` allows 2.4.1 read-only readiness with a sole `legacy-artifacts` note, empty changes and failures, global changes absent or empty and only verified tracked `.windsurf/workflows/openspec-*.md` pointers to local `skills/.../SKILL.md`. Keep routes intact.
-  Verify bounded, link-free regular files per [policy](references/delivery-policy.md).
+  failures or edited/unknown global files. For 2.4.1 read-only readiness,
+  the Supervisor readiness probe accepts a sole `legacy-artifacts` note only
+  with empty changes and failures, global changes absent or empty and all
+  legacy artifacts verified as tracked `.windsurf/workflows/openspec-*.md`
+  pointers to local `skills/.../SKILL.md` via bounded, link-free regular files.
+  Other legacy markers, possible command directories or a global Codex prompts
+  directory block this exception. Keep routes intact.
   Setup stops on prompts. Preview grants no writes. Never auto-pass `--force`.
   `openspec init --force` and `openspec update --force` require explicit Operator Decision Card approval.
 - Explicit project policy naming target, required gates, evidence retention and
@@ -163,7 +168,7 @@ Both paths require matching approval and separate bounded local execution author
 ## Parallel specification and documentation
 
 When project policy selects collision-resistant naming, follow
-[references/workspace.md#change-names-and-branches](references/workspace.md#change-names-and-branches) before upstream proposal scaffolding:
+[change naming](references/workspace.md#change-names-and-branches) before upstream proposal scaffolding:
 the operator supplies a slug; the agent runs `scripts/change-name.mjs` to generate
 one `<slug>-<lowercase-ulid>` name. Use `change/<full-name>` for the authorized
 branch through specification, implementation and review. Resolve existing changes
@@ -173,18 +178,16 @@ not an upstream CLI hook, adapter modification, branch grant or second tracker.
 
 OpenSpec owns the proposal, delta specs, design and `tasks.md`. This skill does
 not author a second specification. For new or revised unfrozen plans, apply
-[references/delivery-policy.md#minimum-outcome-task-authoring](references/delivery-policy.md#minimum-outcome-task-authoring) to generation and
+[task authoring](references/delivery-policy.md#minimum-outcome-task-authoring) to generation and
 planning review: the fewest complete outcomes, not procedural checklists or a
 fixed task-count target. Never automatically rewrite an approved frozen plan.
 For explicitly adopting downstream Intent-Driven projects, use the
 [staged ADR and design guidance](references/delivery-policy.md#intent-driven-adrs-and-design-evidence)
 for the native ADR artifact, approved numbered materialization, Mermaid C4
 views, state projections and counterexample replay.
-Independent changes may be specified and
-implemented concurrently in separate checkouts, one Driver each. A
-dependent change may be specified against an explicit prerequisite; its
-implementation waits for that prerequisite's accepted integrated revision, not
-for a ticket state.
+Parallel changes need separate checkouts and one Driver each. Plans may name
+prerequisites. Implementation waits for their accepted integrated revisions
+regardless of ticket state.
 
 When two active changes touch the same capability spec, reconcile the overlap
 before either merges. A clean Git merge is not compatibility evidence.
@@ -244,7 +247,7 @@ Hermes/direct verbs:
 
 `<name>` may be the full name or an unambiguous short slug. With no name, or
 `next`, reuse only verified current-change context; otherwise select through
-`openspec-next`. Never request a ULID or worktree path from the operator. Load [references/operator-workflow.md](references/operator-workflow.md#continuation-from-repository-truth).
+`openspec-next`. A longer prompt is not required. Never request a ULID or worktree path from the operator. Load [references/operator-workflow.md](references/operator-workflow.md#continuation-from-repository-truth).
 
 - Default / `next`: deliver the single approved Goal-First outcome or resume the
   next unfinished task group in approved Task-Guided delivery. Create/reuse its isolated checkout,
