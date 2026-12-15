@@ -52,13 +52,18 @@ Every `actions/checkout` step in either workflow SHALL explicitly configure `per
 
 ### Requirement: Preserve verification and least-privilege Pages publishing
 
-CI and Pages SHALL retain workflow-level `contents: read`. Each native job
-and the Pages build SHALL run `npm ci` and `npm run build` on Node 22. Each
-native OS and the Pages build SHALL cover the full `npm test` inventory.
-Fast CI SHALL use Node 22 for focused verification. Node setup SHALL set
-`package-manager-cache: false`. Within CI and Pages, only Pages deploy SHALL
-have `pages: write` and `id-token: write`. Deployment SHALL follow a
-successful build in the Pages publishing workflow.
+Fast CI, native CI jobs, the Pages build, release verification and benchmark
+runs SHALL use `npm ci --ignore-scripts`. CI and Pages SHALL use Node 22 and
+default to `contents: read`. Node setup SHALL set `package-manager-cache: false`.
+Each native job and Pages SHALL run `npm run build`. Each native OS and Pages
+SHALL cover the full `npm test` inventory.
+Within CI and Pages, only Pages deploy SHALL have `pages: write` and
+`id-token: write` and SHALL require a successful Pages build.
+
+#### Scenario: Install locked dependencies
+
+- **WHEN** fast or native CI, Pages, release verification or either benchmark shell installs dependencies
+- **THEN** each invocation uses `npm ci --ignore-scripts` and explicit test and build steps remain enabled
 
 #### Scenario: Pull-request verification
 
@@ -106,9 +111,21 @@ The release workflow SHALL accept only numeric `vX.Y.Z` tags, verify release inp
 
 #### Scenario: Gate npm publication explicitly
 - **WHEN** the tagged release includes a verified npm tarball matching the tag
-- **THEN** a single explicit mode selects at most one of two mutually exclusive npm publishing jobs with package-scoped authority
-- **AND** within the version-tag workflow the OIDC Trusted Publishing job alone receives `id-token: write` and runs without `NPM_TOKEN`, while the token-only job receives `contents: read`, uses a scoped `NPM_TOKEN` and receives no ID-token grant
-- **AND** both jobs skip cleanly in unconfigured forks, while local packaging and tests record only local evidence
+- **THEN** only the `oidc` setting of `DELIVERY_WIKI_NPM_MODE` enables npm publication through Trusted Publishing
+- **AND** only that release job receives `id-token: write` alongside `contents: read` and publishes the verified tarball with lifecycle scripts disabled
+- **AND** no workflow references `NPM_TOKEN` or `NODE_AUTH_TOKEN`
+
+#### Scenario: Trusted Publishing is disabled
+
+- **WHEN** the variable is unset
+- **THEN** npm publication is skipped and the GitHub Release remains independently gated by verification
+- **AND** local packaging and tests record only local evidence
+
+#### Scenario: An operator selects the retired token mode
+
+- **WHEN** verification succeeds with `DELIVERY_WIKI_NPM_MODE` set to `token`
+- **THEN** the read-only `npm-token-retired` job prints migration instructions and exits 1 without secrets or npm publication
+- **AND** the GitHub Release job depends only on verification
 
 ### Requirement: Avoid duplicate and superseded verification runs
 
