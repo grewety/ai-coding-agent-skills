@@ -600,12 +600,13 @@ for commands and readback.
 
 The static build provides the hosted installers, starter ZIP and checksum
 inventories. A separately authorized numeric version tag enables the release
-workflow after tests and build verify the inputs. Set the repository variable
-`DELIVERY_WIKI_NPM_MODE` to `oidc` for npm Trusted Publishing or `token` for a
-package-scoped `NPM_TOKEN` secret. The modes select different jobs. The OIDC
-route uses a GitHub-hosted runner and Node 24, and requires a trusted publisher
-configured for `release.yml` in npm. The token route needs a publish-capable
-credential scoped to the package. With the variable unset, both npm jobs skip.
+workflow after tests and build verify the inputs. To publish to npm, configure
+`release.yml` as the trusted publisher for the package in npm and set the
+repository variable `DELIVERY_WIKI_NPM_MODE` to `oidc`. The job uses Node 24
+on a GitHub-hosted runner. Leave the variable unset to skip npm publication.
+Selecting `token` fails the read-only `npm-token-retired` job after verification.
+It prints migration instructions without accessing secrets. The GitHub Release
+job depends only on verification and can still publish.
 See [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/).
 
 Before live publication, enable a GitHub repository ruleset that prevents

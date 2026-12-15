@@ -55,7 +55,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run build
       - name: Prepare release notes, assets and npm tarball
@@ -148,32 +148,14 @@ jobs:
           (cd npm-assets && sha256sum --strict --check SHA256SUMS.txt)
           npm publish "./npm-assets/grewety-delivery-wiki-${GITHUB_REF_NAME#v}.tgz" --access public --ignore-scripts
 
-  npm-token:
+  npm-token-retired:
     needs: verify
     if: vars.DELIVERY_WIKI_NPM_MODE == 'token'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          artifact-ids: ${{ needs.verify.outputs.npm_artifact_id }}
-          digest-mismatch: error
-          path: npm-assets
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org
-          package-manager-cache: false
-      - *verify_remote_tag
-      - shell: bash
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [[ -z "$NODE_AUTH_TOKEN" ]]; then
-            echo 'Token publishing is selected, but NPM_TOKEN is missing. Configure the package-scoped secret or change DELIVERY_WIKI_NPM_MODE.'
-            exit 1
-          fi
-          (cd npm-assets && sha256sum --strict --check SHA256SUMS.txt)
-          npm publish "./npm-assets/grewety-delivery-wiki-${GITHUB_REF_NAME#v}.tgz" --access public --ignore-scripts
+      - run: |
+          echo 'Token-based npm publishing (DELIVERY_WIKI_NPM_MODE=token) has been retired; configure npm Trusted Publishing and set DELIVERY_WIKI_NPM_MODE=oidc or unset it.'
+          exit 1

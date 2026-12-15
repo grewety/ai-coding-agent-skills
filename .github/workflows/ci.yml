@@ -158,7 +158,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Validate OpenSpec with the pinned CLI
         shell: bash
         run: |
@@ -206,7 +206,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - if: matrix.total_shards == 1
         run: npm test
       - if: matrix.total_shards > 1

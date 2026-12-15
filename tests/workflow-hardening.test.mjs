@@ -402,13 +402,13 @@ test("runner benchmark times the native workload and audits Windows fixture tool
   });
   assert.equal(workload.shell, "bash");
   assert.match(workload.run, /exit %s.*\$GITHUB_STEP_SUMMARY/);
-  assert.match(workload.run, /run_timed npm ci\nif \[\[ "\$TOTAL_SHARDS" == 1 \]\]; then\n  run_timed npm test\nelse\n  run_timed npm run test:shard -- --shard "\$SHARD\/\$TOTAL_SHARDS"\nfi\nrun_timed npm run build/);
+  assert.match(workload.run, /run_timed npm ci --ignore-scripts\nif \[\[ "\$TOTAL_SHARDS" == 1 \]\]; then\n  run_timed npm test\nelse\n  run_timed npm run test:shard -- --shard "\$SHARD\/\$TOTAL_SHARDS"\nfi\nrun_timed npm run build/);
   const windows = steps.at(-1);
   assert.equal(windows.if, "runner.os == 'Windows'");
   assert.equal(windows.shell, "pwsh");
   assert.deepEqual(windows.env, workload.env);
   assert.match(windows.run, /& npm @args\n  \$status = \$LASTEXITCODE[\s\S]*exit \{2\}.*GITHUB_STEP_SUMMARY\n  if \(\$status -ne 0\) \{ exit \$status \}/);
-  assert.match(windows.run, /Invoke-TimedNpm ci\nif \(\$env:TOTAL_SHARDS -eq '1'\) \{\n  Invoke-TimedNpm test\n\} else \{\n  Invoke-TimedNpm run test:shard '--' --shard "\$env:SHARD\/\$env:TOTAL_SHARDS"\n\}\nInvoke-TimedNpm run build/);
+  assert.match(windows.run, /Invoke-TimedNpm ci --ignore-scripts\nif \(\$env:TOTAL_SHARDS -eq '1'\) \{\n  Invoke-TimedNpm test\n\} else \{\n  Invoke-TimedNpm run test:shard '--' --shard "\$env:SHARD\/\$env:TOTAL_SHARDS"\n\}\nInvoke-TimedNpm run build/);
 });
 
 test("transport requires consent before mutation and documents safe lifecycle units", async () => {
