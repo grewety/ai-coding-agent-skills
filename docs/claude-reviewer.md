@@ -11,6 +11,10 @@ The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-tr
 
 ## Repository worktree review
 
+The Supervisor owns `scripts/run-readonly-review.mjs --host-auth` for separately authorized read-only Claude host OAuth review. `review-candidate.mjs` with `budget.mode: "tokens"` still requires exact `tokenQualification` runtime digest checks.
+
+A newer `claude` binary such as 2.1.346 may lack a matching token pin. The Supervisor can use the repository runner for an independently authorized worktree review of the clean exact HEAD with a qualified host client. OAuth authenticates that session only. Block token-mode launch on missing or mismatched pins. Never substitute the worktree verdict for required contained review evidence.
+
 Run the [repository runner](../scripts/run-readonly-review.mjs) from this repository to preview a review of a clean worktree.
 
 ```text

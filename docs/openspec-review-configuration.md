@@ -101,6 +101,10 @@ a follow-up. Every open warning blocks acceptance.
 
 ### Token runtime qualification
 
+The Supervisor owns `scripts/run-readonly-review.mjs --host-auth` for separately authorized read-only Claude host OAuth review. `review-candidate.mjs` with `budget.mode: "tokens"` still requires exact `tokenQualification` runtime digest checks.
+
+Block token-mode launch on missing or mismatched pins, including after a `claude` upgrade to a version such as 2.1.346. Host OAuth cannot qualify a new binary. See [repository worktree review](claude-reviewer.md#repository-worktree-review) for the separate Supervisor procedure.
+
 Token-mode admission requires an independently verified `tokenQualification`
 in the private schema-2 admission. Use `schemaVersion: 1`,
 `kind: "bounded-review-tokens"`, `verified: true`, an independent
