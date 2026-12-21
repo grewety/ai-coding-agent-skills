@@ -107,6 +107,73 @@ takes its fast path.
 
 [xAI Responses API](https://docs.x.ai/developers/rest-api-reference/inference/responses)
 
+## MiniMax Code CLI (`mcode`)
+
+Use standalone `mcode exec` only on explicit operator request for a read-only,
+cross-family second opinion. Its advice cannot satisfy a required review gate.
+It has no integration with `host.json`, `review-candidate.mjs` or
+`run-readonly-review.mjs`. Avoid `mcode exec review` for candidates and PRs.
+It inspects only uncommitted `local_changes`.
+
+These templates describe MiniMax Code 0.8.9. They grant no setup, disclosure,
+spend or execution authority. With separate authorization, replace placeholders,
+respect tighter limits and send only approved review material to the model.
+Pipe the question and committed `base..head` diff through `--input -` because
+neither route provides bash. On Windows use `mcode.cmd` or invoke `node` with
+`cli.js` directly. Piping into `mcode.ps1` with `--input -` in PowerShell hangs.
+
+Never pass `--permission off`. It sets `permissionMode: "off"`, disables
+permission checks and allows all local tool calls. Headless `exec` rejects
+`--permission ask`. Use `--permission smart` with the tool limits below.
+Never relocate `HOME`, `USERPROFILE`, or `MINIMAX_DATA_DIR` for Token Plan
+OAuth. Keep credentials in the authenticated profile.
+
+### Option A — Inline packet
+
+Prefer lightweight mode when the packet fits inline. It exposes zero tools,
+including filesystem, shell and MCP tools. MiniMax-M4 supports `native_strict`
+schema output and effort levels `low`, `medium`, `high`, `xhigh` and `max`.
+Require a successful `exec.result` and validate the output against the schema.
+
+```text
+mcode exec --cwd <worktree> --mode lightweight --no-ptc --model minimax/MiniMax-M4 --effort medium --permission smart --timeout 180s --max-steps 2 --output-format json --output-schema <file> --input -
+```
+
+### Option B — Dedicated read-only profile
+
+For file inspection, require a separately provisioned `--profile <name>` with
+`{"mcpServers":{}}` in its `mcp.json`. In `--mode standard`, `--config` alone
+still loads the default profile's MCP servers. Verify the dedicated profile
+and its `config.yaml` before launch. Stop if isolation cannot be confirmed.
+
+```yaml
+memory:
+  enabled: false
+  v2_enabled: false
+  v2: {writeEnabled: false, recallEnabled: false}
+agents:
+  default:
+    persona: {enabled: false}
+    tools: [read, grep, glob]
+    builtinTools: []
+    skills: []
+    features: {mavis: false, delegation: false, webSearch: false}
+sandbox:
+  enabled: true
+  filesystem:
+    policy:
+      mode: read_only
+```
+
+```text
+mcode exec --profile <name> --config <config.yaml> --cwd <worktree> --mode standard --no-ptc --model minimax/MiniMax-M4 --effort medium --permission smart --timeout 300s --max-steps 16 --output-format stream-json --input -
+```
+
+Before and after review, require empty `git status --porcelain` output and the
+same `git rev-parse HEAD`. Inspect the `stream-json` log for successful completion
+and check every `tool_call` event. Accept only `read`, `grep` and `glob` within
+the approved scope. Stop on drift, unexpected calls or incomplete evidence.
+
 ## Qualification and observations
 
 Wave 1–4 operator observations inform the advice to use short terminal

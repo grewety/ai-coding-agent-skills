@@ -1544,6 +1544,27 @@ fixtureTest("the Supervisor CLI playbooks use portable examples and external mod
     assert.match(reference, heading);
   }
   assert.match(reference, /500 characters or the\s+tighter qualified transport limit/);
+  const section = reference.match(/^## MiniMax Code CLI \(`mcode`\)\r?\n([\s\S]*?)^## Qualification and observations\r?$/m);
+  assert.ok(section, "MiniMax playbook precedes qualification");
+  const guideText = section[1].replace(/\s+/g, " ");
+  for (const rule of [
+    "explicit operator request", "host.json", "review-candidate.mjs", "run-readonly-review.mjs",
+    "mcode exec review", "local_changes", "base..head", "Never pass `--permission off`",
+    "rejects `--permission ask`", "Never relocate `HOME`, `USERPROFILE`, or `MINIMAX_DATA_DIR`",
+    "mcode.cmd", "node", "cli.js", "mcode.ps1", "hangs", "git status --porcelain",
+    "git rev-parse HEAD", "tool_call", "`--config` alone", "mcp.json", '{"mcpServers":{}}',
+    "tools: [read, grep, glob]", "builtinTools: []", "skills: []", "persona: {enabled: false}",
+    "sandbox: enabled: true", "filesystem: policy: mode: read_only",
+  ]) assert.ok(guideText.includes(rule), `Missing mcode safeguard: ${rule}`);
+  const commands = [...section[1].matchAll(/^mcode exec .+$/gm)].map(match => match[0]);
+  assert.equal(commands.length, 2);
+  for (const command of commands) {
+    assert.match(command, /--permission smart\b/);
+    assert.doesNotMatch(command, /--permission (?:ask|off)\b|exec review/);
+    assert.match(command, /--input -$/);
+  }
+  assert.match(commands[0], /--mode lightweight --no-ptc .*--output-format json --output-schema/);
+  assert.match(commands[1], /--profile .*--config .*--mode standard .*--output-format stream-json/);
 });
 
 fixtureTest("private Driver briefs preserve literal bytes, quote paths and bind retries", async t => {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Release Train Supervisor 1.24.1 in `delivery-operations` 1.40.3 documents operator-requested MiniMax Code second opinions using inline packets or a dedicated read-only profile. The existing review gates remain unchanged.
+
 - `openspec-delivery` 1.29.2 in `openspec-development` 1.29.2 explains when verified Windsurf routes allow read-only readiness. Supervisor Claude OAuth review leaves token-mode runtime qualification unchanged.
 
 - Autonomous Implementation Review 0.38.26 (autonomous-orchestration 1.28.26) limits Git text metadata reads to 64 KiB and declines store and diff cache reuse for symlinks, non-regular files or files that change during a read.
