@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Publish qualified CLI efficiency guidance
-Supervisor SHALL post discoverable Antigravity/Codex/Claude Code/Grok efficiency guidance separating advisory thresholds/supported controls.
+Supervisor SHALL post discoverable Antigravity/Codex/Claude Code/Grok/mcode efficiency guidance separating advisory thresholds/supported controls.
 #### Scenario: Select controls
 - WHEN version-specific
 - THEN verify support; honor config/grant pins/admission, keep qualified fallback
@@ -16,7 +16,7 @@ Supervisor SHALL post discoverable Antigravity/Codex/Claude Code/Grok efficiency
 Closeout SHALL assign one fresh read-only Direct-CLI reviewer per requested capability within grants/auto caps.
 #### Scenario: Compare shipped behavior
 - WHEN given canonical spec & code/docs
-- THEN verify repo-relative spec-ahead/code-ahead/contradiction citations before brief-first work
+- THEN verify repo-relative spec-ahead/code-ahead/contradiction citations before confirming brief-first work
 #### Scenario: Insufficient review budget
 - WHEN over budget
 - THEN report gaps, no clean audit/extra spend

@@ -1547,6 +1547,12 @@ fixtureTest("the Supervisor CLI playbooks use portable examples and external mod
   const section = reference.match(/^## MiniMax Code CLI \(`mcode`\)\r?\n([\s\S]*?)^## Qualification and observations\r?$/m);
   assert.ok(section, "MiniMax playbook precedes qualification");
   const guideText = section[1].replace(/\s+/g, " ");
+  const [shared, inline, profile] = guideText.split(/### Option [AB] /);
+  assert.match(shared, /For both options, .*before and after review.*git status --porcelain.*git rev-parse HEAD/);
+  assert.match(inline, /successful `exec\.result`.*`--output-schema`/);
+  assert.match(profile, /mcode login --profile <name>|MINIMAX_API_KEY/);
+  assert.match(profile, /read_only` blocks writes.*out-of-scope reads.*Prefer Option A/);
+  assert.match(profile, /stream-json.*tool_call/);
   for (const rule of [
     "explicit operator request", "host.json", "review-candidate.mjs", "run-readonly-review.mjs",
     "mcode exec review", "local_changes", "base..head", "Never pass `--permission off`",
@@ -1561,7 +1567,7 @@ fixtureTest("the Supervisor CLI playbooks use portable examples and external mod
   for (const command of commands) {
     assert.match(command, /--permission smart\b/);
     assert.doesNotMatch(command, /--permission (?:ask|off)\b|exec review/);
-    assert.match(command, /--input -$/);
+    assert.match(command, /--input -(?:\r?\n|$)/);
   }
   assert.match(commands[0], /--mode lightweight --no-ptc .*--output-format json --output-schema/);
   assert.match(commands[1], /--profile .*--config .*--mode standard .*--output-format stream-json/);

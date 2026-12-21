@@ -128,12 +128,17 @@ permission checks and allows all local tool calls. Headless `exec` rejects
 Never relocate `HOME`, `USERPROFILE`, or `MINIMAX_DATA_DIR` for Token Plan
 OAuth. Keep credentials in the authenticated profile.
 
+For both options, check the worktree before and after review. Require empty
+`git status --porcelain` output and the same `git rev-parse HEAD` each time.
+Stop on drift or incomplete evidence.
+
 ### Option A — Inline packet
 
 Prefer lightweight mode when the packet fits inline. It exposes zero tools,
 including filesystem, shell and MCP tools. MiniMax-M4 supports `native_strict`
 schema output and effort levels `low`, `medium`, `high`, `xhigh` and `max`.
-Require a successful `exec.result` and validate the output against the schema.
+Require a successful `exec.result` and validate its output against the schema
+supplied with `--output-schema`.
 
 ```text
 mcode exec --cwd <worktree> --mode lightweight --no-ptc --model minimax/MiniMax-M4 --effort medium --permission smart --timeout 180s --max-steps 2 --output-format json --output-schema <file> --input -
@@ -145,6 +150,16 @@ For file inspection, require a separately provisioned `--profile <name>` with
 `{"mcpServers":{}}` in its `mcp.json`. In `--mode standard`, `--config` alone
 still loads the default profile's MCP servers. Verify the dedicated profile
 and its `config.yaml` before launch. Stop if isolation cannot be confirmed.
+
+With separate setup approval, run `mcode login --profile <name>` to store
+Token Plan OAuth credentials in that profile's directory. Alternatively, use
+an authorized `MINIMAX_API_KEY`. Keep secrets out of prompts and logs.
+
+`sandbox.filesystem.policy.mode: read_only` blocks writes. It still allows
+out-of-scope reads through `read`, `grep` and `glob`. Inspecting tool calls
+afterward can reveal disclosure but cannot prevent it. Prefer Option A when
+the packet fits inline. Use Option B only when the reviewer can access
+exclusively approved material.
 
 ```yaml
 memory:
@@ -169,8 +184,7 @@ sandbox:
 mcode exec --profile <name> --config <config.yaml> --cwd <worktree> --mode standard --no-ptc --model minimax/MiniMax-M4 --effort medium --permission smart --timeout 300s --max-steps 16 --output-format stream-json --input -
 ```
 
-Before and after review, require empty `git status --porcelain` output and the
-same `git rev-parse HEAD`. Inspect the `stream-json` log for successful completion
+Inspect the `stream-json` log for successful completion
 and check every `tool_call` event. Accept only `read`, `grep` and `glob` within
 the approved scope. Stop on drift, unexpected calls or incomplete evidence.
 
