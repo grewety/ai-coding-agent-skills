@@ -31,6 +31,8 @@ Update both optional skills, generated starter content, CLI distribution, tests 
   "schemaVersion": 1,
   "outcome": "Give Supervisors a reusable dispatch protocol and wiki users compact agent instructions, separate human guides and safe ready-to-paste wave prompts across new and legacy vaults.",
   "scope": [
+    "skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md",
+    "skills/delivery-operations/wiki-delivery-sync/templates/vault-agents.md",
     "skills/delivery-operations/wiki-delivery-sync/scripts/wiki.mjs",
     "skills/delivery-operations/wiki-delivery-sync/scripts/wiki-help.mjs",
     "skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs",
@@ -63,6 +65,7 @@ Update both optional skills, generated starter content, CLI distribution, tests 
     "packages/delivery-wiki-cli/README.md"
   ],
   "invariants": [
+    "Starter templates, generated vault files and canonical Supervisor dispatch references must contain zero machine-local paths, usernames, personal model pins or repo-specific parallel_companions.",
     "Keep planning read-only, deterministic and advisory. Preserve identity, priority, dependencies, companion checks, active Driver safety, custody, confirmation, independent review and separate phase grants.",
     "Preserve safe paths, private bindings, historical inventories, preview freshness and managed runtime ownership. Keep local edits, human guides and unmanaged content intact.",
     "Keep starter and npm runtime bytes aligned with the canonical wiki package. Respect file and byte limits and synchronize all affected skill, CLI and plugin pins."
@@ -74,9 +77,11 @@ Update both optional skills, generated starter content, CLI distribution, tests 
     "Helper placement, prose and fixture organization may vary within scope. Older vaults may lack all new runbooks."
   ],
   "acceptance": [
+    "Automated tests assert zero machine-local paths, usernames, personal model pins or repo-specific parallel_companions across starter templates, generated starter files and the canonical Supervisor dispatch reference.",
+    "Both starterDocuments() and templates/vault-agents.md route agents through a boot table to runbooks/agent-dispatch-contract.md. Tests verify links and enforce generated UTF-8 byte limits of 2048 for AGENTS.md, 2048 for runbooks/agent-dispatch-contract.md and 1024 for runbooks/supervisor-dispatch.md.",
     "The Supervisor skill owns portable dispatch, monitoring and escalation templates. Fresh CLI and ZIP vaults link a compact agent boot table and runbooks separately from human concepts.",
     "Text and JSON carry the same prompt with verified project and change IDs for safe parallel or single sequential choices. Missing local guidance uses the skill. Blocked or unverified selections yield diagnostics without runnable instructions.",
-    "Synthetic 1.8.0 and 1.32.0 upgrade cases preserve customizations, reject stale previews and document previewed managed replacement without copying scripts."
+    "Synthetic 1.8.0 and 1.32.0 upgrade cases preserve customizations, reject stale previews and verify that the customized-vault guide directs users to previewed upgrade --replace-runtime without manual copying or merging of scripts, hooks or runtime-manifest.json."
   ],
   "gates": [
     [

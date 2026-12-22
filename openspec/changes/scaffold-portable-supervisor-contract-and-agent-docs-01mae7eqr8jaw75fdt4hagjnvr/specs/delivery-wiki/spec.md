@@ -5,7 +5,7 @@ Wiki SHALL ship portable runtime/hook and previewable init/project-add/upgrade
 #### Scenario: Initialize a vault
 - WHEN clean init
 - THEN create README/AGENTS/index/hot/log views/glossary/voice/private settings/wiki project/runbooks/scripts/hook, set hooks, pass strict checks, doctor checks Windows long paths
-- AND separate human concepts/ from AGENTS.md boot table linking runbooks/{agent-dispatch-contract,supervisor-dispatch,pitfalls}.md with compact rules, Supervisor skill pointer and `## Local Overrides`
+- AND separate human concepts/ from AGENTS.md boot table linking runbooks/{agent-dispatch-contract,supervisor-dispatch,pitfalls}.md with compact rules, Supervisor skill pointer and `## Local Overrides`. Cap generated AGENTS/contract/dispatch at 2048/2048/1024 UTF-8 bytes
 #### Scenario: Register two projects
 - WHEN distinct slugs, IDs/absolute roots
 - THEN project indexes/trains/lanes/private bindings, hot lists trains, doctor/reconcile, separate target previews, no silent edits
