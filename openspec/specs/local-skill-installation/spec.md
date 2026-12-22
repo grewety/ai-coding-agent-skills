@@ -267,7 +267,7 @@ The distribution SHALL teach each user and operator workflow once in the existin
 #### Scenario: Choose a host and configure a project
 - **WHEN** a reader follows installation and project configuration
 - **THEN** the site distinguishes multi-harness manifests and Kilo, Pi, skills.sh and SkillsLLM discovery from verified indexing or execution
-- **AND** it explains detect-agents, setup.mjs, OpenSpec 2.4.1 skillsScope, githubCopilot, presets, lifecycle, openspec install and identity-only metadata with Dataview while keeping tasks.md authoritative
+- **AND** it explains detect-agents, setup.mjs, OpenSpec 2.4.2 skillsScope, githubCopilot, presets, lifecycle, openspec install and identity-only metadata with Dataview while keeping tasks.md authoritative
 
 #### Scenario: Evaluate a public issue for a wave
 - **WHEN** an operator consults issue-intake before a Wave-Train

@@ -566,7 +566,7 @@ Wiki SHALL verify identity offline, honor config-only pointers and keep local pl
 - THEN keep local, doctor/env show scope/store operations, skip self references, flag invalid/unavailable governing references
 #### Scenario: CLI readiness
 - WHEN env finds OpenSpec
-- THEN show origin/store, shell-free doctor/context readiness only on 2.4.1+
+- THEN show origin/store, shell-free doctor/context readiness only on 2.4.2+
 
 ### Requirement: Offline OpenSpec 2.4 inspection
 Wiki SHALL keep nested capability IDs, check drift at governing revisions and inspect plans without preset fetch/action runs
