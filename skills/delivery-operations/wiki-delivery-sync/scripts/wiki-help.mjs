@@ -545,36 +545,119 @@ export function parseTrustedApprovers(data) {
   return approvers;
 }
 
+function malformed() {
+  throw new Error("Malformed frontmatter value");
+}
+
+// Keep collection bytes for existing callers. Only approver lists need decoded entries.
+function fieldValue(text, approvers = false) {
+  let pos = 0;
+  function space() {
+    while (text[pos] === " " || text[pos] === "\t") pos++;
+  }
+  function quoted() {
+    const start = pos;
+    const quote = text[pos++];
+    while (pos < text.length) {
+      const char = text[pos++];
+      if (quote === '"' && char === "\\") {
+        pos++;
+      } else if (char === quote) {
+        if (quote === "'" && text[pos] === "'") {
+          pos++;
+          continue;
+        }
+        if (quote === "'") return text.slice(start + 1, pos - 1).replace(/''/g, "'");
+        try {
+          return JSON.parse(text.slice(start, pos));
+        } catch {
+          malformed();
+        }
+      }
+    }
+    malformed();
+  }
+  function scalar(flow, key = false) {
+    if (text[pos] === '"' || text[pos] === "'") return quoted();
+    const start = pos;
+    while (pos < text.length) {
+      const char = text[pos];
+      if (flow && ",[]{}".includes(char)) break;
+      if (char === ":" && (key || pos + 1 === text.length || /\s/.test(text[pos + 1]) ||
+        (flow && ",[]{}".includes(text[pos + 1])))) break;
+      if (char === "#" && (pos === start || /\s/.test(text[pos - 1]))) malformed();
+      pos++;
+    }
+    const value = text.slice(start, pos).trimEnd();
+    if (!value || /^(?:[-?:](?:\s|$)|[,\]{}&*!|>%@`])/.test(value)) malformed();
+    return value;
+  }
+  function value(depth) {
+    if (depth > 32) malformed();
+    const start = pos;
+    const mapping = text[pos] === "{";
+    if (!mapping && text[pos] !== "[") return scalar(depth > 0);
+    const end = mapping ? "}" : "]";
+    const keys = new Set();
+    const entries = [];
+    pos++;
+    space();
+    while (text[pos] !== end) {
+      if (mapping) {
+        const key = scalar(true, true);
+        space();
+        if (keys.has(key) || text[pos++] !== ":") malformed();
+        keys.add(key);
+        space();
+      }
+      entries.push(value(depth + 1));
+      space();
+      if (text[pos] === end) break;
+      if (text[pos++] !== ",") malformed();
+      space();
+    }
+    pos++;
+    return approvers && !depth && !mapping ? entries : text.slice(start, pos);
+  }
+  const result = value(0);
+  if (pos !== text.length) malformed();
+  return result;
+}
+
 export function parseFrontmatter(text) {
   const normalized = text.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) return { data: {}, body: normalized };
-  const end = normalized.indexOf("\n---\n", 4);
-  if (end < 0) throw new Error("Unclosed frontmatter");
+  const source = normalized.replace(/^\uFEFF/, "");
+  const opening = /^---[ \t]*(?:\n|$)/.exec(source);
+  if (!opening) return { data: {}, body: normalized };
+  const rest = source.slice(opening[0].length);
+  const close = /^---[ \t]*(?:\n|$)/m.exec(rest);
+  if (!close) throw new Error("Unclosed frontmatter");
+  const header = rest.slice(0, close.index);
+  if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/.test(header)) malformed();
   const data = {};
-  let inApproverList = false;
-  for (const line of normalized.slice(4, end).split("\n")) {
-    if (!line.trim()) continue;
-    if (inApproverList && /^\s*-\s/.test(line)) {
-      data.trusted_approvers.push(line.trim().slice(1).trim());
+  let listKey;
+  let indent;
+  for (const line of header.split("\n")) {
+    if (!line.trim() || /^ *#/.test(line)) continue;
+    const item = /^( *)-[ \t]+(.*)$/.exec(line);
+    if (item && listKey) {
+      indent ??= item[1];
+      if (indent !== item[1]) malformed();
+      data[listKey] ??= [];
+      data[listKey].push(fieldValue(item[2].trim()));
       continue;
     }
-    const match = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
-    if (!match) throw new Error(`Malformed frontmatter line: ${line}`);
-    if (Object.hasOwn(data, match[1])) throw new Error(`Duplicate frontmatter key: ${match[1]}`);
-    let value = match[2].trim();
-    inApproverList = match[1] === "trusted_approvers" && !value;
-    if (inApproverList) value = [];
-    else if (match[1] === "trusted_approvers" && /^\[.*\]$/.test(value)) value = value.slice(1, -1).split(",");
-    else if (value === "null" || value === "~" || value === "") value = null;
-    else if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    data[match[1]] = value;
+    const match = /^([\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?:[ \t]+(.*))?$/u.exec(line);
+    if (!match) throw new Error("Malformed frontmatter line");
+    const key = match[1].trimEnd();
+    if (Object.hasOwn(data, key)) throw new Error("Duplicate frontmatter key");
+    const raw = match[2]?.trim();
+    listKey = raw ? undefined : key;
+    indent = undefined;
+    const value = !raw || raw === "null" || raw === "~" ? null : fieldValue(raw, key === "trusted_approvers");
+    Object.defineProperty(data, key, { value, enumerable: true, writable: true, configurable: true });
   }
-  return { data, body: normalized.slice(end + 5) };
+  return { data, body: rest.slice(close.index + close[0].length) };
 }
 
 export function projectPlaybook(text) {
@@ -591,18 +674,23 @@ export function projectPlaybook(text) {
 export function formatYamlScalar(value) {
   if (value == null) return "null";
   const text = String(value);
-  if (/[:#[\]{}&*!|>'"%@`,]/.test(text) || /^\s|\s$/.test(text)) {
-    return JSON.stringify(text);
+  const implicit = /^(?:~|null|y|n|yes|no|true|false|on|off|[-+]?(?:\.inf|\.nan|0[xbo][\da-f_]+|(?:[\d_]+(?:\.[\d_]*)?|\.[\d_]+)(?:e[-+]?\d+)?))$/i;
+  if (!text || implicit.test(text) || /^[-?](?:\s|$)|^\s|\s$|[:#[\]{}&*!|>'"%@~`,\\\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(text)) {
+    return JSON.stringify(text).replace(/[\x7f-\x9f\u2028\u2029]/g, char =>
+      "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"));
   }
   return text;
 }
 
 export function upsertField(text, key, value) {
-  const normalized = text.replace(/\r\n/g, "\n");
-  const rendered = formatYamlScalar(value);
-  const pattern = new RegExp(`^(${key}:\\s*).*$`, "m");
-  if (pattern.test(normalized)) return normalized.replace(pattern, `$1${rendered}`);
-  return normalized.replace(/\n---\n/, `\n${key}: ${rendered}\n---\n`);
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const end = lines.findIndex((line, i) => i > 0 && /^---[ \t]*$/.test(line));
+  if (!/^\uFEFF?---[ \t]*$/.test(lines[0]) || end < 0) throw new Error("Missing or unclosed frontmatter");
+  const index = lines.findIndex((line, i) => i > 0 && i < end && line.includes(":") && line.slice(0, line.indexOf(":")).trimEnd() === key);
+  const field = key + ": " + formatYamlScalar(value);
+  if (index < 0) lines.splice(end, 0, field);
+  else lines[index] = field;
+  return lines.join("\n");
 }
 
 export function markdownOutsideCode(text) {

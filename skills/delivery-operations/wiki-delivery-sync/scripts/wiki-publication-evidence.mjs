@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { formatYamlScalar } from "./wiki-help.mjs";
 import path from "node:path";
 
 export const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -526,7 +527,8 @@ export function claimLog(project, id, action, record, oid) {
   const file = "logs/" + day.slice(0, 7) + "/" + day + "-" + id + "-" + action + "-" + record.epoch + ".md";
   const summary = "Brief claim " + action + " for " + id;
   const content = [
-    "---", "type: log-entry", "date: " + day, "project: " + project, "summary: " + summary, "---", "",
+    "---", "type: log-entry", "date: " + formatYamlScalar(day), "project: " + formatYamlScalar(project),
+    "summary: " + formatYamlScalar(summary), "---", "",
     "# Brief claim " + action, "", "Change " + id + " has claim event " + oid + " for " + record.owner + ".", "",
   ].join("\n");
   return { file, content };

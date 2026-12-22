@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.40.3, wiki sync
-  is 1.32.2, and Supervisor is 1.24.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.40.4, wiki sync
+  is 1.32.3, and Supervisor is 1.24.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -829,6 +829,8 @@ or `wave-plan --online`. The pinned hash binds the original title and body.
 slug. Promotion and wave selection block these briefs with
 `issue-approval-missing-pin` when the pin is absent. Manually authored briefs
 can carry a GitHub issue reference without a source hash.
+Both ordinary and strict `wiki-check` runs validate frontmatter in tracked and non-ignored untracked Markdown files. A line containing `---` at the start of a note opens a header. Close it with another `---` line and use unique keys. Quote text such as `"Fix: retry #988"` to preserve the issue number. Use JSON escapes in double quotes or double an apostrophe inside single quotes. Keep lists and flow mappings such as heartbeat `roi_metric` structured. Correct ambiguous headers manually before committing.
+
 Offline `wiki-check` preserves structural checks for unbound vaults and older manual briefs. With local intake and a runtime binding, it checks the bound snapshot even while a brief awaits a decision. For retained approvals and revocations it also verifies the latest canonical decision against the brief body, evidence, current policy and operator signature or gateway ledger. A retained manual decision requires a matching `source_ref`. A valid revocation still blocks admission.
 
 Retained decisions for `github-issue-<n>` and `github-pr` briefs intentionally fail offline because live issue checks or PR comparison paths are unavailable. The same applies to any `github-approver` decision.

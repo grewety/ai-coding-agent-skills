@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   assertFileSnapshot, assertUnlinkedPath, atomicWrite, fileSnapshot, generateChangeId, git, lanes, monthUtc, mergeTarget, validateContribution, briefIdClaims,
-  moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, sha256Hex, todayUtc, ulidPattern,
+  moveFile, formatYamlScalar, parseFrontmatter, projectNames, readText, safeVaultPath, sha256Hex, todayUtc, ulidPattern,
   upsertField, validCalendarDate, validChangeId,
 } from "./lib.mjs";
 import { configFields, nodeInfo, parseConfig, projectSettings, readBindings, readConfig, readConfigSource, safeTarget } from "./scaffold-paths.mjs";
@@ -317,16 +317,16 @@ export function readShippedBriefs(root, project) {
 function briefTemplate(project, changeId, slug, title, lane, owner) {
   return [
     "---",
-    `title: Change Brief — ${title}`,
+    `title: ${formatYamlScalar("Change Brief — " + title)}`,
     "type: brief",
-    `project: ${project}`,
-    `slug: ${slug}`,
-    `change_id: ${changeId}`,
+    `project: ${formatYamlScalar(project)}`,
+    `slug: ${formatYamlScalar(slug)}`,
+    `change_id: ${formatYamlScalar(changeId)}`,
     "github_issue: null",
-    `lane: ${lane}`,
-    ...(owner === undefined ? [] : [`owner: ${owner}`]),
+    `lane: ${formatYamlScalar(lane)}`,
+    ...(owner === undefined ? [] : [`owner: ${formatYamlScalar(owner)}`]),
     "status: brief",
-    `updated: ${todayUtc()}`,
+    `updated: ${formatYamlScalar(todayUtc())}`,
     "---",
     "",
     `# Change Brief: ${title}`,

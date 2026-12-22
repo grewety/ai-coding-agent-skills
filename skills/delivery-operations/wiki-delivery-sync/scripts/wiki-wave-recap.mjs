@@ -3,7 +3,7 @@ import { constants, closeSync, fstatSync, openSync, readSync, readdirSync } from
 import path from "node:path";
 import { scanHygiene } from "./wiki-check.mjs";
 import { assertFileSnapshot, fileSnapshot, markdownOutsideCode, projectNames, atomicWrite, briefIdClaims, generateChangeId, git, lanes, matchesBriefIdentity,
-  parseFrontmatter, projectRepository, readText, safeVaultPath, sha256Hex, slugPattern,
+  formatYamlScalar, parseFrontmatter, projectRepository, readText, safeVaultPath, sha256Hex, slugPattern,
   validCalendarDate, validChangeId, withLock } from "./lib.mjs";
 import { localWikiBindings, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki.mjs";
 import { boundRepositoryState, parseConfig, readBindings, resolveStore, verifyRoot } from "./scaffold-paths.mjs";
@@ -486,11 +486,11 @@ function laterBrief(recap, item) {
   const fields = {
     title: item.drift_key ? `Spec drift — ${item.drift_key}` : `Wave feedback — ${item.kind.replaceAll("_", " ")}`,
     type: "brief", project: recap.project,
-    slug: item.slug, change_id: item.change_id, github_issue: "null", lane: "later",
+    slug: item.slug, change_id: item.change_id, github_issue: null, lane: "later",
     status: item.status, gate: item.gate, track: "loop-improvement", updated: recap.date,
     ...(item.drift_key && { drift_key: item.drift_key, scope_specs: item.capability }),
   };
-  return ["---", ...Object.entries(fields).map(([key, value]) => `${key}: ${value}`), "---", "",
+  return ["---", ...Object.entries(fields).map(([key, value]) => `${key}: ${formatYamlScalar(value)}`), "---", "",
     `# ${fields.title}`, "", item.detail, "",
     `Wave ${recap.wave_id} recorded ${item.count} event(s).`,
     `Verification record: ${recap.evidence.source} (SHA-256 ${recap.evidence.sha256})`,
