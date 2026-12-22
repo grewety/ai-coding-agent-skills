@@ -2,10 +2,12 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.24.1
+version: 1.25.0
 ---
 
 # Supervise a release train
+
+Use the [portable dispatch protocol and request templates](references/dispatch.md) for parallel or sequential choices, monitoring and escalation.
 
 For intake, use the [reviewed admission procedure](references/contribution-analyst.md) before promotion and every planning dispatch. Relay only authenticated decision references. Keep operator writes separate from Supervisor sessions and verify the exact projected prompt before sending.
 

@@ -125,7 +125,7 @@ which shipped records and quarantined scratch have aged past seven days.
 Current source versions are delivery 1.29.2 and its affected
 `openspec-development` plugin 1.29.2; `openspec-next` is 0.11.4 and
 `autonomous-orchestration` is 1.28.26 (core skill 0.38.26). The `delivery-operations`
-bundle is 1.40.4, wiki sync is 1.32.3, and Supervisor is 1.24.1. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
+bundle is 1.41.0, wiki sync is 1.33.0, and Supervisor is 1.25.0. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Delivery and orchestration ship the same

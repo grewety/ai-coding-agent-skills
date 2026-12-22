@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.32.3
+version: 1.33.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -100,8 +100,7 @@ circuit, brief, overlap and authority before dispatch. Ledger updates via
 Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified
 vault. Omit `--project` for all projects. Each wave stays within one project
 where overlap checks establish disjointness. `--max-drivers <n>` sets a
-positive limit (default 3). The default terminal summary and `--emit-prompt`
-Decision Card are advisory. Add `--json` for the `prompt` field. Planning
+positive limit (default 3). Use `--emit-prompt` for advisory requests with verified IDs and Now checks. Add `--json` for `prompt`. Planning
 neither writes nor launches. `--emit-handover` provides versioned JSON with
 identities, evidence and provisional hints. Supply `--project`, `--evidence-root`
 and `--wave-record` for freshly audited hints.

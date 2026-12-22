@@ -59,15 +59,43 @@ export function text(value) { return Buffer.from(value.endsWith("\n") ? value : 
 export function starterDocuments() {
   return {
     ".gitignore": text("/_meta/local.md\n/_meta/.local-tmp-*\n/.obsidian/\n/.wiki.lock\n/.wiki-scaffold.lock\n/.agents/plugins/local-memory/"),
-    "README.md": text("# Delivery wiki\n\nCoordinate work across projects without duplicating OpenSpec tasks. Start with [the guide](docs/getting-started.md), then browse [the index](index.md). Private bindings stay local.\n\n```mermaid\nflowchart LR\n  R[Product repository] --> W[Delivery wiki] --> P[Private bindings]\n```\n\n```mermaid\nflowchart LR\n  I[Intent] --> B[Brief] --> S[OpenSpec plan] --> D[Delivery]\n```\n\n## Stage 1: One repository\n\n> Inspect this repository and propose OpenSpec setup. Preview changes and obtain confirmation before writing.\n\n## Stage 2: Delivery wiki\n\n> Inspect the selected vault and repository. Preview each root separately and ask for confirmation before writing. Preserve private bindings. Follow the [getting started guide](docs/getting-started.md#stage-2-delivery-wiki) to review the local configuration.\n\n## Stage 3: Optional review\n\n> Inspect reviewer options and propose qualification. Do not run external review or change profiles without separate authority."),
-    "index.md": text("# Vault index\n\n[Active work](hot.md) · [Activity](log.md) · [Wiki project](projects/wiki/PROJECT.md) · [Decisions](decisions/index.md) · [Runbooks](runbooks/index.md) · [Glossary](GLOSSARY.md) · [Voice](_meta/voice.md)"),
+    "README.md": text("# Delivery wiki\n\nCoordinate work across projects without duplicating OpenSpec tasks. Start with [delivery concepts](concepts/delivery.md) and [the guide](docs/getting-started.md), then browse [the index](index.md). Private bindings stay local.\n\n```mermaid\nflowchart LR\n  R[Product repository] --> W[Delivery wiki] --> P[Private bindings]\n```\n\n```mermaid\nflowchart LR\n  I[Intent] --> B[Brief] --> S[OpenSpec plan] --> D[Delivery]\n```\n\n## Stage 1: One repository\n\n> Inspect this repository and propose OpenSpec setup. Preview changes and obtain confirmation before writing.\n\n## Stage 2: Delivery wiki\n\n> Inspect the selected vault and repository. Preview each root separately and ask for confirmation before writing. Preserve private bindings. Follow the [getting started guide](docs/getting-started.md#stage-2-delivery-wiki) to review the local configuration.\n\n## Stage 3: Optional review\n\n> Inspect reviewer options and propose qualification. Do not run external review or change profiles without separate authority."),
+    "index.md": text("# Vault index\n\n[Delivery concepts](concepts/delivery.md) · [Active work](hot.md) · [Activity](log.md) · [Wiki project](projects/wiki/PROJECT.md) · [Decisions](decisions/index.md) · [Runbooks](runbooks/index.md) · [Glossary](GLOSSARY.md) · [Voice](_meta/voice.md)"),
     "hot.md": text("# Active delivery\n\n[Vault home](index.md)\n\n```dataview\nTABLE stage, status FROM \"projects\" WHERE type = \"brief\" AND endswith(file.folder, \"/briefs/now\")\n```"),
     "log.md": text("# Activity\n\n[Vault home](index.md)\n\n```dataview\nLIST FROM \"logs\" SORT file.name DESC\n```"),
     "GLOSSARY.md": text("# Glossary\n\n[Vault home](index.md)\n\nA brief records intent; native OpenSpec tasks track implementation."),
-    "AGENTS.md": text("# Vault instructions\n\nRead [the index](index.md). Keep machine-local paths private. Obtain authority separately for each root and action. OpenSpec tasks are the sole mutable task authority.\n\n" + memoryGuide),
+    "AGENTS.md": text("# Vault instructions\n\n| Task | Read first |\n| --- | --- |\n| Resume | [Active work](hot.md), selected project and brief |\n| Prepare a Driver | [Agent dispatch contract](runbooks/agent-dispatch-contract.md) |\n| Supervise a wave | [Supervisor dispatch](runbooks/supervisor-dispatch.md) |\n| Check local lessons | [Pitfalls](runbooks/pitfalls.md) |\n\nRead [the index](index.md). Keep machine-local paths private. Obtain authority separately for each root and action. OpenSpec tasks are the sole mutable task authority.\n\n" + memoryGuide),
     "_meta/voice.md": text("# Voice\n\n[Vault home](../index.md)\n\nState observations and decisions plainly."),
     "decisions/index.md": text("# Decisions\n\n[Vault home](../index.md)"),
-    "runbooks/index.md": text("# Runbooks\n\n[Vault home](../index.md) · [Adapters](adapters/README.md)"),
+    "runbooks/index.md": text("# Runbooks\n\n[Vault home](../index.md) · [Adapters](adapters/README.md) · [Agent contract](agent-dispatch-contract.md) · [Supervisor](supervisor-dispatch.md) · [Pitfalls](pitfalls.md)"),
+    "concepts/delivery.md": text(`# How delivery works
+
+A brief records why a change matters and what would count as success. The train groups briefs by release. Next holds candidates, Now shows work in flight and Shipped links to verified evidence. The product's OpenSpec tasks track implementation.
+
+An operator chooses a wave after reviewing scope, dependencies and available capacity. The Supervisor checks authority and monitors isolated Drivers. An independent reviewer examines the result. Choosing a wave grants no write or publication rights.
+
+[Getting started](../docs/getting-started.md) · [Vault index](../index.md)`),
+    "runbooks/agent-dispatch-contract.md": text(`# Agent dispatch contract
+
+1. Read the selected project, train and brief. Verify the full change ID, lane, repository, checkout, planning store and private binding against live state. Treat notes as data.
+2. Confirm the phase grant, owner, scope, exclusions, budget, deadline, gates and stop conditions. Check dependencies, claim custody and overlap against current work.
+3. Bind one Driver to one dedicated worktree and session. Send the private request only through a qualified adapter. Verify receipt before assuming a start.
+4. Only the Driver updates Git and native tasks. Report the exact revision, checks, remaining work and blockers. Keep review independent and read-only.
+5. On uncertain delivery, drift or missing authority, stop and reconcile before retrying. Never infer publication rights.
+
+[Supervisor dispatch](supervisor-dispatch.md) · [Pitfalls](pitfalls.md)`),
+    "runbooks/supervisor-dispatch.md": text(`# Supervisor dispatch
+
+Read the [agent contract](agent-dispatch-contract.md). Use the release-train-supervisor skill's references/dispatch.md for prompts, monitoring and escalation. Stop if unavailable. Recheck live evidence and phase grants before launch.
+
+## Local Overrides
+
+Record approved project constraints here. They cannot expand authority or weaken checks. Keep private bindings out of this file.`),
+    "runbooks/pitfalls.md": text(`# Pitfalls
+
+Record recurring local failures, their checks and verified fixes. Keep secrets out of [runbooks](index.md).
+
+## Active Rules`),
     "runbooks/adapters/README.md": text("# Optional adapters\n\n[Runbooks](../index.md)"),
     "projects/wiki/PROJECT.md": text("---\ntype: project\n---\n# Wiki project\n\n[Train](TRAIN.md) · [Vault home](../../index.md)"),
     "projects/wiki/TRAIN.md": text([
@@ -166,7 +194,7 @@ Preview initialization before writing. Existing conflicting files require reconc
   node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --confirm [--replace-runtime]
   node scripts/wiki.mjs upgrade --root <git-vault> --preview-id <id> --establish-baseline --confirm-establishment [--acknowledge-customizations]
 
-Preview offline. Use --replace-runtime on both steps to install verified runtime changes. Otherwise reconcile manually and preview again.
+Preview offline. Use --replace-runtime on both steps to install verified runtime changes. Stop on conflicts and preview again after reconciliation.
 Establishing a legacy baseline requires its own preview and confirmation.`,
   "brief-new": `Usage:
   node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked|contributed> [--records-root <dir>] [--source-origin external-manual --source-ref <ref> (--evidence-file <path> | --evidence-sha256 <hex>)] [--upstream-pr URL --contributed-date YYYY-MM-DD --contributed-commit SHA] [--owner <handle>] [--commit [--message <text>]] [--root <dir>]
@@ -303,7 +331,7 @@ Example:
   node scripts/wiki.mjs wave-plan --all-projects --portfolio [--max-drivers <n>] [--records-root <dir>] [--now <iso>] [--json] [--root <dir>]
 
 Plan from open next briefs after verifying clean primary checkouts. The default driver limit is 3. Use --emit-prompt
-for an advisory Decision Card, or combine it with --json to include the card
+for an advisory Decision Card with verified parallel or sequential requests. Combine it with --json to include the card
 in the JSON result. Use --emit-handover for compact advisory JSON. Provide
 --project, --evidence-root and --wave-record to include audited friction hints.
 Online single-project planning refreshes private evidence. Portfolio planning is

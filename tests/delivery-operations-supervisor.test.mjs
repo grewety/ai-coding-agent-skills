@@ -2363,6 +2363,120 @@ testWaveTrain({
 
 fixtureTest("wave-plan keeps a maximal safe wave alongside excluded overlap, with companions and limits", async (t) => {
   const { vault, invoke, put, plan } = await waveFixture(t);
+  await t.test("pasteable options require verified Now scope and use the skill in older vaults", async (t) => {
+    const { vault, put, plan } = await waveFixture(t);
+    const a = await put("first", { priority: 2 });
+    const b = await put("second", { scope_paths: "src/users, src/home, src/credentials.mjs, home" });
+    const book = path.join(vault, "runbooks/supervisor-dispatch.md");
+    await rm(book);
+    const prompt = () => plan("--project", "alpha", "--emit-prompt").prompt;
+    const now = { lane: "now" };
+    const active = await put("active", { scope_paths: "src/users/list.mjs" }, now);
+    const solo = prompt();
+    const blocker = solo.split("\n").find(line => line.startsWith("Option 1 blocked"));
+    assert.match(blocker, /path_overlap/);
+    for (const value of [active, b, "src/users/list.mjs"]) assert.ok(blocker.includes(value), blocker);
+    assert.doesNotMatch(blocker, /redacted/);
+    assert.doesNotMatch(solo, /Prepare parallel|runbooks\/supervisor-dispatch/);
+    assert.ok(solo.includes(`Prepare sequential dispatch for alpha with ${a}.`));
+    assert.match(solo, /Use release-train-supervisor/);
+    for (const scope_paths of ["src/home/index.mjs", "src/credentials.mjs"]) {
+      await put("active", { scope_paths }, now);
+      const conflict = prompt().split("\n").find(line => line.startsWith("Option 1 blocked"));
+      assert.ok(conflict.includes(scope_paths), conflict);
+      assert.doesNotMatch(conflict, /redacted/);
+    }
+    await put("active", { scope_paths: "home/example/private" }, now);
+    const home = prompt().split("\n").find(line => line.startsWith("Option 1 blocked"));
+    assert.match(home, /\[redacted\]/);
+    assert.doesNotMatch(home, /example/);
+    await put("active", { scope_paths: "src/users/.env.local" }, now);
+    const sensitive = prompt().split("\n").find(line => line.startsWith("Option 1 blocked"));
+    assert.match(sensitive, /src\/users and \[redacted\]/);
+    assert.doesNotMatch(sensitive, /\.env/);
+    await put("active", { scope_paths: "src" }, now);
+    assert.doesNotMatch(prompt(), /Prepare .* dispatch/);
+    await put("active", { scope_paths: "other" }, now);
+    assert.match(prompt(), /Prepare parallel dispatch/);
+    await put("stacked", { depends_on: active, scope_paths: "other/stacked" }, now);
+    const stacked = prompt();
+    assert.match(stacked, /Prepare parallel dispatch/);
+    assert.match(stacked, /Prepare sequential dispatch/);
+    await put("stacked", { depends_on: a }, now);
+    assert.match(prompt(), /Option 1 blocked.*mutual_dependency/);
+    await put("stacked", { depends_on: active }, now);
+    await put("active", { scope_paths: "private-token=never-print" }, now);
+    const invalid = prompt();
+    assert.ok(invalid.includes(active));
+    assert.doesNotMatch(invalid, /never-print|Prepare .* dispatch/);
+    await put("active", { change_id: "bad" }, now);
+    const malformed = prompt();
+    assert.doesNotMatch(malformed, /Prepare .* dispatch/);
+    assert.ok(malformed.includes("Invalid active brief " + active));
+    await mkdir(book);
+    assert.match(prompt(), /unsafe runbook/i);
+  });
+  await t.test("foreign Now custody permits disjoint choices but foreign Next custody blocks selection", async t => {
+    const { vault, put, plan } = await waveFixture(t);
+    const { openLedger, savePrivate } = await loadWiki("lib");
+    const { claimProjection } = await loadWiki("wiki-claims");
+    const { maxTtl } = await loadWiki("wiki-publication-evidence");
+    gitIn(vault, "remote", "add", "origin", "https://github.com/fixture/wiki.git");
+    const profile = "projects/alpha/PROJECT.md";
+    const project = note(await read(vault, profile));
+    project.data.owners = "alice,bob";
+    await write(vault, profile, markdown(project));
+    const active = await put("running", { owner: "bob" }, { lane: "now" });
+    const stacked = await put("stacked", { depends_on: active, owner: "bob" }, { lane: "now" });
+    const foreign = await put("reserved", { owner: "bob", priority: 10 });
+    const first = await put("first", { owner: "alice", priority: 2 });
+    const second = await put("second", { owner: "alice" });
+    const external = await put("prerequisite", { owner: "bob" }, { lane: "later" });
+    const waiting = await put("waiting", { owner: "alice", depends_on: external });
+    const ledger = openLedger(vault);
+    const time = Date.now();
+    const stamp = new Date(time).toISOString();
+    const nonce = "a".repeat(32);
+    for (const [id, lane] of [[active, "now"], [foreign, "next"]]) {
+      await mkdir(path.join(vault, "claims", id), { recursive: true });
+      const brief = await read(vault, `projects/alpha/briefs/${lane}/${id}.md`);
+      await write(vault, `claims/${id}/1-${nonce}-1.json`, JSON.stringify({
+        schema: 1, policy_version: 1, change_id: id, epoch: 1, seq: 1, nonce, owner: "bob",
+        state: "working", lane_at_claim: lane, brief_sha256: digest(brief), max_ttl: maxTtl,
+        claimed_at: stamp, renewed_at: stamp, expires_at: new Date(time + 3600000).toISOString(),
+      }));
+    }
+    gitIn(vault, "add", "projects/alpha", "claims");
+    commitFixture(vault);
+    const oid = gitIn(vault, "rev-parse", "HEAD");
+    for (const ref of ["main", "mirror"]) gitIn(vault, "update-ref", ledger.namespace + "/" + ref, oid);
+    await mkdir(ledger.directory, { recursive: true });
+    savePrivate(ledger.directory, "snapshot.json", { schema: 1, observedAt: time, oid, sharedOid: oid });
+    const claims = claimProjection(vault, "alpha", [active, stacked], { owner: "alice" });
+    assert.equal(claims[active].result, "foreign-claim");
+    assert.equal(claims[stacked].result, "dependency-blocked");
+    assert.deepEqual(claims[stacked].dependencies.blockers, [active]);
+    const result = plan("--project", "alpha", "--emit-prompt", "--owner", "alice");
+    assert.equal(blockersFor(result, foreign)[0].type, "foreign-claim");
+    const dependency = blockersFor(result, waiting)[0];
+    assert.equal(dependency.type, "dependency-blocked");
+    assert.deepEqual(dependency.briefs, [waiting, external]);
+    assert.ok(result.prompt.split("\n").some(line => line.includes(waiting) && line.includes(external)));
+    assert.deepEqual(recommendedIds(result), [first, second]);
+    assert.match(result.prompt, /Prepare parallel dispatch/);
+    assert.match(result.prompt, /Prepare sequential dispatch/);
+
+    await put("stacked", { owner: "bob", depends_on: external }, { lane: "now" });
+    gitIn(vault, "add", "projects/alpha");
+    commitFixture(vault);
+    const sharedOid = gitIn(vault, "rev-parse", "HEAD");
+    gitIn(vault, "update-ref", ledger.namespace + "/main", sharedOid);
+    savePrivate(ledger.directory, "snapshot.json", { schema: 1, observedAt: time, oid, sharedOid });
+    const blocked = plan("--project", "alpha", "--emit-prompt", "--owner", "alice").prompt;
+    assert.doesNotMatch(blocked, /Prepare .* dispatch/);
+    const reason = blocked.split("\n").find(line => line.startsWith("Option 1 blocked"));
+    for (const value of ["dependency-blocked", stacked, external]) assert.ok(reason.includes(value), reason);
+  });
   const a = await put("a", { priority: 8, scope_paths: "src/one, README.md" });
   const b = await put("b", { priority: 4, scope_paths: "src/two, README.md", updated: "2026-03-02" });
   const c = await put("c", { priority: 5, scope_paths: "src/one/sub.mjs" });
@@ -2379,6 +2493,10 @@ fixtureTest("wave-plan keeps a maximal safe wave alongside excluded overlap, wit
   await put("product-later", { priority: 20 }, { lane: "later" });
   const result = plan("--project", "alpha", "--emit-prompt");
   assert.deepEqual(result, plan("--project", "alpha", "--emit-prompt"));
+  assert.ok(result.prompt.includes(`Prepare parallel dispatch for alpha with ${a}, ${b}, ${d}.`));
+  assert.ok(result.prompt.includes(`Prepare sequential dispatch for alpha with ${a}.`));
+  assert.match(result.prompt, /runbooks\/supervisor-dispatch\.md/);
+  assert.doesNotMatch(result.prompt, /<change_id/);
   assert.deepEqual(recommendedIds(result), [a, b, d]);
   assert.equal(result.recommendation.mode, "parallel");
   assert.deepEqual(result.recommendation.sharedCompanions, ["README.md"]);
@@ -2510,6 +2628,7 @@ fixtureTest("wave-plan explains incomplete metadata and overlap-only sequential 
   const unresolved = plan("--emit-prompt");
   assert.deepEqual(recommendedIds(unresolved), [a]);
   assert.equal(unresolved.recommendation.mode, "sequential");
+  assert.doesNotMatch(unresolved.prompt, /Prepare .* dispatch/);
   assert.match(unresolved.prompt, /unresolved scope token "src\/shared\/\*\.mjs"/);
   await put("a", { priority: 2, scope_paths: "src/a.mjs" }, { body: scope });
   assert.equal(plan().recommendation.mode, "parallel");

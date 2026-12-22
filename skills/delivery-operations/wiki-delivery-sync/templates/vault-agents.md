@@ -1,5 +1,12 @@
 # Vault instructions
 
+| Task | Read first |
+| --- | --- |
+| Resume | [Active work](hot.md), selected project and brief |
+| Prepare a Driver | [Agent dispatch contract](runbooks/agent-dispatch-contract.md) |
+| Supervise a wave | [Supervisor dispatch](runbooks/supervisor-dispatch.md) |
+| Check local lessons | [Pitfalls](runbooks/pitfalls.md) |
+
 Hindsight is off by default. Only wiki Supervisors may opt into tools-only `wiki-shared` access without automatic recall or retention. Keep autonomous Drivers and Independent Reviewers free of memory plugins and mounts. Exclude dialectic Honcho and global agy flat memory mounts.
 
 - Use this vault for Markdown coordination and release history. Read `index.md`, `hot.md`, `_meta/voice.md` and the selected project notes.

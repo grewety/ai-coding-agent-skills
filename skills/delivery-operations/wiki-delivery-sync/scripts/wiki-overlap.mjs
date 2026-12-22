@@ -34,7 +34,7 @@ export function overlapCheck(root, options = {}) {
   return createOverlapCheck(root, project, options)(ids);
 }
 
-export function createOverlapCheck(root, project, { wave = false, online = false, githubApi, claimEvidence, ...options } = {}) {
+export function createOverlapCheck(root, project, { wave = false, online = false, githubApi, claimEvidence, nowIds, ...options } = {}) {
   const repoContext = loadProjectRepoContext(root, project, options.listStores ?? options.fixture?.listStores, wave);
   if (wave && !repoContext.repoRoot) throw new Error("Missing verified repository identity for wave planning");
   const profileFile = projectFile(root, project, "PROJECT.md");
@@ -71,14 +71,25 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   return (ids) => {
     const candidateNotes = online ? new Map() : null;
     const claims = configured ? claimProjection(root, project, ids, { ...options, online }) : claimEvidence;
-    const result = compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes, claims });
+    const result = compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes, claims, nowIds });
     if (claims) {
       result.claims = claims;
       for (const id of ids) {
         const observation = claims[id];
+        const blockers = observation?.dependencies?.blockers;
+        // Active Drivers are compared for scope, not selected for a new lease.
+        if (nowIds?.has(id)) {
+          if (observation?.result === "foreign-claim" && observation.live) continue;
+          if (observation?.result === "dependency-blocked" && blockers?.length &&
+              blockers.every(target => target !== id && nowIds.has(target))) continue;
+        }
         if (!observation || ["foreign-claim", "pending-unverifiable", "claim-lost", "dependency-blocked", "cas-conflict"].includes(observation.result)) {
           const type = observation?.result ?? "pending-unverifiable";
-          result.conflicts.push({ type, briefs: [id], detail: `${id} claim or prerequisite: ${type}` });
+          const prerequisites = type === "dependency-blocked" && Array.isArray(blockers)
+            ? blockers.filter(validChangeId) : [];
+          const detail = `${id} claim or prerequisite: ${type}` +
+            (prerequisites.length ? " on " + prerequisites.join(", ") : "");
+          result.conflicts.push({ type, briefs: [id, ...prerequisites], detail });
         }
       }
       result.ok = result.conflicts.length === 0;
@@ -236,7 +247,7 @@ function countBriefClaims(item, claims) {
   }
 }
 
-function compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes, claims }) {
+function compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes, claims, nowIds }) {
   const wave = activeClaims !== null;
   const sharedCompanions = new Set();
   const candidateSet = new Set(ids);
@@ -247,7 +258,7 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
   for (const changeId of ids) {
     const file = locateActiveBrief(root, project, changeId);
     if ((activeClaims || candidateNotes) && !lstatSync(file).isFile()) throw new Error("Expected a regular brief file.");
-    const snapshot = candidateNotes ? fileSnapshot(file) : null;
+    const snapshot = candidateNotes || nowIds ? fileSnapshot(file) : null;
     const bytes = snapshot?.bytes ?? readFileSync(file);
     const { data, body } = parseFrontmatter(bytes.toString("utf8"));
     const lane = path.basename(path.dirname(file));
@@ -258,7 +269,8 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
       candidateNotes.set(changeId, {file,data,digest:snapshot.digest});
     }
     if (activeClaims) {
-      if (!matchesBriefIdentity({ file, data }, project, "next") || lane !== "next" ||
+      const expectedLane = nowIds?.has(changeId) ? "now" : "next";
+      if (!matchesBriefIdentity({ file, data }, project, expectedLane) || lane !== expectedLane ||
         activeClaims.get(changeId) !== 1 || shippedClaims.has(changeId)) {
         throw new Error("Ambiguous brief identity. Check the filename, project, change_id and lane.");
       }
@@ -309,6 +321,8 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
         if (activeClaims) addConflict("self_dependency", [changeId], `${changeId} depends on itself (${source})`);
         continue;
       }
+      // Only a dependency between two verified Now entries is outside this choice.
+      if (nowIds?.has(changeId) && nowIds.has(target)) continue;
       if (candidateSet.has(target)) {
         addConflict("mutual_dependency", [changeId, target],
           `${changeId} references parallel candidate ${target} (${source})`);
