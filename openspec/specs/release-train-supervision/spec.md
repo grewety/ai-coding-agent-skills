@@ -131,13 +131,13 @@ Supervisor SHALL keep 180–360 s fallback; early wake only for qualified adapte
 - THEN writer may report agent state only for plain-terminal Drivers without native owners, or visual metadata for native-owned panes; uncertain owner leaves agent state intact
 
 ### Requirement: Consistent release train roles
-Guidance SHALL distinguish human Operator/optional external Supervisor/isolated Driver/independent read-only Reviewer. Replay SHALL keep serialized legacy IDs
+The Supervisor skill SHALL own harness-neutral dispatch, monitoring and escalation rules and prompt templates without model, repository or personal path pins. Distinguish human Operator, optional external Supervisor, isolated Driver and independent read-only Reviewer
 #### Scenario: Parallel changes
-- WHEN qualified dispatch of independent Drivers in separate worktrees
-- THEN per-Driver change authority; Supervisor reconciles without implementation writes
+- WHEN qualified independent Drivers use separate worktrees
+- THEN each needs change authority, Supervisor reconciles without implementation writes
 #### Scenario: Historical evidence
-- WHEN legacy role keys replayed
-- THEN accept keys, no new authority
+- WHEN replaying serialized role IDs
+- THEN accept unchanged without new authority
 
 ### Requirement: Operator wave decision
 On request/empty-now resume Supervisor SHALL run wave-plan --json, show numbered Decision Card. Targets: 1 recommendation/observations, 2 top brief, 3 inspect/adjust. No launch/phase grant from planning/selection
@@ -476,18 +476,15 @@ Supervisor SHALL coordinate from vault, verifying store apart from clean product
 - THEN bar dispatch
 
 ### Requirement: Quiet Driver supervision
-The Supervisor SHALL suppress Driver notifications without altering global preferences, sandbox rules or phase grants.
-
+Supervisor SHALL silence Driver alerts without changing global preferences, sandbox rules or phase grants
 #### Scenario: Dispatch a Driver
-- **WHEN** a Supervisor starts a Driver
-- **THEN** qualified Orca orchestration uses a coordinator-owned worker and never marks a Driver workspace unread
-- **AND** Windows Core uses `hc run --bg --no-parent --no-notify` and POSIX Herdr uses `herdr tab create --no-focus` with Driver sounds and toasts muted
-- **AND** raw Codex Driver launches include `-c tui.notifications=false`
-
+- WHEN dispatching
+- THEN qualified Orca uses a coordinator-owned worker and never marks Driver workspace unread
+- AND Windows Core uses `hc run --bg --no-parent --no-notify`, POSIX Herdr uses `herdr tab create --no-focus`, both mute Driver sounds/toasts
+- AND raw Codex Drivers use `-c tui.notifications=false`
 #### Scenario: Request operator input
-- **WHEN** a numbered governance Decision Card needs an operator decision
-- **THEN** only the Supervisor may alert the operator or mark its own Orca workspace unread and it clears the marker on resolution
-- **AND** routine Driver stops remain silent
+- WHEN a numbered Decision Card needs Operator input
+- THEN only Supervisor may alert Operator or mark its own Orca workspace unread, clearing on resolution. Routine Driver stops stay silent
 
 ### Requirement: Supervise lifecycle actions and verify wave evidence
 
