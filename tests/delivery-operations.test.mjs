@@ -1310,7 +1310,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.32.2");
+  assert.equal(upgraded.recorded.skill_version, "1.32.3");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -1892,10 +1892,101 @@ fixtureTest("project registration rejects concurrent changes and releases its lo
   assert.match(await read(vault, "_meta/local.md"), /concurrent edit/);
 });
 
-fixtureTest("portable wiki frontmatter rejects duplicate identity keys", async () => {
+fixtureTest("portable wiki frontmatter rejects duplicate identity keys", async t => {
   const { parseFrontmatter } = await loadWiki("lib");
   assert.throws(() => parseFrontmatter("---\nproject: one\nproject: two\n---\n"), /Duplicate frontmatter key/);
   assert.equal(parseFrontmatter("---\nproject: one\n---\n").data.project, "one");
+
+  await t.test("YAML scalar updates preserve literal text and Markdown bodies", async () => {
+    const { parse } = await import("yaml");
+    const { formatYamlScalar, upsertField } = await loadWiki("lib");
+    for (const value of ["Fix: retry #988", 'say "hi"', "it's", "dir\\file", "- list", "? key", ": key",
+      "@team", "#988", "", "  padded ", "yes", "OFF", "null", "012", "1e3", "~", "one\ntwo", "cost $&: $1"]) {
+      const encoded = formatYamlScalar(value);
+      assert.equal(JSON.parse(encoded), value);
+      assert.equal(parse("title: " + encoded, { version: "1.1" }).title, value);
+      const text = "---\r\ntitle: " + encoded + "\r\n---\r\ntitle: body\r\n";
+      const parsed = parseFrontmatter(text);
+      assert.deepEqual(parsed, { data: { title: value }, body: "title: body\n" });
+      assert.equal(upsertField(text, "title", parsed.data.title), text.replaceAll("\r\n", "\n"));
+    }
+    assert.equal(formatYamlScalar(null), "null");
+    assert.equal(parseFrontmatter("---\ntitle: 'it''s \\fine'\n---\n").data.title, "it's \\fine");
+    assert.equal(upsertField("---\nx: null\n---\ntitle: body", "title", "new"), "---\nx: null\ntitle: new\n---\ntitle: body");
+  });
+
+  await t.test("YAML writers quote complete log, claim and brief fields", async t => {
+    const { vault } = await repoPair(t);
+    const { initVault } = await loadWiki("scaffold");
+    boot(initVault, vault);
+    const { claimLog } = await loadWiki("wiki-publication-evidence");
+    const title = 'Fix: retry #988 "now" \\ later';
+    const invoke = (command, ...args) => run(process.execPath, [wikiCli, command, "--root", vault,
+      "--project", "wiki", "--slug", "yaml-test", "--title", title, ...args]);
+    invoke("log-new", "--summary", "#988: it's ready", "--date", date);
+    const log = await read(vault, "logs/2026-01/2026-01-12-yaml-test.md");
+    assert.ok(log.includes("title: " + JSON.stringify(title)));
+    assert.equal(parseFrontmatter(log).data.summary, "#988: it's ready");
+    const id = invoke("brief-new", "--lane", "later");
+    const brief = await read(vault, "projects/wiki/briefs/later/" + id + ".md");
+    assert.ok(brief.includes("title: " + JSON.stringify("Change Brief — " + title)));
+    assert.equal(parseFrontmatter(brief).data.github_issue, null);
+    const claim = claimLog("on", id, "claim", { renewed_at: date, epoch: 1, owner: "alice" }, "abc");
+    assert.ok(claim.content.includes('project: "on"'));
+    assert.equal(parseFrontmatter(claim.content).data.project, "on");
+    const { writeWaveRecap } = await loadWiki("wiki-wave-recap");
+    const change = "recap-01arz3ndektsv4rrffq69g5fav";
+    const evidence = { source: "fixture", sha256: digest("fixture") };
+    writeWaveRecap(vault, { project: "wiki", date, wave_id: "wave", evidence, candidates: [
+      { slug: "recap", change_id: change, kind: title, gate: "review", status: "brief", count: 1, evidence },
+    ] }, { writeBriefs: true });
+    const later = await read(vault, "projects/wiki/briefs/later/" + change + ".md");
+    assert.ok(later.includes("title: " + JSON.stringify("Wave feedback — " + title)));
+    assert.equal(parseFrontmatter(later).data.github_issue, null);
+  });
+
+  await t.test("YAML validation covers every note, preserves collections and reports safe errors", async t => {
+    const { vault } = await repoPair(t);
+    const { initVault } = await loadWiki("scaffold");
+    const { checkVault } = await loadWiki("wiki-check");
+    const { parseTrustedApprovers } = await loadWiki("lib");
+    boot(initVault, vault);
+    const valid = ["---", "tags:", "  - one", '  - "two #2"', "aliases:", "- 'it''s: ready'",
+      "prs: [https://example.org/a#one, https://example.org/b]", "updated: 2026-01-12",
+      "trusted_approvers: ['alice:12', bob:13]", "meta: {nested: [1, 'a, b'], link: https://example.org}",
+      "title: \"Fix: retry #988\"", "---", "Body", "---", "x: ignored # here"].join("\r\n");
+    await write(vault, "README.md", valid + "\n" + await read(vault, "README.md"));
+    const metric = { metric: "ci-wall-time", score: 0.9, detail: "retry #988" };
+    const id = "metric-01arz3ndektsv4rrffq69g5fav";
+    const file = "projects/wiki/briefs/later/" + id + ".md";
+    const brief = ["---", "type: brief", "project: wiki", "slug: metric", "change_id: " + id,
+      "github_issue: null", "lane: later", "status: brief", "track: loop-improvement",
+      "updated: " + new Date().toISOString().slice(0, 10), "roi_metric: " + JSON.stringify(metric), "---", "# Metric"].join("\n");
+    await write(vault, file, brief);
+    assert.deepEqual(JSON.parse(parseFrontmatter(brief).data.roi_metric), metric);
+    const check = (...args) => run(process.execPath, [path.join(vault, "scripts/wiki-check.mjs"), "--root", vault, ...args]);
+    assert.deepEqual(checkVault(vault), []);
+    for (const flags of [[], ["--strict"]]) assert.match(check(...flags), /wiki-check ok/);
+    assert.equal(parseTrustedApprovers(parseFrontmatter(valid).data).get(12), "alice");
+    assert.equal(parseFrontmatter("---\ntags: [a, b]\n---").data.tags, "[a, b]");
+    const bad = ["Fix: secret", "value # secret", "# secret", "&anchor bad", "*alias", "!tag bad",
+      "- list", "? key", "|", ">", "@bad", ",bad", "'bad", '"bad\\q"', '"ok" junk', "'ok' # secret",
+      "one\ntitle: two", "[one, two", "[one, # secret]", "{a: 1, a: 2}", "{bad}", "\n  - item # secret",
+      "one\ninvalid line", "bad\0hidden"];
+    for (const [i, value] of bad.entries()) await write(vault, "broken-" + i + ".md", "---\ntitle: " + value + "\n---\n");
+    await write(vault, "broken-end.md", "---\ntitle: never closed");
+    await write(vault, file, brief.replace("type: brief", "type: brief # secret"));
+    const log = "logs/2026-01/2026-01-12-malformed.md";
+    await mkdir(path.dirname(path.join(vault, log)), { recursive: true });
+    await write(vault, log, "---\nsummary: Fix: secret\n---\n");
+    await write(vault, "broken-bytes.md", Buffer.concat([Buffer.from("---\ntitle: "), Buffer.from([255]), Buffer.from("\n---\n")]));
+    gitIn(vault, "add", "broken-end.md");
+    const errors = checkVault(vault).filter(item => item.rule === "frontmatter" && item.severity === "fail");
+    const expected = [...bad.map((_, i) => "broken-" + i + ".md"), "broken-end.md", "broken-bytes.md", file, log];
+    assert.deepEqual(errors.map(item => item.file).sort(), expected.sort());
+    assert.doesNotMatch(JSON.stringify(errors), /secret/);
+    for (const flags of [[], ["--strict"]]) assert.throws(() => check(...flags), /\[frontmatter\]/);
+  });
 });
 
 fixtureTest("portable wiki checker detects Windows AppData paths in public notes", async (t) => {

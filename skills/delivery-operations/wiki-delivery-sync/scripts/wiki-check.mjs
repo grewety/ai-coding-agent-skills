@@ -119,6 +119,7 @@ export function checkVault(root, options = {}) {
   }
 
   const markdown = new Map();
+  const invalidHeaders = new Map();
   for (const file of files) {
     if (indexedSymlinks.has(file)) {
       findings.push(fail(file, 1, "unsafe-path", "Git index contains a symbolic link"));
@@ -151,7 +152,15 @@ export function checkVault(root, options = {}) {
       );
       continue;
     }
-    const text = readFileSync(absolute, "utf8");
+    const bytes = readFileSync(absolute);
+    const text = bytes.toString("utf8");
+    if (file.endsWith(".md") && /^\uFEFF?---[ \t]*(?:\r?\n|$)/.test(text)) {
+      try {
+        parseFrontmatter(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      } catch (error) {
+        invalidHeaders.set(file, error.message);
+      }
+    }
     if (hasMemoryLeak(text)) memoryFiles.add(file);
     if (text.includes("\0")) continue;
     scanHygiene(file, text, findings);
@@ -204,6 +213,11 @@ export function checkVault(root, options = {}) {
   checkLogs(markdown, findings);
   checkHot(markdown.get("hot.md"), findings);
   checkOrphans(markdown, incomingLinks, findings);
+  // Project, brief and log checks can already have reported the same header.
+  for (const item of findings) {
+    if (item.rule === "frontmatter") invalidHeaders.delete(item.file);
+  }
+  for (const [file, reason] of invalidHeaders) findings.push(fail(file, 1, "frontmatter", reason));
   // Link and metadata diagnostics may quote the offending value too.
   for (const item of findings) {
     if (item.rule !== "hindsight" && (memoryFiles.has(item.file) || hasMemoryLeak(item.message))) {
