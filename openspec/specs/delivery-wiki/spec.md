@@ -29,25 +29,25 @@ Both roots SHALL use portable AGENTS.md; track only portable guidance/IDs; check
 - THEN keep roots; check pre-write; links grant no authority/execution
 
 ### Requirement: Keep release lanes and stable brief identity
-1-page `briefs/{now,next,later,parked}` & `briefs/shipped/YYYY-MM` SHALL keep lowercase ULID name on move/propose/issue/ship
+1-page briefs SHALL keep lowercase ULID names on move/propose/issue/ship
 #### Scenario: Create and move a brief
 - WHEN readable slug
-- THEN trusted OpenSpec namer once; exclusive `briefs/<lane>/<change_id>.md`: stable ID/lane/status/stage/null github_issue/prs/next_action/worktree_head/updated; align ID/lane on moves/retries
+- THEN trusted OpenSpec namer once, exclusive `briefs/{now,next,later,parked}/<change_id>.md`, align ID/lane on moves/retries, status/stage/null github_issue/prs/next_action/worktree_head/updated
 #### Scenario: Propose from a brief
-- WHEN proposing approved pre-minted ID
-- THEN check filename/frontmatter/ULID; bar active/archive clashes; use exact name, bind issue verified by readback (null pending); halt ID/issue clash
+- WHEN pre-minted ID approved
+- THEN check filename/header/ULID, bar active/archive/issue clashes, reuse exact ID, bind verified issue or pending null
 
 ### Requirement: Distil verified closeout
-Wiki SHALL verify integration/receipt/archive, keep ID, stamp ship, promote only lasting decisions; OpenSpec owns progress/specs/proof
+Wiki SHALL keep IDs, verify integration/receipt/archive, promote only lasting decisions to decisions/. OpenSpec owns tasks/specs/proof
 #### Scenario: Verified release
-- WHEN immutable ID/commit/receipt/archive proof
-- THEN stamp shipped/date/commit/receipt SHA-256; move to `briefs/shipped/YYYY-MM/<change_id>.md`; refresh dashboards and warranted lasting decisions in decisions/
+- WHEN immutable ID/commit/receipt
+- THEN stamp shipped/date/commit/receipt SHA-256, move to `briefs/shipped/YYYY-MM/<change_id>.md`, refresh dashboards
 #### Scenario: Repeated or interrupted closeout
-- WHEN replay/resume
-- THEN verify placement/frontmatter; no duplicate briefs/ships/logs
+- WHEN resumed
+- THEN verify placement/header, dedupe briefs/ships/logs
 #### Scenario: Stale or conflicting closeout evidence
-- WHEN missing/changed receipt/integration or archive clash
-- THEN keep active brief/history; flag before claiming success
+- WHEN missing/changed receipt or integration, or archive clash
+- THEN flag before claiming success, keep active brief/history
 
 ### Requirement: Reviewable Change Brief template
 Portable template SHALL use testable goals/bounds, standard frontmatter, stable ID
@@ -56,13 +56,13 @@ Portable template SHALL use testable goals/bounds, standard frontmatter, stable 
 - THEN fail-closed option; invariants vs flexible legacy assumptions; separate plan/run acceptance; native task/proof links; only needed safety/authority controls
 
 ### Requirement: Document vault tooling and hygiene
-Guide SHALL cover compatible CLI/read-only views/checks/ID-safe writes/static dashboards/hygiene; progress only in OpenSpec tasks
+Guide SHALL cover CLI/read-only checks/ID-safe writes/static dashboards/hygiene, progress only in OpenSpec tasks
 #### Scenario: Operate the vault from a terminal
-- WHEN brief-new/brief-move/brief-ship/log-new
-- THEN list grants/ID/proof; read-only view/recap/reconcile/doctor; reconcile pre-governance
+- WHEN brief-new/move/ship or log-new
+- THEN list grants/ID/proof, read-only view/recap/reconcile/doctor, reconcile pre-governance
 #### Scenario: Verify tracked hygiene
-- WHEN wiki-check pre-ship/template review
-- THEN check filename/frontmatter/uniqueness/placement/ship proof/links/Dataview shape/tracked hygiene
+- WHEN template/pre-ship
+- THEN check filename/header/uniqueness/placement/ship proof/links/Dataview shape/tracked hygiene
 
 ### Requirement: Route documentation by intent
 Wiki/repo contributor templates SHALL route commit-bound product docs/cross-project ops; numbered conflict Decision Cards
@@ -173,13 +173,16 @@ Reconcile SHALL separate host queries/checkout access/primary HEAD existence; lo
 - THEN check declared repo/refs/PR branch/relevant HEAD; flag claimed branches' unlinked open PRs; no global parity needed
 
 ### Requirement: Report unsafe vault entries without losing findings
-Inspection SHALL validate project keys, flag tracked symlinks as structured unsafe paths
+Wiki SHALL check project keys and round-trip scalars
 #### Scenario: Invalid project directory name
-- WHEN bad single key incl. POSIX backslash
-- THEN reject; no nesting
+- WHEN bad key incl. POSIX backslash
+- THEN reject, no nesting
 #### Scenario: Tracked symlink
-- WHEN tracked link
-- THEN flag and continue
+- WHEN indexed link
+- THEN flag unsafe path, continue
+#### Scenario: Markdown frontmatter
+- WHEN log/claim/brief/Later text has YAML indicators, `: `, ` #`, quotes or backslashes
+- THEN quote losslessly. wiki-check rejects malformed/duplicate/unclosed/comment-truncated headers in all vault Markdown
 
 ### Requirement: Keep hardening portable and verifiable
 CLI hardening SHALL keep platforms/security baseline
