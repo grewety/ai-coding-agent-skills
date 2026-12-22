@@ -21,7 +21,7 @@ Package SHALL honor adopted scope. Install grants no authority; no parallel CAP/
 - WHEN router/opt-in Lifecycle Actions advise/run
 - THEN no Git/GitHub/ticket/spend/publish grant. ULIDs/charter-v1 review/frozen approval/Driver-only task+Git writes. Separate `/openspec-delivery finish` to archive. Name missing skills, block dependents
 #### Scenario: Optional presets and dedicated checkouts
-- WHEN a project opts into OpenSpec 2.4.1 presets or dedicated stores
+- WHEN a project opts into OpenSpec 2.4.2 presets or dedicated stores
 - THEN require operator-reviewed preset pins and reject older clients that silently ignore links. Preset rules and actions grant no Git, GitHub, ticket, spend or publication authority
 - AND isolate parallel work only with verified bindings. Stop on broken store configuration and keep repository `tasks.md` authoritative with Driver-only task and Git writes
 #### Scenario: Non-interactive update preview
@@ -515,23 +515,12 @@ External custody SHALL require Goal-First mode and reject incompatible policies,
 - **WHEN** the caller omits `--openspec-store`
 - **THEN** single-repository custody and receipt behavior SHALL remain unchanged
 
-### Requirement: OpenSpec 2.4.1 project configuration
-The repository SHALL validate project skill placement, operation guidance and Copilot settings separately from change metadata and document safe setup on Node 22.20.0+ with a 2.4.1 CLI floor.
-
-#### Scenario: Project settings
-- **WHEN** a project declares skillsScope, operations or githubCopilot
-- **THEN** validation accepts project or global placement, optional string lists for apply and archive guidance and optional boolean cloudAgent, rejecting invalid values
-
-#### Scenario: Freshness inspection
-- **WHEN** a Driver checks skill freshness
-- **THEN** the Driver inspects update dry-run output and stops on prompts, failures, unverifiable files or global edits without automatically forcing init or update
-
 ### Requirement: Supervisor installation evidence
 The probe SHALL identify the effective npm or standalone OpenSpec using local version evidence and keep personal worksets outside delivery authority.
 
 #### Scenario: Offline version check
 - **WHEN** the Supervisor checks an installation
-- **THEN** prefer version --json, allow strict --version fallback for unsupported commands, enforce at least 2.4.1 and any higher project minimum, and require explicit online authority for --check.
+- **THEN** prefer version --json, allow strict --version fallback for unsupported commands, enforce at least 2.4.2 and any higher project minimum, and require explicit online authority for --check.
 
 #### Scenario: Personal workset
 - **WHEN** a workset includes a repository or external store
@@ -543,4 +532,19 @@ The probe SHALL identify the effective npm or standalone OpenSpec using local ve
 
 #### Scenario: Readiness prompt
 - WHEN update preview asks
-- THEN block unless the sole note is legacy-artifacts, changes and failures are empty, global changes absent or empty and all legacy artifacts are verified tracked .windsurf/workflows/openspec-*.md pointers to local skills/.../SKILL.md via bounded, link-free regular files inside the checkout
+- THEN block unless 2.4.2 reports only legacy-artifacts, changes and failures are empty, global changes absent or empty and all legacy artifacts are verified tracked .windsurf/workflows/openspec-*.md pointers to local skills/.../SKILL.md via bounded, link-free regular files inside the checkout
+
+### Requirement: Project configuration
+Validate placement, operations and Copilot apart from metadata. Setup docs SHALL require Node 22.20.0+ and CLI 2.4.2+.
+
+#### Scenario: Project settings
+- **WHEN** a project declares skillsScope, operations or githubCopilot
+- **THEN** validation accepts project or global placement, optional string lists for apply and archive guidance and optional boolean cloudAgent, rejecting invalid values
+
+#### Scenario: Freshness inspection
+- **WHEN** a Driver checks skill freshness
+- **THEN** the Driver inspects update dry-run output and stops on prompts, failures, unverifiable files or global edits without automatically forcing init or update
+
+#### Scenario: Probe
+- WHEN testing 2.4.2
+- THEN verify all Explore and router files
