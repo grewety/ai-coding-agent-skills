@@ -71,22 +71,23 @@ Wiki/repo contributor templates SHALL route commit-bound product docs/cross-proj
 - THEN explain trade-off; get decision pre-cross-scope
 
 ### Requirement: Package the vault lifecycle
-Wiki SHALL ship portable runtime/hook, previewable init/project-add/upgrade
+Wiki SHALL ship portable runtime/hook and previewable init/project-add/upgrade
 #### Scenario: Initialize a vault
 - WHEN clean init
-- THEN create README/contributor guide/index/hot/log views/glossary/voice/private settings/wiki project/runbooks/scripts/hook; set hooks, pass strict checks; doctor: Windows long-path config
+- THEN create README/AGENTS/index/hot/log views/glossary/voice/private settings/wiki project/runbooks/scripts/hook, set hooks, pass strict checks, doctor checks Windows long paths
+- AND separate human concepts/ from AGENTS.md boot table linking runbooks/{agent-dispatch-contract,supervisor-dispatch,pitfalls}.md with compact rules, Supervisor skill pointer and `## Local Overrides`. Cap generated AGENTS/contract/dispatch at 2048/2048/1024 UTF-8 bytes
 #### Scenario: Register two projects
-- WHEN slugs differ, IDs/absolute roots given
-- THEN project indexes/trains/lanes/private bindings; hot lists trains; doctor/reconcile; preview targets separately, no silent edits
+- WHEN distinct slugs, IDs/absolute roots
+- THEN project indexes/trains/lanes/private bindings, hot lists trains, doctor/reconcile, separate target previews, no silent edits
 #### Scenario: Preview, conflict or repeat
 - WHEN preview/clash/rerun
-- THEN preview writes; keep unrelated files; edit existing instructions/projects/tracked files only by explicit per-root grant; bar unsafe paths/ID clashes; idempotent on match
+- THEN preview writes, keep unrelated files, edit existing instructions/projects/tracked files only by explicit per-root grant, bar unsafe paths/ID clashes, idempotent on match
 #### Scenario: Upgrade an existing vault
-- WHEN upgrade
-- THEN preview/refresh runtime/adapter runbooks; keep projects/decisions/logs/private settings
+- WHEN upgrading
+- THEN preview/refresh runtime/adapter runbooks, keep projects/decisions/logs/private settings/overrides/guides
 #### Scenario: Optional tools unavailable
 - WHEN no gh/optional reviewer CLI
-- THEN safe offline scaffold; doctor/reconcile flag gaps, no remote proof
+- THEN safe offline scaffold, doctor/reconcile flag gaps, no remote proof
 
 ### Requirement: Preserve private bindings across platforms
 Runtime SHALL accept Linux/macOS/Windows absolute paths; private values untracked
@@ -191,22 +192,25 @@ CLI hardening SHALL keep platforms/security baseline
 - THEN scripts <=55,000 B, focused deterministic tests, native Linux/macOS/Windows parity, 0 changed-code OpenGrep findings/0 new OpenGrep & skills-guard vs verified main; sync affected package/bundle pins/inventory checks
 
 ### Requirement: Read-only wave recommendations
-Deterministic wave-plan SHALL offer project/Driver cap/JSON/prompt/help; check open Next/deps/pairwise overlap/parallel companions; stable priorities/maximal safe disjoint capped waves/exact blockers/separate promotable wiki Later notes
+Deterministic wave-plan SHALL offer project/cap/JSON/prompt/help and rank open Next by stable priority for maximal capped disjoint waves per deps/pairwise overlap/parallel companions
 #### Scenario: Safe parallel wave
-- WHEN eligible Next: complete, deps met, disjoint
-- THEN propose wave apart from notes
+- WHEN complete disjoint eligible Next
+- THEN separate wave from promotable wiki Later notes
 #### Scenario: Unsafe or incomplete inputs
 - WHEN eligible but no safe pair/full scope/deps
-- THEN option 1: top eligible solo brief, exact clash/missing field; no guesses
+- THEN option 1 top eligible solo, exact clash/missing field, no guesses
 #### Scenario: No eligible brief
 - WHEN Next empty/blocked
 - THEN reason only
 #### Scenario: Unmet dependency
-- WHEN unmet deps incl. in-wave
-- THEN bar concurrency; cite blocker
+- WHEN dependencies unmet even in-wave
+- THEN bar concurrency and cite blocker
+#### Scenario: Prompt
+- WHEN --emit-prompt
+- THEN pasteable parallel/solo prompt with verified IDs only after overlap-check incl. Now, else blockers. Missing runbook uses Supervisor skill
 #### Scenario: Read-only operation
 - WHEN any mode/help/error
-- THEN keep briefs/issues/authoritative Git; opt-in online refresh only private mirror/cache
+- THEN keep briefs/issues/authoritative Git, opt-in online refresh only private mirror/cache
 
 ### Requirement: Priority-aware safe wave planning
 Favor eligible loop fixes in maximal dep/overlap-safe disjoint waves. Planner SHALL suggest concrete coarse-path splits, no grants
@@ -278,16 +282,16 @@ Lifecycle SHALL log portable secret-free provenance; show proved baseline/drift 
 - THEN log proved baseline/upgrade time; failure bars success
 
 ### Requirement: Guide authorized bootstrap and migration
-Wiki SHALL ship portable runnable bootstrap/migration guide; copyable ops prompts specify grants
+Portable setup/migration guide SHALL give runnable prompts with grants
 #### Scenario: Bootstrap multiple projects
-- WHEN using setup guide
-- THEN preview/confirm vault edits, register/opt-in config; separate target preview/Operator grant; local/optional online checks
+- WHEN adding projects
+- THEN preview/confirm vault edits, register/opt in, separate target preview/Operator grant, local/optional online checks
 #### Scenario: Migrate a customized vault
-- WHEN upgrade guide used
-- THEN check baseline/dry-run drift; guide manual merges/tests; keep custom files/briefs/decisions/private bindings
+- WHEN upgrading
+- THEN baseline/drift preview, manual doc merges/tests, upgrade --replace-runtime (1.8.0 to 1.32.0+), no script copies. Keep custom files/briefs/decisions/private bindings
 #### Scenario: Copy a prompt
-- WHEN prompt copied
-- THEN separate vault/repo previews/Operator grants; display grants nothing
+- WHEN copied
+- THEN separate vault/repo previews/Operator grants, display grants nothing
 
 ### Requirement: Preserve customization in baseline-aware upgrades
 Upgrades SHALL bar unsafe edits, keep data through preview/write
@@ -532,57 +536,57 @@ Wiki SHALL request canonical capabilities deterministically in shipped wave brie
 - THEN no drift briefs
 
 ### Requirement: External OpenSpec evidence
-Wiki SHALL resolve portable store IDs via verified private root or unique local registry entry. Both paths SHALL require exactly one valid id in .openspec-store/store.yaml matching any openspec_store. Wiki SHALL reject linked paths and stores overlapping product or vault.
+Wiki SHALL resolve store IDs by verified private root or unique local registration. Reject links and stores overlapping product or vault
 #### Scenario: Missing store metadata
-- WHEN store lacks .openspec-store/store.yaml
-- THEN reject before reading evidence
+- WHEN .openspec-store/store.yaml is absent or lacks exactly one valid id matching any openspec_store
+- THEN reject pre-read
 #### Scenario: Fork work starts before planning
 - WHEN verified worktree lacks external change
-- THEN allow, report reciprocal pointer N/A, no product writes
+- THEN allow, reciprocity N/A, no product writes
 #### Scenario: Planning evidence exists
 - WHEN external store selected
-- THEN overlap/readiness use store proposals and specs, headroom uses store specs, product paths use checkout
+- THEN overlap/readiness use store proposals/specs, headroom store specs, product paths checkout
 #### Scenario: Ordinary repository
-- WHEN matching in-repo worktree lacks change
+- WHEN matching local worktree lacks in-repo change
 - THEN overlap reports missing directory
 
 ### Requirement: Resolve and diagnose OpenSpec relationships offline
-Wiki SHALL verify identity offline, honor config-only pointers and preserve local planning and vault-only bindings.
+Wiki SHALL verify identity offline, honor config-only pointers and keep local planning/vault-only bindings
 #### Scenario: Shared planning
-- WHEN checkout lacks planning dirs but declares string or shared map pointer
-- THEN overlap/wave planning use matching private or registered store, reject ID conflicts
+- WHEN no planning dirs, string/shared map pointer
+- THEN overlap/planner use matching private/registered store, reject ID clashes
 #### Scenario: Dedicated worktree
-- WHEN a dedicated pointer lacks a safe binding to the canonical project and matching store
+- WHEN unsafe or missing canonical project/store binding
 - THEN fail without shared fallback
 #### Scenario: Relationship health
-- WHEN pointers are malformed, shadowed by local planning or carry inert references, presets, lifecycle, context, rules or operations
-- THEN doctor/reconcile/env report locally and reject malformed config-only routing
+- WHEN malformed or locally shadowed pointers or inert references/presets/lifecycle/context/rules/operations
+- THEN doctor/reconcile/env report locally, reject malformed config-only routes
 #### Scenario: Effective configuration
-- WHEN pointer carries skillsScope or githubCopilot
-- THEN keep both local, doctor/env report scope and store operations, skip self references and flag invalid or unavailable governing references
+- WHEN pointer sets skillsScope/githubCopilot
+- THEN keep local, doctor/env show scope/store operations, skip self references, flag invalid/unavailable governing references
 #### Scenario: CLI readiness
-- WHEN env probe finds OpenSpec
-- THEN report origin and store, doctor and context readiness only for 2.4.1+ without a shell
+- WHEN env finds OpenSpec
+- THEN show origin/store, shell-free doctor/context readiness only on 2.4.1+
 
 ### Requirement: Offline OpenSpec 2.4 inspection
-Wiki SHALL preserve nested capability identity, verify drift against governing Git revisions and inspect planning declarations without preset fetches or action execution.
+Wiki SHALL keep nested capability IDs, check drift at governing revisions and inspect plans without preset fetch/action runs
 #### Scenario: Audit a shipped change
-- WHEN wave uses separate planning checkout
-- THEN bind archived/current spec requests to clean store SHA and code to product SHA. Missing specs require committed retirement and removal evidence
+- WHEN separate planning checkout
+- THEN bind archived/current spec requests to clean store SHA, code to product SHA. Missing specs need committed retirement/removal proof
 #### Scenario: Inspect planning scope
-- WHEN scaffold or custom schema lacks root proposal
-- THEN valid schema/preset metadata permits nested artifact discovery. Readiness flags invalid metadata, skipped specs with deltas, invalid/unlinked presets and nested change namespaces
+- WHEN scaffold/custom schema lacks root proposal
+- THEN valid schema/preset metadata permits nested discovery. Flag bad metadata, skipped specs with deltas, invalid/unlinked presets and nested change namespaces in readiness
 #### Scenario: Review automation
 - WHEN lifecycle declared
-- THEN offline reports give deterministic digest for valid definitions and flag invalid config. Readiness flags auto triggers lacking explicit trust
+- THEN report deterministic digest offline for valid definitions, flag invalid config and readiness gaps for untrusted auto triggers
 
 ### Requirement: Operational vault runtime
-Wiki SHALL offer preview-bound adoption and opt-in managed replacement, preserving unmanaged files, historical inventories and default upgrade safeguards.
+Preview-bound adoption/opt-in managed replacement SHALL keep unmanaged files, historical inventories and default upgrade guards
 #### Scenario: Adopt a fork
-- WHEN writer confirms fresh adoption preview and acknowledges reported customizations
-- THEN install only managed runtime and ownership, record baseline provenance
+- WHEN writer confirms fresh preview and acknowledges reported edits
+- THEN install only managed runtime/ownership, log baseline provenance
 #### Scenario: Continue a wave
-- WHEN ownerless solo brief moves without roster or claim config
-- THEN keep revision checks, require shared custody leases. Ignore only verified claims/README.md and claims/_probe/** scaffolds
-- AND support online main CI checks, transcript thresholds, explicit rotation with nonempty plan, shipped-fix pruning and validate all seven supplied recap retrospective answers
-- AND recognize inline `[external]` outside fences and accept logs/wave-recaps/<project>/<wave>.md
+- WHEN ownerless solo brief moves without roster/claim config
+- THEN check revisions, require shared custody leases, ignore only verified claims/README.md and claims/_probe/** scaffolds
+- AND support online main CI checks/transcript thresholds/explicit nonempty plan rotation/shipped-fix pruning, validate all seven supplied recap retrospective answers
+- AND recognize inline `[external]` outside fences and logs/wave-recaps/<project>/<wave>.md
