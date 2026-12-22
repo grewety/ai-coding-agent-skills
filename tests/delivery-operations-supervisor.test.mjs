@@ -1550,7 +1550,8 @@ fixtureTest("the Supervisor CLI playbooks use portable examples and external mod
   const [shared, inline, profile] = guideText.split(/### Option [AB] /);
   assert.match(shared, /For both options, .*before and after review.*git status --porcelain.*git rev-parse HEAD/);
   assert.match(inline, /successful `exec\.result`.*`--output-schema`/);
-  assert.match(profile, /mcode login --profile <name>|MINIMAX_API_KEY/);
+  assert.match(profile, /mcode login --profile <name>/);
+  assert.match(profile, /MINIMAX_API_KEY/);
   assert.match(profile, /read_only` blocks writes.*out-of-scope reads.*Prefer Option A/);
   assert.match(profile, /stream-json.*tool_call/);
   for (const rule of [
