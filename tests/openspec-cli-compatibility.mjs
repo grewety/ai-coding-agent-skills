@@ -9,20 +9,24 @@ import { lifecycle } from "./openspec-cli-lifecycle.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const packageName = "@fission-ai/openspec";
-const version = "2.4.1";
+const version = "2.4.2";
 const tagRef = `refs/tags/v${version}`;
-const commit = "288182470c89874d098609396b98ce129ff4d4ab";
+const commit = "4f28a56a994ddbcdd647c1639036ab8c8b6d62a6";
 const url = `https://registry.npmjs.org/@fission-ai/openspec/-/openspec-${version}.tgz`;
-const sri = "sha512-sHQEVw9/o4K4CVLONr8kt2zIAUqruOw8snOz7AS4SdaXuecGLLJgkyO0/GXC5pD6ad2SLltXkm57+Cs4gGlI+A==";
-// SHA-256 of each independent SKILL.md at the pinned upstream tag commit.
+const sri = "sha512-Ys5uQAjCtEnMUw7PD3EfFNTd666hKZB3Rowby/a1/O4aZe3ACiO2rlYXH88XFn5QBRDbBebT3p5wfkejXYGRTQ==";
+// SHA-256 of each workflow file at the pinned upstream tag commit.
 const workflowSkills = {
-  explore: ["openspec-explore", "a112b3b8739af80a36c27b678f0d0ebfaa9e55794729b663d7ba5b8c5a59d211"],
-  propose: ["openspec-propose", "b293df391b46cc3f8e2de010d87ba6798e6a63bef90436daf6d4469f7b7e9992"],
-  update: ["openspec-update-change", "1351cbf78f8662eeab888848a0f210ebddcb0bb3bbf7a94a978b4f93bff9fa6a"],
-  apply: ["openspec-apply-change", "db257a5123c9552bbc37da1c16bbfd388111d3e11c967d7b734aa05216e08e64"],
-  sync: ["openspec-sync-specs", "282d66a928e6548bb70436e3dee129410a4b4a676a614934da84bda1a054a7e4"],
-  archive: ["openspec-archive-change", "f640747037f784e5efea61d85e6110339035480944513b50ff92301eb97e08c0"],
-  verify: ["openspec-verify-change", "dcb3bf9c19835f269e3df8009dc7c57baa9a5652cea5edef4a65c4b2814f086c"],
+  explore: ["openspec-explore", {
+    "SKILL.md": "2d80f94adb8c84721520170317a498e189109854d6ca473aed5fb680528dcd46",
+    "references/create-change.md": "2b94bb3cc25cb5e348fa99f0a1d59a21048deae4d14023d9b1f5f9eb678b2644",
+    "references/project-recovery.md": "72dbd6da8398e7bea1166e148b983c2ca851ab8acebb025bf0f998a92f9f8552",
+  }],
+  propose: ["openspec-propose", { "SKILL.md": "b293df391b46cc3f8e2de010d87ba6798e6a63bef90436daf6d4469f7b7e9992" }],
+  update: ["openspec-update-change", { "SKILL.md": "1351cbf78f8662eeab888848a0f210ebddcb0bb3bbf7a94a978b4f93bff9fa6a" }],
+  apply: ["openspec-apply-change", { "SKILL.md": "db257a5123c9552bbc37da1c16bbfd388111d3e11c967d7b734aa05216e08e64" }],
+  sync: ["openspec-sync-specs", { "SKILL.md": "282d66a928e6548bb70436e3dee129410a4b4a676a614934da84bda1a054a7e4" }],
+  archive: ["openspec-archive-change", { "SKILL.md": "f640747037f784e5efea61d85e6110339035480944513b50ff92301eb97e08c0" }],
+  verify: ["openspec-verify-change", { "SKILL.md": "dcb3bf9c19835f269e3df8009dc7c57baa9a5652cea5edef4a65c4b2814f086c" }],
 };
 const workflows = Object.keys(workflowSkills);
 const names = Object.values(workflowSkills).map(([name]) => name).sort();
@@ -144,8 +148,8 @@ async function inspectSkills(runRoot, target, other, scope, expectedSkills = wor
   }
   await assert.rejects(fs.lstat(path.join(target, ".claude/commands")), { code: "ENOENT" });
   const observed = {};
-  for (const [workflow, [name, expectedHash]] of Object.entries(expectedSkills)) {
-    observed[workflow] = await inspectPackage(name, { "SKILL.md": expectedHash });
+  for (const [workflow, [name, files]] of Object.entries(expectedSkills)) {
+    observed[workflow] = await inspectPackage(name, files);
   }
   if (router) observed.router = await inspectPackage("openspec", routerFiles);
   return observed;
@@ -158,7 +162,7 @@ async function inspectSkills(runRoot, target, other, scope, expectedSkills = wor
     assert.equal(path.resolve(claude, rawLink), skillDir, `${name}: Claude link target`);
     assert.equal(await fs.realpath(link), skillDir, `${name}: resolved Claude target`);
     const expectedInventory = {};
-    if (name === "openspec") expectedInventory.references = { directory: true };
+    if (Object.keys(files).some(file => file.startsWith("references/"))) expectedInventory.references = { directory: true };
     for (const [file, sha256] of Object.entries(files)) expectedInventory[file] = { sha256 };
     assert.deepEqual(await inventory(skillDir), expectedInventory,
       `${name}: package inventory or generated SHA-256 differs from pinned source`);
@@ -296,16 +300,33 @@ async function main() {
       const claude = path.join(layout.cwd, ".claude/skills");
       await fs.mkdir(claude, { recursive: true });
       const syntheticSkills = {};
-      for (const [workflow, [name]] of Object.entries(workflowSkills)) {
-        const bytes = Buffer.from(`---\nname: ${name}\n---\nSynthetic fixture.\n`);
-        syntheticSkills[workflow] = [name, hash(bytes)];
-        await fs.mkdir(path.join(shared, name), { recursive: true });
-        await fs.writeFile(path.join(shared, name, "SKILL.md"), bytes);
+      for (const [workflow, [name, files]] of Object.entries(workflowSkills)) {
+        const hashes = {};
+        syntheticSkills[workflow] = [name, hashes];
+        for (const file of Object.keys(files)) {
+          const target = path.join(shared, name, file);
+          const bytes = Buffer.from(`---\nname: ${name}\n---\nSynthetic ${file}.\n`);
+          hashes[file] = hash(bytes);
+          await fs.mkdir(path.dirname(target), { recursive: true });
+          await fs.writeFile(target, bytes);
+        }
         await fs.symlink(path.relative(claude, path.join(shared, name)), path.join(claude, name));
       }
       await inspectSkills(runRoot, layout.cwd, layout.env.HOME, "global", syntheticSkills, false);
 
       // Keep each failing control as a separate tree or retained input.
+      for (const issue of ["missing", "extra", "modified", "linked"]) {
+        const control = await fixture(`explore-${issue}-control`);
+        await fs.cp(layout.cwd, control.cwd, { recursive: true, verbatimSymlinks: true });
+        const refs = path.join(control.cwd, ".agents/skills/openspec-explore/references");
+        const file = path.join(refs, "create-change.md");
+        if (issue === "extra") await fs.writeFile(path.join(refs, "extra.md"), "unexpected");
+        if (issue === "modified") await fs.appendFile(file, "changed");
+        if (issue === "missing" || issue === "linked") await fs.rename(file, path.join(control.base, "saved.md"));
+        if (issue === "linked") await fs.symlink("project-recovery.md", file);
+        await assert.rejects(inspectSkills(runRoot, control.cwd, control.env.HOME, "global", syntheticSkills, false),
+          /generated SHA-256 differs|Expected real directory/);
+      }
       const wrongLayout = await fixture("bad-layout-control");
       await fs.cp(layout.cwd, wrongLayout.cwd, { recursive: true, verbatimSymlinks: true });
       const first = names[0];

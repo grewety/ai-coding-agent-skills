@@ -180,7 +180,7 @@ unresolved until the operator can verify it on the intended host.
 
 ### Role 1 · Interactive workset opener
 
-OpenSpec **2.4.1** reads `openers.codex.args` from its user-global
+OpenSpec **2.4.2** reads `openers.codex.args` from its user-global
 `config.json` under `$XDG_CONFIG_HOME/openspec/` or the platform default.
 An override replaces the built-in argument list. Generate the complete
 entry with the [external AI roles and backend setup](configurable-backends.md).
@@ -201,13 +201,13 @@ native argument suffix preserves workspace-write.
 }
 ```
 
-The 2.4.1 `attach-dirs` workset opener is disabled by default, including Codex
+The 2.4.2 `attach-dirs` workset opener is disabled by default, including Codex
 and Claude. If the operator explicitly enables that upstream feature for this
 launch, the switch is `OPENSPEC_ENABLE_CLI_AGENT_OPENERS=1`. Read back the
 primary member and writable roots. The opener starts in one primary cwd and
 does not register a dedicated delivery worktree. A qualified standalone Codex
 launcher with an exact `-C` and retained records is also available through the
-runbook. [OpenSpec 2.4.1 opener source](https://github.com/Fission-AI/OpenSpec/blob/288182470c89874d098609396b98ce129ff4d4ab/src/core/openers.ts).
+runbook. [OpenSpec 2.4.2 opener source](https://github.com/Fission-AI/OpenSpec/blob/4f28a56a994ddbcdd647c1639036ab8c8b6d62a6/src/core/openers.ts).
 
 ### Role 2 · Scoped implementer
 
@@ -253,7 +253,7 @@ after offline export preflight and exact run admission.
 ## Optional Intent-Driven planning
 
 Choose the reviewed external Intent-Driven schema **version 1** with OpenSpec
-2.4.1. Pin the schema source to the operator-reviewed commit and copy its
+2.4.2. Pin the schema source to the operator-reviewed commit and copy its
 complete `intent-driven` directory to `openspec/schemas/` only under a
 separate project setup grant. Install optional authoring or executable
 acceptance skills through their own reviewed setup. In a project that has

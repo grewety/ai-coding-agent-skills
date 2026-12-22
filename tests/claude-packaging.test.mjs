@@ -51,7 +51,7 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.41.0");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.41.1");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));
@@ -227,7 +227,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
-  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.29.2", "1.29.2", "0.38.26", "1.28.26"]);
+  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.29.3", "1.29.3", "0.38.26", "1.28.26"]);
   const companionPins = [
     ["openspec-delivery", "(?:openspec-delivery|delivery)", deliveryVersion],
     ["openspec-next", "(?:openspec-next|next)(?:\\s+is)?", nextVersion],

@@ -18,7 +18,7 @@ test("read-only readiness accepts only verified Windsurf routes and preserves fo
     const text = (await read(file)).replace(/\s+/g, " ");
     assert.doesNotMatch(text, /\bonlyRoutes\b/, file);
     const rule = text.match(/`asks: true`.{0,850}/)?.[0] ?? "";
-    assert.match(rule, /2\.4\.1 read-only readiness/, file);
+    assert.match(rule, /2\.4\.2 read-only readiness/, file);
     assert.match(rule, /sole `legacy-artifacts` note/, file);
     assert.match(rule, /empty changes and failures, global changes absent or empty/, file);
     assert.match(rule, /all legacy artifacts verified (?:as )?tracked `\.windsurf\/workflows\/openspec-\*\.md`/, file);

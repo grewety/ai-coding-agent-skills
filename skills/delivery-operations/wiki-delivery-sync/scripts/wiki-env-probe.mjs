@@ -155,7 +155,7 @@ function openSpecRecord(file, context, online = false) {
     if (fallback.status === 0 && !fallback.error && stableVersion.test(value)) version = value;
   }
   // Legacy --version is diagnostic only.
-  const ready = Boolean(matches && satisfies(version, "2.4.1"));
+  const ready = Boolean(matches && satisfies(version, "2.4.2"));
   const update = report?.update?.status;
   return { command: "openspec", status: file ? "found" : "missing", path: file, version, origin,
     ...(online && { update: ["available", "current"].includes(update) ? update : "unknown" }),
@@ -276,7 +276,7 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
     if (!local) cwd = storeRoot;
     else if (!local.isDirectory()) return fail(reason);
   }
-  let minimum = "2.4.1";
+  let minimum = "2.4.2";
   try {
     const pins = minimumPins(text);
     if (pins.length) {
@@ -306,7 +306,7 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
   const empty = list => Array.isArray(list) && !list.length;
   if (!empty(changes) || !empty(failures) || (globalSkills !== undefined && !empty(globalSkills?.changes)) ||
       !Array.isArray(notes) || !(asks === false || (asks === true && notes.length === 1 &&
-        notes[0]?.code === "legacy-artifacts" && version === "2.4.1" && attempt(() => onlyRoutes(cwd, context))))) {
+        notes[0]?.code === "legacy-artifacts" && version === "2.4.2" && attempt(() => onlyRoutes(cwd, context))))) {
     const legacy = JSON.stringify(notes).includes("legacy-artifacts");
     return fail(summary + ". Review openspec update --dry-run --json" + (legacy ? " (legacy-artifacts)" : ""));
   }
@@ -762,7 +762,7 @@ export function renderOverview({ vault, localConfig, projects, tools, multiplexe
       `- ${project_key} standalone roots: config ${display(configRoot)}, records ${display(recordsRoot)}, worktrees ${display(worktreesRoot)}.`,
       `  host.json: ${hostConfig.schemaVersion ? `schema ${hostConfig.schemaVersion}, reviewer ${display(hostConfig.reviewerClient)}, model ${display(hostConfig.reviewerModel)}, summary SHA-256 ${hostConfig.configurationSha256}` : hostConfig.present ? "unverifiable" : "absent"}.`,
     ]),
-    `- OpenSpec (${tools.openspec.origin}): store, doctor and context ${tools.openspec.ready ? "ready" : "require verified 2.4.1+"}.`,
+    `- OpenSpec (${tools.openspec.origin}): store, doctor and context ${tools.openspec.ready ? "ready" : "require verified 2.4.2+"}.`,
     ...(tools.openspec.update ? ["- OpenSpec registry status: " + tools.openspec.update] : []),
     "## Workspace & Multiplexer Setup",
     ...workspaceOverview(workspaces, projects),

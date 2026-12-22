@@ -13,7 +13,7 @@ import {
   read, registerProject, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 
-function openSpecReports(windows, version = "2.4.1") {
+function openSpecReports(windows, version = "2.4.2") {
   return {
     "version --json": { schemaVersion: 1, version, install: windows ?
       { scope: "global", packageManager: "npm" } : { scope: "standalone", packageManager: null } },

@@ -42,7 +42,7 @@ Store `trusted_lifecycle_sha256` in the wiki project’s `PROJECT.md` or gitigno
 
 ## Separate checkout and store settings
 
-With OpenSpec 2.4.1 keep `skillsScope: project` or `skillsScope: global` and `githubCopilot.cloudAgent` in the checkout. Put shared context, artifact rules and operation guidance in the effective store. Check `openspec config path` and `openspec config list` for user settings. Stop on invalid output, failures, `asks: true`, or edited or unverifiable global files. Preserve local changes before any authorized repair.
+With OpenSpec 2.4.2 keep `skillsScope: project` or `skillsScope: global` and `githubCopilot.cloudAgent` in the checkout. Put shared context, artifact rules and operation guidance in the effective store. Check `openspec config path` and `openspec config list` for user settings. Stop on invalid output, failures, `asks: true`, or edited or unverifiable global files. Preserve local changes before any authorized repair.
 
 ## Browse proposals in Dataview
 

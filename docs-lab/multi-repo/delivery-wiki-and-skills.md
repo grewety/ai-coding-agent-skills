@@ -50,7 +50,7 @@ Replace these synthetic values with verified observations. Use only one approved
 - Worktrees /work/runtime/cache/openspec-delivery/acme-notes/worktrees
 
 ## Local Host CLIs & Multiplexers
-- Node 22.20.0, Git 2.49.0, OpenSpec 2.4.1.
+- Node 22.20.0, Git 2.49.0, OpenSpec 2.4.2.
 - codex and claude found, versions pending. agy and Orca missing.
 
 ## Role-Based Agent & Model Routing

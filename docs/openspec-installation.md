@@ -2,7 +2,7 @@
 
 Follow [installation](../docs-lab/start/installation.md#add-upstream-workflows) for setup. The [OpenSpec SDLC](openspec-workflow.md) requires four independent checks.
 
-1. Make OpenSpec CLI **2.4.1** available through its npm package on Node
+1. Make OpenSpec CLI **2.4.2** available through its npm package on Node
    **22.20.0+**, with Git, in the actual execution host. A Desktop account upload
    does not install local executables.
 2. Install and enable the seven upstream workflows below in the intended host.
@@ -58,12 +58,12 @@ native Python 3 interpreter and a Windows Job Object. Install native Python
 when the tools you need are available only as `.cmd`, `.bat`, or `.ps1`
 shims. This discovery path retains the native-executable requirements for workers and reviewers.
 
-Delivery 1.29.2 (in `openspec-development` 1.29.2) also includes
+Delivery 1.29.3 (in `openspec-development` 1.29.3) also includes
 `references/integration.md#lossless-evidence-retention`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and
 `scripts/pr-fix-lineage.mjs`. Keep the complete
-evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.11.4
+evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.11.5
 and ships `references/routing.md` and `scripts/next.mjs` for read-only routing to
 delivery. Install both complete packages in the intended host. The separate optional
 `autonomous-orchestration` plugin is 1.28.26 (core skill 0.38.26). Installation, account sync and
@@ -123,7 +123,7 @@ outcome or eligible ordered task group, Driver-owned Git/task writes, and separa
 remain the local policy. Other upstream workflows, including bulk archive and
 OpenSpec's own release/docs-maintainer skills, are not selected by these recipes.
 
-OpenSpec 2.4.1 includes the optional `openspec` router (`/openspec`, or `$openspec`
+OpenSpec 2.4.2 includes the optional `openspec` router (`/openspec`, or `$openspec`
 in Codex). It selects upstream workflows and can chain them. The seven
 required workflows above still have direct invocations. Governed requests use
 the adopting project's ULID naming procedure and `propose-to-finish-ready`
@@ -132,7 +132,7 @@ execution through `openspec-next` and protected publication through a separately
 authorized `openspec-delivery finish`. If a required skill is missing, identify it and stop the dependent step.
 Keep completed steps and route archive through separately authorized finish.
 
-OpenSpec 2.4.1 supports opt-in Lifecycle Actions in `openspec/config.yaml`.
+OpenSpec 2.4.2 supports opt-in Lifecycle Actions in `openspec/config.yaml`.
 Use `openspec lifecycle actions` or `openspec lifecycle actions --at <hook> --json`
 to inspect the guidance. OpenSpec lists instructions for the agent to handle.
 Both `auto` and `suggest` preserve the phase checks above and grant no Git,
@@ -158,11 +158,11 @@ and `openspec store --help` before proposing configuration changes.
   a second task list. The Driver alone writes Git and the repository's native
   `tasks.md`.
 
-For the preview contract see [project settings](#openspec-241-project-settings). Inspect `changes`, `notes` and `failures` even for an empty update. The boolean `asks` indicates whether a prompt would appear.
+For the preview contract see [project settings](#openspec-242-project-settings). Inspect `changes`, `notes` and `failures` even for an empty update. The boolean `asks` indicates whether a prompt would appear.
 
-## OpenSpec 2.4.1 project settings
+## OpenSpec 2.4.2 project settings
 
-Use OpenSpec 2.4.1 on Node 22.20.0+. Commit
+Use OpenSpec 2.4.2 on Node 22.20.0+. Commit
 `skillsScope: project` in `openspec/config.yaml` for repository skills
 or select `skillsScope: global` for user skills. Authorized
 `openspec init --scope project` records the project choice. In a config-only
@@ -174,22 +174,22 @@ in the effective store. For quick global configuration reads use
 `openspec config path`, `openspec config list` and `openspec config get <key>`.
 Check the project file separately.
 
-For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. For 2.4.1 read-only readiness, the Supervisor readiness probe accepts a sole `legacy-artifacts` note only with empty changes and failures, global changes absent or empty and all legacy artifacts verified as tracked `.windsurf/workflows/openspec-*.md` pointers to local `skills/.../SKILL.md`. Keep routes intact.
+For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. For 2.4.2 read-only readiness, the Supervisor readiness probe accepts a sole `legacy-artifacts` note only with empty changes and failures, global changes absent or empty and all legacy artifacts verified as tracked `.windsurf/workflows/openspec-*.md` pointers to local `skills/.../SKILL.md`. Keep routes intact.
 
 Verify every workflow against its committed format and matching local skill using bounded, link-free regular files inside the checkout. Other legacy markers, possible command directories or a global Codex prompts directory block the exception. Setup and updates still stop on prompts. Never auto-pass `--force`. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
 
 For read-only [Supervisor readiness](delivery-operations.md#supervisor-readiness),
 the product's missing policy and missing OpenSpec directory independently
 select the external store for minimum and preview checks. Only a verified
-2.4.1 legacy prompt caused solely by tracked Windsurf routes can pass this
+2.4.2 legacy prompt caused solely by tracked Windsurf routes can pass this
 probe. Preserve the routes and all setup approval requirements.
 
-Non-interactive 2.4.1 init and update halt before discarding global edits.
+Non-interactive 2.4.2 init and update halt before discarding global edits.
 Inspect `globalSkills.changes` when present. An `edit` of `edited` or
 `unknown` requires review even with `asks: false`. Preserve the files and
 show the affected paths and overwrite risk. A preview grants no writes.
 
-See the [project configuration example](../docs-lab/customize/project-config.md#set-the-defaults) and the [2.4.1 release](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.4.1).
+See the [project configuration example](../docs-lab/customize/project-config.md#set-the-defaults) and the [2.4.2 release](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.4.2).
 
 ## CLI and release alignment
 
@@ -199,22 +199,22 @@ version mismatch; do not silently upgrade the project's pin. After reviewing and
 authorizing installation into your chosen npm prefix, the pinned npm route is:
 
 ```sh
-npm install --global --ignore-scripts @fission-ai/openspec@2.4.1
+npm install --global --ignore-scripts @fission-ai/openspec@2.4.2
 openspec --version
 ```
 
-The expected CLI version is `2.4.1`. A skill's own `metadata.version` is separate.
+The expected CLI version is `2.4.2`. A skill's own `metadata.version` is separate.
 The upstream Windows install script retries a locked `openspec.exe` for up to
 five seconds. The npm example above skips install scripts, and the Linux
 compatibility probe does not qualify native Windows installation.
-[Upstream 2.4.1 release notes](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.4.1).
-The release is [pinned to commit `288182470c89874d098609396b98ce129ff4d4ab`](https://github.com/Fission-AI/OpenSpec/tree/288182470c89874d098609396b98ce129ff4d4ab/skills).
+[Upstream 2.4.2 release notes](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.4.2).
+The release is [pinned to commit `4f28a56a994ddbcdd647c1639036ab8c8b6d62a6`](https://github.com/Fission-AI/OpenSpec/tree/4f28a56a994ddbcdd647c1639036ab8c8b6d62a6/skills).
 The compatibility probe installs the exact npm tarball from
-[the npm registry](https://registry.npmjs.org/@fission-ai/openspec/-/openspec-2.4.1.tgz)
+[the npm registry](https://registry.npmjs.org/@fission-ai/openspec/-/openspec-2.4.2.tgz)
 after checking this SHA-512 integrity value:
 
 ```text
-sha512-sHQEVw9/o4K4CVLONr8kt2zIAUqruOw8snOz7AS4SdaXuecGLLJgkyO0/GXC5pD6ad2SLltXkm57+Cs4gGlI+A==
+sha512-Ys5uQAjCtEnMUw7PD3EfFNTd666hKZB3Rowby/a1/O4aZe3ACiO2rlYXH88XFn5QBRDbBebT3p5wfkejXYGRTQ==
 ```
 
 In a fresh review
@@ -224,11 +224,11 @@ directory outside this distribution and outside an agent's installed skills:
 # Release source and explicit workflow selection; reuse in the sections below.
 set -eu
 export OPENSPEC_TELEMETRY=0 DISABLE_TELEMETRY=1 DO_NOT_TRACK=1
-OPENSPEC_REF=288182470c89874d098609396b98ce129ff4d4ab
-OPENSPEC_SOURCE="$PWD/openspec-v2.4.1-review"
+OPENSPEC_REF=4f28a56a994ddbcdd647c1639036ab8c8b6d62a6
+OPENSPEC_SOURCE="$PWD/openspec-v2.4.2-review"
 OPENSPEC_WORKFLOW_SKILLS='openspec-explore openspec-propose openspec-update-change openspec-apply-change openspec-sync-specs openspec-archive-change openspec-verify-change'
 OPENSPEC_NATIVE_SKILLS="$OPENSPEC_WORKFLOW_SKILLS"
-git clone --depth 1 --branch "v2.4.1" https://github.com/Fission-AI/OpenSpec.git "$OPENSPEC_SOURCE"
+git clone --depth 1 --branch "v2.4.2" https://github.com/Fission-AI/OpenSpec.git "$OPENSPEC_SOURCE"
 test "$(git -C "$OPENSPEC_SOURCE" rev-parse HEAD)" = "$OPENSPEC_REF"
 git -C "$OPENSPEC_SOURCE" status --short
 for skill in $OPENSPEC_WORKFLOW_SKILLS; do
@@ -236,15 +236,14 @@ for skill in $OPENSPEC_WORKFLOW_SKILLS; do
 done
 ```
 
-Stop if the revision differs or the checkout is dirty. Inspect every listed file,
-not only a preview of `SKILL.md`. At this revision each selected package contains
-exactly one `SKILL.md`, with no support files or symlinks. Preserve complete
-packages if that changes; a bare Markdown URL cannot enumerate arbitrary support
-files. Do not trim files or metadata to evade a scanner or upload restriction.
-For optional native copies or ZIPs of the router, first inspect the complete
-`skills/openspec` package, including its two `references/` files, then add
-`openspec` to `OPENSPEC_NATIVE_SKILLS`. Keep `OPENSPEC_WORKFLOW_SKILLS` at the
-seven single-file workflows for the Hermes URL recipe.
+Stop if the revision differs or the checkout is dirty. Inspect every listed file.
+`openspec-explore` requires `SKILL.md`, `references/create-change.md` and
+`references/project-recovery.md`. The other six workflows each contain only
+`SKILL.md`. Reject links and unexpected files. Preserve complete packages.
+For optional native copies or ZIPs of the router, inspect `skills/openspec`
+including `SKILL.md` and its three references (`answers.md`, `project-config.md`
+and `where-things-stand.md` under `references/`). Then add `openspec` to
+`OPENSPEC_NATIVE_SKILLS`.
 
 Optional discovery through the third-party skills CLI (not installation):
 
@@ -256,7 +255,7 @@ The explicit `skills/` source avoids discovering upstream-maintainer packages
 elsewhere in the checkout. Still select only the seven names above, never
 `--all` or `--skill '*'`. `skills-sh/fission-ai/openspec/<name>` in Hermes and
 `npx skills add Fission-AI/OpenSpec` resolve moving upstream content, not our
-2.4.1 release pin. Directory discovery is neither release compatibility evidence
+2.4.2 release pin. Directory discovery is neither release compatibility evidence
 nor Hermes scanner approval. Optional discovery telemetry is disabled above.
 
 ### What native initialization does
@@ -330,8 +329,8 @@ for existing copies, links, and customizations. Back up and resolve collisions
 outside discovery paths first. Init can replace the selected skill paths.
 For existing projects that only need reviewed skill copies, use the copy
 route below. The
-[pinned CLI reference](https://github.com/Fission-AI/OpenSpec/blob/288182470c89874d098609396b98ce129ff4d4ab/docs/cli.md)
-and [init source](https://github.com/Fission-AI/OpenSpec/blob/288182470c89874d098609396b98ce129ff4d4ab/src/core/init.ts)
+[pinned CLI reference](https://github.com/Fission-AI/OpenSpec/blob/4f28a56a994ddbcdd647c1639036ab8c8b6d62a6/docs/cli.md)
+and [init source](https://github.com/Fission-AI/OpenSpec/blob/4f28a56a994ddbcdd647c1639036ab8c8b6d62a6/src/core/init.ts)
 describe native generation.
 
 ## Hermes: selected profile, scanning and enablement
@@ -363,16 +362,21 @@ needs enablement, not a reinstall. Inspect its loaded path, source revision and
 local edits; a same-name package from another source is a collision, not an
 invitation to overwrite it. Check project/external skill directories too.
 
-For missing skills only, after reviewing the release source above, use the
-commit-qualified URL adapter. This recipe is complete specifically because the
-seven packages at this revision each consist of one file. Set `MISSING_SKILLS`
-to the missing subset; use the full selection only for an empty upstream inventory.
+The raw URL adapter cannot install `openspec-explore`. Require a complete
+package route that scans the entire reviewed `skills/openspec-explore/`
+directory with normal Hermes security scanning. Verify all three files against
+the pinned checkout. If unavailable, incomplete or blocked, stop and report
+the missing prerequisite. Never install Explore from a bare Markdown URL.
+
+Use the commit-qualified URL adapter only for missing single-file workflows.
+Set `MISSING_SKILLS` to the missing subset of the six reviewed names below.
 
 ```sh
-# Fresh upstream inventory only; otherwise replace with the missing subset.
-MISSING_SKILLS="$OPENSPEC_WORKFLOW_SKILLS"
+SINGLE_FILE_SKILLS='openspec-propose openspec-update-change openspec-apply-change openspec-sync-specs openspec-archive-change openspec-verify-change'
+# Use the full list only when all six are missing.
+MISSING_SKILLS="$SINGLE_FILE_SKILLS"
 for skill in $MISSING_SKILLS; do
-  case " $OPENSPEC_WORKFLOW_SKILLS " in *" $skill "*) ;; *) exit 1 ;; esac
+  case " $SINGLE_FILE_SKILLS " in *" $skill "*) ;; *) exit 1 ;; esac
   source_url="https://raw.githubusercontent.com/Fission-AI/OpenSpec/$OPENSPEC_REF/skills/$skill/SKILL.md"
   hermes -p "$PROFILE" skills inspect "$source_url" || exit 1
   hermes -p "$PROFILE" skills install "$source_url" --category software-development || exit 1
@@ -483,7 +487,7 @@ skills use `/openspec-propose`; do not use that write workflow as an installatio
 smoke test. Ask instead: “Read the installed OpenSpec skill instructions and
 report their paths and prerequisites. Do not create, edit, apply or archive.”
 
-The host needs local OpenSpec 2.4.1 through its npm package on Node 22.20.0+,
+The host needs local OpenSpec 2.4.2 through its npm package on Node 22.20.0+,
 Git, project tools and repository permissions. A local directory copy is not a
 Claude account upload and does not
 sync back to the account. Avoid a second account/plugin/directory copy of the
@@ -529,7 +533,7 @@ this packaging step, choose a new output directory outside the source checkout:
 ```sh
 # Local ZIP preparation only; does not upload or install anything.
 export OPENSPEC_SOURCE OPENSPEC_NATIVE_SKILLS
-OPENSPEC_ZIPS="$PWD/openspec-v2.4.1-zips"
+OPENSPEC_ZIPS="$PWD/openspec-v2.4.2-zips"
 export OPENSPEC_ZIPS
 python3 - <<'PY'
 import os
@@ -620,7 +624,7 @@ Updates belong to the route that installed the copy:
   `hermes -p "$PROFILE" skills check <skill-name>`, then explicitly authorize
   `hermes -p "$PROFILE" skills update <skill-name>` after review. A commit-qualified
   URL stays on that commit; update does not choose a newer release. Moving
-  skills.sh sources can advance independently of CLI 2.4.1. Preserve edits and
+  skills.sh sources can advance independently of CLI 2.4.2. Preserve edits and
   registrations before an operator-reviewed source migration; never force it.
 - **Native copies above:** there is no updater registration. Review a new matching
   source revision, back up existing packages outside discovery paths, resolve
@@ -631,7 +635,7 @@ Updates belong to the route that installed the copy:
   Do not assume `skills update` preserves a release pin or manages manual copies.
   See the [skills CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md).
 - **Generated skills:** Review the new release and its generation in scratch.
-  In 2.4.1, project-scoped `openspec update` repairs project packages and
+  In 2.4.2, project-scoped `openspec update` repairs project packages and
   router references without refreshing global `~/.agents/skills`. Update
   global packages from a separate global-scoped context. Review
   `openspec update --dry-run --json` and obtain authority for any affected
@@ -687,7 +691,7 @@ real-profile modification, scanner bypass or account-installation authority.
 ## Optional Intent-Driven schema
 
 Downstream projects can review and pin the external Intent-Driven schema
-version 1 for OpenSpec 2.4.1. Under a project setup grant, copy its complete
+version 1 for OpenSpec 2.4.2. Under a project setup grant, copy its complete
 schema directory into the adopting project's `openspec/schemas/` and run
 `openspec schema validate intent-driven`. Use the paired delivery and reviewer
 versions above for staged custody and packet verification.

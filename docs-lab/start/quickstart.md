@@ -17,7 +17,7 @@ flowchart TD
 
 ## Check the host
 
-From the workspace parent, check versions without changing project files. Use Node 22.20.0 or newer, Git and OpenSpec 2.4.1. If a tool is missing, follow [environment preparation](environment-preparation.md) first. Installing `@fission-ai/openspec@2.4.1` globally changes the npm prefix and executable links.
+From the workspace parent, check versions without changing project files. Use Node 22.20.0 or newer, Git and OpenSpec 2.4.2. If a tool is missing, follow [environment preparation](environment-preparation.md) first. Installing `@fission-ai/openspec@2.4.2` globally changes the npm prefix and executable links.
 
 ```sh
 cd /work

@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.29.2
+version: 1.29.3
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -83,7 +83,7 @@ detached gate snapshot in cache and seal its evidence in state. See
   Read [Git environment](references/workspace.md#git-environment) for the child
   allowlist, trusted configuration selectors and native-platform acceptance limits.
 - Review CLI/native workflows separately. Installation and host execution are external.
-- With the optional OpenSpec 2.4.1 router, apply the adopting
+- With the optional OpenSpec 2.4.2 router, apply the adopting
   project's naming, charter review and frozen approval requirements at each
   routed step. Stop dependent steps when a required workflow skill is missing.
   Router chaining and opt-in `auto` or `suggest` Lifecycle Actions grant no
@@ -100,9 +100,9 @@ detached gate snapshot in cache and seal its evidence in state. See
   and the path before authorized `openspec store bind` or `openspec store unbind`.
   Stop on broken store configuration. The Driver alone writes Git and the
   repository's native `tasks.md`, the sole task authority.
-- Respect 2.4.1 `skillsScope` and store `operations`. Inspect
+- Respect 2.4.2 `skillsScope` and store `operations`. Inspect
   `openspec update --dry-run --json`. Stop on `asks: true`, invalid data,
-  failures or edited/unknown global files. For 2.4.1 read-only readiness,
+  failures or edited/unknown global files. For 2.4.2 read-only readiness,
   the Supervisor readiness probe accepts a sole `legacy-artifacts` note only
   with empty changes and failures, global changes absent or empty and all
   legacy artifacts verified as tracked `.windsurf/workflows/openspec-*.md`
