@@ -1,8 +1,8 @@
 # Delivery policy and planning identity
 
-## OpenSpec 2.4.1 project settings
+## OpenSpec 2.4.2 project settings
 
-Use OpenSpec 2.4.1 on Node 22.20.0+. Commit
+Use OpenSpec 2.4.2 on Node 22.20.0+. Commit
 `skillsScope: project` in `openspec/config.yaml` for repository skills
 or select `skillsScope: global` for user skills. Authorized
 `openspec init --scope project` records the project choice. In a config-only
@@ -14,11 +14,11 @@ in the effective store. For quick global configuration reads use
 `openspec config path`, `openspec config list` and `openspec config get <key>`.
 Check the project file separately.
 
-For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. For 2.4.1 read-only readiness, the Supervisor readiness probe accepts a sole `legacy-artifacts` note only with empty changes and failures, global changes absent or empty and all legacy artifacts verified as tracked `.windsurf/workflows/openspec-*.md` pointers to local `skills/.../SKILL.md`. Keep routes intact.
+For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. For 2.4.2 read-only readiness, the Supervisor readiness probe accepts a sole `legacy-artifacts` note only with empty changes and failures, global changes absent or empty and all legacy artifacts verified as tracked `.windsurf/workflows/openspec-*.md` pointers to local `skills/.../SKILL.md`. Keep routes intact.
 
 Verify every workflow against its committed format and matching local skill using bounded, link-free regular files inside the checkout. Other legacy markers, possible command directories or a global Codex prompts directory block the exception. Setup and updates still stop on prompts. Never auto-pass `--force`. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
 
-Non-interactive 2.4.1 init and update halt before discarding global edits.
+Non-interactive 2.4.2 init and update halt before discarding global edits.
 Inspect `globalSkills.changes` when present. An `edit` of `edited` or
 `unknown` requires review even with `asks: false`. Preserve the files and
 show the affected paths and overwrite risk. A preview grants no writes.

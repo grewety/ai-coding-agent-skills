@@ -6,16 +6,16 @@ Follow the adopting project's policy for planning, local delivery and protected 
 
 ## Supervisor OpenSpec admission
 
-At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.1 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
+At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.2 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
 
 Offline probes set `OPENSPEC_NO_UPDATE_CHECK=1`. A legacy `--version` result alone cannot establish origin. The Supervisor reads `config list --json` and `workset list --json` locally without opening a session. An optional `worksetRoots` list supplies canonical directories or identity records with path, device, inode and uid. When configured, members must match those roots exactly. Reject aliases, changed identities and overlaps with primary product checkouts, linked worktrees or external stores. Share only the blocker, never the member list. The delivery opener still requires its own approved role pins.
 
-Use one standalone line in the product root AGENTS.md, for example `<!-- openspec-minimum: 2.5.0 -->`. Start the HTML comment at column zero outside fenced code blocks. The probe ignores prose and inline, indented or fenced examples. Match the exact lowercase spelling, spaces and delimiters. Each decimal component has one to eight digits without leading zeros. Duplicate, malformed, prerelease and build suffixes block admission. Compare numeric triples and never lower the 2.4.1 floor. In the absence of a marker, the delivery-mode declaration or an OpenSpec config in the project or bound store selects the baseline.
+Use one standalone line in the product root AGENTS.md, for example `<!-- openspec-minimum: 2.5.0 -->`. Start the HTML comment at column zero outside fenced code blocks. The probe ignores prose and inline, indented or fenced examples. Match the exact lowercase spelling, spaces and delimiters. Each decimal component has one to eight digits without leading zeros. Duplicate, malformed, prerelease and build suffixes block admission. Compare numeric triples and never lower the 2.4.2 floor. In the absence of a marker, the delivery-mode declaration or an OpenSpec config in the project or bound store selects the baseline.
 
-| 2.4.1 capability | Decision |
+| 2.4.2 capability | Decision |
 | --- | --- |
 | store, doctor, context, preset, lifecycle, skillsScope, operations, config inspection, status, instructions, show and strict validation | Keep existing scoped workflow and grant checks. |
-| version --json, install, workset | Verify the first executable offline. Operator-approved `openspec install 2.4.1` installs the standalone CLI. Keep npm and standalone PATH order explicit. Personal create/list/open/remove operations confer no authority. |
+| version --json, install, workset | Verify the first executable offline. Operator-approved `openspec install 2.4.2` installs the standalone CLI. Keep npm and standalone PATH order explicit. Personal create/list/open/remove operations confer no authority. |
 | schemas, templates, schema editing, change/spec aliases, completion and global config writes | Defer dedicated adapters. Native inspection suffices and host mutations need separate authority. |
 
 Only explicit `env-probe --online` requests registry visibility via `openspec version --json --check`. The update result cannot change a pin. Keep Node for repository scripts. Review the offline update preview locally and resolve drift before retrying.
@@ -51,7 +51,7 @@ already keep older records leave those records in place.
 OpenSpec's own CLI and native workflows remain a separate prerequisite. Follow
 [Install the upstream OpenSpec prerequisites](openspec-installation.md) for the
 authoritative seven-skill inventory, host-specific installation/enablement and
-loading checks. This repository does not vendor them. Use OpenSpec 2.4.1 through
+loading checks. This repository does not vendor them. Use OpenSpec 2.4.2 through
 its npm package on Node 22.20.0+, with Git. Review upstream packages before
 executing them. Verification is
 a mandatory setup skill but an advisory workflow: `/openspec-verify-change` for
@@ -961,10 +961,10 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.29.2 and `openspec-next` 0.11.4 in
-`openspec-development` 1.29.2, and core skill 0.38.26 in
-`autonomous-orchestration` 1.28.26. The `delivery-operations` bundle is 1.41.0,
-Supervisor is 1.25.0, and wiki sync is 1.33.0. Claim-enabled wiki projects use
+Current source versions are delivery 1.29.3 and `openspec-next` 0.11.5 in
+`openspec-development` 1.29.3, and core skill 0.38.26 in
+`autonomous-orchestration` 1.28.26. The `delivery-operations` bundle is 1.41.1,
+Supervisor is 1.25.1, and wiki sync is 1.33.1. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)
 before publication. OpenSpec task and phase authority retain their own gates.
 The [wiki bootstrap and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki)
@@ -1032,8 +1032,8 @@ of the exact candidate. Do not replace retained failures with prototype results.
 Local authority is defined above, not attributed to upstream:
 
 - [OpenSpec skill actions by host](#lifecycle-picture) for the direct-directory Claude Code and Hermes routes and Codex skill mentions.
-- [OpenSpec verification skill](https://github.com/Fission-AI/OpenSpec/blob/288182470c89874d098609396b98ce129ff4d4ab/skills/openspec-verify-change/SKILL.md)
-- [OpenSpec configuration](https://github.com/Fission-AI/OpenSpec/blob/288182470c89874d098609396b98ce129ff4d4ab/docs/customization.md)
+- [OpenSpec verification skill](https://github.com/Fission-AI/OpenSpec/blob/4f28a56a994ddbcdd647c1639036ab8c8b6d62a6/skills/openspec-verify-change/SKILL.md)
+- [OpenSpec configuration](https://github.com/Fission-AI/OpenSpec/blob/4f28a56a994ddbcdd647c1639036ab8c8b6d62a6/docs/customization.md)
 
 ## Exact revision gate bundles
 

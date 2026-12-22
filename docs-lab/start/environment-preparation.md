@@ -19,12 +19,12 @@ Run these checks inside the shell and sandbox your agent will actually use.
 
 The Supervisor host needs a verified npm or standalone installation meeting the project minimum. Check `openspec version --json` and [admit the wave](../guides/release-train-supervision.md#admit-a-wave) only after skill and workset checks pass.
 
-Use the adopting project’s exact OpenSpec 2.4.1+ release. This distribution pins 2.4.1. If installation is authorized, the npm command below writes to your global prefix. The other lines only report versions.
+Use the adopting project’s exact OpenSpec 2.4.2+ release. This distribution pins 2.4.2. If installation is authorized, the npm command below writes to your global prefix. The other lines only report versions.
 
 ```sh
 node --version
 git --version
-npm install --global --ignore-scripts @fission-ai/openspec@2.4.1
+npm install --global --ignore-scripts @fission-ai/openspec@2.4.2
 openspec --version
 ```
 
@@ -35,7 +35,7 @@ Run `codex --version` or `claude --version` for the installed client. In a dispo
 Copy this into a private agent session. Substitute the host and roots you actually use. A package download or live check requires its own permission.
 
 ```text
-Start read-only in /work. Check Node, npm, Git, OpenSpec 2.4.1 and Codex versions. Inspect installed skills and duplicates. Verify /work/acme-notes and the proposed sibling /work/delivery-wiki are disjoint. Do not fetch, install or write yet.
+Start read-only in /work. Check Node, npm, Git, OpenSpec 2.4.2 and Codex versions. Inspect installed skills and duplicates. Verify /work/acme-notes and the proposed sibling /work/delivery-wiki are disjoint. Do not fetch, install or write yet.
 Show each root, file list and effect separately. Plan missing host tools, then complete personal skill packages, then project initialization. Use --dry-run where supported, otherwise show a proposed diff. For updates inspect openspec update --dry-run --json and stop on asks, failures or unknown files.
 After download approval preview npx @grewety/delivery-wiki init ./delivery-wiki --dry-run from /work. For an existing vault inspect its local runtime and preview project-add --dry-run instead. Require explicit approval for each write, including creation of _meta/local.md. Keep vault and product permissions separate.
 Before editing a private note in either checkout verify .gitignore with git check-ignore --quiet -- _meta/local.md and require git ls-files --stage -- _meta/local.md to succeed with no output. Stop on links or drift. Preserve existing bindings and show the private diff without secrets. Recheck after setup. Do not commit or dispatch.

@@ -54,7 +54,7 @@ An authorized local refresh uses checkout bytes. For a registered Hermes copy, `
 
 ## Add upstream workflows
 
-For OpenSpec 2.4.1 the default Core profile produces six workflows and the router. To include verification, review the [upstream installation guide](https://github.com/grewety/ai-coding-agent-skills/blob/main/docs/openspec-installation.md) and select a custom profile with `explore`, `propose`, `update`, `apply`, `sync`, `archive` and `verify` before initialization. With separate approval, `openspec config profile` from the product root changes the user’s OpenSpec settings.
+For OpenSpec 2.4.2 the default Core profile produces six workflows and the router. To include verification, review the [upstream installation guide](https://github.com/grewety/ai-coding-agent-skills/blob/main/docs/openspec-installation.md) and select a custom profile with `explore`, `propose`, `update`, `apply`, `sync`, `archive` and `verify` before initialization. With separate approval, `openspec config profile` from the product root changes the user’s OpenSpec settings.
 
 For a new adopting project with permission to write project configuration, run `openspec init --scope project --tools codex` from its root. Substitute your CLI’s tool ID from `openspec init --help`. Skip initialization on a [foreign fork](../multi-repo/zero-footprint-fork-contributions.md).
 
@@ -68,6 +68,6 @@ From the parent of a new vault, `npx @grewety/delivery-wiki init ./delivery-wiki
 
 ## Check the executable and roles
 
-Run `openspec --version` on the execution host. The upstream `openspec install 2.4.1` command installs the standalone executable. Omitting the version selects the latest release. This changes the host and requires separate permission. Keep Node 22.20.0+ available for the distribution scripts even with a standalone CLI.
+Run `openspec --version` on the execution host. The upstream `openspec install 2.4.2` command installs the standalone executable. Omitting the version selects the latest release. This changes the host and requires separate permission. Keep Node 22.20.0+ available for the distribution scripts even with a standalone CLI.
 
 Use [client detection and role setup](../customize/reviewer-and-worker-backends.md#choose-roles) for `detect-agents.mjs` and `setup.mjs`. Verify required capabilities separately before enabling a role.

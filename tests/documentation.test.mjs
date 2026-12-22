@@ -14,6 +14,17 @@ import { execFixtureSync } from "./test-shards.mjs";
 import "./harness-manifests.mjs";
 import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
+test("Hermes URL installs exclude the multi-file Explore package", async () => {
+  const guide = await readFile(new URL("../docs/openspec-installation.md", import.meta.url), "utf8");
+  const names = key => guide.match(new RegExp("^" + key + "='([^']+)'", "m"))[1].split(" ");
+  const workflows = names("OPENSPEC_WORKFLOW_SKILLS");
+  assert.equal(workflows.length, 7);
+  assert.ok(workflows.includes("openspec-explore"));
+  assert.deepEqual(names("SINGLE_FILE_SKILLS"), workflows.filter(name => name !== "openspec-explore"));
+  assert.ok(guide.includes('case " $SINGLE_FILE_SKILLS " in'));
+  for (const file of ["create-change.md", "project-recovery.md"]) assert.ok(guide.includes("references/" + file));
+});
+
 test("customized vault migration uses a separately confirmed managed replacement", async () => {
   const guide = await readFile(new URL("../skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md", import.meta.url), "utf8");
   const upgrade = guide.split("## Upgrade a customized vault")[1].split("\n## ")[0];
@@ -587,8 +598,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.41\.0/);
-      assert.match(source, /Supervisor is 1\.25\.0/);
+      assert.match(source, /1\.41\.1/);
+      assert.match(source, /Supervisor is 1\.25\.1/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

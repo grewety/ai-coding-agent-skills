@@ -12,7 +12,7 @@ scripts before enabling; do not use another client to evade an unresolved securi
 
 This guide covers nine packages from this catalog. Before running the OpenSpec workflow, complete
 the [separate OpenSpec prerequisite setup](openspec-installation.md) for CLI
-2.4.1, Node 22.20.0+ for the OpenSpec npm package, Git and the seven required
+2.4.2, Node 22.20.0+ for the OpenSpec npm package, Git and the seven required
 upstream workflows. [Presets and dedicated stores](openspec-installation.md#optional-presets-and-dedicated-checkouts)
 remain optional. The guide's
 [account upload section](openspec-installation.md#claude-desktop-account-uploads-and-cowork)
@@ -189,8 +189,8 @@ disposable detached checkouts use the cache root. Installation and account sync
 leave these project locations to the operator.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-The source catalog's `openspec-development` 1.29.2 includes `openspec-delivery`
-1.29.2 with its shared `scripts/git-environment.mjs` and
+The source catalog's `openspec-development` 1.29.3 includes `openspec-delivery`
+1.29.3 with its shared `scripts/git-environment.mjs` and
 `references/workspace.md#git-environment` for the Git guard/workspace helpers. Also preserve
 `references/integration.md#lossless-evidence-retention`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
@@ -201,8 +201,8 @@ capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
 `autonomous-orchestration` is 1.28.26 (core skill 0.38.26) and `openspec-next` is
-0.11.4. The current source version of `delivery-operations` is 1.41.0, wiki sync is
-1.33.0, and Supervisor is 1.25.0. Check the public marketplace and downloads for published versions.
+0.11.5. The current source version of `delivery-operations` is 1.41.1, wiki sync is
+1.33.1, and Supervisor is 1.25.1. Check the public marketplace and downloads for published versions.
 
 Installing the bundle leaves [exceptional evaluation](delivery-operations.md#exceptional-evaluation) disabled until an independent operator provisions and qualifies the host and signs a single-use grant.
 The wiki skill's [workspace setup playbook](delivery-operations.md#bootstrap-a-new-delivery-wiki)

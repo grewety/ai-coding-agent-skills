@@ -637,8 +637,9 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
   const { envProbe, renderOverview } = await loadWiki("wiki-env-probe");
   for (const [platform, binary, version, ready] of [["linux", "openspec", "2.3.9", false],
     ["linux", "openspec", "2.4.0", false], ["linux", "openspec", "2.5.0", true],
-    ["win32", "openspec.exe", "2.4.1", true], ["win32", "openspec.cmd", "3.0.0", true],
-    ["darwin", "openspec", "2.4.1-beta", false]]) {
+    ["linux", "openspec", "2.4.1", false], ["linux", "openspec", "2.4.2", true],
+    ["win32", "openspec.exe", "2.4.2", true], ["win32", "openspec.cmd", "3.0.0", true],
+    ["darwin", "openspec", "2.4.2-beta", false]]) {
     const paths = platform === "win32" ? path.win32 : path.posix;
     const bin = paths.resolve(platform === "win32" ? "C:/fixture" : "/fixture");
     const file = paths.join(bin, binary);
@@ -1310,7 +1311,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.33.0");
+  assert.equal(upgraded.recorded.skill_version, "1.33.1");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });

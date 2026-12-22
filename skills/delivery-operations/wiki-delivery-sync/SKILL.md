@@ -1,14 +1,14 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.33.0
+version: 1.33.1
 ---
 
 # Maintain a Markdown delivery wiki
 
-Respect OpenSpec 2.4.1 `skillsScope` during setup. For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
+Respect OpenSpec 2.4.2 `skillsScope` during setup. For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
 
-For read-only Supervisor readiness, missing product `AGENTS.md` selects the verified store's minimum. Missing product `openspec/` independently selects the store for the preview. Only the 2.4.1 probe may accept a sole `legacy-artifacts` prompt after verifying committed Windsurf routes to local skills and excluding other artifacts, failures and local or global changes. Preserve routes and stop setup on prompts.
+For read-only Supervisor readiness, missing product `AGENTS.md` selects the verified store's minimum. Missing product `openspec/` independently selects the store for the preview. Only the 2.4.2 probe may accept a sole `legacy-artifacts` prompt after verifying committed Windsurf routes to local skills and excluding other artifacts, failures and local or global changes. Preserve routes and stop setup on prompts.
 
 Use plain Markdown links and one authorized writer for affected vault records. The adopting project's instructions and OpenSpec records govern scope, tasks, evidence and authority. A wiki lane, a pointer, or installation grants no authority to edit either root, run delivery or write to GitHub.
 

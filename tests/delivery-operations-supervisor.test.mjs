@@ -205,7 +205,7 @@ async function checkReadinessRoots(supervisorReadiness, base) {
   await put("openspec/config.yaml", "schema: spec-driven\n");
   const pin = "<!-- openspec-minimum: 2.5.0 -->";
   const calls = [];
-  const probe = (preview = {}, version = "2.4.1", root = product) =>
+  const probe = (preview = {}, version = "2.4.2", root = product) =>
     supervisorReadiness(root, offlineOpenSpec(base, { calls, preview, version }), store);
   const windows = process.platform === "win32";
   const policy = path.join(store, "AGENTS.md");
@@ -265,9 +265,11 @@ async function checkReadinessRoots(supervisorReadiness, base) {
   gitIn(store, "add", ".");
   commitFixture(store);
   assert.equal(probe(legacy).status, "ok");
+  assert.equal(probe({}, "2.4.1").status, "fail");
+  assert.equal(probe(legacy, "2.4.3").status, "fail");
   assert.equal(probe(legacy, "2.5.0").status, "fail");
   assert.equal(probe({ ...legacy, globalSkills: null }).status, "fail");
-  assert.equal(probe({ ...legacy, globalSkills: { changes: [] } }, "2.4.1", store).status, "ok");
+  assert.equal(probe({ ...legacy, globalSkills: { changes: [] } }, "2.4.2", store).status, "ok");
   for (const drift of [{ changes: [1] }, { failures: [1] }, { globalSkills: { changes: [1] } },
     { notes: [] }, { notes: [...legacy.notes, { code: "other" }] }]) {
     assert.equal(probe({ ...legacy, ...drift }).status, "fail");
@@ -340,7 +342,7 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
     assert.equal(calls.length, 0);
     await write(root, "AGENTS.md", examples + "\n" + marker);
     assert.match(supervisorReadiness(root, { env: {} }).message, /missing/);
-    const outdated = check({ version: "2.4.1" });
+    const outdated = check({ version: "2.4.2" });
     assert.equal(outdated.status, "fail");
     assert.match(outdated.message, /2.5.0/);
     assert.equal(check({ version: "2.10.0" }).status, "ok");
@@ -1420,7 +1422,7 @@ fixtureTest("serialized publication rebase reconciles a companion and invalidate
 const waveArchiveCli = process.env.OPENSPEC_WAVE_TEST_CLI;
 
 fixtureTest("native wave archive preserves two members and promotes current specs in scratch", {
-  skip: waveArchiveCli ? false : "set OPENSPEC_WAVE_TEST_CLI to the pinned OpenSpec 2.4.1 JavaScript entrypoint",
+  skip: waveArchiveCli ? false : "set OPENSPEC_WAVE_TEST_CLI to the pinned OpenSpec 2.4.2 JavaScript entrypoint",
 }, async t => {
   assert.ok(path.isAbsolute(waveArchiveCli), "use an absolute CLI entrypoint");
   const repo = await scratch(t);
@@ -1430,7 +1432,7 @@ fixtureTest("native wave archive preserves two members and promotes current spec
     cwd: repo,
     env: { ...process.env, HOME: profile, USERPROFILE: profile, XDG_CONFIG_HOME: profile, DO_NOT_TRACK: "1" },
   });
-  assert.equal(cli("--version"), "2.4.1");
+  assert.equal(cli("--version"), "2.4.2");
   const { stampPromotedSpecs, verifyRecordOnlyClosure } = await import(new URL(
     "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs", import.meta.url));
   gitIn(repo, "init", "-qb", "main");
