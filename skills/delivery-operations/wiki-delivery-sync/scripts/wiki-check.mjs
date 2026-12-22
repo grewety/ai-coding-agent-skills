@@ -639,8 +639,9 @@ function inspectLocalIntake(root, project, data, body, options) {
 
 const scalarBriefFields = [
   "type", "title", "project", "slug", "change_id", "lane", "owner", "status", "stage", "gate", "track",
-  "priority", "priority_class", "urgent", "scope_paths", "scope_specs", "depends_on", "next_action",
-  "updated", "worktree_head", "worktree_branch", "github_issue", "upstream_pr", "contributed_commit",
+  "priority", "priority_class", "classification", "urgent", "scope_paths", "scope_specs", "depends_on", "next_action",
+  "updated", "worktree_head", "worktree_branch", "branch", "head_branch", "head_repository", "pr_head",
+  "github_issue", "prs", "upstream_pr", "contributed_commit", "superseded_by",
   "contributed_date", "shipped_commit", "shipped_date", "receipt_sha256", "summary", "signal_key",
   "drift_key", "roi_result", "fixes_main_ci", "intake_origin", "source_ref", "source_issue_sha256",
   "evidence_sha256", "analysis_sha256", "reviewed_outcome", "review_revoked", "reviewer",

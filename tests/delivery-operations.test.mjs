@@ -1981,21 +1981,23 @@ fixtureTest("portable wiki frontmatter rejects duplicate identity keys", async t
     const file = "projects/wiki/briefs/later/" + id + ".md";
     const brief = ["---", "type: brief", "project: wiki", "slug: metric", "change_id: " + id,
       "github_issue: null", "lane: later", "status: brief", "track: loop-improvement",
-      "tags:", "  - one", "aliases:", "  - metric", "trusted_approvers:", "  - alice:12",
+      "prs: [12]", "tags:", "  - one", "aliases:", "  - metric", "trusted_approvers:", "  - alice:12",
       "updated: " + new Date().toISOString().slice(0, 10), "roi_metric: " + JSON.stringify(metric), "---", "# Metric"].join("\n");
     await write(vault, file, brief);
+    assert.equal(parseFrontmatter(brief).data.prs, "[12]");
     assert.deepEqual(JSON.parse(parseFrontmatter(brief).data.roi_metric), metric);
     const check = (...args) => run(process.execPath, [path.join(vault, "scripts/wiki-check.mjs"), "--root", vault, ...args]);
     assert.deepEqual(checkVault(vault), []);
     for (const flags of [[], ["--strict"]]) assert.match(check(...flags), /wiki-check ok/);
     assert.equal(parseTrustedApprovers(parseFrontmatter(valid).data).get(12), "alice");
     assert.equal(parseFrontmatter("---\ntags: [a, b]\n---").data.tags, "[a, b]");
-    const scalarFields = ["scope_paths", "scope_specs", "depends_on", "owner", "signal_key"];
+    const scalarFields = ["scope_paths", "scope_specs", "depends_on", "owner", "signal_key", "prs",
+      "classification", "head_branch", "head_repository", "pr_head", "branch", "superseded_by"];
     const lists = scalarFields.map(key => key + ":\n  - example").join("\n");
-    await write(vault, file, brief.replace("type: brief", "type: brief\n" + lists));
+    await write(vault, file, brief.replace("prs: [12]", lists));
     const issues = checkVault(vault).filter(row => row.file === file && row.severity === "fail");
     for (const key of scalarFields) {
-      assert.ok(issues.some(row => row.rule === "brief-scalar" && row.message.includes(key)), key);
+      assert.ok(issues.some(row => row.rule === "brief-scalar" && row.message.startsWith(key + " ")), key);
     }
     const bad = ["Fix: secret", "value # secret", "# secret", "&anchor bad", "*alias", "!tag bad",
       "- list", "? key", "|", ">", "@bad", ",bad", "'bad", '"bad\\q"', '"ok" junk', "'ok' # secret",
