@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.40.4, wiki sync
-  is 1.32.3, and Supervisor is 1.24.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.41.0, wiki sync
+  is 1.33.0, and Supervisor is 1.25.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -343,6 +343,13 @@ advisory card. With an eligible target, reply `1` for the planner's recommendati
 wave even when an excluded brief overlaps one of its members. If the planner
 reports sequential mode, the card includes its reason and blockers. With an
 empty or all-blocked Next lane, only inspection is available.
+
+Copy the request for the chosen option from the card or its JSON `prompt`
+field. The [Supervisor protocol](../skills/delivery-operations/release-train-supervisor/references/dispatch.md)
+covers monitoring and escalation. Each request uses verified IDs and requires
+a passing overlap check against active Now work. Unverified choices show
+blockers. Older vaults without runbooks/supervisor-dispatch.md use the skill
+directly. Pasting a request authorizes no launch, writes or spend.
 
 The planner checks prerequisites and compares scope using the project's
 overlap and companion rules. It ranks eligible loop improvements before regular
@@ -757,7 +764,11 @@ After capture, an operator can request [isolated requirements analysis](../skill
    instructions and get write authorization for each affected root.
    Adapt the [vault](../skills/delivery-operations/wiki-delivery-sync/templates/vault-agents.md)
    and [repository](../skills/delivery-operations/wiki-delivery-sync/templates/repository-agents.md)
-   contributor templates to their respective `AGENTS.md` files. Use the
+   contributor templates to their respective `AGENTS.md` files. Preview the
+   vault boot table together with runbooks/agent-dispatch-contract.md,
+   runbooks/supervisor-dispatch.md and runbooks/pitfalls.md. Confirm before
+   adding missing pages and preserve local overrides. Direct people to
+   concepts/delivery.md through the README. Use the
    adopting vault's stable `TRAIN.md` resume line when its checker requires one.
    New project guidance points to the explicit train entrypoint. Installing
    the skill update leaves existing vault notes in place.

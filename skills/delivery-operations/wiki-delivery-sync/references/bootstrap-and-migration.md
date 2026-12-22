@@ -190,17 +190,29 @@ the lock and reconcile all paths against the backup before retrying. Run
    conflicts. Hashes identify differences. Use retained history for a textual
    comparison when available. Resolve invalid records, unsafe paths, unowned
    runtime and hash conflicts before applying anything.
-2. For the default manual route, if runtime replacements are listed, generate a clean comparison vault in
-   a scratch Git root using the installed package and the bootstrap preview.
-   Review runtime scripts, both hooks and `scripts/runtime-manifest.json`
-   as one inventory. Preview the precise vault edits and obtain confirmation
-   before a manual merge. Verify current source and target hashes immediately
-   before editing and stop if either changed. Preserve custom runtime edits
-   until reconciled, keep the hook executable where applicable, and leave
-   starter documents, briefs, decisions, projects and private bindings alone.
-   Portable scaffold refuses replacements when it cannot guarantee a
-   conditional write.
-3. Rerun the dry-run after reconciliation. For a known baseline with the
+2. For verified managed files, including upgrades from 1.8.0 to 1.32.0+,
+   back up the vault and use the newer installed CLI. Preview and review
+   scripts, both hooks and `scripts/runtime-manifest.json` together. Never
+   copy or merge runtime files by hand. Stop on ownership conflicts or local
+   edits. Preserve the edits and obtain a fresh preview after reconciliation.
+
+   ```sh
+   delivery-wiki upgrade --replace-runtime --root "$VAULT_ROOT" --dry-run
+   ```
+
+   Only after approval of that exact replacement inventory, use its preview ID.
+   This writes managed files and updates recorded provenance.
+
+   ```sh
+   delivery-wiki upgrade --replace-runtime --root "$VAULT_ROOT" --confirm --preview-id "$PREVIEW_ID"
+   ```
+
+   Both upgrade modes preserve user documents, including concepts/ and
+   `## Local Overrides` in runbooks/supervisor-dispatch.md. Preview new
+   runbooks and the AGENTS.md boot table separately against your vault.
+   Add them together only with consent. Older vaults can use the
+   release-train-supervisor skill directly.
+3. Rerun the ordinary dry-run after replacement. For a known baseline with the
    verified candidate runtime in place, confirm that preview's `recordPath`
    and use its `previewId` for the apply:
 
@@ -228,7 +240,8 @@ the lock and reconcile all paths against the backup before retrying. Run
    as preserved. Pass `--acknowledge-customizations` only with that acknowledgment.
    Stop on cancellation. The record establishes candidate identity. Historical
    creation bytes may be unknown.
-5. Verify the resulting baseline and vault data, and review the exact Git diff
+5. Run the offline checks below and a read-only `wave-plan --emit-prompt`.
+   Verify the resulting baseline and vault data, and review the exact Git diff
    before any separately authorized commit. Baseline records under
    `_meta/baseline/` are tracked metadata with portable paths and hashes. The
    runtime ownership manifest remains separate.

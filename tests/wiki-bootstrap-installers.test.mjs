@@ -172,8 +172,42 @@ async function referenceVault(target, env) {
   return inventory(target);
 }
 
+const privatePin = /(?<![\w\\])[a-z]:[\\/][\w.-]+[\\/]|\/(?:home|Users)\/[\w.-]+\/|\b(?:username|user_name|model|parallel_companions)["']?\s*(?::\s*(?!null\b|\s)["']?|=\s*["'])\s*\[?["']?[\w.-]+|\b(?:gpt-\d|claude-(?:opus|sonnet|haiku)-\d)/i;
+
+function verifyAgentFiles(files) {
+  for (const [file, limit] of [["AGENTS.md", 2048], ["runbooks/agent-dispatch-contract.md", 2048],
+    ["runbooks/supervisor-dispatch.md", 1024]]) {
+    const bytes = files[path.normalize(file)];
+    assert.ok(bytes?.length > 0 && bytes.length <= limit, file);
+  }
+  assert.match(files["AGENTS.md"].toString(), /\| Task \| Read first \|[\s\S]*runbooks\/agent-dispatch-contract\.md/);
+  assert.match(files[path.normalize("runbooks/supervisor-dispatch.md")].toString(), /release-train-supervisor[\s\S]*## Local Overrides/);
+  assert.ok(files[path.normalize("runbooks/pitfalls.md")]);
+  assert.match(files["README.md"].toString(), /concepts\/delivery\.md/);
+  assert.ok(files[path.normalize("concepts/delivery.md")]);
+  for (const [name, bytes] of Object.entries(files)) assert.doesNotMatch(bytes.toString(), privatePin, name);
+}
+
+test("portable agent instructions keep human guides separate and reject private pins", async () => {
+  for (const example of [path.posix.join("/", "home", "localuser", "vault"),
+    path.win32.join("C:", "Users", "localuser", "vault"), "username: example",
+    "model: custom", "gpt-9", "parallel_companions: README.md"]) assert.match(example, privatePin);
+  const files = starterFiles();
+  verifyAgentFiles(Object.fromEntries(Object.entries(files).map(([name, bytes]) => [path.normalize(name), bytes])));
+  const templates = await inventory(path.join(root, skillPath, "templates"));
+  for (const [name, bytes] of Object.entries(templates)) assert.doesNotMatch(bytes.toString(), privatePin, name);
+  const table = files["AGENTS.md"].toString().split("\n\n")[1];
+  assert.ok(templates["vault-agents.md"].toString().replaceAll("\r", "").includes(table));
+  for (const [, target] of table.matchAll(/\]\(([^)]+)\)/g)) assert.ok(files[target], target);
+  const dispatch = await readFile(path.join(root, skillPath, "../release-train-supervisor/references/dispatch.md"), "utf8");
+  assert.doesNotMatch(dispatch, privatePin);
+  assert.match(dispatch, /### Parallel[\s\S]*### Sequential[\s\S]*one-shot monitor[\s\S]*Decision Card/);
+});
+
 async function assertVault(target, env, reference) {
   const actual = await inventory(target);
+  verifyAgentFiles(actual);
+  verifyAgentFiles(reference);
   assert.deepEqual(actual, reference);
   assert.ok(actual[path.join("_meta", "baseline", "1.json")]);
   assert.equal((await git(env, "-C", target, "config", "--local", "--get", "core.hooksPath")).stdout.trim(), ".githooks");
@@ -195,7 +229,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.32\.3\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.33\.0\s*$/);
   assert.match((await cli("project-add", "--help")).stdout, /--merge-authority.*--upstream-repository.*--upstream-branch/);
   assert.match((await cli("brief-new", "--help")).stdout, /contributed.*--upstream-pr.*--contributed-commit/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*env-probe.*doctor.*reconcile.*view.*brief-claim/);

@@ -2363,6 +2363,29 @@ testWaveTrain({
 
 fixtureTest("wave-plan keeps a maximal safe wave alongside excluded overlap, with companions and limits", async (t) => {
   const { vault, invoke, put, plan } = await waveFixture(t);
+  await t.test("pasteable options require verified Now scope and use the skill in older vaults", async (t) => {
+    const { vault, put, plan } = await waveFixture(t);
+    const a = await put("first", { priority: 2 });
+    await put("second");
+    const book = path.join(vault, "runbooks/supervisor-dispatch.md");
+    await rm(book);
+    const prompt = () => plan("--project", "alpha", "--emit-prompt").prompt;
+    const now = { lane: "now" };
+    await put("active", { scope_paths: "src/second.mjs" }, now);
+    const solo = prompt();
+    assert.match(solo, /Option 1 blocked.*overlap/);
+    assert.doesNotMatch(solo, /Prepare parallel|runbooks\/supervisor-dispatch/);
+    assert.ok(solo.includes(`Prepare sequential dispatch for alpha with ${a}.`));
+    assert.match(solo, /Use release-train-supervisor/);
+    await put("active", { scope_paths: "src" }, now);
+    assert.doesNotMatch(prompt(), /Prepare .* dispatch/);
+    await put("active", { scope_paths: "other" }, now);
+    assert.match(prompt(), /Prepare parallel dispatch/);
+    await put("active", { change_id: "bad" }, now);
+    assert.doesNotMatch(prompt(), /Prepare .* dispatch/);
+    await mkdir(book);
+    assert.match(prompt(), /unsafe runbook/i);
+  });
   const a = await put("a", { priority: 8, scope_paths: "src/one, README.md" });
   const b = await put("b", { priority: 4, scope_paths: "src/two, README.md", updated: "2026-03-02" });
   const c = await put("c", { priority: 5, scope_paths: "src/one/sub.mjs" });
@@ -2379,6 +2402,10 @@ fixtureTest("wave-plan keeps a maximal safe wave alongside excluded overlap, wit
   await put("product-later", { priority: 20 }, { lane: "later" });
   const result = plan("--project", "alpha", "--emit-prompt");
   assert.deepEqual(result, plan("--project", "alpha", "--emit-prompt"));
+  assert.ok(result.prompt.includes(`Prepare parallel dispatch for alpha with ${a}, ${b}, ${d}.`));
+  assert.ok(result.prompt.includes(`Prepare sequential dispatch for alpha with ${a}.`));
+  assert.match(result.prompt, /runbooks\/supervisor-dispatch\.md/);
+  assert.doesNotMatch(result.prompt, /<change_id/);
   assert.deepEqual(recommendedIds(result), [a, b, d]);
   assert.equal(result.recommendation.mode, "parallel");
   assert.deepEqual(result.recommendation.sharedCompanions, ["README.md"]);
@@ -2510,6 +2537,7 @@ fixtureTest("wave-plan explains incomplete metadata and overlap-only sequential 
   const unresolved = plan("--emit-prompt");
   assert.deepEqual(recommendedIds(unresolved), [a]);
   assert.equal(unresolved.recommendation.mode, "sequential");
+  assert.doesNotMatch(unresolved.prompt, /Prepare .* dispatch/);
   assert.match(unresolved.prompt, /unresolved scope token "src\/shared\/\*\.mjs"/);
   await put("a", { priority: 2, scope_paths: "src/a.mjs" }, { body: scope });
   assert.equal(plan().recommendation.mode, "parallel");

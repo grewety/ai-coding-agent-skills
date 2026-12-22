@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Release Train Supervisor 1.25.0 and wiki delivery sync and CLI 1.33.0 in delivery-operations 1.41.0 add portable dispatch requests for verified waves, compact agent runbooks and separate human guides. Managed runtime upgrades leave local instructions intact.
+
 - Wiki delivery sync and CLI 1.32.3 in delivery-operations 1.40.4 preserve quotes, backslashes and issue numbers in generated Markdown headers. The vault checker now rejects malformed or comment-truncated frontmatter even on ordinary notes.
 
 - Release Train Supervisor 1.24.1 in `delivery-operations` 1.40.3 documents operator-requested MiniMax Code second opinions using inline packets or a dedicated read-only profile. The existing review gates remain unchanged.

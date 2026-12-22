@@ -26,6 +26,12 @@ npx @grewety/delivery-wiki init ~/delivery-wiki \
   --repository-root ~/src/my-app
 ```
 
+## Plan and upgrade
+
+People can start at `concepts/delivery.md`. The vault's AGENTS.md routes agents to the dispatch contract and local runbooks. Use `delivery-wiki wave-plan --project <name> --emit-prompt` for a read-only decision card. Copy a verified request into a Supervisor session for review. It grants no launch or writes. Vaults without the local runbook use release-train-supervisor directly.
+
+For upgrades from 1.8.0 to 1.32.0+, back up the vault and use the updated CLI. Inspect `doctor` and `upgrade --dry-run` first. With verified ownership, review `delivery-wiki upgrade --replace-runtime --root <vault> --dry-run`. Only after approval run `delivery-wiki upgrade --replace-runtime --root <vault> --confirm --preview-id <id>` to replace managed files. Stop on drift and preview again. Never copy scripts or hooks by hand. Keep local overrides and human guides. Review and add missing starter documents separately.
+
 ## Commands
 
 | Command | Purpose |

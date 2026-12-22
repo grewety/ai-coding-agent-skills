@@ -1310,7 +1310,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.32.3");
+  assert.equal(upgraded.recorded.skill_version, "1.33.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -2276,6 +2276,50 @@ fixtureTest("Windows rename retries are bounded and non-transient errors fail im
 });
 
 fixtureTest("runtime upgrade preserves local data and rejects unowned changes", async (t) => {
+  for (const version of ["1.8.0", "1.32.0"]) await t.test("managed replacement from " + version, async t => {
+    const root = await scratch(t);
+    gitIn(root, "init", "-qb", "main");
+    const { canonicalBaseline, initVault, starterFiles, upgradeVault } = await loadWiki("scaffold");
+    const { runtimePreClaims, runtimeNames } = await loadWiki("wiki-runtime");
+    boot(initVault, root);
+    const record = "_meta/baseline/1.json";
+    const manifest = "scripts/runtime-manifest.json";
+    const baseline = JSON.parse(await read(root, record));
+    const owned = JSON.parse(await read(root, manifest));
+    const script = "scripts/wiki.mjs";
+    const docs = ["AGENTS.md", "runbooks/supervisor-dispatch.md", "concepts/delivery.md"];
+    const missing = ["runbooks/agent-dispatch-contract.md", "runbooks/pitfalls.md"];
+    if (version === "1.8.0") missing.push(...runtimeNames.filter(name => !runtimePreClaims.includes(name)));
+    for (const file of missing) {
+      await rm(path.join(root, file));
+      delete owned[file];
+    }
+    await write(root, script, version);
+    owned[script] = digest(version);
+    await write(root, manifest, JSON.stringify(owned));
+    const entries = baseline.manifest.filter(entry => !missing.includes(entry.path) && !docs.includes(entry.path));
+    entries.find(entry => entry.path === script).sha256 = owned[script];
+    await write(root, record, JSON.stringify({ ...baseline, skill_version: version,
+      ...canonicalBaseline(entries) }, null, 2) + "\n");
+    const custom = "## Local Overrides\nKeep my guidance.\n";
+    for (const file of docs) await write(root, file, custom);
+    const preview = upgradeVault(root, { dryRun: true });
+    assert.equal(preview.baseline.recorded.skill_version, version);
+    assert.ok(preview.changes.every(item => runtimeNames.includes(item.path) || item.path === manifest));
+    const replace = { confirm: true, replaceRuntime: true, previewId: preview.previewId };
+    assert.throws(() => upgradeVault(root, replace), /changed after preview/);
+    replace.previewId = upgradeVault(root, { dryRun: true, replaceRuntime: true }).previewId;
+    await write(root, docs[1], custom + "Edited");
+    assert.throws(() => upgradeVault(root, replace), /changed after preview/);
+    assert.equal(await read(root, script), version);
+    replace.previewId = upgradeVault(root, { dryRun: true, replaceRuntime: true }).previewId;
+    upgradeVault(root, replace);
+    const ordinary = upgradeVault(root, { dryRun: true });
+    upgradeVault(root, { confirm: true, previewId: ordinary.previewId });
+    assert.equal(await read(root, script), starterFiles()[script].toString());
+    for (const file of docs) assert.equal(await read(root, file), custom + (file === docs[1] ? "Edited" : ""));
+    assert.equal(await exists(path.join(root, missing[0])), false);
+  });
   await t.test("adopt binds fork bytes and preserves unmanaged content across an owned upgrade", async (t) => {
     const { vault } = await repoPair(t);
     const { adoptVault, upgradeVault, starterFiles, inspectVaultBaseline } = await loadWiki("scaffold");
