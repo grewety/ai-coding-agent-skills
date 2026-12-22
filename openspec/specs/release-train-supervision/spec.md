@@ -419,13 +419,16 @@ Guidance SHALL need targeted iteration checks, all final-candidate gates & full 
 - THEN keep output/status, show excerpts/log path; need exact-head gates/independent review
 
 ### Requirement: Publish qualified CLI efficiency guidance
-Supervisor SHALL publish discoverable Antigravity/Codex/Claude Code/Grok efficiency guidance: separate advisory thresholds/supported controls; keep config/grant pins/admission
+Supervisor SHALL post discoverable Antigravity/Codex/Claude Code/Grok/mcode efficiency guidance separating advisory thresholds/supported controls.
 #### Scenario: Select controls
-- WHEN version-specific control
-- THEN verify support; honor config pins/grant admission; keep qualified fallback
+- WHEN version-specific
+- THEN verify support; honor config/grant pins/admission, keep qualified fallback
 #### Scenario: Package gates
-- WHEN checking package
+- WHEN packaging
 - THEN check discovery/links/version pins/≤50 files/Hermes safe parity (zero additions)
+#### Scenario: mcode
+- WHEN operator requests read-only advice
+- THEN standalone mcode exec --permission smart (lightweight or isolated profile with empty mcp.json), Windows stdin via mcode.cmd/node cli.js. Never --permission off, host.json, run-readonly-review.mjs or mcode exec review
 
 ### Requirement: Order wave publication
 For N≥2 Supervisor SHALL publish in order & reconcile one protected archive after all merges
@@ -455,27 +458,22 @@ Supervisor SHALL keep pending Decision Cards private/atomic, need exact active c
 - THEN record selection once; existing phase grants govern
 
 ### Requirement: Independent wave drift review
-
-At wave closeout the Supervisor SHALL route each requested capability to one fresh read-only Direct-CLI reviewer within existing grants and automatic caps.
-
+Closeout SHALL assign one fresh read-only Direct-CLI reviewer per requested capability within grants/auto caps.
 #### Scenario: Compare shipped behavior
-- WHEN a request names a canonical spec and relevant code or documentation
-- THEN verify repo-relative citations for spec-ahead, code-ahead or contradiction findings before confirming work for the brief-first path
-
+- WHEN given canonical spec & code/docs
+- THEN verify repo-relative spec-ahead/code-ahead/contradiction citations before confirming brief-first work
 #### Scenario: Insufficient review budget
-- WHEN a review cannot fit the remaining caps
-- THEN report incomplete coverage and do not claim a clean audit or expand spend
+- WHEN over budget
+- THEN report gaps, no clean audit/extra spend
 
 ### Requirement: Dispatch for zero-footprint forks
-The Supervisor SHALL coordinate from the vault and verify the external store identity separately from the clean product worktree.
-
+Supervisor SHALL coordinate from vault, verifying store apart from clean product worktree.
 #### Scenario: Authorized external dispatch
-- **WHEN** a fork uses an external store
-- **THEN** the Driver selects the store explicitly without binding the fork and direct worktree review checks the product diff for delivery files
-
+- WHEN external store
+- THEN Driver explicitly selects store without binding fork. Direct worktree review checks product diff for delivery files
 #### Scenario: Unresolved identity
-- **WHEN** the configured store cannot be verified
-- **THEN** the Supervisor stops before dispatch
+- WHEN store unverified
+- THEN bar dispatch
 
 ### Requirement: Quiet Driver supervision
 The Supervisor SHALL suppress Driver notifications without altering global preferences, sandbox rules or phase grants.
