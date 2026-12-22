@@ -2366,14 +2366,16 @@ fixtureTest("wave-plan keeps a maximal safe wave alongside excluded overlap, wit
   await t.test("pasteable options require verified Now scope and use the skill in older vaults", async (t) => {
     const { vault, put, plan } = await waveFixture(t);
     const a = await put("first", { priority: 2 });
-    await put("second");
+    const b = await put("second");
     const book = path.join(vault, "runbooks/supervisor-dispatch.md");
     await rm(book);
     const prompt = () => plan("--project", "alpha", "--emit-prompt").prompt;
     const now = { lane: "now" };
-    await put("active", { scope_paths: "src/second.mjs" }, now);
+    const active = await put("active", { scope_paths: "src/second.mjs" }, now);
     const solo = prompt();
-    assert.match(solo, /Option 1 blocked.*overlap/);
+    const blocker = solo.split("\n").find(line => line.startsWith("Option 1 blocked"));
+    assert.match(blocker, /path_overlap/);
+    for (const value of [active, b, "src/second.mjs"]) assert.ok(blocker.includes(value), blocker);
     assert.doesNotMatch(solo, /Prepare parallel|runbooks\/supervisor-dispatch/);
     assert.ok(solo.includes(`Prepare sequential dispatch for alpha with ${a}.`));
     assert.match(solo, /Use release-train-supervisor/);
@@ -2381,10 +2383,67 @@ fixtureTest("wave-plan keeps a maximal safe wave alongside excluded overlap, wit
     assert.doesNotMatch(prompt(), /Prepare .* dispatch/);
     await put("active", { scope_paths: "other" }, now);
     assert.match(prompt(), /Prepare parallel dispatch/);
+    await put("stacked", { depends_on: active, scope_paths: "other/stacked" }, now);
+    const stacked = prompt();
+    assert.match(stacked, /Prepare parallel dispatch/);
+    assert.match(stacked, /Prepare sequential dispatch/);
+    await put("stacked", { depends_on: a }, now);
+    assert.match(prompt(), /Option 1 blocked.*mutual_dependency/);
+    await put("stacked", { depends_on: active }, now);
+    await put("active", { scope_paths: "private-token=never-print" }, now);
+    const invalid = prompt();
+    assert.ok(invalid.includes(active));
+    assert.doesNotMatch(invalid, /never-print|Prepare .* dispatch/);
     await put("active", { change_id: "bad" }, now);
-    assert.doesNotMatch(prompt(), /Prepare .* dispatch/);
+    const malformed = prompt();
+    assert.doesNotMatch(malformed, /Prepare .* dispatch/);
+    assert.ok(malformed.includes("Invalid active brief " + active));
     await mkdir(book);
     assert.match(prompt(), /unsafe runbook/i);
+  });
+  await t.test("foreign Now custody permits disjoint choices but foreign Next custody blocks selection", async t => {
+    const { vault, put, plan } = await waveFixture(t);
+    const { openLedger, savePrivate } = await loadWiki("lib");
+    const { claimProjection } = await loadWiki("wiki-claims");
+    const { maxTtl } = await loadWiki("wiki-publication-evidence");
+    gitIn(vault, "remote", "add", "origin", "https://github.com/fixture/wiki.git");
+    const profile = "projects/alpha/PROJECT.md";
+    const project = note(await read(vault, profile));
+    project.data.owners = "alice,bob";
+    await write(vault, profile, markdown(project));
+    const active = await put("running", { owner: "bob" }, { lane: "now" });
+    const stacked = await put("stacked", { depends_on: active, owner: "bob" }, { lane: "now" });
+    const foreign = await put("reserved", { owner: "bob", priority: 10 });
+    const first = await put("first", { owner: "alice", priority: 2 });
+    const second = await put("second", { owner: "alice" });
+    const ledger = openLedger(vault);
+    const time = Date.now();
+    const stamp = new Date(time).toISOString();
+    const nonce = "a".repeat(32);
+    for (const [id, lane] of [[active, "now"], [foreign, "next"]]) {
+      await mkdir(path.join(vault, "claims", id), { recursive: true });
+      const brief = await read(vault, `projects/alpha/briefs/${lane}/${id}.md`);
+      await write(vault, `claims/${id}/1-${nonce}-1.json`, JSON.stringify({
+        schema: 1, policy_version: 1, change_id: id, epoch: 1, seq: 1, nonce, owner: "bob",
+        state: "working", lane_at_claim: lane, brief_sha256: digest(brief), max_ttl: maxTtl,
+        claimed_at: stamp, renewed_at: stamp, expires_at: new Date(time + 3600000).toISOString(),
+      }));
+    }
+    gitIn(vault, "add", "projects/alpha", "claims");
+    commitFixture(vault);
+    const oid = gitIn(vault, "rev-parse", "HEAD");
+    for (const ref of ["main", "mirror"]) gitIn(vault, "update-ref", ledger.namespace + "/" + ref, oid);
+    await mkdir(ledger.directory, { recursive: true });
+    savePrivate(ledger.directory, "snapshot.json", { schema: 1, observedAt: time, oid, sharedOid: oid });
+    const claims = claimProjection(vault, "alpha", [active, stacked], { owner: "alice" });
+    assert.equal(claims[active].result, "foreign-claim");
+    assert.equal(claims[stacked].result, "dependency-blocked");
+    assert.deepEqual(claims[stacked].dependencies.blockers, [active]);
+    const result = plan("--project", "alpha", "--emit-prompt", "--owner", "alice");
+    assert.equal(blockersFor(result, foreign)[0].type, "foreign-claim");
+    assert.deepEqual(recommendedIds(result), [first, second]);
+    assert.match(result.prompt, /Prepare parallel dispatch/);
+    assert.match(result.prompt, /Prepare sequential dispatch/);
   });
   const a = await put("a", { priority: 8, scope_paths: "src/one, README.md" });
   const b = await put("b", { priority: 4, scope_paths: "src/two, README.md", updated: "2026-03-02" });

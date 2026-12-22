@@ -76,6 +76,13 @@ export function createOverlapCheck(root, project, { wave = false, online = false
       result.claims = claims;
       for (const id of ids) {
         const observation = claims[id];
+        // Active Drivers are compared for scope, not selected for a new lease.
+        if (nowIds?.has(id)) {
+          if (observation?.result === "foreign-claim" && observation.live) continue;
+          const blockers = observation?.dependencies?.blockers;
+          if (observation?.result === "dependency-blocked" && blockers?.length &&
+              blockers.every(target => target !== id && nowIds.has(target))) continue;
+        }
         if (!observation || ["foreign-claim", "pending-unverifiable", "claim-lost", "dependency-blocked", "cas-conflict"].includes(observation.result)) {
           const type = observation?.result ?? "pending-unverifiable";
           result.conflicts.push({ type, briefs: [id], detail: `${id} claim or prerequisite: ${type}` });
@@ -310,6 +317,8 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
         if (activeClaims) addConflict("self_dependency", [changeId], `${changeId} depends on itself (${source})`);
         continue;
       }
+      // Only a dependency between two verified Now entries is outside this choice.
+      if (nowIds?.has(changeId) && nowIds.has(target)) continue;
       if (candidateSet.has(target)) {
         addConflict("mutual_dependency", [changeId, target],
           `${changeId} references parallel candidate ${target} (${source})`);
