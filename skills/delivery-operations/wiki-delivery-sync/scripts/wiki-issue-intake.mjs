@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   git, gitCheckoutPaths, validChangeId, formatYamlScalar, generateChangeId, githubIdentity, issueBodyHashPattern, lanes, parseFrontmatter,
   parseTrustedApprovers, projectRepository, safeVaultPath, sha256Hex, todayUtc, withLock,
@@ -670,8 +671,12 @@ export function checkIssueIntakeAdmission(root, project, brief, options = {}) {
     if (held(brief)) return "held";
     const file = locateActiveBrief(root, project, brief.change_id);
     const actual = parseFrontmatter(readBytes(file, 256 * 1024).toString("utf8")).data;
-    if (Object.keys({ ...brief, ...actual }).some(k => actual[k] !== brief[k] &&
-      !(typeof brief[k] === "number" && String(brief[k]) === actual[k]))) return "intake-brief-changed";
+    if (Object.keys(actual).length !== Object.keys(brief).length) return "intake-brief-changed";
+    for (const [key, value] of Object.entries(brief)) {
+      if (!Object.hasOwn(actual, key)) return "intake-brief-changed";
+      const expected = typeof value === "number" ? String(value) : value;
+      if (!isDeepStrictEqual(actual[key], expected)) return "intake-brief-changed";
+    }
     contributionAdmission(root, project, brief.change_id, { online: options.online, gh: options.gh,
       ...admissionRoots(project, options), operatorKeyConfig: options.operatorKeyConfig,
       manualConfirmation: options.manualConfirmation, sessionBindings: options.sessionBindings });

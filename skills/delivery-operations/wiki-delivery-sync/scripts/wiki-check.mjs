@@ -637,7 +637,21 @@ function inspectLocalIntake(root, project, data, body, options) {
   verifyRetainedDecision(context, source, roots, state);
 }
 
+const scalarBriefFields = [
+  "type", "title", "project", "slug", "change_id", "lane", "owner", "status", "stage", "gate", "track",
+  "priority", "priority_class", "urgent", "scope_paths", "scope_specs", "depends_on", "next_action",
+  "updated", "worktree_head", "worktree_branch", "github_issue", "upstream_pr", "contributed_commit",
+  "contributed_date", "shipped_commit", "shipped_date", "receipt_sha256", "summary", "signal_key",
+  "drift_key", "roi_result", "fixes_main_ci", "intake_origin", "source_ref", "source_issue_sha256",
+  "evidence_sha256", "analysis_sha256", "reviewed_outcome", "review_revoked", "reviewer",
+];
+
 function validateBrief(file, project, parts, data, today, staleDays, findings) {
+  for (const key of scalarBriefFields) {
+    if (Object.hasOwn(data, key) && data[key] !== null && typeof data[key] !== "string") {
+      findings.push(fail(file, 1, "brief-scalar", key + " must be a scalar"));
+    }
+  }
   if ((Object.hasOwn(data, "intake_origin") || Object.hasOwn(data, "evidence_sha256")) &&
       (typeof data.evidence_sha256 !== "string" || !issueBodyHashPattern.test(data.evidence_sha256) ||
        (Object.hasOwn(data, "intake_origin") && !["external-manual", "github-pr"].includes(data.intake_origin)))) {

@@ -1945,6 +1945,26 @@ fixtureTest("portable wiki frontmatter rejects duplicate identity keys", async t
     assert.equal(parseFrontmatter(later).data.github_issue, null);
   });
 
+  await t.test("intake compares ordered block lists by value before checking live evidence", async t => {
+    const { vault } = await repoPair(t);
+    boot((await loadWiki("scaffold")).initVault, vault);
+    const { checkIssueIntakeAdmission } = await loadWiki("wiki-issue-intake");
+    const id = "github-issue-42-01arz3ndektsv4rrffq69g5fav";
+    const source = ["---", "type: brief", "project: wiki", "slug: github-issue-42", "change_id: " + id,
+      "lane: later", "status: brief", "source_issue_sha256: " + digest("issue"), "priority: 2",
+      "tags:", "  - one", "  - two", "---", "# Issue"].join("\n");
+    await write(vault, "projects/wiki/briefs/later/" + id + ".md", source);
+    const brief = parseFrontmatter(source).data;
+    const admit = fields => checkIssueIntakeAdmission(vault, "wiki", fields);
+    assert.deepEqual(brief.tags, ["one", "two"]);
+    assert.equal(admit({ ...brief, priority: 2 }), "issue-approval-requires-online");
+    for (const tags of [["two", "one"], ["one"], ["one", "changed"], "one,two"]) {
+      assert.equal(admit({ ...brief, tags }), "intake-brief-changed");
+    }
+    const { tags, ...missing } = brief;
+    assert.equal(admit(missing), "intake-brief-changed");
+  });
+
   await t.test("YAML validation covers every note, preserves collections and reports safe errors", async t => {
     const { vault } = await repoPair(t);
     const { initVault } = await loadWiki("scaffold");
@@ -1961,6 +1981,7 @@ fixtureTest("portable wiki frontmatter rejects duplicate identity keys", async t
     const file = "projects/wiki/briefs/later/" + id + ".md";
     const brief = ["---", "type: brief", "project: wiki", "slug: metric", "change_id: " + id,
       "github_issue: null", "lane: later", "status: brief", "track: loop-improvement",
+      "tags:", "  - one", "aliases:", "  - metric", "trusted_approvers:", "  - alice:12",
       "updated: " + new Date().toISOString().slice(0, 10), "roi_metric: " + JSON.stringify(metric), "---", "# Metric"].join("\n");
     await write(vault, file, brief);
     assert.deepEqual(JSON.parse(parseFrontmatter(brief).data.roi_metric), metric);
@@ -1969,6 +1990,13 @@ fixtureTest("portable wiki frontmatter rejects duplicate identity keys", async t
     for (const flags of [[], ["--strict"]]) assert.match(check(...flags), /wiki-check ok/);
     assert.equal(parseTrustedApprovers(parseFrontmatter(valid).data).get(12), "alice");
     assert.equal(parseFrontmatter("---\ntags: [a, b]\n---").data.tags, "[a, b]");
+    const scalarFields = ["scope_paths", "scope_specs", "depends_on", "owner", "signal_key"];
+    const lists = scalarFields.map(key => key + ":\n  - example").join("\n");
+    await write(vault, file, brief.replace("type: brief", "type: brief\n" + lists));
+    const issues = checkVault(vault).filter(row => row.file === file && row.severity === "fail");
+    for (const key of scalarFields) {
+      assert.ok(issues.some(row => row.rule === "brief-scalar" && row.message.includes(key)), key);
+    }
     const bad = ["Fix: secret", "value # secret", "# secret", "&anchor bad", "*alias", "!tag bad",
       "- list", "? key", "|", ">", "@bad", ",bad", "'bad", '"bad\\q"', '"ok" junk', "'ok' # secret",
       "one\ntitle: two", "[one, two", "[one, # secret]", "{a: 1, a: 2}", "{bad}", "\n  - item # secret",
