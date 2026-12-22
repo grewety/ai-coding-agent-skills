@@ -76,16 +76,20 @@ export function createOverlapCheck(root, project, { wave = false, online = false
       result.claims = claims;
       for (const id of ids) {
         const observation = claims[id];
+        const blockers = observation?.dependencies?.blockers;
         // Active Drivers are compared for scope, not selected for a new lease.
         if (nowIds?.has(id)) {
           if (observation?.result === "foreign-claim" && observation.live) continue;
-          const blockers = observation?.dependencies?.blockers;
           if (observation?.result === "dependency-blocked" && blockers?.length &&
               blockers.every(target => target !== id && nowIds.has(target))) continue;
         }
         if (!observation || ["foreign-claim", "pending-unverifiable", "claim-lost", "dependency-blocked", "cas-conflict"].includes(observation.result)) {
           const type = observation?.result ?? "pending-unverifiable";
-          result.conflicts.push({ type, briefs: [id], detail: `${id} claim or prerequisite: ${type}` });
+          const prerequisites = type === "dependency-blocked" && Array.isArray(blockers)
+            ? blockers.filter(validChangeId) : [];
+          const detail = `${id} claim or prerequisite: ${type}` +
+            (prerequisites.length ? " on " + prerequisites.join(", ") : "");
+          result.conflicts.push({ type, briefs: [id, ...prerequisites], detail });
         }
       }
       result.ok = result.conflicts.length === 0;

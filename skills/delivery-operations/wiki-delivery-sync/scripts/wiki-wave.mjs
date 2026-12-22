@@ -367,7 +367,10 @@ function conflictSummary(conflict) {
   const scope = [conflict.leftPath, conflict.rightPath, conflict.skill, conflict.spec]
     .filter(Boolean).map(value => {
       if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(value) || value.split("/").includes("..") ||
-          /(?:^|\/)(?:users|home|\.ssh|\.env|credentials)(?:[./]|$)|github_pat_|gh[pousr]_|\bsk-/i.test(value)) {
+          /^(?:users|home)(?:\/|$)/i.test(value) ||
+          /(?:^|\/)(?:\.ssh|\.env)(?:[./]|$)/i.test(value) ||
+          /(?:^|\/)credentials(?:$|\/|\.(?![cm]?[jt]sx?$))/i.test(value) ||
+          /github_pat_|gh[pousr]_|\bsk-/i.test(value)) {
         return "[redacted]";
       }
       return value;
