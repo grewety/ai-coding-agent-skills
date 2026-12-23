@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Wiki delivery sync and CLI 1.33.2 in delivery-operations 1.41.2 remove the Windows `herdr` fallback to `herdr-core/hc.exe` in `session-rotation.mjs` so standalone `herdr` pane commands fail closed when `herdr.exe` is absent.
+
 - OpenSpec 2.4.2 is now required. The compatibility probe checks both Explore references, and the Hermes raw URL recipe covers only the six single-file workflows. OpenSpec Delivery 1.29.3 and Next 0.11.5 ship in openspec-development 1.29.3. Release Train Supervisor 1.25.1 and wiki delivery sync 1.33.1 ship in delivery-operations 1.41.1 alongside wiki CLI 1.33.1.
 
 - Release Train Supervisor 1.25.0 and wiki delivery sync and CLI 1.33.0 in delivery-operations 1.41.0 add portable dispatch requests for verified waves, compact agent runbooks and separate human guides. Managed runtime upgrades leave local instructions intact.

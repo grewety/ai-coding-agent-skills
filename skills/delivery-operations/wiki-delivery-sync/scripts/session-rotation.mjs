@@ -137,7 +137,7 @@ export function resolveExecutable(command, { platform = process.platform, env = 
     const candidate = path.join(directory, command + ".exe");
     if (isFile(candidate)) return candidate;
   }
-  const fallback = command === "orca" ? "orca/resources/bin/orca.exe" : command === "herdr" ? "herdr-core/hc.exe" : null;
+  const fallback = command === "orca" ? "orca/resources/bin/orca.exe" : null;
   if (fallback && env.LOCALAPPDATA) {
     const candidate = path.join(env.LOCALAPPDATA, "Programs", fallback);
     if (isFile(candidate)) return candidate;

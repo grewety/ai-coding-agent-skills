@@ -120,7 +120,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.33.1");
+    assert.equal(recorded?.skill_version, "1.33.2");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -386,6 +386,9 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       const resolve = (command) => resolveExecutable(command, { platform: "win32", env });
       assert.equal(resolve("orca"), path.join(root, "orca.exe"));
       assert.equal(resolve("herdr"), path.join(root, "herdr.exe"));
+      await write(path.join(root, "Programs", "herdr-core"), "hc.exe", "fixture");
+      assert.throws(() => resolveExecutable("herdr", { platform: "win32", env: { PATH: "", LOCALAPPDATA: root } }),
+        /Cannot locate Windows executable for herdr/);
       env.ORCA_CLI_COMMAND = path.join(root, "override.exe");
       await write(root, "override.exe", "fixture");
       assert.equal(resolve("orca"), env.ORCA_CLI_COMMAND);

@@ -10,7 +10,7 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const tag = "v1.33.1";
+const tag = "v1.33.2";
 
 async function releaseSource(directory, source = root) {
   await mkdir(directory);
@@ -51,15 +51,15 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /OpenSpec 2\.4\.2 on Node 22\.20\.0\+/);
   assert.match(first, /\| openspec-next \| 0\.11\.5 \|/);
   assert.match(first, /\| release-train-supervisor \| 1\.25\.1 \| 28 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.41\.1 \| 2 \|/);
-  assert.match(first, /\| wiki-delivery-sync \| 1\.33\.1 \| 40 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.41\.2 \| 2 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.33\.2 \| 40 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.29\.3 \| 45 \|/);
   assert.match(first, /\| openspec-development \| 1\.29\.3 \| 4 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.26 \| 44 \|/);
   assert.match(first, /\| autonomous-orchestration \| 1\.28\.26 \| 1 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.33.1/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.33.1"', "@grewety/delivery-wiki@1.33.1 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.33.2/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.33.2"', "@grewety/delivery-wiki@1.33.2 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }
