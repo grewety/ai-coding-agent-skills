@@ -386,6 +386,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       const resolve = (command) => resolveExecutable(command, { platform: "win32", env });
       assert.equal(resolve("orca"), path.join(root, "orca.exe"));
       assert.equal(resolve("herdr"), path.join(root, "herdr.exe"));
+      await mkdir(path.join(root, "Programs", "herdr-core"), { recursive: true });
       await write(path.join(root, "Programs", "herdr-core"), "hc.exe", "fixture");
       assert.throws(() => resolveExecutable("herdr", { platform: "win32", env: { PATH: "", LOCALAPPDATA: root } }),
         /Cannot locate Windows executable for herdr/);
