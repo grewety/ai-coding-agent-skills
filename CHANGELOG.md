@@ -4,6 +4,8 @@
 
 - Preview strict wiki checks before upgrading, allow MCP documentation links and parked PR history, and guide active fork submissions into Contributed (`wiki-delivery-sync` and `@grewety/delivery-wiki` 1.33.3, `delivery-operations` 1.41.3).
 
+- Add POSIX Herdr Core inspection and separately qualified Linux Codex sessions in `autonomous-implementation-review` 0.38.27 (`autonomous-orchestration` 1.28.27).
+
 ## v1.33.2
 
 This milestone release rolls up **479 commits** since `v1.7.2` (2026-12-03), upgrading the baseline to **OpenSpec 2.4.2** on Node 22.20.0+ and bringing end-to-end multi-repo release-train supervision, cross-platform Orca/Herdr/Windows Core support, zero-footprint fork and external contribution workflows, a 21-page documentation site, and hardened supply-chain publishing.

@@ -4,6 +4,7 @@ import base64
 import importlib.util
 import json
 import os
+import signal
 import stat
 import sys
 import threading
@@ -34,7 +35,7 @@ def identity(pid):
 
 
 class Attempt:
-    def __init__(self, directory, digest):
+    def __init__(self, directory, digest, core=False):
         if (not isinstance(directory, str) or not os.path.isabs(directory)
                 or os.path.normpath(directory) != directory
                 or any(ord(character) < 32 or ord(character) == 127 for character in directory)
@@ -44,12 +45,18 @@ class Attempt:
         state = os.fstat(self.directory)
         if state.st_uid != os.getuid() or stat.S_IMODE(state.st_mode) != 0o700:
             raise OSError("unsafe supervisor state directory")
-        with os.fdopen(os.open("spawn.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.directory), "rb") as source:
+        intent = "core-spawn.json" if core else "spawn.json"
+        with os.fdopen(os.open(intent, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.directory), "rb") as source:
             raw = source.read(1024 * 1024)
         if hashlib.sha256(raw).hexdigest() != digest:
             raise ValueError("spawn intent changed")
         self.spec = json.loads(raw)
         self.binding = self.spec.pop("binding")
+        self.cancelled = False
+        if core:
+            self.receive_core_request()
+            for signum in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+                signal.signal(signum, self.cancel)
         self.limit = self.spec.pop("maxTurns")
         self.protocol = self.spec.pop("protocol", "codex")
         if self.protocol not in ("codex", "agy"):
@@ -65,6 +72,49 @@ class Attempt:
         self.unparsed = b""
         self.started = time.monotonic()
         self.save("supervisor.json", {"process": self.identity})
+
+    def receive_core_request(self):
+        socket = self.spec.pop("socket")
+        socket_id = self.spec.pop("socketId")
+        directory_id = self.spec.pop("directoryId")
+        deadline = self.spec["deadlineMs"]
+        if sys.platform != "linux" or os.environ.get("HC_TERMINAL_SOCKET") != socket:
+            raise ValueError("unverified POSIX Core attachment")
+        if any(key.startswith(("HC_", "HERDR_", "TMUX", "STY")) for key in self.spec["env"]):
+            raise ValueError("nested multiplexer environment")
+
+        def sealed(name):
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.directory)
+            with os.fdopen(fd, "rb") as source:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                        or stat.S_IMODE(info.st_mode) != 0o400 or info.st_size > 256 * 1024):
+                    raise ValueError("unsealed Core control")
+                if info.st_nlink != 1:
+                    raise FileNotFoundError("publication in progress")
+                return json.load(source)
+
+        while time.time_ns() // 1_000_000 < deadline:
+            try:
+                request = sealed("core-request.json")
+                terminal = sealed("core-terminal.json")
+                break
+            except FileNotFoundError:
+                time.sleep(0.05)
+        else:
+            raise TimeoutError("Core request unavailable")
+        cwd = os.stat(".")
+        endpoint = os.lstat(socket)
+        if (os.getcwd() != self.spec["cwd"] or f"{cwd.st_dev}:{cwd.st_ino}" != directory_id
+                or not stat.S_ISSOCK(endpoint.st_mode) or endpoint.st_uid != os.getuid()
+                or os.path.realpath(socket) != socket or f"{endpoint.st_dev}:{endpoint.st_ino}" != socket_id
+                or terminal["pid"] != os.getpid() or terminal["address"] != os.environ.get("HC_TERMINAL_ID")
+                or terminal["owner"] != self.binding["nonce"] or request["binding"] != self.binding
+                or request["prohibitMultiplexers"] is not True
+                or hashlib.sha256(base64.b64decode(request["input"], validate=True)).hexdigest()
+                != self.binding["requestSha256"]):
+            raise ValueError("POSIX Core terminal or request changed")
+        self.spec["input"] = request["input"]
 
     def save(self, name, record):
         record = {"binding": self.binding, **record}
@@ -85,7 +135,12 @@ class Attempt:
     def delivered(self):
         self.save("delivered.json", {"supervisor": self.identity})
 
+    def cancel(self, signum, frame):
+        self.cancelled = True
+
     def observe(self, chunk=None):
+        if self.cancelled:
+            return "cancelled"
         if chunk is None:
             try:
                 descriptor = os.open("cancel.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.directory)
@@ -240,6 +295,8 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:2] == ["--windows-core"]:
             core_attempt(sys.argv[2], sys.argv[3])
+        elif sys.argv[1:2] == ["--posix-core"]:
+            Attempt(sys.argv[2], sys.argv[3], core=True).run()
         else:
             Attempt(sys.argv[1], sys.argv[2]).run()
     except (OSError, ValueError, RuntimeError, RecursionError):

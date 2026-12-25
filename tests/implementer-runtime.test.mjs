@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:net";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -16,7 +17,7 @@ import { checkCheckout, checkoutStatus, loadAuthority, privateCheckoutIdentity, 
 import { claimPath, slotPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
 import { observeImplementer, recordClaimRelease, runImplementers, runtimeIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-runtime.mjs";
 import { readState, writeState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-state.mjs";
-import { bindWindowsCore, cancelCoreSupervisor, coreSupervisorState, operationProcess, supervisorState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.mjs";
+import { bindPosixCore, bindWindowsCore, startCoreSupervisor, cancelCoreSupervisor, coreSupervisorState, operationProcess, supervisorState } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.mjs";
 import { resolveNativePython } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { supervisorScriptPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
@@ -960,4 +961,140 @@ test("schema-4 rejects a checked Codex version mismatch", linuxOnly, async (t) =
   const [result] = await run(f, [entry], { standalone: true });
   assert.equal(result.phase, "unsupported");
   assert.match(result.reason, /version/i);
+});
+
+test("POSIX Core requires exact Codex authority, linked workspace and socket pins", async (t) => {
+  const f = await fixture(t, "posix-core");
+  const posixCore = { path: f.dir("qualification"), sha256: "a".repeat(64) };
+  const entry = { ...await f.assignment("posix"), posixCore };
+  validateInvocation(entry);
+  assert.throws(() => validateInvocation({ ...entry, windowsCore: posixCore }), /separately pinned/);
+  await assert.rejects(loadAuthority(entry, repository), /matching exact approval/);
+  const approved = await f.assignment("qualified-posix", "valid", { grant: { posixCoreSha256: posixCore.sha256 } });
+  assert.equal((await loadAuthority({ ...approved, posixCore }, repository)).grant.posixCoreSha256, posixCore.sha256);
+  const worker = { executable: { path: f.dir("codex") }, home: f.dir("home"), xdg: f.dir("xdg"),
+    codexHome: f.dir("codex-home"), client: "codex" };
+  const roles = { pair: { implementer: worker }, roleAudit: { implementer: { qualificationSha256: "q" } } };
+  const core = { schemaVersion: 1, kind: "posix-core-implementer-qualification", runtimeSha256: "r",
+    workspace: f.workspace, worker: worker.executable, qualification: "q", executable: { path: "/tools/hc" },
+    python: { path: "/usr/bin/python3" }, version: "0.1.25", socket: "/run/user/1/herdr-core/default.sock",
+    socketId: "1:2", coreId: "a".repeat(32), supervisor: "independent" };
+  const env = { PATH: "/tools", HC_TERMINAL_SOCKET: core.socket };
+  const status = { core: { id: core.coreId }, version: core.version, pid: 321, holder: { instance: "b".repeat(32) } };
+  const bind = overrides => bindPosixCore(entry, roles, "r", f.registry, { platform: "linux", env,
+    identifyWorkspace: file => ({ path: file }),
+    trustedPath: file => file, readQualification: () => core, identify: () => "1:2", verifyPin: () => {},
+    readGit: () => f.dir("worktrees", "one") + "\n" + f.dir("common"),
+    run: (_, [verb]) => verb === "--version" ? "hc " + core.version : jsonBytes(status), ...overrides });
+  const result = await bind();
+  assert.equal(result.holder, status.holder.instance);
+  assert.equal(result.environment.HC_TERMINAL_SOCKET, core.socket);
+  assert.equal(result.environment.SystemRoot, undefined);
+  await assert.rejects(bind({ platform: "darwin" }), /containment/);
+  await assert.rejects(bind({ identify: () => "2:3" }), /qualification/);
+  await assert.rejects(bind({ env: { ...env, HERDR_ENV: "1" } }), /Ambiguous/);
+  await assert.rejects(bind({ readGit: () => [f.workspace, f.workspace].join("\n") }), /linked/);
+  if (process.platform === "linux") {
+    await chmod(f.workspace, 0o755);
+    const calls = [];
+    await assert.rejects(bind({ identifyWorkspace: undefined, run: (_, argv) => calls.push(argv) }),
+      /Core worktree path or ACL/);
+    assert.deepEqual(calls, []);
+    await assert.rejects(lstat(claimPath(f.registry, repository, change)), { code: "ENOENT" });
+    await chmod(f.workspace, 0o700);
+    assert.deepEqual(await bind({ identifyWorkspace: undefined }), result);
+  }
+});
+
+test("POSIX Core hands private input to the Linux subreaper only after terminal readback", linuxOnly, async t => {
+  const f = await fixture(t, "posix-request");
+  const server = createServer();
+  const socket = f.dir("hc.sock");
+  server.listen(socket);
+  await once(server, "listening");
+  t.after(() => server.close());
+  const endpoint = await lstat(socket);
+  for (const outcome of ["valid", "multiplexer", "binding", "digest", "pid", "SIGHUP", "SIGTERM", "SIGINT"]) {
+    const directory = f.dir(outcome);
+    await fsPromises.mkdir(directory, { mode: 0o700 });
+    const cwd = await lstat(directory);
+    const input = Buffer.from("private request");
+    const binding = { requestSha256: hash(input), nonce: randomUUID() };
+    const signal = outcome.startsWith("SIG");
+    const argv = signal ? ["/bin/sleep", "10"] : ["/bin/cat"];
+    const spec = { binding, argv, cwd: directory, env: {}, timeoutMs: 5000, stdoutLimit: 256,
+      stderrLimit: 256, deadlineMs: Date.now() + 5000, maxTurns: 1, socket,
+      socketId: endpoint.dev + ":" + endpoint.ino, directoryId: cwd.dev + ":" + cwd.ino };
+    await writeState(directory, "core-spawn.json", spec);
+    const supervisor = fileURLToPath(new URL(
+      "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.py", import.meta.url));
+    const child = spawn("/usr/bin/python3", ["-I", "-B", supervisor, "--posix-core", directory, hash(jsonBytes(spec))],
+      { cwd: directory, env: { HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: socket }, stdio: "ignore" });
+    const exited = once(child, "exit");
+    await writeState(directory, "core-terminal.json", { pid: outcome === "pid" ? 0 : child.pid, address: "t1", owner: binding.nonce });
+    await writeState(directory, "core-request.json", { binding: outcome === "binding" ? {} : binding,
+      input: outcome === "digest" ? "" : input.toString("base64"), prohibitMultiplexers: outcome !== "multiplexer" });
+    if (signal) {
+      while (!await readState(directory, "delivered.json", true)) {
+        assert.ok(Date.now() < spec.deadlineMs);
+        await delay(10);
+      }
+      assert.ok(child.kill(outcome));
+    }
+    assert.deepEqual(await exited, [outcome === "valid" || signal ? 0 : 1, null]);
+    const state = await supervisorState(directory, binding);
+    if (signal) {
+      assert.equal(state.settlement.result.outcome, "cancelled");
+      assert.equal(state.settlement.result.quiescent, true);
+    } else if (outcome === "valid") {
+      assert.equal(state.settlement.result.stdout, input.toString("base64"));
+      assert.ok(state.settlement.result.quiescent);
+    } else assert.equal(state.worker, null);
+  }
+});
+
+test("POSIX Core launch verifies native argv and original terminal through Linux settlement", linuxOnly, async t => {
+  const f = await fixture(t, "core-transport");
+  const directory = f.dir("attempt");
+  await fsPromises.mkdir(directory, { mode: 0o700 });
+  const workspace = f.dir("linked");
+  await fsPromises.mkdir(workspace, { mode: 0o700 });
+  const server = createServer();
+  const socket = f.dir("core.sock");
+  server.listen(socket);
+  await once(server, "listening");
+  t.after(() => server.close());
+  const endpoint = await lstat(socket);
+  const input = Buffer.from("synthetic private input");
+  const binding = { requestSha256: hash(input), nonce: randomUUID() };
+  const core = { workspace, socket, socketId: endpoint.dev + ":" + endpoint.ino,
+    python: { path: "/usr/bin/python3" }, version: "0.1.23", coreId: "a".repeat(32), holder: "b".repeat(32), serverPid: 12 };
+  const status = { core: { id: core.coreId }, version: core.version, pid: core.serverPid, holder: { instance: core.holder } };
+  let row;
+  const cli = { run(_, args) {
+    if (args[0] === "server") return jsonBytes(status);
+    if (args[0] === "get") return jsonBytes(row);
+    assert.equal(args[0], "run");
+    assert.ok(args.includes("--no-parent"));
+    const argv = args.slice(args.indexOf("--") + 1);
+    assert.equal(argv[0], core.python.path);
+    assert.equal(argv[4], "--posix-core");
+    assert.ok(!args.join(" ").includes(input.toString()));
+    const child = spawn(argv[0], argv.slice(1), { cwd: workspace, stdio: "ignore",
+      env: { HC_TERMINAL_ID: "t5", HC_TERMINAL_SOCKET: socket } });
+    row = { address: "t5", created_ms: 123, pid: child.pid, argv, identity: "original", cwd: workspace,
+      name: args[args.indexOf("--name") + 1], labels: { "openspec-attempt": binding.nonce },
+      state: "live", keep: false, parent: null };
+    child.once("exit", code => Object.assign(row, { state: "finished", exit_code: code, reason: "exited" }));
+    return jsonBytes({ address: row.address });
+  } };
+  const supervisor = await startCoreSupervisor(directory, { command: "/bin/cat", args: [], cwd: workspace, input, env: {} },
+    binding, { timeoutMs: 5000, stdoutBytes: 512, stderrBytes: 512, maxTurns: 1 }, core,
+    await privateCheckoutIdentity(workspace), Date.now() + 5000, cli);
+  assert.ok(await supervisor.wait);
+  const result = await coreSupervisorState(directory, binding, core, cli);
+  assert.equal(result.phase, "settled");
+  assert.equal(result.state.settlement.result.stdout, input.toString("base64"));
+  row.pid++;
+  assert.equal((await coreSupervisorState(directory, binding, core, cli)).phase, "unknown");
 });

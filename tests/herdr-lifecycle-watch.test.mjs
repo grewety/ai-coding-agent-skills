@@ -7,8 +7,9 @@ import { main as lifecycleMain, resumeEvidence, waitArmed, watch as lifecycleWat
 
 const removeTempDirOptions = { recursive: true, force: true, maxRetries: 6, retryDelay: 50 };
 
-const main = (args, deps) => lifecycleMain(args, { platform: "linux", ...deps });
-const watch = (options, deps) => lifecycleWatch({ platform: "linux", ...options }, deps);
+const standalone = { env: { PATH: "/bin" }, executable: () => true };
+const main = (args, deps) => lifecycleMain(args, { platform: "linux", inspection: standalone, ...deps });
+const watch = (options, deps) => lifecycleWatch({ platform: "linux", ...standalone, ...options }, deps);
 
 test("Windows watcher cannot classify an unqualified standalone agent", async () => {
   await assert.rejects(watch({ platform: "win32", adapter: "standalone" }, {
@@ -58,7 +59,7 @@ for (const [name, states, outcome] of [
   const result = await f.watch();
   assert.equal(result.outcome, outcome);
   assert.equal(f.events[0].outcome, "armed");
-  assert.ok(f.calls.every(c => c[0] === "herdr" && c[1] === "agent" && ["get", "read"].includes(c[2])));
+  assert.ok(f.calls.every(c => c[0] === "/bin/herdr" && c[1] === "agent" && ["get", "read"].includes(c[2])));
 });
 
 test("watcher rejects visible busy baseline even though metadata is idle", async () => {
@@ -248,4 +249,23 @@ test("resume evidence requires a complete recorded event", t => {
   writeFileSync(partial, '{"outcome":"armed","at":1,"baseline":{}}\n{"outcome":"incon');
   assert.throws(() => resumeEvidence(partial), /truncated/);
   assert.throws(() => resumeEvidence(path.join(scratch, "missing.jsonl")), /does not exist/);
+});
+
+test("POSIX Core CLI bounds inspection and refuses agent watch before arming", async () => {
+  const id = "a".repeat(32);
+  const inspection = { ...standalone, socketIdentity: () => "1:5", directoryIdentity: () => "1:2" };
+  const result = await main(["--inspect", "--adapter", "core", "--pane", "t1", "--workspace", "/work",
+    "--core-id", id, "--core-version", "0.1.23", "--created-ms", "1", "--pid", "2", "--directory-id", "1:2"],
+  { inspection, log() {}, run(bin, [verb], timeout) {
+    assert.equal(bin, "/bin/hc");
+    assert.ok(timeout > 0 && timeout <= 15000);
+    if (verb === "--version") return "hc 0.1.23";
+    if (verb === "server") return JSON.stringify({ core: { id }, version: "0.1.23", pid: 12, holder: { instance: id } });
+    if (verb === "get") return JSON.stringify({ address: "t1", cwd: "/work", created_ms: 1, pid: 2, state: "live" });
+    assert.equal(verb, "read");
+    return "idle";
+  } });
+  assert.equal(result.reason, "core-agent-lifecycle-unqualified");
+  await assert.rejects(main(["--adapter", "core"], {}), { status: "unqualified" });
+  await assert.rejects(watch({ adapter: "core", platform: "darwin" }, {}), /unqualified/);
 });
