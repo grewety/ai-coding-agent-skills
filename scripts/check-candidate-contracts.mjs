@@ -37,7 +37,38 @@ export function packageFileMaximum(name) {
   return limits.expandedPackages.includes(name) ? limits.packageFileMax : limits.defaultPackageFileMax;
 }
 
+// macOS /usr/bin/python3 can be 3.9. realpath gained the strict keyword in 3.10.
+// Ignore comments and literals, and distinguish keywords in nested calls.
+function strictRealpath(source) {
+  const tokens = /#[^\r\n]*|("""|'''|"|')(?:\\[\s\S]|(?!\1)[^\\])*\1|\\\r?\n|\w+|==|\S/g;
+  const calls = [];
+  let previous;
+  for (const [token] of source.matchAll(tokens)) {
+    if (token.startsWith("#") || token.startsWith("\\")) continue;
+    if ("([{".includes(token)) calls.push(token === "(" && previous === "realpath");
+    if (")]}".includes(token)) calls.pop();
+    if (token === "=" && previous === "strict" && calls.at(-1)) return true;
+    previous = token;
+  }
+  return false;
+}
+
+function checkPythonCompatibility(repo, fail, read) {
+  for (const directory of ["skills", "scripts"]) {
+    const root = path.join(repo, directory);
+    if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) continue;
+    for (const file of filesBelow(root)) {
+      if (!file.endsWith(".py")) continue;
+      const name = directory + "/" + file;
+      if (strictRealpath(read(repo, name))) {
+        fail(name + ": realpath(..., strict=...) requires Python 3.10. Preserve path checks on Python 3.9.");
+      }
+    }
+  }
+}
+
 export function checkStaticContracts(repo, fail, read) {
+  checkPythonCompatibility(repo, fail, read);
   const instructions = read(repo, "AGENTS.md");
   for (const target of ["scripts/limits.json", ".claude-plugin/marketplace.json"]) {
     if (!instructions.includes("](" + target + ")")) fail("AGENTS.md: missing link to " + target);
@@ -89,6 +120,13 @@ export function checkStaticContracts(repo, fail, read) {
       /references\/terminal-adapters\.md/, /scripts\/terminal-adapters\.mjs/,
       /terminal-adapters reference includes profile preparation/i,
     ]);
+  }
+}
+
+export function adviseScriptLength(name, source, warn) {
+  const lines = physicalLines(source);
+  if (lines > limits.scriptMaxLines) {
+    warn(name + ": " + lines + " lines (advisory threshold " + limits.scriptMaxLines + "). Consider a split by domain.");
   }
 }
 

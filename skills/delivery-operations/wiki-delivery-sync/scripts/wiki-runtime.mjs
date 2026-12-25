@@ -360,7 +360,12 @@ const portfolioScript = "wiki-portfolio.mjs";
 const heartbeatScript = "wiki-heartbeat.mjs";
 export const issueIntakeScript = "wiki-issue-intake.mjs";
 const contributionScript = "wiki-contribution-intake.mjs";
-export const scriptNames = [...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts, ...extractedScripts, envProbeScript, portfolioScript, heartbeatScript, issueIntakeScript, "session-rotation.mjs", contributionScript];
+const domainHelpers = ["wiki-env-probe-host.mjs", "wiki-check-hygiene.mjs", "wiki-contribution-verify.mjs"];
+export const scriptNames = [
+  ...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts, ...extractedScripts,
+  envProbeScript, portfolioScript, heartbeatScript, issueIntakeScript, "session-rotation.mjs",
+  contributionScript, ...domainHelpers,
+];
 export const bootstrapPath = "scripts/bootstrap.mjs";
 export const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
 export const runtimePreClaims = [...runtimeV16, bootstrapPath];
@@ -372,7 +377,8 @@ export const runtimePreHeartbeat = [...runtimePrePortfolio, `scripts/${portfolio
 export const runtimePreIssueIntake = [...runtimePreHeartbeat, `scripts/${heartbeatScript}`];
 export const runtimePreSessionRotation = [...runtimePreIssueIntake, `scripts/${issueIntakeScript}`];
 const runtimePreContribution = [...runtimePreSessionRotation, "scripts/session-rotation.mjs"];
-export const runtimeNames = [...runtimePreContribution, `scripts/${contributionScript}`];
+const runtimePreDomainSplit = [...runtimePreContribution, `scripts/${contributionScript}`];
+export const runtimeNames = [...runtimePreDomainSplit, ...domainHelpers.map(name => `scripts/${name}`)];
 export const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
 export const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
 export const ownershipPath = "scripts/runtime-manifest.json";
@@ -452,7 +458,8 @@ export function parseRuntimeOwnership(manifestBytes, recorded) {
     return owned.length === sorted.length && owned.every((name, index) => name === sorted[index]);
   };
   const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimePreHygiene, runtimePreExtraction,
-    runtimePreEnvProbe, runtimePrePortfolio, runtimePreHeartbeat, runtimePreIssueIntake, runtimePreSessionRotation, runtimePreContribution, runtimeNames];
+    runtimePreEnvProbe, runtimePrePortfolio, runtimePreHeartbeat, runtimePreIssueIntake, runtimePreSessionRotation,
+    runtimePreContribution, runtimePreDomainSplit, runtimeNames];
   // A reconciled vault can retain its baseline-verified bootstrap while restoring
   // a pre-wave or pre-recap runtime. Historical manifests never claim it.
   if (recorded?.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {

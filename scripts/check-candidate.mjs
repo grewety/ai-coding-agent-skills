@@ -15,7 +15,7 @@ import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-
 import { canonicalSkillVersion } from "./build-distribution.mjs";
 import {
   checkArchiveProjection as checkProjectedArchive, checkByteCaps as checkSizes, checkDocTestPaths as checkGuideTestPaths,
-  checkStaticContracts as checkContracts, companionGuides, filesBelow, inside, packageFileMaximum, safePath,
+  adviseScriptLength, checkStaticContracts as checkContracts, companionGuides, filesBelow, inside, packageFileMaximum, safePath,
 } from "./check-candidate-contracts.mjs";
 import { firstUndeclaredIdentifier } from "./script-static-scope.mjs";
 import { checkModifiedSpecSemantics } from "./spec-semantic-lint.mjs";
@@ -159,6 +159,7 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
       if (!script && !guide) continue;
       const bytes = script ? await readScript(label(file)) : undefined;
       const source = bytes?.toString("utf8") ?? (file === "SKILL.md" ? skill : read(repo, label(file)));
+      if (rootScript.test(file)) adviseScriptLength(label(file), source, warn);
       const references = guide
         ? [...source.matchAll(/(?<![\w/.-])((?:\.{1,2}\/)*scripts\/[\w./-]+\.mjs)\b/g)]
           .map(([, target]) => target.startsWith(".") ? path.posix.normalize(path.posix.join(path.posix.dirname(file), target)) : target)
@@ -470,7 +471,14 @@ export async function checkCandidate({
     await check("doc_test_paths", report => checkDocTestPaths(repo, report));
     await check("script_sast_sinks", report =>
       checkScriptSinks(repo, revision, timeoutMs, report, { readScript, git, list }, changed()));
-    await check("byte_caps", report => checkSizes(repo, report, read, packagesInspected));
+    await check("byte_caps", async report => {
+      checkSizes(repo, report, read, packagesInspected);
+      const entries = readdirSync(path.join(repo, "scripts"), { withFileTypes: true });
+      const scripts = entries.filter(entry => entry.isFile() && entry.name.endsWith(".mjs"));
+      for (const name of scripts.map(entry => "scripts/" + entry.name).sort()) {
+        adviseScriptLength(name, (await readScript(name)).toString("utf8"), report.warn);
+      }
+    });
     await check("main_spec_edits", ({ fail }) => checkMainSpecEdits(repo, changed().paths, fail));
     await check("archive_projection", report => checkArchiveProjection(repo, report));
     await check("matrix_parity", report => checkMatrixParity(repo, report));

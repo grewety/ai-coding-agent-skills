@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Split wiki host probes, document hygiene and contribution evidence checks into portable modules. Include them in starter vault upgrades with `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.33.5 (`delivery-operations` 1.41.6). Flag Python 3.9 realpath incompatibilities and advise on long scripts during candidate checks.
+
 - Report cumulative instruction sizes and skill line counts from shared repository limits. Move Delivery procedures into linked guides and align the portable package check with the 60-file allowance in `openspec-delivery` 1.29.5 (`openspec-development` 1.29.5).
 
 - Recheck Windows Core directory identity before control reads and settlement publication and reject unsafe or incomplete POSIX spawn files in `autonomous-implementation-review` 0.38.30 (`autonomous-orchestration` 1.28.30).

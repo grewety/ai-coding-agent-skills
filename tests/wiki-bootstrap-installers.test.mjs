@@ -229,7 +229,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.33\.4\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.33\.5\s*$/);
   assert.match((await cli("project-add", "--help")).stdout, /--merge-authority.*--upstream-repository.*--upstream-branch/);
   assert.match((await cli("brief-new", "--help")).stdout, /contributed.*--upstream-pr.*--contributed-commit/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*env-probe.*doctor.*reconcile.*view.*brief-claim/);
@@ -396,6 +396,39 @@ test("prepack rejects forbidden canonical files before staging", async (t) => {
   await absent(path.join(synthetic, "packages/delivery-wiki-cli/dist"));
 });
 
+test("1.33.4 upgrades install the complete helper set and reject ambiguous ownership", async t => {
+  const { initVault, upgradeVault } = await import(pathToFileURL(path.join(root, skillPath, "scripts/scaffold.mjs")));
+  const vault = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-upgrade-"));
+  t.after(() => rm(vault, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
+  await run("git", ["init", "-q", vault]);
+  initVault(vault, { confirm: true, previewId: initVault(vault, { dryRun: true }).previewId });
+  const helpers = ["scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs"];
+  const runtime = path.join(vault, "scripts/runtime-manifest.json");
+  const baseline = path.join(vault, "_meta/baseline/1.json");
+  const record = JSON.parse(await readFile(baseline));
+  const previous = canonicalBaseline(record.manifest.filter(entry => !helpers.includes(entry.path)));
+  await writeFile(baseline, JSON.stringify({ ...record, skill_version: "1.33.4", ...previous }, null, 2) + "\n");
+  const owned = JSON.parse(await readFile(runtime));
+  const preview = () => upgradeVault(vault, { dryRun: true, replaceRuntime: true });
+  delete owned[helpers[0]];
+  await writeFile(runtime, JSON.stringify(owned));
+  assert.throws(preview, /Ambiguous runtime ownership/);
+  for (const file of helpers) delete owned[file];
+  await writeFile(runtime, JSON.stringify(owned));
+  assert.throws(preview, /Unowned runtime path/);
+  for (const file of helpers) await rm(path.join(vault, file));
+  const before = preview();
+  assert.deepEqual(before.changes.filter(change => change.action === "create").map(change => change.path), helpers);
+  upgradeVault(vault, { replaceRuntime: true, confirm: true, previewId: before.previewId });
+  const current = JSON.parse(await readFile(runtime));
+  for (const file of helpers) {
+    const bytes = await readFile(path.join(vault, file));
+    assert.deepEqual(bytes, await readFile(path.join(root, skillPath, file)));
+    assert.equal(current[file], digest(bytes));
+  }
+  assert.deepEqual(preview().changes, []);
+});
+
 test("upgrade recognizes the 1.6.0 inventory and blocks an unowned bootstrap script", async (t) => {
   const { scratch, env } = await fixture(t);
   const vault = path.join(scratch, "old-vault");
@@ -407,7 +440,8 @@ test("upgrade recognizes the 1.6.0 inventory and blocks an unowned bootstrap scr
   const owned = JSON.parse(files[runtime]);
   for (const newer of [bootstrap, claims, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
     "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
-    "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/wiki-contribution-intake.mjs", "scripts/session-rotation.mjs"]) {
+    "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/wiki-contribution-intake.mjs", "scripts/session-rotation.mjs",
+    "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs"]) {
     delete owned[newer];
     delete files[newer];
   }

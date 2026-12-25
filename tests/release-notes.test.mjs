@@ -10,7 +10,7 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const tag = "v1.33.4";
+const tag = "v1.33.5";
 
 async function releaseSource(directory, source = root) {
   await mkdir(directory);
@@ -24,8 +24,8 @@ async function releaseSource(directory, source = root) {
   const sections = contents.replace(/\r\n/g, "\n").split(/^## /m);
   if (sections.some((section) => section.split("\n", 1)[0] === tag)) return directory;
   const unreleased = sections.find((section) => section.startsWith("Unreleased\n"));
-  const entry = unreleased?.split("\n\n").find(paragraph => paragraph.startsWith("- Share private wiki bindings"));
-  assert.match(entry ?? "", /1\.33\.4[\s\S]*1\.41\.4/u);
+  const entry = unreleased?.split("\n\n").find(paragraph => paragraph.startsWith("- Split wiki host probes"));
+  assert.match(entry ?? "", /1\.33\.5[\s\S]*1\.41\.6/u);
   // Exercise the future tagged release without changing the source changelog.
   await appendFile(file, `\n## ${tag}\n\n### Features\n\n### Fixes\n\n${entry}\n\n### Documentation\n\n### Operations and governance\n`);
   return directory;
@@ -42,15 +42,15 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /OpenSpec 2\.4\.2 on Node 22\.20\.0\+/);
   assert.match(first, /\| openspec-next \| 0\.11\.5 \|/);
   assert.match(first, /\| release-train-supervisor \| 1\.25\.2 \| 28 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.41\.5 \| 2 \|/);
-  assert.match(first, /\| wiki-delivery-sync \| 1\.33\.4 \| 40 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.41\.6 \| 2 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.33\.5 \| 43 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.29\.5 \| 47 \|/);
   assert.match(first, /\| openspec-development \| 1\.29\.5 \| 4 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.30 \| 44 \|/);
   assert.match(first, /\| autonomous-orchestration \| 1\.28\.30 \| 1 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.33.4/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.33.4"', "@grewety/delivery-wiki@1.33.4 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.33.5/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.33.5"', "@grewety/delivery-wiki@1.33.5 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }

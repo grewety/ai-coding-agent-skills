@@ -1227,6 +1227,8 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   assert.equal(probe().projects[1].hostConfig.configurationSha256, null);
 });
 
+const domainHelpers = ["scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs"];
+
 fixtureTest("the 1.10.3 runtime inventory can add env-probe without claiming preexisting files", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-qb", "main");
@@ -1237,7 +1239,8 @@ fixtureTest("the 1.10.3 runtime inventory can add env-probe without claiming pre
   const baselinePath = "_meta/baseline/1.json";
   const ownership = JSON.parse(await read(root, runtimePath));
   const baseline = JSON.parse(await read(root, baselinePath));
-  const additions = [added, "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs", "scripts/wiki-contribution-intake.mjs"];
+  const additions = [added, "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs", "scripts/wiki-contribution-intake.mjs",
+    ...domainHelpers];
   for (const file of additions) {
     delete ownership[file];
     await rm(path.join(root, file));
@@ -1261,7 +1264,8 @@ fixtureTest("1.10.1 runtime ownership allows only absent paths for newly extract
   const runtimePath = "scripts/runtime-manifest.json";
   const baselinePath = "_meta/baseline/1.json";
   const additions = ["scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs",
-    "scripts/wiki-env-probe.mjs", "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs", "scripts/wiki-contribution-intake.mjs"];
+    "scripts/wiki-env-probe.mjs", "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs", "scripts/wiki-contribution-intake.mjs",
+    ...domainHelpers];
   const ownership = JSON.parse(await read(root, runtimePath));
   const baseline = JSON.parse(await read(root, baselinePath));
   for (const file of additions) {
@@ -1291,7 +1295,8 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   const runtime = JSON.parse(await read(root, runtimePath));
   const additions = new Set([claimPath, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
     "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
-    "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs", "scripts/wiki-contribution-intake.mjs"]);
+    "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/session-rotation.mjs", "scripts/wiki-contribution-intake.mjs",
+    ...domainHelpers]);
   for (const file of additions) {
     delete runtime[file];
     await rm(path.join(root, file));
@@ -1311,7 +1316,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.33.4");
+  assert.equal(upgraded.recorded.skill_version, "1.33.5");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -2545,8 +2550,10 @@ fixtureTest("runtime upgrade preserves local data and rejects unowned changes", 
     const manifest = "scripts/runtime-manifest.json";
     const ownership = JSON.parse(await read(vault, manifest));
     const script = "scripts/wiki-contribution-intake.mjs";
-    delete ownership[script];
-    await rm(path.join(vault, script));
+    for (const file of [script, ...domainHelpers]) {
+      delete ownership[file];
+      await rm(path.join(vault, file));
+    }
     await write(vault, "scripts/wiki.mjs", "old");
     ownership["scripts/wiki.mjs"] = digest("old");
     await write(vault, manifest, JSON.stringify(ownership));
