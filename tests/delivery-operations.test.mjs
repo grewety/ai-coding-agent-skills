@@ -2313,6 +2313,15 @@ fixtureTest("runtime upgrade preserves local data and rejects unowned changes", 
     };
     await write(vault, project, original.replace("---\n", "---\nmerge_authority: operator\n"));
     assert.deepEqual(await save("parked", data), []);
+    const { briefShip, briefMove } = await loadWiki("wiki-briefs");
+    const args = { project: "wiki", "change-id": exampleId };
+    const before = await read(vault, file("parked"));
+    for (const dryRun of [true, false]) {
+      assert.throws(() => briefShip(vault, { ...args, summary: "Integrated", commit: "b".repeat(40), date }, { dryRun }),
+        /external upstream_pr/);
+      assert.equal(await read(vault, file("parked")), before);
+      assert.equal(await exists(path.join(vault, file("shipped/" + date.slice(0, 7)))), false);
+    }
     const item = { lane: "parked", data };
     for (const config of [profile, fork]) {
       verifyProjectClaims("github.com", profile.repo, config, [item], (_, endpoint) => {
@@ -2337,6 +2346,14 @@ fixtureTest("runtime upgrade preserves local data and rejects unowned changes", 
     assert.ok((await save("contributed", data)).some(row => row.rule === "contribution"));
     await write(vault, project, original.replace("---\n", "---\nrepo: team/wiki\nmerge_authority: external\nupstream_repository: org/wiki\n"));
     assert.deepEqual(await save("contributed", data), []);
+    await rename(path.join(vault, file("contributed")), path.join(vault, file("parked")));
+    await write(vault, file("parked"), before);
+    briefMove(vault, { ...args, lane: "now" });
+    const resumed = (await loadWiki("lib")).parseFrontmatter(await read(vault, file("now"))).data;
+    assert.equal(resumed.status, "active");
+    assert.equal(resumed.upstream_pr, data.upstream_pr);
+    assert.equal(resumed.contributed_date, undefined);
+    assert.equal(resumed.contributed_commit, undefined);
   });
 
   await t.test("upgrade previews warn about new strict rules without executing vault code or writing files", async (t) => {
