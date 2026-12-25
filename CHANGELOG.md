@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Accept SELinux context markers during trusted host path discovery while still rejecting ACL and extended attribute markers in `openspec-delivery` 1.29.4 and its `openspec-development` 1.29.4 bundle.
+- Allow POSIX group-writable (`0775`) executables and ancestors under a verified `0700` user-owned directory or sole-member User Private Group (local `files` identity sources, accepting SELinux `.` markers while rejecting ACL `+` and extended attribute `@` markers, world write, and shared groups; `inspectPinnedFile()` remains strict) in `openspec-delivery` 1.29.4 (`openspec-development` 1.29.4) and `autonomous-implementation-review` 0.38.28 (`autonomous-orchestration` 1.28.28).
 
 - Share private wiki bindings across Windows, WSL2, Linux and macOS with platform-specific repository and OpenSpec store roots (`wiki-delivery-sync` and `@grewety/delivery-wiki` 1.33.4, `delivery-operations` 1.41.4).
 
