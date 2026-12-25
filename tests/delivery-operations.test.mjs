@@ -1673,6 +1673,24 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
   await write(vault, "_meta/local.md", annotated);
   assert.deepEqual(addProject(vault, { ...options, confirm: true }).changes, []);
   assert.equal(await read(vault, "_meta/local.md"), annotated);
+  await t.test("store registration scopes new paths to the active platform on shared rows", async () => {
+    const store = path.join(root, "store");
+    await mkdir(path.join(store, ".openspec-store"), { recursive: true });
+    await write(store, ".openspec-store/store.yaml", "version: 1\nid: alpha\n");
+    for (const note of [binding, annotated]) {
+      await write(vault, privateNote, note);
+      await registerProject(root, vault, () => addProject(vault, { ...options, openspecStoreRoot: store, confirm: true }));
+      const saved = await read(vault, privateNote);
+      assert.equal(readBindings(saved)[0].openspec_store_root, store);
+      if (note === binding) assert.match(saved, /"openspec_store_root":/);
+      else {
+        const [other] = readBindings(saved, undefined, foreign);
+        assert.equal(other.repository_root, otherRoot);
+        assert.ok(!Object.hasOwn(other, "openspec_store_root"));
+      }
+    }
+    await write(vault, privateNote, annotated);
+  });
   assert.equal(await read(vault, "projects/alpha/TRAIN.md"), train);
   const beta = path.join(root, "beta$$$&");
   await mkdir(beta); run("git", ["init", "-qb", "main", beta]);
@@ -1690,6 +1708,35 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
   gitIn(vault, "add", "--all");
   commitFixture(vault);
   assert.doesNotThrow(() => invoke("reconcile"));
+  await t.test("diagnostics isolate unsafe and foreign roots while checking healthy projects", async () => {
+    const { doctor, reconcile } = await loadWiki("wiki");
+    const { envProbe } = await loadWiki("wiki-env-probe");
+    const original = await read(vault, privateNote);
+    const link = path.join(root, "alpha-link");
+    await symlink(repo, link, process.platform === "win32" ? "junction" : "dir");
+    try {
+      for (const invalid of [link, otherRoot]) {
+        const note = original.replace(JSON.stringify(repo), JSON.stringify(invalid));
+        await write(vault, privateNote, note);
+        assert.throws(() => readBindings(note), { invalidProject: "alpha" });
+        const { checks } = doctor(vault);
+        assert.ok(checks.some(c => c.name === "local:alpha:repo" && c.status === "fail"));
+        assert.ok(checks.some(c => c.name === "local:beta:repo" && c.status === "ok"));
+        const result = reconcile(vault);
+        assert.ok(result.drift && result.pending);
+        assert.ok(result.messages.includes("alpha checkout unavailable (invalid binding)"));
+        assert.match(result.messages.join(), /reconcile ok \(beta /);
+        const report = envProbe(vault, { command: (file, args, opts) =>
+          args.includes("-C") ? childProcess.spawnSync(file, args, opts) : {} });
+        assert.deepEqual(report.localConfig.invalidProjects, ["alpha"]);
+        assert.equal(report.localConfig.projectCount, 2);
+        assert.ok(report.verification.pendingActions.includes("alpha checkout unavailable (invalid binding)"));
+        assert.deepEqual(report.projects.map(p => p.project_key), ["wiki", "beta"]);
+      }
+    } finally {
+      await write(vault, privateNote, original);
+    }
+  });
   assert.throws(() => invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now"), /Later or Parked/);
   const id = await seedExistingBrief(vault, "alpha", "one", "One");
   const other = await seedExistingBrief(vault, "alpha", "two", "Two");

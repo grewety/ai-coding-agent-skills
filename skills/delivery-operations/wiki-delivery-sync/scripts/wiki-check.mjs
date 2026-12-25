@@ -8,9 +8,9 @@ import { spawnSync } from "node:child_process";
 import {
   checkAdapters, checkLogs, checkHot, checkOrphans, extractHeadings, matchesHeading, fail, warn,
 } from "./wiki-runtime.mjs";
-import { inspectRelationshipHealth, resolveStore, storeSettings } from "./scaffold-paths.mjs";
-import { boundRepositoryState, inspectVaultBaseline, readBindings } from "./scaffold.mjs";
-import { findLocalBinding, findLocalWorktreeBindings, localWikiBindings, projectFile } from "./wiki.mjs";
+import { diagnoseBindings, inspectRelationshipHealth, resolveStore, storeSettings } from "./scaffold-paths.mjs";
+import { boundRepositoryState, inspectVaultBaseline } from "./scaffold.mjs";
+import { findLocalWorktreeBindings, localWikiBindings, projectFile } from "./wiki.mjs";
 import { lintNextBriefs } from "./wiki-overlap.mjs";
 import { supervisorReadiness } from "./wiki-env-probe.mjs";
 import { checkOwnerEdits, claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
@@ -302,6 +302,7 @@ export function doctor(root, options = {}) {
 
   // 3. _meta/local.md repo & worktree git paths
   const local = localWikiBindings(root);
+  let invalidProject;
   addGitIdentityChecks(root, "vault", checks);
   const repoProjects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
@@ -310,23 +311,23 @@ export function doctor(root, options = {}) {
   if (!local) {
     checks.push({ name: "local", status: "warn", message: "_meta/local.md not present (machine-local bindings optional)" });
   } else {
-    let bindings;
-    try { bindings = readBindings(local); }
-    catch (error) {
-      if (!error.invalidProject) throw error;
-      checks.push({ name: `local:${error.invalidProject}:repo`, status: "fail",
+    const { bindings, invalidProjects } = diagnoseBindings(local);
+    invalidProject = invalidProjects[0];
+    for (const project of invalidProjects) {
+      checks.push({ name: `local:${project}:repo`, status: "fail",
         message: "Target Repository cannot be verified (invalid binding)" });
-      return { ok: false, checks, baseline, invalidProject: error.invalidProject };
     }
     if (repoProjects.length === 0) {
       checks.push({ name: "local", status: "ok", message: "_meta/local.md present (no repo-backed projects)" });
     }
     for (const project of repoProjects) {
+      if (invalidProjects.includes(project)) continue;
       const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
       const repo = projectRepository(profile, project);
-      const repoRoot = findLocalBinding(local, "Target Repository", project, repoProjects.length === 1 ? "$REPO_ROOT" : null, repo);
+      const binding = bindings.find(entry => entry.project_key === project && entry.repository === repo);
+      const repoRoot = binding?.repository_root;
       const worktrees = findLocalWorktreeBindings(local, project, repoProjects.length === 1, repoProjects);
-      const state = repoRoot ? boundRepositoryState(repoRoot, repo, bindings.find((entry) => entry.project_key === project)?.repository_host ?? "github.com") :
+      const state = repoRoot ? boundRepositoryState(repoRoot, repo, binding.repository_host ?? "github.com") :
         "unconfigured in _meta/local.md";
       if (state !== "verified") {
         checks.push({
@@ -337,7 +338,6 @@ export function doctor(root, options = {}) {
       } else {
         checks.push({ name: `local:${project}:repo`, status: "ok", message: "Target Repository is a valid git checkout" });
         try {
-          const binding = bindings.find(entry => entry.project_key === project);
           const store = resolveStore(root, profile, binding, options.listStores);
           checks.push({ name: "local:" + project + ":openspec",
             ...supervisorReadiness(repoRoot, { ...options, activeWorktrees: worktrees.map(item => item.path) },
@@ -464,7 +464,7 @@ export function doctor(root, options = {}) {
 
   return {
     ok: checks.every((check) => check.status !== "fail"),
-    checks, baseline,
+    checks, baseline, ...(invalidProject && { invalidProject }),
   };
 }
 

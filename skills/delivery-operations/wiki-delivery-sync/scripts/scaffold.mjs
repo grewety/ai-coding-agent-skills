@@ -780,7 +780,9 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
     if (migrateHost) declared.repository_host = selectedHost;
     if (options.openspecStore !== undefined) declared.openspec_store = options.openspecStore;
     if (options.openspecStoreRoot !== undefined && !Object.hasOwn(declared, "openspec_store_root_" + process.platform)) {
-      declared.openspec_store_root = options.openspecStoreRoot;
+      const scoped = !Object.hasOwn(declared, "openspec_store_root") &&
+        Object.keys(declared).some(key => /_root_(win32|linux|darwin)$/.test(key));
+      declared[scoped ? "openspec_store_root_" + process.platform : "openspec_store_root"] = options.openspecStoreRoot;
     }
   }
   const base = `projects/${project}`;

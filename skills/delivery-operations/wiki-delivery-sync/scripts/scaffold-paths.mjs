@@ -54,8 +54,12 @@ export function sameNode(left, right) {
 
 export function portableAbsolute(value) { return typeof value === "string" && (path.posix.isAbsolute(value) || path.win32.isAbsolute(value)); }
 
+function validateIdentity(project, repository) {
+  if (typeof project !== "string" || !slugPattern.test(project) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? "")) throw new Error("Invalid project identity");
+}
+
 export function validateProject(project, repository, repositoryRoot) {
-  if (!slugPattern.test(project ?? "") || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? "")) throw new Error("Invalid project identity");
+  validateIdentity(project, repository);
   if (!portableAbsolute(repositoryRoot) || /[\r\n`]/.test(repositoryRoot)) throw new Error("Repository root must be an absolute path");
 }
 
@@ -710,7 +714,13 @@ export function readBindings(contents, vault, platform = process.platform) {
   return readBindingDocument(contents, vault, platform).bindings;
 }
 
-export function readBindingDocument(contents, vault, platform = process.platform) {
+export function diagnoseBindings(contents, vault, platform) {
+  const invalidProjects = [];
+  const { bindings } = readBindingDocument(contents, vault, platform, invalidProjects);
+  return { bindings, invalidProjects };
+}
+
+export function readBindingDocument(contents, vault, platform = process.platform, invalidProjects) {
   const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(contents.replace(/\r\n/g, "\n"));
   if (!front) throw new Error("Private bindings have an unsupported or ambiguous format");
   const lines = front[1].split("\n");
@@ -751,19 +761,26 @@ export function readBindingDocument(contents, vault, platform = process.platform
   const paths = platform === "win32" ? path.win32 : path.posix;
   const bindings = projects.map(source => {
     const entry = { ...source };
+    validateIdentity(entry.project_key, entry.repository);
+    if (entry.project_path !== `projects/${entry.project_key}` || seen.has(entry.project_key.toLowerCase())) throw new Error("Conflicting private bindings");
+    seen.add(entry.project_key.toLowerCase());
+    const override = "repository_root_" + platform;
+    const activeRepo = Object.hasOwn(source, override) ? override : "repository_root";
     for (const [key, value] of Object.entries(source)) {
       const match = rootKey.exec(key);
       if (!match) continue;
-      if (typeof value !== "string" || !value.trim()) throw new Error(`Expected a string for ${key}`);
+      if (key !== activeRepo && (typeof value !== "string" || !value.trim())) throw new Error(`Expected a string for ${key}`);
       if (match[2]) delete entry[key];
       if (match[2] === platform) entry[match[1]] = value;
     }
-    if (!absoluteRoot(entry.repository_root, paths)) throw new Error(`Expected an absolute repository_root for ${platform}`);
-    validateProject(entry.project_key, entry.repository, entry.repository_root);
-    try { checkBindingPath(entry.repository_root, paths, platform); }
-    catch (error) {
-      if (error.code === "WIKI_INVALID_PATH") error.invalidProject = entry.project_key;
-      throw error;
+    try {
+      if (!absoluteRoot(entry.repository_root, paths)) throw new Error(`Expected an absolute repository_root for ${platform}`);
+      checkBindingPath(entry.repository_root, paths, platform);
+    } catch (error) {
+      error.invalidProject = entry.project_key;
+      if (!invalidProjects) throw error;
+      invalidProjects.push(error.invalidProject);
+      return null;
     }
     if (Object.hasOwn(entry, "hermes_profile")) profileId(entry.hermes_profile);
     if ("openspec_store" in entry) validateStoreId(entry.openspec_store);
@@ -772,10 +789,8 @@ export function readBindingDocument(contents, vault, platform = process.platform
       checkBindingPath(entry.openspec_store_root, paths, platform);
     }
     if (Object.hasOwn(entry, "repository_host") && !validHost(entry.repository_host)) throw new Error("Invalid repository host");
-    if (entry.project_path !== `projects/${entry.project_key}` || seen.has(entry.project_key.toLowerCase())) throw new Error("Conflicting private bindings");
-    seen.add(entry.project_key.toLowerCase());
     return entry;
-  });
+  }).filter(Boolean);
   return { bindings, declarations: projects };
 }
 

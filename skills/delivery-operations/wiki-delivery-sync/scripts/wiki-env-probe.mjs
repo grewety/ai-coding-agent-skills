@@ -7,7 +7,7 @@ import path from "node:path";
 import { assertUnlinkedPath, discoverWorktrees, git, parseFrontmatter, sameNativePath } from "./lib.mjs";
 import { assertContainedPath, readBytes } from "./record-io.mjs";
 import { inspectVaultBaseline } from "./scaffold.mjs";
-import { standaloneRoots, hermesReadiness, boundRepositoryState, privateSafe, readBindings, mergeStoreOptions, inspectRelationshipHealth, resolveStore, verifyRoot } from "./scaffold-paths.mjs";
+import { standaloneRoots, hermesReadiness, boundRepositoryState, privateSafe, diagnoseBindings, mergeStoreOptions, inspectRelationshipHealth, resolveStore, verifyRoot } from "./scaffold-paths.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { noteOwnership, setupHints } from "./wiki-runtime.mjs";
 import { workspaceOverview } from "./wiki-help.mjs";
@@ -412,9 +412,14 @@ function inspectLocal(root, context, git, verifyPrivate) {
     projectCount: 0, bodyState: safe && !present ? "missing" : "unverified" };
   const bytes = safe && present ? attempt(() => readLocalFile(root, localNote, context)) : null;
   if (present && bytes === null) state.safe = false;
-  const projects = bytes === null ? null : attempt(() => readBindings(bytes, root, context.platform));
+  const result = bytes === null ? null : attempt(() => diagnoseBindings(bytes, root, context.platform));
+  const projects = result?.bindings;
+  if (result?.invalidProjects.length) {
+    state.invalidProjects = result.invalidProjects;
+    state.projectCount = projects.length + state.invalidProjects.length;
+  }
   let body = "";
-  if (projects) {
+  if (projects && !state.invalidProjects) {
     const normalized = bytes.replace(/\r\n/g, "\n");
     state.frontmatterFormat = normalized.startsWith("---\nprojects: [") ? "canonical-json" : "block-yaml";
     state.projectCount = projects.length;
@@ -634,6 +639,7 @@ function vaultObservation(root, context, hooks) {
   const hooksConfigured = hooksPath === ".githooks";
   const wikiCheckOk = Boolean(checks && checks.length === 0 && local.state.bodyState !== "unverified");
   const pendingActions = [
+    ...(local.state.invalidProjects ?? []).map(key => key + " checkout unavailable (invalid binding)"),
     !vault.scaffolded && "Preview wiki init or reconcile runtime ownership.",
     !baselineRecorded && "Check baseline provenance with doctor.",
     !hooksConfigured && "Review the vault's core.hooksPath with doctor.",
@@ -666,7 +672,7 @@ export function envProbe(root, hooks = {}) {
   };
   const preview = hooks.openspecStore !== undefined || hooks.openspecStoreRoot !== undefined;
   if (preview || hooks.project !== undefined) {
-    const selected = hooks.project === undefined && local.projects.length === 1 ? local.projects[0] :
+    const selected = hooks.project === undefined && local.state.projectCount === 1 ? local.projects[0] :
       local.projects.find(entry => entry.project_key === hooks.project);
     if (!selected) throw new Error("Select one bound --project for store preview");
     mergeStoreOptions(selected, hooks);
