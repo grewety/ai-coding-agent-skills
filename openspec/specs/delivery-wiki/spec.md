@@ -29,13 +29,17 @@ Both roots SHALL use portable AGENTS.md; track only portable guidance/IDs; check
 - THEN keep roots; check pre-write; links grant no authority/execution
 
 ### Requirement: Keep release lanes and stable brief identity
-1-page briefs SHALL keep lowercase ULID names on move/propose/issue/ship
+One-page briefs SHALL keep lowercase ULIDs on move/propose/issue/ship
 #### Scenario: Create and move a brief
-- WHEN readable slug
-- THEN trusted OpenSpec namer once, exclusive `briefs/{now,next,later,parked}/<change_id>.md`, align ID/lane on moves/retries, status/stage/null github_issue/prs/next_action/worktree_head/updated
+- WHEN given a slug
+- THEN run trusted OpenSpec namer once, exclusively create briefs/{now,next,later,parked,contributed}/<change_id>.md with status/stage/null github_issue/prs/next_action/worktree_head/updated, align ID/lane across moves/retries
 #### Scenario: Propose from a brief
 - WHEN pre-minted ID approved
-- THEN check filename/header/ULID, bar active/archive/issue clashes, reuse exact ID, bind verified issue or pending null
+- THEN verify filename/header/ULID, reject active/archive/issue clashes, reuse ID with verified issue or pending null
+#### Scenario: Parked history
+- WHEN lane/status parked
+- THEN accept PR/date/commit history without external authority/tracking
+- AND active submissions require contributed lane/status, external authority, matching PR, valid date/full SHA
 
 ### Requirement: Distil verified closeout
 Wiki SHALL keep IDs, verify integration/receipt/archive, promote only lasting decisions to decisions/. OpenSpec owns tasks/specs/proof
@@ -255,31 +259,31 @@ New trains SHALL link short Wave-Train call, keep manual resume/grants; edits ne
 - THEN keep project trains
 
 ### Requirement: Record and inspect vault baseline provenance
-Lifecycle SHALL log portable secret-free provenance; show proved baseline/drift offline
+Lifecycle SHALL log portable, secret-free provenance.
 #### Scenario: Initialize provenance
-- WHEN clean init approved
-- THEN log skill version/deterministic baseline rev/init time/package-relative paths; no absolute paths/usernames/hosts/secrets
+- WHEN approved
+- THEN log version/revision/time/relative package paths. No users/hosts/absolute paths
 #### Scenario: Inspect and preview offline
-- WHEN offline doctor/upgrade dry-run
-- THEN show logged/installed baselines, proved drift/edits, unknown/unavailable history; no writes
+- WHEN doctor/upgrade dry-run
+- THEN show logged/installed baselines, proved drift/edits and history gaps read-only
 #### Scenario: Legacy or invalid provenance
-- WHEN absent/bad/unproved provenance or proof clash
-- THEN flag doubt; guide manual fix; no proof claim/silent overwrite
+- WHEN proof missing/bad/conflicting
+- THEN flag uncertainty, guide manual repair without overwrite
 #### Scenario: Confirm an ordinary legacy upgrade
-- WHEN manifest-only legacy upgrade approved
-- THEN update runtime; no provenance
+- WHEN manifest-only upgrade approved
+- THEN update runtime without provenance
 #### Scenario: Establish a legacy baseline separately
-- WHEN preview pins installed skill version/deterministic manifest/rev, checks runtime-only ownership/hashes/candidate paths vs vault bytes
-- THEN even identical non-runtime starters (README.md/_meta/voice.md etc.) stay unmanaged/user-owned; keep accepted edits. Need separate candidate consent, resolved runtime/proof clashes, locked package/ownership/vault recheck. Cancel/drift/proof gap/snapshot change: keep metadata, reconcile/re-preview
+- WHEN preview pins version/deterministic manifest/revision and checks ownership/hashes/candidate paths against vault
+- THEN manage runtime only, even identical starters stay unmanaged. Require separate consent and locked package/ownership/vault recheck
 #### Scenario: Reconcile a customized legacy starter document
-- WHEN clean owned runtime proved, README.md edits accepted, separate preview consent
-- THEN set baseline; keep unmanaged bytes; cancel/unresolved drift keeps metadata
+- WHEN clean runtime proved, edits accepted and preview authorized
+- THEN set baseline preserving unmanaged bytes. Cancel/drift/proof gaps retain metadata pending fresh preview
 #### Scenario: Deterministic baseline revision
-- WHEN same bytes, FS order varies
+- WHEN FS order varies
 - THEN versioned canonical a.txt=alpha+LF, z.txt=zeta+LF manifest: 8cb41043e24a3c74a0ed7e06e2fdb6af954132fcf5a7770bf7205227f8faa3d5
 #### Scenario: Upgrade updates provenance
-- WHEN approved upgrade, proved provenance, preview/source recheck pass
-- THEN log proved baseline/upgrade time; failure bars success
+- WHEN approved with proved provenance and preview/source recheck
+- THEN log proved baseline/time or fail
 
 ### Requirement: Guide authorized bootstrap and migration
 Portable setup/migration guide SHALL give runnable prompts with grants
@@ -438,24 +442,23 @@ Wiki/npm CLIs SHALL report versioned local inventory: tools/multiplexers/SSH age
 - THEN schema v1/null workspace/project worktree policies; no bindings from tracked/linked private notes; prove Worktrunk/Herdr plugins by version; skip WindowsApps aliases
 
 ### Requirement: Agent-guided private onboarding
-Wiki SHALL use observed capabilities, keep binding frontmatter, require body approval and recheck ignore/index/path safety pre-write.
-Wiki SHALL gate opt-in tools-only Hindsight onboarding by role, fail closed and detect tracked leaks.
+Wiki SHALL use observed capabilities, preserve binding headers, require body approval, recheck ignore/index/path safety before writes, gate tools-only Hindsight by role and detect tracked leaks.
 #### Scenario: Review an onboarding proposal
-- WHEN proposing private-note edits
-- THEN first show diff, capability gaps and pending checks
+- WHEN proposing private note edits
+- THEN first show diff, gaps and pending checks
 #### Scenario: Setup
-- WHEN templating vault and bound product repo
-- THEN keep private notes on upgrade. Starter .gitignore covers .agents/plugins/local-memory/
+- WHEN templating vault and product repo
+- THEN preserve private notes on upgrade and ignore .agents/plugins/local-memory/ in starters
 #### Scenario: Opt into Hindsight
 - WHEN generating ignored snippets
-- THEN inert placeholders only, no real origins/credentials in args/output, no product/public writes
-- AND memory_mode=tools, auto_recall=false, auto_retain=false. Lock interactive pairing to /mcp/<repo-slug>/ and wiki Supervisors to /mcp/ with X-Bank-Id: wiki-shared
+- THEN inert placeholders only, no real origins/credentials in args/output or product/public writes
+- AND memory_mode=tools, auto_recall=false, auto_retain=false. Restrict pairing to /mcp/<repo-slug>/ and vault Supervisors to /mcp/ with X-Bank-Id: wiki-shared
 #### Scenario: Restrict memory
 - WHEN assigning roles
-- THEN reject missing, unknown or unsupported roles. No memory plugins/mounts for autonomous Drivers or Independent Reviewers. Ban dialectic Honcho and global agy flat memory mounts
+- THEN reject missing/unknown/unsupported roles, memory plugins/mounts for autonomous Drivers or Independent Reviewers, dialectic Honcho and global agy flat memory mounts
 #### Scenario: Detect leaks
-- WHEN wiki-check finds tracked HINDSIGHT_API_KEY, private memory origins, raw auth headers or .agents/plugins/local-memory/ files
-- THEN reject and redact, including .toml/.ini/.conf/.jsonc/.env. Pass clean starters
+- WHEN scanning tracked files incl. .toml/.ini/.conf/.jsonc/.env
+- THEN reject and redact HINDSIGHT_API_KEY, private memory origins, MCP endpoints, raw auth headers and .agents/plugins/local-memory/ files. Allow clean starters and mcp-docs links
 
 ### Requirement: Configuration overview
 CLI SHALL recap confirmed init config; detail on request: provenance/hooks/project links/local env/note compliance/optional workspaces/offline checks
@@ -581,10 +584,13 @@ Wiki SHALL keep nested capability IDs, check drift at governing revisions and in
 - THEN report deterministic digest offline for valid definitions, flag invalid config and readiness gaps for untrusted auto triggers
 
 ### Requirement: Operational vault runtime
-Preview-bound adoption/opt-in managed replacement SHALL keep unmanaged files, historical inventories and default upgrade guards
+Preview-bound adoption/opt-in replacement SHALL keep unmanaged files, past inventories and default guards
 #### Scenario: Adopt a fork
-- WHEN writer confirms fresh preview and acknowledges reported edits
-- THEN install only managed runtime/ownership, log baseline provenance
+- WHEN writer confirms fresh preview and accepts edits
+- THEN install runtime/ownership only, log provenance
+#### Scenario: Upgrade dry run
+- WHEN previewing either upgrade mode
+- THEN flag possible strict regressions offline, no writes/exit changes
 #### Scenario: Continue a wave
 - WHEN ownerless solo brief moves without roster/claim config
 - THEN check revisions, require shared custody leases, ignore only verified claims/README.md and claims/_probe/** scaffolds
