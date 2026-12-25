@@ -170,6 +170,28 @@ function recommend(eligible, excluded, maxDrivers, nextCount) {
   return { mode, briefs: selected.map(({ brief }) => brief).sort(rank), sharedCompanions: [...sharedCompanions].sort(), reason };
 }
 
+export function waveNextHint({ mode, briefs, blockers, availableSlots, excluded = [] }, blocked = false) {
+  const blockedQueue = mode === "empty" && excluded.some(item =>
+    item.blockers.some(blocker => blocker.type !== "driver_limit"));
+  if (blocked || blockers?.length || blockedQueue) {
+    return "wiki-delivery-sync to inspect readiness blockers before selecting work.";
+  }
+  if (availableSlots === 0) return "release-train-supervisor to monitor active Drivers until a slot is free.";
+  if (mode === "empty") return "wiki-delivery-sync to review Later candidates or draft a brief with brief-new.";
+  if (mode === "parallel") {
+    const project = briefs[0].project;
+    if (briefs.some(brief => brief.project !== project)) {
+      return "release-train-supervisor to review one cross-project wave.";
+    }
+    if (project === "wiki") return "release-train-supervisor for one manual wave.";
+    return `release-train-supervisor for one wave or wave-train ${project} for a bounded train.`;
+  }
+  if ((mode === "single" || mode === "sequential") && briefs.length === 1) {
+    return `openspec-delivery ${briefs[0].changeId} for the named change or openspec-next to resolve its stage.`;
+  }
+  return "wiki-delivery-sync to verify the wave recommendation before selecting work.";
+}
+
 function readObservations(root) {
   const observations = [];
   const diagnostics = [];
@@ -291,6 +313,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
   return {
     project: project ?? null,
     maxDrivers: limit,
+    nextHint: waveNextHint({ ...result.recommendation, availableSlots, excluded }, readiness.length > 0),
     ...result,
     ...(portfolio && { activeDrivers, availableSlots, portfolio: { projects: Object.fromEntries(state) } }),
     excluded: excluded.sort((a, b) => rank(a.brief, b.brief)),

@@ -6,12 +6,12 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import {
-  assertDecisionAllowsWave, parseWaveTrainRequest, printDecisionGateResult, wallDeadline, waveProjectKey,
+  assertDecisionAllowsWave, parseSupervisorRequest, parseWaveTrainRequest, printDecisionGateResult, wallDeadline, waveProjectKey,
 } from "./decision-gate-bridge.mjs";
 import { assertContainedPath, privateRecordsRoot, publishBytes, readBytes, readPrivateJson, recoverPublishedStage,
   verifyPrivateDirectory, withPrivateRecordUpdate } from "./record-io.mjs";
 
-export { parseWaveTrainRequest };
+export { parseSupervisorRequest, parseWaveTrainRequest };
 
 const digest = /^[a-f0-9]{64}$/;
 const identifier = /^[a-z][a-z0-9-]{0,99}$/;
@@ -649,7 +649,8 @@ if (process.argv[1] && canonicalEntry(process.argv[1]) === canonicalEntry(fileUR
   try {
     const args = process.argv.slice(2);
     if (args[0] === "decision-gate") await printDecisionGateResult(args.slice(1));
-    else console.log(JSON.stringify(args[0] === "refinery" ? refinery(refineryRequest(args.slice(1))) : parseWaveTrainRequest(args)));
+    else if (args[0] === "refinery") console.log(JSON.stringify(refinery(refineryRequest(args.slice(1)))));
+    else console.log(JSON.stringify(parseSupervisorRequest(args)));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

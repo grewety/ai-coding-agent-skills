@@ -197,7 +197,7 @@ Preview initialization before writing. Existing conflicting files require reconc
 Preview offline. Use --replace-runtime on both steps to install verified runtime changes. Stop on conflicts and preview again after reconciliation.
 Establishing a legacy baseline requires its own preview and confirmation.`,
   "brief-new": `Usage:
-  node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked|contributed> [--records-root <dir>] [--source-origin external-manual --source-ref <ref> (--evidence-file <path> | --evidence-sha256 <hex>)] [--upstream-pr URL --contributed-date YYYY-MM-DD --contributed-commit SHA] [--owner <handle>] [--commit [--message <text>]] [--root <dir>]
+  node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked|contributed> [--records-root <dir>] [--source-origin external-manual --source-ref <ref> (--evidence-file <path> | --evidence-sha256 <hex>)] [--upstream-pr URL --contributed-date YYYY-MM-DD --contributed-commit SHA] [--owner <handle>] [--commit [--message <text>]] [--root <dir>] [--json]
 
 Description:
   Mint a new brief with an invariant <slug>-<ulid> filename in briefs/<lane>/.
@@ -224,7 +224,7 @@ foreign-claim (3), owner-mismatch (4), pending-unverifiable (5), dependency-bloc
 ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`,
 
   "brief-move": `Usage:
-  node scripts/wiki.mjs brief-move --project <name> --change-id <id> --lane <lane> [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--online] [--root <dir>]
+  node scripts/wiki.mjs brief-move --project <name> --change-id <id> --lane <lane> [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--online] [--root <dir>] [--json]
 
 Description:
   Move an active brief across now/next/later/parked via git mv without renaming.
@@ -243,7 +243,7 @@ Example:
   node scripts/wiki.mjs brief-move --project wiki --change-id my-brief-01... --lane now --dry-run`,
 
   "brief-ship": `Usage:
-  node scripts/wiki.mjs brief-ship --project <name> --change-id <id> --summary <text> --shipped-commit <sha> [--receipt <sha>] [--issue <n>] [--prs <n,n>] [--date YYYY-MM-DD] [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--root <dir>]
+  node scripts/wiki.mjs brief-ship --project <name> --change-id <id> --summary <text> --shipped-commit <sha> [--receipt <sha>] [--issue <n>] [--prs <n,n>] [--date YYYY-MM-DD] [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--root <dir>] [--json]
 
 Description:
   Shared external projects require --online for live custody at shipment.
@@ -330,6 +330,7 @@ Example:
   node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--readiness-lint] [--online] [--json] [--emit-prompt | --emit-handover | --emit-rotation] [--handover-file <path>] [--rotation-file <path>] [--pointer] [--deadline <iso>] [--waves-remaining <n>] [--max-wall-hours <n>] [--auto-promote true|false] [--hold <text> ...] [--pause-file <path>] [--dry-run] [--root <dir>]
   node scripts/wiki.mjs wave-plan --all-projects --portfolio [--max-drivers <n>] [--records-root <dir>] [--now <iso>] [--json] [--root <dir>]
 
+Plan JSON includes an advisory nextHint.
 Plan from open next briefs after verifying clean primary checkouts. The default driver limit is 3. Use --emit-prompt
 for an advisory Decision Card with verified parallel or sequential requests. Combine it with --json to include the card
 in the JSON result. Use --emit-handover for compact advisory JSON. Provide

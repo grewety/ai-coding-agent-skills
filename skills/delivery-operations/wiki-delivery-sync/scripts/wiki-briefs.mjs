@@ -8,7 +8,7 @@ import {
 } from "./lib.mjs";
 import { configFields, nodeInfo, parseConfig, projectSettings, readBindings, readConfig, readConfigSource, safeTarget } from "./scaffold-paths.mjs";
 import { claimProjectConfigured, checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
-import { prepareTransition } from "./wiki-transition.mjs";
+import { briefResult, prepareTransition } from "./wiki-transition.mjs";
 import { manualKeys, manualEvidence, storeEvidence } from "./wiki-contribution-intake.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
 
@@ -85,7 +85,7 @@ export function briefNew(root, values, { fixture, mint = generateChangeId } = {}
   const written = atomicWrite(destination, text,
     { createOnly: true, captureIdentity: Boolean(commit) });
   commit?.(written);
-  return changeId;
+  return values.json ? briefResult(project, changeId, lane) : changeId;
 }
 
 export function briefMove(root, values, { dryRun = false, fixture } = {}) {
@@ -137,7 +137,7 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   text = upsertField(text, "updated", todayUtc());
   const written = updateAndMove(root, source, destination, original, text, checkRevision, Boolean(commit));
   commit?.(written, checkRevision);
-  return `brief-move ok`;
+  return values.json ? briefResult(project, changeId, lane) : "brief-move ok";
 }
 
 export function briefShip(root, values, { dryRun = false, fixture } = {}) {
@@ -196,7 +196,7 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
     if (!custody) throw error;
     throw new Error(`Shipment interrupted after retaining publication-pending custody at ${custody.head}. Reconcile before resuming the shipment. ${error.message}`, { cause: error });
   }
-  return `brief-ship ok`;
+  return values.json ? briefResult(project, changeId, "shipped") : "brief-ship ok";
 }
 
 function verifyLaneRevision(root, values) {

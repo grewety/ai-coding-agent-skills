@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.29.5
+version: 1.29.6
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -221,3 +221,11 @@ or unperformed remote steps remain explicitly pending. Stop at the operator's
 authorized boundary.
 
 Parent-selected charter-v1 convergence uses the bounded operator procedure in `autonomous-implementation-review/references/worker-handoff.md`; strict review remains the fallback and readiness grants no freeze, approval, execution or remote writes.
+
+## Next-step hints
+
+Only at a completed milestone, offer one advisory line with 1–2 skill names and why each fits. Skip Q&A, code reading and debugging.
+Never auto-invoke a skill or infer Git, GitHub, spend or dispatch authority from a hint.
+- After proposal or spec approval, suggest `openspec-next` to resolve scope or `openspec-delivery` to implement a named change.
+- After implementation and local gates pass, suggest `autonomous-implementation-review` for independent review.
+- After verified wiki-coordinated closeout, suggest `wiki-delivery-sync` to record shipment with `brief-ship`.

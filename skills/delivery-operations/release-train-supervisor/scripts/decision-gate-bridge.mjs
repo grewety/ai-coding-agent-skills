@@ -30,6 +30,18 @@ export function wallDeadline(grant) {
   return NaN;
 }
 
+export function parseSupervisorRequest(args) {
+  if (args[0] === "wave-train") return parseWaveTrainRequest(args);
+  if (args[0] !== "next") throw new Error("Expected the explicit wave-train subcommand or next [<project>]");
+  if (args.length === 1) return { command: "next", project: null, readOnly: true };
+  const project = args[1];
+  // A wiki project slug also requires nonempty segments between hyphens.
+  if (args.length !== 2 || typeof project !== "string" || !waveProjectKey.test(project) || /--|-$/.test(project)) {
+    throw new Error("Usage: next [<project>] (one lowercase project slug, no overrides)");
+  }
+  return { command: "next", project, readOnly: true };
+}
+
 export function parseWaveTrainRequest(args) {
   if (args[0] !== "wave-train") throw new Error("Expected the explicit wave-train subcommand");
   const request = { project: null, max_waves: 3, max_wall_hours: 6, pause_file: "wave-train.pause",

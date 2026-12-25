@@ -2121,8 +2121,53 @@ fixtureTest("wiki and Supervisor ship identical private record I/O", async () =>
   assert.deepEqual(wikiBytes, supervisorBytes);
 });
 
+async function checkBriefHints({ invoke, vault }) {
+  gitIn(vault, "config", "user.name", "Wiki Fixture");
+  gitIn(vault, "config", "user.email", "wiki@example.com");
+  const create = ["brief-new", "--project", "alpha", "--slug", "layout", "--title", "Layout", "--lane", "later"];
+  const created = JSON.parse(invoke(...create, "--json"));
+  assert.match(created.change_id, /^layout-[a-z0-9]{26}$/);
+  assert.match(created.nextHint, /capability-wireframes.*wiki-delivery-sync.*brief-move --lane next/);
+  const target = ["--project", "alpha", "--change-id", created.change_id];
+  const move = (...args) => JSON.parse(invoke("brief-move", ...target, ...args, "--json"));
+  assert.equal(move("--lane", "later").nextHint, null);
+  assert.equal(move("--lane", "next", "--dry-run").nextHint, null);
+  for (const [lane, expected] of [
+    ["next", /wiki-delivery-sync.*wave-plan/],
+    ["now", /openspec-delivery.*layout-/],
+    ["parked", /wiki-delivery-sync.*parked/],
+    ["later", /capability-wireframes.*brief-move --lane next/],
+  ]) {
+    const result = move("--lane", lane);
+    assert.equal(result.change_id, created.change_id);
+    assert.equal(result.lane, lane);
+    assert.match(result.nextHint, expected);
+    assert.doesNotMatch(result.nextHint, /[\r\n]/);
+  }
+  const ship = ["brief-ship", ...target, "--summary", "Done", "--commit", "abc1234"];
+  assert.equal(JSON.parse(invoke(...ship, "--dry-run", "--json")).nextHint, null);
+  assert.match(JSON.parse(invoke(...ship, "--json")).nextHint, /wiki-delivery-sync.*wiki.mjs wave-plan/);
+
+  const plainId = invoke(...create);
+  assert.match(plainId, /^layout-[a-z0-9]{26}$/);
+  const plain = ["--project", "alpha", "--change-id", plainId];
+  assert.equal(invoke("brief-move", ...plain, "--lane", "next"), "brief-move ok");
+  assert.equal(invoke("brief-ship", ...plain, "--summary", "Done", "--commit", "abc1234"), "brief-ship ok");
+
+  const committed = JSON.parse(invoke(...create, "--commit", "--json"));
+  const moved = JSON.parse(invoke("brief-move", "--project", "alpha", "--change-id", committed.change_id,
+    "--lane", "next", "--commit", "--json"));
+  assert.equal(moved.change_id, committed.change_id);
+  assert.match(moved.nextHint, /wiki-delivery-sync.*wave-plan/);
+  const saved = gitIn(vault, "show", `HEAD:projects/alpha/briefs/next/${committed.change_id}.md`);
+  assert.equal(note(saved).data.lane, "next");
+}
+
 fixtureTest("wiki CLI recognizes both shipment SHA forms with a scoped commit", async (t) => {
   const { vault, invoke, put } = await waveFixture(t);
+  await t.test("brief transitions preserve plain output and offer JSON hints only after a milestone", async t => {
+    await checkBriefHints(await waveFixture(t));
+  });
   const id = await put("shipment", {}, { lane: "now" });
   const args = ["brief-ship", "--project", "alpha", "--change-id", id, "--summary", "Ship fixture"];
   for (const shaFlag of ["--shipped-commit", "--commit"]) {
@@ -2501,6 +2546,9 @@ fixtureTest("wave-plan keeps a maximal safe wave alongside excluded overlap, wit
   assert.doesNotMatch(result.prompt, /<change_id/);
   assert.deepEqual(recommendedIds(result), [a, b, d]);
   assert.equal(result.recommendation.mode, "parallel");
+  assert.ok(result.readiness.length);
+  assert.match(result.nextHint, /wiki-delivery-sync.*blockers/);
+  assert.match(plan("--project", "alpha").nextHint, /release-train-supervisor.*one wave.*wave-train alpha/);
   assert.deepEqual(result.recommendation.sharedCompanions, ["README.md"]);
   assert.equal(result.topSingle.changeId, a);
   assert.ok(blockersFor(result, c).some(({ type }) => type === "path_overlap"));
@@ -2540,11 +2588,13 @@ fixtureTest("wave-plan verifies prerequisites, rejects cycles and ambiguous iden
   const { vault, plan, put, id } = await waveFixture(t);
   const empty = plan("--emit-prompt");
   assert.equal(empty.recommendation.mode, "empty");
+  assert.match(empty.nextHint, /wiki-delivery-sync.*brief-new/);
   assert.match(empty.recommendation.reason, /next lane is empty/i);
   assert.equal(empty.topSingle, null);
   assert.match(empty.prompt, /^3\. Inspect/m);
   assert.doesNotMatch(empty.prompt, /^[12]\./m);
   const first = await put("first", { depends_on: id("second") });
+  assert.match(plan().nextHint, /wiki-delivery-sync.*blockers/);
   const second = await put("second", { depends_on: id("first") });
   const self = await put("self", { depends_on: id("self") });
   const unknown = await put("unknown", { depends_on: id("missing") });
@@ -2606,14 +2656,47 @@ fixtureTest("wave-plan verifies prerequisites, rejects cycles and ambiguous iden
   assert.deepEqual(recommendedIds(plan()), []);
 });
 
+fixtureTest("waveNextHint offers a train only for a single non-wiki project", async () => {
+  const { waveNextHint } = await loadWiki("wiki-wave");
+  for (const [projects, expected] of [
+    [["wiki", "wiki"], "release-train-supervisor for one manual wave."],
+    [["alpha", "beta"], "release-train-supervisor to review one cross-project wave."],
+    [["alpha", "alpha"], "release-train-supervisor for one wave or wave-train alpha for a bounded train."],
+  ]) {
+    const briefs = projects.map(project => ({ project }));
+    assert.equal(waveNextHint({ mode: "parallel", briefs }), expected, projects.join(", "));
+  }
+});
+
+fixtureTest("waveNextHint distinguishes full capacity from readiness blockers", async () => {
+  const { waveNextHint } = await loadWiki("wiki-wave");
+  const monitor = "release-train-supervisor to monitor active Drivers until a slot is free.";
+  const inspect = "wiki-delivery-sync to inspect readiness blockers before selecting work.";
+  const limit = { blockers: [{ type: "driver_limit" }] };
+  const blocked = { blockers: [{ type: "project_check_failed" }] };
+  for (const [excluded, expected] of [
+    [[], monitor],
+    [[limit], monitor],
+    [[limit, blocked], inspect],
+  ]) {
+    assert.equal(waveNextHint({ mode: "empty", briefs: [], availableSlots: 0, excluded }), expected);
+  }
+});
+
 fixtureTest("wave-plan explains incomplete metadata and overlap-only sequential fallback", async (t) => {
   const { plan, put, vault } = await waveFixture(t);
   const a = await put("a", { priority: 2 });
+  const single = plan();
+  assert.equal(single.recommendation.mode, "sequential");
+  assert.ok(single.nextHint.includes("openspec-delivery " + a));
+  const { waveNextHint } = await loadWiki("wiki-wave");
+  assert.equal(waveNextHint({ ...single.recommendation, mode: "single" }), single.nextHint);
   const b = await put("b", { depends_on: null });
   const c = await put("c", { scope_paths: null });
   const result = plan("--emit-prompt");
   assert.deepEqual(recommendedIds(result), [a]);
   assert.equal(result.recommendation.mode, "sequential");
+  assert.match(result.nextHint, /wiki-delivery-sync.*blockers/);
   assert.match(result.prompt, /missing depends_on/);
   assert.match(result.prompt, /no extractable scope/);
   assert.equal(blockersFor(result, b)[0].type, "missing_dependencies");

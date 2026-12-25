@@ -8,6 +8,22 @@ Follow the [first project walkthrough](../docs-lab/start/quickstart.md) in order
 
 Use the [host setup prompt](../docs-lab/start/environment-preparation.md#host-setup-prompt), [private note example](../docs-lab/multi-repo/delivery-wiki-and-skills.md#private-vault-example) and [terminal qualification prompts](../docs-lab/customize/reviewer-and-worker-backends.md).
 
+## Stage to skill
+
+| Stage | Skill | When / Why |
+| --- | --- | --- |
+| Returning to a vault | `release-train-supervisor next [<project>]` | Inspect live lanes and blockers without starting work. |
+| Intake | `wiki-delivery-sync` | Draft a brief in Later or promote a reviewed candidate to Next. |
+| UI design | `capability-wireframes` | Agree on human-facing screens before implementation. |
+| Planning | `openspec-explore` or `openspec-propose` | Clarify uncertainty or draft a defined change. |
+| Ready queue | `release-train-supervisor` | Coordinate one manual wave. Request a bounded `wave-train <project>` only for parallel briefs in one project other than `wiki`. |
+| Approved change | `openspec-next` or `openspec-delivery` | Resolve the next stage or implement a named change under its grant. |
+| Review and closeout | `autonomous-implementation-review` or `wiki-delivery-sync` | Get independent review or record verified shipment with `brief-ship`. |
+
+- Offer a hint only at a completed milestone. Skip general Q&A, code reading and debugging.
+- Keep it to one line with 1–2 options. Name each skill and explain why it fits.
+- Hints are advisory only. Never auto-invoke a skill or infer Git, GitHub, spend or dispatch authority.
+
 ## What goes where
 
 | Layer | What it holds |

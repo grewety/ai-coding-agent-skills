@@ -15,6 +15,8 @@ flowchart TD
   F --> G[Verify the link and request review]
 ```
 
+Use the [stage-to-skill guide](overview.md#stage-to-skill) to find the next step when resuming work.
+
 ## Check the host
 
 From the workspace parent, check versions without changing project files. Use Node 22.20.0 or newer, Git and OpenSpec 2.4.2. If a tool is missing, follow [environment preparation](environment-preparation.md) first. Installing `@fission-ai/openspec@2.4.2` globally changes the npm prefix and executable links.
