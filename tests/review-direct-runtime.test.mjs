@@ -30,7 +30,7 @@ import { makePrivateTempDir, withFixtureTempDir } from "./helpers/private-temp.m
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture, qualifyFixture } from "./review-direct-cli-fixture.mjs";
 
-test("Git root bounds common config and rejects links and special files", async t => {
+test("Git root rejects changed or oversized configs, symlinks and directories", async t => {
   const root = makePrivateTempDir("git-config-", t);
   const common = path.join(root, ".git");
   const objects = path.join(common, "objects");

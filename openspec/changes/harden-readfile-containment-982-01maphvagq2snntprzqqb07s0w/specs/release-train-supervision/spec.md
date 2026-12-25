@@ -1,10 +1,10 @@
 ## MODIFIED Requirements
 
 ### Requirement: Exclusive wave claim
-Train SHALL reconcile uncertain launches first and claim each remaining wave durably, exclusively and atomically before dispatch. POSIX sync requires the same canonical directory. Review SHALL hash only stable regular Git configs up to 1 MiB.
+Train SHALL reconcile uncertain launches first and claim each wave durably, exclusively and atomically before dispatch. ≤1 successor per claim. POSIX sync requires the same canonical directory. Review SHALL hash only stable regular Git configs up to 1 MiB.
 #### Scenario: Final-wave race
-- WHEN two continuations vie for the last wave
-- THEN one durable winner may dispatch once
+- WHEN two continuations vie for last wave
+- THEN one durable winner; claimant alone may dispatch once
 #### Scenario: Lost acknowledgement
-- WHEN dispatch acknowledgement is lost
-- THEN hold the claim until launch is reconciled
+- WHEN dispatch ack lost
+- THEN hold claim. Block until actual launch reconciled
