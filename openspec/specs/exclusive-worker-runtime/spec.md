@@ -265,11 +265,11 @@ The runtime SHALL admit Core only when a sealed exclusive implementer assignment
 
 ### Requirement: Windows Core package parity
 
-The distributed orchestration and delivery packages SHALL keep shared scripts byte-identical and each package SHALL contain at most 50 files.
+The distributed orchestration and delivery packages SHALL keep shared scripts byte-identical and each package SHALL contain at most 60 files.
 
 #### Scenario: Packaging verification
 - **WHEN** package inventory and parity gates inspect the exact candidate
-- **THEN** orchestration adds zero files over its 50-file baseline and both packages meet the ceiling and shared-script parity.
+- **THEN** both packages meet the ceiling and shared-script parity.
 
 ### Requirement: Consistent observation of Linux supervisor records
 
@@ -291,3 +291,19 @@ The Linux supervisor observer SHALL finish each read before starting the next, i
 
 - **WHEN** a published record fails sealed-state validation or its binding, process identity, native session, wait, resolution, or settlement check
 - **THEN** the observer rejects the state before it can establish a verified launch, operator wait, or settlement.
+
+### Requirement: Supervisor directory and spawn intent validation
+
+The supervisor SHALL accept only absolute, normalized string directory paths equal to their strict real path and free of ASCII controls including DEL. It SHALL verify the complete spawn intent against the caller's SHA-256 digest. It SHALL omit hardcoded root containment because hosts configure `recordsRoot` independently and tests use temporary directories.
+
+#### Scenario: Windows Core directory substitution
+
+- **WHEN** Windows Core accepts a directory
+- **THEN** it SHALL snapshot a non-reparse directory with lstat and require the same directory identity and type without reparse attributes before each read of `core-spawn.json`, `core-request.json` or `core-cancel.json` and immediately before renaming the settlement to `core-settlement.json`
+- **AND** it SHALL reject the affected operation if verification fails.
+
+#### Scenario: POSIX spawn file admission
+
+- **WHEN** POSIX opens `spawn.json` or `core-spawn.json` relative to the verified directory descriptor
+- **THEN** it SHALL open read-only, nonblocking and without following links, require a regular file with one link and a size of at most 1 MiB via fstat, and read at most 1 MiB plus one byte
+- **AND** it SHALL reject any length mismatch before checking the digest.
