@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { readGitText as readText, relocatedPlan, reviewDiff, simpleGitConfig } from "./review-direct-supervisor.mjs";
@@ -208,6 +208,39 @@ export function git(workspace, ...args) {
   return bytes;
 }
 
+function gitConfigHash(configFile) {
+  const before = lstatSync(configFile, { bigint: true, throwIfNoEntry: false });
+  if (!before) return null;
+  need(before.isFile(), "Expected a regular Git config");
+  let fd;
+  try {
+    fd = openSync(configFile, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    const verify = () => {
+      const current = fstatSync(fd, { bigint: true });
+      need(current.isFile() && current.dev === before.dev && current.ino === before.ino &&
+        current.size === before.size && current.mtimeNs === before.mtimeNs && current.ctimeNs === before.ctimeNs,
+        "Git config changed during verification");
+    };
+    verify();
+    need(before.size <= 1024n * 1024n, "Git config exceeds 1 MiB");
+    const bytes = Buffer.alloc(Number(before.size));
+    for (let offset = 0; offset < bytes.length;) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
+      need(count > 0, "Incomplete Git config read");
+      offset += count;
+    }
+    verify();
+    return hash(bytes);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function gitRoot(workspace, allowSimple = true, readGit = git) {
   const identity = allowSimple && simpleRoot(workspace);
   if (identity) return { identity, simple: true, format: "sha1" };
@@ -222,9 +255,7 @@ function gitRoot(workspace, allowSimple = true, readGit = git) {
   need(!utf8(readGit(workspace, "for-each-ref", "--format=%(refname)", "refs/replace/")).trim(), "Unsupported Git replace references");
   need(!lines.slice(4, 7).some(statIfPresent), "Unsupported Git graft or alternate object store");
   const { dev, ino } = statSync(objects, { bigint: true });
-  let configHash = null;
-  try { configHash = hash(readFileSync(path.join(common, "config"))); }
-  catch (error) { if (error.code !== "ENOENT") throw error; }
+  const configHash = gitConfigHash(path.join(common, "config"));
   return { identity: JSON.stringify([root, gitDir, common, objects, String(dev), String(ino), format, configHash]), format };
 }
 

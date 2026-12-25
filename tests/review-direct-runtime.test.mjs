@@ -30,6 +30,48 @@ import { makePrivateTempDir, withFixtureTempDir } from "./helpers/private-temp.m
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture, qualifyFixture } from "./review-direct-cli-fixture.mjs";
 
+test("Git root bounds common config and rejects links and special files", async t => {
+  const root = makePrivateTempDir("git-config-", t);
+  const common = path.join(root, ".git");
+  const objects = path.join(common, "objects");
+  const config = path.join(common, "config");
+  await mkdir(objects, { recursive: true });
+  const paths = ["info/grafts", "objects/info/alternates", "objects/info/http-alternates"];
+  const identity = [root, common, common, objects, ...paths.map(name => path.join(common, name)), "sha1", ""];
+  const verify = () => inputs.verifiedGitRoot(root, (_, command) =>
+    Buffer.from(command === "rev-parse" ? identity.join("\n") : ""));
+  await verify();
+  await writeFile(config, "[core]\n\tbare = false\n");
+  await verify();
+  const { readSync } = fs;
+  const read = t.mock.method(fs, "readSync", (...args) => {
+    const count = readSync(...args);
+    fs.appendFileSync(config, "# changed\n");
+    return count;
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(verify(), /Git config changed/);
+  } finally {
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
+  await writeFile(config, Buffer.alloc(1024 * 1024));
+  await verify();
+  await writeFile(config, Buffer.alloc(1024 * 1024 + 1));
+  await assert.rejects(verify(), /Git config exceeds/);
+  fs.unlinkSync(config);
+  if (process.platform !== "win32") {
+    const target = path.join(root, "target");
+    await writeFile(target, "");
+    fs.symlinkSync(target, config);
+    await assert.rejects(verify(), /Expected a regular Git config/);
+    fs.unlinkSync(config);
+  }
+  await mkdir(config);
+  await assert.rejects(verify(), /Expected a regular Git config/);
+});
+
 test("diff cache declines unsafe marker and commondir before attribute checks", async t => {
   const root = makePrivateTempDir("diff-store-", t);
   const dir = path.join(root, "store");

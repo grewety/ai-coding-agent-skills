@@ -41,13 +41,13 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.equal(first, await buildReleaseNotes(config));
   assert.match(first, /OpenSpec 2\.4\.2 on Node 22\.20\.0\+/);
   assert.match(first, /\| openspec-next \| 0\.11\.5 \|/);
-  assert.match(first, /\| release-train-supervisor \| 1\.25\.1 \| 28 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.41\.4 \| 2 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.25\.2 \| 28 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.41\.5 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.33\.4 \| 40 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.29\.4 \| 45 \|/);
   assert.match(first, /\| openspec-development \| 1\.29\.4 \| 4 \|/);
-  assert.match(first, /\| autonomous-implementation-review \| 0\.38\.28 \| 44 \|/);
-  assert.match(first, /\| autonomous-orchestration \| 1\.28\.28 \| 1 \|/);
+  assert.match(first, /\| autonomous-implementation-review \| 0\.38\.29 \| 44 \|/);
+  assert.match(first, /\| autonomous-orchestration \| 1\.28\.29 \| 1 \|/);
   for (const expectation of ["### Documentation",
     "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.33.4/install.sh",
     'DELIVERY_WIKI_VERSION = "v1.33.4"', "@grewety/delivery-wiki@1.33.4 init",
