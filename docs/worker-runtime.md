@@ -65,7 +65,7 @@ claim and does not deliver the implementation request.
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
    complete delivery 1.29.4 and next 0.11.5 packages from the
    `openspec-development` 1.29.4 bundle and the separately selected
-   orchestration 0.38.29 package from `autonomous-orchestration` 1.28.29.
+   orchestration 0.38.30 package from `autonomous-orchestration` 1.28.30.
    The delivery verifier recognizes the consolidated inventory and continues to
    verify historical packages against their original pins.
    Windows shell shim discovery uses trusted native Python and a Windows Job Object.

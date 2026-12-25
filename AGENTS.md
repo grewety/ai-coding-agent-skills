@@ -107,7 +107,7 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 - Never meet byte or file-count caps by dropping invariants, making prose ambiguous, choosing unclear identifiers, packing lines, using ad hoc whitespace or indentation, or combining unrelated logic in one file. Split by domain, extract helpers or revise the cap mechanism.
 - Current and projected specs warn at 38,250 bytes and fail above 45,000 bytes.
 - OpenSpec Delivery, Autonomous Implementation Review and Wiki Delivery Sync each allow 60 packaged files. Their scripts warn at 46,000 bytes and fail above 50,000 bytes. Use uniform two-space indentation across all skill scripts.
-- Current distribution versions are OpenSpec Delivery 1.29.4 in `openspec-development` 1.29.4 and Autonomous Implementation Review 0.38.29 in `autonomous-orchestration` 1.28.29.
+- Current distribution versions are OpenSpec Delivery 1.29.4 in `openspec-development` 1.29.4 and Autonomous Implementation Review 0.38.30 in `autonomous-orchestration` 1.28.30.
 - Keep wiki delivery sync 1.33.4 in delivery-operations 1.41.5. Keep shared delivery helpers byte-identical across packages.
 - Document SDLC boundaries and companion skills. Installation implies no adoption.
 

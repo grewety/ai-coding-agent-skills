@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import fsPromises from "node:fs/promises";
@@ -63,6 +63,63 @@ test("foreground implementer refuses darwin and win32 before creating worker sta
     assert.equal(f.git(f.workspace, "status", "--porcelain", "--untracked-files=all"), checkout);
   }
 });
+
+function supervisorProbe(program) {
+  const script = fileURLToPath(new URL(
+    "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.py", import.meta.url));
+  execFileSync(resolveNativePython(), ["-I", "-B", "-c", `
+import os, runpy, stat, sys, tempfile, unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+supervisor = runpy.run_path(sys.argv[1])
+check = unittest.TestCase()
+${program}`, script], { timeout: 15000 });
+}
+
+test("supervisor rejects noncanonical paths and substituted Windows Core directories", () => {
+  supervisorProbe(`
+core = supervisor["core_attempt"]
+root = os.getcwd()
+with patch.object(sys, "platform", "win32"), patch.object(os.path, "realpath", side_effect=lambda p, **kw: p):
+    for start in (supervisor["Attempt"], core):
+        for path in (None, "relative", os.path.join(root, "a", ".."), root + chr(31), root + chr(127)):
+            with check.assertRaisesRegex(ValueError, "directory"):
+                start(path, "")
+
+    def entry(mode=stat.S_IFDIR, inode=1, attributes=0):
+        return SimpleNamespace(st_mode=mode, st_dev=1, st_ino=inode, st_file_attributes=attributes)
+
+    with patch.object(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 1024, create=True):
+        for snapshots in ([entry(stat.S_IFLNK)], [entry(attributes=1024)],
+                          [entry(), entry(inode=2)], [entry(), entry(attributes=1024)]):
+            with patch.object(os, "lstat", side_effect=snapshots) as inspect:
+                with check.assertRaisesRegex(ValueError, "directory"):
+                    core(root, "")
+                check.assertEqual([call.args for call in inspect.call_args_list], [(root,)] * len(snapshots))
+`);
+});
+
+test("supervisor rejects FIFO, oversized and hardlinked POSIX spawn intents",
+  { skip: process.platform === "win32" && "requires POSIX file descriptors" }, () => {
+    supervisorProbe(`
+with tempfile.TemporaryDirectory() as tmp:
+    directory = os.path.realpath(tmp)
+    for name in ("spawn.json", "core-spawn.json"):
+        intent = Path(directory, name)
+        for kind in ("hardlink", "oversize", "fifo"):
+            if kind == "fifo":
+                os.mkfifo(intent)
+            elif kind == "oversize":
+                intent.write_bytes(b" " * (1024 * 1024 + 1))
+            else:
+                intent.write_bytes(b"{}")
+                os.link(intent, intent.with_suffix(".link"))
+            with check.assertRaisesRegex(ValueError, "unsafe spawn intent"):
+                supervisor["Attempt"](directory, "", core=name.startswith("core"))
+            intent.unlink()
+`);
+  });
 
 for (const outcome of ["valid", "multiplexer", "binding", "digest"]) {
   test("Windows Core private request " + outcome,
