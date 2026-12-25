@@ -4,10 +4,9 @@ import { safePath } from "./check-candidate-contracts.mjs";
 import { scriptTokens, unquote } from "./matrix-parity.mjs";
 import { cleanupExpressionEnd, scriptCallbackRanges, statementRange } from "./recursive-cleanup-check.mjs";
 
-const sinkMethods = new Set([
-  "readFile", "readFileSync", "writeFile", "writeFileSync", "appendFile", "appendFileSync",
-  "open", "openSync", "createReadStream", "createWriteStream",
-]);
+const blockingMethods = new Set(["open", "openSync", "writeFile"]);
+const skillSinkMethods = new Set(["readFile", "readFileSync", "writeFileSync", "createReadStream"]);
+const sinkMethods = new Set([...blockingMethods, ...skillSinkMethods, "appendFile", "appendFileSync", "createWriteStream"]);
 const sinkExemptions = new Set([
   "check-candidate.mjs", "build-distribution.mjs", "build-well-known-skills.mjs", "build-release-notes.mjs",
   "install-local-skills.mjs", "validate-openspec-metadata.mjs", "archive-change.mjs",
@@ -16,27 +15,24 @@ const fsModule = /^(?:"(?:node:)?fs(?:\/promises)?"|'(?:node:)?fs(?:\/promises)?
 const identifier = /^[A-Za-z_$][\w$]*$/;
 export const rootScript = /^scripts\/[^/]+\.mjs$/;
 const skillScript = /^skills\/(?:[^/]+\/)+scripts\/(?:[^/]+\/)*[^/]+\.mjs$/;
-const skillSinkMethods = new Set(["readFile", "readFileSync", "writeFile", "writeFileSync", "open", "openSync", "createReadStream"]);
 const releaseManifestRead = scriptTokens('const readJson = async (file) => JSON.parse(await readFile(file, "utf8"));')
   .map(({ value }) => value);
-const releaseReadOffset = releaseManifestRead.indexOf("readFile");
-const blockingMethods = new Set(["open", "openSync", "writeFile"]);
 
-function touchesAddedLine(tokens, start, close, isAddedLine) {
-  // Include multiline literals.
-  for (let index = start; index <= close && index < tokens.length; index++) {
-    const { line, value } = tokens[index];
-    if (isAddedLine(line)) return true;
-    const breaks = value.match(/\r\n|[\r\n\u2028\u2029]/g)?.length ?? 0;
-    for (let offset = 1; offset <= breaks; offset++) {
-      if (isAddedLine(line + offset)) return true;
-    }
-  }
-  return false;
+function touchesAddedLine(tokens, start, close, added) {
+  return tokens.slice(start, close + 1).some(({ line, value }) =>
+    value.split(/\r\n|[\r\n\u2028\u2029]/).some((_, offset) => added(line + offset)));
 }
 
-function runtimeBindings(tokens, namespaces, callbacks) {
-  const at = i => tokens[i]?.value;
+function guardedRead(tokens, call, close) {
+  const comma = cleanupExpressionEnd(tokens, call + 1);
+  if (tokens[call + 1].value === "." || tokens[comma]?.value !== "," || !tokens[close]) return false;
+  const flags = tokens.slice(comma + 1, close).map(t => t.value).join(" ").split(" | ");
+  return flags.includes("constants . O_RDONLY") &&
+    flags.some(flag => flag.includes("O_NOFOLLOW")) &&
+    flags.every(flag => /^constants \. O_(RDONLY|NOFOLLOW|DIRECTORY|NONBLOCK)$|^\( constants \. O_(NOFOLLOW|DIRECTORY|NONBLOCK) \|\| 0 \)$/.test(flag));
+}
+
+function runtimeBindings(tokens, namespaces, callbacks, at, memberAt) {
   const functions = new Map(callbacks.map(range => [range.body, range]));
   const scopes = [];
   let scope = { bindings: new Map(), functionScope: true };
@@ -108,17 +104,16 @@ function runtimeBindings(tokens, namespaces, callbacks) {
   const after = i => Math.min(tokens.length, cleanupExpressionEnd(tokens, i + 1, /^[)}\]]$/) + 1);
   const statementEnd = statementRange(tokens, at, after);
 
-  // Index declarations before resolving sources.
   for (let i = 0; i < tokens.length; i++) {
     while (scope.end <= i) scope = scope.parent;
     const loop = at(i) === "for";
     const open = loop && at(i + 1) === "await" ? i + 2 : i + 1;
-    if ((loop || at(i) === "catch") && at(open) === "(" && ![".", "?."].includes(at(i - 1))) {
+    if ((loop || at(i) === "catch") && at(open) === "(" && !memberAt(i - 1)) {
       const body = after(open);
       scope = { parent: scope, bindings: new Map(), end: statementEnd(body) };
       if (!loop) collect(open + 1, body - 1, scope.bindings);
     }
-    // Keep parenthesized assignments local to the concise arrow being scanned.
+    // Concise arrow assignments stay local.
     if (scope.expression && at(i) === "{" && at(i - 1) === "(") {
       const end = after(i);
       if (at(end) === "=") collect(i + 1, end - 1, scope.assignments ??= new Map(), end + 1);
@@ -155,53 +150,56 @@ function runtimeBindings(tokens, namespaces, callbacks) {
 
 export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAddedLine, warn = fail) {
   const tokens = scriptTokens(source);
-  const at = index => tokens[index]?.value;
+  const at = i => tokens[i]?.value;
+  const memberAt = i => [".", "?."].includes(at(i));
   const packaged = isAddedLine !== undefined && skillScript.test(name);
   const callbacks = scriptCallbackRanges(tokens, packaged);
   const guidance = packaged
     ? "Avoid adding dynamic-path filesystem wrappers or use the skill package's validated path or file helper."
     : "Use readClosed/writeClosed for file I/O or lstatSync for metadata.";
-  // Exempt only the exact manifest read, while its callers use literal paths.
+  // Exact manifest helper with literal paths only.
   const releaseDeclaration = name === "scripts/build-release-notes.mjs" &&
-    tokens.every(({ value }, index) => value !== "readJson" || at(index - 1) === "const" ||
+    tokens.every(({ value }, i) => value !== "readJson" || at(i - 1) === "const" ||
       /^\(path\.join\((?:root|output),"(?:\.?[\w-]+\/)*\.?[\w-]+\.json"\)\)$/
-        .test(tokens.slice(index + 1, index + 11).map(token => token.value).join("")))
-    ? tokens.findIndex(({ value }, index) => value === "const" && at(index + 1) === "readJson" &&
-      releaseManifestRead.every((expected, offset) => at(index + offset) === expected))
+        .test(tokens.slice(i + 1, i + 11).map(t => t.value).join("")))
+    ? tokens.findIndex(({ value }, i) => value === "const" && at(i + 1) === "readJson" &&
+      releaseManifestRead.every((expected, offset) => at(i + offset) === expected))
     : -1;
-  const releaseReadToken = releaseDeclaration < 0 ? -1 : releaseDeclaration + releaseReadOffset;
   const namespaces = new Set();
   const direct = new Map();
-  // Resolve direct ESM imports.
-  for (let index = 0; index < tokens.length; index++) {
-    if (at(index) !== "import" || !/^[{*A-Za-z_$]/.test(at(index + 1) ?? "")) continue;
-    let end = index + 1;
+  let constants;
+  for (let i = 0; i < tokens.length; i++) {
+    if (at(i) !== "import" || !/^[{*A-Za-z_$]/.test(at(i + 1) ?? "")) continue;
+    let end = i + 1;
     while (at(end) && /^(?:[{},*]|[A-Za-z_$][\w$]*)$/.test(at(end))) end++;
     if (at(end - 1) !== "from" || !fsModule.test(at(end))) continue;
-    if (identifier.test(at(index + 1))) namespaces.add(at(index + 1));
-    for (let binding = index + 1; binding < end - 1; binding++) {
-      if (at(binding + 1) === "as" && ["*", "default", "promises"].includes(at(binding))) {
-        namespaces.add(at(binding + 2));
-      } else if (packaged && at(binding) === "promises" && ["{", ","].includes(at(binding - 1))) {
-        namespaces.add("promises");
-      } else if (sinkMethods.has(at(binding)) && ["{", ","].includes(at(binding - 1))) {
-        direct.set(at(binding + 1) === "as" ? at(binding + 2) : at(binding), at(binding));
-      }
+    if (identifier.test(at(i + 1))) namespaces.add(at(i + 1));
+    for (let j = i + 1; j < end - 1; j++) {
+      const key = at(j);
+      const alias = at(j + 1) === "as";
+      if (alias && ["*", "default", "promises"].includes(key)) namespaces.add(at(j + 2));
+      if (!["{", ","].includes(at(j - 1))) continue;
+      if (key === "constants" && !alias && unquote(at(end)) === "node:fs") constants = j;
+      if (packaged && key === "promises" && !alias) namespaces.add(key);
+      if (sinkMethods.has(key)) direct.set(alias ? at(j + 2) : key, key);
     }
   }
-  const runtime = packaged ? runtimeBindings(tokens, namespaces, callbacks) : undefined;
-  for (let index = 0; index < tokens.length; index++) {
-    const member = [".", "?."].includes(at(index - 1));
-    if (member && !(packaged && blockingMethods.has(at(index)))) continue;
-    let call = index + 1;
-    const binding = runtime?.(index);
-    let sink = member ? at(index) : binding ? binding.sink : direct.get(at(index));
-    if (packaged && !sink && blockingMethods.has(at(index))) sink = at(index);
-    if (!member && (binding ? binding.namespace : namespaces.has(at(index)))) {
-      if ([".", "?."].includes(at(call)) && at(call + 1) === "promises") call += 2;
-      if ([".", "?."].includes(at(call)) && at(call + 1) !== "[") {
+  // Reject potential bindings anywhere, including escaped identifiers.
+  const trusted = constants && tokens.every((t, i) =>
+    t.value !== "\\" && (t.value !== "constants" || i === constants || at(i + 1) === "."));
+  const runtime = packaged ? runtimeBindings(tokens, namespaces, callbacks, at, memberAt) : undefined;
+  for (let i = 0; i < tokens.length; i++) {
+    const member = memberAt(i - 1);
+    if (member && !(packaged && blockingMethods.has(at(i)))) continue;
+    let call = i + 1;
+    const binding = runtime?.(i);
+    let sink = member ? at(i) : binding ? binding.sink : direct.get(at(i));
+    if (packaged && !sink && blockingMethods.has(at(i))) sink = at(i);
+    if (!member && (binding ? binding.namespace : namespaces.has(at(i)))) {
+      if (memberAt(call) && at(call + 1) === "promises") call += 2;
+      if (memberAt(call) && at(call + 1) !== "[") {
         sink = at(call + 1);
-        // Inspect these at the method token, including on non-imported receivers.
+        // Checked at the method token.
         if (packaged && blockingMethods.has(sink)) continue;
         call += 2;
       } else {
@@ -214,46 +212,47 @@ export function lintScriptSinks(source, name, fail, callbacksOnly = false, isAdd
     }
     if (at(call) === "?.") call++;
     if (!sinkMethods.has(sink) || at(call) !== "(" || [")", undefined].includes(at(call + 1))) continue;
-    if (sink === "readFile" && index === releaseReadToken) continue;
-    let argument = call + 1;
-    while (at(argument) === "(") argument++;
-    const first = at(argument) ?? "";
+    if (sink === "readFile" && releaseDeclaration >= 0 && i === releaseDeclaration + releaseManifestRead.indexOf("readFile")) continue;
+    let arg = call + 1;
+    while (at(arg) === "(") arg++;
+    const first = at(arg) ?? "";
     const literal = /^["']/.test(first) || (first.length > 1 && first.startsWith("`") && first.endsWith("`"));
     const descriptor = /^(?:\d(?:_?\d)*|0x[\da-f](?:_?[\da-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|descriptor)$/i.test(first);
-    const end = argument + 1 + (argument - call - 1);
-    const directArgument = tokens.slice(argument + 1, end).every(token => token.value === ")") && [",", ")"].includes(at(end));
-    const raw = at(argument) === "." && at(argument + 1) === "." && at(argument + 2) === "." ? at(argument + 3) : first;
+    const end = arg + 1 + (arg - call - 1);
+    const simple = tokens.slice(arg + 1, end).every(t => t.value === ")") && [",", ")"].includes(at(end));
+    const raw = at(arg) === "." && at(arg + 1) === "." && at(arg + 2) === "." ? at(arg + 3) : first;
     const usesParameter = parameter =>
-      callbacks.some(({ body, end, parameters }) => index >= body && index < end && parameters.has(parameter));
+      callbacks.some(({ body, end, parameters }) => i >= body && i < end && parameters.has(parameter));
     if (packaged) {
       if (blockingMethods.has(sink)) {
-        if (directArgument && (literal || (descriptor && first !== "descriptor"))) continue;
+        if (simple && (literal || (descriptor && first !== "descriptor"))) continue;
         const close = cleanupExpressionEnd(tokens, call + 1, /^\)$/);
-        // A method definition such as open(file) {} is not a call.
+        // Skip method definitions.
         if (!member && at(close + 1) === "{") continue;
-        let start = index;
+        if (sink === "openSync" && trusted && guardedRead(tokens, call, close)) continue;
+        let start = i;
         if (member) {
-          while (start >= 2 && [".", "?."].includes(at(start - 1))) start -= 2;
+          while (start >= 2 && memberAt(start - 1)) start -= 2;
         }
         if (!touchesAddedLine(tokens, start, close, isAddedLine)) continue;
         fail(`${name}:${tokens[start].line}: ${sink} uses a dynamic path. ${guidance}`);
         continue;
       }
-      if (!skillSinkMethods.has(sink) || !directArgument || !usesParameter(first) ||
-          !tokens.slice(index, argument + 1).some(({ line }) => isAddedLine(line))) continue;
+      if (!skillSinkMethods.has(sink) || !simple || !usesParameter(first) ||
+          !tokens.slice(i, arg + 1).some(({ line }) => isAddedLine(line))) continue;
     } else {
       const rawCallbackRead = ["readFile", "readFileSync"].includes(sink) && usesParameter(raw);
       if (!rawCallbackRead) {
         if (callbacksOnly && !isAddedLine) continue;
-        if ((literal || descriptor) && directArgument) continue;
+        if ((literal || descriptor) && simple) continue;
         if (isAddedLine) {
           const pathEnd = cleanupExpressionEnd(tokens, call + 1);
-          if (!tokens.slice(index, pathEnd).some(({ line }) => isAddedLine(line))) continue;
+          if (!tokens.slice(i, pathEnd).some(({ line }) => isAddedLine(line))) continue;
         }
       }
     }
     const report = packaged ? warn : fail;
-    report(`${name}:${tokens[index].line}: ${sink} uses a dynamic path. ${guidance}`);
+    report(`${name}:${tokens[i].line}: ${sink} uses a dynamic path. ${guidance}`);
   }
 }
 
@@ -266,8 +265,7 @@ function addedScriptLines(repo, base, timeout, name, git) {
 }
 
 function changedRootScripts(repo, base, timeout, git, list) {
-  // Keep committed and local root changes visible even if the working-tree
-  // postimage matches the base or an intervening commit's path was removed.
+  // Include reverted and removed scripts.
   const committed = list(git(repo, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--", "scripts"], timeout));
   const local = list(git(repo, ["status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "-z", "--", "scripts"], timeout))
     .map(entry => entry.slice(3));
