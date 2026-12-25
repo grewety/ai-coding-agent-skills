@@ -1,8 +1,8 @@
 ---
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
-argument-hint: "[next [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.26.0
+argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
+version: 1.27.0
 ---
 
 # Supervise a release train
@@ -54,6 +54,16 @@ Return **Where you are & how to continue** with the project, live state and at m
 - For a single ready change (including a clean one-brief `sequential` recommendation), suggest `openspec-delivery` for the named change or `openspec-next` to resolve its stage.
 - For empty Next with Later candidates, suggest `wiki-delivery-sync` for `brief-move --lane next` after review or `capability-wireframes` for a human-facing UI.
 - With no candidates, state which lanes are empty or parked. Suggest `wiki-delivery-sync` for `brief-new` or `openspec-propose` for a defined change.
+
+### Revisit the backlog
+
+Use `/release-train-supervisor revisit [<project>]` or `$release-train-supervisor revisit [<project>]`. Validate with `node scripts/wave-train.mjs revisit [<project>]`. Reject extra tokens and flags. Resolve an omitted project from the verified vault or ask when ambiguous. The `wiki` project can be reviewed and remains excluded from bounded train selection. Skip normal supervision.
+
+1. Read only. Run `node scripts/wiki.mjs brief-audit --project <name> --json` and `node scripts/wiki.mjs wave-plan --project <name> --readiness-lint --json`. Show missing evidence and blockers. Treat overlap and stale paths as prompts for human verification.
+2. Present one numbered **Backlog Revisit Card** grouped by **Drop / supersede**, **Promote / defer** and **Reprioritize / re-sequence**. Include full IDs, reasons, before and after values, dependencies, and a refreshed parallel or sequential wave preview. Ask which numbers to apply.
+3. Apply only operator-approved items through `brief-drop`, `brief-move` and `brief-reprioritize`. Preview with `--dry-run` and bind each write to the reviewed `--expected-sha`. Stop on drift or missing authority. Run the verified vault checker with `node "$WIKI_ROOT/scripts/wiki-check.mjs" --strict --root "$WIKI_ROOT"`, preview the diff and commit only under repository rules. Refresh the wave plan on a clean vault. Stop with an advisory hint only. Never auto-dispatch, start a train or acquire a claim.
+
+### Resume or request a train
 
 Plain `/release-train-supervisor` or `$release-train-supervisor` resumes manual
 supervision at step 1. An empty lane, a saved handover or an earlier train grant does not switch a plain invocation to automatic continuation.

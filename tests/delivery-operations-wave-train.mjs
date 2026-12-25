@@ -120,7 +120,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.34.0");
+    assert.equal(recorded?.skill_version, "1.35.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -128,7 +128,8 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     for (const file of [claims, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
       "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
       "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/wiki-contribution-intake.mjs", "scripts/session-rotation.mjs",
-      "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs"]) {
+      "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
+      "scripts/wiki-brief-grooming.mjs"]) {
       delete manifest[file];
       await rm(path.join(root, file));
     }
@@ -566,7 +567,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
 
   test("short Wave-Train requests require explicit entry and reject ambiguous bounds", async (t) => {
     const { parseWaveTrainRequest, parseSupervisorRequest } = await loadTrain();
-    await t.test("next validates the project without creating records or selecting a train", async t => {
+    for (const command of ["next", "revisit"]) await t.test(command + " validates the project without creating records or selecting a train", async t => {
       const cwd = await scratch(t);
       await write(cwd, "hot.md", "Keep this handover unchanged.\n");
       const before = await snapshotFiles(cwd);
@@ -574,19 +575,19 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       const validate = (...args) => run(process.execPath, [script, ...args], {
         cwd, env: { ...process.env, RECORDS_ROOT: cwd },
       });
-      for (const project of [null, "alpha-2"]) {
-        const args = project ? ["next", project] : ["next"];
-        const expected = { command: "next", project, readOnly: true };
+      for (const project of [null, "alpha-2", "wiki"]) {
+        const args = project ? [command, project] : [command];
+        const expected = { command, project, readOnly: true };
         assert.deepEqual(parseSupervisorRequest(args), expected);
         assert.deepEqual(JSON.parse(validate(...args)), expected);
         assert.throws(() => parseWaveTrainRequest(args), /explicit wave-train/);
       }
       for (const tokens of [["alpha", "beta"], ["alpha", "max-waves=1"], ["--help"], ["auto-promote=true"],
         ["../alpha"], ["Alpha"], [""], ["a b"], ["a\n"], ["alpha-"], ["a--b"], ["a".repeat(101)]]) {
-        assert.throws(() => validate("next", ...tokens),
-          error => error.status === 1 && error.stdout === "" && /Usage: next \[<project>\]/.test(error.stderr));
+        assert.throws(() => validate(command, ...tokens),
+          error => error.status === 1 && error.stdout === "" && error.stderr.includes("Usage: " + command + " [<project>]"));
       }
-      assert.throws(() => parseSupervisorRequest(["next", null]), /Usage: next/);
+      assert.throws(() => parseSupervisorRequest([command, null]), /Usage:/);
       assert.deepEqual(await readdir(cwd), ["hot.md"]);
       assert.deepEqual(await snapshotFiles(cwd), before);
     });

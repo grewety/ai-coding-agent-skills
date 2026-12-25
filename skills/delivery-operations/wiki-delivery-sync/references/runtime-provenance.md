@@ -36,6 +36,10 @@ The 1.16.0 inventory adds `scripts/wiki-issue-intake.mjs`. A wiki with the
 pre-intake ownership inventory can preview the additional module and the
 updated runtime and manifest together.
 
+The 1.35.0 starter includes `scripts/wiki-brief-grooming.mjs`. A complete
+1.34.0 inventory can add it through the confirmed runtime upgrade. Review
+new self-dependency findings before enabling strict pre-commit checks.
+
 The 1.33.5 runtime adds `scripts/wiki-env-probe-host.mjs`,
 `scripts/wiki-check-hygiene.mjs` and `scripts/wiki-contribution-verify.mjs`.
 A complete 1.33.4 inventory can upgrade directly. Run

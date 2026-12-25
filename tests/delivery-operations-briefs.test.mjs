@@ -1,4 +1,5 @@
 import { fixtureTest } from "./test-shards.mjs";
+import "./wiki-brief-grooming.mjs";
 import "./wiki-issue-intake.mjs";
 import childProcess from "node:child_process";
 import { pathToFileURL } from "node:url";

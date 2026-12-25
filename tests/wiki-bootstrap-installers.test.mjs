@@ -229,8 +229,11 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.34\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.35\.0\s*$/);
   assert.match((await cli("project-add", "--help")).stdout, /--merge-authority.*--upstream-repository.*--upstream-branch/);
+  for (const command of ["brief-audit", "brief-drop", "brief-reprioritize"]) {
+    assert.ok((await cli(command, "--help")).stdout.includes(command + " --project <name>"));
+  }
   assert.match((await cli("brief-new", "--help")).stdout, /contributed.*--upstream-pr.*--contributed-commit/);
   assert.match((await cli("--help")).stdout, /project-add.*upgrade.*env-probe.*doctor.*reconcile.*view.*brief-claim/);
   for (const command of ["project-add", "env-probe"]) {
@@ -396,13 +399,46 @@ test("prepack rejects forbidden canonical files before staging", async (t) => {
   await absent(path.join(synthetic, "packages/delivery-wiki-cli/dist"));
 });
 
+test("1.34.0 adds only the grooming module and previews new dependency checks", async t => {
+  const { initVault, upgradeVault } = await import(pathToFileURL(path.join(root, skillPath, "scripts/scaffold.mjs")));
+  const vault = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-grooming-upgrade-"));
+  t.after(() => rm(vault, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
+  await run("git", ["init", "-q", vault]);
+  initVault(vault, { confirm: true, previewId: initVault(vault, { dryRun: true }).previewId });
+  const added = "scripts/wiki-brief-grooming.mjs";
+  const runtime = path.join(vault, "scripts/runtime-manifest.json");
+  const baseline = path.join(vault, "_meta/baseline/1.json");
+  const record = JSON.parse(await readFile(baseline));
+  const owned = JSON.parse(await readFile(runtime));
+  const checker = "scripts/wiki-check.mjs";
+  const previousChecker = Buffer.from("// Historical checker without self-dependency validation\n");
+  await writeFile(path.join(vault, checker), previousChecker);
+  owned[checker] = digest(previousChecker);
+  delete owned[added];
+  await writeFile(runtime, JSON.stringify(owned));
+  const manifest = record.manifest.filter(entry => entry.path !== added);
+  manifest.find(entry => entry.path === checker).sha256 = owned[checker];
+  await writeFile(baseline, JSON.stringify({ ...record, skill_version: "1.34.0", ...canonicalBaseline(manifest) }, null, 2) + "\n");
+  const preview = () => upgradeVault(vault, { dryRun: true, replaceRuntime: true });
+  assert.throws(preview, /Unowned runtime path/);
+  await rm(path.join(vault, added));
+  const id = "cycle-01arz3ndektsv4rrffq69g5fav";
+  await writeFile(path.join(vault, "projects/wiki/briefs/later", id + ".md"),
+    ["---", "type: brief", "project: wiki", "slug: cycle", "lane: later", "status: brief",
+      "change_id: " + id, "depends_on: " + id, "---", ""].join("\n"));
+  const result = preview();
+  assert.deepEqual(result.changes.filter(change => change.action === "create").map(change => change.path), [added]);
+  assert.deepEqual(result.checkPreview.newRules, ["brief-self-dependency"]);
+});
+
 test("1.33.4 upgrades install the complete helper set and reject ambiguous ownership", async t => {
   const { initVault, upgradeVault } = await import(pathToFileURL(path.join(root, skillPath, "scripts/scaffold.mjs")));
   const vault = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-upgrade-"));
   t.after(() => rm(vault, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   await run("git", ["init", "-q", vault]);
   initVault(vault, { confirm: true, previewId: initVault(vault, { dryRun: true }).previewId });
-  const helpers = ["scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs"];
+  const helpers = ["scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
+    "scripts/wiki-brief-grooming.mjs"];
   const runtime = path.join(vault, "scripts/runtime-manifest.json");
   const baseline = path.join(vault, "_meta/baseline/1.json");
   const record = JSON.parse(await readFile(baseline));
@@ -441,7 +477,8 @@ test("upgrade recognizes the 1.6.0 inventory and blocks an unowned bootstrap scr
   for (const newer of [bootstrap, claims, "scripts/record-io.mjs", "scripts/wiki-help.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
     "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
     "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/wiki-contribution-intake.mjs", "scripts/session-rotation.mjs",
-    "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs"]) {
+    "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
+    "scripts/wiki-brief-grooming.mjs"]) {
     delete owned[newer];
     delete files[newer];
   }

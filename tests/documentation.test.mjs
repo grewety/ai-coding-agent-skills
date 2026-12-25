@@ -50,7 +50,7 @@ test("milestone hints stay advisory and onboarding shows the same immediate choi
   for (const prefix of ["/", "$"]) assert.ok(supervisor.includes(prefix + "release-train-supervisor next [<project>]"));
   assert.match(supervisor, /Never claim or renew leases, write files, change lanes, launch Drivers or switch to automatic continuation/);
   assert.match(supervisor, /Where you are & how to continue/);
-  const hint = "[next [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]";
+  const hint = "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]";
   assert.ok(supervisor.includes(`argument-hint: "${hint}"`));
   for (const term of ["hot.md", "briefs/{now,next,later,parked}/", "wiki.mjs reconcile", "wiki.mjs wave-plan --readiness-lint --json"]) {
     assert.ok(supervisor.includes(term), term);
@@ -58,7 +58,16 @@ test("milestone hints stay advisory and onboarding shows the same immediate choi
   const guide = async file => (await source(file)).split("## Stage to skill\n")[1]?.split("\n## ")[0];
   const table = await guide("docs/getting-started.md");
   assert.match(table, /\| Stage \| Skill \| When \/ Why \|/);
-  assert.equal(table.match(/^\| /gm).length, 9);
+  assert.equal(table.match(/^\| /gm).length, 10);
+  const operations = await source("docs/delivery-operations.md");
+  for (const prefix of ["/", "/delivery-operations:", "$"]) {
+    for (const command of ["next", "revisit", "wave-train"]) {
+      assert.ok(operations.includes(prefix + "release-train-supervisor " + command + " [<project>]"));
+    }
+  }
+  for (const entry of [table, supervisor, operations, await source("skills/delivery-operations/wiki-delivery-sync/SKILL.md")]) {
+    for (const term of ["revisit", "brief-audit", "brief-drop", "brief-reprioritize"]) assert.ok(entry.includes(term), term);
+  }
   guardrails(table);
   assert.equal(await guide("docs-lab/start/overview.md"), table);
   assert.match(await source("docs-lab/start/quickstart.md"), /overview\.md#stage-to-skill/);
@@ -686,8 +695,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.42\.0/);
-      assert.match(source, /Supervisor is 1\.26\.0/);
+      assert.match(source, /1\.43\.0/);
+      assert.match(source, /Supervisor is 1\.27\.0/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
@@ -1099,7 +1108,7 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
     "projects/wiki/TRAIN.md", "docs/getting-started.md", ".githooks/pre-commit", "assets/pre-commit", "logs/.gitkeep",
     ...["now", "next", "later", "parked", "contributed", "shipped"].map((lane) => `projects/wiki/briefs/${lane}/.gitkeep`),
     ...["bootstrap", "lib", "record-io", "scaffold", "scaffold-paths", "session-rotation", "wiki", "wiki-briefs", "wiki-check", "wiki-claims", "wiki-contribution-intake",
-      "wiki-check-hygiene", "wiki-contribution-verify", "wiki-env-probe-host",
+      "wiki-brief-grooming", "wiki-check-hygiene", "wiki-contribution-verify", "wiki-env-probe-host",
       "wiki-env-probe", "wiki-heartbeat", "wiki-help", "wiki-issue-intake", "wiki-overlap", "wiki-portfolio", "wiki-publication-evidence", "wiki-runtime", "wiki-transition", "wiki-wave",
       "wiki-wave-recap"].map((script) => `scripts/${script}.mjs`),
   ].sort();

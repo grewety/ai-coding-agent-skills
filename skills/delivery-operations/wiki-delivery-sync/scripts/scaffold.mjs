@@ -19,7 +19,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.34.0";
+const skillVersion = "1.35.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -642,7 +642,7 @@ function previewChecks(root, preview) {
         return nodeInfo(file) ? readFileSync(file, "utf8") : "";
       }).join("\n");
     }
-    const newRules = ["hindsight", "contribution"].filter(rule =>
+    const newRules = ["hindsight", "contribution", "brief-self-dependency"].filter(rule =>
       previous !== null && !previous.includes(JSON.stringify(rule)) && !previous.includes("'" + rule + "'") && findings.some(item => item.rule === rule));
     return {
       findings, newRules,

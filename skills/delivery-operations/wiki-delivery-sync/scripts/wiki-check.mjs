@@ -62,7 +62,12 @@ export function checkVault(root, options = {}) {
   const today = options.today ?? todayUtc();
 
   const findings = [];
-  const { files, indexedSymlinks, markdown, incomingLinks, invalidHeaders, memoryFiles } = scanVaultDocuments(root, findings);
+  const { files, indexedSymlinks, markdown, incomingLinks, invalidHeaders, memoryFiles } = scanVaultDocuments(root, findings, options.briefPreview);
+  if (options.removingBrief) {
+    for (const source of incomingLinks.get(options.removingBrief) ?? []) {
+      findings.push(fail(source, 1, "brief-reference", "Wikilink or reference prevents removal of " + options.removingBrief));
+    }
+  }
   let projects = [];
   try {
     if (!indexedSymlinks.has("projects")) {
@@ -594,6 +599,9 @@ function validateBrief(file, project, parts, data, today, staleDays, findings) {
   }
   if (parts.length === 2 && lanes.includes(parts[0])) {
     const dirLane = parts[0];
+    if (typeof data.depends_on === "string" && data.depends_on.split(/[\s,]+/).includes(changeId)) {
+      findings.push(fail(file, 1, "brief-self-dependency", "A brief cannot depend on itself"));
+    }
     if (data.lane !== dirLane) {
       findings.push(fail(file, 1, "lane-mismatch", `Brief frontmatter lane ${data.lane ?? "missing"} does not match directory briefs/${dirLane}/`));
     }

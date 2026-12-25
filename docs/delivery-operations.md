@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.42.0, wiki sync
-  is 1.34.0, and Supervisor is 1.26.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.43.0, wiki sync
+  is 1.35.0, and Supervisor is 1.27.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -336,6 +336,24 @@ manifest and the matched numbered output from ordinary delivery evidence.
    selected brief at a stop or terminal completion. Use a Decision Card for
    the applicable governance decision.
 
+### Revisit the backlog
+
+Request `release-train-supervisor revisit [<project>]` in the verified vault. Resolve a missing project from that context or ask if ambiguous. The parser accepts `wiki` for review. Bounded trains exclude it.
+
+1. Run `node scripts/wiki.mjs brief-audit --project <name> --json` and `node scripts/wiki.mjs wave-plan --project <name> --readiness-lint --json` read-only. Compare Next, Later and Parked ages and priority order with the planner's actual eligibility and blockers. Only verified shipments satisfy dependencies. Unbound, dirty or unavailable checkouts leave stale paths unknown.
+2. Present one numbered **Backlog Revisit Card** with full IDs, evidence and proposed changes under **Drop / supersede**, **Promote / defer** and **Reprioritize / re-sequence**. Show the refreshed parallel or sequential wave preview. Check overlaps, shared supersession targets and identical paths shipped within 30 UTC days with a human. A missing path on local main may be new work.
+3. Obtain itemized operator approval. Preview only selected items, bind each write to its reviewed digest and stop on drift. Use `brief-move` for lane changes. Run `node scripts/wiki-check.mjs --strict`, preview the diff and commit per repository rules. Refresh the plan on a clean vault and stop with an advisory hint. Never auto-dispatch.
+
+```sh
+node scripts/wiki.mjs brief-drop --project <name> --change-id <id> --superseded-by <id> --reason <text> --dry-run --expected-sha <sha256>
+node scripts/wiki.mjs brief-reprioritize --project <name> --change-id <id> --priority <int> --depends-on <ids|none> --dry-run --expected-sha <sha256>
+```
+
+These previews make no writes. Use the audit's `sourceSha256`. Both commands accept `--root <dir>` and `--json`. Omit `--dry-run` only for an authorized local change or replace it with `--commit` for a separately authorized path-scoped commit. Shared claims and owned briefs require their existing custody workflow.
+
+- Drop stages `git rm` of a clean tracked backlog brief. Resolve all incoming links and open dependents first. Reason and a distinct active or verified shipped replacement are optional. Never move deleted work to Shipped.
+- Reprioritize updates the UTC date and either or both fields. Use nonnegative integers and comma-separated full IDs or `none`. Unknown, self and cyclic prerequisites fail. The returned wave order is advisory and includes blocked Next briefs.
+
 ### Plan the next wave
 
 Ask the Supervisor to plan the next wave, or resume a train with an empty Now
@@ -450,15 +468,15 @@ the train. A one-member wave uses the existing single-change two-PR finish.
 
 ### Continue a bounded Wave-Train
 
-An adopting project can request a bounded train with the form for its installation.
+Choose the invocation for the installed harness. Only `wave-train` requests bounded continuation.
 
-| Installation | Invocation |
-| --- | --- |
-| Hermes or direct Claude Code install | `/release-train-supervisor wave-train [<project>]` |
-| Claude Code `delivery-operations` plugin | `/delivery-operations:release-train-supervisor wave-train [<project>]` |
-| Codex | `$release-train-supervisor wave-train [<project>]` |
+| Installation | Inspect | Review backlog | Request train |
+| --- | --- | --- | --- |
+| Hermes or direct Claude Code install | `/release-train-supervisor next [<project>]` | `/release-train-supervisor revisit [<project>]` | `/release-train-supervisor wave-train [<project>]` |
+| Claude Code `delivery-operations` plugin | `/delivery-operations:release-train-supervisor next [<project>]` | `/delivery-operations:release-train-supervisor revisit [<project>]` | `/delivery-operations:release-train-supervisor wave-train [<project>]` |
+| Codex | `$release-train-supervisor next [<project>]` | `$release-train-supervisor revisit [<project>]` | `$release-train-supervisor wave-train [<project>]` |
 
-Plain Supervisor resume stays manual. The explicit request defaults to three waves, six wall hours,
+Plain Supervisor resume stays manual. The explicit Wave-Train request defaults to three waves, six wall hours,
 operational auto-promotion enabled and `wave-train.pause` in the verified
 private records directory. The [skill entrypoint](../skills/delivery-operations/release-train-supervisor/SKILL.md#choose-the-entrypoint)
 defines the accepted overrides. For in-repo projects the Supervisor verifies the reciprocal project
