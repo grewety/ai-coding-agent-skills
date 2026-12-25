@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify the Wave-Train directory before syncing claims in `release-train-supervisor` 1.25.2 (`delivery-operations` 1.41.5). Limit Git config hashing to regular files up to 1 MiB in `autonomous-implementation-review` 0.38.29 (`autonomous-orchestration` 1.28.29).
+
 - Allow POSIX group-writable (`0775`) executables and ancestors under a verified `0700` user-owned directory or sole-member User Private Group (local `files` identity sources, accepting SELinux `.` markers while rejecting ACL `+` and extended attribute `@` markers, world write, and shared groups; `inspectPinnedFile()` remains strict) in `openspec-delivery` 1.29.4 (`openspec-development` 1.29.4) and `autonomous-implementation-review` 0.38.28 (`autonomous-orchestration` 1.28.28).
 
 - Share private wiki bindings across Windows, WSL2, Linux and macOS with platform-specific repository and OpenSpec store roots (`wiki-delivery-sync` and `@grewety/delivery-wiki` 1.33.4, `delivery-operations` 1.41.4).

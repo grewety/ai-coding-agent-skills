@@ -748,6 +748,53 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.equal(claimWave(proposal(2).input).wave,2);
   });
 
+  test("wave claim refuses a symlinked sync directory", { skip: process.platform === "win32" }, async (t) => {
+    const { claimWave, directory, proposal } = await trainFixture(t);
+    const { input } = proposal(1);
+    const moved = directory + "-moved";
+    const { fsyncSync } = fs;
+    let swapped = false;
+    const sync = t.mock.method(fs, "fsyncSync", fd => {
+      fsyncSync(fd);
+      if (!swapped && fstatSync(fd).isDirectory() && fs.existsSync(path.join(directory, "train-one-wave-1.claim.json"))) {
+        fs.renameSync(directory, moved);
+        fs.symlinkSync(moved, directory);
+        swapped = true;
+      }
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => claimWave(input), /Expected a canonical wave directory/);
+    } finally {
+      sync.mock.restore();
+      syncBuiltinESMExports();
+      if (swapped) {
+        fs.unlinkSync(directory);
+        fs.renameSync(moved, directory);
+      }
+    }
+  });
+
+  for (const field of ["dev", "ino"]) {
+    test(`wave claim rejects a directory ${field} mismatch after open`, { skip: process.platform === "win32" }, async t => {
+      const { claimWave, proposal } = await trainFixture(t);
+      const { input } = proposal(1);
+      const original = fs.fstatSync;
+      const stat = t.mock.method(fs, "fstatSync", (...args) => {
+        const opened = original(...args);
+        if (opened.isDirectory()) opened[field] = -1;
+        return opened;
+      });
+      syncBuiltinESMExports();
+      try {
+        assert.throws(() => claimWave(input), { message: "Wave directory changed before sync" });
+      } finally {
+        stat.mock.restore();
+        syncBuiltinESMExports();
+      }
+    });
+  }
+
   test("wave claim preserves its published identity across a POSIX directory sync failure", { skip: process.platform === "win32" }, async (t) => {
     const { claimWave, settleWave, directory, grant, proposal } = await trainFixture(t);
     const { fsyncSync } = fs;

@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, generateKeyPairSync, randomUUID, sign, verify } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, fsyncSync, lstatSync, openSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -81,9 +81,20 @@ function readRecordBytes(file) {
 function syncDirectory(directory) {
   // Windows supports atomic file links but cannot open directories for POSIX fsync.
   if (process.platform === "win32") return;
-  const dir = openSync(directory, "r");
-  try { fsyncSync(dir); }
-  finally { closeSync(dir); }
+  const before = lstatSync(directory);
+  if (!before.isDirectory() || realpathSync(directory) !== directory) {
+    throw new Error("Expected a canonical wave directory");
+  }
+  const dir = openSync(directory, constants.O_RDONLY | (constants.O_DIRECTORY || 0) | (constants.O_NOFOLLOW || 0));
+  try {
+    const opened = fstatSync(dir);
+    if (!opened.isDirectory() || opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error("Wave directory changed before sync");
+    }
+    fsyncSync(dir);
+  } finally {
+    closeSync(dir);
+  }
 }
 
 function publishOnce(directory, name, value) {

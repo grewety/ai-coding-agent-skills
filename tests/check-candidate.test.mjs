@@ -1530,6 +1530,36 @@ test("candidate preflight blocks added packaged opens and receiver writes across
   ].map(location => script + ":" + location));
 });
 
+test("packaged openSync requires explicit read-only no-follow flags from node:fs", () => {
+  const imports = 'import { constants, openSync } from "node:fs";';
+  const flags = "constants.O_RDONLY | constants.O_NOFOLLOW";
+  const call = `openSync(p, ${flags})`;
+  function check(body, count, prefix = imports) {
+    const failures = [];
+    lintScriptSinks(prefix + "\n" + body, "skills/example/scripts/io.mjs",
+      message => failures.push(message), false, () => true, assert.fail);
+    assert.equal(failures.length, count, prefix + "\n" + body);
+  }
+  check("openSync(p, constants.O_RDONLY | (constants.O_DIRECTORY || 0) | (constants.O_NOFOLLOW || 0))", 0);
+  check("openSync(p, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0))", 0);
+  check(`openSync(join(dir, file), ${flags} | constants.O_DIRECTORY | constants.O_NONBLOCK)`, 0);
+  for (const args of [
+    'p', 'p, "r"', 'p, "w"', "p, dynamicFlags", "p, constants.O_RDONLY", "p, constants.O_NOFOLLOW",
+    "p, constants.O_RDWR | constants.O_NOFOLLOW", `p, ${flags}, 0o600`, `...paths, ${flags}`,
+    `p, ${flags} | 0`, `p, ${flags} | extra`, "p, constants.O_RDONLY || constants.O_NOFOLLOW",
+    "p, constants.O_RDONLY | (constants.O_NOFOLLOW || 1)",
+    ...["RDWR", "WRONLY", "CREAT", "TRUNC", "APPEND"].map(name => `p, ${flags} | constants.O_${name}`),
+  ]) check(`openSync(${args})`, 1);
+  check(`open(p, ${flags})`, 1);
+  check(`writeFile(p, ${flags})`, 1);
+  check(`{ const constants = fake; ${call}; }`, 1);
+  check(`(constants) => ${call}`, 1);
+  check(`function f() { ${call}; let constants; }`, 1);
+  check(call, 1, "");
+  check(call, 1, 'import { constants } from "node:fs/promises";');
+  check(call, 1, 'import { constants as other } from "node:fs";');
+});
+
 test("packaged sink spans include multiline data and closing tokens but skip comments", () => {
   const script = "skills/workflows/example/scripts/io.mjs";
   const source = [
