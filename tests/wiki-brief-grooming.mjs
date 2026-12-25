@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rename } from "node:fs/promises";
+import { chmod, mkdir, rename } from "node:fs/promises";
 import path from "node:path";
 import { fixtureTest } from "./test-shards.mjs";
 import {
@@ -32,7 +32,7 @@ async function setup(t) {
     git("add", ".");
     commitFixture(vault);
   };
-  async function put(slug, lane, fields = {}) {
+  async function put(slug, lane, fields = {}, body = "# Brief\n\npriority: untouched\n") {
     const shipped = lane === "shipped";
     const file = location(slug, shipped ? lane + "/" + today.slice(0, 7) : lane);
     await mkdir(path.dirname(path.join(vault, file)), { recursive: true });
@@ -40,13 +40,13 @@ async function setup(t) {
       status: shipped ? "shipped" : "brief", updated: today, depends_on: "none", scope_paths: "none",
       ...(shipped && { shipped_date: today, shipped_commit: "abcdef0", receipt_sha256: "none", summary: "Done" }),
       ...fields };
-    await write(vault, file, markdown({ data, body: "# Brief\n\npriority: untouched\n" }));
+    await write(vault, file, markdown({ data, body }));
     return file;
   }
   return { vault, repo, cli, git, save, put, today };
 }
 
-fixtureTest("backlog audit checks local main, dependencies, age and supersession with no writes", async t => {
+fixtureTest("backlog audit checks the default branch, dependencies, age and supersession with no writes", async t => {
   const { vault, repo, cli, save, put } = await setup(t);
   await put("done", "shipped", { scope_paths: "current.js" });
   await put("waiting", "later", { scope_paths: "current.js", depends_on: id("done"), superseded_by: id("done") });
@@ -62,6 +62,13 @@ fixtureTest("backlog audit checks local main, dependencies, age and supersession
   assert.deepEqual(await snapshotFiles(vault), before);
   assert.deepEqual(await snapshotFiles(repo), product);
   assert.equal(audit.checkout.status, "verified");
+  gitIn(repo, "branch", "-m", "develop");
+  gitIn(repo, "update-ref", "refs/remotes/origin/develop", "HEAD");
+  gitIn(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
+  const develop = cli("brief-audit");
+  assert.equal(develop.checkout.status, "verified");
+  assert.deepEqual(develop.staleScopePaths, [{ changeId: id("blocked"), path: "gone.js" }]);
+  assert.match(report, /Missing on verified default branch .*gone\.js/);
   assert.deepEqual(audit.laneCounts, { next: 2, later: 1, parked: 1 });
   assert.deepEqual(audit.staleScopePaths, [{ changeId: id("blocked"), path: "gone.js" }]);
   assert.deepEqual(audit.promotionCandidates, [id("waiting")]);
@@ -81,6 +88,30 @@ fixtureTest("backlog audit checks local main, dependencies, age and supersession
   assert.equal(offline.staleScopePaths, null);
   assert.deepEqual(offline.promotionCandidates, audit.promotionCandidates);
   assert.throws(() => cli("brief-audit", "--commit"), /Unexpected/);
+});
+
+fixtureTest("grooming merges linked prerequisites for promotion, blockers, cycles and removal", async t => {
+  const { cli, git, save, put } = await setup(t);
+  await put("done", "shipped");
+  await put("pending", "later");
+  const shipped = { depends_on: id("done") };
+  const links = "## Prerequisites\n[[" + id("done") + "]]\n[[" + id("pending") + "|pending]]\n";
+  await put("future", "later", shipped, links);
+  await put("soon", "next", shipped, links);
+  await put("unclear", "later", shipped, "## Dependencies\n[[PROJECT]]\n");
+  save();
+  const audit = cli("brief-audit");
+  assert.deepEqual(audit.promotionCandidates, []);
+  const future = audit.briefs.find(row => row.changeId === id("future"));
+  assert.deepEqual(future.dependsOn, [id("done"), id("pending")]);
+  assert.deepEqual(future.unmet, [id("pending")]);
+  assert.deepEqual(audit.blockedNext.map(row => [row.changeId, row.unmet]), [[id("soon"), [id("pending")]]]);
+  assert.match(audit.briefs.find(row => row.changeId === id("unclear")).problems.join(), /Unresolved.*PROJECT/);
+  assert.throws(() => cli("brief-reprioritize", "--change-id", id("unclear"), "--priority", "2"), /Unresolved.*PROJECT/);
+  assert.throws(() => cli("brief-reprioritize", "--change-id", id("pending"), "--depends-on", id("soon")), /cycle/);
+  assert.throws(() => cli("brief-drop", "--change-id", id("pending"), "--dry-run"),
+    error => [id("future"), id("soon")].every(key => error.stderr.includes("alpha/" + key)));
+  assert.equal(git("status", "--short"), "");
 });
 
 fixtureTest("brief-drop refuses active, duplicate, linked and depended-on briefs and stages only a deletion", async t => {
@@ -130,6 +161,50 @@ fixtureTest("brief-drop refuses active, duplicate, linked and depended-on briefs
   cli("brief-drop", "--change-id", id("paused"), "--commit");
   assert.equal(git("show", "--format=", "--name-only", "HEAD"), location("paused", "parked"));
   assert.equal(git("diff", "--cached", "--name-only"), file);
+});
+
+fixtureTest("brief-drop tolerates failures confined to the removed brief", async t => {
+  const { vault, cli, git, save, put } = await setup(t);
+  const file = await put("stale", "later", { depends_on: id("stale") }, "[[missing-note]]\n");
+  await write(vault, "link.md", "[[" + id("stale") + "]]\n");
+  save();
+  const drop = flag => cli("brief-drop", "--change-id", id("stale"), flag);
+  assert.throws(() => drop("--dry-run"), /link.md brief-reference/);
+  await write(vault, "link.md", "Reviewed\n");
+  save();
+  assert.equal(drop("--dry-run").dryRun, true);
+  assert.equal(git("status", "--short"), "");
+  assert.equal(drop("--commit").committed, true);
+  assert.equal(await exists(path.join(vault, file)), false);
+  assert.equal(git("show", "--format=", "--name-status", "HEAD"), "D\t" + file);
+  assert.equal(git("status", "--short"), "");
+});
+
+fixtureTest("brief-drop restores original bytes and index after post-write wiki-check failure", async t => {
+  const { vault, cli, git, save, put } = await setup(t);
+  const file = await put("restore", "later");
+  save();
+  const original = await read(vault, file);
+  const index = git("ls-files", "--stage");
+  const head = git("rev-parse", "HEAD");
+  // Simulate a new reference arriving after git rm has staged the deletion.
+  git("config", "core.hooksPath", ".git/hooks");
+  const hook = ".git/hooks/post-index-change";
+  await mkdir(path.dirname(path.join(vault, hook)), { recursive: true });
+  await write(vault, hook, [
+    "#!/bin/sh",
+    "if [ ! -f " + file + " ]; then",
+    "  echo '[[" + id("restore") + "]]' > late.md",
+    "fi",
+    "",
+  ].join("\n"));
+  await chmod(path.join(vault, hook), 0o755);
+  assert.throws(() => cli("brief-drop", "--change-id", id("restore"), "--commit"),
+    /wiki-check failed: late.md wikilink Broken wikilink/);
+  assert.equal(await read(vault, file), original);
+  assert.equal(git("ls-files", "--stage"), index);
+  assert.equal(git("rev-parse", "HEAD"), head);
+  assert.equal(git("status", "--short"), "?? late.md");
 });
 
 fixtureTest("brief-reprioritize validates the graph and preserves bytes while refreshing wave order", async t => {

@@ -2,7 +2,7 @@
 
 ### Requirement: Offline backlog audit
 
-The wiki SHALL report age, lane counts, wave order, dependencies, overlapping scope and possible supersession across Next, Later and Parked without writing. Only verified Shipped evidence releases prerequisites.
+The wiki SHALL report age, lane counts, wave order, dependencies, overlapping scope and possible supersession across Next, Later and Parked without writing. Prerequisites include both `depends_on` and links in dependency or prerequisite sections. Only verified Shipped evidence releases prerequisites.
 
 #### Scenario: Review candidates
 
@@ -12,9 +12,9 @@ The wiki SHALL report age, lane counts, wave order, dependencies, overlapping sc
 
 #### Scenario: Checkout unavailable
 
-- **WHEN** a clean bound product main cannot be verified
+- **WHEN** the bound product lacks a clean checkout of its verified default branch
 - **THEN** the audit reports the unavailable comparison and retains the other findings
-- **AND** a verified main comparison reports missing declared paths
+- **AND** when available, comparison with the verified default branch reports missing declared paths
 
 ### Requirement: Guarded backlog changes
 

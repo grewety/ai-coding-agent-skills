@@ -291,7 +291,7 @@ export function readLaneBriefs(root, project, lane, { includeInvalid = false, sn
         safeVaultPath(root, path.relative(root, file));
         if (snapshot) {
           const source = fileSnapshot(file);
-          return { file, data: parseFrontmatter(source.bytes.toString("utf8")).data, source };
+          return { file, ...parseFrontmatter(source.bytes.toString("utf8")), source };
         }
         return { file, data: parseFrontmatter(readText(file)).data };
       } catch (error) {

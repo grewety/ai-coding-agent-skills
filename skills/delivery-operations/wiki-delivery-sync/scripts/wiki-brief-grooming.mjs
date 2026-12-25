@@ -8,8 +8,8 @@ import {
 import { boundRepositoryState, readBindings } from "./scaffold.mjs";
 import { localWikiBindings } from "./wiki.mjs";
 import {
-  normalizeScopePath, pathsOverlap, projectFile, readLaneBriefs, readShippedBriefs, requireChangeId,
-  requireProject, verifyExpectedSha,
+  extractBriefDependencies, normalizeScopePath, pathsOverlap, projectFile, readLaneBriefs, readShippedBriefs,
+  requireChangeId, requireProject, verifyExpectedSha,
 } from "./wiki-briefs.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { claimProjectConfigured, dependencyIds } from "./wiki-claims.mjs";
@@ -54,7 +54,7 @@ function inventory(root, project) {
   return { profile, project, items, verified, resolve };
 }
 
-function mainTree(root, { project, profile }) {
+function defaultBranchTree(root, { project, profile }) {
   try {
     const local = localWikiBindings(root);
     if (!local) return { status: "unbound" };
@@ -65,7 +65,7 @@ function mainTree(root, { project, profile }) {
       return { status: "unverified" };
     }
     const checkout = checkoutInventory(repo);
-    const problems = primaryCheckoutProblems(checkout, "Product");
+    const problems = primaryCheckoutProblems(checkout, "Product", { product: true });
     if (problems.length) return { status: problems.some(issue => issue.includes("dirty")) ? "dirty" : "unavailable" };
     const head = checkout.worktrees.find(entry => entry.isPrimary).head;
     const tree = git(repo, ["ls-tree", "-r", "-t", "-z", "--name-only", head], { maxBuffer: 64 * 1024 * 1024 });
@@ -96,6 +96,21 @@ function prerequisites(value) {
   return dependencyIds(value);
 }
 
+function briefDependencies({ data, body = "" }, project) {
+  const ids = [];
+  const problems = [];
+  try {
+    prerequisites(data.depends_on);
+  } catch {
+    problems.push("Invalid depends_on");
+  }
+  for (const { target, unresolvedLink } of extractBriefDependencies(data, body, project, true)) {
+    if (target === null) problems.push("Unresolved prerequisite: " + unresolvedLink);
+    else if (validChangeId(target)) ids.push(target);
+  }
+  return { ids, problems };
+}
+
 // Use the planner's ordering without probing a ledger, fetching intake evidence or admitting a Driver.
 function rankedBriefs(index, today) {
   const rows = [];
@@ -115,13 +130,11 @@ function rankedBriefs(index, today) {
       const target = String(data.superseded_by).replace(/^\[\[/, "").split(/[\]|#]/, 1)[0].trim();
       row.supersededBy = path.posix.basename(target, ".md");
     }
-    try {
-      row.dependsOn = prerequisites(data.depends_on);
-      row.unmet = row.dependsOn.filter(dep => index.verified.get(dep)?.lane !== "shipped");
-      if (data.depends_on === undefined) row.problems.push("Missing depends_on");
-    } catch {
-      row.problems.push("Invalid depends_on");
-    }
+    const { ids, problems } = briefDependencies(item, index.project);
+    row.dependsOn = ids;
+    row.unmet = ids.filter(dep => index.verified.get(dep)?.lane !== "shipped");
+    row.problems.push(...problems);
+    if (data.depends_on === undefined) row.problems.push("Missing depends_on");
     rows.push(row);
   }
   return rows.sort(rank);
@@ -172,7 +185,7 @@ function signals(rows, index, today) {
 
 function audit(root, index) {
   const today = todayUtc();
-  const { paths, ...checkout } = mainTree(root, index);
+  const { paths, ...checkout } = defaultBranchTree(root, index);
   const briefs = rankedBriefs(index, today);
   const laneCounts = Object.fromEntries(backlog.map(lane => [lane, briefs.filter(row => row.lane === lane).length]));
   const staleScopePaths = paths ? briefs.flatMap(row => row.paths.filter(file => !paths.has(file))
@@ -194,8 +207,10 @@ function checkDependencies(index, start) {
     const item = index.resolve(id);
     if (item.lane === "shipped") return;
     visiting.add(id);
-    for (const dep of prerequisites(item.data.depends_on)) {
-      if (dep === id) throw new Error("Self-reference in depends_on: " + id);
+    const { ids, problems } = briefDependencies(item, index.project);
+    if (problems.length) throw new Error(id + ": " + problems.join("; "));
+    for (const dep of ids) {
+      if (dep === id) throw new Error("Self-reference in prerequisites: " + id);
       visit(dep);
     }
     visiting.delete(id);
@@ -213,14 +228,15 @@ function blockingDependents(root, index, id) {
       const name = path.basename(other.file, ".md");
       if (project === index.project && name === id) continue;
       if (other.invalid) throw new Error("Unreadable brief: " + name);
-      if (other.data.depends_on == null) continue;
       let ids;
       try {
-        ids = dependencyIds(other.data.depends_on);
+        ids = other.data.depends_on == null ? [] : dependencyIds(other.data.depends_on);
       } catch {
         throw new Error("Cannot verify depends_on for " + project + "/" + name);
       }
-      if (ids.includes(id)) dependents.push(project + "/" + name);
+      const linked = project === index.project &&
+        extractBriefDependencies({}, other.body, project, true).some(dep => dep.target === id);
+      if (ids.includes(id) || linked) dependents.push(project + "/" + name);
     }
   }
   return dependents.sort();
@@ -235,7 +251,7 @@ function dropDetails(root, index, item, values) {
   const reason = values.reason;
   if (reason !== undefined && (!reason.trim() || /[\x00-\x1f\x7f]/.test(reason))) throw new Error("Expected a single-line reason");
   const dependents = blockingDependents(root, index, item.id);
-  if (dependents.length) throw new Error("Blocked by open depends_on dependents: " + dependents.join(", "));
+  if (dependents.length) throw new Error("Blocked by open dependents: " + dependents.join(", "));
   return { supersededBy, reason };
 }
 
@@ -279,7 +295,8 @@ function reprioritize(index, item, values, today) {
 }
 
 function checkWiki(root, options) {
-  const failures = checkVault(root, options).filter(finding => finding.severity === "fail");
+  const failures = checkVault(root, options).filter(finding =>
+    finding.severity === "fail" && !(options?.removingBrief && finding.file === options.removingBrief));
   if (failures.length) {
     throw new Error("wiki-check failed: " + failures.map(row => row.file + " " + row.rule + " " + row.message).join("; "));
   }
@@ -390,7 +407,8 @@ export function renderGrooming(result) {
     return lines.join("\n");
   }
   const lines = ["Backlog for " + result.project + " on " + result.today,
-    "Product main " + result.checkout.status + (result.checkout.head ? " " + result.checkout.head : ""),
+    "Product scope comparison (verified default branch) " + result.checkout.status +
+      (result.checkout.head ? " " + result.checkout.head : ""),
     ...renderRanking(result.wavePlan)];
   for (const [lane, count] of Object.entries(result.laneCounts)) {
     lines.push(lane + " (" + count + ")");
@@ -402,7 +420,9 @@ export function renderGrooming(result) {
     }
   }
   if (!result.staleScopePaths) lines.push("Stale path comparison unavailable");
-  for (const row of result.staleScopePaths ?? []) lines.push("Missing on main " + row.changeId + " · " + row.path);
+  for (const row of result.staleScopePaths ?? []) {
+    lines.push("Missing on verified default branch " + row.changeId + " · " + row.path);
+  }
   for (const id of result.promotionCandidates) lines.push("Promotion candidate " + id);
   for (const pair of result.overlaps) lines.push("Overlap " + pair.briefs.join(" and ") + " · " +
     pair.paths.map(paths => paths.join(" / ")).join(", "));
