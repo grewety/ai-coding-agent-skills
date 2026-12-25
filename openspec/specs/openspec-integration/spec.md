@@ -298,13 +298,13 @@ Publish current guide index. Visual walkthrough SHALL cover prompt authority/che
 - THEN exact-candidate harness setup/evidence+Aikido/trigger examples. Explicit issue closure after accepted integration/verified archive. No PR auto-close
 
 ### Requirement: Explicit external AI role configuration
-Enabled roles SHALL use validated external bindings. Keep non-review tuples/version policy. Bind Direct-CLI client/model/optional effort/timeout/concurrency/accounting trust.
+Roles SHALL retain validated external bindings, non-review tuples/version policy and Direct-CLI client/model/optional effort/timeout/concurrency/accounting trust.
 #### Scenario: Resolve a supported explicit binding
-- WHEN enabled role/supported values
-- THEN deterministic approved CLI/OpenSpec opener binding/readback. Non-AI harnesses own settings only
+- WHEN enabled
+- THEN verify approved CLI/OpenSpec opener deterministically. Non-AI harnesses own settings only
 #### Scenario: Reject missing or unsupported role settings
-- WHEN required setting missing/ambiguous/overridden/unsupported
-- THEN block dispatch, name predicate. No global/adapter fallback
+- WHEN missing/ambiguous/overridden/unsupported or POSIX Core identity drifts
+- THEN name failure and stop without fallback
 
 ### Requirement: Flexible audited runtime version policy
 Role config SHALL keep applicable audited floors/optional inclusive ceilings/exact pins/explicit comparison opt-outs.
