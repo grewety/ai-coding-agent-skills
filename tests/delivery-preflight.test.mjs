@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { packageFileMaximum } from '../scripts/check-candidate-contracts.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, realpathSync, mkdirSync, readFileSync, renameSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -294,7 +295,8 @@ test('core scripts, current specs and package inventories retain declared headro
   for (const file of files(path.join(root, 'openspec/specs')).filter((name) => name.endsWith('.md'))) {
     assert.ok(statSync(file).size <= 45000, file);
   }
-  for (const [skill, limit] of [[delivery, 49], [review, 50]]) {
+  for (const skill of [delivery, review]) {
+    const limit = packageFileMaximum(path.basename(skill));
     assert.ok(files(path.join(root, skill)).length <= limit, skill);
     for (const file of files(path.join(root, skill, 'scripts'))) assert.ok(statSync(file).size <= 55_000, file);
   }

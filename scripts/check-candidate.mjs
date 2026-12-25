@@ -13,7 +13,7 @@ import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-
 import { canonicalSkillVersion } from "./build-distribution.mjs";
 import {
   checkArchiveProjection as checkProjectedArchive, checkByteCaps, checkDocTestPaths as checkGuideTestPaths,
-  checkStaticContracts as checkContracts, companionGuides, filesBelow, inside, safePath,
+  checkStaticContracts as checkContracts, companionGuides, filesBelow, inside, packageFileMaximum, safePath,
 } from "./check-candidate-contracts.mjs";
 import { firstUndeclaredIdentifier } from "./script-static-scope.mjs";
 import { checkModifiedSpecSemantics } from "./spec-semantic-lint.mjs";
@@ -37,7 +37,6 @@ const skillByteRatchets = new Map([
   // Delivery already exceeds the default. Freeze its size until the instructions can be split.
   [delivery, 30_008],
 ]);
-const preflightFileCaps = new Map([[delivery, 49], [reviewer, 50]]);
 const sharedScripts = ["agent-discovery.mjs", "agent-configuration.mjs", "low-touch-policy.mjs", "record-io.mjs"];
 const version = "(\\d+\\.\\d+\\.\\d+)";
 const guidePins = {
@@ -146,8 +145,8 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
     }
     cap(label("SKILL.md"), skillBytes.length, ratchet ?? skillByteLimit,
       ratchet === undefined ? skillByteLimit * 0.85 : Infinity, "bytes");
-    const preflightFileCap = preflightFileCaps.get(name);
-    cap(prefix, files.size, preflightFileCap ?? 50, 46, "files");
+    const checkAllScripts = name === delivery || name === reviewer;
+    cap(prefix, files.size, packageFileMaximum(name), 46, "files");
     if (name === reviewer) {
       cap(label("SKILL.md"), skill.length, 6499, 5800, "characters");
       const adapters = read(repo, label("references/terminal-adapters.md"));
@@ -157,9 +156,9 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
     }
     for (const file of files) {
       const script = file.endsWith(".mjs");
-      if (file.startsWith("scripts/") && (script || preflightFileCap !== undefined)) {
+      if (file.startsWith("scripts/") && (script || checkAllScripts)) {
         const maximum = name === delivery && file === "scripts/change-guard.mjs" ? 50_000 :
-          preflightFileCap === undefined ? 54_999 : 55_000;
+          checkAllScripts ? 55_000 : 54_999;
         cap(label(file), statSync(path.join(directory, file)).size, maximum, 49_500, "bytes");
       }
       const guide = file === "SKILL.md" || /^references\/.*\.md$/.test(file);

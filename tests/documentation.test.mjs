@@ -54,6 +54,12 @@ test("root instructions fit the Codex byte limit and retain both closing section
   assert.ok(bytes <= 32_768, `AGENTS.md: ${bytes}/32768 bytes`);
   assert.match(source, /^## Verification$/m);
   assert.match(source, /^## Child DOX Index$/m);
+  for (const guidance of [source, await guide("CONTRIBUTING.md")]) {
+    assert.match(guidance, /Current and projected specs warn at 38,250 bytes and fail above 45,000 bytes/);
+    assert.match(guidance, /Never meet byte or file-count caps by dropping invariants/);
+    assert.match(guidance, /Split by domain, extract helpers or revise the cap mechanism/);
+    assert.match(guidance, /60 packaged files/);
+  }
 });
 
 test("published intake and scheduling separate observations from grants", async () => {
@@ -580,8 +586,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     assert.match(source, /linked vault\s+worktree/);
     assert.match(source, /pending-governance/);
   }
-  const contributors = await readFile(new URL("AGENTS.md", root), "utf8");
-  assert.match(contributors, /projected delivery wiki spec at 36,000 bytes or fewer/);
+
   const tutorial = await readFile(new URL("docs-lab/multi-repo/zero-footprint-fork-contributions.md", root), "utf8");
   for (const term of ["--merge-authority external", "--upstream-repository", "git fetch upstream",
     "gh pr create", "briefs/contributed/", "--lane now", "--lane parked", "brief-ship", "squash", "rebase"]) {

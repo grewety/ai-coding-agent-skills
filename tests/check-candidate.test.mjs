@@ -1382,6 +1382,7 @@ test("package checks enforce file, character and byte boundaries and resolve tra
   const { repo, put } = await fixture(t);
   const reviewer = "skills/agents/autonomous-implementation-review";
   const companion = "skills/agents/another-skill";
+  const wiki = "skills/operations/wiki-delivery-sync";
   const header = name => `---\nname: ${name}\ndescription: Candidate fixture.\nversion: 1.0.0\n---\n`;
   const skill = (name, size, body = "") => {
     const start = header(name) + body;
@@ -1396,16 +1397,20 @@ test("package checks enforce file, character and byte boundaries and resolve tra
   await put(reviewer + "/scripts/record-io.mjs", "export {};\n");
   await put(companion + "/SKILL.md", header("another-skill") + "Description.\n");
   await put(companion + "/scripts/record-io.mjs", "export {};\n");
+  await put(wiki + "/SKILL.md", header("wiki-delivery-sync") + "Wiki fixture.\n");
+  for (let index = 0; index < 59; index++) await put(wiki + `/assets/file-${index}.txt`, "fixture");
   for (let index = 0; index < 40; index++) await put(reviewer + `/assets/file-${index}.txt`, "fixture");
 
   const clean = report();
   await inspectPackages(repo, await discoverSkillPackages({ root: repo }), clean);
   assert.deepEqual(clean.failures, []);
-  for (const expected of [/46\/50 files/, /5800\/6499 characters/, /herdr.*6499\/6499 characters/, /49500\/55000 bytes/]) {
+  for (const expected of [/46\/60 files/, /5800\/6499 characters/, /herdr.*6499\/6499 characters/, /49500\/55000 bytes/]) {
     assert.ok(clean.warnings.some(warning => expected.test(warning)), String(expected));
   }
 
-  for (let index = 40; index < 45; index++) await put(reviewer + `/assets/file-${index}.txt`, "fixture");
+  assert.ok(clean.warnings.includes(`${wiki}: 60/60 files`));
+  await put(wiki + "/assets/extra.txt", "fixture");
+  for (let index = 40; index < 55; index++) await put(reviewer + `/assets/file-${index}.txt`, "fixture");
   await put(reviewer + "/SKILL.md", skill("autonomous-implementation-review", 6500));
   await put(reviewer + "/references/terminal-adapters.md", adapters(6500) + "\nSee [missing](../scripts/missing-guide.mjs).");
   await put(reviewer + "/scripts/leaf.mjs", " ".repeat(55001));
@@ -1413,7 +1418,8 @@ test("package checks enforce file, character and byte boundaries and resolve tra
   await put(companion + "/scripts/record-io.mjs", "export {};\r\n");
   const broken = report();
   await inspectPackages(repo, await discoverSkillPackages({ root: repo }), broken);
-  for (const expected of [/51\/50 files/, /SKILL.md: 6500\/6499 characters/, /herdr: 6500\//, /55001\/55000 bytes/,
+  assert.ok(broken.failures.includes(`${wiki}: 61/60 files`));
+  for (const expected of [/61\/60 files/, /SKILL.md: 6500\/6499 characters/, /herdr: 6500\//, /55001\/55000 bytes/,
     /missing-guide\.mjs/, /missing-dep\.mjs/, /differs byte-for-byte/]) {
     assert.ok(broken.failures.some(failure => expected.test(failure)), String(expected));
   }
@@ -1425,12 +1431,12 @@ test("Delivery preflight limits include unpublished regular files and all script
   await put(delivery + "/SKILL.md", "---\nname: openspec-delivery\ndescription: Delivery fixture.\nversion: 1.0.0\n---\n\nDelivery fixture.\n".padEnd(30_008));
   await put(delivery + "/scripts/change-guard.mjs", " ".repeat(50_000));
   await put(delivery + "/scripts/probe.py", " ".repeat(55_000));
-  for (let index = 0; index < 46; index++) await put(delivery + `/assets/file-${index}.txt`, "fixture");
+  for (let index = 0; index < 57; index++) await put(delivery + `/assets/file-${index}.txt`, "fixture");
 
   const clean = report();
   await inspectPackages(repo, await discoverSkillPackages({ root: repo }), clean);
   assert.deepEqual(clean.failures, []);
-  assert.ok(clean.warnings.some(warning => warning.endsWith("49/49 files")));
+  assert.ok(clean.warnings.some(warning => warning.endsWith("60/60 files")));
 
   await put(delivery + "/AGENTS.md", "Repository instructions.");
   await put(delivery + "/scripts/change-guard.mjs", " ".repeat(50_001));
@@ -1438,7 +1444,7 @@ test("Delivery preflight limits include unpublished regular files and all script
   const broken = report();
   await inspectPackages(repo, await discoverSkillPackages({ root: repo }), broken);
   assert.deepEqual(broken.failures, [
-    `${delivery}: 50/49 files`,
+    `${delivery}: 61/60 files`,
     `${delivery}/scripts/change-guard.mjs: 50001/50000 bytes`,
     `${delivery}/scripts/probe.py: 55001/55000 bytes`,
   ]);
@@ -2199,14 +2205,15 @@ test("the static gate checks root and category AGENTS.md package and script limi
   const operations = "skills/delivery-operations/AGENTS.md";
   for (const file of ["AGENTS.md", operations]) {
     const original = await readFile(path.join(repo, file), "utf8");
-    await put(file, original + "\nSpec headroom warning at 38,250 bytes.\nFail above 36,000 bytes for specs.\n");
+    await put(file, original + "\nSpec headroom warning at 38,250 bytes.\nFail above 45,000 bytes for specs.\n");
   }
-  const limits = "Wiki at most 42 files. Supervisor at most 23 files or at most 25 files.";
+  const limits = "Wiki at most 60 files. Supervisor at most 23 files or at most 25 files.";
   await put(operations, (await readFile(path.join(repo, operations), "utf8")) + limits);
   await put(other, [
     "No numeric limits here.",
     "The Supervisor warns at 30 minutes.",
-    "Release train supervision warns at 34,000 bytes.",
+    "Release train supervision warns at 38,250 bytes.",
+    "Release train supervision spec warns at 38,250 bytes.",
     "Script checks warn at 30 seconds.",
     "Script runs warn at 30 and fail above 60 minutes.",
     "Script runs warn at 10 or fail above 20 files.",
@@ -2219,19 +2226,19 @@ test("the static gate checks root and category AGENTS.md package and script limi
     "Fail above 0.0476837158203125MiB.",
     "Scripts warn at 46 and fail above 50 kilobytes.",
     "Scripts warn at 47KBps and fail above 52KiB_total.",
-    "Warn at 34,000 chars.",
+    "Warn at 33,000 chars.",
     "Warn at 30.",
     "Warn at 46 KB and fail above 50 KB.",
   ].join("\n"));
   assert.deepEqual(check(), []);
   for (const [file, from, to] of [
-    ["AGENTS.md", "42 packaged files", "43 packaged files"],
+    ["AGENTS.md", "60 packaged files", "43 packaged files"],
     [operations, limits, "Wiki at most 38 files."],
     [operations, limits, "44 packaged files."],
     ["AGENTS.md", "46,000", "47,000"],
-    [delivery, "46 packaged files", "44 packaged files"],
+    [delivery, "60 packaged files", "44 packaged files"],
     [delivery, "50,000", "42,000"],
-    [reviewer, "at most 45", "at most 47"],
+    [reviewer, "at most 60", "at most 47"],
     [reviewer, "5,500 characters", "5,800 characters"],
     [reviewer, "5,500 characters.", "5,500 characters. Legacy SKILL.md limit is 5,800 characters."],
     [reviewer, "46,000", "50,000"],
@@ -2247,12 +2254,12 @@ test("the static gate checks root and category AGENTS.md package and script limi
     [other, "No numeric limits here.", "At most 44\nfiles."],
     ...["42000", "42 KB", "42 kb", "41500", "37500", "38500"].map(cap =>
       [other, "No numeric limits here.", `Legacy script cap of ${cap}.`]),
-    ...["Scripts warn at 42,000 bytes.", "Warn at 34,000 bytes.", "Headroom warning at 34,000 bytes.",
+    ...["Scripts warn at 42,000 bytes.", "Warn at 33,000 bytes.", "Headroom warning at 33,000 bytes.",
       "Script runs warn at 46,0000 bytes.", "Warn at 46,0000 bytes.", "Warn at 4,6000 bytes.",
       "Warn at 046 KB.", "Warn at 046,000 bytes.", "Warn at 00.046 MB.",
       "Warn at 46.0001 KB.", "Warn at 0.047 megabytes.",
       "Warn at 0.04600000000001 megabytes.", "Warn at 0.046000001 megabytes.",
-      "Every script is at most 42,000 bytes.", "Every script is at most 50,000 bytes (warn at 34,000).",
+      "Every script is at most 42,000 bytes.", "Every script is at most 50,000 bytes (warn at 33,000).",
       "Warn at 46 KB and fail above 49 KB.", "Warn at 34 KB.",
       "Warn at 47KB.", "Warn at 47.5KB.", "Fail above 52 KiB.", "Fail above 52KiB.",
       "Warn at 47.5 kilobytes.", "Fail above 52 kilobyte.", "Warn at 46 KiB.",

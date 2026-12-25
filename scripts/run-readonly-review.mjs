@@ -7,6 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
+import { packageFileMaximum } from "./check-candidate-contracts.mjs";
 import { privateTemporaryDirectory } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { reviewerEnvironmentRoots, worktreeReviewAdapter }
@@ -101,7 +102,8 @@ export function buildPreDigest(read, { base, head, candidateCheck = null }) {
     const fileCount = 1 + names.filter((name) => name.startsWith(prefix) &&
       packageFiles.test(name.slice(prefix.length))).length;
     return { path: directory, version: typeof version === "string" ? version : null,
-      fileCount, withinFileLimit: fileCount <= 50, skillMdCharacters: [...source].length };
+      fileCount, withinFileLimit: fileCount <= packageFileMaximum(path.posix.basename(directory)),
+      skillMdCharacters: [...source].length };
   });
   const manifest = ".claude-plugin/marketplace.json";
   const plugins = blobs.has(manifest) ? json(contents(manifest)).plugins : [];
