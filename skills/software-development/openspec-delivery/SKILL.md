@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.29.4
+version: 1.29.5
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -82,35 +82,8 @@ detached gate snapshot in cache and seal its evidence in state. See
   Install the complete package: both Git helpers require `scripts/git-environment.mjs`.
   Read [Git environment](references/workspace.md#git-environment) for the child
   allowlist, trusted configuration selectors and native-platform acceptance limits.
-- Review CLI/native workflows separately. Installation and host execution are external.
-- With the optional OpenSpec 2.4.2 router, apply the adopting
-  project's naming, charter review and frozen approval requirements at each
-  routed step. Stop dependent steps when a required workflow skill is missing.
-  Router chaining and opt-in `auto` or `suggest` Lifecycle Actions grant no
-  Git, GitHub, ticket, spend or publication authority. Preserve Driver-only Git
-  and task writes. Route archive through separately authorized
-  `openspec-delivery finish`. Project-scoped `openspec update` repairs project
-  packages without updating global skills. Isolate credential-free HOME,
-  USERPROFILE and XDG_CONFIG_HOME for compatibility probes.
-- Use optional presets only with operator-reviewed pins. Older CLIs silently
-  ignore preset links. Review `openspec preset add`, `openspec preset update`
-  and `openspec preset extract` before use. Preset rules and Lifecycle Actions
-  grant no Git, GitHub, ticket, spend or publication authority.
-- Use `checkout: dedicated` only for parallel isolation. Verify `--store <id>`
-  and the path before authorized `openspec store bind` or `openspec store unbind`.
-  Stop on broken store configuration. The Driver alone writes Git and the
-  repository's native `tasks.md`, the sole task authority.
-- Respect 2.4.2 `skillsScope` and store `operations`. Inspect
-  `openspec update --dry-run --json`. Stop on `asks: true`, invalid data,
-  failures or edited/unknown global files. For 2.4.2 read-only readiness,
-  the Supervisor readiness probe accepts a sole `legacy-artifacts` note only
-  with empty changes and failures, global changes absent or empty and all
-  legacy artifacts verified as tracked `.windsurf/workflows/openspec-*.md`
-  pointers to local `skills/.../SKILL.md` via bounded, link-free regular files.
-  Other legacy markers, possible command directories or a global Codex prompts
-  directory block this exception. Keep routes intact.
-  Setup stops on prompts. Preview grants no writes. Never auto-pass `--force`.
-  `openspec init --force` and `openspec update --force` require explicit Operator Decision Card approval.
+- Before setup or an update, apply the [router and store prerequisites](references/planning.md#router-and-store-prerequisites).
+  Stop on prompts, broken bindings or unverified global changes. Force requires explicit Operator Decision Card approval.
 - Explicit project policy naming target, required gates, evidence retention and
   source/deployment completion boundaries.
 - For a documentation or review record: a real issue or pull request with explicit
@@ -167,63 +140,11 @@ Both paths require matching approval and separate bounded local execution author
 
 ## Parallel specification and documentation
 
-When project policy selects collision-resistant naming, follow
-[change naming](references/workspace.md#change-names-and-branches) before upstream proposal scaffolding:
-the operator supplies a slug; the agent runs `scripts/change-name.mjs` to generate
-one `<slug>-<lowercase-ulid>` name. Use `change/<full-name>` for the authorized
-branch through specification, implementation and review. Resolve existing changes
-without generating another suffix; ambiguous short names require selection.
-Existing names and branches stay unchanged. This is a project-instruction step,
-not an upstream CLI hook, adapter modification, branch grant or second tracker.
-
-OpenSpec owns the proposal, delta specs, design and `tasks.md`. This skill does
-not author a second specification. For new or revised unfrozen plans, apply
-[task authoring](references/delivery-policy.md#minimum-outcome-task-authoring) to generation and
-planning review: the fewest complete outcomes, not procedural checklists or a
-fixed task-count target. Never automatically rewrite an approved frozen plan.
-For explicitly adopting downstream Intent-Driven projects, use the
-[staged ADR and design guidance](references/delivery-policy.md#intent-driven-adrs-and-design-evidence)
-for the native ADR artifact, approved numbered materialization, Mermaid C4
-views, state projections and counterexample replay.
-Parallel changes need separate checkouts and one Driver each. Plans may name
-prerequisites. Implementation waits for their accepted integrated revisions
-regardless of ticket state.
-
-When two active changes touch the same capability spec, reconcile the overlap
-before either merges. A clean Git merge is not compatibility evidence.
-
-GitHub issues and pull requests are documentation and review records. Proposal-time
-creation or reuse of one issue requires both explicit project adoption of that step and
-an operator-authorized proposal that includes the bounded issue write.
-Otherwise use the separately authorized `document <name>` invocation
-in `references/operator-workflow.md#documentation-issue`. PR creation and later issue updates need separate
-authority. Link the OpenSpec change and, for a review, the exact
-candidate SHA. Do not put the task list in the issue, and do not invent a ticket so a helper command will run. Do not write that the issue is ISO/IEC
-27001 compliant. Closing an issue does not archive a change. Archiving a change
-does not close an issue unless that documentation write is separately authorized.
-For metadata-enabled projects, bind the verified issue URL in proposal frontmatter
-before approval and keep it unchanged by default. No PR metadata or second index
-is needed. Follow the project's metadata validator; keep identity metadata covered
-by the plan digest. An authorized correction after approval requires reapproval.
-Archive moves preserve change identity; current specs must not inherit it.
-When the project requires frontmatter-free deltas, keep their identity
-path-derived and run its metadata checker independently of upstream validation.
-Proposal/design/tasks and current specs can carry the project's identity schema. After spec sync, add the schema to newly created current specs
-under the same authorized scope and revalidate; native OpenSpec does not add it.
-
-Before a pull request is merged, and before its branch is deleted, require a
-verdict from `/autonomous-implementation-review` by a reviewer that did not
-implement that candidate. The verdict binds the exact SHA. Disposition every
-finding. The Driver cannot review its own candidate. A qualifying schema-2 record-only
-closure may use its verified archive-only tree, byte-identical relocation,
-receipt lineage and exact closure gates when the integrated policy permits;
-otherwise require fresh independent closure review. That verdict is not
-a GitHub approving review and not risk acceptance. If the host cannot run a
-different reviewer, stop.
-
-Operator receipts require a verified issue. Only two-root
-[`--integration-mode external-upstream`](references/integration.md#foreign-contributions)
-allows null. Use `contribute` or `renew-contribution` and stop at contributed.
+Read [planning and issue rules](references/planning.md#parallel-specification-and-documentation)
+before naming, scaffolding or documenting a change. Apply [task authoring](references/delivery-policy.md#minimum-outcome-task-authoring).
+Use separate checkouts and reconcile changes to the same capability spec before merge.
+GitHub issues and pull requests are documentation and review records. Issue writes
+require explicit authority. Keep progress in native `tasks.md`.
 
 ## Short invocation
 
@@ -284,142 +205,11 @@ restrictions continue until explicitly lifted; a bare `next` never cancels them.
 
 ## Procedure
 
-If the project selected the exclusive worker runtime, use the sealed
-assignment and original-attempt readback in
-[references/guard.md](references/guard.md#configured-exclusive-worker-runtime).
-Proceed only with the pinned pair, atomic claim and role admission,
-native containment and verified settlement. Check the exact file allowlist
-when admitting settled worker outputs from the native containing-directory roots
-before forming the candidate. Both modes require exact gates and contained
-review from the bound independent session. Ordered successors replay
-predecessor acceptance. Goal-First review binds the candidate and approved
-Goal Contract digest. Corrections retain authority, restrictions and consumed
-budgets. Missing or uncertain evidence stops the selected route. The pinned
-dedicated Codex and read-only Claude pair passed sealed synthetic qualification
-on one Linux host. Verify the exact runtime and role records. Use the
-[integrated review authority](references/delivery-policy.md#host-configuration-and-finish-triggers)
-when selected at the verified parent. Apply the inherited single-run rules
-otherwise.
-
-1. If the request is `document <name>`, perform only the short invocation above.
-   Read back the issue. Stop. Do not continue this procedure.
-2. Read the contributor contract and selected native change artifacts. Confirm
-   explicit authority, approved scope, dependencies, risk and gates. Do not invent
-   a second task table or a GitHub ticket. The native `tasks.md` is the task authority.
-3. Check recovery first: use `references/operator-workflow.md#recovery` for dirty/unowned work,
-   competing activation, an existing PR, an uncertain API outcome or a prior merge.
-   Preserve work; do not start another executor or replay merged implementation.
-4. Automatically prepare/reuse a separate clone/worktree through
-   [references/workspace.md](references/workspace.md). When the assignment
-   selects `agy`, prepare/reuse a linked Git worktree. Bootstrap is automatic.
-   `prepare` stops after bootstrap. Isolate mutable test resources per change.
-   Independent changes may run concurrently; dependent execution waits for accepted
-   integrated prerequisite evidence. One implementation writer per change initially.
-5. Prepare native proposal/spec/design/tasks. Task-Guided approval binds the
-   immutable plan commit and normalized digest. Goal-First approval binds the
-   committed Goal Contract and its mode-specific digest, with one native local
-   outcome checkbox. For uncertain breaking upgrades before contract lock, use
-   the [bounded scratch discovery procedure](references/operator-workflow.md#discovery-external-verification-and-optional-ui-acceptance)
-   when explicitly authorized. Before freezing, run the policy/contract checks
-   above and, when selected, retain an independent approach review of the complete
-   planning hash set through orchestration's `references/worker-handoff.md`.
-   Re-hash after approach review. Freeze readiness precedes exact approval.
-   Task-Guided only normalizes native checkbox progress. Goal-First can adapt
-   implementation choices and declared legacy assumptions within the approved
-   promise. Changes to covered identity or authority require renewed approval.
-   Only the Driver may create commits, with explicit local commit authority.
-6. Use the runtime `decision` at dispatch, each boundary, correction and result.
-   Check retained P1–P8 inputs before dispatch. Implement only the authorized
-   outcome or task group. A routine in-scope failure consumes the held correction
-   budget. Stop on `DIRECTION_DRIFT_CHOICE` and report the conflicting clause. `finish` skips implementation
-   and resumes at its actual publication/integration/closure boundary. Retain actual
-   gate output and report failed prerequisites. When the project's role loop is selected,
-   load `autonomous-implementation-review` and its OpenSpec reference; unsupported
-   hosts stop rather than inventing model/session commands. For terminal workers,
-   validate the artifact-first handoff with orchestration's `readHandoff` before
-   using its report as evidence. Completion, review verdict and delivery acceptance
-   are distinct; neither worker output nor a missing result advances tasks.
-   At every operator stop use the packaged `status` observations and Markdown
-   footer. Use the [file-backed checkpoint procedure](references/operator-workflow.md#read-only-status-and-checkpoint-relay)
-   for a fresh session or a separately authorized, already qualified relay.
-7. Freeze a clean committed candidate. Capture gates from a clean disposable
-   checkout at that exact SHA. For a declared UI flow verify local-only try-out
-   and accessible-name checks. Route a separately authorized deploy preview to
-   its own pre-merge review pause. Use `references/guard.md` for candidate
-   and review checks. Independently review its exact full SHA, delta specs,
-   implementation, executable evidence and current-behavior changes. Review is a
-   gate within this change, not a new change for every comment. Use orchestration's
-   canonical correction loop: eight cumulative automatic cycles or a narrower
-   inherited group/authority limit, never reset on refreeze or role change. A changed
-   candidate invalidates its direct review. Apply the verified task-completion
-   exception only with its parent provenance and independent child gates.
-   Confirmed defects require disposition.
-8. Before an authorized publication, load `references/integration.md` and
-   require positive exact-SHA `finish-readiness` with valid promoted current
-   specs. Use the [external verification boundary](references/operator-workflow.md#discovery-external-verification-and-optional-ui-acceptance)
-   for trigger inventory, applicable external reservations, artifact-only
-   exposure and immediate teardown. Re-read the
-   actual target and shared capability specs. Reconcile semantic overlap. Include
-   implemented behavior, specs and current visuals in the review record. A clean
-   Git merge alone is not compatibility proof. A pull request is that review
-   record, not the task list.
-9. Publish or integrate only with separately explicit authority. When the project
-   uses protected PRs, require current checks. Operator integration needs
-   reviewed ancestry. Only foreign custody verifies squash or rebase.
-10. Read back the real integrated commit and containing target. Execute the actual
-   required gates on a named integrated/containing revision and retain output.
-   Failure blocks completion and requires an explicit repair/revert decision.
-11. Only after successful integrated verification, prepare an append-only truthful
-    receipt and record-only archive PR. Use the receipt check and verify the exact
-    closure gates. Where the integrated policy admits schema-2 deterministic
-    proof, verify complete archive-only trees, byte-identical relocation and receipt
-    lineage; otherwise independently review factual claims at the closure SHA.
-    Do not reapply deltas already incorporated in current
-    specs; reconcile differing current specs explicitly. An archive requiring new
-    current-spec changes needs renewed verification, not a record-only exception.
-12. Under `finish` authority, retire clean dedicated worktrees using `workspace.md`
-    and verify closure and cleanup by exact readback. A documentation issue closes
-    only when that write is authorized and its acceptance boundary is satisfied.
-    Evidence publication ends here: no extra pull request solely attesting the
-    previous receipt, no next change, automatic release or implied cleanup.
-
-## Pitfalls
-
-- Plan digests and JSON validate structure, not human approval or test truth.
-  The helper does not authenticate a reviewer, execute gates or inspect GitHub.
-- The helper fails closed on planning bytes that are not UTF-8, on replace refs,
-  graft files and similar Git topology rewriting, and on task syntax it cannot
-  classify unambiguously; fix the input instead of relaxing the check.
-- OpenSpec verification is not a substitute for executable project gates,
-  independent review or protected integration. Config guidance is not enforcement.
-- Apply [review before push](references/integration.md#review-before-push) before
-  first publication. Converge locally, renew exact-head gates and review after a
-  rebase, and suppress cosmetic follow-up pushes. A hosted-only measurement
-  needs its own bounded grant.
-- An explicitly adopting project may separately authorize
-  [Supervisor-coordinated wave closure](references/integration.md#supervisor-coordinated-wave-closure)
-  after at least two protected implementation merges. Use one protected OpenSpec
-  closure PR, complete local gates and fresh independent read-only Direct-CLI
-  worktree review of the exact batch. Verify each member's promoted specs, archive
-  and factual receipt after merge before explicitly closing its issue.
-- Use factual issue and PR links during protected finish. Close the issue
-  explicitly after verified integration, protected closure merge and acceptance
-  readback. Keep closing keywords out of the protected closure commit and PR
-  body. Follow the inherited policy for existing closure records.
-- Preserve exact IDs, failures and rejected candidates. Never rename a conflicting run, unassign an operator or discard dirty work.
-- A shared-profile package must not update/remove its installed copy while
-  operating in a project. Source adoption is not installed-profile permission.
-
-## Local development
-
-When the adopting repository configures a
-[local candidate self-gate](references/operator-workflow.md#local-candidate-self-gate), run it before paid
-candidate review or pull request creation.
-
-During implementation, run affected suites with `node --test tests/<affected>.test.mjs`.
-Keep command output bounded and use small, focused `apply_patch` edits.
-After targeted iterations, run the full project suite on the exact candidate.
-Rerun the affected checks following a correction and bind final verification to the revised candidate.
+Follow the [Driver workflow](references/procedure.md#procedure) for every invocation.
+Check recovery and authority before work. Verify original settlement for exclusive workers,
+freeze a clean candidate, run exact gates and obtain independent review. Stop on missing evidence.
+Apply the [pitfalls](references/procedure.md#pitfalls) and [local checks](references/procedure.md#local-development)
+before delivery. For release checks, use the [Hermes scan procedure](references/procedure.md#hermes-release-scan-disposition).
 
 ## Verification
 
@@ -431,18 +221,3 @@ or unperformed remote steps remain explicitly pending. Stop at the operator's
 authorized boundary.
 
 Parent-selected charter-v1 convergence uses the bounded operator procedure in `autonomous-implementation-review/references/worker-handoff.md`; strict review remains the fallback and readiness grants no freeze, approval, execution or remote writes.
-
-## Hermes release scan disposition
-
-Use the same unmodified `skills-guard-v16` and negative controls on the complete
-packages from the verified integrated baseline and exact candidate. Retain the
-scanner pin, both raw reports and a finding-level diff. Matching baseline
-findings permit local execution and exact-candidate acceptance when the
-candidate adds no findings, severity or occurrences. Linux process inspection,
-subreaper and pidfd signaling, and termination and reap primitives establish
-original-process containment and settlement. Explicit environment handling
-constructs the bounded child environment and limits credential exposure. Retain
-those controls and record the rationale for each matching finding. Hermes
-community-install refusals still apply. Publication requires
-`npm run test:security` with the approved trusted `HERMES_SOURCE` and compatible
-Python.

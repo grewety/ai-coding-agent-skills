@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { instructionChains, physicalLines } from "./instruction-headroom.mjs";
+import limits from "./limits.json" with { type: "json" };
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, rm } from "node:fs/promises";
@@ -103,7 +105,7 @@ export function buildPreDigest(read, { base, head, candidateCheck = null }) {
       packageFiles.test(name.slice(prefix.length))).length;
     return { path: directory, version: typeof version === "string" ? version : null,
       fileCount, withinFileLimit: fileCount <= packageFileMaximum(path.posix.basename(directory)),
-      skillMdCharacters: [...source].length };
+      skillMdCharacters: [...source].length, skillMdLines: physicalLines(source) };
   });
   const manifest = ".claude-plugin/marketplace.json";
   const plugins = blobs.has(manifest) ? json(contents(manifest)).plugins : [];
@@ -118,6 +120,10 @@ export function buildPreDigest(read, { base, head, candidateCheck = null }) {
   const sizes = (files) => files.map((name) => ({ path: name, bytes: blobs.get(name)?.bytes ?? null }));
   return {
     base, head, ...diff, skills, marketplace,
+    agentsChainMaxBytes: limits.agentsChainMaxBytes,
+    agentsChainWarnBytes: limits.agentsChainWarnBytes,
+    agentsChains: instructionChains(blobs, (a, b) => blobs.get(a).oid === blobs.get(b).oid),
+    skillMdMaxLines: limits.skillMdMaxLines,
     changedScriptSizes: sizes(diff.changedFiles.filter((name) => scriptFile.test(name))),
     specSizes: sizes(names.filter((name) => name.startsWith("openspec/specs/"))),
     candidateCheck,

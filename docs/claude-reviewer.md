@@ -21,7 +21,7 @@ Run the [repository runner](../scripts/run-readonly-review.mjs) from this reposi
 node scripts/run-readonly-review.mjs --repo . --base main --dry-run
 ```
 
-The first-round pre-digest uses committed files for the exact base and HEAD. It includes the changed paths and diff statistics, skill file and character counts, script and spec sizes, and version pins. Supply `--brief` for context, `--check-candidate` for existing gate JSON, and `--prompt-out` to save the generated prompt.
+The first-round pre-digest uses committed files for the exact base and HEAD. It includes the changed paths and diff statistics, skill file, character and physical line counts, script and spec sizes, and version pins. Compare each `skillMdLines` with `skillMdMaxLines`. In `agentsChains`, `chainBytes` includes the file and every ancestor AGENTS.md. Check it against `agentsChainWarnBytes` and `agentsChainMaxBytes`. Inspect sibling entries for oversized files or duplicate instructions. The thresholds come from [repository limits](../scripts/limits.json). Supply `--brief` for context, `--check-candidate` for existing gate JSON, and `--prompt-out` to save the generated prompt.
 
 On a follow-up, pass `--prior-review` with the earlier verdict JSON and `--prior-head` with its full SHA. The runner checks that SHA against the earlier verdict and current review range, then asks the reviewer to check the prior findings and the incremental diff for regressions.
 
@@ -236,3 +236,28 @@ control actually used and provides compatibility evidence only. Qualification
 and delivery acceptance require their own evidence and authority.
 
 Run `node --test tests/review-direct-receipts.test.mjs tests/review-direct-runtime.test.mjs` on each native platform. The Windows fixture compiles a synthetic native launcher with the .NET Framework v4.0.30319 `csc.exe` and uses native `python.exe`, Node and Git from trusted PATH locations. It checks rapid Python exits and refusal of a sleeping Python child that signals readiness before its leader exits. The macOS fixture exercises native original-child settlement and proves the dispatch guard denies descendants. These runs exercise synthetic clients in disposable profiles. [Claude Code CLI](https://code.claude.com/docs/en/cli-reference), [Codex CLI](https://developers.openai.com/codex/cli/reference), [Pi JSON mode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/json.md).
+
+## Reviewer implementation safeguards
+
+An integrated parent bearing the reviewer marker selects Direct-CLI independent review. Keep fresh sessions, disposable packet inputs, workspace integrity and offline evidence exact. Receipt-only applies to future plans whose verified integrated parent contains the marker. Whole-file reads are the default without a proof marker. Earlier plans keep their original pinned reviewer, verifier and authority.
+
+- The optional worktree review runner owns cross-family client selection, native
+  write-denial probes, workspace integrity readback and its single-run receipt.
+  Protected review admission and replay continue to use their pinned packet route.
+- The packaged native review supervisor owns bounded helper failure diagnostics,
+  Windows Job membership checks and extended-length paths. It
+  forwards cancellation through the native settlement protocol for every supported
+  review transport and deadline. It also owns archive relocation and citation checks, native worktree launch input and
+  the attribute-sensitive Git diff cache used by review input preparation.
+
+- Preserve the fixed search order derived from trusted native reviewer, Node and supervisor paths. Windows CLI inventory observes validated shims through the shared native Job Object supervisor. Direct reviewer and worker execution requires native executable qualification. Static AgY review uses a sealed strict settings file denying commands.
+- Bind Direct-CLI review to the verified integrated parent, exact client, packet and phase. Keep the native implementer qualification and settlement independent.
+- The Direct-CLI reviewer owns offline packet feasibility, one-packet admission for a targeted checkbox-child fix, packet-scoped acceptance, host pin and atomic per-change review admission, and private upstream status evidence. The reviewer uses the verified integrated planning policy and retains the old interpretation for sealed attempts. Keep shared planning, policy and harness interfaces byte-identical with delivery. No host configuration, ledger or credentials belong in reviewer exports.
+- The macOS Direct-CLI supervisor verifies hard process-creation denial and tracks the original child through exit, reaping and capture settlement. Preserve fail-closed behavior when the limit or settlement cannot be verified.
+- Candidate packet preparation reports byte-matched attachment deduplication without dropping separately required gate or targeted-fix evidence. Preserve the exact manifest and replayed file inventory.
+- `review-candidate.mjs --admit` authors a private schema-2 token admission from retained authority and qualifications, then replays the ordinary offline check. The spend checker validates derived runtime and ledger pins before exclusive publication. Admission authoring never claims a ledger reservation.
+- `review-candidate.mjs --prepare` can derive an admission and cost-control record from a retained authority template. It measures the exact packet inventory against prior reservations and the retained round allowance. Static AgY argv preparation requires an exact read-only settings and prompt qualification.
+- `scripts/review-preflight.mjs` owns pinned concurrency, launch pacing, sibling settlement, review-request validation through review schemas, runtime binding through `scripts/review-direct-adapters.mjs`, host and token qualification, and packet-bound replay. Review inputs own plan export, deduplication and packet construction. Review receipts own packet input bounds and legacy artifact reconstruction. `scripts/review-spend.mjs` owns atomic reservations, per-change ledger directory custody, invocation-bound token settlement and exact signed extensions within integrated ceilings. Supervisor recovery owns identity-bound timeout settlement and progress evidence. Delivery applies the remaining grant, scope and continuation bounds before a successor can launch.
+- The review spend ledger retains immutable worst-case holds and append-only reported-cost settlements. Verified eligible automatic recoveries use their own finite count while retaining the shared spend cap and process-settlement boundary.
+- Assigned generated export attachments may be cited as findings against the current review. Git-backed carryover requires repository postimages and excludes those attachments. Windows review probes and packet copies use disposable owner-private directories and enforce ACL custody on long paths.
+- Use the same Windows launch path rules for the native supervisor and worktree launcher. Keep working directories plain through 258 characters, convert longer drive and UNC paths, and preserve plain batch names with mixed case or trailing dots or whitespace.

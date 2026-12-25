@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import limits from "./limits.json" with { type: "json" };
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -12,7 +13,7 @@ import { git } from "../skills/software-development/openspec-delivery/scripts/gi
 import { validCapabilityPath } from "../skills/software-development/openspec-delivery/scripts/planning-inventory.mjs";
 import { checkedPath, checkoutRoot, within } from "./worktree-lifecycle.mjs";
 
-const specLimit = 45000;
+const specLimit = limits.specMaxBytes;
 const specPath = /^openspec\/specs\/(.+)\/spec\.md$/;
 const frontmatter = /^---\r?\n[\s\S]*?\r?\n---\r?\n/;
 const generatedPurpose = /^(## Purpose[ \t]*\r?\n(?:[ \t]*\r?\n)*)TBD - created by archiving change [a-z0-9-]+\. Update Purpose after archive\.[ \t]*(?=\r?$)/m;

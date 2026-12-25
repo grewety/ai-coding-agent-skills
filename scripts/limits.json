@@ -1,0 +1,31 @@
+{
+  "agentsRootMaxBytes": 32768,
+  "agentsRootTargetBytes": 30720,
+  "agentsChainMaxBytes": 32768,
+  "agentsChainWarnBytes": 24576,
+  "agentsSiblingMaxBytes": 512,
+  "skillMdMaxBytes": 24000,
+  "skillMdWarnBytes": 20400,
+  "skillMdMaxLines": 500,
+  "reviewerDistributionMaxChars": 5500,
+  "reviewerSkillMaxChars": 6499,
+  "reviewerSkillWarnChars": 5800,
+  "specMaxBytes": 45000,
+  "specWarnBytes": 38250,
+  "scriptMaxBytes": 50000,
+  "scriptWarnBytes": 46000,
+  "scriptInspectionMaxBytes": 55000,
+  "cleanupScanThresholdMs": 100,
+  "defaultScriptMaxBytes": 54999,
+  "defaultScriptWarnBytes": 49500,
+  "packageFileMax": 60,
+  "defaultPackageFileMax": 50,
+  "packageFileWarn": 46,
+  "expandedPackages": [
+    "openspec-delivery",
+    "autonomous-implementation-review",
+    "wiki-delivery-sync"
+  ],
+  "readmeMaxBytes": 16000,
+  "readmeMaxLines": 300
+}

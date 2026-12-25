@@ -63,8 +63,8 @@ claim and does not deliver the implementation request.
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.29.4 and next 0.11.5 packages from the
-   `openspec-development` 1.29.4 bundle and the separately selected
+   complete delivery 1.29.5 and next 0.11.5 packages from the
+   `openspec-development` 1.29.5 bundle and the separately selected
    orchestration 0.38.30 package from `autonomous-orchestration` 1.28.30.
    The delivery verifier recognizes the consolidated inventory and continues to
    verify historical packages against their original pins.
@@ -223,3 +223,43 @@ Supervisor retains private transport and cleanup evidence. Its profile
 does not authorize an exclusive implementer assignment or replace the
 native phase receiver and Driver checkpoint.
 [Core profile runbook and qualification matrix](../skills/delivery-operations/release-train-supervisor/references/herdr.md#windows-core-agent-profiles).
+
+## Repository role selection
+
+- The external role setup and pilot disposition contract lives in `docs/configurable-backends.md`. Setup writes only confirmed external files. Preserve original approved legacy pins and require separate live qualification for explicit pilots.
+- Orchestration owns exclusive implementer containment and settlement. Codex remains the default. An explicit `agy` assignment requires the exact linked worktree, host-bound live qualification, one worker and a fresh conversation. The Driver owns Git and task writes.
+- POSIX Core workers need Linux qualification and settlement.
+- Native Windows Core exclusive implementation requires its own live Core and Codex qualification, exact linked worktree, original terminal readback, private request transport and Windows Job settlement. Supervisor transport evidence grants no implementer authority.
+
+## Orchestration module ownership
+
+| Path | Owns |
+| --- | --- |
+| `autonomous-implementation-review/SKILL.md` | Bounded implementation, review, and verification loop. |
+| `autonomous-implementation-review/references/worker-handoff.md` | Client-neutral outcome, approach-review, review-record continuity and candidate-review procedure. |
+| `autonomous-implementation-review/scripts/orchestration-core.mjs` | Pure packet and retained-observation checks; no launch, progress writes or authority authentication. |
+| `autonomous-implementation-review/scripts/review-schemas.mjs` and `scripts/review-stream-audit.mjs` | Pure reservation, packet retry, request, prompt and export path checks, native stream audits and compatible telemetry exports. Keep both in the runtime digest. |
+| `autonomous-implementation-review/scripts/worker-handoff.mjs` and `references/worker-handoff.md#artifact-first-worker-handoff` | Portable strict request/result schemas, adapter-only local publication, complete retained-artifact admission, and compatible exports for sealed I/O and Git snapshots. |
+| `autonomous-implementation-review/scripts/terminal-adapters.mjs`, `references/terminal-adapters.md` and `references/terminal-adapters.md#profile-preparation` | Candidate qualification checks, terminal worker adapters (`hermes`, `claude-code`, `codex`, `grok-build`), role/model bindings, non-argv transport, process supervision, same-session interaction exposure, bootstrap-exception expiry, Hermes profile preparation and legacy-route retirement. |
+| `autonomous-implementation-review/scripts/review-candidate.mjs`, `scripts/review-*.mjs` in that package, and `references/worker-handoff.md#direct-cli-candidate-and-approach-review` | Direct-CLI review, exact host admission, candidate and charter-v1 exports, native process settlement, private authentication, bounded compatibility probes and sealed proof replay. |
+| `autonomous-implementation-review/scripts/run-implementer.mjs`, its `implementer-*.mjs`, `implementer-supervisor.py` and `worker-runtime-policy.mjs` helpers, and `references/terminal-adapters.md#packaged-implementer-command` and `references/terminal-adapters.md#worker-runtime` | Exclusive Linux runtime, host assignment and physical slot ownership, pinned role pairs, native Codex and Antigravity preflight, durable supervision and original handover recovery. Worker runtime policy also checks review grants. |
+| `autonomous-implementation-review/scripts/worker-handoff.mjs` and `scripts/bounded-worker.py` in that package | Shared bounded process-tree supervision and stream capture. |
+| `autonomous-implementation-review/scripts/review-inputs.mjs` | Verified Git roots and bounded Git reads. Direct adapters classify native diagnostics. Worker handoff owns sealed file I/O. The direct supervisor owns snapshot caching, batch validation and task normalization. |
+| `autonomous-implementation-review/scripts/run-implementer.mjs` | Pure planning corrections, packet and report evidence, local fix checks, Git inventory, manifest and usage parsers, request and export validation, parent review checks and replay summaries. Preserve the original module exports and load the worker runtime only on invocation. |
+| `autonomous-implementation-review/scripts/herdr_panes.py` | Read-only overview and fail-closed validation of supplied operator selection against fresh pane JSON. |
+| `autonomous-implementation-review/scripts/herdr_lifecycle_watch.mjs` | Passive output-based Herdr lifecycle watcher, read-only inspection and arming gate; never sends pane input. |
+| `autonomous-implementation-review/scripts/herdr-pane-state.mjs` | Live-composer/footer parser, executor observation, terminal qualification records and role resolution. |
+| `autonomous-implementation-review/references/terminal-adapters.md#environment-passthrough` | Profile-scoped Hermes child-environment configuration for Herdr context. |
+| `autonomous-implementation-review/references/terminal-adapters.md#herdr` | Prequalified Herdr same-session human-input fallback, read-only pane inspection, and retired `herdr-pane-dispatch` boundary. |
+| `autonomous-implementation-review/references/terminal-adapters.md#lifecycle-watch` | Passive watcher arming, outcomes, and operator-only recovery. |
+| `autonomous-implementation-review/references/terminal-adapters.md#openspec` | OpenSpec change and task-group boundary. No second task list and no distributed lock. |
+| `autonomous-implementation-review/references/terminal-adapters.md#claude-code-host` | Retired `code-tab-phase-roles` redirect to the standalone `claude-code` terminal adapter. |
+
+## Shared delivery and review interfaces
+
+- Keep the shared Direct-CLI settings, discovery and setup modules identical across the delivery and orchestration packages. Orchestration owns launch, receipt replay under the integrated proof level and supervision. Delivery owns phase admission and proof provenance through protected finish.
+- Keep external role configuration, discovery, version policy and setup modules byte-identical across delivery and orchestration packages.
+- `autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md` owns client-neutral outcome, permitted-writer correction and review procedures; `references/worker-handoff.md#artifact-first-worker-handoff` owns artifact-first admission and adapter-only publication; `references/terminal-adapters.md` and `references/terminal-adapters.md#profile-preparation` own qualified terminal adapters (`hermes`, `claude-code`, `codex`, `grok-build`), operator role/client/model configuration and bindings, non-argv transport, process supervision, same-session interaction and legacy-route retirement. Delivery owns policy/contract-alignment/continuation gates. Core checks do not qualify adapters or retire legacy routes; replacement readiness precedes retirement.
+- The two independently installable delivery and orchestration packages ship matching portable planning inventory, low-touch policy, and harness result contracts. Delivery owns planning and protected finish admission. Orchestration owns contained review preflight, durable spend and private runtime diagnostics.
+- Orchestration derives token admission and packet feasibility from retained phase authority and the verified integrated parent. Preparation leaves ledger reservations to the admitted review launch.
+- Orchestration owns original process settlement, scoped timeout-progress evidence, packet scheduling and signed spend extensions within integrated ceilings. Delivery owns successor admission, chapter-level finish credit custody and PR-fix lineage through receipt replay, including the verified checkbox-child edge. Keep the two packages' runtime inventories synchronized for exact pin verification.

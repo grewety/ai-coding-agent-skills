@@ -143,6 +143,8 @@ export function deliveryStatus({ change, policy, identity, candidate, decision, 
 }
 
 const directories = ["assets", "examples", "references", "scripts", "templates"];
+// Installed skills have no repository files. The feasibility tests verify this portable bound.
+const packageFileMax = 60;
 const packages = ["skills/software-development/openspec-delivery", "skills/autonomous-ai-agents/autonomous-implementation-review"];
 const need = (ok, message) => { if (!ok) throw new Error(message); };
 const relative = (name) => typeof name === "string" && name.length > 0 && !path.isAbsolute(name) &&
@@ -188,7 +190,7 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
   const root = input.repo; const options = input.feasibility;
   add('packages', () => {
     need(path.isAbsolute(root), 'Expected an absolute repository path');
-    const result = packages.map((name) => ({ path: name, files: inventory(path.join(root, name)).length, cap: 50 }));
+    const result = packages.map((name) => ({ path: name, files: inventory(path.join(root, name)).length, cap: packageFileMax }));
     need(result.every((entry) => entry.files <= entry.cap), `Package file limit exceeded: ${JSON.stringify(result)}`);
     return { measurements: result };
   });

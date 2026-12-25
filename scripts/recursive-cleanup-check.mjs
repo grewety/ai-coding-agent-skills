@@ -1,3 +1,4 @@
+import limits from "./limits.json" with { type: "json" };
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { getSystemErrorMap } from "node:util";
@@ -428,6 +429,8 @@ export async function checkRecursiveCleanupRetries(repo, { fail, warn = () => {}
   }
   const elapsed = now() - start;
   const durationMs = Math.round(elapsed);
-  if (elapsed > 100) warn(`Recursive cleanup scan took ${durationMs} ms (100 ms headroom threshold)`);
+  if (elapsed > limits.cleanupScanThresholdMs) {
+    warn(`Recursive cleanup scan took ${durationMs} ms (${limits.cleanupScanThresholdMs} ms headroom threshold)`);
+  }
   return { files: files.length, durationMs };
 }
