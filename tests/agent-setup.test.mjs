@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
@@ -327,6 +329,73 @@ test("agy implementer setup pins exact settings and requires separately held, ho
   assert.match(qualify("different-host", liveEvidence, { context: { ...context, hostIdentitySha256: "5".repeat(64) } }).reason, /hostIdentitySha256/);
 });
 
+test("POSIX discovery verifies private groups along real and linked Codex paths", { skip: windowsHost }, t => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync("/tmp"), "codex-upg-"));
+  t.after(() => removeFixture(root));
+  const bin = path.join(root, "standalone");
+  const file = path.join(bin, "codex");
+  const links = path.join(root, "links");
+  mkdirSync(bin);
+  mkdirSync(links, { mode: 0o700 });
+  writeFileSync(file, "fixture");
+  symlinkSync(file, path.join(links, "codex"));
+  const { uid, gid } = fs.statSync(file);
+  const passwd = `me:x:${uid}:${gid}::/:/bin/sh\n`;
+  const group = `me:x:${gid}:\n`;
+  const config = "passwd: files\ngroup: files\n";
+  const databases = { "/etc/passwd": passwd, "/etc/group": group, "/etc/nsswitch.conf": config };
+  let differentHomeGroup = false;
+  const stat = fs.lstatSync;
+  t.mock.method(fs, "lstatSync", (name, ...args) => {
+    const info = stat(name, ...args);
+    if (differentHomeGroup && name === root) info.gid = gid + 1;
+    return info;
+  });
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (name, ...args) => {
+    if (!Object.hasOwn(databases, name)) return read(name, ...args);
+    if (databases[name] === null) throw new Error("unreadable identity file");
+    return databases[name];
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const resolve = (searchPath = bin) => resolveInstalledExecutable("codex", { searchPath });
+  chmodSync(root, 0o750);
+  chmodSync(bin, 0o755);
+  chmodSync(file, 0o755);
+  assert.equal(resolve(), file);
+  chmodSync(bin, 0o775);
+  assert.equal(resolve(links), file);
+  differentHomeGroup = true;
+  assert.throws(() => resolve(links), /Trusted native executable unavailable/);
+  differentHomeGroup = false;
+  chmodSync(file, 0o775);
+  databases["/etc/group"] = `me:x:${gid}:me\n`;
+  assert.equal(resolve(), file);
+  chmodSync(file, 0o755);
+  for (const [name, invalid] of [
+    ["passwd", passwd + `other:x:${uid + 1}:${gid}::/:/bin/sh\n`],
+    ["passwd", null], ["passwd", ""], ["passwd", passwd + "bad"],
+    ["group", null], ["group", ""], ["group", group + "bad"],
+    ["group", `me:x:${gid}:other\n`], ["group", group + `duplicate:x:${gid}:other\n`],
+    ["nsswitch.conf", config.replace("files", "files sss")],
+  ]) {
+    const key = "/etc/" + name;
+    const saved = databases[key];
+    databases[key] = invalid;
+    assert.throws(() => resolve(), /Trusted native executable unavailable/);
+    assert.throws(() => resolve(links), /Trusted native executable unavailable/);
+    databases[key] = saved;
+  }
+  chmodSync(bin, 0o755);
+  chmodSync(file, 0o775);
+  databases["/etc/group"] = `me:x:${gid}:other\n`;
+  assert.throws(() => resolve(links), /Trusted native executable unavailable/);
+});
+
 test("discovery reports untrusted executables without probing and filters the probe PATH", (t) => {
   const { root, command } = fixture(t);
   const shared = path.join(root, "shared");
@@ -334,7 +403,7 @@ test("discovery reports untrusted executables without probing and filters the pr
   const linked = path.join(root, "linked");
   mkdirSync(untrusted, { recursive: true, mode: 0o700 });
   const makeWritable = (file) => {
-    if (!windowsHost) return chmodSync(file, 0o770);
+    if (!windowsHost) return chmodSync(file, 0o777);
     const icacls = path.join(process.env.SystemRoot, "System32", "icacls.exe");
     const result = spawnSync(icacls, [file, "/grant", "*S-1-1-0:(M)"], { encoding: "utf8" });
     assert.equal(result.status, 0, result.stdout + result.stderr);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { lstat, mkdir, mkdtemp, realpath, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, realpath, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -8,6 +8,25 @@ import { runBoundedWorker } from "../skills/autonomous-ai-agents/autonomous-impl
 import { buildCodexLaunch, smokeCheck } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-sandbox.mjs";
 import { checkoutStatus } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
+import { trustedHostPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
+
+test("private POSIX ancestors isolate group writes but never world writes", { skip: process.platform === "win32" }, async t => {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "private-install-"));
+  t.after(() => rm(root, { ...removeTempDirOptions, force: true }));
+  const bin = path.join(root, "bin");
+  const file = path.join(bin, "codex");
+  await mkdir(bin);
+  await writeFile(file, "fixture");
+  await chmod(root, 0o700);
+  await chmod(bin, 0o775);
+  await chmod(file, 0o755);
+  assert.equal(trustedHostPath(file), file);
+  await chmod(file, 0o777);
+  assert.equal(trustedHostPath(file), null);
+  await chmod(file, 0o755);
+  await chmod(bin, 0o777);
+  assert.equal(trustedHostPath(file), null);
+});
 
 const removeTempDirOptions = { recursive: true, maxRetries: 6, retryDelay: 50 };
 

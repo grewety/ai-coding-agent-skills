@@ -67,6 +67,17 @@ model, or permission fallback.
 
 ### Supported client keys, flags, presets, and profile paths
 
+On POSIX, umask 002 can leave standalone Codex release directories or
+npm Codex executables at `0775`. Discovery checks ownership and symlink
+targets throughout the resolved path. User-owned group writes require
+an enclosing user-private directory (`0700`, no external hard link for
+files) or a verified User Private Group. A `0750` home still permits group
+traversal. Its group and the writable entry's group must both be the
+user's sole primary group, with no other primary or listed member.
+Ambiguous NSS sources, missing or malformed identity data and extended
+ACLs cannot prove this exception. Non-sticky world writes always fail.
+Only system-owned sticky ancestor directories retain their exception.
+
 Discovery prefers the `grok` executable and falls back to a trusted
 `grok-build` executable. Both map to the existing `grok-build` client key.
 Keep the executable selected by each retained role pin. Discovery alone does

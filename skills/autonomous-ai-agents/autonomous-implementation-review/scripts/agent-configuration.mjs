@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readlinkSync, readSync, realpathSync, renameSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -331,6 +331,69 @@ export function privateTemporaryDirectory(prefix) {
   return directory;
 }
 
+function localIdentitySources() {
+  const config = readFileSync("/etc/nsswitch.conf", "utf8").split("\n").map(line => line.split("#")[0].trim());
+  if (config.some(line => /^initgroups\b/i.test(line))) return false;
+  let systemd = false;
+  for (const database of ["passwd", "group"]) {
+    const rows = config.filter(line => line.split(/[\s:]/)[0].toLowerCase() === database);
+    if (rows.length !== 1 || !/^(passwd|group)\s*:\s*files(?:\s+systemd)?$/.test(rows[0])) return false;
+    systemd ||= rows[0].endsWith("systemd");
+  }
+  if (!systemd) return true;
+  // DynamicUser allocates outside the normal login range. Other userdb providers
+  // and membership drop-ins can supplement the local files.
+  for (const dir of ["/run/systemd/userdb", "/etc/userdb", "/run/userdb", "/usr/local/lib/userdb", "/usr/lib/userdb"]) {
+    try {
+      if (readdirSync(dir).some(name => dir !== "/run/systemd/userdb" || name !== "io.systemd.DynamicUser")) return false;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  return true;
+}
+
+function identityRows(text, count) {
+  const names = new Set();
+  const ids = new Set();
+  const numeric = value => /^(0|[1-9]\d*)$/.test(value) && Number(value) < 4294967295;
+  return text.replace(/\n$/, "").split("\n").map(line => {
+    const fields = line.split(":");
+    const [name, , id, group] = fields;
+    const validName = value => /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\$?$/.test(value);
+    need(fields.length === count && !/[\0\r\uFFFD]/.test(line) && validName(name) && numeric(id) &&
+      !names.has(name) && !ids.has(id) &&
+      (count === 7 ? numeric(group) : !group || group.split(",").every(validName)), "Ambiguous local identities");
+    names.add(name);
+    ids.add(id);
+    return fields;
+  });
+}
+
+function privateGroupId(uid) {
+  try {
+    if (!localIdentitySources()) return null;
+    const users = identityRows(readFileSync("/etc/passwd", "utf8"), 7);
+    const groups = identityRows(readFileSync("/etc/group", "utf8"), 4);
+    const user = users.find(row => Number(row[2]) === uid);
+    if (!user || users.some(row => row !== user && row[3] === user[3])) return null;
+    const group = groups.find(row => row[2] === user[3]);
+    if (!group || group[3] && group[3] !== user[0]) return null;
+    const gid = Number(group[2]);
+    return gid >= 61184 && gid <= 65519 ? null : gid;
+  } catch {
+    return null;
+  }
+}
+
+// On Linux the group bits may be an ACL mask covering additional named writers.
+function plainPermissions(file) {
+  const result = spawnSync("/bin/ls", ["-ldn", file], {
+    env: { LC_ALL: "C" }, encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "pipe"],
+  });
+  return !result.error && result.status === 0 && !result.stderr && /^[-d][rwxstST-]{9} /.test(result.stdout);
+}
+
 export function trustedHostPath(file) {
   if (!absolute(file)) return null;
   if (process.platform === "win32") {
@@ -343,24 +406,44 @@ export function trustedHostPath(file) {
   }
   const uid = process.getuid();
   const systemUid = lstatSync(path.parse(file).root).uid;
+  let privateGid;
   const resolve = (entry, links, ancestor = false) => {
     const parent = path.dirname(entry);
-    const directory = parent === entry ? entry : resolve(parent, links, true);
+    const directory = parent === entry ? { file: entry } : resolve(parent, links, true);
     if (!directory) return null;
-    const candidate = parent === entry ? entry : path.join(directory, path.basename(entry));
+    const name = path.basename(entry);
+    if (name === "..") return resolve(path.dirname(directory.file), links, ancestor);
+    if (name === ".") return resolve(directory.file, links, ancestor);
+    const candidate = parent === entry ? entry : path.join(directory.file, name);
     const info = lstatSync(candidate);
     if (info.uid !== systemUid && info.uid !== uid) return null;
     if (info.isSymbolicLink()) {
       if (links.has(candidate) || links.size >= 40) return null;
-      return resolve(path.resolve(directory, readlinkSync(candidate)), new Set([...links, candidate]), ancestor);
+      // Validate components before ".." too, including nested symlinks.
+      const target = readlinkSync(candidate);
+      const next = path.isAbsolute(target) ? target : directory.file + "/" + target;
+      return resolve(next.replace(/\/{2,}/g, "/"), new Set([...links, candidate]), ancestor);
     }
     // A root-owned sticky ancestor cannot be used by another UID to replace a trusted child.
     const stickyAncestor = ancestor && info.isDirectory() && info.uid === systemUid && (info.mode & 0o1000);
-    if ((info.mode & 0o022) && !stickyAncestor) return null;
-    return (ancestor ? info.isDirectory() : info.isDirectory() || info.isFile()) ? candidate : null;
+    if (!info.isDirectory() && (ancestor || !info.isFile())) return null;
+    if (!stickyAncestor && (info.mode & 0o002)) return null;
+    if (!stickyAncestor && (info.mode & 0o020)) {
+      if (info.uid !== uid || !plainPermissions(candidate)) return null;
+      if (directory.privateRoot) {
+        if ((info.isFile() && info.nlink !== 1) || !plainPermissions(directory.privateRoot)) return null;
+      } else {
+        if (privateGid === undefined) privateGid = privateGroupId(uid);
+        if (privateGid !== info.gid || directory.groups?.some(gid => gid !== privateGid)) return null;
+      }
+    }
+    const result = { ...directory, file: candidate };
+    if (ancestor && info.uid === uid && !(info.mode & 0o077)) result.privateRoot = candidate;
+    if (ancestor && (info.mode & 0o077) === 0o050) result.groups = [...(directory.groups ?? []), info.gid];
+    return result;
   };
   try {
-    const resolved = resolve(file, new Set());
+    const resolved = resolve(file, new Set())?.file;
     return resolved === realpathSync(file) ? resolved : null;
   } catch {
     return null;
