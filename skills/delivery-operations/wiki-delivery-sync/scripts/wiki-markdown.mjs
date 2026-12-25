@@ -157,8 +157,9 @@ export function parseFrontmatter(text) {
 }
 
 export function gateTags(raw) {
-  if (raw == null) return [];
-  const tags = typeof raw === "string" && raw.startsWith("[") ? fieldValue(raw, decodedTags) : raw;
+  if (raw == null || typeof raw === "string" && !raw.trim()) return [];
+  const flow = typeof raw === "string" && raw.startsWith("[") && raw.endsWith("]");
+  const tags = flow ? fieldValue(raw, decodedTags) : raw;
   return Array.isArray(tags) ? tags : tags.split(",");
 }
 

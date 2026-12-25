@@ -21,7 +21,8 @@ import {
 } from "./wiki-contribution-intake.mjs";
 import { isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
 import {
-  briefReviewPolicy, briefReviewProblem, reviewHint, customReviewPolicy, resolveReviewGates, checkGateEvidence,
+  briefReviewPolicy, briefReviewProblem, reviewHint, customReviewPolicy, resolveReviewGates,
+  shippedReviewGates, checkGateEvidence,
 } from "./wiki-review-gates.mjs";
 import {
   datePattern,
@@ -450,8 +451,13 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
     }
     validateBrief(file, project, parts, data, today, staleDays, findings);
     try {
-      const matched = resolveReviewGates(gates, data);
-      if (parts[0] === "shipped") checkGateEvidence(matched, data, data.shipped_commit, options.recordsRoot);
+      const required = shippedReviewGates(data.review_gates_required);
+      if (parts[0] !== "shipped") {
+        resolveReviewGates(gates, data);
+      } else if (options.recordsRoot !== undefined) {
+        const audit = options.includePostMerge === false ? required.filter(gate => gate.phase !== "post_merge") : required;
+        checkGateEvidence(audit, data, data.shipped_commit, options.recordsRoot);
+      }
     } catch (error) {
       findings.push(fail(file, 1, "custom-review-gates", error.message));
     }
@@ -565,7 +571,8 @@ const scalarBriefFields = [
   "contributed_date", "shipped_commit", "shipped_date", "receipt_sha256", "summary", "signal_key",
   "drift_key", "roi_result", "fixes_main_ci", "intake_origin", "source_ref", "source_issue_sha256",
   "evidence_sha256", "analysis_sha256", "reviewed_outcome", "review_revoked", "reviewer",
-  "review_gates", "brief_review_status", "brief_review_by", "brief_review_at", "brief_review_sha256",
+  "review_gates", "review_gates_required", "review_gate_key",
+  "brief_review_status", "brief_review_by", "brief_review_at", "brief_review_sha256",
 ];
 
 function dependsOnSelf(value, changeId) {

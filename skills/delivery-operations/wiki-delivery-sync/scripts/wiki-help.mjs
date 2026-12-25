@@ -269,7 +269,8 @@ Example:
   node scripts/wiki.mjs brief-ship --project <name> --change-id <id> --summary <text> --shipped-commit <sha> [--records-root <dir>] [--receipt <sha>] [--issue <n>] [--prs <n,n>] [--date YYYY-MM-DD] [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--root <dir>] [--json]
 
 Description:
-  Required pre_plan and pre_finish gates need current proof in --records-root. Audit post_merge with wiki-check.
+  Supply --records-root or RECORDS_ROOT for required pre_plan and pre_finish proof.
+  Audit stamped gates including post_merge with wiki-check.mjs --strict --records-root <dir>.
   Shared external projects require --online for live custody at shipment.
   Stamp shipping metadata onto an active brief and move it to briefs/shipped/YYYY-MM/<change_id>.md. Legacy --commit <sha> still selects the shipped product revision.
 

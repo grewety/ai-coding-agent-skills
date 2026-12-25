@@ -41,7 +41,12 @@ export function prepareTransition(root, values, files, defaultMessage, source, c
     const destinationPath = paths.at(-1);
     let intent = false;
     try {
-      const failures = checkVault(root, { claimFixture, owner: values.owner }).filter(({ file }) => paths.includes(file));
+      const options = { claimFixture, owner: values.owner };
+      if (values.commit) {
+        options.recordsRoot = values["records-root"] ?? process.env.RECORDS_ROOT;
+        options.includePostMerge = false;
+      }
+      const failures = checkVault(root, options).filter(({ file }) => paths.includes(file));
       if (failures.length) {
         throw new Error("Strict wiki-check rejected the transition: " + failures.map(({ file, message }) => `${file}: ${message}`).join("; "));
       }

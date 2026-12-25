@@ -49,7 +49,10 @@ When `PROJECT.md` sets `brief_review_gate: required`, review the brief against a
 Use read-only `brief-review-hash` and record approval separately per `docs/delivery-operations.md` (Optional brief review).
 
 See `docs/delivery-operations.md` (Custom review gates) for `custom_review_gates`, brief `review_gates` and evidence examples.
-Pass `wave-plan --json` matches to reviewers. Never execute Markdown. Verify exact-head records at shipment and recap recurring findings.
+Pass `wave-plan --json` matches to reviewers. End directory scopes with `/`. Never execute Markdown.
+Supply `--records-root` at shipment for required pre-ship proof. After integration, run
+`node scripts/wiki-check.mjs --strict --records-root <dir>` to verify all stamped gates including `post_merge`.
+Bare checks and hooks validate structure only. Recap recurring findings without retaining sensitive summaries.
 
 Single operators can create, move and ship ownerless briefs with local revision
 checks when no roster, claim configuration or ledger refs exist. GitHub hosting

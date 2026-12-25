@@ -165,12 +165,14 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   const originalText = original.bytes.toString("utf8");
   const identity = parseFrontmatter(originalText).data;
   if (identity.change_id !== changeId || identity.project !== project) throw new Error("Brief identity does not match selected project and change");
+  const requiredGates = checkShipmentGates(root, project, identity, values);
   const checkRevision = () => {
     verifyLaneRevision(root, values);
-    checkShipmentGates(root, project, identity, values);
+    if (checkShipmentGates(root, project, identity, values) !== requiredGates) {
+      throw new Error("Required review gates changed during shipment");
+    }
   };
   const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
-  checkShipmentGates(root, project, identity, values);
   const target = contributionTarget(root, project);
   const lane = path.basename(path.dirname(source));
   validateContribution(identity, lane, target);
@@ -199,6 +201,7 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   text = upsertField(text, "status", "shipped");
   text = upsertField(text, "shipped_date", date);
   text = upsertField(text, "shipped_commit", values.commit);
+  text = upsertField(text, "review_gates_required", requiredGates);
   text = upsertField(text, "receipt_sha256", values.receipt || "none");
   if (values.issue) text = upsertField(text, "github_issue", values.issue);
   if (values.prs) text = upsertField(text, "prs", values.prs.split(",").map((p) => p.trim()).filter(Boolean).join(", "));

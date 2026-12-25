@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, rename, symlink } from "node:fs/promises";
 import { stringify } from "yaml";
 import path from "node:path";
-import { fixtureTest } from "./test-shards.mjs";
+import { fixtureTest, testChildEnvironment } from "./test-shards.mjs";
 import {
   boot, commitFixture, digest, exampleId, gitIn, loadWiki, markdown, read, repoPair, run, snapshotFiles, write,
 } from "./delivery-operations-fixture.mjs";
@@ -22,8 +22,10 @@ async function setup(t) {
   boot(initVault, vault);
   const original = await read(vault, profile);
   const configure = fields => write(vault, profile, original.replace("---\n", "---\n" + fields + "\n"));
+  const env = testChildEnvironment({ ...process.env });
+  delete env.RECORDS_ROOT;
   const cli = (...args) => run(process.execPath, [path.join(vault, "scripts/wiki.mjs"),
-    ...args, "--root", vault, "--project", "wiki"]);
+    ...args, "--root", vault, "--project", "wiki"], { env });
   const hash = (...args) => cli("brief-review-hash", "--change-id", exampleId, ...args);
   const move = lane => cli("brief-move", "--change-id", exampleId, "--lane", lane);
   const put = (lane, fields = {}, content = body) => write(vault, filename(lane), markdown({
@@ -198,7 +200,7 @@ export async function reviewAdmittedBrief(vault, file, inspect, clean) {
 async function shippedPrerequisite(vault) {
   const dependency = exampleId.replace("pin-note", "done");
   const directory = "projects/wiki/briefs/shipped/2026-01";
-  await mkdir(path.join(vault, directory));
+  await mkdir(path.join(vault, directory), { recursive: true });
   await write(vault, directory + "/" + dependency + ".md", markdown({ data: {
     type: "brief", project: "wiki", slug: "done", change_id: dependency, title: "Done", lane: "shipped",
     status: "shipped", shipped_date: "2026-01-12", shipped_commit: "abcdef0", receipt_sha256: "none", summary: "Done",
@@ -340,7 +342,7 @@ fixtureTest("custom review gates default off, count rubric links and validate YA
     { phase: "early" }, { mode: "other" }, { trigger: "sometimes" }, { trigger: "paths:../src" },
     { trigger: "paths:" }, { trigger: "brief_tag:foo," }, { mode: "skill" }, { mode: "skill", skill: "../foo" },
     { mode: "command", command: "untrusted" }, { ...command, trusted_sha256: "bad" }, { ...command, command: "" },
-    { command: "unexpected" }, ...unsafe.map(rubric => ({ rubric }))];
+    { ...command, trusted_sha256: "A".repeat(64) }, { command: "unexpected" }, ...unsafe.map(rubric => ({ rubric }))];
   for (const fields of [definition(gate, { ...gate }), definition(gate) + "\n    id: another",
     "custom_review_gates: always", ...invalid.map(fields => definition({ ...gate, ...fields }))]) {
     await configure(fields);
@@ -378,6 +380,15 @@ fixtureTest("wave-plan publishes the union of automatic and opt-in gates and blo
   assert.deepEqual(plan().topSingle.customReviewGates, [gates[0], gates[3], gates[4]]);
   await put("next", { scope_paths: "src/" });
   assert.deepEqual(plan().topSingle.customReviewGates, gates.slice(0, 2));
+  await mkdir(path.join(vault, "src"));
+  await write(vault, "src/app.ts", "export {};\n");
+  await put("next", { scope_paths: "src" });
+  assert.equal(plan().excluded[0].blockers[0].detail,
+    "Append '/' to directory scope 'src' when path review gates are configured");
+  await put("next", { scope_paths: "src/app.ts", review_gates: null, tags: "[wip] note", labels: "" });
+  assert.deepEqual(plan().topSingle.customReviewGates, [gates[0]]);
+  await put("next", { scope_paths: "None", tags: "", labels: "   " });
+  assert.deepEqual(plan().topSingle.customReviewGates, [gates[0]]);
   await put("next", { scope_paths: undefined });
   assert.match(plan().excluded[0].blockers[0].detail, /scope_paths/);
   await put("next", { review_gates: "missing" });
@@ -391,12 +402,41 @@ fixtureTest("wave-plan publishes the union of automatic and opt-in gates and blo
   assert.equal(plan().topSingle, null);
 });
 
+fixtureTest("path review gates validate the entire scope and match literal prefixes without recursive wildcards", async () => {
+  const { resolveReviewGates } = await loadWiki("wiki-review-gates");
+  const match = (scope_paths, pattern = "src/**/*.mjs", fields) =>
+    resolveReviewGates([{ ...gate, trigger: "paths:" + pattern }], { lane: "next", scope_paths, ...fields }).length;
+  assert.equal(match("src"), 1);
+  assert.equal(match("src", "src/**"), 1);
+  assert.equal(match("src/app.ts", "src/**/*.tsx"), 0);
+  assert.equal(match("src/app.ts/", "src/**/*.tsx"), 1);
+  assert.equal(match("src/.a.mjs", "src/??.mjs"), 1);
+  assert.equal(match("src/.a.mjs", "src/**/a*.mjs"), 0);
+  assert.equal(match("a.xyz.b", "a*?y?*.b"), 1);
+  assert.equal(match("a.xyz.b", "a*?x?*.b"), 1);
+  assert.equal(match("a.xyz.b", "a*?z?*.b"), 0);
+  assert.equal(match("aa", "a*a?"), 0);
+  assert.equal(match("None", "**"), 0);
+  assert.equal(match("src/a.mjs", undefined, { review_gates: null }), 1);
+  for (const invalid of ["src/a.mjs, ../escape", "/src/a.mjs", path.posix.join("C:", "src/a.mjs"), "src/a.mjs, ",
+    "src/a.mjs,,src/b", "none, src/a.mjs", "src/a.mjs, None", "src\\..\\file"]) {
+    assert.throws(() => match(invalid), /scope_paths/, invalid);
+    assert.throws(() => match(invalid, undefined, { review_gates: gate.id }), /scope_paths/, invalid);
+  }
+  const start = performance.now();
+  assert.equal(match("a".repeat(60), "*a".repeat(12) + "*b"), 0);
+  assert.equal(match("a".repeat(8000), "*" + "a".repeat(4000) + "b*"), 0);
+  assert.ok(performance.now() - start < 50);
+});
+
 fixtureTest("only the latest well-formed review for the exact gate, phase and revision qualifies", async () => {
   const { verifyReviewGates } = await loadWiki("wiki-review-gates");
   const verify = (...records) => verifyReviewGates([gate], records, head);
   verify(failure, pass);
   verify(waived);
+  verify({ ...failure, findings_count: 0 }, pass);
   for (const invalid of [{ status: "waived" }, { status: "unknown" }, { reviewed_at: "2026-02-29" },
+    { head_sha: head.toUpperCase() }, { status: "fail", findings_summary: "" },
     { reviewed_by: "\u200b" }, { head_sha: "abcdef0" }, { phase: "bad" }, { findings_count: -1 },
     { findings_count: 0.1 }, { findings_summary: "unsafe\n" }, { evidence_ref: " " }, { evidence_ref: "a\u202eb" },
     { duration_ms: -1 }, { rework_rounds: 1.5 }, { unknown: true }]) {
@@ -437,13 +477,38 @@ fixtureTest("shipment refuses missing, linked, malformed or stale records and au
     await rename(path.join(root, "linked.json"), path.join(root, file));
   }
   assert.match(ship(...flags, "--dry-run"), /dry-run/);
-  assert.equal(ship(...flags), "brief-ship ok");
+  gitIn(vault, "config", "user.name", "Test");
+  gitIn(vault, "config", "user.email", "test@example.com");
+  gitIn(vault, "config", "core.hooksPath", ".githooks");
+  gitIn(vault, "add", ".");
+  commitFixture(vault);
+  assert.equal(ship(...flags, "--commit"), "brief-ship ok");
+  assert.equal(gitIn(vault, "status", "--short"), "");
+  assert.deepEqual(checkVault(vault), []);
+  const strict = [path.join(vault, "scripts/wiki-check.mjs"), "--root", vault, "--strict"];
+  assert.equal(run(process.execPath, strict), "wiki-check ok");
+  assert.equal(run(process.execPath, strict, { env: { ...process.env, RECORDS_ROOT: root } }), "wiki-check ok");
+  assert.throws(() => run(process.execPath, [...strict, ...flags]), /smoke/);
   const check = () => checkVault(vault, { recordsRoot: root }).filter(item => item.rule === "custom-review-gates");
   assert.match(check()[0].message, /smoke/);
   await record([...valid, { ...pass, gate_id: after.id, phase: after.phase }]);
   assert.deepEqual(check(), []);
-  assert.equal(run(process.execPath, [path.join(vault, "scripts/wiki-check.mjs"), "--root", vault, "--strict", ...flags]),
-    "wiki-check ok");
+  assert.equal(run(process.execPath, [...strict, ...flags]), "wiki-check ok");
+  const shipped = filename("shipped/2026-01");
+  const text = await read(vault, shipped);
+  const stamp = "visual-check:pre_finish, plan:pre_plan, smoke:post_merge";
+  assert.ok(text.includes(stamp));
+  const legacy = shipped.replace(exampleId, await shippedPrerequisite(vault));
+  await write(vault, legacy, (await read(vault, legacy)).replace("---\n", "---\nreview_gates: extra\n"));
+  await configure(definition({ ...gate, id: "new" }, { ...gate, id: "files", trigger: "paths:**" }));
+  assert.deepEqual(checkVault(vault), []);
+  assert.deepEqual(checkVault(vault, { recordsRoot: root }), []);
+  for (const invalid of ["bad--id:pre_plan", "plan", "plan:other", "plan:pre_plan:more",
+    "plan:pre_plan,", "plan:pre_plan, plan:pre_plan", "none, plan:pre_plan"]) {
+    await write(vault, shipped, text.replace(stamp, invalid));
+    assert.ok(checkVault(vault).some(item => item.message.includes("review_gates_required")), invalid);
+  }
+  await write(vault, shipped, text);
   await record([{ ...pass, head_sha: "c".repeat(40) }]);
   assert.match(check()[0].message, /Stale/);
 });
@@ -468,6 +533,12 @@ fixtureTest("wave-recap aggregates attempts, writes only on request and stops af
     "--records-root", root, ...args);
   const drafts = async () => (await readdir(path.join(vault, "projects/wiki/briefs/later"))).filter(f => f.endsWith(".md"));
   await wave("one");
+  const initial = await snapshotFiles(vault);
+  for (const findings_summary of ["/home/bob/x", "ghp_" + "x".repeat(36), "$HOME/file", "username=example"]) {
+    await record([{ ...failure, findings_summary }, pass]);
+    assert.throws(() => recap("--write-recap", "--write-briefs"), /Unsafe findings_summary/);
+    assert.deepEqual(await snapshotFiles(vault), initial);
+  }
   await record([failure, pass]);
   assert.deepEqual(JSON.parse(recap()).candidates, []);
   await record([{ ...failure, rework_rounds: 2, duration_ms: 10 }, { ...pass, status: "skipped" },
@@ -489,7 +560,10 @@ fixtureTest("wave-recap aggregates attempts, writes only on request and stops af
   assert.equal(await read(vault, "logs/wave-recaps/wiki/one.md"), md + "\n");
   assert.deepEqual(JSON.parse(await read(vault, "logs/wave-recaps/wiki/one.json")), preview);
   recap("--write-recap", "--write-briefs");
-  assert.deepEqual(await drafts(), [preview.candidates[0].change_id + ".md"]);
+  const draft = preview.candidates[0].change_id + ".md";
+  assert.deepEqual(await drafts(), [draft]);
+  const draftPath = lane => "projects/wiki/briefs/" + lane + "/" + draft;
+  assert.match(await read(vault, draftPath("later")), /^review_gate_key: visual-check$/m);
   const nextId = exampleId.replace("pin-note", "new-feature");
   const second = await evidenceStore(root, nextId);
   const shipped = filename("shipped/2026-01");
@@ -497,10 +571,18 @@ fixtureTest("wave-recap aggregates attempts, writes only on request and stops af
   await wave("two", [nextId]);
   await second.record([failure, pass]);
   assert.equal(JSON.parse(recap()).candidates[0].gate_id, gate.id);
+  recap("--write-briefs");
+  assert.deepEqual(await drafts(), [draft]);
+  for (const lane of ["next", "now"]) {
+    cli("brief-move", "--change-id", preview.candidates[0].change_id, "--lane", lane);
+    recap("--write-briefs");
+    assert.deepEqual(await drafts(), []);
+    assert.match(await read(vault, draftPath(lane)), /review_gate_key: visual-check/);
+  }
   await wave("both", [exampleId, nextId]);
   assert.equal(JSON.parse(recap()).review_gates[0].runs, 7);
   await wave("clean", [nextId]);
   await second.record([pass]);
   assert.deepEqual(JSON.parse(recap("--write-briefs")).candidates, []);
-  assert.equal((await drafts()).length, 1);
+  assert.deepEqual(await drafts(), []);
 });

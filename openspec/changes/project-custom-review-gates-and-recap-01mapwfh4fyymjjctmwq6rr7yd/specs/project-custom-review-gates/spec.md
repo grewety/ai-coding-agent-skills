@@ -27,9 +27,33 @@ Wave planning SHALL include matching definitions and rubric paths for always, sc
 - **WHEN** a brief selects an opt-in gate
 - **THEN** automatically matched required reviews remain in the packet and unknown IDs block admission
 
+#### Scenario: Explicit scope
+
+- **WHEN** path reviews are configured
+- **THEN** the wiki SHALL validate every comma-separated relative scope before matching, reject empty entries, traversal and absolute paths, and accept case-insensitive `none` only alone
+- **AND** wave planning SHALL block a known directory missing its trailing slash, except for `.`
+- **AND** offline matching SHALL protect literal directory prefixes before `**` without treating a file consumed by `**` as a subtree
+
+#### Scenario: Optional selectors
+
+- **WHEN** an opt-in field is null or a tag scalar is blank
+- **THEN** it adds no selections and a quoted tag such as `"[wip] note"` remains scalar
+
 ### Requirement: Revision-bound evidence
 
-The wiki SHALL validate ordered per-change records including gate, phase, full commit, outcome, reviewer, calendar date, evidence reference, findings and optional timing and rework. Required pre-plan and pre-finish reviews SHALL need a current pass or reasoned operator waiver before shipment. Shipped checks SHALL also cover post-merge reviews.
+The wiki SHALL validate ordered per-change records including gate, phase, full commit, outcome, reviewer, calendar date, evidence reference, findings and optional timing and rework. The 40-digit `head_sha` and 64-digit command `trusted_sha256` SHALL use lowercase hex. Required pre-plan and pre-finish reviews SHALL need a current pass or reasoned operator waiver before shipment, including local commit.
+
+#### Scenario: Historical shipment
+
+- **WHEN** a brief ships
+- **THEN** the wiki SHALL stamp `review_gates_required` with the matched required `gate_id:phase` pairs or `none`
+- **AND** checks SHALL validate stamp syntax independently of live policy, preserving retired IDs and leaving unstamped legacy shipments exempt
+
+#### Scenario: Private proof boundary
+
+- **WHEN** a hook or bare wiki check validates the vault
+- **THEN** it SHALL check policy and brief structure without accessing private gate records
+- **AND** explicit `wiki-check.mjs --records-root <dir>` SHALL audit all stamped requirements including `post_merge` after integration
 
 #### Scenario: Updated revision
 
@@ -49,6 +73,13 @@ The recap SHALL report per-gate runs, status totals, failure reasons, rework and
 
 - **WHEN** a current failure or finding repeats across attempts or waves
 - **THEN** the preview proposes an improvement and only an explicit brief write creates a draft
+- **AND** the writer SHALL stamp `review_gate_key` with the gate ID and skip an existing match in Now, Next or Later
+
+#### Scenario: Retained summaries
+
+- **WHEN** an attempt fails or reports findings
+- **THEN** it SHALL have a nonblank summary
+- **AND** recap SHALL reject sensitive summaries using the drift hygiene checks before writing any output
 
 #### Scenario: Clean wave
 

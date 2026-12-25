@@ -574,10 +574,14 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
   const explicitPaths = data.scope_paths?.trim();
   const declaresReadonly = /^none$/i.test(explicitPaths ?? "");
   if (explicitPaths && !declaresReadonly) {
+    const pathGates = wave && repoContext.projData.custom_review_gates?.some(gate => gate.trigger.startsWith("paths:"));
     for (const raw of explicitPaths.split(",")) {
       const norm = normalizeScopePath(raw);
       if (!norm || /^none$/i.test(raw.trim())) throw new Error("Invalid explicit brief scope path");
       pathSet.add(norm);
+      if (pathGates && !/[/\\]$/.test(raw.trim()) && repoContext.directories.has(norm)) {
+        throw new Error("Append '/' to directory scope '" + raw.trim() + "' when path review gates are configured");
+      }
       if (/[/\\]$/.test(raw.trim())) declaredPaths.set(norm,"directory");
       else if (!declaredPaths.has(norm)) declaredPaths.set(norm,"file");
     }

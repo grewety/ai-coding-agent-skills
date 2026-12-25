@@ -218,12 +218,12 @@ const driftPrivatePath = /(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/
 const driftHomeReference = /\$\{?(?:env:)?(?:HOME|USERPROFILE|USERNAME|USER)\b|%(?:USERPROFILE|HOMEPATH|USERNAME)%/i;
 const driftAccountKey = /\buser[ _-]?name\s*[:=]/i;
 
-function checkDriftSummary(summary) {
+function checkSummary(summary, field) {
   const violations = [];
   scanHygiene("summary", summary, violations);
   if (violations.length || driftPrivatePath.test(summary) || driftHomeReference.test(summary) ||
       driftAccountKey.test(summary)) {
-    throw new Error("Unsafe drift summary. Remove private paths, usernames and sensitive data.");
+    throw new Error("Unsafe " + field + ". Remove private paths, usernames and sensitive data.");
   }
 }
 
@@ -242,7 +242,7 @@ function validateDivergence(snapshot, request, item) {
       !item.summary.trim() || item.summary.length > 500 || !Array.isArray(item.citations)) {
     throw new Error("Invalid drift finding");
   }
-  checkDriftSummary(item.summary);
+  checkSummary(item.summary, "drift summary");
   const cited = new Set();
   for (const citation of item.citations) {
     const match = typeof citation === "string" && /^([\w.@+/-]+):([1-9]\d*)$/.exec(citation);
@@ -511,6 +511,7 @@ function laterBrief(recap, item) {
     slug: item.slug, change_id: item.change_id, github_issue: null, lane: "later",
     status: item.status, gate: item.gate, track: "loop-improvement", updated: recap.date,
     ...(item.drift_key && { drift_key: item.drift_key, scope_specs: item.capability }),
+    ...(item.gate_id && { review_gate_key: item.gate_id }),
   };
   const references = item.gate_id ? item.evidence.map(entry =>
     "Review records for " + entry.change_id + " (SHA-256 " + entry.sha256 + ")") :
@@ -539,6 +540,7 @@ function auditReviewGates(root, recordsRoot, record, recap) {
     const attempts = readGateRecords(recordsRoot, change_id);
     const evidence = { change_id, sha256: sha256Hex(JSON.stringify(attempts)) };
     for (const run of attempts) {
+      checkSummary(run.findings_summary, "findings_summary");
       const row = summaries.get(run.gate_id) ?? gateSummary(run.gate_id);
       summaries.set(run.gate_id, row);
       if (row.evidence.at(-1) !== evidence) row.evidence.push(evidence);
@@ -631,17 +633,21 @@ export function writeWaveRecap(root, recap, { writeRecap, writeBriefs, prune }) 
     }
     if (writeBriefs && recap.candidates.length) {
       const occupied = new Map();
-      const activeKeys = new Set();
+      const activeDrift = new Set();
+      const activeGates = new Set();
       const hasDrift = recap.candidates.some((item) => item.drift_key);
+      const hasGates = recap.candidates.some((item) => item.gate_id);
       const briefs = lanes.flatMap((lane) => {
         const entries = readLaneBriefs(root, project, lane, { includeInvalid: true });
-        if (hasDrift && ["now", "next", "later"].includes(lane)) {
+        if ((hasDrift || hasGates) && ["now", "next", "later"].includes(lane)) {
           for (const entry of entries) {
             if (entry.invalid || !matchesBriefIdentity(entry, project, lane)) {
               const relative = path.relative(root, entry.file).split(path.sep).join("/");
-              throw new Error(`Cannot verify drift duplicates in ${lane}: ${relative}`);
+              const kind = hasDrift ? "drift" : "review gate";
+              throw new Error(`Cannot verify ${kind} duplicates in ${lane}: ${relative}`);
             }
-            activeKeys.add(entry.data.drift_key);
+            if (entry.data.drift_key) activeDrift.add(entry.data.drift_key);
+            if (entry.data.review_gate_key) activeGates.add(entry.data.review_gate_key);
           }
         }
         return entries;
@@ -654,7 +660,7 @@ export function writeWaveRecap(root, recap, { writeRecap, writeBriefs, prune }) 
         }
       }
       for (const item of recap.candidates) {
-        if (item.drift_key && activeKeys.has(item.drift_key)) continue;
+        if (activeDrift.has(item.drift_key) || activeGates.has(item.gate_id)) continue;
         const relative = `projects/${project}/briefs/later/${item.change_id}.md`;
         const claims = occupied.get(item.change_id) ?? [];
         if (claims.length && (claims.length !== 1 || claims[0] !== safeVaultPath(root, relative))) {
