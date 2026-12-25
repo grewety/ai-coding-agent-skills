@@ -18,3 +18,13 @@ The wiki skill, plugin, npm CLI and starter vault SHALL include the host probe, 
 
 - **WHEN** an upgrade encounters a partial helper inventory or an unowned file at a new helper path
 - **THEN** the upgrade refuses replacement and preserves the existing runtime and manifest
+
+#### Scenario: Admission checks the installed verifier
+
+- **WHEN** only `wiki-contribution-verify.mjs` changes after the operator pins the wiki scripts
+- **THEN** admission rejects the directory digest mismatch even though the intake module digest still matches
+
+#### Scenario: Upgrade identifies existing hygiene rules
+
+- **WHEN** a verified vault declares a rule only in `wiki-check-hygiene.mjs`
+- **THEN** the upgrade preview recognizes the existing rule without executing vault code

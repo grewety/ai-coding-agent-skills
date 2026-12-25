@@ -39,16 +39,35 @@ export function packageFileMaximum(name) {
 
 // macOS /usr/bin/python3 can be 3.9. realpath gained the strict keyword in 3.10.
 // Ignore comments and literals, and distinguish keywords in nested calls.
+// F-string expressions, parenthesized callees, partial and kwargs dicts are out of scope.
 function strictRealpath(source) {
   const tokens = /#[^\r\n]*|("""|'''|"|')(?:\\[\s\S]|(?!\1)[^\\])*\1|\\\r?\n|\w+|==|\S/g;
+  const code = Array.from(source.matchAll(tokens), ([token]) => token)
+    .filter(token => !token.startsWith("#") && !token.startsWith("\\"));
+  const aliases = new Set();
+  for (const [i, token] of code.entries()) {
+    if (token !== "from" || code.slice(i + 1, i + 5).join(" ") !== "os . path import") continue;
+    let j = i + 5;
+    if (code[j] === "(") j++;
+    while (j < code.length) {
+      const imported = code[j++];
+      if (code[j] === "as") {
+        if (imported === "realpath") aliases.add(code[j + 1]);
+        j += 2;
+      }
+      if (code[j++] !== ",") break;
+    }
+  }
   const calls = [];
-  let previous;
-  for (const [token] of source.matchAll(tokens)) {
-    if (token.startsWith("#") || token.startsWith("\\")) continue;
-    if ("([{".includes(token)) calls.push(token === "(" && previous === "realpath");
+  for (const [i, token] of code.entries()) {
+    const previous = code[i - 1];
+    if ("([{".includes(token)) {
+      const prefix = code[i - 2];
+      const realpath = previous === "realpath" || (prefix !== "." && aliases.has(previous));
+      calls.push(token === "(" && realpath && prefix !== "def");
+    }
     if (")]}".includes(token)) calls.pop();
     if (token === "=" && previous === "strict" && calls.at(-1)) return true;
-    previous = token;
   }
   return false;
 }

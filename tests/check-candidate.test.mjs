@@ -2377,6 +2377,10 @@ test("static contracts reject the realpath strict keyword on macOS Python 3.9", 
   const skill = "skills/workflows/example/scripts/nested/portable.py";
   await put(script, [
     "# realpath(p, strict=True)",
+    "def realpath(path, *, strict=False):",
+    "    return path",
+    "from os.path import realpath as rp",
+    "other.rp(p, strict=True)",
     'example = "realpath(p, strict=True)"',
     "os.path.realpath(resolve(p, strict=True))",
     "os.path.realpath(p, strict == True)",
@@ -2392,6 +2396,12 @@ test("static contracts reject the realpath strict keyword on macOS Python 3.9", 
   checkStaticContracts(repo, invalid.fail);
   assert.deepEqual(invalid.failures.map(message => message.split(":")[0]).sort(), [script, skill]);
   for (const message of invalid.failures) assert.match(message, /realpath.*strict.*Python 3\.9/);
+
+  await put(script, "from os.path import realpath as rp; rp(p, strict=True)\n");
+  await put(skill, "rp(p, strict=True)\n");
+  const alias = report();
+  checkStaticContracts(repo, alias.fail);
+  assert.deepEqual(alias.failures, [invalid.failures.find(message => message.startsWith(script))]);
 });
 
 test("candidate advises on long top-level scripts without failing the build", async t => {

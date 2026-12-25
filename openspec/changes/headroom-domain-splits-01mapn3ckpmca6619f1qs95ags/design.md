@@ -14,7 +14,7 @@ Keep each resulting module below 35,000 bytes. Preserve exports, CLI output, dis
 
 ## Decisions
 
-- Separate host discovery and readiness from vault observation, document hygiene and link checks from doctor orchestration, and evidence validation from private persistence and operator decisions. Keep the admission runtime pin on the original intake entry point.
+- Separate host discovery and readiness from vault observation, document hygiene and link checks from doctor orchestration, and evidence validation from private persistence and operator decisions. Keep `wiki_sha256` on the intake entry point and verify the existing `scripts_sha256` directory pin at admission to cover the extracted verifier.
 - Use the existing canonical package discovery for ZIPs and npm. Add the three scripts together to the starter and ownership inventories. Keep the exact pre-split inventory valid. Reject partial inventories and unowned collisions.
 - Check Python sources under skills and scripts for the Python 3.10 realpath keyword. Embedded Linux container code in JavaScript is outside this check. Retain the #982 and #1012 security invariants verbatim.
 - Count physical lines in direct .mjs children of repository and skill script directories. Above 900 lines, suggest a domain split through headroomAlerts. Only scaffold-paths.mjs at 904 lines should remain above the threshold after this work. Keep the 55,000-byte inspection limit and all instruction checks independent.
@@ -25,11 +25,11 @@ Each row names proposed follow-up work. Compare the indicated Git revisions with
 
 | Scope | Comparison points | Follow-up change |
 | --- | --- | --- |
-| release-train-supervision | `4a7f28e1^` | Restore dispatch, custody and retrospective scenarios by phase. |
-| delivery-wiki | `4a7f28e1^`, `8f162d02^` | Restore vault ownership, intake and migration examples. |
+| release-train-supervision | `4a7f28e1^`, `dbab3268^` (516 → 455 lines, 33,866 → 29,986 B), `f3670e82^` | Restore dispatch, custody and retrospective scenarios by phase. |
+| delivery-wiki | `4a7f28e1^`, `8f162d02^`, `dbab3268^` (531 → 467 lines, 35,356 → 31,499 B), `f3670e82^` | Restore vault ownership, intake and migration examples. |
 | openspec-integration | `4a7f28e1^`, `f013c8a8^` | Separate planning, review and protected finish requirements. |
-| contained-independent-review | `4a7f28e1^`, `e0d7bcb6^` | Restore containment and proof checks by trust boundary. |
-| native-test-scheduling | `8f162d02^` | Restore scheduling and coverage scenarios by platform. |
+| contained-independent-review | `4a7f28e1^`, `e0d7bcb6^`, `62a11ce8^` | Restore containment and proof checks by trust boundary. |
+| native-test-scheduling | `8f162d02^`, `aafa9015^` (37,707 → 34,986 B), `9bcc48b8^` (673 → 550 lines, 35,037 → 31,967 B) | Restore scheduling and coverage scenarios by platform. |
 | `+0 file` cramming refactors | `e7f43931`, `14a2ee5d`, `a95061f0`, `b35b02a4` | Revisit Delivery and reviewer helper placement by domain, with separate package and import checks. |
 
 `wiki-delivery-sync` keeps 100% of `wave-recap`, the 7-question retrospective, Friction Miner, spec drift audit, and speed/critical-path rules verbatim.

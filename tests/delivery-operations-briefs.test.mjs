@@ -1545,7 +1545,9 @@ async function retainedProofCases(t) {
   const profile = "projects/wiki/PROJECT.md";
   const runtime = "intake-runtime.json";
   const keyFile = "intake-operator-key.json";
+  const { scriptsDigest } = await import("../skills/delivery-operations/release-train-supervisor/scripts/contribution-admission.mjs");
   const pin = { project: "wiki", recordsRoot, vault: root, repository: "fixture/wiki", wikiScripts,
+    scripts_sha256: scriptsDigest(wikiScripts),
     wiki_sha256: digest(await read(wikiScripts, "wiki-contribution-intake.mjs")) };
   async function configure(method) {
     const auth = { method, operator_id: "maintainer" };
@@ -1688,7 +1690,15 @@ async function retainedProofCases(t) {
     syncBuiltinESMExports();
   }
   const current = JSON.parse(await read(configRoot, runtime));
-  for (const mismatch of [{ wiki_sha256: digest("old") }, { wikiScripts: path.join(wikiScripts, "other") }]) {
+  const verifier = "wiki-contribution-verify.mjs";
+  const originalVerifier = await read(wikiScripts, verifier);
+  clean();
+  await write(wikiScripts, verifier, originalVerifier + "\n// changed\n");
+  reject("Unverified admission runtime");
+  await write(wikiScripts, verifier, originalVerifier);
+  clean();
+  for (const mismatch of [{ wiki_sha256: digest("old") }, { scripts_sha256: undefined },
+    { wikiScripts: path.join(wikiScripts, "other") }]) {
     await write(configRoot, runtime, canonical({ ...current, ...mismatch }));
     reject("Unverified admission runtime");
   }

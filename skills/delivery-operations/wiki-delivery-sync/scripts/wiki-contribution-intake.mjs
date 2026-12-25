@@ -315,6 +315,13 @@ export function admissionRoots(project, options = {}) {
   return { recordsRoot, configRoot };
 }
 
+// Match the Supervisor's scriptsDigest without importing another package.
+function scriptsDigest(directory) {
+  const files = readdirSync(directory).filter(name => name.endsWith(".mjs")).sort();
+  const pairs = files.map(name => [name, sha256Hex(readBytes(path.join(directory, name), 512 * 1024))]);
+  return sha256Hex(JSON.stringify(pairs));
+}
+
 function runtime(root, project, options) {
   const { configRoot, recordsRoot } = options;
   privateRecordsRoot(configRoot);
@@ -322,9 +329,11 @@ function runtime(root, project, options) {
   const scripts = path.dirname(fileURLToPath(import.meta.url));
   const checkout = gitCheckoutPaths(scripts);
   const primary = checkout && checkout.common === checkout.directory && checkout.top === pin?.primary;
-  requireEvidence(pin && pin.project === project && pin.vault === realpathSync.native(root) &&
+  const verified = pin && pin.project === project && pin.vault === realpathSync.native(root) &&
     pin.recordsRoot === recordsRoot && scripts === pin.wikiScripts && (!checkout || primary) &&
-    pin.wiki_sha256 === sha256Hex(readBytes(fileURLToPath(import.meta.url), maximum)), "Unverified admission runtime");
+    pin.wiki_sha256 === sha256Hex(readBytes(fileURLToPath(import.meta.url), maximum)) &&
+    pin.scripts_sha256 === scriptsDigest(scripts);
+  if (!verified) throw new Error("Unverified admission runtime");
   const file = path.join(root, "projects", project, "PROJECT.md");
   assertUnlinkedPath(file);
   const bytes = readBytes(file, maximum);

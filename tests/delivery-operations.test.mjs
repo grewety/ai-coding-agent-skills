@@ -2463,19 +2463,25 @@ fixtureTest("runtime upgrade preserves local data and rejects unowned changes", 
     const legacy = 'import { writeFileSync } from "node:fs"; writeFileSync(new URL("../ran", import.meta.url), "unsafe");\n';
     await write(vault, checker, legacy);
     owned[checker] = digest(legacy);
-    await write(vault, manifest, JSON.stringify(owned, null, 2) + "\n");
-    const hashes = { [checker]: digest(legacy), [manifest]: digest(await read(vault, manifest)) };
-    const old = canonicalBaseline(prior.manifest.map(entry => ({ ...entry, sha256: hashes[entry.path] ?? entry.sha256 })));
-    await write(vault, baseline, JSON.stringify({ ...prior, skill_version: "1.24.0", ...old }, null, 2) + "\n");
-    gitIn(vault, "add", ".");
-    const before = await snapshotFiles(vault);
-    for (const flags of [[], ["--replace-runtime"]]) {
-      const result = JSON.parse(run(process.execPath, [wikiCli, "upgrade", "--root", vault, "--dry-run", ...flags]));
-      assert.ok(result.previewId);
-      assert.ok(result.checkPreview.newRules.includes("hindsight"));
-      assert.ok(result.checkPreview.findings.some(row => row.file === "reference.txt" && row.rule === "hindsight"));
-      assert.doesNotMatch(JSON.stringify(result), /redact-me/);
-      assert.deepEqual(await snapshotFiles(vault), before);
+    const hygiene = "scripts/wiki-check-hygiene.mjs";
+    const originalHygiene = await read(vault, hygiene);
+    for (const source of [originalHygiene, legacy]) {
+      await write(vault, hygiene, source);
+      owned[hygiene] = digest(source);
+      await write(vault, manifest, JSON.stringify(owned, null, 2) + "\n");
+      const hashes = { ...owned, [manifest]: digest(await read(vault, manifest)) };
+      const old = canonicalBaseline(prior.manifest.map(entry => ({ ...entry, sha256: hashes[entry.path] ?? entry.sha256 })));
+      await write(vault, baseline, JSON.stringify({ ...prior, skill_version: "1.24.0", ...old }, null, 2) + "\n");
+      gitIn(vault, "add", ".");
+      const before = await snapshotFiles(vault);
+      for (const flags of [[], ["--replace-runtime"]]) {
+        const result = JSON.parse(run(process.execPath, [wikiCli, "upgrade", "--root", vault, "--dry-run", ...flags]));
+        assert.ok(result.previewId);
+        assert.equal(result.checkPreview.newRules.includes("hindsight"), source === legacy);
+        assert.ok(result.checkPreview.findings.some(row => row.file === "reference.txt" && row.rule === "hindsight"));
+        assert.doesNotMatch(JSON.stringify(result), /redact-me/);
+        assert.deepEqual(await snapshotFiles(vault), before);
+      }
     }
   });
 
