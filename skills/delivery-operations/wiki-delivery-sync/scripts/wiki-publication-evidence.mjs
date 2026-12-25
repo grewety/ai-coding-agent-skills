@@ -288,6 +288,11 @@ export function publicationEvidence(ledger, project, item, online) {
   return observation;
 }
 
+export function declaredPulls({ lane, data }) {
+  if ((lane ?? data.lane) === "parked" && data.status === "parked") return data.prs;
+  return data.upstream_pr ?? data.prs;
+}
+
 export function inFlightEvidence(ledger, project, item) {
   if (ledger.fixture.inFlight) return ledger.fixture.inFlight(project, item);
   const id = item.data.change_id;
@@ -315,7 +320,7 @@ export function inFlightEvidence(ledger, project, item) {
   }
   const pulls = new Map(associatedPulls(ledger, upstream, id, "open")
     .map((pull) => [pull.number, { number: pull.number, head: pull.head.sha, state: "open" }]));
-  const declared = item.data.upstream_pr ?? item.data.prs;
+  const declared = declaredPulls(item);
   for (const number of (!declared || declared === "[]" ? [] : pullNumbers(declared, upstream))) {
     const pull = repositoryApi(ledger, upstream, "/pulls/" + number).data;
     requireEvidence(pull?.number === number && ["open", "closed"].includes(pull.state) && objectId.test(pull.head?.sha) &&

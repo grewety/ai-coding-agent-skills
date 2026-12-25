@@ -70,7 +70,7 @@ const textExtensions = new Set([
 // index bytes separately so working edits cannot hide a staged leak.
 const memoryPatterns = [
   "HINDSIGHT_API_KEY[\"' \t]*[:=][ \"'\t]*[^<${ \"'[:space:]]",
-  "https?://[^ \"'<>[:space:]]+/mcp",
+  "https?://[^ \"'<>[:space:]]+/mcp([^a-zA-Z0-9_~-]|$)",
   "hindsight[_-]?((api|base)[_-]?)?(url|origin|endpoint)[\"' \t]*[:=][ \"'\t]*https?://",
   "(authorization[\"' \t]*[:=][ \"'\t]*(bearer|basic)[ \t]+|x-(hindsight-)?api-key[\"' \t]*[:=][ \"'\t]*)[a-z0-9._~+/-]{12,}",
 ];

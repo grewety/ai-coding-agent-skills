@@ -165,13 +165,17 @@ export function atomicWrite(file, content, options) {
   }
 }
 
+function validUpstreamRepository(repo) {
+  return typeof repo === "string" && /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_.-]{1,100}$/i.test(repo) &&
+    !/\/\.{1,2}$/.test(repo);
+}
+
 export function mergeTarget(data) {
   const { merge_authority: authority = "operator", upstream_repository: repo, upstream_branch: branch } = data;
   if (authority === "operator" && repo === undefined && branch === undefined) return null;
   if (authority !== "external") throw new Error("Upstream fields require merge_authority: external");
   const fork = data.repo ?? data.repository;
-  if (typeof repo !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_.-]{1,100}$/i.test(repo) ||
-      /\/\.{1,2}$/.test(repo) || !fork || repo.toLowerCase() === fork.toLowerCase()) {
+  if (!validUpstreamRepository(repo) || !fork || repo.toLowerCase() === fork.toLowerCase()) {
     throw new Error("Expected a distinct upstream_repository (owner/name)");
   }
   if (branch !== undefined && (typeof branch !== "string" || !/^[a-z0-9_][a-z0-9._/-]*$/i.test(branch) ||
@@ -183,19 +187,27 @@ export function mergeTarget(data) {
 
 export function validateContribution(data, lane, target) {
   const waiting = lane === "contributed";
+  if (!waiting && data.status === "contributed") {
+    throw new Error("Move active submissions to briefs/contributed with external authority. See references/bootstrap-and-migration.md#add-the-contribution-lane");
+  }
+  const historical = lane === "parked" && data.status === "parked" && Object.hasOwn(data, "upstream_pr");
   if (waiting || Object.hasOwn(data, "upstream_pr")) {
     const match = typeof data.upstream_pr === "string" && /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/([1-9]\d*)$/.exec(data.upstream_pr);
-    if (!target || !match || !Number.isSafeInteger(Number(match[2])) || match[1].toLowerCase() !== target.repo.toLowerCase() ||
+    const repository = match?.[1];
+    const allowed = target ? repository?.toLowerCase() === target.repo.toLowerCase() :
+      historical && validUpstreamRepository(repository);
+    if (!allowed || !Number.isSafeInteger(Number(match[2])) ||
         !["now", "parked", "contributed", "shipped"].includes(lane)) {
-      throw new Error("Expected an external upstream_pr matching upstream_repository in an eligible lane");
+      throw new Error(historical && !target ? "Expected a GitHub pull request URL for historical upstream_pr" :
+        "Expected an external upstream_pr matching upstream_repository in an eligible lane");
     }
   }
   if (waiting) {
     if (data.status !== "contributed" || !validCalendarDate(data.contributed_date) ||
-        !/^[a-f0-9]{40}$/i.test(data.contributed_commit) || /^0+$/.test(data.contributed_commit)) {
+        typeof data.contributed_commit !== "string" || !/^[a-f0-9]{40}$/i.test(data.contributed_commit) || /^0+$/.test(data.contributed_commit)) {
       throw new Error("Expected status contributed, valid contributed_date and full contributed_commit SHA");
     }
-  } else if (data.status === "contributed" || Object.hasOwn(data, "contributed_date") || Object.hasOwn(data, "contributed_commit")) {
+  } else if (!historical && (Object.hasOwn(data, "contributed_date") || Object.hasOwn(data, "contributed_commit"))) {
     throw new Error("Contribution status, date and commit belong only in briefs/contributed");
   }
 }

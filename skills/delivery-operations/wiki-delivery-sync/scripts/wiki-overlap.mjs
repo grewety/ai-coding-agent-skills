@@ -9,7 +9,7 @@ import { mergeTarget, validateContribution, briefIdClaims, fileSnapshot, git, la
 import { resolveStore, storeSettings } from "./scaffold-paths.mjs";
 import { boundRepositoryState, readBindings } from "./scaffold.mjs";
 import { claimProjectConfigured, claimProjection, validShippedBrief } from "./wiki-claims.mjs";
-import { githubRepo, matchesHead, pullIdentity, readClaim, sameBranchClaim, sameRemote } from "./wiki-publication-evidence.mjs";
+import { declaredPulls, githubRepo, matchesHead, pullIdentity, readClaim, sameBranchClaim, sameRemote } from "./wiki-publication-evidence.mjs";
 import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, readLaneBriefs, readShippedBriefs, locateActiveBrief, localWikiBindings, projectFile, requireProject } from "./wiki.mjs";
 
 export { renderOverlapCheck } from "./wiki-help.mjs";
@@ -152,7 +152,7 @@ export function verifyProjectClaims(host, repository, profile, active, api) {
   const target = mergeTarget(profile ?? {});
   if (!target) return verifyRemoteClaims(host, repository, active, api);
   return verifyRemoteClaims(host, target.repo, active.map(item => ({
-    ...item, data: { ...item.data, head_repository: repository, prs: item.data.upstream_pr ?? item.data.prs },
+    ...item, data: { ...item.data, head_repository: repository, prs: declaredPulls(item) },
   })), api, repository);
 }
 
