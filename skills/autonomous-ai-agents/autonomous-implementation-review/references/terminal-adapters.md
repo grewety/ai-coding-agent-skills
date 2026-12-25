@@ -77,6 +77,10 @@ user's sole primary group, with no other primary or listed member.
 Ambiguous NSS sources, missing or malformed identity data and extended
 ACLs cannot prove this exception. Non-sticky world writes always fail.
 Only system-owned sticky ancestor directories retain their exception.
+`inspectPinnedFile()` still forbids group or world writes on the binary
+and its immediate parent, and the private-group route requires local
+`files` identity sources in `/etc/nsswitch.conf` (stock macOS can use
+only the `0700` ancestor route for group writes).
 
 Discovery prefers the `grok` executable and falls back to a trusted
 `grok-build` executable. Both map to the existing `grok-build` client key.

@@ -8,7 +8,16 @@ import { runBoundedWorker } from "../skills/autonomous-ai-agents/autonomous-impl
 import { buildCodexLaunch, smokeCheck } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-sandbox.mjs";
 import { checkoutStatus } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-runtime-policy.mjs";
 import { requestBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
-import { trustedHostPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
+import { hasPlainMode, trustedHostPath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
+
+test("POSIX mode listings allow SELinux contexts and reject ACLs and extended attributes", () => {
+  for (const mode of ["drwxrwxr-x", "-rwxrwxr-x"]) {
+    assert.equal(hasPlainMode(mode + " 2 1000 1000"), true);
+    assert.equal(hasPlainMode(mode + ". 2 1000 1000"), true);
+    assert.equal(hasPlainMode(mode + "+ 2 1000 1000"), false);
+    assert.equal(hasPlainMode(mode + "@ 2 1000 1000"), false);
+  }
+});
 
 test("private POSIX ancestors isolate group writes but never world writes", { skip: process.platform === "win32" }, async t => {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), "private-install-"));

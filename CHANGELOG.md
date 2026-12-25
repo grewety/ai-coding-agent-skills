@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Accept SELinux context markers during trusted host path discovery while still rejecting ACL and extended attribute markers in `openspec-delivery` 1.29.4 and its `openspec-development` 1.29.4 bundle.
+
 - Share private wiki bindings across Windows, WSL2, Linux and macOS with platform-specific repository and OpenSpec store roots (`wiki-delivery-sync` and `@grewety/delivery-wiki` 1.33.4, `delivery-operations` 1.41.4).
 
 - Preview strict wiki checks before upgrading, allow MCP documentation links and parked PR history, and guide active fork submissions into Contributed (`wiki-delivery-sync` and `@grewety/delivery-wiki` 1.33.3, `delivery-operations` 1.41.3).

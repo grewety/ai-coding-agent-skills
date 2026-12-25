@@ -387,11 +387,15 @@ function privateGroupId(uid) {
 }
 
 // On Linux the group bits may be an ACL mask covering additional named writers.
+export function hasPlainMode(listing) {
+  return /^[-d][rwxstST-]{9}\.? /.test(listing);
+}
+
 function plainPermissions(file) {
   const result = spawnSync("/bin/ls", ["-ldn", file], {
     env: { LC_ALL: "C" }, encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "pipe"],
   });
-  return !result.error && result.status === 0 && !result.stderr && /^[-d][rwxstST-]{9} /.test(result.stdout);
+  return !result.error && result.status === 0 && !result.stderr && hasPlainMode(result.stdout);
 }
 
 export function trustedHostPath(file) {
