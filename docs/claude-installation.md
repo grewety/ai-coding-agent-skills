@@ -189,8 +189,8 @@ disposable detached checkouts use the cache root. Installation and account sync
 leave these project locations to the operator.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-The source catalog's `openspec-development` 1.29.3 includes `openspec-delivery`
-1.29.3 with its shared `scripts/git-environment.mjs` and
+The source catalog's `openspec-development` 1.29.4 includes `openspec-delivery`
+1.29.4 with its shared `scripts/git-environment.mjs` and
 `references/workspace.md#git-environment` for the Git guard/workspace helpers. Also preserve
 `references/integration.md#lossless-evidence-retention`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
@@ -200,7 +200,7 @@ skill/plugin ZIP exports. The evidence command supports authorized exact-SHA gat
 capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
-`autonomous-orchestration` is 1.28.27 (core skill 0.38.27) and `openspec-next` is
+`autonomous-orchestration` is 1.28.28 (core skill 0.38.28) and `openspec-next` is
 0.11.5. The current source version of `delivery-operations` is 1.41.4, wiki sync is
 1.33.4, and Supervisor is 1.25.1. Check the public marketplace and downloads for published versions.
 

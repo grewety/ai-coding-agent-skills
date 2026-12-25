@@ -227,7 +227,7 @@ test("versioned offline check accepts equivalent PATH and refuses an alternate r
   await writeFile(f.file("expect.json"), jsonBytes(f.expect));
   const alternate = f.file("alternate");
   const unused = f.file("unused");
-  await Promise.all([mkdir(alternate), mkdir(unused)]);
+  await Promise.all([mkdir(alternate, { mode: 0o700 }), mkdir(unused)]);
   const name = process.platform === "win32" ? "claude.exe" : "claude";
   await copyFile(f.file("bin/" + name), path.join(alternate, name));
   await chmod(path.join(alternate, name), 0o700);

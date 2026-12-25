@@ -103,7 +103,7 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 - Limit each complete packaged `SKILL.md` to 24,000 UTF-8 bytes and warn at 20,400 (85%). OpenSpec Delivery has a fail-only ceiling of 30,008 bytes. Never raise the ceiling. When a ratcheted file shrinks, lower its ceiling to the exact new byte count in the same change. Preflight fails on growth or unused space. Keep the reviewer’s separate 5,800-character warning and 6,499-character limit.
 - Keep OpenSpec Delivery at 46 packaged files or fewer. Keep the projected current OpenSpec integration spec at 34,500 bytes or fewer.
 - For OpenSpec Delivery, Autonomous Implementation Review and Wiki Delivery Sync scripts, warn at 46,000 bytes and fail above 50,000 bytes. Use uniform two-space indentation across all skill scripts. Never pack lines or use ad hoc whitespace or indentation tricks solely to meet byte caps.
-- Current distribution versions are OpenSpec Delivery 1.29.3 in `openspec-development` 1.29.3 and Autonomous Implementation Review 0.38.27 in `autonomous-orchestration` 1.28.27.
+- Current distribution versions are OpenSpec Delivery 1.29.4 in `openspec-development` 1.29.4 and Autonomous Implementation Review 0.38.28 in `autonomous-orchestration` 1.28.28.
 - Keep the optional reviewer package at 45 packaged files or fewer. Keep shared delivery helpers byte-identical across packages.
 - Keep wiki delivery sync 1.33.4 in delivery-operations 1.41.4 at 42 packaged files or fewer. Keep the projected delivery wiki spec at 36,000 bytes or fewer and release train supervision spec at 34,000 bytes or fewer.
 - Document SDLC boundaries and companion skills. Installation implies no adoption.
