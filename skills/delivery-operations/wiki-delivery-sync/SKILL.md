@@ -41,7 +41,7 @@ for offline inventory, operator review of the private note and reporting.
 Offer [Workspace setup and portable lifecycle hooks](references/workspace-multiplexer-onboarding.md)
 only for detected runtimes after review and opt-in.
 
-For a backlog review, use `release-train-supervisor revisit [<project>]`. Start with read-only `node scripts/wiki.mjs brief-audit --project <name> --json` for Next, Later and Parked age, dependencies, possible supersession and scope missing from the bound product's verified default branch. Verify signals manually alongside `wave-plan --project <name> --readiness-lint --json`.
+For a backlog review, use `release-train-supervisor revisit [<project>]`. Start with read-only `node scripts/wiki.mjs brief-audit --project <name> --json` for Next, Later and Parked age, dependencies, possible supersession and scope missing from the bound product's verified default branch. For `wiki` without a separate repository, the audit uses the vault's clean primary checkout on `main`. Verify signals manually alongside `wave-plan --project <name> --readiness-lint --json`.
 
 For approved ownerless items, preview each command with `--project <name> --change-id <id> --dry-run --expected-sha <sha256>`. Use `brief-drop [--superseded-by <id>] [--reason <text>]` for Git deletion only after resolving open dependents and links. Never ship dropped work. Use `brief-reprioritize [--priority <int>] [--depends-on <ids|none>]` for nonnegative priority or acyclic full IDs. Inspect the refreshed order. Use `brief-move` for approved lane changes. Recheck the digest, verify `node scripts/wiki-check.mjs --strict`, review the diff and use `--commit` only with local commit authority. Stop without dispatch.
 

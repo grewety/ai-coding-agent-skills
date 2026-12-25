@@ -179,7 +179,7 @@
   "autonomous goal documentation distinguishes orchestration from polling": 1,
   "autonomous-implementation-review bounds orchestration to one change and supported hosts": 1,
   "autonomous-implementation-review packages its selection helper": 2,
-  "backlog audit checks the default branch, dependencies, age and supersession with no writes": 1170,
+  "backlog audit checks the default branch, dependencies, age and supersession with no writes": 1184,
   "binding is admitted before review and first record starts at zero": 1,
   "blocks historical check claims with missing, ambiguous, or post-merge completion evidence": 1,
   "blocks unsupported claims for failed, confidential, missing, or post-merge evidence": 1,
@@ -348,7 +348,7 @@
   "git-commit-message keeps its preview and uses the integration skill for change batches": 1,
   "git-commit-message requires confirmation except in explicit autonomous mode": 1,
   "goal-first": 2262,
-  "grooming merges linked prerequisites for promotion, blockers, cycles and removal": 916,
+  "grooming merges linked prerequisites for promotion, blockers, cycles and removal": 940,
   "halted reviews charge launched packets and retain uncertain settlement markers": 148,
   "hermesHome": 94,
   "historical successor acceptance binds exact identity, append-only chain and complete post-review captures": 3,
@@ -898,5 +898,13 @@
   "sealed Goal-First PR-fix lineage rejects stale evidence and replays the committed archive": 95298,
   "bounded PR remediation rejects changed gate commands, safeguards, and source scope": 22785,
   "Task-Guided finish retains checkpoint lineage and proposal companion scope": 39950,
-  "Task-Guided PR-fix archive replays ordered gates and verified evidence": 110259
+  "Task-Guided PR-fix archive replays ordered gates and verified evidence": 110259,
+  "backlog audit distinguishes a stale dirty-named worktree from a dirty checkout": 525,
+  "backlog audit compares self-hosted wiki scope with the clean wiki primary": 640,
+  "backlog audit rejects YAML block lists for scope paths": 508,
+  "backlog audit identifies misnamed briefs in ranking and scope signals": 637,
+  "grooming rejects malformed frontmatter without losing body prerequisites": 691,
+  "wiki-check detects plain and aliased self-dependencies without treating aliases as IDs": 492,
+  "grooming refuses owned briefs, contributed briefs and shared projects": 933,
+  "brief-reprioritize inserts missing fields before the closing header of a new brief": 788
 }

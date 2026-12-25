@@ -54,30 +54,41 @@ function inventory(root, project) {
   return { profile, project, items, verified, resolve };
 }
 
+function primaryTree(repo, label, product) {
+  const checkout = checkoutInventory(repo);
+  const problems = primaryCheckoutProblems(checkout, label, { product });
+  if (problems.length) {
+    const dirty = problems.some(issue => issue.startsWith(label + " primary checkout dirty:"));
+    return { status: dirty ? "dirty" : "unavailable" };
+  }
+  const primary = checkout.worktrees.find(entry => entry.isPrimary);
+  const tree = git(repo, ["ls-tree", "-r", "-t", "-z", "--name-only", primary.head], { maxBuffer: 64 * 1024 * 1024 });
+  return { status: "verified", branch: primary.branch, head: primary.head, paths: new Set([".", ...tree.stdout.split("\0")]) };
+}
+
 function defaultBranchTree(root, { project, profile }) {
   try {
+    const expected = projectRepository(profile, project);
+    if (project === "wiki" && !expected) return primaryTree(root, "Wiki", false);
     const local = localWikiBindings(root);
     if (!local) return { status: "unbound" };
     const binding = readBindings(local).find(entry => entry.project_key === project);
     if (!binding) return { status: "unbound" };
     const { repository_root: repo, repository, repository_host: host } = binding;
-    if (repository !== projectRepository(profile, project) || boundRepositoryState(repo, repository, host) !== "verified") {
+    if (repository !== expected || boundRepositoryState(repo, repository, host) !== "verified") {
       return { status: "unverified" };
     }
-    const checkout = checkoutInventory(repo);
-    const problems = primaryCheckoutProblems(checkout, "Product", { product: true });
-    if (problems.length) return { status: problems.some(issue => issue.includes("dirty")) ? "dirty" : "unavailable" };
-    const head = checkout.worktrees.find(entry => entry.isPrimary).head;
-    const tree = git(repo, ["ls-tree", "-r", "-t", "-z", "--name-only", head], { maxBuffer: 64 * 1024 * 1024 });
-    return { status: "verified", head, paths: new Set([".", ...tree.stdout.split("\0")]) };
+    return primaryTree(repo, "Product", true);
   } catch {
     return { status: "unavailable" };
   }
 }
 
 function declaredPaths(value) {
-  if (!value || /^none$/i.test(value)) return [];
-  const paths = String(value).split(",").map(token => {
+  if (value == null) return [];
+  if (typeof value !== "string") throw new Error("Invalid scope_paths");
+  if (/^none$/i.test(value)) return [];
+  const paths = value.split(",").map(token => {
     const normalized = normalizeScopePath(token);
     if (!normalized || /^none$/i.test(normalized)) throw new Error("Invalid scope_paths");
     return normalized;
@@ -100,13 +111,13 @@ function briefDependencies({ data, body = "" }, project) {
   const ids = [];
   const problems = [];
   try {
-    prerequisites(data.depends_on);
+    ids.push(...prerequisites(data.depends_on));
   } catch {
     problems.push("Invalid depends_on");
   }
-  for (const { target, unresolvedLink } of extractBriefDependencies(data, body, project, true)) {
-    if (target === null) problems.push("Unresolved prerequisite: " + unresolvedLink);
-    else if (validChangeId(target)) ids.push(target);
+  for (const { target, explicit, unresolvedLink, source } of extractBriefDependencies(data, body, project, true)) {
+    if (target === null) problems.push("Unresolved prerequisite: " + unresolvedLink + " in " + source);
+    else if (explicit === false) ids.push(target);
   }
   return { ids, problems };
 }
@@ -140,9 +151,12 @@ function rankedBriefs(index, today) {
   return rows.sort(rank);
 }
 
+const briefLabel = row => row.changeId ?? row.filename;
+
 function waveRanking(rows) {
-  return rows.filter(row => row.lane === "next").map(({ changeId, priority, unmet, problems }) =>
-    ({ changeId, priority, unmet, problems }));
+  return rows.filter(row => row.lane === "next").map(row => ({
+    changeId: briefLabel(row), priority: row.priority, unmet: row.unmet, problems: row.problems,
+  }));
 }
 
 function signals(rows, index, today) {
@@ -161,7 +175,8 @@ function signals(rows, index, today) {
     }
   }
   for (const [i, row] of rows.entries()) {
-    const { changeId, supersededBy, paths } = row;
+    const changeId = briefLabel(row);
+    const { supersededBy, paths } = row;
     if (validChangeId(supersededBy)) {
       if (!sharedTargets.has(supersededBy)) sharedTargets.set(supersededBy, []);
       sharedTargets.get(supersededBy).push(changeId);
@@ -175,7 +190,7 @@ function signals(rows, index, today) {
     for (const other of rows.slice(i + 1)) {
       if (other.lane === "parked") continue;
       const matches = paths.flatMap(left => other.paths.filter(right => pathsOverlap(left, right)).map(right => [left, right]));
-      if (matches.length) overlaps.push({ briefs: [changeId, other.changeId], paths: matches });
+      if (matches.length) overlaps.push({ briefs: [changeId, briefLabel(other)], paths: matches });
     }
   }
   const sharedSupersededBy = [...sharedTargets].filter(([, ids]) => ids.length > 1)
@@ -189,7 +204,7 @@ function audit(root, index) {
   const briefs = rankedBriefs(index, today);
   const laneCounts = Object.fromEntries(backlog.map(lane => [lane, briefs.filter(row => row.lane === lane).length]));
   const staleScopePaths = paths ? briefs.flatMap(row => row.paths.filter(file => !paths.has(file))
-    .map(file => ({ changeId: row.changeId, path: file }))) : null;
+    .map(file => ({ changeId: briefLabel(row), path: file }))) : null;
   const promotionCandidates = briefs.filter(row => row.lane === "later" && row.dependsOn?.length &&
     !row.unmet.length && !row.problems.length).map(row => row.changeId);
   const wavePlan = waveRanking(briefs);
@@ -388,7 +403,7 @@ function renderRanking(rows) {
   const lines = ["Next in wave-plan ranking order (verify eligibility separately)"];
   for (const [i, row] of rows.entries()) {
     const blockers = [...row.problems, ...row.unmet.map(id => "waiting for " + id)];
-    lines.push((i + 1) + ". " + row.changeId + " (priority " + row.priority + ") " + blockers.join(", "));
+    lines.push((i + 1) + ". " + briefLabel(row) + " (priority " + row.priority + ") " + blockers.join(", "));
   }
   if (!rows.length) lines.push("No Next briefs");
   return lines;
@@ -407,14 +422,14 @@ export function renderGrooming(result) {
     return lines.join("\n");
   }
   const lines = ["Backlog for " + result.project + " on " + result.today,
-    "Product scope comparison (verified default branch) " + result.checkout.status +
-      (result.checkout.head ? " " + result.checkout.head : ""),
+    "Scope comparison (verified default branch) " + result.checkout.status +
+      (result.checkout.head ? " " + result.checkout.branch + " " + result.checkout.head : ""),
     ...renderRanking(result.wavePlan)];
   for (const [lane, count] of Object.entries(result.laneCounts)) {
     lines.push(lane + " (" + count + ")");
     for (const row of result.briefs.filter(entry => entry.lane === lane)) {
       const age = row.ageDays === null ? "unknown age" : row.ageDays + " days since update";
-      lines.push("- " + (row.changeId ?? row.filename) + " · " + age + " · priority " + row.priority);
+      lines.push("- " + briefLabel(row) + " · " + age + " · priority " + row.priority);
       for (const problem of row.problems) lines.push("  " + problem);
       if (row.unmet.length) lines.push("  Waiting for " + row.unmet.join(", "));
     }

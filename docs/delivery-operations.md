@@ -340,7 +340,7 @@ manifest and the matched numbered output from ordinary delivery evidence.
 
 Request `release-train-supervisor revisit [<project>]` in the verified vault. Resolve a missing project from that context or ask if ambiguous. The parser accepts `wiki` for review. Bounded trains exclude it.
 
-1. Run `node scripts/wiki.mjs brief-audit --project <name> --json` and `node scripts/wiki.mjs wave-plan --project <name> --readiness-lint --json` read-only. Compare Next, Later and Parked ages and priority order with the planner's actual eligibility and blockers. Only verified shipments satisfy dependencies. Unbound, dirty or unavailable checkouts leave stale paths unknown.
+1. Run `node scripts/wiki.mjs brief-audit --project <name> --json` and `node scripts/wiki.mjs wave-plan --project <name> --readiness-lint --json` read-only. Compare Next, Later and Parked ages and priority order with the planner's actual eligibility and blockers. Only verified shipments satisfy dependencies. For `wiki` without a separate repository, the audit checks the vault's clean primary checkout on `main`. Unbound, dirty or unavailable checkouts leave stale paths unknown.
 2. Present one numbered **Backlog Revisit Card** with full IDs, evidence and proposed changes under **Drop / supersede**, **Promote / defer** and **Reprioritize / re-sequence**. Show the refreshed parallel or sequential wave preview. Check overlaps, shared supersession targets and identical paths shipped within 30 UTC days with a human. A missing path on the product's verified default branch may be new work.
 3. Obtain itemized operator approval. Preview only selected items, bind each write to its reviewed digest and stop on drift. Use `brief-move` for lane changes. Run `node scripts/wiki-check.mjs --strict`, preview the diff and commit per repository rules. Refresh the plan on a clean vault and stop with an advisory hint. Never auto-dispatch.
 
@@ -350,6 +350,8 @@ node scripts/wiki.mjs brief-reprioritize --project <name> --change-id <id> --pri
 ```
 
 These previews make no writes. Use the audit's `sourceSha256`. Both commands accept `--root <dir>` and `--json`. Omit `--dry-run` only for an authorized local change or replace it with `--commit` for a separately authorized path-scoped commit. Shared claims and owned briefs require their existing custody workflow.
+
+Use a comma-separated scalar for `scope_paths` or `none`. The audit reports invalid filenames by name in rankings and scope findings. Correct the brief identity before using its change ID for grooming.
 
 - Drop stages `git rm` of a clean tracked backlog brief. Resolve all incoming links and open dependents first. Reason and a distinct active or verified shipped replacement are optional. Never move deleted work to Shipped.
 - Reprioritize updates the UTC date and either or both fields. Use nonnegative integers and comma-separated full IDs or `none`. The audit and cycle check combine `depends_on` with wikilinks in Dependencies and Prerequisites sections. Setting `--depends-on none` leaves those links intact. Unknown, self and cyclic prerequisites fail. The returned wave order is advisory and includes blocked Next briefs.

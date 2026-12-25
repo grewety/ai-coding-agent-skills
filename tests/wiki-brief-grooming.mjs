@@ -62,13 +62,16 @@ fixtureTest("backlog audit checks the default branch, dependencies, age and supe
   assert.deepEqual(await snapshotFiles(vault), before);
   assert.deepEqual(await snapshotFiles(repo), product);
   assert.equal(audit.checkout.status, "verified");
+  assert.ok(report.includes("verified main " + audit.checkout.head));
   gitIn(repo, "branch", "-m", "develop");
   gitIn(repo, "update-ref", "refs/remotes/origin/develop", "HEAD");
   gitIn(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
   const develop = cli("brief-audit");
   assert.equal(develop.checkout.status, "verified");
+  assert.equal(develop.checkout.branch, "develop");
   assert.deepEqual(develop.staleScopePaths, [{ changeId: id("blocked"), path: "gone.js" }]);
   assert.match(report, /Missing on verified default branch .*gone\.js/);
+  assert.doesNotMatch(report, /Missing on main|Product main /);
   assert.deepEqual(audit.laneCounts, { next: 2, later: 1, parked: 1 });
   assert.deepEqual(audit.staleScopePaths, [{ changeId: id("blocked"), path: "gone.js" }]);
   assert.deepEqual(audit.promotionCandidates, [id("waiting")]);
@@ -90,6 +93,68 @@ fixtureTest("backlog audit checks the default branch, dependencies, age and supe
   assert.throws(() => cli("brief-audit", "--commit"), /Unexpected/);
 });
 
+fixtureTest("backlog audit distinguishes a stale dirty-named worktree from a dirty checkout", async t => {
+  const { repo, cli } = await setup(t);
+  const linked = path.join(path.dirname(repo), "dirty-name");
+  gitIn(repo, "worktree", "add", "--detach", linked);
+  await rename(linked, linked + "-moved");
+  const audit = cli("brief-audit");
+  assert.equal(audit.checkout.status, "unavailable");
+  assert.equal(audit.staleScopePaths, null);
+});
+
+fixtureTest("backlog audit compares self-hosted wiki scope with the clean wiki primary", async t => {
+  const { vault, git, save } = await setup(t);
+  const file = "projects/wiki/briefs/next/" + id("local") + ".md";
+  await write(vault, file, markdown({ data: {
+    type: "brief", project: "wiki", title: "Local", lane: "next", slug: "local", change_id: id("local"),
+    status: "brief", depends_on: "none", scope_paths: "projects/wiki/PROJECT.md, lost.md",
+  }, body: "# Local\n" }));
+  save();
+  git("update-ref", "refs/remotes/origin/develop", "HEAD");
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
+  const audit = () => JSON.parse(run(process.execPath, [path.join(vault, "scripts/wiki.mjs"),
+    "brief-audit", "--root", vault, "--project", "wiki", "--json"]));
+  const clean = audit();
+  assert.deepEqual(clean.checkout, { status: "verified", branch: "main", head: git("rev-parse", "HEAD") });
+  assert.deepEqual(clean.staleScopePaths, [{ changeId: id("local"), path: "lost.md" }]);
+  await write(vault, "lost.md", "untracked\n");
+  const dirty = audit();
+  assert.equal(dirty.checkout.status, "dirty");
+  assert.equal(dirty.staleScopePaths, null);
+});
+
+fixtureTest("backlog audit rejects YAML block lists for scope paths", async t => {
+  const { cli, put } = await setup(t);
+  await put("list", "next", { scope_paths: ["current.js", "missing.js"] });
+  await put("empty", "later", { scope_paths: null });
+  const audit = cli("brief-audit");
+  assert.deepEqual(audit.briefs.find(row => row.lane === "next").problems, ["Invalid scope_paths"]);
+  assert.deepEqual(audit.briefs.find(row => row.lane === "later").problems, []);
+  assert.deepEqual(audit.staleScopePaths, []);
+});
+
+fixtureTest("backlog audit identifies misnamed briefs in ranking and scope signals", async t => {
+  const { vault, cli, put } = await setup(t);
+  const scope_paths = "gone.js";
+  await put("done", "shipped", { scope_paths });
+  const names = ["later.md", "next.md", "parked.md"];
+  for (const lane of ["later", "next", "parked"]) {
+    const file = await put(lane, lane, { scope_paths, superseded_by: id("done") });
+    await rename(path.join(vault, file), path.join(vault, path.dirname(file), lane + ".md"));
+  }
+  const audit = cli("brief-audit");
+  assert.equal(audit.wavePlan[0].changeId, "next.md");
+  assert.deepEqual(audit.blockedNext, audit.wavePlan);
+  assert.deepEqual(audit.staleScopePaths.map(row => row.changeId), names);
+  assert.deepEqual(audit.sharedSupersededBy[0].briefs, names);
+  assert.deepEqual(audit.overlaps[0].briefs, ["later.md", "next.md"]);
+  assert.deepEqual(audit.possibleSupersedes.map(row => row.changeId), names);
+  const report = run(process.execPath, [path.join(vault, "scripts/wiki.mjs"), "brief-audit", "--root", vault, "--project", "alpha"]);
+  assert.match(report, /^1\. next\.md .*Invalid or ambiguous brief identity/m);
+  assert.doesNotMatch(report, /\bnull\b/);
+});
+
 fixtureTest("grooming merges linked prerequisites for promotion, blockers, cycles and removal", async t => {
   const { cli, git, save, put } = await setup(t);
   await put("done", "shipped");
@@ -99,6 +164,7 @@ fixtureTest("grooming merges linked prerequisites for promotion, blockers, cycle
   await put("future", "later", shipped, links);
   await put("soon", "next", shipped, links);
   await put("unclear", "later", shipped, "## Dependencies\n[[PROJECT]]\n");
+  await put("self", "later", shipped, "## Prerequisites\n[[" + id("self") + "|start here]]\n");
   save();
   const audit = cli("brief-audit");
   assert.deepEqual(audit.promotionCandidates, []);
@@ -106,12 +172,29 @@ fixtureTest("grooming merges linked prerequisites for promotion, blockers, cycle
   assert.deepEqual(future.dependsOn, [id("done"), id("pending")]);
   assert.deepEqual(future.unmet, [id("pending")]);
   assert.deepEqual(audit.blockedNext.map(row => [row.changeId, row.unmet]), [[id("soon"), [id("pending")]]]);
-  assert.match(audit.briefs.find(row => row.changeId === id("unclear")).problems.join(), /Unresolved.*PROJECT/);
-  assert.throws(() => cli("brief-reprioritize", "--change-id", id("unclear"), "--priority", "2"), /Unresolved.*PROJECT/);
+  const change = slug => cli("brief-reprioritize", "--change-id", id(slug), "--priority", "2");
+  const unresolved = /Unresolved prerequisite.*PROJECT.*section "dependencies"/;
+  assert.match(audit.briefs.find(row => row.changeId === id("unclear")).problems.join(), unresolved);
+  assert.throws(() => change("unclear"), unresolved);
+  assert.throws(() => change("self"), /Self-reference in prerequisites: self-/);
   assert.throws(() => cli("brief-reprioritize", "--change-id", id("pending"), "--depends-on", id("soon")), /cycle/);
   assert.throws(() => cli("brief-drop", "--change-id", id("pending"), "--dry-run"),
     error => [id("future"), id("soon")].every(key => error.stderr.includes("alpha/" + key)));
   assert.equal(git("status", "--short"), "");
+});
+
+fixtureTest("grooming rejects malformed frontmatter without losing body prerequisites", async t => {
+  const { cli, put } = await setup(t);
+  const body = "## Dependencies\n[[" + id("soon") + "]]\n";
+  await put("repeated", "later", { depends_on: id("done") + ", " + id("done") }, body);
+  await put("malformed", "later", { depends_on: id("done") + ",," + id("pending") }, body);
+  const audit = cli("brief-audit");
+  for (const slug of ["repeated", "malformed"]) {
+    const invalid = audit.briefs.find(row => row.changeId === id(slug));
+    assert.deepEqual(invalid.problems, ["Invalid depends_on"]);
+    assert.deepEqual(invalid.dependsOn, [id("soon")]);
+    assert.throws(() => cli("brief-reprioritize", "--change-id", id(slug), "--priority", "2"), /Invalid depends_on/);
+  }
 });
 
 fixtureTest("brief-drop refuses active, duplicate, linked and depended-on briefs and stages only a deletion", async t => {
@@ -163,6 +246,23 @@ fixtureTest("brief-drop refuses active, duplicate, linked and depended-on briefs
   assert.equal(git("diff", "--cached", "--name-only"), file);
 });
 
+fixtureTest("wiki-check detects plain and aliased self-dependencies without treating aliases as IDs", async t => {
+  const { vault, put } = await setup(t);
+  const { checkVault } = await loadWiki("wiki-check");
+  await put("other", "later");
+  const plain = await put("plain", "later", { depends_on: id("plain") });
+  const linked = await put("linked", "next", { depends_on: "[[" + id("linked") + "]]" });
+  const aliased = await put("aliased", "parked", { depends_on: "[[" + id("aliased") + "|start here]]" });
+  const mixed = await put("mixed", "next");
+  await write(vault, mixed, (await read(vault, mixed)).replace("depends_on: none",
+    "depends_on: " + id("other") + ", [[" + id("mixed") + "|alias]]"));
+  const label = await put("label", "later");
+  await write(vault, label, (await read(vault, label)).replace("depends_on: none",
+    "depends_on: [[" + id("other") + "|see " + id("label") + " first]]"));
+  const findings = checkVault(vault).filter(row => row.rule === "brief-self-dependency");
+  assert.deepEqual(findings.map(row => row.file).sort(), [plain, linked, aliased, mixed].sort());
+});
+
 fixtureTest("brief-drop tolerates failures confined to the removed brief", async t => {
   const { vault, cli, git, save, put } = await setup(t);
   const file = await put("stale", "later", { depends_on: id("stale") }, "[[missing-note]]\n");
@@ -205,6 +305,37 @@ fixtureTest("brief-drop restores original bytes and index after post-write wiki-
   assert.equal(git("ls-files", "--stage"), index);
   assert.equal(git("rev-parse", "HEAD"), head);
   assert.equal(git("status", "--short"), "?? late.md");
+});
+
+fixtureTest("grooming refuses owned briefs, contributed briefs and shared projects", async t => {
+  const { vault, cli, git, save, put } = await setup(t);
+  await put("owned", "later", { owner: "alice" });
+  await put("submitted", "contributed", { status: "contributed" });
+  await put("shared", "parked");
+  save();
+  function refused(slug, reason) {
+    assert.throws(() => cli("brief-drop", "--change-id", id(slug)), reason);
+    assert.throws(() => cli("brief-reprioritize", "--change-id", id(slug), "--priority", "2"), reason);
+    assert.equal(git("status", "--short"), "");
+  }
+  const ownerless = /requires an ownerless brief without shared claims/;
+  refused("owned", ownerless);
+  refused("submitted", /Cannot groom briefs\/contributed\//);
+  const profile = "projects/alpha/PROJECT.md";
+  await write(vault, profile, (await read(vault, profile)).replace("\n---\n", "\nowners: alice,bob\n---\n"));
+  save();
+  refused("shared", ownerless);
+});
+
+fixtureTest("brief-reprioritize inserts missing fields before the closing header of a new brief", async t => {
+  const { vault, cli, save } = await setup(t);
+  save();
+  const { change_id } = cli("brief-new", "--slug", "fresh", "--title", "Fresh", "--lane", "later");
+  const file = "projects/alpha/briefs/later/" + change_id + ".md";
+  const original = await read(vault, file);
+  assert.doesNotMatch(original, /^(priority|depends_on):/m);
+  cli("brief-reprioritize", "--change-id", change_id, "--priority", "3", "--depends-on", "none");
+  assert.equal(await read(vault, file), original.replace("\n---\n", "\npriority: 3\ndepends_on: none\n---\n"));
 });
 
 fixtureTest("brief-reprioritize validates the graph and preserves bytes while refreshing wave order", async t => {
