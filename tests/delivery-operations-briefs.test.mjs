@@ -933,6 +933,16 @@ fixtureTest("spec-only brief scopes remain comparable", async (t) => {
     const { doctor, wavePlan } = await loadWiki("wiki");
     const { readBindings } = await loadWiki("scaffold");
     const original = readBindings(local);
+    const shared = local.replace(JSON.stringify(original), JSON.stringify([{ ...original[0],
+      repository_root: path.join(root, "unused"), openspec_store_root: path.join(root, "unused-store"),
+      ["repository_root_" + process.platform]: repo, ["openspec_store_root_" + process.platform]: store }]));
+    await write(vault, privateNote, shared);
+    const { findLocalBinding } = await loadWiki("wiki-briefs");
+    assert.equal(findLocalBinding(shared, "Target Repository", "alpha", null, "team/alpha"), repo);
+    assert.equal(JSON.parse(invoke("env-probe", "--json")).projects[1].repository_root, repo);
+    assert.match(invoke("reconcile", "--json"), /"pending": false/);
+    assert.equal(JSON.parse(plan()).topSingle?.changeId, id);
+    assert.equal(await read(vault, privateNote), shared);
     const binding = { ...original[0] };
     delete binding.openspec_store_root;
     const setBinding = entry => write(vault, privateNote, local.replace(JSON.stringify(original), JSON.stringify([entry])));

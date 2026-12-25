@@ -158,7 +158,7 @@ export function mainHealthChecks(root, bindings, options) {
 
 export function doctor(root, options = {}) {
   const report = localDoctor(root, options);
-  if (options.online) {
+  if (options.online && !report.invalidProject) {
     const local = localWikiBindings(root);
     report.checks.push(...mainHealthChecks(root, local ? readBindings(local) : [], options));
     report.ok &&= report.checks.every((check) => check.status !== "fail");
@@ -173,7 +173,7 @@ import { heartbeat, observationArgs, validateObservationArgs } from "./wiki-hear
 import { runIssueIntake } from "./wiki-issue-intake.mjs";
 export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./lib.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
-import { inspectRelationshipHealth, resolveStore } from "./scaffold-paths.mjs";
+import { diagnoseBindings, inspectRelationshipHealth, resolveStore } from "./scaffold-paths.mjs";
 import { adoptVault, addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
 
 import {
@@ -509,7 +509,7 @@ export function reconcile(root, options = {}) {
   root = wikiInventory.root;
   const local = localWikiBindings(root, wikiInventory);
   const hasLocal = Boolean(local);
-  const bindings = hasLocal ? readBindings(local) : [];
+  const { bindings, invalidProjects } = hasLocal ? diagnoseBindings(local) : { bindings: [], invalidProjects: [] };
   const projects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
     const profile = existsSync(file) && parseFrontmatter(readText(file)).data;
@@ -545,7 +545,12 @@ export function reconcile(root, options = {}) {
   let pending = unresolvedSelection;
   let online = options.online && projects.length ? "verified" : "incomplete";
 
-  const health = mainHealthChecks(root, bindings, { ...options, owner });
+  if (invalidProjects.length) {
+    drift = pending = true;
+    online = "incomplete";
+    for (const project of invalidProjects) messages.push(`${project} checkout unavailable (invalid binding)`);
+  }
+  const health = invalidProjects.length ? [] : mainHealthChecks(root, bindings, { ...options, owner });
   for (const check of health) {
     messages.push(check.name + ": " + check.message);
     if (check.status === "fail") drift = true;
@@ -554,6 +559,7 @@ export function reconcile(root, options = {}) {
   if (!projects.length && health.some((check) => check.status === "ok")) online = "verified";
   const runtime = Object.create(null);
   for (const project of projects) {
+    if (invalidProjects.includes(project)) continue;
     const shared = inventory.get(project);
     const active = shared.filter(selected);
     for (const { data } of active) {
@@ -595,7 +601,6 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   const totalProjects = allRepoProjects.length;
   const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
   const repo = projectRepository(profile, project);
-  const repoRoot = findLocalBinding(local, "Target Repository", project, totalProjects === 1 ? "$REPO_ROOT" : null, repo);
   const explicitWorktrees = findLocalWorktreeBindings(local, project, totalProjects === 1, allRepoProjects);
   const { active, shared, scoped } = options;
   const messages = [];
@@ -605,6 +610,7 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
   let primaryBranch = "main";
   let verifiedCheckout = false;
   const binding = options.bindings.find((entry) => entry.project_key === project);
+  const repoRoot = binding?.repository_root;
   const host = binding?.repository_host ?? "github.com";
 
   const checkout = repoRoot ? boundRepositoryState(repoRoot, repo, host) : "unconfigured in _meta/local.md";

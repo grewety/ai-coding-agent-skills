@@ -875,7 +875,7 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
     const installed = new Set([orca, herdr, ...(windows ? ["git.exe", "codex.cmd", "claude.exe", "herdr.exe"] :
       ["git", "codex", "claude", "omp", "mastracode"])]);
     const project = (key, root) => ({ project_key: key, project_path: "projects/" + key,
-      repository: "fixture/" + key, repository_root: root });
+      repository: "fixture/" + key, ["repository_root_" + platform]: root });
     const localPath = paths.join(vault, privateNote);
     const bindings = JSON.stringify([project("app", repo), project("managed", managed), project("other", other)]);
     const configRoot = paths.join(home, "config-override");
@@ -1311,7 +1311,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.33.3");
+  assert.equal(upgraded.recorded.skill_version, "1.33.4");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -1589,6 +1589,38 @@ fixtureTest("project registration rejects nested verified roots and allows sibli
 });
 
 fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindings", async (t) => {
+  await t.test("private roots select platform overrides independently and reject ambiguous paths", async t => {
+    const { readBindings } = await loadWiki("scaffold");
+    const identity = { project_key: "app", project_path: "projects/app", repository: "team/app" };
+    const note = fields => "---\nprojects: " + JSON.stringify([{ ...identity, ...fields }]) + "\n---";
+    const resolve = (fields, platform = "linux") => readBindings(note(fields), undefined, platform)[0];
+    const roots = { repository_root_win32: "C:\\work\\app", repository_root_linux: "/work/app",
+      repository_root_darwin: "/Volumes/work/app", openspec_store_root_win32: "D:\\fixture\\store",
+      openspec_store_root: "/store" };
+    for (const platform of ["win32", "linux", "darwin"]) {
+      const row = resolve(roots, platform);
+      assert.equal(row.repository_root, roots["repository_root_" + platform]);
+      assert.equal(row.openspec_store_root, platform === "win32" ? "D:\\fixture\\store" : "/store");
+    }
+    assert.equal(resolve({ repository_root: "/default", repository_root_win32: "C:\\fixture\\app" }).repository_root, "/default");
+    assert.throws(() => resolve({ repository_root_win32: "C:\\fixture\\app" }), /repository_root.*linux/);
+    for (const bad of [{ repository_root_bsd: "/repo" }, { openspec_store_root_mac: "/store" },
+      { repository_root_win32: false }, { openspec_store_root_darwin: 1 }, { repository_root_linux: "C:\\fixture\\app" },
+      { repository_root_linux: "/work/../app" }, { openspec_store_root_linux: "relative" }]) {
+      assert.throws(() => resolve({ ...roots, ...bad }));
+    }
+    assert.throws(() => resolve({ ...roots, repository_root_win32: "/app" }, "win32"));
+    const yaml = "---\nprojects:\n  - project_key: app\n    project_path: projects/app\n    repository: team/app\n" +
+      "    repository_root_linux: /work/app\n    repository_root_win32: 'C:\\work\\app'\n";
+    assert.equal(readBindings(yaml + "---", undefined, "linux")[0].repository_root, "/work/app");
+    for (const extra of ["repository_root_linux: /other", "openspec_store_root_darwin: true", "repository_root_darwin: 42"]) {
+      assert.throws(() => readBindings(yaml + "    " + extra + "\n---", undefined, "linux"));
+    }
+    const { root, repo } = await repoPair(t);
+    const link = path.join(root, "linked");
+    await symlink(repo, link, process.platform === "win32" ? "junction" : "dir");
+    assert.throws(() => resolve({ ["repository_root_" + process.platform]: link }, process.platform), /link/i);
+  });
   await t.test("brief bindings respect project scope and reject ambiguous worktrees", async () => {
     const cli = await loadWiki("wiki");
     const briefs = await loadWiki("wiki-briefs");
@@ -1634,10 +1666,31 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
     assert.throws(() => readBindings(binding.replace("    repository_root:", `    repository_host: ${host}\n    repository_root:`)), /Invalid private binding scalar/);
   }
   assert.throws(() => readBindings(binding.replace("    project_path:", "    project_key: duplicate\n    project_path:")), /Duplicate/);
-  const annotated = binding.replace("  - repository: team/alpha\n    project_key: alpha", "  - project_key: alpha\n    repository: team/alpha") + "\nPrivate notes must survive.\n";
+  const foreign = process.platform === "win32" ? "linux" : "win32";
+  const otherRoot = foreign === "linux" ? "/fixture/app" : "C:\\fixture\\app";
+  const annotated = binding.replace("    repository_root:", `    repository_root_${foreign}: '${otherRoot}'\n    repository_root_${process.platform}:`)
+    .replace("  - repository: team/alpha\n    project_key: alpha", "  - project_key: alpha\n    repository: team/alpha") + "\nPrivate notes must survive.\n";
   await write(vault, "_meta/local.md", annotated);
   assert.deepEqual(addProject(vault, { ...options, confirm: true }).changes, []);
   assert.equal(await read(vault, "_meta/local.md"), annotated);
+  await t.test("store registration scopes new paths to the active platform on shared rows", async () => {
+    const store = path.join(root, "store");
+    await mkdir(path.join(store, ".openspec-store"), { recursive: true });
+    await write(store, ".openspec-store/store.yaml", "version: 1\nid: alpha\n");
+    for (const note of [binding, annotated]) {
+      await write(vault, privateNote, note);
+      await registerProject(root, vault, () => addProject(vault, { ...options, openspecStoreRoot: store, confirm: true }));
+      const saved = await read(vault, privateNote);
+      assert.equal(readBindings(saved)[0].openspec_store_root, store);
+      if (note === binding) assert.match(saved, /"openspec_store_root":/);
+      else {
+        const [other] = readBindings(saved, undefined, foreign);
+        assert.equal(other.repository_root, otherRoot);
+        assert.ok(!Object.hasOwn(other, "openspec_store_root"));
+      }
+    }
+    await write(vault, privateNote, annotated);
+  });
   assert.equal(await read(vault, "projects/alpha/TRAIN.md"), train);
   const beta = path.join(root, "beta$$$&");
   await mkdir(beta); run("git", ["init", "-qb", "main", beta]);
@@ -1645,12 +1698,45 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
   gitIn(beta, "remote", "add", "origin", "https://github.com/team/beta.git");
   await registerProject(root, vault, () => addProject(vault, { project: "beta", repository: "team/beta", repositoryRoot: beta, confirm: true }));
   assert.equal(readBindings(await read(vault, "_meta/local.md")).find((item) => item.project_key === "beta").repository_root, beta);
+  const [declared] = JSON.parse((await read(vault, privateNote)).split("\n")[1].slice("projects: ".length));
+  assert.equal(declared["repository_root_" + foreign], otherRoot);
+  assert.equal(declared["repository_root_" + process.platform], repo);
+  assert.ok(!Object.hasOwn(declared, "repository_root"));
   assert.ok((await read(vault, "_meta/local.md")).endsWith("\n\n# Private bindings\n\nPrivate notes must survive.\n"));
   const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault]);
   assert.match(invoke("doctor"), /local:alpha:repo.*valid git checkout/);
   gitIn(vault, "add", "--all");
   commitFixture(vault);
   assert.doesNotThrow(() => invoke("reconcile"));
+  await t.test("diagnostics isolate unsafe and foreign roots while checking healthy projects", async () => {
+    const { doctor, reconcile } = await loadWiki("wiki");
+    const { envProbe } = await loadWiki("wiki-env-probe");
+    const original = await read(vault, privateNote);
+    const link = path.join(root, "alpha-link");
+    await symlink(repo, link, process.platform === "win32" ? "junction" : "dir");
+    try {
+      for (const invalid of [link, otherRoot]) {
+        const note = original.replace(JSON.stringify(repo), JSON.stringify(invalid));
+        await write(vault, privateNote, note);
+        assert.throws(() => readBindings(note), { invalidProject: "alpha" });
+        const { checks } = doctor(vault);
+        assert.ok(checks.some(c => c.name === "local:alpha:repo" && c.status === "fail"));
+        assert.ok(checks.some(c => c.name === "local:beta:repo" && c.status === "ok"));
+        const result = reconcile(vault);
+        assert.ok(result.drift && result.pending);
+        assert.ok(result.messages.includes("alpha checkout unavailable (invalid binding)"));
+        assert.match(result.messages.join(), /reconcile ok \(beta /);
+        const report = envProbe(vault, { command: (file, args, opts) =>
+          args.includes("-C") ? childProcess.spawnSync(file, args, opts) : {} });
+        assert.deepEqual(report.localConfig.invalidProjects, ["alpha"]);
+        assert.equal(report.localConfig.projectCount, 2);
+        assert.ok(report.verification.pendingActions.includes("alpha checkout unavailable (invalid binding)"));
+        assert.deepEqual(report.projects.map(p => p.project_key), ["wiki", "beta"]);
+      }
+    } finally {
+      await write(vault, privateNote, original);
+    }
+  });
   assert.throws(() => invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now"), /Later or Parked/);
   const id = await seedExistingBrief(vault, "alpha", "one", "One");
   const other = await seedExistingBrief(vault, "alpha", "two", "Two");
