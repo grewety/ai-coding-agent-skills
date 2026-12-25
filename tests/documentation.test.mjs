@@ -15,6 +15,51 @@ import { execFixtureSync } from "./test-shards.mjs";
 import "./harness-manifests.mjs";
 import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
+test("milestone hints stay advisory and onboarding shows the same immediate choices", async () => {
+  const source = file => readFile(new URL("../" + file, import.meta.url), "utf8");
+  const guardrails = text => {
+    assert.match(text, /completed milestone/);
+    assert.match(text, /Q&A, code reading and debugging/);
+    assert.match(text, /one (?:advisory )?line.*1–2/);
+    assert.match(text, /why/);
+    assert.match(text, /advisory/);
+    assert.match(text, /Never auto-invoke a skill or infer Git, GitHub, spend or dispatch authority/);
+  };
+  const implementation = ["openspec-next", "openspec-delivery", "autonomous-implementation-review", "brief-ship"];
+  for (const [skill, transitions] of [
+    ["delivery-operations/wiki-delivery-sync", ["brief-new", "capability-wireframes", "brief-move --lane next", "wave-train", "openspec-next", "brief-ship", "wiki.mjs wave-plan"]],
+    ["delivery-operations/release-train-supervisor", ["wiki-delivery-sync", "brief-new", "wave-recap"]],
+    ["software-development/capability-wireframes", ["openspec-propose", "openspec-delivery", "wiki-delivery-sync"]],
+    ["software-development/openspec-delivery", implementation],
+    ["software-development/openspec-next", implementation],
+    ["autonomous-ai-agents/autonomous-implementation-review", ["zero-finding", "git-commit-message", "openspec-delivery", "archive"]],
+  ]) {
+    const skillText = await source("skills/" + skill + "/SKILL.md");
+    const block = skillText.split("## Next-step hints\n")[1]?.split("\n## ")[0].trim();
+    assert.ok(block, skill);
+    assert.ok(block.split("\n").length <= 5, skill);
+    guardrails(block);
+    for (const term of transitions) assert.ok(block.includes(term), skill + " missing " + term);
+  }
+  assert.doesNotMatch(await source("skills/software-development/git-commit-message/SKILL.md"), /## Next-step hints/);
+  const supervisor = await source("skills/delivery-operations/release-train-supervisor/SKILL.md");
+  for (const prefix of ["/", "$"]) assert.ok(supervisor.includes(prefix + "release-train-supervisor next [<project>]"));
+  assert.match(supervisor, /Never claim or renew leases, write files, change lanes, launch Drivers or switch to automatic continuation/);
+  assert.match(supervisor, /Where you are & how to continue/);
+  const hint = "[next [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]";
+  assert.ok(supervisor.includes(`argument-hint: "${hint}"`));
+  for (const term of ["hot.md", "briefs/{now,next,later,parked}/", "wiki.mjs reconcile", "wiki.mjs wave-plan --readiness-lint --json"]) {
+    assert.ok(supervisor.includes(term), term);
+  }
+  const guide = async file => (await source(file)).split("## Stage to skill\n")[1]?.split("\n## ")[0];
+  const table = await guide("docs/getting-started.md");
+  assert.match(table, /\| Stage \| Skill \| When \/ Why \|/);
+  assert.equal(table.match(/^\| /gm).length, 9);
+  guardrails(table);
+  assert.equal(await guide("docs-lab/start/overview.md"), table);
+  assert.match(await source("docs-lab/start/quickstart.md"), /overview\.md#stage-to-skill/);
+});
+
 test("Hermes URL installs exclude the multi-file Explore package", async () => {
   const guide = await readFile(new URL("../docs/openspec-installation.md", import.meta.url), "utf8");
   const names = key => guide.match(new RegExp("^" + key + "='([^']+)'", "m"))[1].split(" ");
@@ -637,8 +682,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.41\.6/);
-      assert.match(source, /Supervisor is 1\.25\.2/);
+      assert.match(source, /1\.42\.0/);
+      assert.match(source, /Supervisor is 1\.26\.0/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

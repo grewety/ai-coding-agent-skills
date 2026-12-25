@@ -63,9 +63,9 @@ test("well-known build publishes every skill and all advertised files", async ()
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
-      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.29.5");
-      if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.5");
-      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.30");
+      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.29.6");
+      if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.6");
+      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.38.31");
       if (skill.name === "autonomous-implementation-review") assert.ok(source.length <= limits.reviewerDistributionMaxChars, `SKILL.md is ${source.length} characters`);
       const category = categoryBySkillName[skill.name] ?? "software-development";
       for (const file of skill.files) {
@@ -79,7 +79,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.25.2");
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.26.0");
     assert.equal(supervisor.files.length, 28);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
@@ -114,7 +114,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.33.5");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.34.0");
     assert.deepEqual([...wiki.files].sort(), [
       "SKILL.md",
       "assets/pre-commit",

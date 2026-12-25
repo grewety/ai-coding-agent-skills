@@ -76,11 +76,13 @@ See [host-specific requests](docs/standalone-orchestration.md) for Codex and mar
 | `intent-driven-testing` | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Extract executable scenarios from specifications. |
 | `intent-driven-testing` | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Build one tested behavior at a time. |
 
-For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), set `merge_authority: external` and `upstream_repository`. Move reviewed PRs from Now to `briefs/contributed/` while maintainers decide. Only verified shipment releases dependencies. OpenSpec Delivery 1.29.5 in `openspec-development` 1.29.5 supports `--integration-mode external-upstream` with a separate store for [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions).
+For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), set `merge_authority: external` and `upstream_repository`. Move reviewed PRs from Now to `briefs/contributed/` while maintainers decide. Only verified shipment releases dependencies. OpenSpec Delivery 1.29.6 in `openspec-development` 1.29.6 supports `--integration-mode external-upstream` with a separate store for [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions).
 
 For [private evidence snapshots](docs/delivery-operations.md#external-contribution-evidence), preview issues by default and opt into inbound PRs explicitly.
 
-The `delivery-operations` bundle is 1.41.6, wiki sync is 1.33.5, and Supervisor is 1.25.2. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+Returning to a vault? Use `release-train-supervisor next [<project>]` for a read-only summary or consult the [stage-to-skill guide](docs/getting-started.md#stage-to-skill).
+
+The `delivery-operations` bundle is 1.42.0, wiki sync is 1.34.0, and Supervisor is 1.26.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
 [Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) requires a separately signed single-use grant and a qualified Linux host. Ordinary intake never runs contributed code.
 

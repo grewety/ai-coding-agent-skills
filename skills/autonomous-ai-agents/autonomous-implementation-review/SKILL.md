@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.38.30
+version: 0.38.31
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -58,11 +58,8 @@ The orchestrator alone decides continuation. The orchestrator does not edit work
 ## Preconditions and roles
 
 - Read contract, change, checkout, gates and authority. A planning-only request stops after proposal/spec/design/tasks.
-- The isolated Driver owns source, tests, docs, Git and `tasks.md`. The Reviewer is fresh, read-only and separate. Preserve earlier frozen role bindings.
-- Exclusive runtime needs a pinned, qualified [`codex` or `agy` binding](references/terminal-adapters.md#packaged-implementer-command).
-- Use a qualified terminal adapter (`hermes`, `claude-code`, `codex`, `grok-build`). See `references/terminal-adapters.md#openspec`.
-- Enforce session, provider and model independence. Sub-workers must not edit `tasks.md`. No implicit consent, `delegate_task`, subagent, or multiplexer fallback.
-- Select sessions by model key under [session preconditions](references/worker-handoff.md#session-preconditions).
+- Follow [session preconditions](references/worker-handoff.md#session-preconditions) for Driver ownership, independent read-only review, runtime pins and model keys. Sub-workers must not edit `tasks.md`.
+- Use a qualified terminal adapter per `references/terminal-adapters.md#openspec`.
 
 ## Goal and repository truth
 
@@ -101,3 +98,9 @@ Keep identity, budget, review, native-input gates and legacy approvals under `re
 ## Verification
 
 Preserve conflicting changes. Run targeted tests, the full suite and exact candidate review.
+
+## Next-step hints
+
+Only at a completed milestone, offer one advisory line with 1–2 skill names and why each fits. Skip Q&A, code reading and debugging.
+Never auto-invoke a skill or infer Git, GitHub, spend or dispatch authority from a hint.
+- After a zero-finding verdict, suggest `git-commit-message` to preview a batch or `openspec-delivery` to check the finish or archive gate.

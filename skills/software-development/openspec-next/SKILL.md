@@ -1,7 +1,7 @@
 ---
 name: openspec-next
 description: Inspect or advance an approved OpenSpec goal or task group.
-version: 0.11.5
+version: 0.11.6
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -156,3 +156,10 @@ In inspect mode report no mutations. In execution mode preserve uncompleted work
 keep `tasks.md` as the sole task authority and stop at the authorized boundary.
 
 For parent-selected charter-v1 convergence, follow delivery policy and the bounded operator procedure in `autonomous-implementation-review/references/worker-handoff.md`; stop at a decision card when its limits or authority require it. Readiness is not freeze, approval, execution or remote authority.
+
+## Next-step hints
+
+Only at a completed milestone, offer one advisory line with 1–2 skill names and why each fits. Skip Q&A, code reading and debugging.
+Never auto-invoke a skill or infer Git, GitHub, spend or dispatch authority from a hint.
+- After proposal or spec approval, suggest `openspec-next` to resolve implementation scope, `openspec-delivery` to implement a named change, or `autonomous-implementation-review` for independent review.
+- After verified wiki-coordinated closeout, suggest `wiki-delivery-sync` to record shipment with `brief-ship`.

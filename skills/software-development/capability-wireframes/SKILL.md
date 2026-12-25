@@ -1,7 +1,7 @@
 ---
 name: capability-wireframes
 description: Use when a human-facing surface needs a stable visual review.
-version: 1.5.1
+version: 1.5.2
 author: AI Software Blueprint
 license: MIT
 metadata:
@@ -111,3 +111,9 @@ proposal files into the product directory.
   changes what a person can safely do.
 - Hand-editing generated HTML or PNG, or maintaining a second inventory beside
   the manifest.
+
+## Next-step hints
+
+Only at a completed milestone, offer one advisory line with 1–2 skill names and why each fits. Skip Q&A, code reading and debugging.
+Never auto-invoke a skill or infer Git, GitHub, spend or dispatch authority from a hint.
+- After wireframe approval, suggest `openspec-propose` for a new plan, `openspec-delivery` for a named change or `wiki-delivery-sync` to promote a ready brief.

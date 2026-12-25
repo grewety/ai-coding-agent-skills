@@ -6,6 +6,18 @@ import { checkVault } from "./wiki-check.mjs";
 const gitScoped = (root, args, options) => git(root, ["--literal-pathspecs", ...args], options);
 const revision = (root) => git(root, ["rev-parse", "--verify", "HEAD"]).stdout.trim();
 
+export function briefResult(project, changeId, lane) {
+  const hints = {
+    later: "capability-wireframes for a human-facing UI, or wiki-delivery-sync brief-move --lane next when ready.",
+    next: "wiki-delivery-sync with wiki.mjs wave-plan --readiness-lint to inspect the queue.",
+    now: `openspec-delivery ${changeId} to check the active change and its grants.`,
+    parked: "wiki-delivery-sync to review why this brief is parked before resuming.",
+    contributed: "release-train-supervisor to monitor upstream feedback before closeout.",
+    shipped: "wiki-delivery-sync with wiki.mjs wave-plan to inspect the next wave.",
+  };
+  return { project, change_id: changeId, lane, nextHint: hints[lane] };
+}
+
 export function prepareTransition(root, values, files, defaultMessage, source, claimFixture) {
   if (!values.commitTransition) return null;
   if (!sameNativePath(gitAbsolutePath(root, "--show-toplevel"), root)) throw new Error("Select the wiki Git root");

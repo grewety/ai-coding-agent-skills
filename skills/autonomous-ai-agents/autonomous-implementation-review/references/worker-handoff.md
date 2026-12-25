@@ -333,6 +333,11 @@ Use focused `apply_patch` edits and bounded test output. Run affected suites wit
 
 ## Session preconditions
 
+- The isolated Driver owns source, tests, docs, Git and `tasks.md`. The Reviewer is fresh, read-only and separate. Preserve earlier frozen role bindings.
+- Exclusive runtime needs a pinned, qualified [`codex` or `agy` binding](terminal-adapters.md#packaged-implementer-command).
+- Use a qualified terminal adapter (`hermes`, `claude-code`, `codex`, `grok-build`). See `terminal-adapters.md#openspec`.
+- Enforce session, provider and model independence. Sub-workers must not edit `tasks.md`. No implicit consent, `delegate_task`, subagent, or multiplexer fallback.
+
 Use model keys as session selectors. Preserve global configuration, isolate writers, and set finite budgets. Keep secrets and destructive tasks out of worker assignments. Compare the installed version once and update profiles separately. Reuse evidence and stop discovery once authority, ownership and gates resolve.
 
 ## Worker launch and settlement

@@ -120,7 +120,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.33.5");
+    assert.equal(recorded?.skill_version, "1.34.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -564,8 +564,32 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
 
   const loadTrain = () => import(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
 
-  test("short Wave-Train requests require explicit entry and reject ambiguous bounds", async () => {
-    const { parseWaveTrainRequest } = await loadTrain();
+  test("short Wave-Train requests require explicit entry and reject ambiguous bounds", async (t) => {
+    const { parseWaveTrainRequest, parseSupervisorRequest } = await loadTrain();
+    await t.test("next validates the project without creating records or selecting a train", async t => {
+      const cwd = await scratch(t);
+      await write(cwd, "hot.md", "Keep this handover unchanged.\n");
+      const before = await snapshotFiles(cwd);
+      const script = fileURLToPath(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
+      const validate = (...args) => run(process.execPath, [script, ...args], {
+        cwd, env: { ...process.env, RECORDS_ROOT: cwd },
+      });
+      for (const project of [null, "alpha-2"]) {
+        const args = project ? ["next", project] : ["next"];
+        const expected = { command: "next", project, readOnly: true };
+        assert.deepEqual(parseSupervisorRequest(args), expected);
+        assert.deepEqual(JSON.parse(validate(...args)), expected);
+        assert.throws(() => parseWaveTrainRequest(args), /explicit wave-train/);
+      }
+      for (const tokens of [["alpha", "beta"], ["alpha", "max-waves=1"], ["--help"], ["auto-promote=true"],
+        ["../alpha"], ["Alpha"], [""], ["a b"], ["a\n"], ["alpha-"], ["a--b"], ["a".repeat(101)]]) {
+        assert.throws(() => validate("next", ...tokens),
+          error => error.status === 1 && error.stdout === "" && /Usage: next \[<project>\]/.test(error.stderr));
+      }
+      assert.throws(() => parseSupervisorRequest(["next", null]), /Usage: next/);
+      assert.deepEqual(await readdir(cwd), ["hot.md"]);
+      assert.deepEqual(await snapshotFiles(cwd), before);
+    });
     const defaults = { project: null, max_waves: 3, max_wall_hours: 6, pause_file: "wave-train.pause",
       auto_promote_loop_improvements: true };
     assert.deepEqual(parseWaveTrainRequest(["wave-train"]), defaults);

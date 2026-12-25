@@ -330,7 +330,7 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
       return;
     }
     if (command === "brief-new") {
-      return console.log(withLock(root, () => briefNew(root, values)));
+      return print(withLock(root, () => briefNew(root, values)), id => id);
     }
     if (command === "brief-claim") {
       if (positionals.length !== 2) throw new Error("Select one brief-claim action");
@@ -350,9 +350,11 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     }
     if (command === "brief-move" || command === "brief-ship") {
       const transition = command === "brief-move" ? briefMove : briefShip;
-      if (values["dry-run"]) return console.log(transition(root, values, { dryRun: true }));
-      withLock(root, () => transition(root, values));
-      return console.log(`${command} ok`);
+      const preview = values["dry-run"];
+      const result = preview ? transition(root, values, { dryRun: true }) : withLock(root, () => transition(root, values));
+      if (!values.json) return console.log(preview ? result : `${command} ok`);
+      // Previews and same-lane moves have no completed transition.
+      return print(typeof result === "string" ? { message: result, nextHint: null } : result);
     }
     if (command === "log-new") {
       return console.log(withLock(root, () => logNew(root, values)));
