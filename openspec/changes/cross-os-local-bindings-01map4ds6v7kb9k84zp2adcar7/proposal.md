@@ -2,7 +2,7 @@
 metadata_version: 1
 artifact: proposal
 change: cross-os-local-bindings-01map4ds6v7kb9k84zp2adcar7
-github_issue: null
+github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/1003
 ---
 
 # Proposal
