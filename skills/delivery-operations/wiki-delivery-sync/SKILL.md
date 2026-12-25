@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.36.0
+version: 1.37.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -47,6 +47,9 @@ For approved ownerless items, preview each command with `--project <name> --chan
 
 When `PROJECT.md` sets `brief_review_gate: required`, review the brief against any `brief_review_rubric` before Next or Now.
 Use read-only `brief-review-hash` and record approval separately per `docs/delivery-operations.md` (Optional brief review).
+
+See `docs/delivery-operations.md` (Custom review gates) for `custom_review_gates`, brief `review_gates` and evidence examples.
+Pass `wave-plan --json` matches to reviewers. Never execute Markdown. Verify exact-head records at shipment and recap recurring findings.
 
 Single operators can create, move and ship ownerless briefs with local revision
 checks when no roster, claim configuration or ledger refs exist. GitHub hosting

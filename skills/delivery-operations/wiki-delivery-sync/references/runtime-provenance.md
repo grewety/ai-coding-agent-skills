@@ -36,6 +36,10 @@ The 1.16.0 inventory adds `scripts/wiki-issue-intake.mjs`. A wiki with the
 pre-intake ownership inventory can preview the additional module and the
 updated runtime and manifest together.
 
+The 1.37.0 starter extracts the shared parser into scripts/wiki-markdown.mjs.
+A complete 1.36.0 inventory upgrades through the normal runtime preview. Resolve
+any unowned file at the new path before confirming replacement.
+
 The 1.36.0 starter adds `scripts/wiki-review-gates.mjs` to the complete 1.35.0
 runtime. Review `brief-review` findings during the upgrade preview. Keep
 the project policy and local rubric with user-owned notes.

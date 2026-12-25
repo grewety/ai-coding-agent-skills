@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, symlink } from "node:fs/promises";
+import { mkdir, readdir, rename, symlink } from "node:fs/promises";
+import { stringify } from "yaml";
 import path from "node:path";
 import { fixtureTest } from "./test-shards.mjs";
 import {
@@ -289,4 +290,217 @@ fixtureTest("wave planning, audit and wiki-check agree on Next review and check 
   assert.ok(findings().some(item => item.message.includes("brief_review_missing")));
   await configure("brief_review_gate: none");
   assert.deepEqual(findings(), []);
+});
+
+const gate = { id: "visual-check", phase: "pre_finish", trigger: "always", mode: "evidence_only", required: true };
+const definition = (...gates) => stringify({ custom_review_gates: gates }).trimEnd();
+const head = "b".repeat(40);
+const pass = {
+  gate_id: gate.id, phase: gate.phase, head_sha: head, status: "pass", reviewed_by: "maintainer",
+  reviewed_at: "2024-02-29", evidence_ref: "reports/ui", findings_count: 0, findings_summary: "",
+};
+const waived = { ...pass, status: "waived", waiver_reason: "Operator approved a documented exception" };
+const failure = { ...pass, status: "fail", findings_count: 2, findings_summary: "Layout | mismatch" };
+
+async function evidenceStore(root, id = exampleId) {
+  const relative = "changes/" + id;
+  await mkdir(path.join(root, relative), { recursive: true });
+  const file = relative + "/review-gates.json";
+  return { file, record: attempts => write(root, file, JSON.stringify(attempts)) };
+}
+
+fixtureTest("custom review gates default off, count rubric links and validate YAML policy without running descriptors", async t => {
+  const { root, vault, configure } = await setup(t);
+  const { checkVault } = await loadWiki("wiki-check");
+  const { customReviewPolicy } = await loadWiki("wiki-review-gates");
+  const policy = () => customReviewPolicy(vault, "wiki");
+  const clean = () => assert.deepEqual(checkVault(vault), []);
+  clean();
+  assert.deepEqual(policy(), []);
+  await configure("custom_review_gates: []");
+  clean();
+  await write(vault, rubric, "# Local checklist\n");
+  const command = { ...gate, id: "api", mode: "command", command: "exit 1", trusted_sha256: "a".repeat(64) };
+  await configure(definition({ ...gate, rubric }, command));
+  clean();
+  assert.equal(policy()[1].command, "exit 1");
+  assert.equal(run(process.execPath, [path.join(vault, "scripts/wiki-check.mjs"), "--root", vault, "--strict"]),
+    "wiki-check ok");
+  await configure("custom_review_gates: " + JSON.stringify([{ ...gate, rubric }]));
+  clean();
+  const external = path.join(root, "external");
+  await mkdir(external);
+  await write(external, "item.md", "# Secret\n");
+  await symlink(external, path.join(vault, "redirect"), process.platform === "win32" ? "junction" : "dir");
+  await write(vault, "unsafe\u200b.md", "# Hidden\n");
+  const unsafe = ["not-found.md", "redirect/item.md", "../external/item.md", "projects/../" + rubric,
+    "projects\\wiki\\checklist.md", ".git/config.md", "projects/.Git/readme.md", "_meta/local.md",
+    "unsafe\u200b.md", "README.txt", path.join(vault, rubric)];
+  const invalid = [{ id: "Bad" }, { id: "bad--id" }, { required: "true" }, { required: 1 }, { extra: true },
+    { phase: "early" }, { mode: "other" }, { trigger: "sometimes" }, { trigger: "paths:../src" },
+    { trigger: "paths:" }, { trigger: "brief_tag:foo," }, { mode: "skill" }, { mode: "skill", skill: "../foo" },
+    { mode: "command", command: "untrusted" }, { ...command, trusted_sha256: "bad" }, { ...command, command: "" },
+    { command: "unexpected" }, ...unsafe.map(rubric => ({ rubric }))];
+  for (const fields of [definition(gate, { ...gate }), definition(gate) + "\n    id: another",
+    "custom_review_gates: always", ...invalid.map(fields => definition({ ...gate, ...fields }))]) {
+    await configure(fields);
+    assert.throws(policy, undefined, fields);
+    assert.ok(checkVault(vault).some(item => item.severity === "fail" && item.file === profile), fields);
+  }
+});
+
+fixtureTest("wave-plan publishes the union of automatic and opt-in gates and blocks unknown IDs", async t => {
+  const { vault, configure, cli, put } = await setup(t);
+  const { checkVault } = await loadWiki("wiki-check");
+  const plan = () => {
+    gitIn(vault, "add", ".");
+    commitFixture(vault);
+    return JSON.parse(cli("wave-plan", "--json"));
+  };
+  await put("next");
+  assert.equal(plan().topSingle.customReviewGates, undefined);
+  const gates = [
+    { ...gate, rubric },
+    { ...gate, id: "ui", trigger: "paths:docs/**,src/**/*.mjs" },
+    { ...gate, id: "audit", trigger: "brief_tag:public,design", phase: "pre_plan" },
+    { ...gate, id: "api", trigger: "brief_tag:api", mode: "skill", skill: "api-contract" },
+    { ...gate, id: "perf", trigger: "opt_in", required: false, phase: "post_merge" },
+  ];
+  await write(vault, rubric, "# Checklist\n");
+  await configure(definition(...gates));
+  await put("next", { scope_paths: "src/one/two/file.mjs", tags: ["public"], labels: "api, other", review_gates: "perf" });
+  const result = plan();
+  assert.deepEqual(result.topSingle.customReviewGates, gates);
+  assert.deepEqual(result.recommendation.briefs[0].customReviewGates, gates);
+  await put("next", { scope_paths: "src/file.mjs" });
+  assert.deepEqual(plan().topSingle.customReviewGates, gates.slice(0, 2));
+  await put("next", { review_gates: "perf, api" });
+  assert.deepEqual(plan().topSingle.customReviewGates, [gates[0], gates[3], gates[4]]);
+  await put("next", { scope_paths: "src/" });
+  assert.deepEqual(plan().topSingle.customReviewGates, gates.slice(0, 2));
+  await put("next", { scope_paths: undefined });
+  assert.match(plan().excluded[0].blockers[0].detail, /scope_paths/);
+  await put("next", { review_gates: "missing" });
+  const blocked = plan();
+  assert.equal(blocked.topSingle, null);
+  assert.match(blocked.excluded[0].blockers[0].detail, /review_gates/);
+  assert.ok(checkVault(vault).some(item => item.rule === "custom-review-gates"));
+  await put("next", { review_gates: ["perf"] });
+  assert.ok(checkVault(vault).some(item => item.rule === "brief-scalar"));
+  await configure(definition(gate, { ...gate }));
+  assert.equal(plan().topSingle, null);
+});
+
+fixtureTest("only the latest well-formed review for the exact gate, phase and revision qualifies", async () => {
+  const { verifyReviewGates } = await loadWiki("wiki-review-gates");
+  const verify = (...records) => verifyReviewGates([gate], records, head);
+  verify(failure, pass);
+  verify(waived);
+  for (const invalid of [{ status: "waived" }, { status: "unknown" }, { reviewed_at: "2026-02-29" },
+    { reviewed_by: "\u200b" }, { head_sha: "abcdef0" }, { phase: "bad" }, { findings_count: -1 },
+    { findings_count: 0.1 }, { findings_summary: "unsafe\n" }, { evidence_ref: " " }, { evidence_ref: "a\u202eb" },
+    { duration_ms: -1 }, { rework_rounds: 1.5 }, { unknown: true }]) {
+    assert.throws(() => verify({ ...pass, ...invalid }, pass), /schema/);
+  }
+  for (const record of [failure, { ...pass, status: "skipped" }, { ...waived, head_sha: "c".repeat(40) }]) {
+    assert.throws(() => verify(pass, record), /did not pass|Stale/);
+  }
+  assert.throws(() => verify({ ...pass, phase: "pre_plan" }), /Missing/);
+  assert.throws(() => verifyReviewGates([gate], [pass], "a".repeat(40)), /Stale/);
+});
+
+fixtureTest("shipment refuses missing, linked, malformed or stale records and audits post-merge gates separately", async t => {
+  const { root, vault, configure, cli, put } = await setup(t);
+  const { checkVault } = await loadWiki("wiki-check");
+  const { file, record } = await evidenceStore(root);
+  const after = { ...gate, id: "smoke", phase: "post_merge" };
+  const before = { ...gate, id: "plan", phase: "pre_plan" };
+  await configure(definition(gate, before, after, { ...gate, id: "extra", trigger: "opt_in", required: false }));
+  await put("now", { review_gates: "extra" });
+  const ship = (...args) => cli("brief-ship", "--change-id", exampleId, "--summary", "Done",
+    "--shipped-commit", head, "--date", "2026-01-12", ...args);
+  const flags = ["--records-root", root];
+  assert.throws(() => ship(), /records-root/);
+  assert.throws(() => ship(...flags), /Missing required/);
+  await write(root, file, "invalid");
+  assert.throws(() => ship(...flags), /malformed/);
+  await record([{ ...pass, head_sha: "a".repeat(40) }]);
+  assert.throws(() => ship(...flags), /Stale/);
+  await record([pass]);
+  assert.throws(() => ship(...flags), /plan/);
+  const valid = [pass, { ...waived, gate_id: before.id, phase: before.phase }];
+  await record(valid);
+  if (process.platform !== "win32") {
+    await rename(path.join(root, file), path.join(root, "linked.json"));
+    await symlink(path.join(root, "linked.json"), path.join(root, file));
+    assert.throws(() => ship(...flags), /Unsafe/);
+    await rename(path.join(root, "linked.json"), path.join(root, file));
+  }
+  assert.match(ship(...flags, "--dry-run"), /dry-run/);
+  assert.equal(ship(...flags), "brief-ship ok");
+  const check = () => checkVault(vault, { recordsRoot: root }).filter(item => item.rule === "custom-review-gates");
+  assert.match(check()[0].message, /smoke/);
+  await record([...valid, { ...pass, gate_id: after.id, phase: after.phase }]);
+  assert.deepEqual(check(), []);
+  assert.equal(run(process.execPath, [path.join(vault, "scripts/wiki-check.mjs"), "--root", vault, "--strict", ...flags]),
+    "wiki-check ok");
+  await record([{ ...pass, head_sha: "c".repeat(40) }]);
+  assert.match(check()[0].message, /Stale/);
+});
+
+fixtureTest("wave-recap aggregates attempts, writes only on request and stops after clean reviews", async t => {
+  const { root, vault, configure, cli, put } = await setup(t);
+  const { record } = await evidenceStore(root);
+  await configure(definition(gate));
+  await put("now", { scope_specs: "none" });
+  await record([pass]);
+  cli("brief-ship", "--change-id", exampleId, "--summary", "Done", "--date", "2026-01-12",
+    "--shipped-commit", head, "--records-root", root);
+  const wave = async (wave_id, shipped_change_ids = [exampleId]) => {
+    const friction = JSON.stringify({ schema_version: 1, project: "wiki", wave_id, complete: true, events: [] });
+    await write(root, "events.json", friction);
+    await write(root, "wave.json", JSON.stringify({
+      schema_version: 1, project: "wiki", wave_id, date: "2026-01-12", state: "completed",
+      shipped_change_ids, friction_log: { source: "events.json", sha256: digest(friction) },
+    }));
+  };
+  const recap = (...args) => cli("wave-recap", "--wave-record", "wave.json", "--evidence-root", root,
+    "--records-root", root, ...args);
+  const drafts = async () => (await readdir(path.join(vault, "projects/wiki/briefs/later"))).filter(f => f.endsWith(".md"));
+  await wave("one");
+  await record([failure, pass]);
+  assert.deepEqual(JSON.parse(recap()).candidates, []);
+  await record([{ ...failure, rework_rounds: 2, duration_ms: 10 }, { ...pass, status: "skipped" },
+    { ...pass, findings_count: 1, findings_summary: "Small defect", duration_ms: 1.5 }, waived, pass]);
+  const before = await snapshotFiles(vault);
+  const preview = JSON.parse(recap("--json"));
+  const md = recap("--markdown");
+  assert.deepEqual(await snapshotFiles(vault), before);
+  const [row] = preview.review_gates;
+  assert.deepEqual({ ...row, evidence: undefined }, {
+    gate_id: gate.id, runs: 5, pass: 2, fail: 1, skipped: 1, waived: 1, actionable_runs: 2,
+    findings_count: 3, failure_reasons: [failure.findings_summary], duration_ms: 11.5, rework_rounds: 2, evidence: undefined,
+  });
+  assert.match(md, /visual-check \| 5 \| 2 \| 1 \| 1 \| 1 \| Layout &#124; mismatch/);
+  assert.equal(preview.candidates.length, 1);
+  assert.equal(preview.candidates[0].gate_id, gate.id);
+  recap("--write-recap");
+  assert.deepEqual(await drafts(), []);
+  assert.equal(await read(vault, "logs/wave-recaps/wiki/one.md"), md + "\n");
+  assert.deepEqual(JSON.parse(await read(vault, "logs/wave-recaps/wiki/one.json")), preview);
+  recap("--write-recap", "--write-briefs");
+  assert.deepEqual(await drafts(), [preview.candidates[0].change_id + ".md"]);
+  const nextId = exampleId.replace("pin-note", "new-feature");
+  const second = await evidenceStore(root, nextId);
+  const shipped = filename("shipped/2026-01");
+  await write(vault, shipped.replace(exampleId, nextId), (await read(vault, shipped)).replaceAll("pin-note", "new-feature"));
+  await wave("two", [nextId]);
+  await second.record([failure, pass]);
+  assert.equal(JSON.parse(recap()).candidates[0].gate_id, gate.id);
+  await wave("both", [exampleId, nextId]);
+  assert.equal(JSON.parse(recap()).review_gates[0].runs, 7);
+  await wave("clean", [nextId]);
+  await second.record([pass]);
+  assert.deepEqual(JSON.parse(recap("--write-briefs")).candidates, []);
+  assert.equal((await drafts()).length, 1);
 });

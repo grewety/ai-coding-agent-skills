@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.27.1
+version: 1.28.0
 ---
 
 # Supervise a release train
@@ -82,6 +82,8 @@ for advisory exact-head JSON. Pass the project's `--merge-authority operator|ext
 ## 1. Reconcile startup
 
 For `brief_review_gate: required`, hold promotion and dispatch until the reviewer checks any `brief_review_rubric` and records `brief_review_status: approved`, `brief_review_by`, `brief_review_at` and the current `brief_review_sha256`. Use read-only `brief-review-hash` and recheck after scope, title, dependency or body changes.
+
+Carry each brief’s `customReviewGates` and rubric paths from `wave-plan --json` into Driver and reviewer packets. Follow [custom reviews](references/wave-train.md#custom-reviews) at `pre_plan`, `pre_finish` and `post_merge`. Hold required reviews without current evidence.
 
 Before claim or dispatch, run wiki `doctor` and `wave-plan --readiness-lint`. Follow [OpenSpec admission](references/driver-safeguards.md#openspec-admission) for project minimums, skill drift and workset conflicts.
 

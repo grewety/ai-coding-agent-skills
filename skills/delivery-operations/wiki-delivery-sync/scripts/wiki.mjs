@@ -164,7 +164,7 @@ export function doctor(root, options = {}) {
 import { overlapCheck, renderOverlapCheck, verifyProjectClaims, requestGitHub } from "./wiki-overlap.mjs";
 import { planWave, renderRecap, renderView, renderWavePlan, runWaveCommand, watchClaim } from "./wiki-wave.mjs";
 export { DEFAULT_RECAP_MAX_CHARS, renderRecap } from "./wiki-wave.mjs";
-import { preparePitfallsPrune, auditWave, portfolioDigest, renderPortfolioDigest, writeWaveRecap } from "./wiki-wave-recap.mjs";
+import { auditWave, renderWaveRecap, portfolioDigest, renderPortfolioDigest, runWaveRecap } from "./wiki-wave-recap.mjs";
 import { heartbeat, observationArgs, validateObservationArgs } from "./wiki-heartbeat.mjs";
 import { runIssueIntake } from "./wiki-issue-intake.mjs";
 export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./lib.mjs";
@@ -285,7 +285,8 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     }
     if (values.report) throw new Error("--report requires env-probe");
     const root = ["doctor", "reconcile", "wave-plan"].includes(command) ? canonicalCheckoutRoot(selectedRoot) : selectedRoot;
-    requireCommand(supplied(["records-root"]), ["runtime-state", "view", "reconcile", "brief-new"], "--records-root requires runtime-state, view or reconcile, brief-new or issue-intake");
+    requireCommand(supplied(["records-root"]), ["runtime-state", "view", "reconcile", "brief-new", "brief-ship", "wave-recap"],
+      "--records-root requires a command that reads records");
     requireCommand(values.commit || supplied(["message"]), ["brief-new", "brief-move", "brief-ship", "log-new"],
       "--commit and --message require a durable brief or log transition");
     if (values.message !== undefined && !values.commit) throw new Error("--message requires --commit");
@@ -389,19 +390,8 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
       return runWaveCommand(root, command, values, positionals, optionNames, { wavePlan, auditWave });
     }
     if (command === "wave-recap") {
-      const supported = new Set(["project", "root", "json", "wave-record", "evidence-root",
-        "prune-pitfalls", "retrospective", "write-recap", "write-briefs", "all-specs", "findings"]);
-      if (positionals.length !== 1 || optionNames.some((name) => !supported.has(name))) {
-        throw new Error("Unsupported wave-recap argument. Use --help for usage.");
-      }
-      const prune = values["prune-pitfalls"] && preparePitfallsPrune(root);
-      const recap = auditWave(root, {
-        retrospective: values.retrospective, pitfallsContent: prune?.content,
-        allSpecs: values["all-specs"], findings: values.findings,
-        project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
-      });
-      writeWaveRecap(root, recap, { prune, writeRecap: values["write-recap"], writeBriefs: values["write-briefs"] });
-      return print(recap);
+      const recap = runWaveRecap(root, values, positionals, optionNames, recordsRoot());
+      return print(recap, values.markdown ? renderWaveRecap : undefined);
     }
     if (command === "overlap-check") {
       const extraIds = values.changes ? values.changes.split(/[\s,]+/).filter(Boolean) : [];

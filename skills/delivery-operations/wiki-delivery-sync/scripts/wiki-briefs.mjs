@@ -11,7 +11,9 @@ import { claimProjectConfigured, checkLaneCustody, requireIntakeOwner } from "./
 import { briefResult, briefTemplate, prepareTransition } from "./wiki-transition.mjs";
 import { manualKeys, manualEvidence, storeEvidence } from "./wiki-contribution-intake.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
-import { briefReviewPolicy, briefReviewProblem, reviewHint } from "./wiki-review-gates.mjs";
+import {
+  briefReviewPolicy, briefReviewProblem, reviewHint, checkShipmentGates, customReviewPolicy, resolveReviewGates,
+} from "./wiki-review-gates.mjs";
 
 function verifyCustody(root, values, owner, options) {
   if (owner !== undefined || claimProjectConfigured(root, values.project)) {
@@ -107,6 +109,7 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
   const target = mergeTarget(profile);
   if (lane === "next" || lane === "now") {
+    resolveReviewGates(customReviewPolicy(root, project, profile), { ...data, lane });
     const policy = briefReviewPolicy(root, project, profile);
     const problem = briefReviewProblem(policy, brief);
     if (problem) throw new Error(problem + ". " + reviewHint(policy));
@@ -158,12 +161,16 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   const date = requireDate(values.date ?? todayUtc());
   const source = locateActiveBrief(root, project, changeId);
   assertUnique(root, project, changeId, source);
-  const checkRevision = () => verifyLaneRevision(root, values);
   const original = fileSnapshot(source);
   const originalText = original.bytes.toString("utf8");
-  const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
   const identity = parseFrontmatter(originalText).data;
   if (identity.change_id !== changeId || identity.project !== project) throw new Error("Brief identity does not match selected project and change");
+  const checkRevision = () => {
+    verifyLaneRevision(root, values);
+    checkShipmentGates(root, project, identity, values);
+  };
+  const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
+  checkShipmentGates(root, project, identity, values);
   const target = contributionTarget(root, project);
   const lane = path.basename(path.dirname(source));
   validateContribution(identity, lane, target);
@@ -527,69 +534,7 @@ const KNOWN_ROOT_FILES = new Set([
   "AGENTS.md", "README.md", "GLOSSARY.md", "package.json", "hot.md", "index.md", "log.md",
 ]);
 
-export function readGoalContract(text) {
-  let fence = null;
-  let contract = null;
-  for (const line of text.split(/\r?\n/)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      if (!fence.lines && marker && marker[1][0] === "`" && marker[2].trim().startsWith("openspec-goal-contract")) {
-        throw new Error("Invalid nested goal contract fence");
-      }
-      if (marker && marker[1][0] === fence.marker[0] && marker[1].length >= fence.marker.length && !marker[2].trim()) {
-        if (fence.lines) contract = fence.lines.join("\n");
-        fence = null;
-      } else {
-        fence.lines?.push(line);
-      }
-    } else if (marker && (marker[1][0] === "~" || !marker[2].includes("`"))) {
-      const info = marker[2].trim();
-      const goal = info.startsWith("openspec-goal-contract");
-      if (goal && (info !== "openspec-goal-contract" || contract !== null)) throw new Error("Invalid or multiple goal contract fences");
-      fence = { marker: marker[1], lines: goal ? [] : null };
-    }
-  }
-  if (fence?.lines) throw new Error("Invalid goal contract fence");
-  return contract;
-}
-
-export function extractMarkdownSection(body, headingName) {
-  const lines = body.replace(/\r\n/g, "\n").split("\n");
-  const startRe = new RegExp(`^##\\s+${headingName}\\b`, "i");
-  let active = false;
-  let fenced = false;
-  const collected = [];
-  for (const line of lines) {
-    if (/^(```|~~~)/.test(line.trim())) {
-      fenced = !fenced;
-      if (active) collected.push(line);
-      continue;
-    }
-    if (!fenced && /^##\s+/.test(line)) {
-      if (active) break;
-      if (startRe.test(line)) active = true;
-      continue;
-    }
-    if (active) collected.push(line);
-  }
-  return collected.join("\n");
-}
-
-export function extractBacktickSpans(text) {
-  const spans = [];
-  let fenced = false;
-  for (const line of text.split("\n")) {
-    if (/^(```|~~~)/.test(line.trim())) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
-    for (const match of line.matchAll(/`([^`\n]+)`/g)) {
-      spans.push(match[1].trim());
-    }
-  }
-  return spans;
-}
+export { readGoalContract, extractMarkdownSection, extractBacktickSpans } from "./wiki-markdown.mjs";
 
 export function resolveScopeToken(rawSpan, repoContext) {
   if (!rawSpan) return [];

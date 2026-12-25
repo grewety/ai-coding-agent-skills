@@ -916,5 +916,10 @@
   "a standalone rubric linked only from PROJECT.md passes strict wiki-check": 588,
   "wiki-check requires scalar review fields in Later even with the gate off": 444,
   "required review protects Contributed returns to Now without blocking shipment": 688,
-  "required review allows Later dependencies and Next priority but routes Next dependency edits through Later": 1695
+  "required review allows Later dependencies and Next priority but routes Next dependency edits through Later": 1695,
+  "custom review gates default off, count rubric links and validate YAML policy without running descriptors": 3002,
+  "wave-plan publishes the union of automatic and opt-in gates and blocks unknown IDs": 1508,
+  "only the latest well-formed review for the exact gate, phase and revision qualifies": 1,
+  "shipment refuses missing, linked, malformed or stale records and audits post-merge gates separately": 1207,
+  "wave-recap aggregates attempts, writes only on request and stops after clean reviews": 916
 }
