@@ -51,4 +51,8 @@ Use this route only for `merge_authority: external`. Keep one writer and all nor
 
 Use `brief-move --lane contributed` from Now with `--upstream-pr https://github.com/owner/repo/pull/42 --contributed-date YYYY-MM-DD --contributed-commit FULL_SHA`. For an already reviewed submission with no allocated identity, `brief-new --lane contributed` accepts the same evidence. The offline writer records independently verified evidence. Neither command publishes or approves a PR.
 
+For older boards follow the [manual lane migration](bootstrap-and-migration.md#add-the-contribution-lane). Existing parked briefs with parked status may retain closed PR links, dates and commits as history, including on operator projects.
+
+On external projects, `brief-move --lane now` resumes a parked historical brief, keeping `upstream_pr` and clearing `contributed_date` and `contributed_commit`.
+
 Keep the filename and PR URL. Resume to Now on feedback, rebase or a failed required check. Park closed unmerged or superseded work. Both moves clear the submission date and SHA. Supply fresh values on return. For shared external projects add `--online` at shipment to settle live custody. After verified integration, receipt and sibling-store archive, use `brief-ship` with the full integrated SHA and verified receipt hash. If upstream squash or rebase breaks custody, stop in Contributed until separate custody support can verify it. Never release dependencies on PR status alone.

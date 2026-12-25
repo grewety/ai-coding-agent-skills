@@ -105,10 +105,11 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   const target = contributionTarget(root, project);
   validateContribution(data, from, target);
   let text = original.bytes.toString("utf8");
-  if (from === "contributed" || lane === "contributed") {
+  const resumeHistory = target && from === "parked" && lane === "now" && data.status === "parked" && data.upstream_pr;
+  if (from === "contributed" || lane === "contributed" || resumeHistory) {
     if (data.project !== project || data.change_id !== changeId || data.lane !== from) throw new Error("Contribution identity mismatch");
     if (lane === "contributed" && from === "now") text = stampSubmission(text, values, target);
-    else if (from === "contributed" && ["now", "parked"].includes(lane)) text = leaveSubmission(text, lane);
+    else if (resumeHistory || (from === "contributed" && ["now", "parked"].includes(lane))) text = leaveSubmission(text, lane);
     else throw new Error("Expected now to contributed or contributed to now or parked");
   }
   validateContribution(parseFrontmatter(text).data, lane, target);
@@ -158,6 +159,7 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   const target = contributionTarget(root, project);
   const lane = path.basename(path.dirname(source));
   validateContribution(identity, lane, target);
+  if (!target) validateContribution({ ...identity, status: "shipped" }, "shipped", target);
   if (target && (lane !== "contributed" || identity.lane !== lane || !/^[a-f0-9]{64}$/i.test(values.receipt) ||
       !/^[a-f0-9]{40}$/i.test(values.commit))) throw new Error("External shipment requires a contributed brief, full integrated commit and verified receipt");
   const destination = shippedBriefPath(root, project, monthUtc(date), changeId);

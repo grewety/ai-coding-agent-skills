@@ -19,7 +19,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.33.2";
+const skillVersion = "1.33.3";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -628,6 +628,26 @@ export function adoptVault(root, options = {}, hooks = {}) {
   return applyLifecycle(root, options, hooks, "adopt");
 }
 
+function previewChecks(root, preview) {
+  try {
+    const findings = checkVault(root).map(({ file, line, severity, rule }) => ({ file, line, severity, rule }));
+    // A vault manifest proves ownership, not permission to execute its scripts.
+    // Compare literal rule IDs for these two checks only. Changed semantics of
+    // existing rules cannot be inferred from the previous source.
+    const checker = "scripts/wiki-check.mjs";
+    const previous = preview.runtimeVerified && preview.changes.some(change => change.path === checker)
+      ? readFileSync(safeTarget(root, checker), "utf8") : null;
+    const newRules = ["hindsight", "contribution"].filter(rule =>
+      previous !== null && !previous.includes(JSON.stringify(rule)) && !previous.includes("'" + rule + "'") && findings.some(item => item.rule === rule));
+    return {
+      findings, newRules,
+      ...(findings.length && { warning: "Candidate strict checks may block pre-commit. Review findings, including any existing ones, before upgrading." }),
+    };
+  } catch {
+    return { warning: "Candidate strict checks unavailable. Run the package wiki-check.mjs --strict before upgrading." };
+  }
+}
+
 export function upgradeVault(root, options = {}, hooks = {}) {
   return applyLifecycle(root, options, hooks, options.replaceRuntime === true ? "replace" : undefined);
 }
@@ -655,7 +675,10 @@ function applyLifecycle(root, options, hooks, operation) {
       result.hindsightNotice = `Before opting into Hindsight, review and add ${rule} to .gitignore or local Git excludes. Verify ignored and untracked status.`;
     }
   }
-  if (dryRun && (reportConflicts || preview.runtimeVerified)) return result;
+  if (dryRun && (reportConflicts || preview.runtimeVerified)) {
+    if (operation !== "adopt" && !establish) result.checkPreview = previewChecks(root, preview);
+    return result;
+  }
   if (conflicts.length) throw new Error(`${conflicts.join("; ")}. Reconcile manually and preview again.`);
   const confirmation = establish ? options.confirmEstablishment : options.confirm;
   if (!operation && !options.previewId && !reportConflicts && confirmation && changes.some(({ action }) => action === "replace")) {

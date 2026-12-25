@@ -246,6 +246,15 @@ the lock and reconcile all paths against the backup before retrying. Run
    `_meta/baseline/` are tracked metadata with portable paths and hashes. The
    runtime ownership manifest remains separate.
 
+Both `upgrade --dry-run` and `upgrade --replace-runtime --dry-run` include
+`checkPreview`. Review failures and warnings before replacing the pre-commit
+hook. The packaged checker scans the current vault offline. It lists locations
+and rules without note contents. `newRules` flags Hindsight or contribution
+rules absent from the previous checker source. The preview never runs vault
+scripts, so existing findings and changes to existing rules may also appear.
+If checks are unavailable, run the packaged strict command below. Preview
+warnings do not change the exit code or authorize edits.
+
 ## Offline verification
 
 ```sh
@@ -255,6 +264,23 @@ node "$WIKI_SKILL/scripts/wiki.mjs" reconcile --root "$VAULT_ROOT"
 ```
 
 ## Add the contribution lane
+
+For pre-1.33.2 active submissions with `status: contributed` in
+`briefs/parked/`, obtain approval for these manual changes in the project directory.
+
+1. Verify the fork and declare `merge_authority: external` and
+   `upstream_repository: owner/repo` in `PROJECT.md`.
+2. Create `briefs/contributed/` if missing. For each active PR run
+   `git mv briefs/parked/<change_id>.md briefs/contributed/` with the actual
+   filename. Set `lane: contributed`, retain `status: contributed` and verify
+   the matching `upstream_pr`, valid `contributed_date` and full 40-character
+   `contributed_commit` against the reviewed submission.
+3. In `TRAIN.md`, change the Contributed Dataview query from
+   `briefs/parked` to `briefs/contributed`, keeping the project prefix.
+
+Leave closed PR history with `lane: parked` and `status: parked` in place.
+An operator project can retain its PR URL, date and SHA without adopting
+external governance. Upgrade never performs this migration.
 
 New projects include `briefs/contributed/.gitkeep`. Preview `upgrade --dry-run` and confirm the exact preview with `--confirm --preview-id ID`. Reconcile owned runtime differences under the normal replacement procedure first. Repeat preview after replacement. Keep unmanaged notes intact. For an existing board, separately authorize adding the Contributed query from the release train template immediately before Shipped. An empty lane grants no merge authority.
 

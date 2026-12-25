@@ -1311,7 +1311,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.33.2");
+  assert.equal(upgraded.recorded.skill_version, "1.33.3");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -2277,6 +2277,117 @@ fixtureTest("Windows rename retries are bounded and non-transient errors fail im
 });
 
 fixtureTest("runtime upgrade preserves local data and rejects unowned changes", async (t) => {
+  await t.test("MCP documentation links pass strict checks while staged endpoints stay private", async (t) => {
+    const { vault } = await repoPair(t);
+    boot((await loadWiki("scaffold")).initVault, vault);
+    const { checkVault } = await loadWiki("wiki-check");
+    const docs = "https://github.com/example/mcp-serve\nhttps://docs.example.org/mcp-docs\nhttp://localhost/mcp/<bank>/\n";
+    await write(vault, "links.txt", docs);
+    gitIn(vault, "add", ".");
+    assert.deepEqual(checkVault(vault), []);
+    for (const suffix of ["", "/", "?key=private", "#fragment", ")\nnext", " more"]) {
+      await write(vault, "links.txt", "https://example.org/api/mcp" + suffix);
+      gitIn(vault, "add", "links.txt");
+      await write(vault, "links.txt", docs);
+      assert.ok(checkVault(vault).some(row => row.rule === "hindsight" && row.file === "links.txt"), suffix);
+    }
+  });
+
+  await t.test("parked PR history stays out of live claims and active submissions migrate to a fork", async (t) => {
+    const { vault } = await repoPair(t);
+    boot((await loadWiki("scaffold")).initVault, vault);
+    const { checkVault } = await loadWiki("wiki-check");
+    const { verifyProjectClaims } = await loadWiki("wiki-overlap");
+    const { inFlightEvidence, publicationEvidence } = await loadWiki("wiki-publication-evidence");
+    const project = "projects/wiki/PROJECT.md";
+    const original = await read(vault, project);
+    const profile = { repo: "team/wiki", merge_authority: "operator" };
+    const fork = { ...profile, merge_authority: "external", upstream_repository: "org/wiki" };
+    const data = { type: "brief", project: "wiki", change_id: exampleId, slug: "pin-note", lane: "parked",
+      status: "parked", upstream_pr: "https://github.com/org/wiki/pull/42", contributed_date: date, contributed_commit: "a".repeat(40) };
+    const file = lane => "projects/wiki/briefs/" + lane + "/" + exampleId + ".md";
+    const save = async (lane, fields) => {
+      await write(vault, file(lane), markdown({ data: fields, body: "# Submission\n" }));
+      gitIn(vault, "add", ".");
+      return checkVault(vault);
+    };
+    await write(vault, project, original.replace("---\n", "---\nmerge_authority: operator\n"));
+    assert.deepEqual(await save("parked", data), []);
+    const { briefShip, briefMove } = await loadWiki("wiki-briefs");
+    const args = { project: "wiki", "change-id": exampleId };
+    const before = await read(vault, file("parked"));
+    for (const dryRun of [true, false]) {
+      assert.throws(() => briefShip(vault, { ...args, summary: "Integrated", commit: "b".repeat(40), date }, { dryRun }),
+        /external upstream_pr/);
+      assert.equal(await read(vault, file("parked")), before);
+      assert.equal(await exists(path.join(vault, file("shipped/" + date.slice(0, 7)))), false);
+    }
+    const item = { lane: "parked", data };
+    for (const config of [profile, fork]) {
+      verifyProjectClaims("github.com", profile.repo, config, [item], (_, endpoint) => {
+        assert.match(endpoint, /\/pulls\?state=open/);
+        return [[]];
+      });
+    }
+    const ledger = { fixture: {}, gitValue: () => "", api(_, endpoint) {
+      if (endpoint === "repos/team/wiki") return { data: { full_name: profile.repo, default_branch: "main" } };
+      if (endpoint.endsWith("/branches/main")) return { data: { name: "main", commit: { sha: "b".repeat(40) } } };
+      if (endpoint.includes("/branches/change")) return { missing: true };
+      assert.match(endpoint, /\/pulls\?state=open/);
+      return { data: [] };
+    } };
+    const context = { repository: profile.repo, host: "github.com" };
+    assert.deepEqual(inFlightEvidence(ledger, context, item).pulls, []);
+    assert.equal(publicationEvidence(ledger, context, item, true).published, false);
+    data.status = "contributed";
+    assert.ok((await save("parked", data)).some(row => row.message.includes("bootstrap-and-migration.md")));
+    await rename(path.join(vault, file("parked")), path.join(vault, file("contributed")));
+    data.lane = "contributed";
+    assert.ok((await save("contributed", data)).some(row => row.rule === "contribution"));
+    await write(vault, project, original.replace("---\n", "---\nrepo: team/wiki\nmerge_authority: external\nupstream_repository: org/wiki\n"));
+    assert.deepEqual(await save("contributed", data), []);
+    await rename(path.join(vault, file("contributed")), path.join(vault, file("parked")));
+    await write(vault, file("parked"), before);
+    briefMove(vault, { ...args, lane: "now" });
+    const resumed = (await loadWiki("lib")).parseFrontmatter(await read(vault, file("now"))).data;
+    assert.equal(resumed.status, "active");
+    assert.equal(resumed.upstream_pr, data.upstream_pr);
+    assert.equal(resumed.contributed_date, undefined);
+    assert.equal(resumed.contributed_commit, undefined);
+  });
+
+  await t.test("upgrade previews warn about new strict rules without executing vault code or writing files", async (t) => {
+    const { vault } = await repoPair(t);
+    const { initVault, canonicalBaseline } = await loadWiki("scaffold");
+    boot(initVault, vault);
+    await write(vault, "reference.txt", "https://private.example.org/mcp?token=redact-me");
+    gitIn(vault, "add", ".");
+    const preview = JSON.parse(run(process.execPath, [wikiCli, "upgrade", "--root", vault, "--dry-run"]));
+    assert.deepEqual(preview.checkPreview.newRules, []);
+    const checker = "scripts/wiki-check.mjs";
+    const manifest = "scripts/runtime-manifest.json";
+    const baseline = "_meta/baseline/1.json";
+    const prior = JSON.parse(await read(vault, baseline));
+    const owned = JSON.parse(await read(vault, manifest));
+    const legacy = 'import { writeFileSync } from "node:fs"; writeFileSync(new URL("../ran", import.meta.url), "unsafe");\n';
+    await write(vault, checker, legacy);
+    owned[checker] = digest(legacy);
+    await write(vault, manifest, JSON.stringify(owned, null, 2) + "\n");
+    const hashes = { [checker]: digest(legacy), [manifest]: digest(await read(vault, manifest)) };
+    const old = canonicalBaseline(prior.manifest.map(entry => ({ ...entry, sha256: hashes[entry.path] ?? entry.sha256 })));
+    await write(vault, baseline, JSON.stringify({ ...prior, skill_version: "1.24.0", ...old }, null, 2) + "\n");
+    gitIn(vault, "add", ".");
+    const before = await snapshotFiles(vault);
+    for (const flags of [[], ["--replace-runtime"]]) {
+      const result = JSON.parse(run(process.execPath, [wikiCli, "upgrade", "--root", vault, "--dry-run", ...flags]));
+      assert.ok(result.previewId);
+      assert.ok(result.checkPreview.newRules.includes("hindsight"));
+      assert.ok(result.checkPreview.findings.some(row => row.file === "reference.txt" && row.rule === "hindsight"));
+      assert.doesNotMatch(JSON.stringify(result), /redact-me/);
+      assert.deepEqual(await snapshotFiles(vault), before);
+    }
+  });
+
   for (const version of ["1.8.0", "1.32.0"]) await t.test("managed replacement from " + version, async t => {
     const root = await scratch(t);
     gitIn(root, "init", "-qb", "main");
