@@ -114,8 +114,10 @@ export function resolveHerdr(adapter, env, executable = file => {
   }
   if (adapter === "core") identify(env.HC_TERMINAL_SOCKET);
   const name = adapter === "core" ? "hc" : "herdr";
-  for (const dir of (env.PATH ?? "").split(":").filter(posixPath)) {
-    const file = path.posix.join(dir, name);
+  for (const dir of (env.PATH ?? "").split(":")) {
+    if (!path.posix.isAbsolute(dir) || dir.includes("\0") ||
+        dir.split("/").some(part => part === "." || part === "..")) continue;
+    const file = path.posix.join(path.posix.resolve(dir), name);
     try { if (executable(file)) return file; } catch { /* Continue absolute PATH search. */ }
   }
   throw new Error("Selected " + name + " is unavailable");

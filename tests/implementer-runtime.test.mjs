@@ -982,6 +982,7 @@ test("POSIX Core requires exact Codex authority, linked workspace and socket pin
   const env = { PATH: "/tools", HC_TERMINAL_SOCKET: core.socket };
   const status = { core: { id: core.coreId }, version: core.version, pid: 321, holder: { instance: "b".repeat(32) } };
   const bind = overrides => bindPosixCore(entry, roles, "r", f.registry, { platform: "linux", env,
+    identifyWorkspace: file => ({ path: file }),
     trustedPath: file => file, readQualification: () => core, identify: () => "1:2", verifyPin: () => {},
     readGit: () => f.dir("worktrees", "one") + "\n" + f.dir("common"),
     run: (_, [verb]) => verb === "--version" ? "hc " + core.version : jsonBytes(status), ...overrides });
@@ -993,6 +994,16 @@ test("POSIX Core requires exact Codex authority, linked workspace and socket pin
   await assert.rejects(bind({ identify: () => "2:3" }), /qualification/);
   await assert.rejects(bind({ env: { ...env, HERDR_ENV: "1" } }), /Ambiguous/);
   await assert.rejects(bind({ readGit: () => [f.workspace, f.workspace].join("\n") }), /linked/);
+  if (process.platform === "linux") {
+    await chmod(f.workspace, 0o755);
+    const calls = [];
+    await assert.rejects(bind({ identifyWorkspace: undefined, run: (_, argv) => calls.push(argv) }),
+      /Core worktree path or ACL/);
+    assert.deepEqual(calls, []);
+    await assert.rejects(lstat(claimPath(f.registry, repository, change)), { code: "ENOENT" });
+    await chmod(f.workspace, 0o700);
+    assert.deepEqual(await bind({ identifyWorkspace: undefined }), result);
+  }
 });
 
 test("POSIX Core hands private input to the Linux subreaper only after terminal readback", linuxOnly, async t => {
@@ -1003,13 +1014,15 @@ test("POSIX Core hands private input to the Linux subreaper only after terminal 
   await once(server, "listening");
   t.after(() => server.close());
   const endpoint = await lstat(socket);
-  for (const outcome of ["valid", "multiplexer", "binding", "digest", "pid"]) {
+  for (const outcome of ["valid", "multiplexer", "binding", "digest", "pid", "SIGHUP", "SIGTERM", "SIGINT"]) {
     const directory = f.dir(outcome);
     await fsPromises.mkdir(directory, { mode: 0o700 });
     const cwd = await lstat(directory);
     const input = Buffer.from("private request");
     const binding = { requestSha256: hash(input), nonce: randomUUID() };
-    const spec = { binding, argv: ["/bin/cat"], cwd: directory, env: {}, timeoutMs: 5000, stdoutLimit: 256,
+    const signal = outcome.startsWith("SIG");
+    const argv = signal ? ["/bin/sleep", "10"] : ["/bin/cat"];
+    const spec = { binding, argv, cwd: directory, env: {}, timeoutMs: 5000, stdoutLimit: 256,
       stderrLimit: 256, deadlineMs: Date.now() + 5000, maxTurns: 1, socket,
       socketId: endpoint.dev + ":" + endpoint.ino, directoryId: cwd.dev + ":" + cwd.ino };
     await writeState(directory, "core-spawn.json", spec);
@@ -1021,9 +1034,19 @@ test("POSIX Core hands private input to the Linux subreaper only after terminal 
     await writeState(directory, "core-terminal.json", { pid: outcome === "pid" ? 0 : child.pid, address: "t1", owner: binding.nonce });
     await writeState(directory, "core-request.json", { binding: outcome === "binding" ? {} : binding,
       input: outcome === "digest" ? "" : input.toString("base64"), prohibitMultiplexers: outcome !== "multiplexer" });
-    assert.deepEqual(await exited, [outcome === "valid" ? 0 : 1, null]);
+    if (signal) {
+      while (!await readState(directory, "delivered.json", true)) {
+        assert.ok(Date.now() < spec.deadlineMs);
+        await delay(10);
+      }
+      assert.ok(child.kill(outcome));
+    }
+    assert.deepEqual(await exited, [outcome === "valid" || signal ? 0 : 1, null]);
     const state = await supervisorState(directory, binding);
-    if (outcome === "valid") {
+    if (signal) {
+      assert.equal(state.settlement.result.outcome, "cancelled");
+      assert.equal(state.settlement.result.quiescent, true);
+    } else if (outcome === "valid") {
       assert.equal(state.settlement.result.stdout, input.toString("base64"));
       assert.ok(state.settlement.result.quiescent);
     } else assert.equal(state.worker, null);

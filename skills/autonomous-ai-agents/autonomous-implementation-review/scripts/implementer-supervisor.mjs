@@ -79,6 +79,7 @@ export async function bindWindowsCore(entry, roles, runtimeSha256, registry, {
 
 export async function bindPosixCore(entry, roles, runtimeSha256, registry, {
   platform = process.platform, env = process.env, trustedPath = trustedHostPath, identify = socketIdentity,
+  identifyWorkspace = directoryIdentity,
   readQualification = trustedJson, readGit = git, verifyPin = pinnedFile, run = runCore,
 } = {}) {
   const worker = roles.pair.implementer;
@@ -102,7 +103,8 @@ export async function bindPosixCore(entry, roles, runtimeSha256, registry, {
     "--git-dir", "--git-common-dir").toString().trimEnd().split("\n");
   need(path.isAbsolute(common) && path.isAbsolute(worktree) && path.relative(common, worktree) !== "",
     "POSIX Core requires a linked Git worktree");
-  need(trustedPath(core.workspace) === core.workspace, "Untrusted POSIX Core workspace");
+  need(trustedPath(core.workspace) === core.workspace && identifyWorkspace(core.workspace).path === core.workspace,
+    "Untrusted POSIX Core workspace");
   const executable = resolveHerdr("core", env, file => Boolean(trustedPath(file)), identify);
   need(trustedPath(executable) === core.executable.path && trustedPath("/usr/bin/python3") === core.python.path,
     "Original hc or python3 path changed");

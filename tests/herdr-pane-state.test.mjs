@@ -275,6 +275,11 @@ test("POSIX Herdr resolves one attached runtime on absolute PATH entries only", 
   const identify = file => assert.equal(file, env.HC_TERMINAL_SOCKET);
   assert.equal(resolveHerdr("core", env, () => true, identify), "/tools/hc");
   assert.equal(resolveHerdr("standalone", { PATH: env.PATH }, () => true), "/tools/herdr");
+  for (const dir of ["/opt/herdr/bin/", "/opt//herdr//bin"]) {
+    const PATH = "/bad/./bin:/bad/../bin:/bad\0/bin:" + dir;
+    assert.equal(resolveHerdr("standalone", { PATH }, () => true), "/opt/herdr/bin/herdr");
+    assert.equal(resolveHerdr("core", { ...env, PATH }, () => true, identify), "/opt/herdr/bin/hc");
+  }
   for (const adapter of ["core", "standalone"]) {
     assert.throws(() => resolveHerdr(adapter, { ...env, HERDR_ENV: "1" }), /Ambiguous/);
   }

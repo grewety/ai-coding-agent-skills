@@ -4,6 +4,7 @@ import base64
 import importlib.util
 import json
 import os
+import signal
 import stat
 import sys
 import threading
@@ -51,8 +52,11 @@ class Attempt:
             raise ValueError("spawn intent changed")
         self.spec = json.loads(raw)
         self.binding = self.spec.pop("binding")
+        self.cancelled = False
         if core:
             self.receive_core_request()
+            for signum in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+                signal.signal(signum, self.cancel)
         self.limit = self.spec.pop("maxTurns")
         self.protocol = self.spec.pop("protocol", "codex")
         if self.protocol not in ("codex", "agy"):
@@ -131,7 +135,12 @@ class Attempt:
     def delivered(self):
         self.save("delivered.json", {"supervisor": self.identity})
 
+    def cancel(self, signum, frame):
+        self.cancelled = True
+
     def observe(self, chunk=None):
+        if self.cancelled:
+            return "cancelled"
         if chunk is None:
             try:
                 descriptor = os.open("cancel.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.directory)
