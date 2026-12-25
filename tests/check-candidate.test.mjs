@@ -728,7 +728,7 @@ test("candidate CLI rejects invalid repository overrides before auditing", async
     ["", /existing directory/],
     ["missing", /existing directory/],
     ["file.txt", /existing directory/],
-    [".", /not a git repository/i],
+    [".", /not a git repository|does not point to a valid repository/i],
   ]) {
     const result = spawnSync(process.execPath, [cli, "--json", `--repo=${invalid}`],
       { cwd: repo, encoding: "utf8" });

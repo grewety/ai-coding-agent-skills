@@ -1,6 +1,8 @@
 # Changelog
 
-## v1.37.0
+## v1.37.1
+
+> **Release note:** Tag `v1.37.0` failed during CI verification before any GitHub Release or npm publish due to a broken-gitfile error-message change in newer Git on `ubuntu-latest` (`tests/check-candidate.test.mjs`). `v1.37.1` includes that 1-line test regex fix and is the first published release containing all Waves 1–11 changes below.
 
 This milestone release rolls up **13 changes across 24 commits** (197 files changed, +9,254 / −2,638 lines; 15 issues closed) since `v1.33.2`. It brings cross-OS POSIX Herdr Core (`hc`) support, per-platform private wiki bindings, User Private Group path validation, security containment hardening (**0 open Aikido findings**), a **3-phase instruction and script architecture redesign** that cut root `AGENTS.md` by **67%** (`30.6 KB → 10.1 KB`) and brought **all 7 cumulative `AGENTS.md` chains below Codex's 32 KiB silent-truncation limit** (`35.9–53.1 KB → 10.1–22.8 KB`), plus four major operator-workflow upgrades: **advisory next-step skill hints**, **on-demand backlog revisit & safe brief grooming**, **opt-in per-project brief review gates**, and **domain-agnostic custom review workflows integrated into `wave-recap`**.
 
@@ -49,7 +51,7 @@ This milestone release rolls up **13 changes across 24 commits** (197 files chan
 
 - **Unified headroom & zero-quality-degradation policy (`#1011`, `#1016`, `#1019`):** Standardized spec limits (`38,250` B warn / `45,000` B max), introduced `packageFileMaximum(name)` (`60` files for `openspec-delivery`, `autonomous-implementation-review`, and `wiki-delivery-sync`; `50` default; `46` warn), retired exact-byte ratchets, and preserved `wave-recap`, the 7-question retrospective, Friction Miner, spec drift review, and speed/critical-path rules intact.
 - **Security posture & verification:** Closed `#982`, `#983`, `#984`, and `#1012` with live audit evidence and fixes, leaving **0 open Aikido findings** across `ai-coding-agent-skills` (and none reported on `ai-coding-agent-skills-wiki`). Final suite: **`1,825` tests passing**, **`0` failed**, **`28/28` strict OpenSpec specs**, **`1,585+` metadata files**, **`0` `opengrep-cli` findings** across all changed code files.
-- **Release versions:** `wiki-delivery-sync` `1.37.0`, `@grewety/delivery-wiki` `1.37.0`, and `release-train-supervisor` `1.28.0` in `delivery-operations` `1.45.0`; `openspec-delivery` `1.29.6`, `openspec-next` `0.11.6`, `capability-wireframes` `1.5.2`, and `git-commit-message` `4.9.0` in `openspec-development` `1.29.6`; `autonomous-implementation-review` `0.38.31` in `autonomous-orchestration` `1.28.31`; `openspec-spec-as-source` `1.0.0` and `test-driven-development` `1.0.0` in `intent-driven-testing` `1.0.0`.
+- **Release versions:** `wiki-delivery-sync` `1.37.1`, `@grewety/delivery-wiki` `1.37.1`, and `release-train-supervisor` `1.28.0` in `delivery-operations` `1.45.1`; `openspec-delivery` `1.29.6`, `openspec-next` `0.11.6`, `capability-wireframes` `1.5.2`, and `git-commit-message` `4.9.0` in `openspec-development` `1.29.6`; `autonomous-implementation-review` `0.38.31` in `autonomous-orchestration` `1.28.31`; `openspec-spec-as-source` `1.0.0` and `test-driven-development` `1.0.0` in `intent-driven-testing` `1.0.0`.
 
 ## v1.33.2
 
