@@ -48,7 +48,7 @@ function stagedMemoryLeaks(root) {
   return leaks;
 }
 
-export function scanVaultDocuments(root, findings) {
+export function scanVaultDocuments(root, findings, briefPreview) {
   const { files, indexedSymlinks } = scannedFiles(root);
   const memoryFiles = stagedMemoryLeaks(root);
   if (files.includes("_meta/local.md")) {
@@ -84,18 +84,20 @@ export function scanVaultDocuments(root, findings) {
     const stat = statSync(absolute);
     if (!stat.isFile()) continue;
     if (!isText(file)) continue;
-    if (file.endsWith(".md") && stat.size > MAX_MARKDOWN_BYTES) {
+    const preview = briefPreview?.file === file ? briefPreview.bytes : undefined;
+    const size = preview?.length ?? stat.size;
+    if (file.endsWith(".md") && size > MAX_MARKDOWN_BYTES) {
       findings.push(
         fail(
           file,
           1,
           "markdown-size",
-          `Markdown file is ${stat.size} bytes; exceeds ${MAX_MARKDOWN_BYTES}-byte crash guard`,
+          `Markdown file is ${size} bytes; exceeds ${MAX_MARKDOWN_BYTES}-byte crash guard`,
         ),
       );
       continue;
     }
-    const bytes = readFileSync(absolute);
+    const bytes = preview ?? readFileSync(absolute);
     const text = bytes.toString("utf8");
     if (file.endsWith(".md") && /^\uFEFF?---[ \t]*(?:\r?\n|$)/.test(text)) {
       try {

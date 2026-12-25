@@ -1,6 +1,10 @@
-import { lstatSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, unlinkSync } from "node:fs";
 import path from "node:path";
-import { assertFileSnapshot, atomicWrite, git, gitAbsolutePath, safeVaultPath, sameNativePath } from "./lib.mjs";
+import { requireDate, requireProject, requireSingleLine } from "./wiki-briefs.mjs";
+import {
+  assertFileSnapshot, atomicWrite, formatYamlScalar, git, gitAbsolutePath, monthUtc, safeVaultPath,
+  sameNativePath, slugPattern, todayUtc,
+} from "./lib.mjs";
 import { checkVault } from "./wiki-check.mjs";
 
 const gitScoped = (root, args, options) => git(root, ["--literal-pathspecs", ...args], options);
@@ -70,4 +74,65 @@ export function prepareTransition(root, values, files, defaultMessage, source, c
       throw error;
     }
   };
+}
+
+export function briefTemplate(project, changeId, slug, title, lane, owner) {
+  return [
+    "---",
+    `title: ${formatYamlScalar("Change Brief — " + title)}`,
+    "type: brief",
+    `project: ${formatYamlScalar(project)}`,
+    `slug: ${formatYamlScalar(slug)}`,
+    `change_id: ${formatYamlScalar(changeId)}`,
+    "github_issue: null",
+    `lane: ${formatYamlScalar(lane)}`,
+    ...(owner === undefined ? [] : [`owner: ${formatYamlScalar(owner)}`]),
+    "status: brief",
+    `updated: ${formatYamlScalar(todayUtc())}`,
+    "---",
+    "",
+    `# Change Brief: ${title}`,
+    "",
+    "## Goal",
+    "",
+    "## Scope",
+    "",
+    "## Hard Invariants",
+    "",
+    "## Non-Goals",
+    "",
+    "## Done Looks Like",
+    "",
+  ].join("\n");
+}
+
+export function logNew(root, values) {
+  const project = requireProject(root, values.project, "log-new");
+  const slug = values.slug;
+  if (!slug || !slugPattern.test(slug)) {
+    throw new Error('Expected a lowercase kebab-case --slug.\nHint: run "node scripts/wiki.mjs log-new --help" for an example.');
+  }
+  const summary = requireSingleLine(values.summary, "Summary", "log-new");
+  const title = requireSingleLine(values.title ?? summary, "Title", "log-new");
+  const date = requireDate(values.date ?? todayUtc());
+  const rel = path.posix.join("logs", monthUtc(date), `${date}-${slug}.md`);
+  const destination = safeVaultPath(root, rel);
+  if (existsSync(destination)) throw new Error(`Log entry already exists: ${rel}`);
+  const commit = prepareTransition(root, values, [destination], `wiki: log ${slug}`);
+  const written = atomicWrite(destination, [
+    "---",
+    `title: ${formatYamlScalar(title)}`,
+    "type: log-entry",
+    `date: ${formatYamlScalar(date)}`,
+    `project: ${formatYamlScalar(project)}`,
+    `summary: ${formatYamlScalar(summary)}`,
+    "---",
+    "",
+    `# ${title}`,
+    "",
+    `- **${date}** — ${summary}`,
+    "",
+  ].join("\n"), { createOnly: true, captureIdentity: Boolean(commit) });
+  commit?.(written);
+  return rel;
 }

@@ -32,14 +32,15 @@ export function wallDeadline(grant) {
 
 export function parseSupervisorRequest(args) {
   if (args[0] === "wave-train") return parseWaveTrainRequest(args);
-  if (args[0] !== "next") throw new Error("Expected the explicit wave-train subcommand or next [<project>]");
-  if (args.length === 1) return { command: "next", project: null, readOnly: true };
-  const project = args[1];
-  // A wiki project slug also requires nonempty segments between hyphens.
-  if (args.length !== 2 || typeof project !== "string" || !waveProjectKey.test(project) || /--|-$/.test(project)) {
-    throw new Error("Usage: next [<project>] (one lowercase project slug, no overrides)");
+  const [command, project] = args;
+  if (!["next", "revisit"].includes(command)) {
+    throw new Error("Expected the explicit wave-train subcommand, next [<project>] or revisit [<project>]");
   }
-  return { command: "next", project, readOnly: true };
+  if (args.length === 1) return { command, project: null, readOnly: true };
+  if (args.length !== 2 || typeof project !== "string" || !waveProjectKey.test(project) || /--|-$/.test(project)) {
+    throw new Error("Usage: " + command + " [<project>] (one lowercase project slug, no overrides)");
+  }
+  return { command, project, readOnly: true };
 }
 
 export function parseWaveTrainRequest(args) {

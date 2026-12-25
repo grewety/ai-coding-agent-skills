@@ -79,7 +79,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.26.0");
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.27.0");
     assert.equal(supervisor.files.length, 28);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
@@ -114,7 +114,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.34.0");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.35.0");
     assert.deepEqual([...wiki.files].sort(), [
       "SKILL.md",
       "assets/pre-commit",
@@ -129,6 +129,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/record-io.mjs",
       "scripts/scaffold-paths.mjs",
       "scripts/scaffold.mjs", "scripts/session-rotation.mjs",
+      "scripts/wiki-brief-grooming.mjs",
       "scripts/wiki-briefs.mjs",
       "scripts/wiki-check-hygiene.mjs",
       "scripts/wiki-check.mjs",

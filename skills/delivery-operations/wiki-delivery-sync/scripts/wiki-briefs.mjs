@@ -3,12 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import {
   assertFileSnapshot, assertUnlinkedPath, atomicWrite, fileSnapshot, generateChangeId, git, lanes, monthUtc, mergeTarget, validateContribution, briefIdClaims,
-  moveFile, formatYamlScalar, parseFrontmatter, projectNames, readText, safeVaultPath, sha256Hex, todayUtc, ulidPattern,
+  moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, sha256Hex, todayUtc, ulidPattern,
   upsertField, validCalendarDate, validChangeId,
 } from "./lib.mjs";
 import { configFields, nodeInfo, parseConfig, projectSettings, readBindings, readConfig, readConfigSource, safeTarget } from "./scaffold-paths.mjs";
 import { claimProjectConfigured, checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
-import { briefResult, prepareTransition } from "./wiki-transition.mjs";
+import { briefResult, briefTemplate, prepareTransition } from "./wiki-transition.mjs";
 import { manualKeys, manualEvidence, storeEvidence } from "./wiki-contribution-intake.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
 
@@ -221,8 +221,8 @@ function verifyLaneRevision(root, values) {
   }
 }
 
-function verifyExpectedSha(root, file, actual, expectedSha) {
-  if (!expectedSha) return;
+export function verifyExpectedSha(root, file, actual, expectedSha) {
+  if (expectedSha === undefined) return;
   if (!/^[0-9a-f]{64}$/i.test(expectedSha)) {
     throw new Error(`Invalid --expected-sha "${expectedSha}". Hint: pass a 64-character hex SHA-256 digest of the source brief.`);
   }
@@ -278,7 +278,7 @@ function updateAndMove(root, source, destination, original, updatedText, checkRe
   }
 }
 
-export function readLaneBriefs(root, project, lane, { includeInvalid = false } = {}) {
+export function readLaneBriefs(root, project, lane, { includeInvalid = false, snapshot = false } = {}) {
   const dir = safeVaultPath(root, `projects/${project}/briefs/${lane}`);
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
@@ -289,6 +289,10 @@ export function readLaneBriefs(root, project, lane, { includeInvalid = false } =
         if (!entry.isFile()) throw new Error("Non-regular brief entry");
         if (path.sep === "/" && entry.name.includes("\\")) throw new Error("Unsupported filename in brief lane");
         safeVaultPath(root, path.relative(root, file));
+        if (snapshot) {
+          const source = fileSnapshot(file);
+          return { file, ...parseFrontmatter(source.bytes.toString("utf8")), source };
+        }
         return { file, data: parseFrontmatter(readText(file)).data };
       } catch (error) {
         if (!includeInvalid) throw error;
@@ -314,36 +318,6 @@ export function readShippedBriefs(root, project) {
     }
   }
   return items.sort((a, b) => String(b.data.shipped_date ?? "").localeCompare(String(a.data.shipped_date ?? "")) || b.file.localeCompare(a.file));
-}
-
-function briefTemplate(project, changeId, slug, title, lane, owner) {
-  return [
-    "---",
-    `title: ${formatYamlScalar("Change Brief — " + title)}`,
-    "type: brief",
-    `project: ${formatYamlScalar(project)}`,
-    `slug: ${formatYamlScalar(slug)}`,
-    `change_id: ${formatYamlScalar(changeId)}`,
-    "github_issue: null",
-    `lane: ${formatYamlScalar(lane)}`,
-    ...(owner === undefined ? [] : [`owner: ${formatYamlScalar(owner)}`]),
-    "status: brief",
-    `updated: ${formatYamlScalar(todayUtc())}`,
-    "---",
-    "",
-    `# Change Brief: ${title}`,
-    "",
-    "## Goal",
-    "",
-    "## Scope",
-    "",
-    "## Hard Invariants",
-    "",
-    "## Non-Goals",
-    "",
-    "## Done Looks Like",
-    "",
-  ].join("\n");
 }
 
 function activeBriefPath(root, project, lane, changeId) {

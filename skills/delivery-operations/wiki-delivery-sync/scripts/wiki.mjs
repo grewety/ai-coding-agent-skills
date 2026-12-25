@@ -5,30 +5,25 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
-  atomicWrite,
   discoverWorktrees,
   gitAbsolutePath,
   observeRegisteredWorktree,
   verifyRegisteredWorktree,
   git,
   mergeTarget, validateContribution,
-  monthUtc,
   nativePathKey,
-  formatYamlScalar, parseFrontmatter,
+  parseFrontmatter,
   projectRepository,
   projectNames,
   readText,
   safeVaultPath,
-  sha256Hex,
-  slugPattern,
-  todayUtc,
-  upsertField,
   vaultRoot,
   wikiSubcommands,
   withLock,
 } from "./lib.mjs";
 import { doctor as localDoctor } from "./wiki-check.mjs";
-import { prepareTransition } from "./wiki-transition.mjs";
+import { renderGrooming, runGrooming } from "./wiki-brief-grooming.mjs";
+import { logNew } from "./wiki-transition.mjs";
 import { mainHealthChecks as localHealthChecks, canonicalCheckoutRoot, checkoutInventory, primaryCheckoutProblems, readRuntime, storeRuntime } from "./wiki-runtime.mjs";
 import { claimProjectConfigured, claimProjection, runClaim } from "./wiki-claims.mjs";
 function inspectContribution(repo, number) {
@@ -178,7 +173,7 @@ import { adoptVault, addProject, boundRepositoryState, initVault, privateSafe, r
 
 import {
   briefMove, briefNew, briefShip, findLocalBinding, findLocalWorktreeBindings, locateActiveBrief, projectFile, readLaneBriefs,
-  requireChangeId, requireDate, requireProject, requireSingleLine,
+  requireChangeId, requireProject,
   selectWorktreeForBrief, worktreeChangeIds, worktreeMatchesBrief,
 } from "./wiki-briefs.mjs";
 export { extractPath, findLocalBinding, findLocalWorktreeBindings, worktreeMatchesBrief } from "./wiki-briefs.mjs";
@@ -235,6 +230,8 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
 
   try {
     const selectedRoot = path.resolve(values.root ?? vaultRoot());
+    const grooming = runGrooming(selectedRoot, parsed, optionNames);
+    if (grooming) return print(grooming, renderGrooming);
     if (command === "issue-intake") return runIssueIntake(selectedRoot, parsed, optionNames);
     if (supplied(["manual", "pr", "include-prs", "comment", "prune-evidence"])) throw new Error("Expected issue-intake");
     requireCommand(supplied(["source-origin", "source-ref", "evidence-file", "evidence-sha256"]), ["brief-new"], "Expected brief-new");
@@ -422,37 +419,6 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     console.error(error.message);
     process.exitCode = error.exitCode ?? 1;
   }
-}
-
-function logNew(root, values) {
-  const project = requireProject(root, values.project, "log-new");
-  const slug = values.slug;
-  if (!slug || !slugPattern.test(slug)) {
-    throw new Error('Expected a lowercase kebab-case --slug.\nHint: run "node scripts/wiki.mjs log-new --help" for an example.');
-  }
-  const summary = requireSingleLine(values.summary, "Summary", "log-new");
-  const title = requireSingleLine(values.title ?? summary, "Title", "log-new");
-  const date = requireDate(values.date ?? todayUtc());
-  const rel = path.posix.join("logs", monthUtc(date), `${date}-${slug}.md`);
-  const destination = safeVaultPath(root, rel);
-  if (existsSync(destination)) throw new Error(`Log entry already exists: ${rel}`);
-  const commit = prepareTransition(root, values, [destination], `wiki: log ${slug}`);
-  const written = atomicWrite(destination, [
-    "---",
-    `title: ${formatYamlScalar(title)}`,
-    "type: log-entry",
-    `date: ${formatYamlScalar(date)}`,
-    `project: ${formatYamlScalar(project)}`,
-    `summary: ${formatYamlScalar(summary)}`,
-    "---",
-    "",
-    `# ${title}`,
-    "",
-    `- **${date}** — ${summary}`,
-    "",
-  ].join("\n"), { createOnly: true, captureIdentity: Boolean(commit) });
-  commit?.(written);
-  return rel;
 }
 
 export function localWikiBindings(root, inventory = checkoutInventory(root)) {

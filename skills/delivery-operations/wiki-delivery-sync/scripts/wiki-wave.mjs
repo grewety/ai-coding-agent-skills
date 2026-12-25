@@ -14,7 +14,7 @@ const openStatuses = new Set(["brief", "ready"]);
 const incompleteScope = new Set(["unknown_scope", "companion_only_scope", "unresolved_scope"]);
 const byText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
-function briefSummary(project, item) {
+export function briefSummary(project, item) {
   const filenameId = path.basename(item.file, ".md");
   const rawPriority = item.data.priority ?? "";
   const priority = /^\d+$/.test(rawPriority) && Number.isSafeInteger(Number(rawPriority)) ? Number(rawPriority) : 0;
@@ -29,7 +29,7 @@ function briefSummary(project, item) {
   };
 }
 
-function rank(a, b) {
+export function rank(a, b) {
   return Number(b.track === "loop-improvement") - Number(a.track === "loop-improvement") ||
     b.priority - a.priority || byText(b.updated ?? "", a.updated ?? "") ||
     byText(a.project, b.project) || byText(a.changeId ?? a.filename ?? "", b.changeId ?? b.filename ?? "");

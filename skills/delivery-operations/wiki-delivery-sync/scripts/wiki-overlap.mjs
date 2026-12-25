@@ -34,6 +34,17 @@ export function overlapCheck(root, options = {}) {
   return createOverlapCheck(root, project, options)(ids);
 }
 
+export function verifiedShipment(item, project, target) {
+  try {
+    validateContribution(item.data, "shipped", target);
+  } catch {
+    return false;
+  }
+  if (target && Object.hasOwn(item.data, "upstream_pr") &&
+      (!/^[a-f0-9]{64}$/i.test(item.data.receipt_sha256) || !/^[a-f0-9]{40}$/i.test(item.data.shipped_commit))) return false;
+  return matchesBriefIdentity(item, project, "shipped") && validShippedBrief(item);
+}
+
 export function createOverlapCheck(root, project, { wave = false, online = false, githubApi, claimEvidence, nowIds, ...options } = {}) {
   const repoContext = loadProjectRepoContext(root, project, options.listStores ?? options.fixture?.listStores, wave);
   if (wave && !repoContext.repoRoot) throw new Error("Missing verified repository identity for wave planning");
@@ -57,14 +68,7 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   if (shippedClaims) for (const item of shipped) countBriefClaims(item, shippedClaims);
   for (const item of shipped) {
     const id = item.data.change_id;
-    try {
-      validateContribution(item.data, "shipped", target);
-    } catch {
-      continue;
-    }
-    if (target && Object.hasOwn(item.data, "upstream_pr") &&
-        (!/^[a-f0-9]{64}$/i.test(item.data.receipt_sha256) || !/^[a-f0-9]{40}$/i.test(item.data.shipped_commit))) continue;
-    if (matchesBriefIdentity(item, project, "shipped") && validShippedBrief(item) &&
+    if (verifiedShipment(item, project, target) &&
         !activeLaneById.has(id) && (!shippedClaims || (shippedClaims.get(id) === 1 && !activeClaims.has(id)))) shippedIds.add(id);
   }
   const configured = !wave && claimProjectConfigured(root, project);

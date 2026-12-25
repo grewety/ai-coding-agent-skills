@@ -127,6 +127,9 @@ Commands:
   env-probe   Inspect the local host and print a Configuration Overview Report
   brief-new   Mint a new brief with a pre-allocated <slug>-<ulid> ID
   brief-claim Verify or update protected brief custody
+  brief-audit          Inspect stale scope, dependencies, overlaps and wave order
+  brief-drop           Delete a reviewed backlog brief with Git
+  brief-reprioritize   Revise priority or dependencies and preview wave order
   brief-move  Move an active brief between lanes
   brief-ship  Stamp and archive a brief into briefs/shipped/YYYY-MM/
   log-new     Create a monthly non-release log entry under logs/YYYY-MM/
@@ -222,6 +225,18 @@ operator in the first roster and use the exact same card to apply and verify it.
 Exit 1 with already-published marks a lifecycle refusal. Custody codes are claimed (2),
 foreign-claim (3), owner-mismatch (4), pending-unverifiable (5), dependency-blocked (6),
 ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`,
+
+  "brief-audit": `Usage:
+  node scripts/wiki.mjs brief-audit --project <name> [--json] [--root <dir>]
+  Read-only backlog and wave ranking. Verify possible supersession manually.`,
+
+  "brief-drop": `Usage:
+  node scripts/wiki.mjs brief-drop --project <name> --change-id <id> [--superseded-by <id>] [--reason <text>] [--dry-run | --commit] [--expected-sha <sha256>] [--root <dir>] [--json]
+  Stages git rm for an unreferenced Next, Later or Parked brief. Preview first.`,
+
+  "brief-reprioritize": `Usage:
+  node scripts/wiki.mjs brief-reprioritize --project <name> --change-id <id> [--priority <int>] [--depends-on <ids|none>] [--dry-run | --commit] [--expected-sha <sha256>] [--root <dir>] [--json]
+  Set a nonnegative priority or comma-separated full prerequisite IDs and preview wave order.`,
 
   "brief-move": `Usage:
   node scripts/wiki.mjs brief-move --project <name> --change-id <id> --lane <lane> [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--online] [--root <dir>] [--json]
@@ -437,6 +452,9 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
       "establish-baseline": { type: "boolean" },
       "confirm-establishment": { type: "boolean" },
       "acknowledge-customizations": { type: "boolean" },
+      "superseded-by": { type: "string" },
+      priority: { type: "string" },
+      "depends-on": { type: "string" },
       "expected-sha": { type: "string" },
       "expected-head": { type: "string" },
       "upstream-ref": { type: "string" },

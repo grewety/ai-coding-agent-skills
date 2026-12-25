@@ -13,6 +13,7 @@ Use the [host setup prompt](../docs-lab/start/environment-preparation.md#host-se
 | Stage | Skill | When / Why |
 | --- | --- | --- |
 | Returning to a vault | `release-train-supervisor next [<project>]` | Inspect live lanes and blockers without starting work. |
+| Backlog review | `release-train-supervisor revisit [<project>]` | Start with read-only `brief-audit` and `wave-plan`. Apply only numbered approvals with `brief-drop`, `brief-move` or `brief-reprioritize`. Stop without dispatch. |
 | Intake | `wiki-delivery-sync` | Draft a brief in Later or promote a reviewed candidate to Next. |
 | UI design | `capability-wireframes` | Agree on human-facing screens before implementation. |
 | Planning | `openspec-explore` or `openspec-propose` | Clarify uncertainty or draft a defined change. |

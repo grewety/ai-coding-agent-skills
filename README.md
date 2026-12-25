@@ -82,7 +82,7 @@ For [private evidence snapshots](docs/delivery-operations.md#external-contributi
 
 Returning to a vault? Use `release-train-supervisor next [<project>]` for a read-only summary or consult the [stage-to-skill guide](docs/getting-started.md#stage-to-skill).
 
-The `delivery-operations` bundle is 1.42.0, wiki sync is 1.34.0, and Supervisor is 1.26.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+The `delivery-operations` bundle is 1.43.0, wiki sync is 1.35.0, and Supervisor is 1.27.0. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
 [Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) requires a separately signed single-use grant and a qualified Linux host. Ordinary intake never runs contributed code.
 
