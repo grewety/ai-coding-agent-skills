@@ -37,7 +37,7 @@ fixtureTest("brief-review-hash is read-only and binds only stable fields and the
   const { vault, put, hash } = await setup(t);
   await put("later");
   const before = await snapshotFiles(vault);
-  const expected = digest('{"title":"Pin","scope_paths":"notes.md","depends_on":"none","body":"# Pin café\\n\\n## Goal\\nKeep notes handy."}');
+  const expected = digest('{"title":"Pin","scope_paths":"notes.md","scope_specs":null,"depends_on":"none","body":"# Pin café\\n\\n## Goal\\nKeep notes handy."}');
   assert.equal(hash(), expected);
   assert.equal(JSON.parse(hash("--json")).brief_review_sha256, expected);
   assert.throws(() => hash("--commit"), /Usage/);
@@ -57,6 +57,30 @@ fixtureTest("brief-review-hash is read-only and binds only stable fields and the
   assert.notEqual(hash(), expected);
 });
 
+fixtureTest("adding or widening scope_specs requires a new review", async t => {
+  const { put, hash, move, configure } = await setup(t);
+  await configure("brief_review_gate: required");
+  await put("later");
+  for (const scope_specs of ["notes", "notes, search"]) {
+    const previous = hash();
+    await put("later", { scope_specs, ...approval(previous) });
+    assert.notEqual(hash(), previous);
+    assert.throws(() => move("next"), /brief_review_stale/);
+  }
+  await put("later", { scope_specs: "notes, search", ...approval(hash()) });
+  move("next");
+});
+
+fixtureTest("a standalone rubric linked only from PROJECT.md passes strict wiki-check", async t => {
+  const { vault, configure } = await setup(t);
+  const { checkVault } = await loadWiki("wiki-check");
+  await write(vault, rubric, "# Checklist\n");
+  await configure("brief_review_gate: required\nbrief_review_rubric: " + rubric);
+  assert.deepEqual(checkVault(vault), []);
+  assert.equal(run(process.execPath, [path.join(vault, "scripts/wiki-check.mjs"), "--root", vault, "--strict"]),
+    "wiki-check ok");
+});
+
 fixtureTest("review policy rejects invalid modes and unsafe or missing rubrics even with the gate off", async t => {
   const { root, vault, configure, put, move } = await setup(t);
   const { checkVault } = await loadWiki("wiki-check");
@@ -74,7 +98,12 @@ fixtureTest("review policy rejects invalid modes and unsafe or missing rubrics e
   await mkdir(external);
   await write(external, "outside.md", "# Private\n");
   await symlink(external, path.join(vault, "redirect"), process.platform === "win32" ? "junction" : "dir");
+  const hidden = ["projects/wiki/check\u200blist.md", "projects/wiki/check\u202elist.md"];
+  for (const file of hidden) await write(vault, file, "# Hidden\n");
+  await mkdir(path.join(vault, "projects/wiki/.GiT"));
+  await write(vault, "projects/wiki/.GiT/HEAD", "private\n");
   const invalid = ["null", "[]", "projects/wiki", "missing.md", "redirect/outside.md",
+    "projects\\wiki\\checklist.md", ".git/HEAD", "projects/wiki/.GiT/HEAD", "_meta/local.md", ...hidden,
     "../outside.md", "projects/../" + rubric, path.join(vault, rubric), path.win32.format({ dir: "C:", base: "outside.md" })];
   if (process.platform !== "win32") {
     await symlink(path.join(vault, rubric), path.join(vault, "link.md"));
@@ -87,6 +116,17 @@ fixtureTest("review policy rejects invalid modes and unsafe or missing rubrics e
   }
   await configure("brief_review_gate: required\nbrief_review_rubric: " + rubric);
   assert.throws(() => move("next"), /brief-review-hash.*projects\/wiki\/checklist\.md/);
+});
+
+fixtureTest("wiki-check requires scalar review fields in Later even with the gate off", async t => {
+  const { vault, put, configure } = await setup(t);
+  const { checkVault } = await loadWiki("wiki-check");
+  await configure("brief_review_gate: none");
+  const fields = Object.keys(approval("a".repeat(64)));
+  await put("later", Object.fromEntries(fields.map(key => [key, ["value"]])));
+  const failures = checkVault(vault).filter(item => item.file === filename("later") &&
+    item.rule === "brief-scalar" && item.severity === "fail");
+  assert.deepEqual(failures.map(item => item.message).sort(), fields.map(key => key + " must be a scalar").sort());
 });
 
 fixtureTest("review is opt-in and only current approval permits required Next and Now moves", async t => {
@@ -103,6 +143,7 @@ fixtureTest("review is opt-in and only current approval permits required Next an
   const { briefMove } = await loadWiki("wiki-briefs");
   for (const invalid of [{ brief_review_status: "pending" }, { brief_review_by: undefined },
     { brief_review_by: "  " }, { brief_review_by: ["team"] }, { brief_review_by: "team\tadmin" },
+    { brief_review_by: "team\u200badmin" }, { brief_review_by: "team\u202eadmin" },
     { brief_review_at: "2025-02-29" }, { brief_review_at: "2024-2-29" },
     { brief_review_sha256: current.toUpperCase() }, { brief_review_sha256: "a".repeat(63) }]) {
     await put("later", { ...approval(current), ...invalid });
@@ -118,8 +159,42 @@ fixtureTest("review is opt-in and only current approval permits required Next an
   assert.equal(hash(), current);
 });
 
-fixtureTest("audit withholds unreviewed Later candidates even with a shipped prerequisite", async t => {
-  const { vault, configure, cli, put, hash } = await setup(t);
+fixtureTest("required review protects Contributed returns to Now without blocking shipment", async t => {
+  const { configure, put, move, hash, cli, vault } = await setup(t);
+  await configure("repo: team/fork\nmerge_authority: external\nupstream_repository: team/source\nbrief_review_gate: required");
+  const submission = {
+    status: "contributed", upstream_pr: "https://github.com/team/source/pull/42",
+    contributed_date: "2026-01-12", contributed_commit: "a".repeat(40),
+  };
+  await put("contributed", submission);
+  assert.throws(() => move("now"), /brief_review_missing/);
+  await put("contributed", { ...submission, ...approval(hash()) }, body + "Edited\n");
+  assert.throws(() => move("now"), /brief_review_stale/);
+  assert.equal(cli("brief-ship", "--change-id", exampleId, "--summary", "Integrated upstream",
+    "--shipped-commit", "b".repeat(40), "--receipt", "c".repeat(64), "--date", "2026-01-13"), "brief-ship ok");
+  assert.match(await read(vault, filename("shipped/2026-01")), /lane: shipped/);
+});
+
+export async function reviewAdmittedBrief(vault, file, inspect, clean) {
+  const { parseFrontmatter } = await loadWiki("lib");
+  const { briefReviewDigest } = await loadWiki("wiki-review-gates");
+  const original = await read(vault, file);
+  const admitted = inspect();
+  const fields = approval(briefReviewDigest(parseFrontmatter(original)));
+  for (const reviewer of ["maintainer", "second-reviewer"]) {
+    if (reviewer === "second-reviewer") await write(vault, rubric, "# Updated checklist\n");
+    const header = Object.entries({ ...fields, brief_review_by: reviewer })
+      .map(([key, value]) => key + ": " + value).join("\n");
+    await write(vault, file, original.replace("---\n", "---\n" + header + "\n"));
+    clean();
+    assert.deepEqual(inspect(), admitted);
+    assert.equal(inspect({ preview: true }).payload.reviewed_brief_sha256, admitted.reviewed_brief_sha256);
+  }
+  await write(vault, file, original.replace("---\n", "---\nscope_specs: expanded\n"));
+  assert.throws(() => inspect(), /Admission drift: review.scope_specs/);
+}
+
+async function shippedPrerequisite(vault) {
   const dependency = exampleId.replace("pin-note", "done");
   const directory = "projects/wiki/briefs/shipped/2026-01";
   await mkdir(path.join(vault, directory));
@@ -127,6 +202,37 @@ fixtureTest("audit withholds unreviewed Later candidates even with a shipped pre
     type: "brief", project: "wiki", slug: "done", change_id: dependency, title: "Done", lane: "shipped",
     status: "shipped", shipped_date: "2026-01-12", shipped_commit: "abcdef0", receipt_sha256: "none", summary: "Done",
   }, body: "# Done\n" }));
+  return dependency;
+}
+
+fixtureTest("required review allows Later dependencies and Next priority but routes Next dependency edits through Later", async t => {
+  const { vault, configure, cli, put, hash, move } = await setup(t);
+  const dependency = await shippedPrerequisite(vault);
+  const revise = (...args) => cli("brief-reprioritize", "--change-id", exampleId, ...args);
+  await configure("brief_review_gate: required");
+  await put("later");
+  revise("--depends-on", dependency);
+  assert.ok((await read(vault, filename("later"))).includes("depends_on: " + dependency));
+  const reviewed = hash();
+  await put("later", { depends_on: dependency, ...approval(reviewed) });
+  move("next");
+  revise("--priority", "2");
+  assert.equal(hash(), reviewed);
+  const before = await read(vault, filename("next"));
+  assert.match(before, /priority: 2/);
+  assert.throws(() => revise("--depends-on", "none"),
+    /brief_review_stale.*later.*brief-reprioritize --depends-on.*re-review.*brief-review-hash.*next/);
+  assert.equal(await read(vault, filename("next")), before);
+  move("later");
+  revise("--depends-on", "none");
+  assert.throws(() => move("next"), /brief_review_stale/);
+  await put("later", { priority: 2, ...approval(hash()) });
+  move("next");
+});
+
+fixtureTest("audit withholds unreviewed Later candidates even with a shipped prerequisite", async t => {
+  const { vault, configure, cli, put, hash } = await setup(t);
+  const dependency = await shippedPrerequisite(vault);
   const audit = () => JSON.parse(cli("brief-audit", "--json"));
   const fields = { depends_on: dependency };
   await put("later", fields);

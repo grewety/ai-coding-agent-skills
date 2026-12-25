@@ -908,8 +908,13 @@
   "grooming refuses owned briefs, contributed briefs and shared projects": 933,
   "brief-reprioritize inserts missing fields before the closing header of a new brief": 788,
   "brief-review-hash is read-only and binds only stable fields and the entire normalized body": 914,
-  "review policy rejects invalid modes and unsafe or missing rubrics even with the gate off": 1404,
+  "review policy rejects invalid modes and unsafe or missing rubrics even with the gate off": 2011,
   "review is opt-in and only current approval permits required Next and Now moves": 1151,
   "audit withholds unreviewed Later candidates even with a shipped prerequisite": 945,
-  "wave planning, audit and wiki-check agree on Next review and check Now after edits": 1679
+  "wave planning, audit and wiki-check agree on Next review and check Now after edits": 1679,
+  "adding or widening scope_specs requires a new review": 929,
+  "a standalone rubric linked only from PROJECT.md passes strict wiki-check": 588,
+  "wiki-check requires scalar review fields in Later even with the gate off": 444,
+  "required review protects Contributed returns to Now without blocking shipment": 688,
+  "required review allows Later dependencies and Next priority but routes Next dependency edits through Later": 1695
 }

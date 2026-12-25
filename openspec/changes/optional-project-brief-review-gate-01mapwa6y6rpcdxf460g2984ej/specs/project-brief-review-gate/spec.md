@@ -6,7 +6,12 @@ Let a project require a recorded review of the current brief before scheduling i
 
 ### Requirement: Optional project review policy
 
-The wiki SHALL default an omitted `brief_review_gate` to `none`, accept only `none` or `required`, and validate any `brief_review_rubric` as a vault-relative path to an existing regular file without traversal or symbolic links.
+The wiki SHALL default an omitted `brief_review_gate` to `none`, accept only `none` or `required`, and validate any `brief_review_rubric` as a vault-relative path to an existing regular file without traversal or symbolic links. It SHALL reject backslashes, any `.git` segment and the path `_meta/local.md` regardless of case.
+
+#### Scenario: Standalone checklist
+
+- **WHEN** only the project rubric pointer references a valid checklist
+- **THEN** strict validation counts that reference as an incoming link
 
 #### Scenario: Existing project
 
@@ -25,7 +30,12 @@ The wiki SHALL default an omitted `brief_review_gate` to `none`, accept only `no
 
 ### Requirement: Canonical brief approval
 
-The wiki SHALL require `brief_review_status: approved`, nonblank `brief_review_by`, a real YYYY-MM-DD `brief_review_at` and a matching lowercase 64-hex `brief_review_sha256` for required reviews. It SHALL hash the ordered JSON fields title, scope_paths, depends_on and the complete trimmed LF-normalized body as UTF-8.
+The wiki SHALL require `brief_review_status: approved`, nonblank `brief_review_by`, a real YYYY-MM-DD `brief_review_at` and a matching lowercase 64-hex `brief_review_sha256` for required reviews. It SHALL compute SHA-256 over compact UTF-8 JSON with ordered keys `title`, `scope_paths`, `scope_specs`, `depends_on`, `body`, using null for absent fields and the complete trimmed LF-normalized body. Reviewer names and rubric paths SHALL exclude control and Unicode format characters.
+
+#### Scenario: Scalar metadata
+
+- **WHEN** a brief contains a list in any of the four review fields
+- **THEN** wiki-check reports brief-scalar regardless of lane or gate setting
 
 #### Scenario: Compute without approving
 
@@ -35,7 +45,7 @@ The wiki SHALL require `brief_review_status: approved`, nonblank `brief_review_b
 
 #### Scenario: Review becomes stale
 
-- **WHEN** the title, scope paths, dependencies or substantive body changes
+- **WHEN** the title, scope paths, scope_specs, dependencies or substantive body changes
 - **THEN** the existing digest no longer attests to the current brief
 
 ### Requirement: Enforce review at admission
@@ -57,3 +67,13 @@ The wiki SHALL enforce required review on Next and Now promotion, exclude inelig
 
 - **WHEN** approval matches the current content
 - **THEN** existing eligibility, custody and admission checks still apply
+
+#### Scenario: Revised prerequisites in Next
+
+- **WHEN** a dependency edit would invalidate required approval on a Next brief
+- **THEN** reprioritization refuses the edit and directs the operator to edit in Later, review again and record the new digest before returning to Next
+
+#### Scenario: Independent intake admission
+
+- **WHEN** an operator records or refreshes the four brief review fields after intake admission
+- **THEN** admission remains valid for the same content and evidence

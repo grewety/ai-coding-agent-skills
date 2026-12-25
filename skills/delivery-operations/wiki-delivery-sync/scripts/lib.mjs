@@ -42,6 +42,29 @@ export const issueBodyHashPattern = /^[a-f0-9]{64}$/;
 
 const alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
 
+export function standaloneRoots(project, { paths, windows, get, absolute, home }) {
+  const profile = get("USERPROFILE") ?? home;
+  const join = (...parts) => paths.join(...parts);
+  const namespace = (base, ...suffix) => absolute(base) ? join(base, "openspec-delivery", project, ...suffix) : null;
+  const defaultRoot = (xdg, fallback, ...suffix) => absolute(get(xdg)) ? namespace(get(xdg)) : namespace(fallback, ...suffix);
+  const local = get("LOCALAPPDATA") ?? join(profile, "AppData", "Local");
+  const configRoot = defaultRoot("XDG_CONFIG_HOME", windows ?
+    get("APPDATA") ?? join(profile, "AppData", "Roaming") : join(home, ".config"));
+  const recordsRoot = windows ? defaultRoot("XDG_STATE_HOME", local, "state") :
+    defaultRoot("XDG_STATE_HOME", join(home, ".local", "state"));
+  const cacheDefault = windows ? defaultRoot("XDG_CACHE_HOME", local, "cache") : defaultRoot("XDG_CACHE_HOME", join(home, ".cache"));
+  const override = (key, fallback) => {
+    const value = get(key) || fallback;
+    return absolute(value) ? paths.normalize(value) : null;
+  };
+  const cache = override("OPENSPEC_DELIVERY_CACHE_ROOT", cacheDefault);
+  return {
+    configRoot: override("OPENSPEC_DELIVERY_CONFIG_ROOT", configRoot),
+    recordsRoot: override("OPENSPEC_DELIVERY_RECORDS_ROOT", recordsRoot),
+    worktreesRoot: cache ? join(cache, "worktrees") : null,
+  };
+}
+
 export function vaultRoot() {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 }

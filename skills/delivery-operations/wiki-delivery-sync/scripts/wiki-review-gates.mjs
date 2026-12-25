@@ -7,12 +7,14 @@ import {
 // The vault parser retains inline YAML collections as text. Require a single-line scalar.
 function reviewText(value) {
   return typeof value === "string" && value.trim().length > 0 &&
-    !/^[\[{]|[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
+    !/^[\[{]|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
 }
 
 function validateRubric(root, rubric) {
   const message = "brief_review_rubric must name an existing vault-relative regular file without symbolic links";
   if (!reviewText(rubric) || rubric !== rubric.trim() || /[\\:]/.test(rubric)) throw new Error(message);
+  const relative = rubric.toLowerCase();
+  if (relative.split("/").includes(".git") || relative === "_meta/local.md") throw new Error(message);
   try {
     if (lstatSync(safeVaultPath(root, rubric)).isFile()) return;
   } catch {
@@ -30,9 +32,9 @@ export function briefReviewPolicy(root, project, profile) {
 }
 
 export function briefReviewDigest({ data, body }) {
-  const { title = null, scope_paths = null, depends_on = null } = data;
+  const { title = null, scope_paths = null, scope_specs = null, depends_on = null } = data;
   return sha256Hex(JSON.stringify({
-    title, scope_paths, depends_on, body: body.replace(/\r\n?/g, "\n").trim(),
+    title, scope_paths, scope_specs, depends_on, body: body.replace(/\r\n?/g, "\n").trim(),
   }));
 }
 

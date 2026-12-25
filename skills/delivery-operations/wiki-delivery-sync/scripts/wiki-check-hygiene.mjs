@@ -334,7 +334,7 @@ function resolveWikilinkTargets(root, target, files) {
   return [];
 }
 
-function recordIncoming(incomingLinks, targetFile, sourceFile) {
+export function recordIncoming(incomingLinks, targetFile, sourceFile) {
   if (targetFile === sourceFile) return;
   let sources = incomingLinks.get(targetFile);
   if (!sources) {

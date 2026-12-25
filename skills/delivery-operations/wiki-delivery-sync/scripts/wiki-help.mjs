@@ -229,7 +229,7 @@ ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`
 
   "brief-review-hash": `Usage:
   node scripts/wiki.mjs brief-review-hash --project <name> --change-id <id> [--json] [--root <dir>]
-  Read-only SHA-256 of title, scope_paths, depends_on and the brief body. Record approval separately.`,
+  Read-only SHA-256 of title, scope_paths, scope_specs, depends_on and the brief body. Record approval separately.`,
 
   "brief-audit": `Usage:
   node scripts/wiki.mjs brief-audit --project <name> [--json] [--root <dir>]

@@ -40,7 +40,7 @@ import {
   vaultRoot,
   yearMonthPattern,
 } from "./lib.mjs";
-import { hasMemoryLeak, scanVaultDocuments } from "./wiki-check-hygiene.mjs";
+import { hasMemoryLeak, recordIncoming, scanVaultDocuments } from "./wiki-check-hygiene.mjs";
 
 export { MAX_MARKDOWN_BYTES, scanHygiene } from "./wiki-check-hygiene.mjs";
 export {
@@ -64,11 +64,6 @@ export function checkVault(root, options = {}) {
 
   const findings = [];
   const { files, indexedSymlinks, markdown, incomingLinks, invalidHeaders, memoryFiles } = scanVaultDocuments(root, findings, options.briefPreview);
-  if (options.removingBrief) {
-    for (const source of incomingLinks.get(options.removingBrief) ?? []) {
-      findings.push(fail(source, 1, "brief-reference", "Wikilink or reference prevents removal of " + options.removingBrief));
-    }
-  }
   let projects = [];
   try {
     if (!indexedSymlinks.has("projects")) {
@@ -83,7 +78,7 @@ export function checkVault(root, options = {}) {
     }
   }
   for (const project of projects) {
-    checkProject(root, options, project, markdown, today, staleDays, findings);
+    checkProject(root, options, project, markdown, incomingLinks, today, staleDays, findings);
     try {
       const prefix = `projects/${project}/briefs/`;
       const candidates = files.filter((file) => file.startsWith(prefix) && !indexedSymlinks.has(file))
@@ -93,6 +88,11 @@ export function checkVault(root, options = {}) {
       }
     } catch (error) {
       findings.push(fail(`projects/${project}/PROJECT.md`, 1, "claim-owner", error.message));
+    }
+  }
+  if (options.removingBrief) {
+    for (const source of incomingLinks.get(options.removingBrief) ?? []) {
+      findings.push(fail(source, 1, "brief-reference", "Wikilink or reference prevents removal of " + options.removingBrief));
     }
   }
   checkAdapters(markdown, findings);
@@ -366,7 +366,7 @@ function addGitIdentityChecks(root, label, checks) {
   }
 }
 
-function checkProject(root, options, project, markdown, today, staleDays, findings) {
+function checkProject(root, options, project, markdown, incomingLinks, today, staleDays, findings) {
   const base = `projects/${project}`;
   const required = ["PROJECT.md", "TRAIN.md"];
   for (const name of required) {
@@ -393,6 +393,7 @@ function checkProject(root, options, project, markdown, today, staleDays, findin
       const { data, companions, missing } = projectPlaybook(projectFile);
       try {
         review = briefReviewPolicy(root, project, data);
+        if (review.rubric) recordIncoming(incomingLinks, review.rubric, `${base}/PROJECT.md`);
       } catch (error) {
         findings.push(fail(`${base}/PROJECT.md`, 1, "brief-review", error.message));
       }
@@ -547,6 +548,7 @@ const scalarBriefFields = [
   "contributed_date", "shipped_commit", "shipped_date", "receipt_sha256", "summary", "signal_key",
   "drift_key", "roi_result", "fixes_main_ci", "intake_origin", "source_ref", "source_issue_sha256",
   "evidence_sha256", "analysis_sha256", "reviewed_outcome", "review_revoked", "reviewer",
+  "brief_review_status", "brief_review_by", "brief_review_at", "brief_review_sha256",
 ];
 
 function dependsOnSelf(value, changeId) {

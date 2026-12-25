@@ -14,8 +14,9 @@ Bind optional review to the content the operator reads. Preserve existing claim,
 
 ## Decisions
 
-- Put policy validation, canonicalization and attestation results in wiki-review-gates.mjs. Use safeVaultPath and file metadata for the checklist. Keep the pointer vault-relative so projects can maintain their own notes.
-- Use an ordered JSON object with explicit nulls for absent fields and trim outer body whitespace after newline normalization. A raw file digest would invalidate reviews during routine lane updates.
+- Put policy validation, canonicalization and attestation results in wiki-review-gates.mjs. Reject Git metadata and the private local note before checking the rubric with safeVaultPath and file metadata. Count a validated project pointer as an incoming link.
+- Hash compact UTF-8 JSON in the order `title`, `scope_paths`, `scope_specs`, `depends_on`, `body`. Use explicit nulls for absent fields and trim outer body whitespace after LF normalization. This binds capability scope while preserving approval during routine lane updates.
+- Exclude only the four brief review fields from the existing intake content binding so either review can happen first. Validate their scalar form in every lane. Refuse dependency edits that would leave Next with stale approval and direct the operator through Later for re-review.
 - Return a missing or stale reason to callers. Verify the same content snapshot used for wave eligibility. Use existing audit problems to withhold candidates.
 - Extend the shared starter and ownership inventories, retaining exact historical inventory recognition and surfacing new strict checks during upgrade previews.
 

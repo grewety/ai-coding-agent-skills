@@ -311,6 +311,11 @@ function reprioritize(index, item, values, today) {
   }
   if (dependencies !== undefined) fields.depends_on = prerequisites(dependencies).join(", ") || "none";
   Object.assign(item.data, fields);
+  if (item.lane === "next" && index.review.required && dependencies !== undefined &&
+      briefReviewProblem(index.review, item) === "brief_review_stale") {
+    throw new Error("brief_review_stale. Move the brief back to later, run brief-reprioritize --depends-on, " +
+      "re-review the brief and record the updated brief-review-hash, then promote it back to next.");
+  }
   checkDependencies(index, item.id);
   return { fields, wavePlan: waveRanking(rankedBriefs(index, today)) };
 }
