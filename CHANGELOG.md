@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Add POSIX Herdr Core inspection and separately qualified Linux Codex sessions in `autonomous-implementation-review` 0.38.27 (`autonomous-orchestration` 1.28.27).
 - Preview strict wiki checks before upgrading, allow MCP documentation links and parked PR history, and guide active fork submissions into Contributed (`wiki-delivery-sync` and `@grewety/delivery-wiki` 1.33.3, `delivery-operations` 1.41.3).
+
+- Add POSIX Herdr Core inspection and separately qualified Linux Codex sessions in `autonomous-implementation-review` 0.38.27 (`autonomous-orchestration` 1.28.27).
 
 ## v1.33.2
 
