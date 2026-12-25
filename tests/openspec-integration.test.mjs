@@ -24,13 +24,16 @@ const commit = (repo, message) => { git(repo, "add", "--", "."); git(repo, "comm
 test("OpenSpec package documents explicit authority, writer separation and read-only evidence limits", async () => {
   const packageRoot = path.dirname(path.dirname(guard));
   const skill = await readFile(path.join(packageRoot, "SKILL.md"), "utf8");
+  const planning = await readFile(path.join(packageRoot, "references/planning.md"), "utf8");
+  const procedure = await readFile(path.join(packageRoot, "references/procedure.md"), "utf8");
+  const deliveryDocs = `${skill}\n${planning}\n${procedure}`;
   const reference = await readFile(path.join(packageRoot, "references/guard.md"), "utf8");
-  for (const pattern of [/explicitly selects/i, /never selects it/i, /operator-serialized/, /Driver owns planning, source, tests, documentation, Git and task progress/i, /eight cumulative automatic cycles or a narrower/, /planning-only/i, /not.*lock/i, /squash.*rebase/i, /post-merge/, /stock.*apply/i]) assert.match(skill, pattern);
+  for (const pattern of [/explicitly selects/i, /never selects it/i, /operator-serialized/, /Driver owns planning, source, tests, documentation, Git and task progress/i, /eight cumulative automatic cycles or a narrower/, /planning-only/i, /not.*lock/i, /squash.*rebase/i, /post-merge/, /stock.*apply/i]) assert.match(deliveryDocs, pattern);
   for (const pattern of [/candidate --repo/, /review --repo/, /receipt --repo/, /schemaVersion/, /planDigest/, /exitCode/, /does not authenticate/, /fences/, /append-only/]) assert.match(reference, pattern);
   for (const pattern of [/valid UTF-8/, /refs\/replace/, /grafts/, /fsmonitor/, /Every commit in `verified\.\.target`/, /--receipt-path/, /duplicate/i, /raw blob bytes/]) assert.match(reference, pattern);
-  assert.doesNotMatch(skill, /adoption history|reviewer found|previously reported/i);
+  assert.doesNotMatch(deliveryDocs, /adoption history|reviewer found|previously reported/i);
   assert.match(skill, /^version: \d+\.\d+\.\d+$/m);
-  assert.doesNotMatch(skill, /\/home\/|~\/.hermes/);
+  assert.doesNotMatch(deliveryDocs, /\/home\/|~\/.hermes/);
 });
 
 async function fixture(t, options = {}) {
