@@ -15,7 +15,7 @@ Allow only declared package-scoped mechanical edits. Root AGENTS.md SHALL list w
 
 ### Requirement: OpenSpec delivery package headroom
 Delivery SHALL ship ≤60 files, scripts ≤50,000 B (warn at 46,000 B). Current and projected specs SHALL warn at 38,250 bytes and fail above 45,000 bytes.
-The separate packaged `delivery-status.mjs` preflight retains its 50-file limit until migration in Phase 2 (`headroom-single-source-limits`).
+The packaged `delivery-status.mjs` preflight SHALL carry the same 60-file limit locally, verified against `scripts/limits.json`.
 
 #### Scenario: Verify the refactored distribution
 - WHEN the repository candidate gate checks a Delivery package with at most 60 files and all byte limits satisfied

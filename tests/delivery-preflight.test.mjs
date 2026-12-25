@@ -870,13 +870,15 @@ test('local feasibility measures package and script bounds and refuses bad evide
   const fixture = path.join(root, 'fixture.js');
   writeFileSync(fixture, Buffer.alloc(60000));
   execFileSync('git', ['-C', root, 'add', 'fixture.js']);
-  writeFileSync(script, Buffer.alloc(55000));
-  assert.equal(run().checks.find((v) => v.id === 'scripts').ok, true);
+  writeFileSync(script, Buffer.alloc(limits.scriptMaxBytes));
+  const scriptsCheck = run().checks.find((v) => v.id === 'scripts');
+  assert.equal(scriptsCheck.ok, true);
+  assert.equal(scriptsCheck.coreCapBytes, limits.scriptMaxBytes);
   writeFileSync(fixture, Buffer.alloc(65537));
   assert.match(run().checks.find((v) => v.id === 'scripts').error, /fixture[.]js/);
   writeFileSync(fixture, Buffer.alloc(65536));
   assert.equal(run().checks.find((v) => v.id === 'scripts').ok, true);
-  writeFileSync(script, Buffer.alloc(55001));
+  writeFileSync(script, Buffer.alloc(limits.scriptMaxBytes + 1));
   assert.equal(run().checks.find((v) => v.id === 'scripts').ok, false);
   const measurements = run().checks.find(v => v.id === 'packages').measurements;
   for (const entry of measurements) {

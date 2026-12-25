@@ -101,6 +101,23 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
     assert.equal(result.preDigest.base, base);
     assert.equal(result.preDigest.head, head);
   });
+  await t.test("pre-digest reports instruction symlinks without measuring link targets", async st => {
+    const { git, args } = await fixture(st);
+    git("config", "core.symlinks", "false");
+    const oid = git("rev-parse", "HEAD:README.md");
+    for (const file of ["AGENTS.md", "skills/demo/example/GEMINI.md", "unrelated.md"]) {
+      git("update-index", "--add", "--cacheinfo", "120000", oid, file);
+      git("checkout-index", file);
+    }
+    git("commit", "-qm", "Linked instructions");
+    const { preDigest } = await runReview([...args, "--dry-run"]);
+    assert.deepEqual(preDigest.instructionSymlinks, [
+      { path: "AGENTS.md", mode: "120000" },
+      { path: "skills/demo/example/GEMINI.md", mode: "120000" },
+    ]);
+    assert.equal(preDigest.agentsChains.length, 1);
+    assert.equal(preDigest.agentsChains[0].chainBytes, Buffer.byteLength("Contributor guide\n"));
+  });
   await t.test("reports the expanded and default package file boundaries", async (st) => {
     const inventory = await fixture(st);
     await inventory.put("AGENTS.md", "é");

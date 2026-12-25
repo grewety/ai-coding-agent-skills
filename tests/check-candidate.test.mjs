@@ -2075,6 +2075,50 @@ test("root instruction byte caps count UTF-8 bytes and tolerate missing instruct
   }
 });
 
+test("instruction chains stop at nested worktrees and repositories", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/root.mjs", "");
+  await put("openspec/specs/example/spec.md", "");
+  await put("AGENTS.md", "outer");
+  await put("linked/.git", "gitdir: ../metadata");
+  await put("nested/.git/HEAD", "ref: refs/heads/main");
+  for (const dir of ["linked", "nested"]) {
+    await put(dir + "/AGENTS.md", "x".repeat(limits.agentsChainMaxBytes));
+    await put(dir + "/child/AGENTS.md", "inner");
+  }
+  const result = report();
+  const records = [];
+  result.record = value => records.push(value);
+  checkByteCaps(repo, result);
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual(records.filter(row => row.chainBytes), [
+    { path: "AGENTS.md", bytes: 5, chainBytes: 5, siblings: [] },
+  ]);
+});
+
+test("instruction checks reject index symlinks checked out as regular files", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/root.mjs", "");
+  await put("openspec/specs/example/spec.md", "");
+  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "core.symlinks", "false");
+  await put("AGENTS.md", "root");
+  await put("guide.md", "target.md");
+  const oid = git("hash-object", "-w", "guide.md");
+  for (const file of ["CLAUDE.md", "child/AGENTS.md"]) {
+    git("update-index", "--add", "--cacheinfo", "120000", oid, file);
+    git("checkout-index", file);
+    assert.ok(fs.lstatSync(path.join(repo, file)).isFile());
+  }
+  const result = report();
+  checkByteCaps(repo, result);
+  assert.deepEqual(result.failures, [
+    "CLAUDE.md: expected a regular repository file",
+    "child/AGENTS.md: expected a regular repository file",
+  ]);
+});
+
 test("root instruction byte caps reject directories and links to regular files", async t => {
   const { repo, put } = await fixture(t);
   await put("scripts/root.mjs", "");

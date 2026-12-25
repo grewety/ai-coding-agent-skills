@@ -1,5 +1,7 @@
 import path from "node:path";
 import { lstatSync, readdirSync } from "node:fs";
+import { gitEnvironment } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
+import { run } from "./candidate-subprocess.mjs";
 import limits from "./limits.json" with { type: "json" };
 
 export function physicalLines(source) {
@@ -7,6 +9,23 @@ export function physicalLines(source) {
 }
 
 const siblings = ["CLAUDE.md", "GEMINI.md"];
+
+export function isInstruction(file) {
+  const name = path.posix.basename(file);
+  return name === "AGENTS.md" || siblings.includes(name);
+}
+
+function indexedLinks(repo) {
+  const links = new Set();
+  if (!lstatSync(path.join(repo, ".git"), { throwIfNoEntry: false })) return links;
+  const index = run("git", ["ls-files", "--stage", "-z"], {
+    cwd: repo, env: gitEnvironment(process.env),
+  });
+  for (const entry of index.toString("utf8").split("\0")) {
+    if (entry.startsWith("120000 ")) links.add(entry.slice(entry.indexOf("\t") + 1));
+  }
+  return links;
+}
 
 export function instructionChains(files, identical) {
   const chains = [];
@@ -34,6 +53,7 @@ export function instructionChains(files, identical) {
 
 export function checkInstructions(repo, { record, fail, warn }, read) {
   const files = new Map();
+  const links = indexedLinks(repo);
   function visit(prefix) {
     const directory = path.join(repo, prefix);
     const entries = readdirSync(directory, { withFileTypes: true })
@@ -41,13 +61,15 @@ export function checkInstructions(repo, { record, fail, warn }, read) {
     const hasGuide = entries.some(entry => entry.name === "AGENTS.md");
     for (const entry of entries) {
       const name = prefix + entry.name;
-      if (entry.name === "AGENTS.md" || (hasGuide && siblings.includes(entry.name))) {
+      if (hasGuide && isInstruction(entry.name)) {
         const stat = lstatSync(path.join(repo, name));
-        if (!stat.isFile()) fail(name + ": expected a regular repository file");
+        if (links.has(name) || !stat.isFile()) fail(name + ": expected a regular repository file");
         else files.set(name, { bytes: stat.size });
       } else if (entry.isDirectory() && ![".git", "node_modules", "dist"].includes(entry.name) &&
           !entry.name.startsWith(".env.")) {
-        visit(name + "/");
+        if (!lstatSync(path.join(directory, entry.name, ".git"), { throwIfNoEntry: false })) {
+          visit(name + "/");
+        }
       }
     }
   }

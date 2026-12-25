@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { instructionChains, physicalLines } from "./instruction-headroom.mjs";
+import { instructionChains, isInstruction, physicalLines } from "./instruction-headroom.mjs";
 import limits from "./limits.json" with { type: "json" };
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -89,9 +89,16 @@ export function describeDiff(read, base, head) {
 export function buildPreDigest(read, { base, head, candidateCheck = null }) {
   const diff = describeDiff(read, base, head);
   const blobs = new Map();
+  const instructionSymlinks = [];
   for (const record of gitRecords(read("ls-tree", "-r", "-l", "-z", head, "--"))) {
-    const match = /^(100(?:644|755)) blob ([a-f0-9]{40}) +([0-9]+)\t([\s\S]+)$/.exec(record);
-    if (match) blobs.set(match[4], { oid: match[2], bytes: Number(match[3]) });
+    const match = /^(100(?:644|755)|120000) blob ([a-f0-9]{40}) +([0-9]+)\t([\s\S]+)$/.exec(record);
+    if (!match) continue;
+    const [, mode, oid, bytes, file] = match;
+    if (mode === "120000") {
+      if (isInstruction(file)) instructionSymlinks.push({ path: file, mode });
+    } else {
+      blobs.set(file, { oid, bytes: Number(bytes) });
+    }
   }
   const names = [...blobs.keys()].sort();
   const contents = (name) => utf8(read("cat-file", "blob", blobs.get(name).oid));
@@ -120,6 +127,7 @@ export function buildPreDigest(read, { base, head, candidateCheck = null }) {
   const sizes = (files) => files.map((name) => ({ path: name, bytes: blobs.get(name)?.bytes ?? null }));
   return {
     base, head, ...diff, skills, marketplace,
+    instructionSymlinks,
     agentsChainMaxBytes: limits.agentsChainMaxBytes,
     agentsChainWarnBytes: limits.agentsChainWarnBytes,
     agentsChains: instructionChains(blobs, (a, b) => blobs.get(a).oid === blobs.get(b).oid),

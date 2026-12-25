@@ -19,6 +19,7 @@ Phase 2 of Decision Card I1 gives repository checks one limits file. Measure inh
 
 - `openspec-integration` covers candidate, review and portable package headroom.
 - `delivery-preflight-automation` replaces its Delivery exception and exact-size tests with the shared skill limits.
+- `delivery-preflight-and-parity` aligns the local preflight with the 60-file package limit.
 
 ## Impact
 
