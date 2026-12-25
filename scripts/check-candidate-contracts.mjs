@@ -31,6 +31,7 @@ export function filesBelow(directory, prefix = "") {
     });
 }
 
+export const packageFileMaximum = 60;
 const scriptMaximum = 50_000;
 const scriptWarning = 46_000;
 const byteScales = {
@@ -44,21 +45,16 @@ function checkAgentLimits(repo, fail, read) {
   const characters = reviewerSkillMaxChars.toLocaleString("en-US");
   const maximum = scriptMaximum.toLocaleString("en-US");
   const warning = scriptWarning.toLocaleString("en-US");
-  const delivery = "46";
-  const reviewer = "45";
-  const wiki = "42";
-  const packageLimits = new Map([
-    ["skills/software-development/AGENTS.md", [delivery]],
-    ["skills/autonomous-ai-agents/AGENTS.md", [reviewer]],
-    ["skills/delivery-operations/AGENTS.md", [wiki, "23", "25"]],
-  ]);
+  const filesPerPackage = String(packageFileMaximum);
   const required = new Map([
-    ["AGENTS.md", [`OpenSpec Delivery at ${delivery} packaged files`, `reviewer package at ${reviewer} packaged files`,
-      `wiki delivery sync [^ ]+ in delivery-operations [^ ]+ at ${wiki} packaged files`,
-      `warn at ${warning} bytes and fail above ${maximum} bytes`]],
-    ["skills/software-development/AGENTS.md", [`OpenSpec Delivery at ${delivery} packaged files`, `each script at ${maximum} bytes`,
+    ["AGENTS.md", [
+      `OpenSpec Delivery, Autonomous Implementation Review and Wiki Delivery Sync each allow ${filesPerPackage} packaged files`,
+      "Current and projected specs warn at 38,250 bytes and fail above 45,000 bytes",
+      `warn at ${warning} bytes and fail above ${maximum} bytes`,
+    ]],
+    ["skills/software-development/AGENTS.md", [`OpenSpec Delivery at ${filesPerPackage} packaged files`, `each script at ${maximum} bytes`,
       `headroom warning at ${warning} bytes`]],
-    ["skills/autonomous-ai-agents/AGENTS.md", [`reviewer ships at most ${reviewer} files`, `every script is at most ${maximum} bytes`,
+    ["skills/autonomous-ai-agents/AGENTS.md", [`reviewer ships at most ${filesPerPackage} files`, `every script is at most ${maximum} bytes`,
       `warn at ${warning}`, "`SKILL\\.md` is at most " + characters + " characters"]],
   ]);
   const files = ["AGENTS.md"];
@@ -76,7 +72,8 @@ function checkAgentLimits(repo, fail, read) {
       if (!new RegExp(limit + "\\b", "i").test(source)) fail(`${file}: missing required limit ${limit}`);
     }
     const counts = /\b(?:(\d+) packaged files|at most (\d+) files)\b/gi;
-    const allowed = packageLimits.get(file) ?? [delivery, reviewer, wiki];
+    const allowed = file === "skills/delivery-operations/AGENTS.md"
+      ? [filesPerPackage, "23", "25"] : [filesPerPackage];
     for (const [phrase, packaged, plain] of source.matchAll(counts)) {
       const count = packaged ?? plain;
       if (!allowed.includes(count)) fail(`${file}: invalid package limit "${phrase}", expected ${allowed.join(" or ")}`);

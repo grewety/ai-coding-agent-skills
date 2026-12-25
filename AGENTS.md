@@ -101,11 +101,11 @@ Maintain portable AI coding-agent playbooks and publish complete Agent Skills pa
 - Operator-facing launch examples state their exact side-effect authority; displaying a template neither executes it nor grants permission. Keep canonical examples synchronized by tests.
 - Keep root `AGENTS.md` within 32,768 UTF-8 bytes. Candidate preflight warns at 30,720 bytes. Local candidate checks project post-archive spec sizes and verify native CI shards and Windows/macOS calibration inventories without running suites or editing workflows.
 - Limit each complete packaged `SKILL.md` to 24,000 UTF-8 bytes and warn at 20,400 (85%). OpenSpec Delivery has a fail-only ceiling of 30,008 bytes. Never raise the ceiling. When a ratcheted file shrinks, lower its ceiling to the exact new byte count in the same change. Preflight fails on growth or unused space. Keep the reviewer’s separate 5,800-character warning and 6,499-character limit.
-- Keep OpenSpec Delivery at 46 packaged files or fewer. Keep the projected current OpenSpec integration spec at 34,500 bytes or fewer.
-- For OpenSpec Delivery, Autonomous Implementation Review and Wiki Delivery Sync scripts, warn at 46,000 bytes and fail above 50,000 bytes. Use uniform two-space indentation across all skill scripts. Never pack lines or use ad hoc whitespace or indentation tricks solely to meet byte caps.
+- Never meet byte or file-count caps by dropping invariants, making prose ambiguous, choosing unclear identifiers, packing lines, using ad hoc whitespace or indentation, or combining unrelated logic in one file. Split by domain, extract helpers or revise the cap mechanism.
+- Current and projected specs warn at 38,250 bytes and fail above 45,000 bytes.
+- OpenSpec Delivery, Autonomous Implementation Review and Wiki Delivery Sync each allow 60 packaged files. Their scripts warn at 46,000 bytes and fail above 50,000 bytes. Use uniform two-space indentation across all skill scripts.
 - Current distribution versions are OpenSpec Delivery 1.29.4 in `openspec-development` 1.29.4 and Autonomous Implementation Review 0.38.29 in `autonomous-orchestration` 1.28.29.
-- Keep the optional reviewer package at 45 packaged files or fewer. Keep shared delivery helpers byte-identical across packages.
-- Keep wiki delivery sync 1.33.4 in delivery-operations 1.41.5 at 42 packaged files or fewer. Keep the projected delivery wiki spec at 36,000 bytes or fewer and release train supervision spec at 34,000 bytes or fewer.
+- Keep wiki delivery sync 1.33.4 in delivery-operations 1.41.5. Keep shared delivery helpers byte-identical across packages.
 - Document SDLC boundaries and companion skills. Installation implies no adoption.
 
 ## Verification

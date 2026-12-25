@@ -47,10 +47,10 @@ test("well-known build publishes every skill and all advertised files", async ()
       assert.ok(skill.files.includes("SKILL.md"), `${skill.name} omits SKILL.md`);
       if (skill.name === "openspec-delivery") {
         assert.ok(skill.files.includes("scripts/waived-receipt.mjs"));
-        assert.ok(skill.files.length <= 46);
+        assert.ok(skill.files.length <= 60);
       }
       if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 44);
-      if (skill.name === "wiki-delivery-sync") assert.ok(skill.files.length <= 42);
+      if (skill.name === "wiki-delivery-sync") assert.ok(skill.files.length <= 60);
       for (const file of skill.files) {
         const info = await stat(path.join(endpoint, skill.name, file));
         assert.ok(info.isFile(), `${skill.name} advertises a missing ${file}`);
@@ -199,7 +199,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       [...autonomous.files].sort(),
       "generated package must include exactly the declared files and worker support files",
     );
-    assert.ok(autonomous.files.length <= 45);
+    assert.ok(autonomous.files.length <= 60);
     assert.deepEqual(autonomous?.files, [
       ...reviewerFiles,
       ...implementerFiles,
@@ -253,7 +253,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/waived-receipt.mjs",
       "SKILL.md",
     ].sort((left, right) => left.localeCompare(right)));
-    assert.ok(integration.files.length <= 46, "delivery package exceeds its file budget");
+    assert.ok(integration.files.length <= 60, "delivery package exceeds its file budget");
     // Independent of dynamic package discovery: both representation files are required.
     for (const file of roleFiles) {
       assert.deepEqual(await readFile(path.join(endpoint, "openspec-delivery", file)),
