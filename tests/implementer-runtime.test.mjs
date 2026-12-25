@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import fsPromises from "node:fs/promises";
@@ -63,6 +63,165 @@ test("foreground implementer refuses darwin and win32 before creating worker sta
     assert.equal(f.git(f.workspace, "status", "--porcelain", "--untracked-files=all"), checkout);
   }
 });
+
+function supervisorProbe(program) {
+  const script = fileURLToPath(new URL(
+    "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/implementer-supervisor.py", import.meta.url));
+  execFileSync(resolveNativePython(), ["-I", "-B", "-c", `
+import os, runpy, stat, sys, tempfile, unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+supervisor = runpy.run_path(sys.argv[1])
+check = unittest.TestCase()
+${program}`, script], { timeout: 15000 });
+}
+
+test("supervisor rejects noncanonical paths and substituted Windows Core directories", () => {
+  supervisorProbe(`
+core = supervisor["core_attempt"]
+root = os.getcwd()
+with patch.object(sys, "platform", "win32"), patch.object(os.path, "realpath", side_effect=lambda p, **kw: p):
+    for start in (supervisor["Attempt"], core):
+        for path in (None, "relative", os.path.join(root, "a", ".."), root + chr(31), root + chr(127)):
+            with check.assertRaisesRegex(ValueError, "directory"):
+                start(path, "")
+
+    for mode, attributes in ((stat.S_IFLNK, 0), (stat.S_IFDIR, stat.FILE_ATTRIBUTE_REPARSE_POINT)):
+        entry = SimpleNamespace(st_mode=mode, st_file_attributes=attributes)
+        with patch.object(os, "lstat", return_value=entry):
+            with check.assertRaises(supervisor["DirectoryChanged"]):
+                core(root, "")
+`);
+});
+
+for (const stage of ["spawn", "request", "chmod"]) {
+  test("Windows Core rejects directory replacement after " + stage, () => {
+    supervisorProbe(`
+import contextlib, hashlib, io, json, threading, time
+from importlib.machinery import SourceFileLoader
+
+stage = "${stage}"
+core = supervisor["core_attempt"]
+read_record = supervisor["core_record"]
+chmod = os.chmod
+reads = []
+workers = []
+observers = []
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    directory = root / "attempt"
+    directory.mkdir()
+    original = root / "original"
+
+    def seal(name, record):
+        raw = json.dumps(record).encode()
+        path = directory / name
+        path.write_bytes(raw)
+        path.chmod(0o400)
+        return hashlib.sha256(raw).hexdigest()
+
+    binding = {"requestSha256": hashlib.sha256(b"test").hexdigest()}
+    digest = seal("core-spawn.json", {"binding": binding, "timeoutMs": 10000,
+                                      "deadlineMs": time.time_ns() // 1_000_000 + 10000})
+    seal("core-request.json", {"binding": binding, "input": "dGVzdA==", "prohibitMultiplexers": True})
+
+    def replace_directory():
+        directory.rename(original)
+        directory.mkdir()
+        # Preserve every record so only the directory identity changes.
+        for path in original.iterdir():
+            path.rename(directory / path.name)
+
+    def read(filename, limit, check_directory):
+        name = os.path.basename(filename)
+        if name == "core-cancel.json":
+            observers.append(threading.current_thread())
+        raw = read_record(filename, limit, check_directory)
+        reads.append(name)
+        if name == "core-" + stage + ".json":
+            replace_directory()
+        return raw
+
+    def seal_settlement(filename, mode):
+        chmod(filename, mode)
+        if stage == "chmod":
+            check.assertTrue(os.path.basename(filename).startswith(".core-settlement-"))
+            replace_directory()
+
+    def windows_run(spec, canceled, on_start):
+        workers.append(123)
+        on_start(123)
+        if stage == "request":
+            check.assertTrue(canceled.wait(3), "directory replacement did not cancel worker")
+            observer, = observers
+            observer.join(2)
+            check.assertFalse(observer.is_alive(), "observer kept polling after cancellation")
+            return {"quiescent": True, "outcome": "canceled"}
+        return {"quiescent": True, "outcome": "completed"}
+
+    errors = io.StringIO()
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(patch.object(sys, "platform", "win32"))
+        stack.enter_context(patch.dict(core.__globals__, core_record=read))
+        stack.enter_context(patch.object(SourceFileLoader, "exec_module",
+                                         side_effect=lambda module: setattr(module, "windows_run", windows_run)))
+        stack.enter_context(patch.object(os, "chmod", side_effect=seal_settlement))
+        stack.enter_context(contextlib.redirect_stderr(errors))
+        with check.assertRaisesRegex(supervisor["DirectoryChanged"], "directory changed"):
+            core(str(directory), digest)
+    check.assertTrue(original.is_dir())
+    check.assertEqual(reads, ["core-spawn.json"] if stage == "spawn" else ["core-spawn.json", "core-request.json"])
+    check.assertEqual(workers, [] if stage == "spawn" else [123])
+    if stage == "request":
+        check.assertIn("Core supervisor directory changed", errors.getvalue())
+    for parent in (original, directory):
+        check.assertFalse((parent / "core-settlement.json").exists())
+`);
+  });
+}
+
+test("POSIX supervisor rejects a spawn intent truncated after fstat",
+  { skip: process.platform === "win32" && "requires POSIX file descriptors" }, () => {
+    supervisorProbe(`
+with tempfile.TemporaryDirectory() as tmp:
+    directory = os.path.realpath(tmp)
+    intent = Path(directory, "spawn.json")
+    intent.write_bytes(b"{}")
+    fstat = os.fstat
+
+    def truncate_after_stat(fd):
+        info = fstat(fd)
+        if stat.S_ISREG(info.st_mode):
+            intent.write_bytes(b"")
+        return info
+
+    with patch.object(os, "fstat", side_effect=truncate_after_stat):
+        with check.assertRaisesRegex(ValueError, "spawn intent changed during read"):
+            supervisor["Attempt"](directory, "")
+`);
+  });
+
+test("supervisor rejects FIFO, oversized and hardlinked POSIX spawn intents",
+  { skip: process.platform === "win32" && "requires POSIX file descriptors" }, () => {
+    supervisorProbe(`
+with tempfile.TemporaryDirectory() as tmp:
+    directory = os.path.realpath(tmp)
+    for name in ("spawn.json", "core-spawn.json"):
+        intent = Path(directory, name)
+        for kind in ("hardlink", "oversize", "fifo"):
+            if kind == "fifo":
+                os.mkfifo(intent)
+            elif kind == "oversize":
+                intent.write_bytes(b" " * (1024 * 1024 + 1))
+            else:
+                intent.write_bytes(b"{}")
+                os.link(intent, intent.with_suffix(".link"))
+            with check.assertRaisesRegex(ValueError, "unsafe spawn intent"):
+                supervisor["Attempt"](directory, "", core=name.startswith("core"))
+            intent.unlink()
+`);
+  });
 
 for (const outcome of ["valid", "multiplexer", "binding", "digest"]) {
   test("Windows Core private request " + outcome,

@@ -34,20 +34,34 @@ def identity(pid):
             "namespace": str(os.stat("/proc/self/ns/pid").st_ino)}
 
 
+def validate_directory_path(directory, message):
+    # Hosts choose recordsRoot and tests use temporary directories. The caller's digest binds the intent.
+    if (not isinstance(directory, str) or not os.path.isabs(directory)
+            or os.path.normpath(directory) != directory
+            or any(ord(character) < 32 or ord(character) == 127 for character in directory)):
+        raise ValueError(message)
+    # macOS system python3 can be 3.9, which lacks realpath(..., strict=True).
+    os.lstat(directory)
+    if os.path.realpath(directory) != directory:
+        raise ValueError(message)
+
+
 class Attempt:
     def __init__(self, directory, digest, core=False):
-        if (not isinstance(directory, str) or not os.path.isabs(directory)
-                or os.path.normpath(directory) != directory
-                or any(ord(character) < 32 or ord(character) == 127 for character in directory)
-                or os.path.realpath(directory, strict=True) != directory):
-            raise ValueError("noncanonical supervisor state directory")
+        validate_directory_path(directory, "noncanonical supervisor state directory")
         self.directory = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         state = os.fstat(self.directory)
         if state.st_uid != os.getuid() or stat.S_IMODE(state.st_mode) != 0o700:
             raise OSError("unsafe supervisor state directory")
         intent = "core-spawn.json" if core else "spawn.json"
-        with os.fdopen(os.open(intent, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.directory), "rb") as source:
-            raw = source.read(1024 * 1024)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(intent, flags, dir_fd=self.directory), "rb") as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 1024 * 1024:
+                raise ValueError("unsafe spawn intent")
+            raw = source.read(1024 * 1024 + 1)
+            if len(raw) != info.st_size:
+                raise ValueError("spawn intent changed during read")
         if hashlib.sha256(raw).hexdigest() != digest:
             raise ValueError("spawn intent changed")
         self.spec = json.loads(raw)
@@ -200,10 +214,27 @@ class Attempt:
                                       "elapsedMs": round((time.monotonic() - self.started) * 1000)})
 
 
-def core_record(filename, limit):
+class DirectoryChanged(ValueError):
+    pass
+
+
+def is_reparse_point(info):
+    return bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def core_directory(directory):
+    info = os.lstat(directory)
+    if not stat.S_ISDIR(info.st_mode) or is_reparse_point(info):
+        raise DirectoryChanged("unsafe Windows supervisor directory")
+    return info
+
+
+def core_record(filename, limit, check_directory=None):
+    if check_directory is not None:
+        check_directory()
     observed = os.lstat(filename)
     if (not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 1
-            or observed.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or is_reparse_point(observed)
             or observed.st_mode & 0o222 or observed.st_size > limit):
         raise ValueError("unsealed Core control record")
     with open(filename, "rb") as source:
@@ -217,10 +248,17 @@ def core_record(filename, limit):
 
 
 def core_attempt(directory, digest):
-    if sys.platform != "win32" or os.path.realpath(directory, strict=True) != directory:
+    if sys.platform != "win32":
         raise ValueError("unverified Windows supervisor directory")
+    validate_directory_path(directory, "unverified Windows supervisor directory")
+    initial_dir = core_directory(directory)
+
+    def check_directory():
+        if not os.path.samestat(initial_dir, core_directory(directory)):
+            raise DirectoryChanged("Windows supervisor directory changed")
+
     armed_at = time.monotonic()
-    raw = core_record(os.path.join(directory, "core-spawn.json"), 1024 * 1024)
+    raw = core_record(os.path.join(directory, "core-spawn.json"), 1024 * 1024, check_directory)
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("Core spawn intent changed")
     spec = json.loads(raw)
@@ -232,7 +270,7 @@ def core_attempt(directory, digest):
         if remaining <= 0:
             raise TimeoutError("Core prompt was never delivered")
         try:
-            request = json.loads(core_record(request_path, 256 * 1024))
+            request = json.loads(core_record(request_path, 256 * 1024, check_directory))
             break
         except FileNotFoundError:
             time.sleep(0.05)
@@ -254,7 +292,7 @@ def core_attempt(directory, digest):
         warned = False
         while not done.wait(0.1):
             try:
-                cancel = json.loads(core_record(cancel_path, 4096))
+                cancel = json.loads(core_record(cancel_path, 4096, check_directory))
                 if cancel == {"binding": binding}:
                     canceled.set()
                     return
@@ -263,6 +301,10 @@ def core_attempt(directory, digest):
                     warned = True
             except FileNotFoundError:
                 continue
+            except DirectoryChanged:
+                print("Core supervisor directory changed", file=sys.stderr)
+                canceled.set()
+                return
             except (ValueError, OSError):
                 if not warned:
                     print("Core cancellation record is invalid or busy", file=sys.stderr)
@@ -283,11 +325,13 @@ def core_attempt(directory, digest):
     record = {"binding": binding, "requestSha256": request_hash, "result": result,
               "elapsedMs": round((time.monotonic() - armed_at) * 1000), "workerPid": pids[0]}
     temporary = os.path.join(directory, ".core-settlement-" + str(uuid.uuid4()))
+    check_directory()
     with open(temporary, "xb") as output:
         output.write((json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
         output.flush()
         os.fsync(output.fileno())
     os.chmod(temporary, 0o400)
+    check_directory()
     os.rename(temporary, os.path.join(directory, "core-settlement.json"))
 
 
