@@ -120,7 +120,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.35.0");
+    assert.equal(recorded?.skill_version, "1.36.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -129,7 +129,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
       "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/wiki-contribution-intake.mjs", "scripts/session-rotation.mjs",
       "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
-      "scripts/wiki-brief-grooming.mjs"]) {
+      "scripts/wiki-brief-grooming.mjs", "scripts/wiki-review-gates.mjs"]) {
       delete manifest[file];
       await rm(path.join(root, file));
     }

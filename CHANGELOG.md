@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add optional project brief review before Next and Now promotion, a read-only `brief-review-hash` command and review diagnostics in wave planning, audits and strict checks. Update `release-train-supervisor` to 1.27.1, `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.36.0 and `delivery-operations` to 1.44.0.
+
 - Add backlog revisit with a read-only audit, guarded brief deletion and reprioritization, and an operator-approved Backlog Revisit Card. Update `release-train-supervisor` to 1.27.0, `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.35.0 and `delivery-operations` to 1.43.0.
 
 - Add read-only Supervisor `next`, wiki JSON `nextHint` and milestone guidance. Update `release-train-supervisor` 1.26.0, `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.34.0 (`delivery-operations` 1.42.0), `openspec-delivery` and `openspec-development` 1.29.6, `openspec-next` 0.11.6, `capability-wireframes` 1.5.2 and `autonomous-implementation-review` 0.38.31 (`autonomous-orchestration` 1.28.31).

@@ -36,6 +36,10 @@ The 1.16.0 inventory adds `scripts/wiki-issue-intake.mjs`. A wiki with the
 pre-intake ownership inventory can preview the additional module and the
 updated runtime and manifest together.
 
+The 1.36.0 starter adds `scripts/wiki-review-gates.mjs` to the complete 1.35.0
+runtime. Review `brief-review` findings during the upgrade preview. Keep
+the project policy and local rubric with user-owned notes.
+
 The 1.35.0 starter includes `scripts/wiki-brief-grooming.mjs`. A complete
 1.34.0 inventory can add it through the confirmed runtime upgrade. Review
 new self-dependency findings before enabling strict pre-commit checks.

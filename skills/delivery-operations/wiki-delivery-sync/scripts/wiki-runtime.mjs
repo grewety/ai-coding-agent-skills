@@ -362,10 +362,11 @@ export const issueIntakeScript = "wiki-issue-intake.mjs";
 const contributionScript = "wiki-contribution-intake.mjs";
 const domainHelpers = ["wiki-env-probe-host.mjs", "wiki-check-hygiene.mjs", "wiki-contribution-verify.mjs"];
 const groomingScript = "wiki-brief-grooming.mjs";
+const reviewScript = "wiki-review-gates.mjs";
 export const scriptNames = [
   ...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts, ...extractedScripts,
   envProbeScript, portfolioScript, heartbeatScript, issueIntakeScript, "session-rotation.mjs",
-  contributionScript, ...domainHelpers, groomingScript,
+  contributionScript, ...domainHelpers, groomingScript, reviewScript,
 ];
 export const bootstrapPath = "scripts/bootstrap.mjs";
 export const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
@@ -380,7 +381,8 @@ export const runtimePreSessionRotation = [...runtimePreIssueIntake, `scripts/${i
 const runtimePreContribution = [...runtimePreSessionRotation, "scripts/session-rotation.mjs"];
 const runtimePreDomainSplit = [...runtimePreContribution, `scripts/${contributionScript}`];
 const runtimePreGrooming = [...runtimePreDomainSplit, ...domainHelpers.map(name => `scripts/${name}`)];
-export const runtimeNames = [...runtimePreGrooming, `scripts/${groomingScript}`];
+const runtimePreReview = [...runtimePreGrooming, `scripts/${groomingScript}`];
+export const runtimeNames = [...runtimePreReview, `scripts/${reviewScript}`];
 export const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
 export const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
 export const ownershipPath = "scripts/runtime-manifest.json";
@@ -461,7 +463,7 @@ export function parseRuntimeOwnership(manifestBytes, recorded) {
   };
   const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimePreHygiene, runtimePreExtraction,
     runtimePreEnvProbe, runtimePrePortfolio, runtimePreHeartbeat, runtimePreIssueIntake, runtimePreSessionRotation,
-    runtimePreContribution, runtimePreDomainSplit, runtimePreGrooming, runtimeNames];
+    runtimePreContribution, runtimePreDomainSplit, runtimePreGrooming, runtimePreReview, runtimeNames];
   // A reconciled vault can retain its baseline-verified bootstrap while restoring
   // a pre-wave or pre-recap runtime. Historical manifests never claim it.
   if (recorded?.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {

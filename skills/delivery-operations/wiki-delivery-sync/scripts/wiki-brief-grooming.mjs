@@ -16,6 +16,7 @@ import { claimProjectConfigured, dependencyIds } from "./wiki-claims.mjs";
 import { verifiedShipment } from "./wiki-overlap.mjs";
 import { checkoutInventory, primaryCheckoutProblems } from "./wiki-runtime.mjs";
 import { briefSummary, rank } from "./wiki-wave.mjs";
+import { briefReviewPolicy, briefReviewProblem } from "./wiki-review-gates.mjs";
 
 const backlog = ["next", "later", "parked"];
 const recentDays = 30;
@@ -51,7 +52,8 @@ function inventory(root, project) {
     if (!verified.has(id)) throw new Error("Missing or invalid brief: " + id);
     return verified.get(id);
   }
-  return { profile, project, items, verified, resolve };
+  const review = briefReviewPolicy(root, project, profile);
+  return { profile, project, review, items, verified, resolve };
 }
 
 function primaryTree(repo, label, product) {
@@ -132,6 +134,10 @@ function rankedBriefs(index, today) {
       problems: [], paths: [], unmet: [] };
     if (index.verified.get(id) !== item) row.problems.push("Invalid or ambiguous brief identity");
     else row.sourceSha256 = item.source.digest;
+    if (lane !== "parked" && !item.invalid) {
+      const problem = briefReviewProblem(index.review, item);
+      if (problem) row.problems.push(problem);
+    }
     try {
       row.paths = declaredPaths(data.scope_paths);
     } catch {

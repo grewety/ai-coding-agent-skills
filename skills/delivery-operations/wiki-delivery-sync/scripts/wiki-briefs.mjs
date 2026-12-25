@@ -11,6 +11,7 @@ import { claimProjectConfigured, checkLaneCustody, requireIntakeOwner } from "./
 import { briefResult, briefTemplate, prepareTransition } from "./wiki-transition.mjs";
 import { manualKeys, manualEvidence, storeEvidence } from "./wiki-contribution-intake.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
+import { briefReviewPolicy, briefReviewProblem, reviewHint } from "./wiki-review-gates.mjs";
 
 function verifyCustody(root, values, owner, options) {
   if (owner !== undefined || claimProjectConfigured(root, values.project)) {
@@ -100,9 +101,16 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   const destination = activeBriefPath(root, project, lane, changeId);
   const relFrom = path.relative(root, source);
   const relTo = path.relative(root, destination);
-  const { data } = parseFrontmatter(original.bytes.toString("utf8"));
+  const brief = parseFrontmatter(original.bytes.toString("utf8"));
+  const { data } = brief;
   const from = path.basename(path.dirname(source));
-  const target = contributionTarget(root, project);
+  const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
+  const target = mergeTarget(profile);
+  if (lane === "next" || lane === "now") {
+    const policy = briefReviewPolicy(root, project, profile);
+    const problem = briefReviewProblem(policy, brief);
+    if (problem) throw new Error(problem + ". " + reviewHint(policy));
+  }
   validateContribution(data, from, target);
   let text = original.bytes.toString("utf8");
   const resumeHistory = target && from === "parked" && lane === "now" && data.status === "parked" && data.upstream_pr;

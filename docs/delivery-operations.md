@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.43.0, wiki sync
-  is 1.35.0, and Supervisor is 1.27.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.44.0, wiki sync
+  is 1.36.0, and Supervisor is 1.27.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -355,6 +355,32 @@ Use a comma-separated scalar for `scope_paths` or `none`. The audit reports inva
 
 - Drop stages `git rm` of a clean tracked backlog brief. Resolve all incoming links and open dependents first. Reason and a distinct active or verified shipped replacement are optional. Never move deleted work to Shipped.
 - Reprioritize updates the UTC date and either or both fields. Use nonnegative integers and comma-separated full IDs or `none`. The audit and cycle check combine `depends_on` with wikilinks in Dependencies and Prerequisites sections. Setting `--depends-on none` leaves those links intact. Unknown, self and cyclic prerequisites fail. The returned wave order is advisory and includes blocked Next briefs.
+
+### Optional brief review
+
+To require review before moving a brief to Next or Now, add these fields to the frontmatter of `projects/<name>/PROJECT.md`. Review existing Next and Now briefs before enabling the gate.
+
+```yaml
+brief_review_gate: required
+brief_review_rubric: projects/alpha/review.md
+```
+
+Omit `brief_review_gate` or use `none` to leave enforcement off. Other values fail validation. The rubric is optional in either mode. If present, use a vault-relative path with forward slashes to an existing regular file. Absolute paths, traversal, symlinks and missing files fail validation. Keep the checklist in a project-owned note so `npx @grewety/delivery-wiki upgrade` preserves it. The CLI never executes the rubric.
+
+1. Read the entire brief and check it against the project's rubric. From the vault, run `node scripts/wiki.mjs brief-review-hash --project <name> --change-id <id>`. Use `--root <dir>` to select another vault. The command only prints the digest. With `--json` it returns `project`, `change_id` and `brief_review_sha256`.
+2. After approval, the authorized writer records all four fields in the brief frontmatter. Replace the placeholder with the 64 lowercase hexadecimal characters from the command. Use a nonblank reviewer handle or role and a real calendar date in YYYY-MM-DD format.
+3. Preview `brief-move` with `--dry-run`, apply the authorized move and run `node scripts/wiki-check.mjs --strict`. Review alone grants no claim, dispatch or publication authority.
+
+```yaml
+brief_review_status: approved
+brief_review_by: maintainer
+brief_review_at: 2026-12-25
+brief_review_sha256: <paste-digest-here>
+```
+
+The digest is SHA-256 of compact UTF-8 JSON with keys in order `title`, `scope_paths`, `depends_on`, `body`. Missing fields use JSON null. The complete Markdown body uses LF line endings and trims outer whitespace. Changes to these values require fresh review. Lane, status, stage, updated, PRs, worktree head, next action, GitHub issue, owner, priority and all `brief_review_*` fields are excluded. The digest cannot authenticate the reviewer or detect rubric edits. Keep using the separate whole-file `sourceSha256` for `--expected-sha`.
+
+Missing or malformed approval produces `brief_review_missing`. A different digest produces `brief_review_stale`. Both block Next and Now promotion and appear in wiki-check for those lanes. Wave planning excludes affected Next briefs. `brief-audit` reports both conditions in Next and Later and omits affected Later briefs from `promotionCandidates`. You can still move a brief to Later or Parked for revision.
 
 ### Plan the next wave
 

@@ -42,7 +42,7 @@ const operationsFiles = {
     "scripts/bootstrap.mjs", "scripts/lib.mjs", "scripts/record-io.mjs", "scripts/scaffold-paths.mjs", "scripts/scaffold.mjs", "scripts/session-rotation.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-check.mjs", "scripts/wiki-claims.mjs", "scripts/wiki-env-probe.mjs", "scripts/wiki-help.mjs", "scripts/wiki-overlap.mjs",
     "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
     "scripts/wiki-brief-grooming.mjs",
-    "scripts/wiki-publication-evidence.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
+    "scripts/wiki-publication-evidence.mjs", "scripts/wiki-review-gates.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
     "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/wiki-contribution-intake.mjs", "scripts/wiki-portfolio.mjs", "scripts/wiki-wave-recap.mjs", "scripts/wiki-wave.mjs", "scripts/wiki.mjs", "templates/change-brief.md", "templates/decisions.md",
     "templates/hot.md", "templates/log.md", "templates/project-index.md", "templates/release-train.md",
     "templates/repository-agents.md", "templates/repository-local.md",
@@ -54,7 +54,7 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.43.0");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.44.0");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));

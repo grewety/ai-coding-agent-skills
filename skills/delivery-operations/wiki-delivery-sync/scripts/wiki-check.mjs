@@ -20,6 +20,7 @@ import {
   recordState, verifyRetainedDecision,
 } from "./wiki-contribution-intake.mjs";
 import { isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
+import { briefReviewPolicy, briefReviewProblem, reviewHint } from "./wiki-review-gates.mjs";
 import {
   datePattern,
   git,
@@ -386,10 +387,15 @@ function checkProject(root, options, project, markdown, today, staleDays, findin
     }
   }
   const projectFile = markdown.get(`${base}/PROJECT.md`);
-  let target;
+  let target, review;
   if (projectFile) {
     try {
       const { data, companions, missing } = projectPlaybook(projectFile);
+      try {
+        review = briefReviewPolicy(root, project, data);
+      } catch (error) {
+        findings.push(fail(`${base}/PROJECT.md`, 1, "brief-review", error.message));
+      }
       target = mergeTarget(data);
       storeSettings(data);
       decisionAuth(data.intake_decision_auth);
@@ -408,10 +414,10 @@ function checkProject(root, options, project, markdown, today, staleDays, findin
       findings.push(fail(`${base}/PROJECT.md`, 1, "frontmatter", error.message));
     }
   }
-  checkBriefs(root, options, project, markdown, today, staleDays, findings, target);
+  checkBriefs(root, options, project, markdown, today, staleDays, findings, target, review);
 }
 
-function checkBriefs(root, options, project, markdown, today, staleDays, findings, target) {
+function checkBriefs(root, options, project, markdown, today, staleDays, findings, target, review) {
   const prefix = `projects/${project}/briefs/`;
   const seen = new Map();
   for (const [file, text] of markdown) {
@@ -431,6 +437,10 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
       findings.push(fail(file, 1, "contribution", error.message));
     }
     validateBrief(file, project, parts, data, today, staleDays, findings);
+    if (parts[0] === "next" || parts[0] === "now") {
+      const problem = briefReviewProblem(review, { data, body });
+      if (problem) findings.push(fail(file, 1, "brief-review", problem + ". " + reviewHint(review)));
+    }
     if (lanes.includes(parts[0]) && validChangeId(data.change_id)) {
       try {
         inspectLocalIntake(root, project, data, body, options);

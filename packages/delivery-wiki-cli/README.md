@@ -44,7 +44,8 @@ For upgrades from 1.8.0 to 1.32.0+, back up the vault and use the updated CLI. I
 | `reconcile` | Compare active `briefs/now/` against live Git (and GitHub with `--online`) |
 | `view` | Render a terminal summary of release-train lanes |
 | `brief-claim` | Verify or update protected roster-backed custody of a wiki brief |
-| `brief-audit` | Inspect backlog age, dependencies, scope and wave order offline |
+| `brief-audit` | Inspect backlog age, dependencies, scope, review problems and wave order offline |
+| `brief-review-hash --project <name> --change-id <id>` | Print the active brief's review digest without modifying it. Use `--json` for structured output. |
 | `brief-drop`, `brief-reprioritize` | Preview approved ownerless backlog edits with `--dry-run` and `--expected-sha`. Applying stages a Git deletion or updates priority and dependencies. Use `--commit` only with separate authority. |
 | `brief-new`, `brief-move`, `brief-ship`, `log-new` | Record durable transitions with optional path-scoped `--commit` |
 | `runtime-state` | Store a complete observation from JSON on standard input in the selected private `RECORDS_ROOT` |

@@ -906,5 +906,10 @@
   "grooming rejects malformed frontmatter without losing body prerequisites": 691,
   "wiki-check detects plain and aliased self-dependencies without treating aliases as IDs": 492,
   "grooming refuses owned briefs, contributed briefs and shared projects": 933,
-  "brief-reprioritize inserts missing fields before the closing header of a new brief": 788
+  "brief-reprioritize inserts missing fields before the closing header of a new brief": 788,
+  "brief-review-hash is read-only and binds only stable fields and the entire normalized body": 914,
+  "review policy rejects invalid modes and unsafe or missing rubrics even with the gate off": 1404,
+  "review is opt-in and only current approval permits required Next and Now moves": 1151,
+  "audit withholds unreviewed Later candidates even with a shipped prerequisite": 945,
+  "wave planning, audit and wiki-check agree on Next review and check Now after edits": 1679
 }
