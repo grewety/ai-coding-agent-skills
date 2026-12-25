@@ -443,6 +443,10 @@ Allow only declared package-scoped mechanical edits. Root AGENTS.md SHALL list w
 - WHEN unrelated or materially out of scope
 - THEN stop for new authority
 
+#### Scenario: Resolve declared pins
+- WHEN looking up a package version through the root mechanical companion list
+- THEN resolve the listed marketplace and canonical skill files without duplicating version numbers in contributor instructions
+
 ### Requirement: Prospective review budget defaults
 Adopters SHALL declare token/unlimited budgets, finite packets/rounds (default 2 rounds). Keep tighter/earlier limits.
 #### Scenario: Tighter grant
@@ -469,7 +473,7 @@ Guards SHALL reject unapproved ignored inputs and cap plan files/bytes.
 
 ### Requirement: OpenSpec delivery package headroom
 Delivery SHALL ship ≤60 files, scripts ≤50,000 B (warn at 46,000 B). Current and projected specs SHALL warn at 38,250 bytes and fail above 45,000 bytes.
-The separate packaged `delivery-status.mjs` preflight retains its 50-file limit until migration in Phase 2 (`headroom-single-source-limits`).
+The packaged `delivery-status.mjs` preflight SHALL carry the same 60-file limit locally, verified against `scripts/limits.json`.
 
 #### Scenario: Verify the refactored distribution
 - WHEN the repository candidate gate checks a Delivery package with at most 60 files and all byte limits satisfied
@@ -478,6 +482,10 @@ The separate packaged `delivery-status.mjs` preflight retains its 50-file limit 
 #### Scenario: A limit blocks clear design
 - WHEN a byte or file-count cap would force unclear prose or identifiers, missing invariants, ad hoc indentation or unrelated logic in one file
 - THEN contributors SHALL preserve quality by splitting along domain boundaries, extracting helpers or revising the cap mechanism
+
+#### Scenario: Phase 2 inventory migration
+- WHEN packaged feasibility measures Delivery and Autonomous Implementation Review after migration
+- THEN it SHALL accept up to 60 files each and reject overflow without depending on repository files
 
 ### Requirement: Archive and candidate CLI help
 Both CLIs SHALL support `--help`. Any `--repo` SHALL name a Git worktree root. Archive defaults CWD, hints missing-dep bootstrap pre-mutation.
@@ -505,6 +513,14 @@ Candidate JSON SHALL keep `warnings`+package/size `headroomAlerts`. Project delt
 #### Scenario: Read matrix assertions from JavaScript
 - WHEN comments/quotes in matrix tests
 - THEN keep token boundaries, check static assertions vs CI
+
+#### Scenario: Shared repository limits
+- WHEN checking a candidate, projecting an archive or preparing review
+- THEN repository tools SHALL use `scripts/limits.json` and apply the common skill byte budget without exact-size exceptions
+
+#### Scenario: Inherited instructions and entry points
+- WHEN candidate and review inspect nested instructions and packaged skills
+- THEN report cumulative ancestor bytes and skill lines. Candidate SHALL warn from 24,576 bytes and at 500 lines, fail above 32,768 bytes or 500 lines, and reject sibling CLAUDE.md or GEMINI.md over 512 bytes
 
 ### Requirement: External store selection
 Delivery SHALL accept explicit disjoint canonical Git roots and keep native OpenSpec state out of product changes.
