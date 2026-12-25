@@ -1,5 +1,6 @@
 import { fixtureTest } from "./test-shards.mjs";
 import "./wiki-brief-grooming.mjs";
+import { reviewAdmittedBrief } from "./wiki-review-gates.mjs";
 import "./wiki-issue-intake.mjs";
 import childProcess from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -1554,7 +1555,7 @@ async function retainedProofCases(t) {
   const pin = { project: "wiki", recordsRoot, vault: root, repository: "fixture/wiki", wikiScripts,
     scripts_sha256: scriptsDigest(wikiScripts),
     wiki_sha256: digest(await read(wikiScripts, "wiki-contribution-intake.mjs")) };
-  async function configure(method) {
+  async function configure(method, reviewPolicy = "") {
     const auth = { method, operator_id: "maintainer" };
     const key = { ...auth, project: "wiki" };
     if (method === "ed25519") {
@@ -1565,7 +1566,7 @@ async function retainedProofCases(t) {
       Object.assign(key, bindings, { verifier: der.toString("base64"), verifier_sha256: digest(der) });
     }
     const project = "---\ntype: project\nproject_key: wiki\nrepo: fixture/wiki\nintake_decision_auth: " +
-      JSON.stringify(auth) + "\n---\n";
+      JSON.stringify(auth) + "\n" + reviewPolicy + "---\n";
     await write(root, profile, project);
     await write(configRoot, runtime, canonical({ ...pin, project_sha256: digest(project) }));
     await write(configRoot, keyFile, canonical(key));
@@ -1603,11 +1604,17 @@ async function retainedProofCases(t) {
   }
   await rm(path.join(configRoot, keyFile));
   clean();
-  await configure("ed25519");
+  await configure("ed25519", "brief_review_gate: required\nbrief_review_rubric: projects/wiki/checklist.md\n");
+  await write(root, "projects/wiki/checklist.md", "# Checklist\n");
   const { payload } = inspect({ preview: true, decidedAt: "2025-01-01T00:00:00Z" });
   const approved = { ...payload, proof: { signature: signature(payload) } };
   await retain(approved);
   clean();
+  await t.test("brief review and rubric re-review preserve signed intake admission", async t => {
+    t.after(() => write(root, file, text));
+    await reviewAdmittedBrief(root, file, inspect, clean);
+  });
+  await configure("ed25519");
   // Simulate fields removed since approval, including a previous issue pin.
   const removed = ["depends_on", "gate", "github_issue", "source_issue_sha256", "track"];
   const previous = Object.fromEntries(removed.map(field => ["review." + field, digest(field)]));

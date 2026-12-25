@@ -1,3 +1,4 @@
+import { briefReviewPolicy, briefReviewProblem, reviewHint } from "./wiki-review-gates.mjs";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -52,6 +53,7 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   const profile = existsSync(profileFile) ? projectPlaybook(readText(profileFile)) : { companions: [], missing: [] };
   if (profile.missing.length) throw new Error(`[project-playbook] Missing playbook entries for: ${profile.missing.join(", ")}`);
   const target = mergeTarget(profile.data ?? {});
+  const review = wave ? briefReviewPolicy(root, project, profile.data) : null;
   const companions = new Set(profile.companions.map((item) => { const norm = normalizeScopePath(item); if (!norm) throw new Error("Invalid companion scope path"); return norm; }));
   const shipped = readShippedBriefs(root, project);
   const shippedIds = new Set();
@@ -75,7 +77,9 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   return (ids) => {
     const candidateNotes = online ? new Map() : null;
     const claims = configured ? claimProjection(root, project, ids, { ...options, online }) : claimEvidence;
-    const result = compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes, claims, nowIds });
+    const result = compareBriefs(root, project, ids, {
+      repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes, claims, nowIds, review,
+    });
     if (claims) {
       result.claims = claims;
       for (const id of ids) {
@@ -251,7 +255,9 @@ function countBriefClaims(item, claims) {
   }
 }
 
-function compareBriefs(root, project, ids, { repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes, claims, nowIds }) {
+function compareBriefs(root, project, ids, {
+  repoContext, companions, shippedIds, activeLaneById, activeClaims, shippedClaims, candidateNotes, claims, nowIds, review,
+}) {
   const wave = activeClaims !== null;
   const sharedCompanions = new Set();
   const candidateSet = new Set(ids);
@@ -277,6 +283,10 @@ function compareBriefs(root, project, ids, { repoContext, companions, shippedIds
       if (!matchesBriefIdentity({ file, data }, project, expectedLane) || lane !== expectedLane ||
         activeClaims.get(changeId) !== 1 || shippedClaims.has(changeId)) {
         throw new Error("Ambiguous brief identity. Check the filename, project, change_id and lane.");
+      }
+      if (lane === "next") {
+        const problem = briefReviewProblem(review, { data, body });
+        if (problem) addConflict(problem, [changeId], reviewHint(review));
       }
       if (data.depends_on && data.depends_on !== "none" &&
         (!/^[^,\s]+(?:(?:\s*,\s*|\s+)[^,\s]+)*$/.test(data.depends_on) ||

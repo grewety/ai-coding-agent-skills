@@ -68,6 +68,11 @@ function assessProject(root, project, next, eligible, excluded, options, claims)
     try {
       const { briefs: [scope], conflicts } = compare([brief.changeId]);
       brief = briefSummary(project, { file: item.file, data: scope.sourceData });
+      const review = conflicts.find(({ type }) => type === "brief_review_missing" || type === "brief_review_stale");
+      if (review) {
+        exclude(review.type, review.detail);
+        continue;
+      }
       if (!openStatuses.has(scope.sourceData.status)) {
         exclude("brief_status", "Next briefs must have status brief or ready. Inspect the existing status.");
         continue;

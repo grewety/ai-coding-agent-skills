@@ -2437,7 +2437,10 @@ test("cumulative instruction byte caps surface in candidate headroom and failure
   };
   const warning = await run(limits.agentsChainWarnBytes);
   assert.equal(warning.ok, true, JSON.stringify(warning.failures));
-  assert.deepEqual(warning.headroomAlerts.filter(({ check }) => check === "byte_caps"), [
+  // The copied specs can independently reach their advisory threshold.
+  const instructionAlerts = warning.headroomAlerts.filter(({ check, message }) =>
+    check === "byte_caps" && message.includes("AGENTS.md"));
+  assert.deepEqual(instructionAlerts, [
     { check: "byte_caps", message: "child/AGENTS.md (cumulative): 24576 bytes (headroom warning at 24576)" },
   ]);
   const overflow = await run(limits.agentsChainMaxBytes + 1);

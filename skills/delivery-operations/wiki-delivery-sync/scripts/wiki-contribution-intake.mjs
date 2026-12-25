@@ -454,7 +454,8 @@ export function admissionTuple(root, project, brief, source, options) {
   requireEvidence(scope.length, "Missing scope paths");
   const { sensitive, ...paths } = classifyAdmissionPaths([...scope, ...source.paths]);
   const reviewed = outcome(brief);
-  const { lane, status, stage, updated, next_action, worktree_head, prs, review_revoked, ...stable } = brief;
+  const { lane, status, stage, updated, next_action, worktree_head, prs, review_revoked,
+    brief_review_status, brief_review_by, brief_review_at, brief_review_sha256, ...stable } = brief;
   const review = { ...stable, ...reviewed, source_ref, analysis_sha256, body: source.body, scope };
   const policy = { trusted_approvers: [...parseTrustedApprovers(profile)].sort(),
     trusted_lifecycle_sha256: profile.trusted_lifecycle_sha256 ?? null,

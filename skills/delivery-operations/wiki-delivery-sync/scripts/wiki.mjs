@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { inspectPlanning } from "./wiki-briefs.mjs";
+import { briefReviewHash } from "./wiki-review-gates.mjs";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -230,6 +231,16 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
 
   try {
     const selectedRoot = path.resolve(values.root ?? vaultRoot());
+    if (command === "brief-review-hash") {
+      if (positionals.length !== 1 || new Set(optionNames).size !== optionNames.length ||
+          optionNames.some(name => !["root", "project", "change-id", "json"].includes(name))) {
+        throw new Error(subcommandHelp[command]);
+      }
+      const project = requireProject(selectedRoot, values.project, command);
+      const id = requireChangeId(values["change-id"], command);
+      const result = briefReviewHash(locateActiveBrief(selectedRoot, project, id), project, id);
+      return print(result, record => record.brief_review_sha256);
+    }
     const grooming = runGrooming(selectedRoot, parsed, optionNames);
     if (grooming) return print(grooming, renderGrooming);
     if (command === "issue-intake") return runIssueIntake(selectedRoot, parsed, optionNames);

@@ -127,6 +127,7 @@ Commands:
   env-probe   Inspect the local host and print a Configuration Overview Report
   brief-new   Mint a new brief with a pre-allocated <slug>-<ulid> ID
   brief-claim Verify or update protected brief custody
+  brief-review-hash    Print the current review digest without approving a brief
   brief-audit          Inspect stale scope, dependencies, overlaps and wave order
   brief-drop           Delete a reviewed backlog brief with Git
   brief-reprioritize   Revise priority or dependencies and preview wave order
@@ -225,6 +226,10 @@ operator in the first roster and use the exact same card to apply and verify it.
 Exit 1 with already-published marks a lifecycle refusal. Custody codes are claimed (2),
 foreign-claim (3), owner-mismatch (4), pending-unverifiable (5), dependency-blocked (6),
 ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`,
+
+  "brief-review-hash": `Usage:
+  node scripts/wiki.mjs brief-review-hash --project <name> --change-id <id> [--json] [--root <dir>]
+  Read-only SHA-256 of title, scope_paths, scope_specs, depends_on and the brief body. Record approval separately.`,
 
   "brief-audit": `Usage:
   node scripts/wiki.mjs brief-audit --project <name> [--json] [--root <dir>]
