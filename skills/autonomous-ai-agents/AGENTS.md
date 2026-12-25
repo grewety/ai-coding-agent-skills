@@ -5,6 +5,8 @@
 Own the portable implementation-and-independent-review workflow and its safe
 Herdr pane-selection helper.
 
+Linux/WSL2 and macOS support explicit Core inspection with Unix socket and physical directory readback. Only separately qualified Linux Codex assignments may launch through POSIX Core. Keep lifecycle unqualified and bind private delivery and Linux settlement to the original terminal.
+
 On native Windows the Herdr helpers require explicit runtime selection. Core inspection verifies the runtime, worktree and terminal before and after the frame read. It leaves native agent lifecycle unclassified pending exact-client qualification.
 
 ## Ownership
@@ -81,7 +83,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 ## Verification
 
-Autonomous Implementation Review 0.38.26 ships in `autonomous-orchestration` 1.28.26. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
+Autonomous Implementation Review 0.38.27 ships in `autonomous-orchestration` 1.28.27. Keep its discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
 
 Run `npm test` and `npm run build`. Verify that the reviewer ships at most 45
 files, every script is at most 50,000 bytes (warn at 46,000), and `SKILL.md` is at most 5,500 characters.

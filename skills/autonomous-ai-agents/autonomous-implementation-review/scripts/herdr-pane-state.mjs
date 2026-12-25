@@ -1,4 +1,4 @@
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 // Activity is visible UI evidence, not agent_status or lifecycle counters.
@@ -82,7 +82,44 @@ export function parsePaneOutput(raw) {
 
 const qualifiedWindowsPath = value => typeof value === "string" &&
   /^(?:[a-z]:[\\/]|\\\\[^\\/.?][^\\/]*\\[^\\/]+(?:[\\/]|$))/i.test(value);
-const qualifiedCoreVersion = "0.1.23";
+const posixPath = value => typeof value === "string" && path.posix.isAbsolute(value) &&
+  !value.includes("\0") && !value.includes("\\") && path.posix.resolve(value) === value;
+const qualifiedPath = (platform, value) => platform === "win32" ? qualifiedWindowsPath(value) :
+  ["linux", "darwin"].includes(platform) && posixPath(value);
+
+export function qualifiedCoreVersion(value) {
+  if (typeof value !== "string" || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(value)) return false;
+  const [major, minor, patch] = value.split(".").map(Number);
+  return [major, minor, patch].every(Number.isSafeInteger) &&
+    (major > 0 || minor > 1 || (minor === 1 && patch >= 23));
+}
+
+export function socketIdentity(file) {
+  if (!posixPath(file) || realpathSync.native(file) !== file) throw new Error("Invalid Core socket path");
+  const socket = lstatSync(file, { bigint: true });
+  const parent = lstatSync(path.dirname(file));
+  if (!socket.isSocket() || socket.uid !== BigInt(process.getuid()) || !socket.ino ||
+      parent.uid !== process.getuid() || (parent.mode & 0o077)) throw new Error("Unsafe Core socket custody");
+  return String(socket.dev) + ":" + socket.ino;
+}
+
+export function resolveHerdr(adapter, env, executable = file => {
+  accessSync(file, constants.X_OK);
+  return statSync(file).isFile();
+}, identify = socketIdentity) {
+  const hints = Object.keys(env).some(key => key.startsWith("HC_"));
+  if (!["core", "standalone"].includes(adapter) ||
+      (adapter === "core" ? env.HERDR_ENV === "1" || env.HERDR_SOCKET_PATH : hints)) {
+    throw new Error("Ambiguous Herdr runtime attachment");
+  }
+  if (adapter === "core") identify(env.HC_TERMINAL_SOCKET);
+  const name = adapter === "core" ? "hc" : "herdr";
+  for (const dir of (env.PATH ?? "").split(":").filter(posixPath)) {
+    const file = path.posix.join(dir, name);
+    try { if (executable(file)) return file; } catch { /* Continue absolute PATH search. */ }
+  }
+  throw new Error("Selected " + name + " is unavailable");
+}
 const coreBindingFields = ["coreId", "coreVersion", "createdMs", "pid", "directoryId"];
 const standaloneBindingFields = ["terminalId", "worktree", "worktreeId"];
 const directoryFileId = directory => {
@@ -91,7 +128,7 @@ const directoryFileId = directory => {
   return `${info.dev}:${info.ino}`;
 };
 
-export function verifyExclusiveCoreTerminal(binding, status, row, directory, state = "live") {
+export function verifyExclusiveCoreTerminal(binding, status, row, directory, state = "live", platform = "win32") {
   if (status?.core?.id !== binding.coreId || status.version !== binding.coreVersion ||
       status.pid !== binding.serverPid || status.holder?.instance !== binding.holder) {
     throw new Error("Original Core session identity changed");
@@ -99,7 +136,7 @@ export function verifyExclusiveCoreTerminal(binding, status, row, directory, sta
   if (row?.address !== binding.address || row.created_ms !== binding.createdMs || row.pid !== binding.pid ||
       row.name !== binding.name || row.labels?.["openspec-attempt"] !== binding.owner ||
       row.identity !== binding.terminalIdentity ||
-      row.state !== state || row.keep !== false || row.parent !== null || !qualifiedWindowsPath(row.cwd)) {
+      row.state !== state || row.keep !== false || row.parent !== null || !qualifiedPath(platform, row.cwd)) {
     throw new Error("Original Core terminal identity changed");
   }
   const resolved = directory(row.cwd);
@@ -138,28 +175,44 @@ export function resolveWindowsHerdr(adapter, env, executable = file => {
 
 function coreInspection(options, call, expectedTerminal) {
   const { coreVersion, createdMs, pid, directoryId } = options;
-  const identity = options.directoryIdentity ?? directoryFileId;
-  if (!/^t[0-9a-z]+$/i.test(options.pane) || !qualifiedWindowsPath(options.workspace) ||
+  const platform = options.platform ?? process.platform;
+  const windows = platform === "win32";
+  const identity = options.directoryIdentity ?? (directory => {
+    if (!windows && realpathSync.native(directory) !== directory) throw new Error("Linked Core worktree");
+    return directoryFileId(directory);
+  });
+  if (!/^t[0-9a-z]+$/i.test(options.pane) || !qualifiedPath(platform, options.workspace) ||
       typeof options.coreId !== "string" || !/^[0-9a-f]{32}$/i.test(options.coreId) ||
       typeof coreVersion !== "string" || !/^\d+\.\d+\.\d+$/.test(coreVersion) ||
       typeof directoryId !== "string" || !/^\d+:[1-9]\d*$/.test(directoryId) ||
       !Number.isSafeInteger(createdMs) || createdMs <= 0 || !Number.isSafeInteger(pid) || pid <= 0) {
     throw new Error("Core inspection requires its qualified version and retained runtime, terminal and worktree binding");
   }
-  if (coreVersion !== qualifiedCoreVersion ||
+  if ((windows ? coreVersion !== "0.1.23" : !qualifiedCoreVersion(coreVersion)) ||
       call(["--version"]).trim() !== `hc ${coreVersion}`) throw new Error("Core client version is unqualified");
+  let session;
   const get = () => {
     const status = JSON.parse(call(["server", "status"]));
     if (status.core?.id !== options.coreId || status.version !== coreVersion) {
       throw new Error("Core runtime identity or qualified server version is unverified");
     }
+    if (!windows) {
+      if (!Number.isSafeInteger(status.pid) || status.pid <= 0 || typeof status.holder?.instance !== "string" ||
+          !/^[a-f0-9]{32}$/.test(status.holder.instance)) {
+        throw new Error("Core server identity unavailable");
+      }
+      const current = [status.pid, status.holder.instance].join(":");
+      if (session && session !== current) throw new Error("Core session identity changed");
+      session = current;
+    }
     const row = JSON.parse(call(["get", options.pane, "--json"]));
     if (row.address !== options.pane || row.state !== "live" || typeof row.cwd !== "string" ||
-        !qualifiedWindowsPath(row.cwd) || row.created_ms !== createdMs || row.pid !== pid ||
+        !qualifiedPath(platform, row.cwd) || (!windows && row.cwd !== options.workspace) || row.created_ms !== createdMs || row.pid !== pid ||
         identity(row.cwd) !== directoryId || identity(options.workspace) !== directoryId) {
       throw new Error("Core terminal identity or worktree is unverified");
     }
-    return `${status.core.id}:${row.address}:${row.created_ms}:${row.pid}`;
+    const terminal = `${status.core.id}:${row.address}:${row.created_ms}:${row.pid}`;
+    return windows ? terminal : `${terminal}:${coreVersion}:${session}:${directoryId}`;
   };
   const before = get();
   if (expectedTerminal && before !== expectedTerminal) throw new Error("Core terminal identity changed");
@@ -173,17 +226,27 @@ function coreInspection(options, call, expectedTerminal) {
 export function inspectPane(options, run, expectedTerminal = null, timeoutMs = undefined) {
   const platform = options.platform ?? process.platform;
   const adapter = options.adapter ?? (platform === "win32" ? null : "standalone");
-  if (!["core", "standalone"].includes(adapter) || (adapter === "core" && platform !== "win32")) {
+  if (!["core", "standalone"].includes(adapter) || (adapter === "core" && !["win32", "linux", "darwin"].includes(platform))) {
     throw new Error("Select an explicitly supported Herdr adapter for this host");
   }
   const foreignFields = adapter === "core" ? standaloneBindingFields : coreBindingFields;
   if (foreignFields.some(key => options[key] !== undefined)) throw new Error("Binding options must match the selected Herdr runtime");
+  const env = options.env ?? process.env;
+  const identify = options.socketIdentity ?? socketIdentity;
   const bin = platform === "win32"
     ? resolveWindowsHerdr(adapter, options.env ?? process.env, options.executable)
-    : "herdr";
+    : resolveHerdr(adapter, env, options.executable, identify);
+  const socket = platform !== "win32" && adapter === "core" ? identify(env.HC_TERMINAL_SOCKET) : null;
+  const check = () => {
+    if (socket && identify(env.HC_TERMINAL_SOCKET) !== socket) throw new Error("Core socket changed");
+  };
   const call = args => {
-    try { return run(bin, args, timeoutMs); }
-    catch (error) {
+    check();
+    try {
+      const result = run(bin, args, timeoutMs);
+      check();
+      return result;
+    } catch (error) {
       if (adapter === "standalone" && [error.stderr, error.stdout].some(stream => /server_not_running/.test(String(stream ?? "")))) {
         throw new Error(platform === "win32"
           ? "Standalone server_not_running. Attach standalone Herdr or explicitly select Core."

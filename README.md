@@ -70,7 +70,7 @@ See [host-specific requests](docs/standalone-orchestration.md) for Codex and mar
 | `openspec-development` | [openspec-next](skills/software-development/openspec-next/SKILL.md) | Inspect state or advance approved work. |
 | `openspec-development` | [git-commit-message](skills/software-development/git-commit-message/SKILL.md) | Preview logical commit batches and draft messages. |
 | `openspec-development` | [capability-wireframes](skills/software-development/capability-wireframes/SKILL.md) | Create an HTML or PNG wireframe for review. |
-| `autonomous-orchestration` | [autonomous-implementation-review](skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md) | Coordinate a qualified implementer and independent reviewer. |
+| `autonomous-orchestration` | [autonomous-implementation-review](skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md) | Coordinate a qualified implementer and independent reviewer. See [POSIX Core session requirements](docs/worker-runtime.md#posix-core-implementer). |
 | `delivery-operations` | [release-train-supervisor](skills/delivery-operations/release-train-supervisor/SKILL.md) | Coordinate Drivers and verify handovers. |
 | `delivery-operations` | [wiki-delivery-sync](skills/delivery-operations/wiki-delivery-sync/SKILL.md) | Track project briefs and release evidence in a vault. |
 | `intent-driven-testing` | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Extract executable scenarios from specifications. |

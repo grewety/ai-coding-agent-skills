@@ -8,6 +8,17 @@ For an adopting parent, use a schema 4 pair with independently pinned schema 2 r
 or unlimited budgeting and select `versionedReviewBudget: true` in setup.
 Use reviewer host schema 3 for frozen USD authority. The default route retains qualified native Codex supervision. Standalone Goal-First and exclusive execution share the bounded supervisor. Use the original qualified runtime package to read earlier frozen assignments.
 
+## POSIX Core implementer
+
+Linux and WSL2 can select a single qualified Codex assignment with a
+`posixCore` locator and matching `posixCoreSha256` in the local grant.
+Require a linked checkout, canonical hc and Python 3 pins, private Unix
+socket, Linux procfs, pidfds and subreaper settlement. Keep prompts off
+argv, prohibit nested multiplexers and use a separate read-only reviewer.
+See [terminal adapters](../skills/autonomous-ai-agents/autonomous-implementation-review/references/terminal-adapters.md#lifecycle-watch)
+for inspection, qualification and recovery limits. macOS supports inspection
+only. Offline tests grant no live worker authority.
+
 ## Windows Core implementer
 
 Select the Core route with a `windowsCore` path and SHA-256 locator in the
@@ -54,7 +65,7 @@ claim and does not deliver the implementation request.
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
    complete delivery 1.29.3 and next 0.11.5 packages from the
    `openspec-development` 1.29.3 bundle and the separately selected
-   orchestration 0.38.26 package from `autonomous-orchestration` 1.28.26.
+   orchestration 0.38.27 package from `autonomous-orchestration` 1.28.27.
    The delivery verifier recognizes the consolidated inventory and continues to
    verify historical packages against their original pins.
    Windows shell shim discovery uses trusted native Python and a Windows Job Object.

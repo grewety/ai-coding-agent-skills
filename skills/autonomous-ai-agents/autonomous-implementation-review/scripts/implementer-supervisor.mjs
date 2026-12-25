@@ -5,7 +5,7 @@ import { readFile, stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { privatePath, trustedHostPath } from "./agent-configuration.mjs";
-import { verifyExclusiveCoreTerminal } from "./herdr-pane-state.mjs";
+import { qualifiedCoreVersion, resolveHerdr, socketIdentity, verifyExclusiveCoreTerminal } from "./herdr-pane-state.mjs";
 import { equal, fields, git, hash, jsonBytes, need, parseStrictJson, separate, uuid } from "./review-inputs.mjs";
 import { pinnedFile, readState, trustedJson, writeState } from "./implementer-state.mjs";
 import { absolute } from "./role-config.mjs";
@@ -23,10 +23,16 @@ function coreEnvironment(env, trustedPath) {
 
 const runCore = (core, argv) => {
   const { SystemRoot, WINDIR, LOCALAPPDATA } = core.environment;
-  return execFileSync(core.executable.path, argv, {
-    env: { SystemRoot, WINDIR, LOCALAPPDATA }, timeout: 5000, maxBuffer: 128 * 1024,
+  const checkSocket = () => {
+    if (core.socket) need(socketIdentity(core.socket) === core.socketId, "Original Core socket changed");
+  };
+  checkSocket();
+  const result = execFileSync(core.executable.path, argv, {
+    env: core.socket ? core.environment : { SystemRoot, WINDIR, LOCALAPPDATA }, timeout: 5000, maxBuffer: 128 * 1024,
     windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
   });
+  checkSocket();
+  return result;
 };
 const coreJson = (run, core, argv) => parseStrictJson(run(core, [...argv, "--json"]));
 
@@ -71,10 +77,54 @@ export async function bindWindowsCore(entry, roles, runtimeSha256, registry, {
   return { ...client, serverPid: status.pid, holder: status.holder.instance };
 }
 
+export async function bindPosixCore(entry, roles, runtimeSha256, registry, {
+  platform = process.platform, env = process.env, trustedPath = trustedHostPath, identify = socketIdentity,
+  readQualification = trustedJson, readGit = git, verifyPin = pinnedFile, run = runCore,
+} = {}) {
+  const worker = roles.pair.implementer;
+  need(platform === "linux" && roles.roleAudit && worker.client === "codex" && !entry.windowsCore,
+    "POSIX Core requires independently qualified Linux Codex containment");
+  const core = await readQualification(entry.posixCore);
+  fields(core, ["schemaVersion", "kind", "runtimeSha256", "workspace", "worker", "qualification",
+    "executable", "python", "version", "coreId", "socket", "socketId", "supervisor"], "POSIX Core qualification");
+  const roots = [entry.request.identity.workspace, ...entry.request.evidenceRoots, registry,
+    worker.home, worker.xdg, worker.codexHome];
+  need(core.schemaVersion === 1 && core.kind === "posix-core-implementer-qualification" &&
+    core.runtimeSha256 === runtimeSha256 && core.workspace === entry.request.identity.workspace &&
+    equal(core.worker, worker.executable) && core.qualification === roles.roleAudit.implementer.qualificationSha256 &&
+    typeof core.supervisor === "string" && core.supervisor.trim() &&
+    ![entry.request.authority.authorSession, entry.request.authority.orchestrator].includes(core.supervisor) &&
+    qualifiedCoreVersion(core.version) && /^[a-f0-9]{32}$/.test(core.coreId) &&
+    core.socket === env.HC_TERMINAL_SOCKET && identify(core.socket) === core.socketId &&
+    roots.every(root => separate(root, entry.posixCore.path) && separate(root, core.socket)),
+  "POSIX Core qualification differs");
+  const [worktree, common] = readGit(core.workspace, "rev-parse", "--path-format=absolute",
+    "--git-dir", "--git-common-dir").toString().trimEnd().split("\n");
+  need(path.isAbsolute(common) && path.isAbsolute(worktree) && path.relative(common, worktree) !== "",
+    "POSIX Core requires a linked Git worktree");
+  need(trustedPath(core.workspace) === core.workspace, "Untrusted POSIX Core workspace");
+  const executable = resolveHerdr("core", env, file => Boolean(trustedPath(file)), identify);
+  need(trustedPath(executable) === core.executable.path && trustedPath("/usr/bin/python3") === core.python.path,
+    "Original hc or python3 path changed");
+  for (const pin of [core.executable, core.python]) {
+    need(roots.every(root => separate(root, pin.path)), "Core tool overlaps protected state");
+    await verifyPin(pin, { executable: true });
+  }
+  const environment = { HC_TERMINAL_SOCKET: core.socket, PATH: "/usr/bin:/bin",
+    XDG_RUNTIME_DIR: path.dirname(path.dirname(core.socket)) };
+  const client = { ...core, environment };
+  need(run(client, ["--version"]).toString().trim() === "hc " + core.version, "Pinned Core client version changed");
+  const status = coreJson(run, client, ["server", "status"]);
+  need(status.core?.id === core.coreId && status.version === core.version && Number.isSafeInteger(status.pid) && status.pid > 0 &&
+    /^[a-f0-9]{32}$/.test(status.holder?.instance), "Pinned live Core server session unavailable");
+  return { ...client, serverPid: status.pid, holder: status.holder.instance };
+}
+
 function directoryIdentity(location) {
   const canonical = realpathSync.native(location);
   const stat = lstatSync(canonical, { bigint: true });
-  need(stat.isDirectory() && stat.ino > 0n && trustedHostPath(location) === canonical && privatePath(canonical, stat),
+  need(stat.isDirectory() && stat.ino > 0n && trustedHostPath(location) === canonical &&
+    privatePath(canonical, process.platform === "win32" ? stat : undefined),
     "Core worktree path or ACL is unverified");
   return { path: canonical, id: `${stat.dev}:${stat.ino}` };
 }
@@ -82,6 +132,9 @@ function directoryIdentity(location) {
 async function coreTerminal(core, terminal, {
   run = runCore, identify = directoryIdentity, verifyPath = safePath,
 } = {}) {
+  if (core.socket) need(terminal.coreId === core.coreId && terminal.coreVersion === core.version &&
+    terminal.serverPid === core.serverPid && terminal.holder === core.holder && terminal.workspace === core.workspace,
+    "Original POSIX Core binding changed");
   const status = coreJson(run, core, ["server", "status"]);
   need(status?.core?.id === terminal.coreId && status.version === terminal.coreVersion &&
     status.pid === terminal.serverPid && status.holder?.instance === terminal.holder,
@@ -95,45 +148,50 @@ async function coreTerminal(core, terminal, {
     return null;
   }
   await verifyPath(path.normalize(row.cwd));
-  return verifyExclusiveCoreTerminal(terminal, status, row, identify, row.state === "finished" ? "finished" : "live");
+  return verifyExclusiveCoreTerminal(terminal, status, row, identify, row.state === "finished" ? "finished" : "live",
+    core.socket ? "linux" : "win32");
 }
 
-export async function startCoreSupervisor(directory, launch, binding, limits, core, checkout, deadline) {
+export async function startCoreSupervisor(directory, launch, binding, limits, core, checkout, deadline, cli = {}) {
+  const run = cli.run ?? runCore;
   const { timeoutMs, stdoutBytes: stdoutLimit, stderrBytes: stderrLimit } = limits;
   need(launch.input.length <= 128 * 1024 && [stdoutLimit, stderrLimit].every((n) =>
     Number.isSafeInteger(n) && n > 0 && n <= captureLimit), "Core supervisor capture bounds changed");
-  const status = coreJson(runCore, core, ["server", "status"]);
+  const status = coreJson(run, core, ["server", "status"]);
   need(status.core?.id === core.coreId && status.version === core.version && status.pid === core.serverPid &&
     status.holder?.instance === core.holder, "Original Core session changed before launch");
   const spec = { binding, argv: [launch.command, ...launch.args], cwd: launch.cwd, env: launch.env,
+    ...(core.socket ? { maxTurns: limits.maxTurns, socket: core.socket, socketId: core.socketId,
+      directoryId: checkout.device + ":" + checkout.inode } : {}),
     timeoutMs, stdoutLimit, stderrLimit, deadlineMs: Math.min(deadline, Date.now() + timeoutMs) };
   await writeState(directory, "core-spawn.json", spec);
   const quote = (value) => {
     need(!/[\u2018-\u201b]/u.test(value), "Unsupported PowerShell single-quote delimiter");
     return "'" + value.replaceAll("'", "''") + "'";
   };
-  const command = "& " + [core.python.path, "-I", "-B", supervisor, "--windows-core", directory, hash(jsonBytes(spec))]
-    .map(quote).join(" ") + "; exit $LASTEXITCODE";
+  const command = [core.python.path, "-I", "-B", supervisor, core.socket ? "--posix-core" : "--windows-core",
+    directory, hash(jsonBytes(spec))];
   const name = "od-" + binding.nonce.replaceAll("-", "").slice(0, 27);
-  const argv = [core.powershell.path, "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-EncodedCommand",
-    Buffer.from(command, "utf16le").toString("base64")];
-  const output = parseStrictJson(runCore(core, ["run", "--json", "--bg", "--no-notify", "--no-parent", "--name", name,
+  const argv = core.socket ? command :
+    [core.powershell.path, "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-EncodedCommand",
+      Buffer.from("& " + command.map(quote).join(" ") + "; exit $LASTEXITCODE", "utf16le").toString("base64")];
+  const output = parseStrictJson(run(core, ["run", "--json", "--bg", "--no-notify", "--no-parent", "--name", name,
     "--label", "openspec-attempt=" + binding.nonce, "--cwd", launch.cwd, "--", ...argv]));
   need(/^t[0-9a-z]+$/.test(output.address), "Core launch returned no local terminal address");
-  const row = coreJson(runCore, core, ["get", output.address]);
+  const row = coreJson(run, core, ["get", output.address]);
   need(Number.isSafeInteger(row.pid) && row.pid > 0 && Number.isSafeInteger(row.created_ms) && row.created_ms > 0 &&
     typeof row.identity === "string" && row.identity.length > 0 && equal(row.argv, argv),
     "Core launch returned no original process or command identity");
   const terminal = { coreId: core.coreId, coreVersion: core.version, serverPid: core.serverPid, holder: core.holder,
     address: output.address, createdMs: row.created_ms, pid: row.pid, name, workspace: launch.cwd,
     directoryId: `${checkout.device}:${checkout.inode}`, owner: binding.nonce, terminalIdentity: row.identity };
-  need((await coreTerminal(core, terminal))?.state === "live", "Core terminal is not armed");
+  need((await coreTerminal(core, terminal, cli))?.state === "live", "Core terminal is not armed");
   await writeState(directory, "core-terminal.json", terminal);
-  need((await coreTerminal(core, terminal))?.state === "live", "Original Core terminal changed before prompt delivery");
+  need((await coreTerminal(core, terminal, cli))?.state === "live", "Original Core terminal changed before prompt delivery");
   await writeState(directory, "core-request.json", { binding, input: launch.input.toString("base64"), prohibitMultiplexers: true });
   return { wait: (async () => {
     while (Date.now() <= spec.deadlineMs + 3000) {
-      if ((await coreTerminal(core, terminal))?.state === "finished") return true;
+      if ((await coreTerminal(core, terminal, cli))?.state === "finished") return true;
       await delay(500);
     }
     return false;
@@ -149,6 +207,18 @@ export async function coreSupervisorState(directory, binding, core, cli) {
     row = await coreTerminal(core, terminal, cli);
   } catch {
     return { phase: "unknown", state: {} };
+  }
+  if (core.socket) {
+    const state = await supervisorState(directory, binding);
+    if (state.supervisor?.process.pid !== terminal.pid) return { phase: "unknown", state: {} };
+    if (row?.state === "live") {
+      const phase = state.settlement ? "settling" : state.wait && !state.resumed ? "operator-input" : "running";
+      return { phase, state };
+    }
+    const slot = !row && state.settlement && await readState(directory, "slot-release.json", true);
+    const exited = row ? row.exit_code === 0 && row.reason === "exited" :
+      slot && slot.settlementSha256 === hash(jsonBytes(state.settlement));
+    return exited && state.settlement?.result.quiescent ? { phase: "settled", state } : { phase: "unknown", state: {} };
   }
   if (row?.state === "live") return { phase: "running", state: {} };
   const settlement = await readState(directory, "core-settlement.json", true, 24 * 1024 * 1024);

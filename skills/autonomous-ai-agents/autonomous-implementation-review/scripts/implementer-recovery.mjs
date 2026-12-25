@@ -13,7 +13,8 @@ export function supervisorBinding(launch) {
 }
 
 export async function currentAttempt(directory, launch) {
-  if (launch.windowsCore) return coreSupervisorState(directory, supervisorBinding(launch), launch.windowsCore);
+  const core = launch.windowsCore ?? launch.posixCore;
+  if (core) return coreSupervisorState(directory, supervisorBinding(launch), core);
   const state = await supervisorState(directory, supervisorBinding(launch));
   if (state.settlement) return { phase: state.settlement.result.quiescent ? "settled" : "unknown", state };
   if (!state.supervisor || !state.worker) return { phase: "unproved-launch", state };
@@ -100,7 +101,7 @@ export async function handoffFor(context, state) {
     return { phase: result.status, reason: persisted.reason, result, settlementSha256, quiescent: true };
   }
   const git = await readState(attemptDirectory, "git-state.json");
-  const outputs = await verifyPostWorker(request, grant, git, { verifyPhysicalRoot: agy || Boolean(launch.windowsCore) });
+  const outputs = await verifyPostWorker(request, grant, git, { verifyPhysicalRoot: agy || Boolean(launch.windowsCore ?? launch.posixCore) });
   const { status, reason } = native;
   if (!agy && launch.attemptPolicy === true && reason === "timeout" && state.delivered && (!state.wait || state.resumed)) {
     const before = await readState(attemptDirectory, "baseline-outputs.json");
