@@ -2,7 +2,7 @@
 metadata_version: 1
 artifact: proposal
 change: trusted-host-path-upg-support-01map8q13n415qcp5953w5dm25
-github_issue: null
+github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/1006
 ---
 
 ## Why
