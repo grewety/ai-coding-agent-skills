@@ -2,7 +2,7 @@
 metadata_version: 1
 artifact: proposal
 change: wiki-delivery-sync-upgrade-and-check-fixes-01map37xzprrvr9w7vx39pv3ym
-github_issue: null
+github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/998
 ---
 
 ## Why
