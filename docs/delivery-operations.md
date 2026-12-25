@@ -137,6 +137,12 @@ advisory evidence for the existing protected settlement procedure.
 
 ## Supervisor readiness
 
+Doctor, env-probe and wave-plan readiness lint allow 15 seconds each for offline
+OpenSpec version, configuration, workset and update preview JSON checks.
+Lightweight discovery, the legacy `--version` fallback and explicit online
+checks retain three seconds. A timeout blocks readiness and names the command
+and budget. Check local filesystem latency before investigating skill drift.
+
 For a verified external store, read the product's `AGENTS.md` first. Only a
 missing file selects the store's policy. An empty product file retains
 precedence. Reject unsafe files, files over 1 MiB and invalid or repeated
@@ -156,8 +162,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.45.1, wiki sync
-  is 1.37.1, and Supervisor is 1.28.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.45.2, wiki sync
+  is 1.37.2, and Supervisor is 1.28.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).

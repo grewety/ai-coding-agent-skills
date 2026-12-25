@@ -8,6 +8,8 @@ Use the [catalog](../../.claude-plugin/marketplace.json) for versions and [limit
 
 ## Authority and ownership
 
+The wiki probe host owns [Supervisor readiness](../../docs/delivery-operations.md#supervisor-readiness) timeouts. Keep the offline JSON budget separate from tool discovery and report only the logical command and elapsed limit on timeout.
+
 Supervisor packages the [standalone evaluator](release-train-supervisor/references/contribution-analyst.md#exceptional-evaluation). Only an independent evaluator may consume the signed single-use grant. Never invoke it from admission, dispatch or worker launch. Preserve private evidence and unresolved teardown holds.
 
 The Supervisor owns [lifecycle checks](release-train-supervisor/references/driver-safeguards.md#lifecycle-guidance) and [drift review](release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit). Hold untrusted auto actions pending a reviewed digest match or explicit operator approval. Preserve phase limits, verify both revisions and require complete retirement evidence.

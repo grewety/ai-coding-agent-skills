@@ -10,7 +10,8 @@ const tools = ["codex", "claude", "agy", "grok", "hermes", "gemini", "opencode",
   "omp", "mastracode", "pi", "kilo",
   "openspec", "gh", "git", "node", "python"];
 const multiplexers = ["hc", "herdr", "orca", "tmux", "zellij", "wezterm"];
-const timeout = 3000;
+const discoveryTimeout = 3000;
+const readinessTimeout = 15000;
 const limit = 1024 * 1024;
 export const controls = /[\x00-\x1f\x7f]/;
 export const attempt = (observe, fallback = null) => {
@@ -37,7 +38,7 @@ export function probeContext(options) {
     "CLAUDE_CONFIG_DIR", "CODEX_HOME", "HERMES_HOME", "ORCA_USER_DATA_PATH", "ORCA_DEV_REPO_ROOT",
   ]) };
   const run = (file, args, { cwd, git = false, runtime = false, core = false, captureStderr = false,
-    offlineOpenSpec = false } = {}) => attempt(() => command(file, args, {
+    offlineOpenSpec = false, timeout = discoveryTimeout } = {}) => attempt(() => command(file, args, {
     // A file as Core state root prevents autostart without changing the pipe.
     cwd, env: offlineOpenSpec ? { ...(runtime ? runtimeEnv : childEnv), OPENSPEC_NO_UPDATE_CHECK: "1" } :
       core ? { ...runtimeEnv, XDG_STATE_HOME: file } : runtime ? runtimeEnv : git ? localEnv : childEnv,
@@ -46,7 +47,8 @@ export function probeContext(options) {
   }), {});
   const absolute = (value) => typeof value === "string" && !controls.test(value) &&
     (windows ? /^[a-z]:[\\/]/i.test(value) : paths.isAbsolute(value));
-  return { platform, arch, windows, paths, home, filesystem, get, run, absolute, containedPath, readFileBytes };
+  const timeoutOverride = Number.isSafeInteger(options.timeout) && options.timeout > 0 ? options.timeout : undefined;
+  return { platform, arch, windows, paths, home, filesystem, get, run, absolute, containedPath, readFileBytes, timeoutOverride };
 }
 
 export function shellName({ get, paths, windows }) {
@@ -87,7 +89,7 @@ export function directExecutable(file, context) {
 }
 
 function toolRecord(command, context, file = executable(command, context), options) {
-  if (command === "openspec") return openSpecRecord(file, context, options?.online === true);
+  if (command === "openspec") return openSpecRecord(file, openSpecCommand(file, context), options?.online === true);
   const result = directExecutable(file, context) ? context.run(file, [command === "tmux" ? "-V" : "--version"], options) : {};
   const output = result.stdout?.trim();
   const version = result.status === 0 && !result.error ?
@@ -121,12 +123,23 @@ function openSpecCommand(file, context) {
     program = entry && process.execPath;
     if (entry) prefix.push(entry);
   }
-  return { origin, run: (args, options) => program && resolved ?
-    context.run(program, [...prefix, ...args], { ...options, offlineOpenSpec: !args.includes("--check") }) : {} };
+  let timeoutMessage;
+  const run = (args, options) => {
+    if (!program || !resolved) return {};
+    const offlineOpenSpec = !args.includes("--check");
+    const readiness = offlineOpenSpec && args.includes("--json");
+    const timeout = context.timeoutOverride ?? (readiness ? readinessTimeout : discoveryTimeout);
+    const result = context.run(program, [...prefix, ...args], { ...options, offlineOpenSpec, timeout });
+    if (result?.error?.code === "ETIMEDOUT") {
+      // Only logical arguments are public. The shim prefix and spawn error can contain private paths.
+      timeoutMessage = `openspec ${args.join(" ")} timed out after ${timeout} ms`;
+    }
+    return result;
+  };
+  return { origin, run, get timeoutMessage() { return timeoutMessage; } };
 }
 
-function openSpecRecord(file, context, online = false) {
-  const { origin, run } = openSpecCommand(file, context);
+function openSpecRecord(file, { origin, run }, online = false) {
   const result = run(["version", "--json", ...(online ? ["--check"] : [])], { captureStderr: true });
   const report = result.status === 0 && !result.error && attempt(() => JSON.parse(result.stdout));
   const install = report?.install;
@@ -277,18 +290,20 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
     return fail("cannot verify project policy");
   }
   const file = executable("openspec", context);
-  const { origin, version, ready } = openSpecRecord(file, context);
+  const command = openSpecCommand(file, context);
+  const { origin, version, ready } = openSpecRecord(file, command);
+  if (command.timeoutMessage) return fail(command.timeoutMessage);
   const summary = origin + " " + (version ?? (file ? "unverified" : "missing")) + ", requires " + minimum + "+";
   if (!ready || !satisfies(version, minimum)) return fail(summary + ". Verify PATH and installation.");
-  const { run } = openSpecCommand(file, context);
   const json = (args, cwd = root) => {
-    const result = run(args, { cwd, runtime: true });
+    const result = command.run(args, { cwd, runtime: true });
     return result.status === 0 && !result.error && attempt(() => JSON.parse(result.stdout));
   };
   if (!attempt(() => verifyWorksets(json, root, storeRoot, hooks))) {
-    return fail("Check personal workset pins, linked worktrees and store.");
+    return fail(command.timeoutMessage ?? "Check personal workset pins, linked worktrees and store.");
   }
   const { asks, notes = [], changes, failures, globalSkills } = json(["update", "--dry-run", "--json"], cwd) || {};
+  if (command.timeoutMessage) return fail(command.timeoutMessage);
   const empty = list => Array.isArray(list) && !list.length;
   if (!empty(changes) || !empty(failures) || (globalSkills !== undefined && !empty(globalSkills?.changes)) ||
       !Array.isArray(notes) || !(asks === false || (asks === true && notes.length === 1 &&
