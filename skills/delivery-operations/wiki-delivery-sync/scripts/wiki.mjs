@@ -158,7 +158,7 @@ export function mainHealthChecks(root, bindings, options) {
 
 export function doctor(root, options = {}) {
   const report = localDoctor(root, options);
-  if (options.online) {
+  if (options.online && !report.invalidProject) {
     const local = localWikiBindings(root);
     report.checks.push(...mainHealthChecks(root, local ? readBindings(local) : [], options));
     report.ok &&= report.checks.every((check) => check.status !== "fail");
@@ -509,7 +509,13 @@ export function reconcile(root, options = {}) {
   root = wikiInventory.root;
   const local = localWikiBindings(root, wikiInventory);
   const hasLocal = Boolean(local);
-  const bindings = hasLocal ? readBindings(local) : [];
+  let bindings;
+  try { bindings = hasLocal ? readBindings(local) : []; }
+  catch (error) {
+    if (!error.invalidProject) throw error;
+    return { drift: true, pending: true, messages: [`${error.invalidProject} checkout unavailable (invalid binding)`],
+      ...(options.online && { online: "incomplete" }), ...(scoped && { changeId, owner, matchedCount: 0 }) };
+  }
   const projects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
     const profile = existsSync(file) && parseFrontmatter(readText(file)).data;

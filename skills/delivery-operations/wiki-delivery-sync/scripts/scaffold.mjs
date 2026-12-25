@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { mergeTarget, projectNames, lanes, parseFrontmatter, projectRepository, resumeLine, sameNativePath } from "./lib.mjs";
 import { starterDocuments, text } from "./wiki-help.mjs";
 import { checkVault } from "./wiki-check.mjs";
-import { boundRepository, git, mergeStoreOptions, resolveStore, nodeInfo, privateSafe, readBindings, safeTarget, sameNode, verifiedProjectBinding, verifyRoot } from "./scaffold-paths.mjs";
+import { boundRepository, git, mergeStoreOptions, resolveStore, nodeInfo, privateSafe, readBindingDocument, readBindings, safeTarget, sameNode, verifiedProjectBinding, verifyRoot } from "./scaffold-paths.mjs";
 
 import {
   canonicalBaseline, ownershipPath, parseBaselineGeneration, parseRuntimeOwnership, runtimeNames, scriptNames,
@@ -19,7 +19,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.33.3";
+const skillVersion = "1.33.4";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -755,7 +755,7 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   const local = safeTarget(root, "_meta/local.md");
   if (!nodeInfo(local)?.isFile()) throw new Error("Missing private bindings");
   const localContents = readFileSync(local, "utf8");
-  const bindings = readBindings(localContents, root);
+  const { bindings, declarations } = readBindingDocument(localContents, root);
   const existing = bindings.find((entry) => entry.project_key.toLowerCase() === project.toLowerCase());
   if (existing && ["repository", "project_key", "project_path"].some((key) => existing[key] !== binding[key])) {
     throw new Error("Conflicting project binding");
@@ -774,7 +774,15 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   let profile = {};
   const migrateHost = Boolean(existing && repositoryHost && !existing.repository_host);
   if (migrateHost) existing.repository_host = selectedHost;
-  if (!existing) bindings.push(binding);
+  if (!existing) declarations.push(binding);
+  else {
+    const declared = declarations[bindings.indexOf(existing)];
+    if (migrateHost) declared.repository_host = selectedHost;
+    if (options.openspecStore !== undefined) declared.openspec_store = options.openspecStore;
+    if (options.openspecStoreRoot !== undefined && !Object.hasOwn(declared, "openspec_store_root_" + process.platform)) {
+      declared.openspec_store_root = options.openspecStoreRoot;
+    }
+  }
   const base = `projects/${project}`;
   const expectedSources = { "_meta/local.md": hash(Buffer.from(localContents)) };
   const topology = { merge_authority: options.mergeAuthority, upstream_repository: options.upstreamRepository,
@@ -782,7 +790,7 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   mergeTarget({ repository, ...topology });
   const files = registrationFiles(project, repository, options.openspecStore, topology);
   files["_meta/local.md"] = existing && previous === JSON.stringify(selected) ? Buffer.from(localContents) :
-    Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(bindings)}\n---`));
+    Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(declarations)}\n---`));
   if (existing) {
     for (const name of ["PROJECT.md", "TRAIN.md"]) {
       const relative = `${base}/${name}`;

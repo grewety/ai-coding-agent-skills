@@ -68,7 +68,9 @@ function validateStoreId(id) {
 export function storeSettings(profile, binding = {}) {
   const { openspec_mode: mode, openspec_store: publicId } = profile;
   const { openspec_store: privateId, openspec_store_root: root } = binding;
-  if (Object.hasOwn(profile, "openspec_store_root")) throw new Error("openspec_store_root must stay private");
+  if (Object.keys(profile).some(key => /^openspec_store_root(?:_|$)/.test(key))) {
+    throw new Error("openspec_store_root must stay private");
+  }
   if (mode !== undefined && !["external-store", "in-repo"].includes(mode)) throw new Error("Invalid openspec_mode");
   for (const id of [publicId, privateId]) if (id !== undefined) validateStoreId(id);
   if (publicId && privateId && publicId !== privateId) throw new Error("Conflicting OpenSpec store declaration: PROJECT.md openspec_store disagrees with private binding");
@@ -100,15 +102,19 @@ function listStores() {
   return spawnSync("openspec", args, options);
 }
 
-function checkStorePath(root, ...parents) {
-  if (typeof root !== "string" || !path.isAbsolute(root) || /[\0\r\n`]/.test(root) ||
-      (process.platform === "win32" && !/^(?:[a-z]:[\\/]|\\\\)/i.test(root))) {
+function absoluteRoot(root, paths) {
+  return typeof root === "string" && paths.isAbsolute(root) && !/[\0\r\n`]/.test(root) &&
+    (paths !== path.win32 || /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(root));
+}
+
+function checkStorePath(root, repository, vault, paths = path) {
+  if (!absoluteRoot(root, paths)) {
     throw new Error("Expected an absolute openspec_store_root");
   }
-  for (const parent of parents) {
+  for (const parent of [repository, vault]) {
     if (!parent) continue;
-    for (const relative of [path.relative(parent, root), path.relative(root, parent)]) {
-      if (!relative || (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..")) {
+    for (const relative of [paths.relative(parent, root), paths.relative(root, parent)]) {
+      if (!relative || (!paths.isAbsolute(relative) && relative.split(paths.sep)[0] !== "..")) {
         throw new Error("OpenSpec store root collides with repository or vault");
       }
     }
@@ -684,7 +690,27 @@ if (isHermesEntrypoint()) {
   if (result.status !== "pass") process.exitCode = 1;
 }
 
-export function readBindings(contents, vault) {
+const rootKey = /^(repository_root|openspec_store_root)(?:_(win32|linux|darwin))?$/;
+
+function checkBindingPath(root, paths, platform) {
+  // Simulated platforms can check syntax but cannot inspect a foreign filesystem.
+  if (platform !== process.platform) {
+    if (root.split(paths === path.win32 ? /[\\/]/ : "/").some(part => part === "." || part === "..")) {
+      throw new Error("Invalid private root traversal");
+    }
+    return;
+  }
+  try { assertUnlinkedPath(root); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+export function readBindings(contents, vault, platform = process.platform) {
+  return readBindingDocument(contents, vault, platform).bindings;
+}
+
+export function readBindingDocument(contents, vault, platform = process.platform) {
   const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(contents.replace(/\r\n/g, "\n"));
   if (!front) throw new Error("Private bindings have an unsupported or ambiguous format");
   const lines = front[1].split("\n");
@@ -704,38 +730,53 @@ export function readBindings(contents, vault) {
       if (!entry || Object.hasOwn(entry, match[2])) throw new Error("Duplicate or misplaced private binding key");
       let value = match[3].trim();
       if (/^(?:null|~)$/i.test(value)) value = null;
-      else if (value.startsWith('"')) value = JSON.parse(value);
+      else if (rootKey.test(match[2]) && /^(?:true|false|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?|0x[\da-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$/i.test(value)) {
+        throw new Error("Invalid private binding scalar");
+      } else if (value.startsWith('"')) value = JSON.parse(value);
       else if (value.startsWith("'")) {
         if (!value.endsWith("'")) throw new Error("Invalid private binding scalar");
         value = value.slice(1, -1).replace(/''/g, "'");
       } else if (/[#{}\[\]&*!|>'"%@\x60]/.test(value)) throw new Error("Invalid private binding scalar");
       if (typeof value !== "string") throw new Error("Invalid private binding scalar");
+      if (match[2] === "__proto__") throw new Error("Invalid private binding key");
       entry[match[2]] = value;
     }
   }
-  const optional = new Set(["openspec_store", "openspec_store_root", "repository_host", "trusted_lifecycle_sha256", "lifecycle_policy", "hermes_profile"]);
+  const optional = new Set(["openspec_store", "repository_host", "trusted_lifecycle_sha256", "lifecycle_policy", "hermes_profile"]);
   if (!Array.isArray(projects) || projects.some(entry => !entry ||
-      Object.keys(entry).filter(key => !optional.has(key)).sort().join(",") !== "project_key,project_path,repository,repository_root")) {
+      Object.keys(entry).filter(key => !optional.has(key) && !rootKey.test(key)).sort().join(",") !== "project_key,project_path,repository")) {
     throw new Error("Invalid private bindings");
   }
   const seen = new Set();
-  for (const entry of projects) {
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  const bindings = projects.map(source => {
+    const entry = { ...source };
+    for (const [key, value] of Object.entries(source)) {
+      const match = rootKey.exec(key);
+      if (!match) continue;
+      if (typeof value !== "string" || !value.trim()) throw new Error(`Expected a string for ${key}`);
+      if (match[2]) delete entry[key];
+      if (match[2] === platform) entry[match[1]] = value;
+    }
+    if (!absoluteRoot(entry.repository_root, paths)) throw new Error(`Expected an absolute repository_root for ${platform}`);
     validateProject(entry.project_key, entry.repository, entry.repository_root);
+    try { checkBindingPath(entry.repository_root, paths, platform); }
+    catch (error) {
+      if (error.code === "WIKI_INVALID_PATH") error.invalidProject = entry.project_key;
+      throw error;
+    }
     if (Object.hasOwn(entry, "hermes_profile")) profileId(entry.hermes_profile);
     if ("openspec_store" in entry) validateStoreId(entry.openspec_store);
     if ("openspec_store_root" in entry) {
-      checkStorePath(entry.openspec_store_root, entry.repository_root, vault);
-      try { assertUnlinkedPath(entry.openspec_store_root); }
-      catch (error) {
-        // Resolution checks existence for the selected project, including registry roots.
-        if (error.code !== "ENOENT") throw error;
-      }
+      checkStorePath(entry.openspec_store_root, entry.repository_root, vault, paths);
+      checkBindingPath(entry.openspec_store_root, paths, platform);
     }
     if (Object.hasOwn(entry, "repository_host") && !validHost(entry.repository_host)) throw new Error("Invalid repository host");
     if (entry.project_path !== `projects/${entry.project_key}` || seen.has(entry.project_key.toLowerCase())) throw new Error("Conflicting private bindings");
     seen.add(entry.project_key.toLowerCase());
-  }
-  return projects;
+    return entry;
+  });
+  return { bindings, declarations: projects };
 }
 
 function validHost(host) {

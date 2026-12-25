@@ -412,7 +412,7 @@ function inspectLocal(root, context, git, verifyPrivate) {
     projectCount: 0, bodyState: safe && !present ? "missing" : "unverified" };
   const bytes = safe && present ? attempt(() => readLocalFile(root, localNote, context)) : null;
   if (present && bytes === null) state.safe = false;
-  const projects = bytes === null ? null : attempt(() => readBindings(bytes));
+  const projects = bytes === null ? null : attempt(() => readBindings(bytes, root, context.platform));
   let body = "";
   if (projects) {
     const normalized = bytes.replace(/\r\n/g, "\n");

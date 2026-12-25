@@ -25,6 +25,31 @@ The external root holds `openspec/specs`, `openspec/changes` and its archive.
 Skip reciprocal onboarding for these forks. Verify the product remote and
 registered worktrees independently. Stop on unresolved bindings.
 
+## Share private bindings across runtimes
+
+After upgrading all readers, keep one ignored, untracked `_meta/local.md`.
+For example, Windows and WSL2 can share this note for an external store.
+
+```yaml
+---
+projects:
+  - project_key: widget
+    project_path: projects/widget
+    repository: example/widget
+    repository_root_win32: '<drive>:\workspace\widget'
+    repository_root_linux: /mnt/workspace/widget
+    openspec_store_root_win32: '<drive>:\planning\widget'
+    openspec_store_root_linux: /mnt/planning/widget
+---
+```
+
+Replace `<drive>` with the appropriate drive letter. Use the actual absolute paths visible to each runtime. Node selects
+`_win32`, `_linux` (including WSL2) or `_darwin` (macOS) independently for
+each root, then falls back to `repository_root` or `openspec_store_root`.
+The repository needs a match or default. Store paths are optional. The
+same keys work in canonical JSON. Switching runtimes leaves the note
+unchanged and never infers mount paths.
+
 ## Vault bootstrap
 
 Use the complete installed wiki skill on Node 22+ with Git. Resolve

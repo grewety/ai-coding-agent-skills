@@ -310,7 +310,14 @@ export function doctor(root, options = {}) {
   if (!local) {
     checks.push({ name: "local", status: "warn", message: "_meta/local.md not present (machine-local bindings optional)" });
   } else {
-    const bindings = readBindings(local);
+    let bindings;
+    try { bindings = readBindings(local); }
+    catch (error) {
+      if (!error.invalidProject) throw error;
+      checks.push({ name: `local:${error.invalidProject}:repo`, status: "fail",
+        message: "Target Repository cannot be verified (invalid binding)" });
+      return { ok: false, checks, baseline, invalidProject: error.invalidProject };
+    }
     if (repoProjects.length === 0) {
       checks.push({ name: "local", status: "ok", message: "_meta/local.md present (no repo-backed projects)" });
     }
