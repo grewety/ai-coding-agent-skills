@@ -87,18 +87,120 @@ with patch.object(sys, "platform", "win32"), patch.object(os.path, "realpath", s
             with check.assertRaisesRegex(ValueError, "directory"):
                 start(path, "")
 
-    def entry(mode=stat.S_IFDIR, inode=1, attributes=0):
-        return SimpleNamespace(st_mode=mode, st_dev=1, st_ino=inode, st_file_attributes=attributes)
-
-    with patch.object(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 1024, create=True):
-        for snapshots in ([entry(stat.S_IFLNK)], [entry(attributes=1024)],
-                          [entry(), entry(inode=2)], [entry(), entry(attributes=1024)]):
-            with patch.object(os, "lstat", side_effect=snapshots) as inspect:
-                with check.assertRaisesRegex(ValueError, "directory"):
-                    core(root, "")
-                check.assertEqual([call.args for call in inspect.call_args_list], [(root,)] * len(snapshots))
+    for mode, attributes in ((stat.S_IFLNK, 0), (stat.S_IFDIR, stat.FILE_ATTRIBUTE_REPARSE_POINT)):
+        entry = SimpleNamespace(st_mode=mode, st_file_attributes=attributes)
+        with patch.object(os, "lstat", return_value=entry):
+            with check.assertRaises(supervisor["DirectoryChanged"]):
+                core(root, "")
 `);
 });
+
+for (const stage of ["spawn", "request", "chmod"]) {
+  test("Windows Core rejects directory replacement after " + stage, () => {
+    supervisorProbe(`
+import contextlib, hashlib, io, json, threading, time
+from importlib.machinery import SourceFileLoader
+
+stage = "${stage}"
+core = supervisor["core_attempt"]
+read_record = supervisor["core_record"]
+chmod = os.chmod
+reads = []
+workers = []
+observers = []
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    directory = root / "attempt"
+    directory.mkdir()
+    original = root / "original"
+
+    def seal(name, record):
+        raw = json.dumps(record).encode()
+        path = directory / name
+        path.write_bytes(raw)
+        path.chmod(0o400)
+        return hashlib.sha256(raw).hexdigest()
+
+    binding = {"requestSha256": hashlib.sha256(b"test").hexdigest()}
+    digest = seal("core-spawn.json", {"binding": binding, "timeoutMs": 10000,
+                                      "deadlineMs": time.time_ns() // 1_000_000 + 10000})
+    seal("core-request.json", {"binding": binding, "input": "dGVzdA==", "prohibitMultiplexers": True})
+
+    def replace_directory():
+        directory.rename(original)
+        directory.mkdir()
+        # Preserve every record so only the directory identity changes.
+        for path in original.iterdir():
+            path.rename(directory / path.name)
+
+    def read(filename, limit, check_directory):
+        name = os.path.basename(filename)
+        if name == "core-cancel.json":
+            observers.append(threading.current_thread())
+        raw = read_record(filename, limit, check_directory)
+        reads.append(name)
+        if name == "core-" + stage + ".json":
+            replace_directory()
+        return raw
+
+    def seal_settlement(filename, mode):
+        chmod(filename, mode)
+        if stage == "chmod":
+            check.assertTrue(os.path.basename(filename).startswith(".core-settlement-"))
+            replace_directory()
+
+    def windows_run(spec, canceled, on_start):
+        workers.append(123)
+        on_start(123)
+        if stage == "request":
+            check.assertTrue(canceled.wait(3), "directory replacement did not cancel worker")
+            observer, = observers
+            observer.join(2)
+            check.assertFalse(observer.is_alive(), "observer kept polling after cancellation")
+            return {"quiescent": True, "outcome": "canceled"}
+        return {"quiescent": True, "outcome": "completed"}
+
+    errors = io.StringIO()
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(patch.object(sys, "platform", "win32"))
+        stack.enter_context(patch.dict(core.__globals__, core_record=read))
+        stack.enter_context(patch.object(SourceFileLoader, "exec_module",
+                                         side_effect=lambda module: setattr(module, "windows_run", windows_run)))
+        stack.enter_context(patch.object(os, "chmod", side_effect=seal_settlement))
+        stack.enter_context(contextlib.redirect_stderr(errors))
+        with check.assertRaisesRegex(supervisor["DirectoryChanged"], "directory changed"):
+            core(str(directory), digest)
+    check.assertTrue(original.is_dir())
+    check.assertEqual(reads, ["core-spawn.json"] if stage == "spawn" else ["core-spawn.json", "core-request.json"])
+    check.assertEqual(workers, [] if stage == "spawn" else [123])
+    if stage == "request":
+        check.assertIn("Core supervisor directory changed", errors.getvalue())
+    for parent in (original, directory):
+        check.assertFalse((parent / "core-settlement.json").exists())
+`);
+  });
+}
+
+test("POSIX supervisor rejects a spawn intent truncated after fstat",
+  { skip: process.platform === "win32" && "requires POSIX file descriptors" }, () => {
+    supervisorProbe(`
+with tempfile.TemporaryDirectory() as tmp:
+    directory = os.path.realpath(tmp)
+    intent = Path(directory, "spawn.json")
+    intent.write_bytes(b"{}")
+    fstat = os.fstat
+
+    def truncate_after_stat(fd):
+        info = fstat(fd)
+        if stat.S_ISREG(info.st_mode):
+            intent.write_bytes(b"")
+        return info
+
+    with patch.object(os, "fstat", side_effect=truncate_after_stat):
+        with check.assertRaisesRegex(ValueError, "spawn intent changed during read"):
+            supervisor["Attempt"](directory, "")
+`);
+  });
 
 test("supervisor rejects FIFO, oversized and hardlinked POSIX spawn intents",
   { skip: process.platform === "win32" && "requires POSIX file descriptors" }, () => {

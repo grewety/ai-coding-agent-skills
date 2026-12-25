@@ -211,14 +211,18 @@ class Attempt:
                                       "elapsedMs": round((time.monotonic() - self.started) * 1000)})
 
 
+class DirectoryChanged(ValueError):
+    pass
+
+
 def is_reparse_point(info):
-    return bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+    return bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def core_directory(directory):
     info = os.lstat(directory)
     if not stat.S_ISDIR(info.st_mode) or is_reparse_point(info):
-        raise ValueError("unsafe Windows supervisor directory")
+        raise DirectoryChanged("unsafe Windows supervisor directory")
     return info
 
 
@@ -248,7 +252,7 @@ def core_attempt(directory, digest):
 
     def check_directory():
         if not os.path.samestat(initial_dir, core_directory(directory)):
-            raise ValueError("Windows supervisor directory changed")
+            raise DirectoryChanged("Windows supervisor directory changed")
 
     armed_at = time.monotonic()
     raw = core_record(os.path.join(directory, "core-spawn.json"), 1024 * 1024, check_directory)
@@ -294,6 +298,10 @@ def core_attempt(directory, digest):
                     warned = True
             except FileNotFoundError:
                 continue
+            except DirectoryChanged:
+                print("Core supervisor directory changed", file=sys.stderr)
+                canceled.set()
+                return
             except (ValueError, OSError):
                 if not warned:
                     print("Core cancellation record is invalid or busy", file=sys.stderr)
