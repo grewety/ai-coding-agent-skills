@@ -100,6 +100,26 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
     assert.equal(result.preDigest.base, base);
     assert.equal(result.preDigest.head, head);
   });
+  await t.test("reports the expanded and default package file boundaries", async (st) => {
+    const inventory = await fixture(st);
+    for (const [name, maximum] of [["openspec-delivery", 60], ["openspec-next", 50]]) {
+      const directory = `skills/demo/${name}`;
+      await inventory.put(`${directory}/SKILL.md`, skill.replace("example", name));
+      // SKILL.md is the first file.
+      for (let count = 1; count < maximum; count++) {
+        await inventory.put(`${directory}/references/${count}.md`, "Guide\n");
+      }
+      for (const count of [maximum, maximum + 1]) {
+        if (count > maximum) await inventory.put(`${directory}/references/extra.md`, "Extra\n");
+        inventory.git("add", ".");
+        inventory.git("commit", "-qm", `${name} with ${count} files`);
+        const { preDigest } = await runReview([...inventory.args, "--dry-run"]);
+        const entry = preDigest.skills.find(item => item.path === directory);
+        assert.equal(entry.fileCount, count);
+        assert.equal(entry.withinFileLimit, count === maximum);
+      }
+    }
+  });
   const checkFile = path.join(root, "check.json");
   const promptFile = path.join(root, "prompt.txt");
   const resultFile = path.join(root, "dry-run.json");

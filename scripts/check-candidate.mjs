@@ -37,7 +37,6 @@ const skillByteRatchets = new Map([
   // Delivery already exceeds the default. Freeze its size until the instructions can be split.
   [delivery, 30_008],
 ]);
-const expandedInventoryPackages = new Set([delivery, reviewer, "wiki-delivery-sync"]);
 const sharedScripts = ["agent-discovery.mjs", "agent-configuration.mjs", "low-touch-policy.mjs", "record-io.mjs"];
 const version = "(\\d+\\.\\d+\\.\\d+)";
 const guidePins = {
@@ -147,7 +146,7 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
     cap(label("SKILL.md"), skillBytes.length, ratchet ?? skillByteLimit,
       ratchet === undefined ? skillByteLimit * 0.85 : Infinity, "bytes");
     const checkAllScripts = name === delivery || name === reviewer;
-    cap(prefix, files.size, expandedInventoryPackages.has(name) ? packageFileMaximum : 50, 46, "files");
+    cap(prefix, files.size, packageFileMaximum(name), 46, "files");
     if (name === reviewer) {
       cap(label("SKILL.md"), skill.length, 6499, 5800, "characters");
       const adapters = read(repo, label("references/terminal-adapters.md"));

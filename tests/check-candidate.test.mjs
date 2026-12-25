@@ -2212,6 +2212,7 @@ test("the static gate checks root and category AGENTS.md package and script limi
   await put(other, [
     "No numeric limits here.",
     "The Supervisor warns at 30 minutes.",
+    "Release train supervision warns at 38,250 bytes.",
     "Release train supervision spec warns at 38,250 bytes.",
     "Script checks warn at 30 seconds.",
     "Script runs warn at 30 and fail above 60 minutes.",

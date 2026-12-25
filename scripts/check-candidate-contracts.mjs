@@ -31,7 +31,15 @@ export function filesBelow(directory, prefix = "") {
     });
 }
 
-export const packageFileMaximum = 60;
+const expandedInventoryPackages = new Set([
+  "openspec-delivery", "autonomous-implementation-review", "wiki-delivery-sync",
+]);
+const expandedFileMaximum = 60;
+
+export function packageFileMaximum(name) {
+  return expandedInventoryPackages.has(name) ? expandedFileMaximum : 50;
+}
+
 const scriptMaximum = 50_000;
 const scriptWarning = 46_000;
 const byteScales = {
@@ -45,7 +53,7 @@ function checkAgentLimits(repo, fail, read) {
   const characters = reviewerSkillMaxChars.toLocaleString("en-US");
   const maximum = scriptMaximum.toLocaleString("en-US");
   const warning = scriptWarning.toLocaleString("en-US");
-  const filesPerPackage = String(packageFileMaximum);
+  const filesPerPackage = String(expandedFileMaximum);
   const required = new Map([
     ["AGENTS.md", [
       `OpenSpec Delivery, Autonomous Implementation Review and Wiki Delivery Sync each allow ${filesPerPackage} packaged files`,
