@@ -2092,7 +2092,9 @@ fixtureTest("portable wiki frontmatter rejects duplicate identity keys", async t
     assert.deepEqual(checkVault(vault), []);
     for (const flags of [[], ["--strict"]]) assert.match(check(...flags), /wiki-check ok/);
     assert.equal(parseTrustedApprovers(parseFrontmatter(valid).data).get(12), "alice");
-    assert.equal(parseFrontmatter("---\ntags: [a, b]\n---").data.tags, "[a, b]");
+    const collections = parseFrontmatter("---\ntags: [a, b]\nother: [a, b]\n---").data;
+    assert.deepEqual(collections.tags, ["a", "b"]);
+    assert.equal(collections.other, "[a, b]");
     const scalarFields = ["scope_paths", "scope_specs", "depends_on", "owner", "signal_key", "prs",
       "classification", "head_branch", "head_repository", "pr_head", "branch", "superseded_by"];
     const lists = scalarFields.map(key => key + ":\n  - example").join("\n");

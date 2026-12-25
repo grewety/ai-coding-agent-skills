@@ -352,6 +352,20 @@ fixtureTest("custom review gates default off, count rubric links and validate YA
 });
 
 fixtureTest("wave-plan publishes the union of automatic and opt-in gates and blocks unknown IDs", async t => {
+  await t.test("brief_tag distinguishes quoted scalars from flow lists", async () => {
+    const { parseFrontmatter, gateTags } = await loadWiki("wiki-markdown");
+    const { resolveReviewGates } = await loadWiki("wiki-review-gates");
+    const gates = [{ ...gate, trigger: "brief_tag:wip" }];
+    for (const key of ["tags", "labels"]) {
+      for (const tag of ["[wip]", "[wip] fix [api]"]) {
+        const { data } = parseFrontmatter(`---\n${key}: "${tag}"\n---\n`);
+        assert.deepEqual(gateTags(data[key]), [tag]);
+        assert.deepEqual(resolveReviewGates(gates, data), []);
+      }
+      const list = parseFrontmatter(`---\n${key}: [wip]\n---\n`);
+      assert.deepEqual(resolveReviewGates(gates, list.data), gates);
+    }
+  });
   const { vault, configure, cli, put } = await setup(t);
   const { checkVault } = await loadWiki("wiki-check");
   const plan = () => {

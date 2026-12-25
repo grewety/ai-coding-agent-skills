@@ -3,7 +3,7 @@ function malformed() {
 }
 
 // Preserve raw collections except for fields whose schema calls for decoded entries.
-const decodedTags = Symbol("gate tags");
+const decodedLists = new Set(["trusted_approvers", "tags", "labels"]);
 
 function fieldValue(text, field) {
   let pos = 0;
@@ -84,8 +84,7 @@ function fieldValue(text, field) {
     }
     pos++;
     if (field === "custom_review_gates") return mapping ? object : entries;
-    if (field === decodedTags && !depth && !mapping) return entries;
-    return field === "trusted_approvers" && !depth && !mapping ? entries : text.slice(start, pos);
+    return !depth && !mapping && decodedLists.has(field) ? entries : text.slice(start, pos);
   }
   const result = value(0);
   if (pos !== text.length) malformed();
@@ -158,9 +157,7 @@ export function parseFrontmatter(text) {
 
 export function gateTags(raw) {
   if (raw == null || typeof raw === "string" && !raw.trim()) return [];
-  const flow = typeof raw === "string" && raw.startsWith("[") && raw.endsWith("]");
-  const tags = flow ? fieldValue(raw, decodedTags) : raw;
-  return Array.isArray(tags) ? tags : tags.split(",");
+  return Array.isArray(raw) ? raw : raw.split(",");
 }
 
 export function readGoalContract(text) {
