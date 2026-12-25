@@ -320,6 +320,7 @@ Desktop discovery SHALL be fast/read-only/redacted. Preview external paths/exact
 #### Scenario: Discover installed or unavailable tools
 - WHEN client/OpenSpec discovery
 - THEN paths/versions/options/missing/unknown
+- AND require private ancestry or proven sole group for POSIX user g+w
 #### Scenario: Dry-run approved role choices before writing
 - WHEN reviewer client/model/optional effort/timeout/packet concurrency chosen
 - THEN preview minimal host/requested role+opener files. Ordinary auth: no relay/tier/home clone
