@@ -1,3 +1,4 @@
+import limits from "../scripts/limits.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -100,9 +101,30 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
     assert.equal(result.preDigest.base, base);
     assert.equal(result.preDigest.head, head);
   });
+  await t.test("pre-digest reports instruction symlinks without measuring link targets", async st => {
+    const { git, args } = await fixture(st);
+    git("config", "core.symlinks", "false");
+    const oid = git("rev-parse", "HEAD:README.md");
+    for (const file of ["AGENTS.md", "skills/demo/example/GEMINI.md", "unrelated.md"]) {
+      git("update-index", "--add", "--cacheinfo", "120000", oid, file);
+      git("checkout-index", file);
+    }
+    git("commit", "-qm", "Linked instructions");
+    const { preDigest } = await runReview([...args, "--dry-run"]);
+    assert.deepEqual(preDigest.instructionSymlinks, [
+      { path: "AGENTS.md", mode: "120000" },
+      { path: "skills/demo/example/GEMINI.md", mode: "120000" },
+    ]);
+    assert.equal(preDigest.agentsChains.length, 1);
+    assert.equal(preDigest.agentsChains[0].chainBytes, Buffer.byteLength("Contributor guide\n"));
+  });
   await t.test("reports the expanded and default package file boundaries", async (st) => {
     const inventory = await fixture(st);
-    for (const [name, maximum] of [["openspec-delivery", 60], ["openspec-next", 50]]) {
+    await inventory.put("AGENTS.md", "é");
+    await inventory.put("skills/AGENTS.md", "Parent");
+    await inventory.put("skills/demo/example/CLAUDE.md", "x".repeat(513));
+    await inventory.put("skills/demo/example/GEMINI.md", "Contributor guide\n");
+    for (const [name, maximum] of [["openspec-delivery", limits.packageFileMax], ["openspec-next", limits.defaultPackageFileMax]]) {
       const directory = `skills/demo/${name}`;
       await inventory.put(`${directory}/SKILL.md`, skill.replace("example", name));
       // SKILL.md is the first file.
@@ -115,6 +137,11 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
         inventory.git("commit", "-qm", `${name} with ${count} files`);
         const { preDigest } = await runReview([...inventory.args, "--dry-run"]);
         const entry = preDigest.skills.find(item => item.path === directory);
+        assert.equal(preDigest.agentsChainMaxBytes, limits.agentsChainMaxBytes);
+        const chain = preDigest.agentsChains.find(item => item.path === "skills/demo/example/AGENTS.md");
+        assert.equal(chain.chainBytes, 8 + Buffer.byteLength("Contributor guide\n"));
+        assert.equal(chain.siblings[0].withinLimit, false);
+        assert.equal(chain.siblings[1].duplicate, true);
         assert.equal(entry.fileCount, count);
         assert.equal(entry.withinFileLimit, count === maximum);
       }
@@ -171,7 +198,7 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   assert.match(preDigest.stat, /scripts\/check\.mjs/);
   assert.equal(preDigest.changedFiles.length, 6);
   assert.deepEqual(preDigest.skills, [{ path: "skills/demo/example", version: "1.2.3", fileCount: 2,
-    withinFileLimit: true, skillMdCharacters: [...skill].length }]);
+    withinFileLimit: true, skillMdCharacters: [...skill].length, skillMdLines: skill.trimEnd().split("\n").length }]);
   assert.deepEqual(preDigest.marketplace, [{ name: "test-bundle", version: "2.0.0",
     skills: [{ path: "skills/demo/example", version: "1.2.3" }] }]);
   assert.deepEqual(preDigest.changedScriptSizes, [{ path: "scripts/check.mjs", bytes: 27 }]);

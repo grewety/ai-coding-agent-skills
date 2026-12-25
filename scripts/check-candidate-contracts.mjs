@@ -1,5 +1,7 @@
+import limits from "./limits.json" with { type: "json" };
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { checkInstructions, physicalLines } from "./instruction-headroom.mjs";
 import { projectSpec } from "./project-openspec-spec.mjs";
 import { checkModifiedSpecSemantics } from "./spec-semantic-lint.mjs";
 
@@ -31,110 +33,17 @@ export function filesBelow(directory, prefix = "") {
     });
 }
 
-const expandedInventoryPackages = new Set([
-  "openspec-delivery", "autonomous-implementation-review", "wiki-delivery-sync",
-]);
-const expandedFileMaximum = 60;
-
 export function packageFileMaximum(name) {
-  return expandedInventoryPackages.has(name) ? expandedFileMaximum : 50;
-}
-
-const scriptMaximum = 50_000;
-const scriptWarning = 46_000;
-const byteScales = {
-  byte: 1, bytes: 1,
-  kb: 1_000, kilobyte: 1_000, kilobytes: 1_000, kib: 1_024,
-  mb: 1_000_000, megabyte: 1_000_000, megabytes: 1_000_000, mib: 1_048_576,
-};
-
-function checkAgentLimits(repo, fail, read) {
-  const reviewerSkillMaxChars = 5_500;
-  const characters = reviewerSkillMaxChars.toLocaleString("en-US");
-  const maximum = scriptMaximum.toLocaleString("en-US");
-  const warning = scriptWarning.toLocaleString("en-US");
-  const filesPerPackage = String(expandedFileMaximum);
-  const required = new Map([
-    ["AGENTS.md", [
-      `OpenSpec Delivery, Autonomous Implementation Review and Wiki Delivery Sync each allow ${filesPerPackage} packaged files`,
-      "Current and projected specs warn at 38,250 bytes and fail above 45,000 bytes",
-      `warn at ${warning} bytes and fail above ${maximum} bytes`,
-    ]],
-    ["skills/software-development/AGENTS.md", [`OpenSpec Delivery at ${filesPerPackage} packaged files`, `each script at ${maximum} bytes`,
-      `headroom warning at ${warning} bytes`]],
-    ["skills/autonomous-ai-agents/AGENTS.md", [`reviewer ships at most ${filesPerPackage} files`, `every script is at most ${maximum} bytes`,
-      `warn at ${warning}`, "`SKILL\\.md` is at most " + characters + " characters"]],
-  ]);
-  const files = ["AGENTS.md"];
-  for (const entry of readdirSync(path.join(repo, "skills"), { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const file = `skills/${entry.name}/AGENTS.md`;
-    if (lstatSync(safePath(repo, file), { throwIfNoEntry: false })) files.push(file);
-  }
-  for (const file of files.sort()) {
-    const raw = read(repo, file);
-    const source = raw.replace(/\s+/g, " ");
-    const stale = source.match(/\b(?:42,?000|(?:41|37|38),?500|42\s*KB|(?:41|37|38)\.5\s*KB)\b/i);
-    if (stale) fail(`${file}: stale cap ${stale[0]}`);
-    for (const limit of required.get(file) ?? []) {
-      if (!new RegExp(limit + "\\b", "i").test(source)) fail(`${file}: missing required limit ${limit}`);
-    }
-    const counts = /\b(?:(\d+) packaged files|at most (\d+) files)\b/gi;
-    const allowed = file === "skills/delivery-operations/AGENTS.md"
-      ? [filesPerPackage, "23", "25"] : [filesPerPackage];
-    for (const [phrase, packaged, plain] of source.matchAll(counts)) {
-      const count = packaged ?? plain;
-      if (!allowed.includes(count)) fail(`${file}: invalid package limit "${phrase}", expected ${allowed.join(" or ")}`);
-    }
-    // Check the boundary after the unit so compact forms such as 46KB work.
-    const thresholds = /\b(warn(?:s|ing)? at|fails? above|scripts? (?:(?:is|are) )?at(?: most)?) (\d+(?:[,.]+\d+)*)/gi;
-    const boundary = /[.;](?:\s+|$)|\r?\n[ \t]*(?:\r?\n|(?=>|(?:#{1,6}|[-*+]|\d+[.)])\s))/;
-    for (const part of raw.split(boundary)) {
-      const clause = part.trim().replace(/\s+/g, " ")
-        .replace(/^(?:> *)*(?:#{1,6} |[-*+] |\d+[.)] )?/, "")
-        .replace(/\*+|__|`+/g, "");
-      if (file === "skills/autonomous-ai-agents/AGENTS.md" && /\bSKILL\.md\b/i.test(clause)) {
-        for (const [phrase, count] of clause.matchAll(/\b(\d+(?:,\d{3})*)[ -]characters?\b/gi)) {
-          if (Number(count.replaceAll(",", "")) !== reviewerSkillMaxChars) {
-            fail(`${file}: invalid SKILL.md limit "${phrase}", expected ${characters} characters`);
-          }
-        }
-      }
-      const script = /\bscripts?\b/i.test(clause);
-      if (!script && /\b(?:specs?|projected|projection|archive|SKILL\.md|characters?)\b/i.test(clause)) continue;
-      let directiveStart = 0;
-      const matches = [...clause.matchAll(thresholds)];
-      for (const [index, match] of matches.entries()) {
-        const [phrase, label, value] = match;
-        const end = match.index + phrase.length;
-        const next = matches[index + 1];
-        // Paired script limits can share the second threshold's unit.
-        const shared = script && next && /^ (?:and|or) $/i.test(clause.slice(end, next.index));
-        const suffix = clause.slice(shared ? next.index + next[0].length : end);
-        const bytes = /^ *(bytes?|[KM]i?B|(?:kilo|mega)bytes?)\b/i.exec(suffix);
-        if (!bytes && !(script && /^(?:$|[),.]| (?:and|or)\b)/i.test(suffix))) continue;
-        if (!script) {
-          const prefix = clause.slice(directiveStart, match.index).trimStart();
-          if (!/^(?:[,;] *)?(?:(?:and|or|then) )*(?:headroom )?$/i.test(prefix)) continue;
-          directiveStart = end + bytes[0].length;
-        }
-        const expected = /^warn/i.test(label) ? scriptWarning : scriptMaximum;
-        const scale = bytes ? byteScales[bytes[1].toLowerCase()] : 1;
-        const valid = /^(?:0\.\d+|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*(?:\.\d+)?)$/.test(value);
-        const [whole, fraction = ""] = value.replaceAll(",", "").split(".");
-        // Compare both sides at the literal's decimal precision.
-        if (!valid || BigInt(whole + fraction) * BigInt(scale) !== BigInt(expected) * 10n ** BigInt(fraction.length)) {
-          fail(`${file}: ${label} ${value}, expected script limit ${expected}`);
-        }
-      }
-    }
-  }
+  return limits.expandedPackages.includes(name) ? limits.packageFileMax : limits.defaultPackageFileMax;
 }
 
 export function checkStaticContracts(repo, fail, read) {
+  const instructions = read(repo, "AGENTS.md");
+  for (const target of ["scripts/limits.json", ".claude-plugin/marketplace.json"]) {
+    if (!instructions.includes("](" + target + ")")) fail("AGENTS.md: missing link to " + target);
+  }
   const reviewerRoot = "skills/autonomous-ai-agents/autonomous-implementation-review";
   const deliveryRoot = "skills/software-development/openspec-delivery";
-  checkAgentLimits(repo, fail, read);
   const check = (file, required, forbidden = []) => {
     const source = read(repo, file);
     for (const pattern of required) {
@@ -183,29 +92,30 @@ export function checkStaticContracts(repo, fail, read) {
   }
 }
 
-export function checkByteCaps(repo, { fail, warn }) {
-  const instructions = safePath(repo, "AGENTS.md");
-  const info = lstatSync(instructions, { throwIfNoEntry: false });
-  if (info) {
-    if (!info.isFile() || !inside(repo, realpathSync(instructions))) {
-      fail("AGENTS.md: expected a regular repository file");
-    } else if (info.size > 32_768) {
-      fail(`AGENTS.md: ${info.size}/32768 bytes`);
-    } else if (info.size >= 30_720) {
-      warn(`AGENTS.md: ${info.size} bytes (headroom warning at 30720)`);
+export function checkByteCaps(repo, report, read, packagesInspected = false) {
+  const { fail, warn } = report;
+  checkInstructions(repo, report, read);
+  const directories = [
+    ["scripts", /^[^/]+\.mjs$/, Infinity, limits.defaultScriptWarnBytes],
+    ["openspec/specs", /\/spec\.md$/, limits.specMaxBytes, limits.specWarnBytes],
+  ];
+  // Standalone byte checks still cover scripts when package discovery is unavailable.
+  const skills = path.join(repo, "skills");
+  if (!packagesInspected && lstatSync(skills, { throwIfNoEntry: false })?.isDirectory()) {
+    const categories = readdirSync(skills, { withFileTypes: true }).filter(entry => entry.isDirectory());
+    for (const category of categories.map(entry => entry.name).sort()) {
+      for (const name of limits.expandedPackages) {
+        const directory = `skills/${category}/${name}`;
+        if (!lstatSync(path.join(repo, directory), { throwIfNoEntry: false })?.isDirectory()) continue;
+        directories.push([directory + "/scripts", /./, limits.scriptMaxBytes, limits.scriptWarnBytes]);
+      }
     }
   }
-
-  const directScript = /^[^/]+\.mjs$/;
-  for (const [directory, pattern, maximum, headroom] of [
-    ["scripts", directScript, Infinity, 49500],
-    ["openspec/specs", /\/spec\.md$/, 45000, 38250],
-    ["skills/software-development/openspec-delivery/scripts", directScript, scriptMaximum, scriptWarning],
-    ["skills/autonomous-ai-agents/autonomous-implementation-review/scripts", /^[^/]+\.(?:mjs|py)$/, scriptMaximum, scriptWarning],
-    ["skills/delivery-operations/wiki-delivery-sync/scripts", directScript, scriptMaximum, scriptWarning],
-  ]) {
+  for (const [directory, pattern, maximum, headroom] of directories) {
     const root = path.join(repo, directory);
-    if (directory.startsWith("skills/") && !lstatSync(root, { throwIfNoEntry: false })) continue;
+    const entry = lstatSync(root, { throwIfNoEntry: false });
+    if (directory.startsWith("skills/") && !entry) continue;
+    if (!entry?.isDirectory()) throw new Error("Expected a repository directory: " + directory);
     for (const file of filesBelow(root).filter(file => pattern.test(file))) {
       const name = `${directory}/${file}`;
       const size = lstatSync(path.join(repo, name)).size;
@@ -228,11 +138,13 @@ export function checkArchiveProjection(repo, { record, fail, warn }, read) {
     const projectedBytes = Buffer.byteLength(projected);
     record({ change, spec, currentBytes: Buffer.byteLength(current ?? ""), projectedBytes });
     const message = change + ': ' + spec + ' projects to ' + projectedBytes + ' bytes after archive';
-    if (projectedBytes > 45000) {
-      fail(message + ' (45,000-byte cap)');
+    if (projectedBytes > limits.specMaxBytes) {
+      fail(message + " (" + limits.specMaxBytes.toLocaleString("en-US") + "-byte cap)");
       return false;
     }
-    if (projectedBytes >= 38250) warn(message + ' (38,250-byte headroom threshold)');
+    if (projectedBytes >= limits.specWarnBytes) {
+      warn(message + " (" + limits.specWarnBytes.toLocaleString("en-US") + "-byte headroom threshold)");
+    }
     return true;
   };
   for (const change of changes) {
@@ -283,9 +195,10 @@ export function checkDocTestPaths(repo, { fail }, read) {
   for (const file of guides) {
     const source = read(repo, file);
     if (file === "README.md") {
-      const lines = source.split(/\r\n?|\n/).length - Number(/[\r\n]$/.test(source));
-      if (lines > 300) fail("README.md exceeds 300 lines");
-      if (Buffer.byteLength(source) > 16_000) fail("README.md exceeds 16000 UTF-8 bytes");
+      if (physicalLines(source) > limits.readmeMaxLines) fail("README.md exceeds " + limits.readmeMaxLines + " lines");
+      if (Buffer.byteLength(source) > limits.readmeMaxBytes) {
+        fail("README.md exceeds " + limits.readmeMaxBytes + " UTF-8 bytes");
+      }
     }
     const refs = source.matchAll(/(?<![\w./\\-])((?:\.{1,2}\/(?:[\w.-]+\/)*)?tests\/[\w.-]+\.test\.mjs)\b/g);
     const targets = new Set(Array.from(refs, ([, name]) =>

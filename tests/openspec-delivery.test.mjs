@@ -14,7 +14,7 @@ const reviewerScripts = "skills/autonomous-ai-agents/autonomous-implementation-r
 
 test("read-only readiness accepts only verified Windsurf routes and preserves force approval", async () => {
   for (const file of ["AGENTS.md", "docs/openspec-installation.md",
-    `${deliveryScripts}/../SKILL.md`, `${deliveryScripts}/../references/delivery-policy.md`]) {
+    `${deliveryScripts}/../references/planning.md`, `${deliveryScripts}/../references/delivery-policy.md`]) {
     const text = (await read(file)).replace(/\s+/g, " ");
     assert.doesNotMatch(text, /\bonlyRoutes\b/, file);
     const rule = text.match(/`asks: true`.{0,850}/)?.[0] ?? "";
@@ -262,7 +262,9 @@ test("archive help works and missing YAML is actionable in a linked worktree", a
   const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
   await mkdir(primary);
-  for (const file of ["scripts/archive-change.mjs", "scripts/worktree-lifecycle.mjs",
+  // Make the missing dependency deterministic even if an ancestor provides yaml.
+  await writeFile(path.join(primary, "package.json"), JSON.stringify({ name: "yaml", exports: "./absent.mjs" }));
+  for (const file of ["scripts/archive-change.mjs", "scripts/limits.json", "scripts/worktree-lifecycle.mjs",
     "scripts/worktree-lifecycle-helpers.mjs", "scripts/validate-openspec-metadata.mjs",
     `${deliveryScripts}/git-environment.mjs`, `${deliveryScripts}/planning-inventory.mjs`]) {
     const destination = path.join(primary, file);
@@ -298,7 +300,9 @@ test("archive help works and missing YAML is actionable in a linked worktree", a
 });
 test("proposal issue wording requires adoption and bounded operator authority without expanding planning", async () => {
   const source = await read("skills/software-development/openspec-delivery/SKILL.md");
-  const paragraph = source.slice(source.indexOf("GitHub issues and pull requests are documentation"), source.indexOf("For metadata-enabled projects"));
+  assert.ok(source.includes("references/planning.md#parallel-specification-and-documentation"));
+  const planning = await read("skills/software-development/openspec-delivery/references/planning.md");
+  const paragraph = planning.slice(planning.indexOf("GitHub issues and pull requests are documentation"), planning.indexOf("For metadata-enabled projects"));
   assert.match(paragraph, /requires both explicit project adoption/);
   assert.match(paragraph, /operator-authorized proposal that includes the bounded issue write/);
   assert.match(paragraph, /Otherwise use the separately authorized `document <name>`/);

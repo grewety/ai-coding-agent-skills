@@ -1,3 +1,4 @@
+import limits from "./limits.json" with { type: "json" };
 import { lstatSync } from "node:fs";
 import path from "node:path";
 import { safePath } from "./check-candidate-contracts.mjs";
@@ -275,7 +276,7 @@ function changedRootScripts(repo, base, timeout, git, list) {
 export async function checkScriptSinks(repo, base, timeout, { fail, warn }, { readScript, git, list }, { paths, untracked }) {
   const roots = changedRootScripts(repo, base, timeout, git, list);
   const start = performance.now();
-  const maxBytes = 55_000;
+  const maxBytes = limits.scriptInspectionMaxBytes;
   const limit = `Script exceeds the inspection size limit (limit ${maxBytes} bytes)`;
   const skills = [...paths].filter(name => skillScript.test(name));
   const existing = new Set(roots.length

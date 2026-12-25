@@ -1,3 +1,4 @@
+import limits from "../scripts/limits.json" with { type: "json" };
 import "./docs-site.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -51,14 +52,53 @@ test("Supervisor host OAuth leaves token admission intact", async () => {
 test("root instructions fit the Codex byte limit and retain both closing sections", async () => {
   const source = await guide("AGENTS.md");
   const bytes = Buffer.byteLength(source, "utf8");
-  assert.ok(bytes <= 32_768, `AGENTS.md: ${bytes}/32768 bytes`);
+  assert.ok(bytes < limits.agentsRootTargetBytes);
   assert.match(source, /^## Verification$/m);
   assert.match(source, /^## Child DOX Index$/m);
   for (const guidance of [source, await guide("CONTRIBUTING.md")]) {
-    assert.match(guidance, /Current and projected specs warn at 38,250 bytes and fail above 45,000 bytes/);
+    assert.ok(guidance.includes("scripts/limits.json"));
     assert.match(guidance, /Never meet byte or file-count caps by dropping invariants/);
     assert.match(guidance, /Split by domain, extract helpers or revise the cap mechanism/);
-    assert.match(guidance, /60 packaged files/);
+  }
+  for (const file of ["AGENTS.md", "scripts/AGENTS.md", "skills/software-development/AGENTS.md",
+    "skills/autonomous-ai-agents/AGENTS.md", "skills/delivery-operations/AGENTS.md"]) {
+    const text = await guide(file);
+    assert.ok(text.includes(".claude-plugin/marketplace.json"), file);
+    assert.ok(text.includes("scripts/limits.json"), file);
+    assert.doesNotMatch(text, /\d+ packaged files|[\d,]+ UTF-8 bytes/);
+  }
+  const contribution = await guide("CONTRIBUTING.md");
+  for (const term of ["docs-lab/", "scripts/build-docs-site.mjs", "skip with an explicit reason",
+    "300 lines and 16,000 UTF-8 bytes"]) assert.ok(contribution.includes(term), term);
+  assert.match(source, /all seven questions after every wave, including manual waves/);
+  assert.match(source, /Preview `wave-recap` without write flags/);
+});
+
+async function checkLocalLinks(file, source) {
+  for (const [, link] of source.matchAll(/\]\(([^\s)]+)\)/g)) {
+    const target = new URL(link, file);
+    if (target.protocol !== "file:") continue;
+    const label = fileURLToPath(file) + " links to " + link;
+    const anchor = decodeURIComponent(target.hash.slice(1));
+    target.hash = "";
+    assert.ok((await stat(target)).isFile(), label);
+    if (!anchor) continue;
+    const text = await readFile(target, "utf8");
+    const headings = [...text.matchAll(/^#{1,6} +(.+)$/gm)].map(([, title]) =>
+      title.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/ /g, "-"));
+    assert.ok(headings.includes(anchor) || text.includes(`id="${anchor}"`), label);
+  }
+}
+
+test("contributor instructions and Delivery entry points link to existing local files and sections", async () => {
+  const delivery = "skills/software-development/openspec-delivery";
+  const guides = ["AGENTS.md", "CONTRIBUTING.md", "scripts/AGENTS.md", "skills/AGENTS.md",
+    "skills/software-development/AGENTS.md", "skills/autonomous-ai-agents/AGENTS.md",
+    "skills/delivery-operations/AGENTS.md", delivery + "/SKILL.md",
+    delivery + "/references/planning.md", delivery + "/references/procedure.md"];
+  for (const file of guides) {
+    const source = await guide(file);
+    await checkLocalLinks(new URL("../" + file, import.meta.url), source);
   }
 });
 
@@ -307,22 +347,8 @@ test("beginner and autonomous guides preserve the navigation and delivery contra
     for (const phrase of required) assert.ok(source.includes(phrase), `missing guide coverage: ${phrase}`);
   }
 
-  for (const [guide, source] of [[beginner, start], [autonomous, train]]) {
-    const links = [...source.matchAll(/\]\(([^\s)]+)\)/g)].map((match) => match[1]);
-    for (const link of links) {
-      const target = new URL(link, guide);
-      if (target.protocol !== "file:") continue;
-      const anchor = decodeURIComponent(target.hash.slice(1));
-      target.hash = "";
-      const label = `${path.basename(fileURLToPath(guide))} links to ${link}`;
-      assert.ok((await stat(target)).isFile(), label);
-      if (!anchor) continue;
-      const contents = await readFile(target, "utf8");
-      const headings = [...contents.matchAll(/^#{1,6} +(.+)$/gm)].map((match) =>
-        match[1].trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/ /g, "-"));
-      assert.ok(headings.includes(anchor), `${label} but the anchor is missing`);
-    }
-  }
+  await checkLocalLinks(beginner, start);
+  await checkLocalLinks(autonomous, train);
 });
 
 test("review and archive docs use the packaged entrypoints", async () => {
@@ -420,7 +446,7 @@ test("current installation guidance matches package versions and preserves hando
   const core = await version("skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md");
   const plugin = (name) => marketplace.plugins.find((p) => p.name === name).version;
   const escaped = (v) => v.replaceAll(".", "\\.");
-  for (const relative of ["README.md", "AGENTS.md", "skills/software-development/AGENTS.md", "docs/worker-runtime.md"]) {
+  for (const relative of ["README.md", "docs/worker-runtime.md"]) {
     const source = await readFile(new URL(relative, root), "utf8");
     assert.match(source, new RegExp(`delivery ${escaped(delivery)}\\b`, "i"), relative);
     assert.ok(source.includes(`\`openspec-development\` ${plugin("openspec-development")}`), relative);
@@ -503,6 +529,14 @@ test("next and delivery spellings preserve authority across native host routes",
   assert.match(workflow, /deploy preview has its own approval and\s+operator review before protected merge/);
   assert.match(workflow, /Before any separately authorized push, verify the trigger\s+inventory/);
   const contract = await readFile(new URL("AGENTS.md", root), "utf8");
+  // Check the working copy too. Committed companion discovery cannot catch displaced markers before commit.
+  const { integratedContractPolicy } = await import("../skills/software-development/openspec-delivery/scripts/delivery-control.mjs");
+  const policy = integratedContractPolicy(contract, true);
+  assert.equal(policy.directReviewer, true);
+  assert.equal(policy.proofLevel, "receipt-only");
+  assert.equal(policy.goalFirstOptIn, true);
+  assert.equal(policy.proposeToFinishReady, true);
+  assert.equal(policy.intentAdr, true);
   assert.equal(contract.match(/^<!-- openspec-delivery-mode: goal-first -->$/gm)?.length, 1);
   assert.match(contract, /verified integrated plan parent contains this contract/);
   assert.match(contract, /Existing frozen approvals and authority stay bound to their integrated parent/);

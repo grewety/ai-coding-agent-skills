@@ -1,3 +1,5 @@
+import { physicalLines } from "./instruction-headroom.mjs";
+import limits from "./limits.json" with { type: "json" };
 import {
   constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
@@ -12,7 +14,7 @@ import { parse as parseYaml } from "yaml";
 import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-skills.mjs";
 import { canonicalSkillVersion } from "./build-distribution.mjs";
 import {
-  checkArchiveProjection as checkProjectedArchive, checkByteCaps, checkDocTestPaths as checkGuideTestPaths,
+  checkArchiveProjection as checkProjectedArchive, checkByteCaps as checkSizes, checkDocTestPaths as checkGuideTestPaths,
   checkStaticContracts as checkContracts, companionGuides, filesBelow, inside, packageFileMaximum, safePath,
 } from "./check-candidate-contracts.mjs";
 import { firstUndeclaredIdentifier } from "./script-static-scope.mjs";
@@ -26,17 +28,11 @@ import { readClosed, safePath as safeArtifactPath, writeClosed }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
 import { gitEnvironment } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
-export { checkByteCaps, checkModifiedSpecSemantics };
+export { checkModifiedSpecSemantics };
 export { lintScriptSinks } from "./check-candidate-sinks.mjs";
 export { checkHostPaths, probeHostPaths } from "./candidate-subprocess.mjs";
 
 const reviewer = "autonomous-implementation-review";
-const delivery = "openspec-delivery";
-const skillByteLimit = 24_000;
-const skillByteRatchets = new Map([
-  // Delivery already exceeds the default. Freeze its size until the instructions can be split.
-  [delivery, 30_008],
-]);
 const sharedScripts = ["agent-discovery.mjs", "agent-configuration.mjs", "low-touch-policy.mjs", "record-io.mjs"];
 const version = "(\\d+\\.\\d+\\.\\d+)";
 const guidePins = {
@@ -138,28 +134,26 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
     };
     const skillBytes = read(repo, label("SKILL.md"), null);
     const skill = skillBytes.toString("utf8");
-    record({ skill: name, files: files.size, skillChars: skill.length, skillBytes: skillBytes.length });
-    const ratchet = skillByteRatchets.get(name);
-    if (ratchet !== undefined && skillBytes.length < ratchet) {
-      fail(`${label("SKILL.md")}: ${skillBytes.length}/${ratchet} bytes. Lower the ratchet to ${skillBytes.length} bytes in the same change.`);
-    }
-    cap(label("SKILL.md"), skillBytes.length, ratchet ?? skillByteLimit,
-      ratchet === undefined ? skillByteLimit * 0.85 : Infinity, "bytes");
-    const checkAllScripts = name === delivery || name === reviewer;
-    cap(prefix, files.size, packageFileMaximum(name), 46, "files");
+    const skillMdLines = physicalLines(skill);
+    record({ skill: name, files: files.size, skillChars: skill.length, skillBytes: skillBytes.length, skillMdLines });
+    cap(label("SKILL.md"), skillBytes.length, limits.skillMdMaxBytes, limits.skillMdWarnBytes, "bytes");
+    cap(label("SKILL.md"), skillMdLines, limits.skillMdMaxLines, limits.skillMdMaxLines, "lines");
+    const expanded = limits.expandedPackages.includes(name);
+    const scriptMaximum = expanded ? limits.scriptMaxBytes : limits.defaultScriptMaxBytes;
+    const scriptWarning = expanded ? limits.scriptWarnBytes : limits.defaultScriptWarnBytes;
+    cap(prefix, files.size, packageFileMaximum(name), limits.packageFileWarn, "files");
     if (name === reviewer) {
-      cap(label("SKILL.md"), skill.length, 6499, 5800, "characters");
+      cap(label("SKILL.md"), skill.length, limits.reviewerSkillMaxChars, limits.reviewerSkillWarnChars, "characters");
       const adapters = read(repo, label("references/terminal-adapters.md"));
       const herdr = /<a id="herdr"><\/a>([\s\S]*?)<a id="openspec"><\/a>/.exec(adapters);
       if (!herdr) fail(`${prefix}: missing bounded Herdr section`);
-      else cap(label("references/terminal-adapters.md#herdr"), herdr[1].length, 6499, 5800, "characters");
+      else cap(label("references/terminal-adapters.md#herdr"), herdr[1].length,
+        limits.reviewerSkillMaxChars, limits.reviewerSkillWarnChars, "characters");
     }
     for (const file of files) {
       const script = file.endsWith(".mjs");
-      if (file.startsWith("scripts/") && (script || checkAllScripts)) {
-        const maximum = name === delivery && file === "scripts/change-guard.mjs" ? 50_000 :
-          checkAllScripts ? 55_000 : 54_999;
-        cap(label(file), statSync(path.join(directory, file)).size, maximum, 49_500, "bytes");
+      if (file.startsWith("scripts/") && (script || expanded)) {
+        cap(label(file), statSync(path.join(directory, file)).size, scriptMaximum, scriptWarning, "bytes");
       }
       const guide = file === "SKILL.md" || /^references\/.*\.md$/.test(file);
       if (!script && !guide) continue;
@@ -396,6 +390,10 @@ async function checkHermes(repo, base, scratch, output, built, timeout) {
   return { addedFindings: 0 };
 }
 
+export function checkByteCaps(repo, report) {
+  return checkSizes(repo, report, read);
+}
+
 export function checkStaticContracts(repo, fail) {
   return checkContracts(repo, fail, read);
 }
@@ -457,9 +455,11 @@ export async function checkCandidate({
     const changed = () => paths ??= candidatePaths(repo, revision, timeoutMs);
     await check("recursive_cleanup_retries", report => checkRecursiveCleanupRetries(repo, report, recursiveCleanupNow, readScript));
     let packages;
+    let packagesInspected = false;
     await check("packages", async (report) => {
       packages = await discoverSkillPackages({ root: repo });
       await inspectPackages(repo, packages, report, readScript);
+      packagesInspected = true;
     });
     if (packages) {
       await check("script_static_scope", ({ fail }) => checkScriptStaticScope(packages, fail, readScript));
@@ -470,7 +470,7 @@ export async function checkCandidate({
     await check("doc_test_paths", report => checkDocTestPaths(repo, report));
     await check("script_sast_sinks", report =>
       checkScriptSinks(repo, revision, timeoutMs, report, { readScript, git, list }, changed()));
-    await check("byte_caps", report => checkByteCaps(repo, report));
+    await check("byte_caps", report => checkSizes(repo, report, read, packagesInspected));
     await check("main_spec_edits", ({ fail }) => checkMainSpecEdits(repo, changed().paths, fail));
     await check("archive_projection", report => checkArchiveProjection(repo, report));
     await check("matrix_parity", report => checkMatrixParity(repo, report));

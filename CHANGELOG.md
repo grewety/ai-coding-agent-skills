@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report cumulative instruction sizes and skill line counts from shared repository limits. Move Delivery procedures into linked guides and align the portable package check with the 60-file allowance in `openspec-delivery` 1.29.5 (`openspec-development` 1.29.5).
+
 - Recheck Windows Core directory identity before control reads and settlement publication and reject unsafe or incomplete POSIX spawn files in `autonomous-implementation-review` 0.38.30 (`autonomous-orchestration` 1.28.30).
 
 - Verify the Wave-Train directory before syncing claims in `release-train-supervisor` 1.25.2 (`delivery-operations` 1.41.5). Limit Git config hashing to regular files up to 1 MiB in `autonomous-implementation-review` 0.38.29 (`autonomous-orchestration` 1.28.29).

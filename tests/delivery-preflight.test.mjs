@@ -1,3 +1,4 @@
+import limits from "../scripts/limits.json" with { type: "json" };
 import test from 'node:test';
 import { packageFileMaximum } from '../scripts/check-candidate-contracts.mjs';
 import assert from 'node:assert/strict';
@@ -288,19 +289,19 @@ test('core scripts, current specs and package inventories retain declared headro
   const review = 'skills/autonomous-ai-agents/autonomous-implementation-review';
   for (const file of [`${delivery}/scripts/delivery-cli.mjs`, `${delivery}/scripts/change-guard.mjs`,
     `${delivery}/scripts/protected-finish.mjs`, `${review}/scripts/review-inputs.mjs`, `${review}/scripts/review-candidate.mjs`]) {
-    assert.ok(statSync(path.join(root, file)).size <= 55000, file);
+    assert.ok(statSync(path.join(root, file)).size <= limits.scriptMaxBytes, file);
   }
   const files = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ?
     files(path.join(dir, entry.name)) : entry.isFile() ? [path.join(dir, entry.name)] : []);
   for (const file of files(path.join(root, 'openspec/specs')).filter((name) => name.endsWith('.md'))) {
-    assert.ok(statSync(file).size <= 45000, file);
+    assert.ok(statSync(file).size <= limits.specMaxBytes, file);
   }
   for (const skill of [delivery, review]) {
     const limit = packageFileMaximum(path.basename(skill));
     assert.ok(files(path.join(root, skill)).length <= limit, skill);
-    for (const file of files(path.join(root, skill, 'scripts'))) assert.ok(statSync(file).size <= 55_000, file);
+    for (const file of files(path.join(root, skill, 'scripts'))) assert.ok(statSync(file).size <= limits.scriptMaxBytes, file);
   }
-  assert.ok(statSync(path.join(root, delivery, 'scripts/change-guard.mjs')).size <= 50_000);
+  assert.ok(statSync(path.join(root, delivery, 'scripts/change-guard.mjs')).size <= limits.scriptMaxBytes);
   for (const file of ['low-touch-policy.mjs', 'planning-inventory.mjs']) {
     assert.deepEqual(readFileSync(path.join(root, delivery, 'scripts', file)),
       readFileSync(path.join(root, review, 'scripts', file)));
@@ -869,18 +870,27 @@ test('local feasibility measures package and script bounds and refuses bad evide
   const fixture = path.join(root, 'fixture.js');
   writeFileSync(fixture, Buffer.alloc(60000));
   execFileSync('git', ['-C', root, 'add', 'fixture.js']);
-  writeFileSync(script, Buffer.alloc(55000));
-  assert.equal(run().checks.find((v) => v.id === 'scripts').ok, true);
+  writeFileSync(script, Buffer.alloc(limits.scriptMaxBytes));
+  const scriptsCheck = run().checks.find((v) => v.id === 'scripts');
+  assert.equal(scriptsCheck.ok, true);
+  assert.equal(scriptsCheck.coreCapBytes, limits.scriptMaxBytes);
   writeFileSync(fixture, Buffer.alloc(65537));
   assert.match(run().checks.find((v) => v.id === 'scripts').error, /fixture[.]js/);
   writeFileSync(fixture, Buffer.alloc(65536));
   assert.equal(run().checks.find((v) => v.id === 'scripts').ok, true);
-  writeFileSync(script, Buffer.alloc(55001));
+  writeFileSync(script, Buffer.alloc(limits.scriptMaxBytes + 1));
   assert.equal(run().checks.find((v) => v.id === 'scripts').ok, false);
-  for (let i = 0; i < 48; i++) writeFileSync(path.join(root, 'skills/autonomous-ai-agents/autonomous-implementation-review/scripts', `f${i}`), 'x');
-  assert.equal(run().checks.find((v) => v.id === 'packages').ok, true);
-  writeFileSync(path.join(root, 'skills/autonomous-ai-agents/autonomous-implementation-review/scripts', 'overflow'), 'x');
-  assert.equal(run().checks.find((v) => v.id === 'packages').ok, false);
+  const measurements = run().checks.find(v => v.id === 'packages').measurements;
+  for (const entry of measurements) {
+    assert.equal(entry.cap, packageFileMaximum(path.basename(entry.path)));
+    const scripts = path.join(root, entry.path, 'scripts');
+    for (let i = entry.files; i < entry.cap; i++) writeFileSync(path.join(scripts, `f${i}`), 'x');
+    assert.equal(run().checks.find(v => v.id === 'packages').ok, true);
+    const overflow = path.join(scripts, 'overflow');
+    writeFileSync(overflow, 'x');
+    assert.equal(run().checks.find(v => v.id === 'packages').ok, false);
+    rmSync(overflow);
+  }
   delete env.PYTHONPATH;
   assert.equal(run().checks.find((v) => v.id === 'hermes').ok, false);
   writeFileSync(manifest.file, '{}');

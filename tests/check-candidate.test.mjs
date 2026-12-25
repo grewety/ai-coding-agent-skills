@@ -1,3 +1,4 @@
+import limits from "../scripts/limits.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs, { readdirSync } from "node:fs";
@@ -13,7 +14,7 @@ import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPath
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
 import { lintScriptSinks as directSinkLint } from "../scripts/check-candidate-sinks.mjs";
-import { filesBelow, inside, safePath } from "../scripts/check-candidate-contracts.mjs";
+import { filesBelow, inside, packageFileMaximum, safePath } from "../scripts/check-candidate-contracts.mjs";
 import { checkFixtureDurationParity } from "../scripts/fixture-duration-parity.mjs";
 import { scriptTokens } from "../scripts/matrix-parity.mjs";
 import { checkRecursiveCleanupRetries as scanRecursiveCleanup, scriptCallbackRanges } from "../scripts/recursive-cleanup-check.mjs";
@@ -721,6 +722,8 @@ test("candidate CLI honors an explicit checkout over its script checkout", async
 test("candidate CLI rejects invalid repository overrides before auditing", async t => {
   const { repo, put } = await fixture(t);
   await put("file.txt", "fixture");
+  // Stop Git discovery even when the fixture lives inside another checkout.
+  await put(".git", "gitdir: ./missing-git-dir\n");
   for (const [invalid, message] of [
     ["", /existing directory/],
     ["missing", /existing directory/],
@@ -1347,7 +1350,7 @@ test("Pages parity source passes the sink check and a direct dynamic read fails"
   assert.match(failures[0].message, /^scripts\/verify-pages-parity\.mjs:\d+: readFile uses a dynamic path\./);
 });
 
-test("SKILL.md caps count UTF-8 bytes and keep the Delivery ratchet silent", async t => {
+test("SKILL.md caps count UTF-8 bytes uniformly across packages", async t => {
   const { repo, put } = await fixture(t);
   const putSkill = async (name, size) => {
     const file = `skills/workflows/${name}/SKILL.md`;
@@ -1359,22 +1362,38 @@ test("SKILL.md caps count UTF-8 bytes and keep the Delivery ratchet silent", asy
     ["example", 24_000, "warn"],
     ["example", 20_399, "pass"],
     ["example", 20_400, "warn"],
-    ["openspec-delivery", 30_008, "pass"],
+    ["openspec-delivery", 20_399, "pass"],
     ["example", 24_001, "fail"],
-    ["openspec-delivery", 30_007, "slack"],
-    ["openspec-delivery", 30_009, "fail"],
+    ["openspec-delivery", 24_000, "warn"],
+    ["openspec-delivery", 24_001, "fail"],
   ]) {
     const file = await putSkill(name, size);
-    const paired = size === 24_000;
-    if (paired) await putSkill("openspec-delivery", 30_008);
+    const paired = name === "example" && size === limits.skillMdMaxBytes;
+    if (paired) await putSkill("openspec-delivery", 16_000);
     const result = report();
     const packages = await discoverSkillPackages({ root: repo });
     if (paired) assert.ok(packages.some(pkg => pkg.name === "openspec-delivery"));
     await inspectPackages(repo, paired ? packages : packages.filter(pkg => pkg.name === name), result);
-    const message = `${file}: ${size}/${name === "example" ? 24000 : 30008} bytes`;
+    const message = `${file}: ${size}/${limits.skillMdMaxBytes} bytes`;
     assert.deepEqual(result.warnings, outcome === "warn" ? [message] : []);
-    const slack = message + ". Lower the ratchet to 30007 bytes in the same change.";
-    assert.deepEqual(result.failures, outcome === "slack" ? [slack] : outcome === "fail" ? [message] : []);
+    assert.deepEqual(result.failures, outcome === "fail" ? [message] : []);
+  }
+});
+
+test("skill lines include frontmatter and an unterminated last line", async t => {
+  const { repo, put } = await fixture(t);
+  const file = "skills/workflows/example/SKILL.md";
+  for (const lines of [499, 500, 501]) {
+    const header = "---\r\nname: example\r\ndescription: Fixture.\r\nversion: 1.0.0\r\n---\r\n";
+    await put(file, header + "x\r\n".repeat(lines - 6) + (lines === 500 ? "x\r\n" : "x"));
+    const result = report();
+    const records = [];
+    result.record = value => records.push(value);
+    await inspectPackages(repo, await discoverSkillPackages({ root: repo }), result);
+    assert.equal(records[0].skillMdLines, lines);
+    const message = file + ": " + lines + "/" + limits.skillMdMaxLines + " lines";
+    assert.deepEqual(result.warnings, lines === 500 ? [message] : []);
+    assert.deepEqual(result.failures, lines > 500 ? [message] : []);
   }
 });
 
@@ -1404,7 +1423,7 @@ test("package checks enforce file, character and byte boundaries and resolve tra
   const clean = report();
   await inspectPackages(repo, await discoverSkillPackages({ root: repo }), clean);
   assert.deepEqual(clean.failures, []);
-  for (const expected of [/46\/60 files/, /5800\/6499 characters/, /herdr.*6499\/6499 characters/, /49500\/55000 bytes/]) {
+  for (const expected of [/46\/60 files/, /5800\/6499 characters/, /herdr.*6499\/6499 characters/, /49500\/50000 bytes/]) {
     assert.ok(clean.warnings.some(warning => expected.test(warning)), String(expected));
   }
 
@@ -1419,7 +1438,7 @@ test("package checks enforce file, character and byte boundaries and resolve tra
   const broken = report();
   await inspectPackages(repo, await discoverSkillPackages({ root: repo }), broken);
   assert.ok(broken.failures.includes(`${wiki}: 61/60 files`));
-  for (const expected of [/61\/60 files/, /SKILL.md: 6500\/6499 characters/, /herdr: 6500\//, /55001\/55000 bytes/,
+  for (const expected of [/61\/60 files/, /SKILL.md: 6500\/6499 characters/, /herdr: 6500\//, /55001\/50000 bytes/,
     /missing-guide\.mjs/, /missing-dep\.mjs/, /differs byte-for-byte/]) {
     assert.ok(broken.failures.some(failure => expected.test(failure)), String(expected));
   }
@@ -1428,9 +1447,9 @@ test("package checks enforce file, character and byte boundaries and resolve tra
 test("Delivery preflight limits include unpublished regular files and all script types", async t => {
   const { repo, put } = await fixture(t);
   const delivery = "skills/workflows/openspec-delivery";
-  await put(delivery + "/SKILL.md", "---\nname: openspec-delivery\ndescription: Delivery fixture.\nversion: 1.0.0\n---\n\nDelivery fixture.\n".padEnd(30_008));
+  await put(delivery + "/SKILL.md", "---\nname: openspec-delivery\ndescription: Delivery fixture.\nversion: 1.0.0\n---\n\nDelivery fixture.\n");
   await put(delivery + "/scripts/change-guard.mjs", " ".repeat(50_000));
-  await put(delivery + "/scripts/probe.py", " ".repeat(55_000));
+  await put(delivery + "/scripts/probe.py", " ".repeat(50_000));
   for (let index = 0; index < 57; index++) await put(delivery + `/assets/file-${index}.txt`, "fixture");
 
   const clean = report();
@@ -1446,7 +1465,7 @@ test("Delivery preflight limits include unpublished regular files and all script
   assert.deepEqual(broken.failures, [
     `${delivery}: 61/60 files`,
     `${delivery}/scripts/change-guard.mjs: 50001/50000 bytes`,
-    `${delivery}/scripts/probe.py: 55001/55000 bytes`,
+    `${delivery}/scripts/probe.py: 55001/50000 bytes`,
   ]);
 });
 
@@ -2056,6 +2075,50 @@ test("root instruction byte caps count UTF-8 bytes and tolerate missing instruct
   }
 });
 
+test("instruction chains stop at nested worktrees and repositories", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/root.mjs", "");
+  await put("openspec/specs/example/spec.md", "");
+  await put("AGENTS.md", "outer");
+  await put("linked/.git", "gitdir: ../metadata");
+  await put("nested/.git/HEAD", "ref: refs/heads/main");
+  for (const dir of ["linked", "nested"]) {
+    await put(dir + "/AGENTS.md", "x".repeat(limits.agentsChainMaxBytes));
+    await put(dir + "/child/AGENTS.md", "inner");
+  }
+  const result = report();
+  const records = [];
+  result.record = value => records.push(value);
+  checkByteCaps(repo, result);
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual(records.filter(row => row.chainBytes), [
+    { path: "AGENTS.md", bytes: 5, chainBytes: 5, siblings: [] },
+  ]);
+});
+
+test("instruction checks reject index symlinks checked out as regular files", async t => {
+  const { repo, put } = await fixture(t);
+  await put("scripts/root.mjs", "");
+  await put("openspec/specs/example/spec.md", "");
+  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "core.symlinks", "false");
+  await put("AGENTS.md", "root");
+  await put("guide.md", "target.md");
+  const oid = git("hash-object", "-w", "guide.md");
+  for (const file of ["CLAUDE.md", "child/AGENTS.md"]) {
+    git("update-index", "--add", "--cacheinfo", "120000", oid, file);
+    git("checkout-index", file);
+    assert.ok(fs.lstatSync(path.join(repo, file)).isFile());
+  }
+  const result = report();
+  checkByteCaps(repo, result);
+  assert.deepEqual(result.failures, [
+    "CLAUDE.md: expected a regular repository file",
+    "child/AGENTS.md: expected a regular repository file",
+  ]);
+});
+
 test("root instruction byte caps reject directories and links to regular files", async t => {
   const { repo, put } = await fixture(t);
   await put("scripts/root.mjs", "");
@@ -2189,96 +2252,52 @@ test("version checks compare canonical skills, catalog, test assertions, and gui
   assert.deepEqual(staleCount.failures, [`${notes} pins openspec-delivery to ${count - 1} files, expected ${count}`]);
 });
 
-test("the static gate checks root and category AGENTS.md package and script limits", async t => {
+test("repository limits select the expanded packages and keep advisories within bounds", () => {
+  assert.deepEqual(limits.expandedPackages.toSorted(),
+    ["autonomous-implementation-review", "openspec-delivery", "wiki-delivery-sync"]);
+  for (const name of limits.expandedPackages) assert.equal(packageFileMaximum(name), 60);
+  assert.equal(packageFileMaximum("another-skill"), 50);
+  for (const [field, value] of Object.entries(limits)) {
+    if (field === "expandedPackages") continue;
+    assert.ok(Number.isSafeInteger(value) && value > 0, field);
+    if (/Warn|Target/.test(field)) assert.ok(value < limits[field.replace(/Warn|Target/, "Max")], field);
+  }
+  assert.ok(limits.packageFileWarn < limits.defaultPackageFileMax);
+});
+
+test("instruction chains include all ancestors, ignore cousins and bound compatibility siblings", async t => {
   const { repo, put } = await fixture(t);
-  for (const file of ["skills", "docs", "README.md", "AGENTS.md"]) {
-    await cp(path.join(root, file), path.join(repo, file), { recursive: true });
-  }
-  const check = () => {
+  await put("scripts/root.mjs", "");
+  await put("openspec/specs/example/spec.md", "");
+  await put("AGENTS.md", "é".repeat(500));
+  await put("nested/AGENTS.md", "x".repeat(2000));
+  await put("other/AGENTS.md", "x".repeat(5000));
+  await put("other/child/GEMINI.md", "x".repeat(900));
+  const child = "nested/gap/child/";
+  await put(child + "CLAUDE.md", "See AGENTS.md.");
+  await put(child + "GEMINI.md", "é".repeat(256));
+  for (const size of [24575, 24576, 32768, 32769]) {
+    await put(child + "AGENTS.md", "x".repeat(size - 3000));
     const result = report();
-    checkStaticContracts(repo, result.fail);
-    return result.failures;
-  };
-  const delivery = "skills/software-development/AGENTS.md";
-  const reviewer = "skills/autonomous-ai-agents/AGENTS.md";
-  const other = "skills/new-category/AGENTS.md";
-  const operations = "skills/delivery-operations/AGENTS.md";
-  for (const file of ["AGENTS.md", operations]) {
-    const original = await readFile(path.join(repo, file), "utf8");
-    await put(file, original + "\nSpec headroom warning at 38,250 bytes.\nFail above 45,000 bytes for specs.\n");
+    const records = [];
+    result.record = value => records.push(value);
+    checkByteCaps(repo, result);
+    assert.equal(records.find(row => row.path === child + "AGENTS.md").chainBytes, size);
+    assert.equal(result.warnings.length, Number(size >= 24576 && size <= 32768));
+    assert.equal(result.failures.length, Number(size > 32768));
+    for (const message of [...result.warnings, ...result.failures]) assert.ok(message.includes(child + "AGENTS.md"));
   }
-  const limits = "Wiki at most 60 files. Supervisor at most 23 files or at most 25 files.";
-  await put(operations, (await readFile(path.join(repo, operations), "utf8")) + limits);
-  await put(other, [
-    "No numeric limits here.",
-    "The Supervisor warns at 30 minutes.",
-    "Release train supervision warns at 38,250 bytes.",
-    "Release train supervision spec warns at 38,250 bytes.",
-    "Script checks warn at 30 seconds.",
-    "Script runs warn at 30 and fail above 60 minutes.",
-    "Script runs warn at 10 or fail above 20 files.",
-    "Scripts warn at 46 and fail above 50 KB.",
-    "Warn at 46KB.",
-    "Fail above 48.828125KiB.",
-    "Fail above 0.05 MB.",
-    "Warn at 0.046 megabytes.",
-    "Fail above 0.05 megabytes.",
-    "Fail above 0.0476837158203125MiB.",
-    "Scripts warn at 46 and fail above 50 kilobytes.",
-    "Scripts warn at 47KBps and fail above 52KiB_total.",
-    "Warn at 33,000 chars.",
-    "Warn at 30.",
-    "Warn at 46 KB and fail above 50 KB.",
-  ].join("\n"));
-  assert.deepEqual(check(), []);
-  for (const [file, from, to] of [
-    ["AGENTS.md", "60 packaged files", "43 packaged files"],
-    [operations, limits, "Wiki at most 38 files."],
-    [operations, limits, "44 packaged files."],
-    ["AGENTS.md", "46,000", "47,000"],
-    [delivery, "60 packaged files", "44 packaged files"],
-    [delivery, "50,000", "42,000"],
-    [reviewer, "at most 60", "at most 47"],
-    [reviewer, "5,500 characters", "5,800 characters"],
-    [reviewer, "5,500 characters.", "5,500 characters. Legacy SKILL.md limit is 5,800 characters."],
-    [reviewer, "46,000", "50,000"],
-    [reviewer, "50,000", "49,000"],
-    [other, "No numeric limits here.", "Warn at 47,000 bytes."],
-    [other, "No numeric limits here.", "Keep OpenSpec Delivery files at most 42,000 bytes."],
-    [other, "No numeric limits here.", "Each helper stays under 42 KB."],
-    [other, "No numeric limits here.", "# Limits\n- Warn at 47,000 bytes."],
-    [other, "No numeric limits here.", "- Spec limits\n- Warn at\n  47,000 bytes."],
-    [other, "No numeric limits here.", "Legacy cap of 41,500 bytes."],
-    [other, "No numeric limits here.", "Legacy cap of 37,500 bytes."],
-    [other, "No numeric limits here.", "Legacy cap of 38,500 bytes."],
-    [other, "No numeric limits here.", "At most 44\nfiles."],
-    ...["42000", "42 KB", "42 kb", "41500", "37500", "38500"].map(cap =>
-      [other, "No numeric limits here.", `Legacy script cap of ${cap}.`]),
-    ...["Scripts warn at 42,000 bytes.", "Warn at 33,000 bytes.", "Headroom warning at 33,000 bytes.",
-      "Script runs warn at 46,0000 bytes.", "Warn at 46,0000 bytes.", "Warn at 4,6000 bytes.",
-      "Warn at 046 KB.", "Warn at 046,000 bytes.", "Warn at 00.046 MB.",
-      "Warn at 46.0001 KB.", "Warn at 0.047 megabytes.",
-      "Warn at 0.04600000000001 megabytes.", "Warn at 0.046000001 megabytes.",
-      "Every script is at most 42,000 bytes.", "Every script is at most 50,000 bytes (warn at 33,000).",
-      "Warn at 46 KB and fail above 49 KB.", "Warn at 34 KB.",
-      "Warn at 47KB.", "Warn at 47.5KB.", "Fail above 52 KiB.", "Fail above 52KiB.",
-      "Warn at 47.5 kilobytes.", "Fail above 52 kilobyte.", "Warn at 46 KiB.",
-      "Warn at 0.05 MiB.", "Fail above 0.051MB.", "Warn at 0.05 megabyte.",
-      "Warn at 46,000 bytes, fail above 49,000 bytes.",
-      "Warn at 46 KB and then fail above 49 KB.",
-      "Warn at 46 KB;then fail above 49 KB.",
-      "**Warn at 47,000 bytes.**", "> Warn at 47,000 bytes.",
-      "*Warn at 47 KB.*", "__Warn at 47 KB.__", "`Warn at 47 KB.`",
-      "Scripts warn at 47 and fail above 50 KB.",
-      "Script warning at 47,000 bytes.", "Each script warns at 47000 bytes.",
-      "Scripts fail above 49,000 bytes.", "Each script is at most 49000 bytes."].map(sentence =>
-      [other, "No numeric limits here.", sentence]),
-  ]) {
-    const original = await readFile(path.join(repo, file), "utf8");
-    await put(file, original.replace(from, to));
-    assert.ok(check().some(message => message.startsWith(file) && /limit|cap/i.test(message)), to);
-    await put(file, original);
-  }
+  await put(child + "AGENTS.md", "same instructions");
+  await put(child + "CLAUDE.md", "same instructions");
+  const duplicate = report();
+  checkByteCaps(repo, duplicate);
+  assert.match(duplicate.failures[0], /CLAUDE.md duplicates .*AGENTS.md/);
+  for (const name of ["CLAUDE.md", "GEMINI.md"]) await put(child + name, "é".repeat(256) + "x");
+  const result = report();
+  checkByteCaps(repo, result);
+  assert.equal(result.failures.length, 2);
+  assert.match(result.failures[0], /CLAUDE.md: 513\/512 bytes/);
+  assert.match(result.failures[1], /GEMINI.md: 513\/512 bytes/);
 });
 
 test("the static gate catches skill phrase and documentation contract regressions", async t => {
@@ -2352,7 +2371,7 @@ async function candidateCopy(t) {
   return { repo, put, git, outputRoot };
 }
 
-test("root instruction byte caps surface in candidate headroom and failures", async t => {
+test("cumulative instruction byte caps surface in candidate headroom and failures", async t => {
   const { repo, put, git } = await candidateCopy(t);
   await put(".gitattributes", "* text=auto eol=lf\n");
   git("init", "--quiet");
@@ -2360,19 +2379,29 @@ test("root instruction byte caps surface in candidate headroom and failures", as
   git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
     "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Base");
   const source = await readFile(path.join(repo, "AGENTS.md"), "utf8");
-  const guidance = source.slice(source.indexOf("## Work Guidance"));
+  const rootBytes = Buffer.byteLength(source);
   const run = async size => {
-    await put("AGENTS.md", guidance + " ".repeat(size - Buffer.byteLength(guidance)));
+    await put("child/AGENTS.md", "x".repeat(size - rootBytes));
     return checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
   };
-  const warning = await run(30_720);
+  const warning = await run(limits.agentsChainWarnBytes);
   assert.equal(warning.ok, true, JSON.stringify(warning.failures));
   assert.deepEqual(warning.headroomAlerts.filter(({ check }) => check === "byte_caps"), [
-    { check: "byte_caps", message: "AGENTS.md: 30720 bytes (headroom warning at 30720)" },
+    { check: "byte_caps", message: "child/AGENTS.md (cumulative): 24576 bytes (headroom warning at 24576)" },
   ]);
-  const overflow = await run(32_769);
+  const overflow = await run(limits.agentsChainMaxBytes + 1);
   assert.equal(overflow.ok, false);
-  assert.deepEqual(overflow.failures, [{ check: "byte_caps", message: "AGENTS.md: 32769/32768 bytes" }]);
+  assert.deepEqual(overflow.failures, [{ check: "byte_caps", message: "child/AGENTS.md (cumulative): 32769/32768 bytes" }]);
+
+  // The root retains its own warning even when descendant chains already overflow.
+  await put("AGENTS.md", source + " ".repeat(limits.agentsRootTargetBytes - rootBytes));
+  const rootWarning = await run(limits.agentsChainWarnBytes);
+  assert.ok(rootWarning.headroomAlerts.some(({ check, message }) =>
+    check === "byte_caps" && message === "AGENTS.md: 30720 bytes (headroom warning at 30720)"));
+  await put("AGENTS.md", source + " ".repeat(limits.agentsRootMaxBytes + 1 - rootBytes));
+  const rootOverflow = await run(limits.agentsChainWarnBytes);
+  assert.ok(rootOverflow.failures.some(({ check, message }) =>
+    check === "byte_caps" && message === "AGENTS.md: 32769/32768 bytes"));
 });
 
 test("CLI puts build output in disposable scratch and leaves tracked files and index unchanged", async t => {
