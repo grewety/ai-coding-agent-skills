@@ -94,13 +94,15 @@ Wiki SHALL ship portable runtime/hook and previewable init/project-add/upgrade
 - THEN safe offline scaffold, doctor/reconcile flag gaps, no remote proof
 
 ### Requirement: Preserve private bindings across platforms
-Runtime SHALL accept Linux/macOS/Windows absolute paths; private values untracked
+Wiki SHALL resolve private absolute roots without rewriting notes
 #### Scenario: Local paths and hygiene
-- WHEN registering/checking
-- THEN allow drive/UNC; verify ignored/untracked _meta/local.md pre-write; flag tracked home/profile/AppData paths; bar unclear/unsafe/wrong bindings
+- WHEN reading
+- THEN prefer win32/linux/darwin repo and store roots over defaults, require repo, allow drive/UNC, bar unsafe/ambiguous/wrong bindings and tracked personal paths
+- WHEN writing
+- THEN verify _meta/local.md ignored/untracked
 #### Scenario: Transient rename failure
-- WHEN transient EPERM/EBUSY on vault rename
-- THEN cap retries; flag exhaustion, no success
+- WHEN EPERM/EBUSY
+- THEN bound retries, report exhaustion
 
 ### Requirement: Distribute a matching starter vault
 Build SHALL ship canonical scaffolder in delivery-wiki-starter.zip
