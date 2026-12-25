@@ -1,5 +1,18 @@
 ## MODIFIED Requirements
 
+### Requirement: Bounded mechanical companions
+Allow only declared package-scoped mechanical edits. Root AGENTS.md SHALL list wiki-delivery-sync pins.
+#### Scenario: Required companion
+- WHEN scoped skill needs allowed version/inventory edit
+- THEN preflight names assertion, checks old/new metadata
+#### Scenario: Unauthorized drift
+- WHEN unrelated or materially out of scope
+- THEN stop for new authority
+
+#### Scenario: Resolve declared pins
+- WHEN looking up a package version through the root mechanical companion list
+- THEN resolve the listed marketplace and canonical skill files without duplicating version numbers in contributor instructions
+
 ### Requirement: OpenSpec delivery package headroom
 Delivery SHALL ship ≤60 files, scripts ≤50,000 B (warn at 46,000 B). Current and projected specs SHALL warn at 38,250 bytes and fail above 45,000 bytes.
 The separate packaged `delivery-status.mjs` preflight retains its 50-file limit until migration in Phase 2 (`headroom-single-source-limits`).
