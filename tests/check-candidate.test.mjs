@@ -2371,6 +2371,57 @@ async function candidateCopy(t) {
   return { repo, put, git, outputRoot };
 }
 
+test("static contracts reject the realpath strict keyword on macOS Python 3.9", async t => {
+  const { repo, put } = await candidateCopy(t);
+  const script = "scripts/nested/portable.py";
+  const skill = "skills/workflows/example/scripts/nested/portable.py";
+  await put(script, [
+    "# realpath(p, strict=True)",
+    "def realpath(path, *, strict=False):",
+    "    return path",
+    "from os.path import realpath as rp",
+    "other.rp(p, strict=True)",
+    'example = "realpath(p, strict=True)"',
+    "os.path.realpath(resolve(p, strict=True))",
+    "os.path.realpath(p, strict == True)",
+  ].join("\n"));
+  await put(skill, "os.path.realpath(p)\n");
+  const valid = report();
+  checkStaticContracts(repo, valid.fail);
+  assert.deepEqual(valid.failures, []);
+
+  await put(script, "os.path.realpath(join(a, b),\n  strict = False)\n");
+  await put(skill, "from os.path import realpath\nrealpath(p, strict=True)\n");
+  const invalid = report();
+  checkStaticContracts(repo, invalid.fail);
+  assert.deepEqual(invalid.failures.map(message => message.split(":")[0]).sort(), [script, skill]);
+  for (const message of invalid.failures) assert.match(message, /realpath.*strict.*Python 3\.9/);
+
+  await put(script, "from os.path import realpath as rp; rp(p, strict=True)\n");
+  await put(skill, "rp(p, strict=True)\n");
+  const alias = report();
+  checkStaticContracts(repo, alias.fail);
+  assert.deepEqual(alias.failures, [invalid.failures.find(message => message.startsWith(script))]);
+});
+
+test("candidate advises on long top-level scripts without failing the build", async t => {
+  const { repo, put, git } = await candidateCopy(t);
+  const skill = "skills/delivery-operations/wiki-delivery-sync/scripts/bootstrap.mjs";
+  const long = "// line\r\n".repeat(900) + "// last";
+  await put("scripts/long.mjs", long);
+  await put(skill, long);
+  await put("scripts/boundary.mjs", "// line\n".repeat(900));
+  await put("scripts/nested/example.mjs", long);
+  git("init", "--quiet");
+  git("add", ".");
+  git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Base");
+  const result = await checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+  assert.equal(result.ok, true, JSON.stringify(result.failures));
+  const alerts = result.headroomAlerts.filter(({ message }) => /(?:long|boundary|example|bootstrap)\.mjs/.test(message));
+  assert.deepEqual(alerts.map(({ message }) => message.split(":")[0]).sort(), ["scripts/long.mjs", skill]);
+  for (const { message } of alerts) assert.match(message, /901 lines.*900.*split by domain/i);
+});
+
 test("cumulative instruction byte caps surface in candidate headroom and failures", async t => {
   const { repo, put, git } = await candidateCopy(t);
   await put(".gitattributes", "* text=auto eol=lf\n");

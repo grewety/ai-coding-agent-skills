@@ -19,7 +19,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.33.4";
+const skillVersion = "1.33.5";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -634,9 +634,14 @@ function previewChecks(root, preview) {
     // A vault manifest proves ownership, not permission to execute its scripts.
     // Compare literal rule IDs for these two checks only. Changed semantics of
     // existing rules cannot be inferred from the previous source.
-    const checker = "scripts/wiki-check.mjs";
-    const previous = preview.runtimeVerified && preview.changes.some(change => change.path === checker)
-      ? readFileSync(safeTarget(root, checker), "utf8") : null;
+    const checkers = ["scripts/wiki-check.mjs", "scripts/wiki-check-hygiene.mjs"];
+    let previous = null;
+    if (preview.runtimeVerified && preview.changes.some(change => checkers.includes(change.path))) {
+      previous = checkers.map(name => {
+        const file = safeTarget(root, name);
+        return nodeInfo(file) ? readFileSync(file, "utf8") : "";
+      }).join("\n");
+    }
     const newRules = ["hindsight", "contribution"].filter(rule =>
       previous !== null && !previous.includes(JSON.stringify(rule)) && !previous.includes("'" + rule + "'") && findings.some(item => item.rule === rule));
     return {

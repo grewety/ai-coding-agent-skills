@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.41.5, wiki sync
-  is 1.33.4, and Supervisor is 1.25.2. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.41.6, wiki sync
+  is 1.33.5, and Supervisor is 1.25.2. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -846,7 +846,7 @@ Offline `wiki-check` preserves structural checks for unbound vaults and older ma
 
 Retained decisions for `github-issue-<n>` and `github-pr` briefs intentionally fail offline because live issue checks or PR comparison paths are unavailable. The same applies to any `github-approver` decision.
 
-For retained manual decisions, `admissionTuple` checks both the module digest (`pin.wiki_sha256`) and the exact `wikiScripts` directory. A stale digest after an upgrade or a different installation, such as a separate npm CLI or starter copy, causes `wiki-check` to fail. If the scripts are in Git, run them from the pinned primary checkout. Linked checkouts fail verification. Verify the upgraded runtime separately before updating the binding. Never refresh pins automatically to clear a finding.
+For retained manual decisions, `admissionTuple` checks the exact `wikiScripts` directory and requires both pins. `pin.wiki_sha256` covers `wiki-contribution-intake.mjs` alone. `pin.scripts_sha256` uses the Supervisor’s `scriptsDigest` format for all direct `.mjs` files, including `wiki-contribution-verify.mjs`. A stale digest after an upgrade or a different installation, such as a separate npm CLI or starter copy, causes `wiki-check` to fail. If the scripts are in Git, run them from the pinned primary checkout. Linked checkouts fail verification. Verify the upgraded runtime separately before updating the binding. Never refresh pins automatically to clear a finding.
 
 Offline validation grants no admission. Parking a withdrawn contribution preserves its evidence and requires no new approval to proceed. The [operator procedure](../skills/delivery-operations/release-train-supervisor/references/contribution-analyst.md#reviewed-admission) covers fresh manual confirmation, revision history and dispatch checks. After integration, `brief-ship` verifies shipment identity and applicable commit and receipt evidence without requiring the source to remain open.
 Source drift invalidates approval until the authorized writer reconciles the pin with a freshly approved revision. External closure requires review before any lane or custody change.

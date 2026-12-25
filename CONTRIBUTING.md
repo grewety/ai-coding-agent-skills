@@ -18,6 +18,8 @@ If a limit blocks a clear design or a clean extraction, explain the constraint i
 
 Run [the scoped checks](AGENTS.md#verification). Inspect `headroomAlerts` for early warnings. The packaged feasibility probe carries its inventory limit locally so installed skills work offline. Test its boundary against the repository registry whenever it changes.
 
+- A direct `.mjs` child of the repository or a skill's `scripts/` directory above `scriptMaxLines` triggers an advisory. Look for a cohesive responsibility to extract. Line count alone never fails the gate.
+- Keep Python sources under `skills/` and `scripts/` compatible with macOS Python 3.9. The candidate gate rejects the `strict` keyword on `realpath`. Verify existence and identity separately when a path must already exist.
 - The local candidate gate projects active delta spec sizes after archive and checks native CI shard expectations and Windows/macOS calibration inventories without running either test suite or changing workflow files.
 
 ## Documentation and distribution ownership

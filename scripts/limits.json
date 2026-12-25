@@ -13,6 +13,7 @@
   "specMaxBytes": 45000,
   "specWarnBytes": 38250,
   "scriptMaxBytes": 50000,
+  "scriptMaxLines": 900,
   "scriptWarnBytes": 46000,
   "scriptInspectionMaxBytes": 55000,
   "cleanupScanThresholdMs": 100,

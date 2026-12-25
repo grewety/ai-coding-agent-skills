@@ -36,6 +36,13 @@ The 1.16.0 inventory adds `scripts/wiki-issue-intake.mjs`. A wiki with the
 pre-intake ownership inventory can preview the additional module and the
 updated runtime and manifest together.
 
+The 1.33.5 runtime adds `scripts/wiki-env-probe-host.mjs`,
+`scripts/wiki-check-hygiene.mjs` and `scripts/wiki-contribution-verify.mjs`.
+A complete 1.33.4 inventory can upgrade directly. Run
+`upgrade --replace-runtime --dry-run` and review all three additions with
+their callers and the ownership manifest. Reconcile any unowned helper path
+or partial inventory before confirming a fresh preview.
+
 Tracked `_meta/baseline/<generation>.json` records the skill version, sorted
 vault-relative starter hashes, baseline revision, event time and any preserved
 unmanaged differences. A missing file is recorded as missing. For differing

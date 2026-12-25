@@ -756,10 +756,12 @@ async function githubAdmissionCases(t) {
   await cp(new URL("wiki-delivery-sync/scripts", packages), wikiScripts, { recursive: true });
   await cp(new URL("release-train-supervisor/scripts", packages), supervisorScripts, { recursive: true });
   const cli = path.join(supervisorScripts, "contribution-admission.mjs");
+  const { scriptsDigest } = await import(pathToFileURL(cli));
   const { issueIntake, contributionAdmission } = await import(pathToFileURL(path.join(wikiScripts, "wiki-issue-intake.mjs")));
   const { briefShip } = await loadWiki("wiki-briefs");
   const { checkVault } = await loadWiki("wiki-check");
   const pin = { project: "wiki", repository: "fixture/wiki", vault: root, recordsRoot, wikiScripts, supervisorScripts,
+    scripts_sha256: scriptsDigest(wikiScripts),
     writer_sha256: digest(await readFile(cli)), project_sha256: digest(await read(root, projectPath)),
     wiki_sha256: digest(await readFile(path.join(wikiScripts, "wiki-contribution-intake.mjs"))) };
   await write(configRoot, "intake-runtime.json", JSON.stringify(pin));
