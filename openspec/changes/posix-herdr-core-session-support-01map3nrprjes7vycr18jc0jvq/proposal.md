@@ -2,7 +2,7 @@
 metadata_version: 1
 artifact: proposal
 change: posix-herdr-core-session-support-01map3nrprjes7vycr18jc0jvq
-github_issue: null
+github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/999
 ---
 
 ## Why
