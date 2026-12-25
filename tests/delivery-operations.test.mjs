@@ -435,8 +435,10 @@ fixtureTest("portfolio ranking rounds across repositories, honors priorities and
   const beta = await put("beta", "beta-work", { scope_paths: "src/shared.mjs", updated: "2026-01-11" });
   const status = gitIn(vault, "status", "--porcelain");
   assert.deepEqual(scheduled(plan(1)), [beta]);
-  assert.deepEqual(scheduled(plan()), [beta, alpha, disjoint]);
-  assert.ok(plan().excluded.some(({ brief, blockers }) => brief.changeId === overlap &&
+  const parallel = plan();
+  assert.deepEqual(scheduled(parallel), [beta, alpha, disjoint]);
+  assert.match(parallel.nextHint, /release-train-supervisor.*cross-project wave/);
+  assert.ok(parallel.excluded.some(({ brief, blockers }) => brief.changeId === overlap &&
     blockers.some(({ type }) => type === "path_overlap")));
   assert.deepEqual(await readdir(records), []);
   assert.equal(gitIn(vault, "status", "--porcelain"), status);
@@ -474,8 +476,14 @@ fixtureTest("portfolio counts both repositories' active Now briefs against the g
   const { put, plan, invoke, budget } = await portfolioFixture(t);
   await put("alpha", "active-alpha", {}, "now");
   await put("beta", "active-beta", {}, "now");
+  const monitor = "release-train-supervisor to monitor active Drivers until a slot is free.";
+  assert.equal(plan(2).nextHint, monitor);
   await put("alpha", "next-alpha");
   const beta = await put("beta", "next-beta");
+  const full = plan(2);
+  assert.equal(full.availableSlots, 0);
+  assert.ok(excludedBy(full, "beta", "driver_limit"));
+  assert.equal(full.nextHint, monitor);
   budget(["--project", "alpha", "--daily-runs", "1", "--record-run", "active-run"]);
   const withSlot = plan(3);
   assert.equal(withSlot.activeDrivers, 2);
@@ -487,6 +495,7 @@ fixtureTest("portfolio counts both repositories' active Now briefs against the g
   assert.deepEqual(scheduled(saturated), []);
   assert.equal(saturated.topSingle, null);
   assert.ok(excludedBy(saturated, "beta", "driver_limit"));
+  assert.match(saturated.nextHint, /wiki-delivery-sync.*readiness blockers/);
   const legacy = JSON.parse(invoke("wave-plan", "--project", "beta", "--max-drivers", "1", "--json"));
   assert.equal(legacy.activeDrivers, undefined);
   assert.deepEqual(scheduled(legacy), [beta]);

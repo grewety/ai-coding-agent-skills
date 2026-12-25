@@ -161,5 +161,6 @@ For parent-selected charter-v1 convergence, follow delivery policy and the bound
 
 Only at a completed milestone, offer one advisory line with 1–2 skill names and why each fits. Skip Q&A, code reading and debugging.
 Never auto-invoke a skill or infer Git, GitHub, spend or dispatch authority from a hint.
-- After proposal or spec approval, suggest `openspec-next` to resolve implementation scope, `openspec-delivery` to implement a named change, or `autonomous-implementation-review` for independent review.
+- After proposal or spec approval, suggest `openspec-next` to resolve scope or `openspec-delivery` to implement a named change.
+- After implementation and local gates pass, suggest `autonomous-implementation-review` for independent review.
 - After verified wiki-coordinated closeout, suggest `wiki-delivery-sync` to record shipment with `brief-ship`.

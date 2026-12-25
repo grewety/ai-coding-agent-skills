@@ -1251,7 +1251,11 @@ fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at
     assert.equal(active.upstream_pr, url);
     assert.equal(active.contributed_commit, undefined);
     assert.throws(() => briefMove(vault, { ...args, lane: "contributed" }), /contributed_date/);
-    briefMove(vault, { ...args, ...submission, "contributed-commit": "c".repeat(40) });
+    const contributed = JSON.parse(run(process.execPath, [wikiCli, "brief-move", "--root", vault,
+      "--project", project, "--change-id", id, "--lane", "contributed", "--upstream-pr", url,
+      "--contributed-commit", "c".repeat(40), "--contributed-date", submission["contributed-date"], "--json"]));
+    assert.equal(contributed.lane, "contributed");
+    assert.match(contributed.nextHint, /release-train-supervisor.*monitor upstream feedback/);
     assert.equal((await fields("contributed")).contributed_commit, "c".repeat(40));
     const ship = { ...args, date: "2026-02-01", summary: "Integrated", commit: "a".repeat(40) };
     assert.throws(() => briefShip(vault, ship), /receipt/);

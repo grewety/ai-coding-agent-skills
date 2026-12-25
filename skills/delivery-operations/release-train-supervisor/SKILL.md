@@ -50,7 +50,8 @@ Return **Where you are & how to continue** with the project, live state and at m
 
 - Dirty, blocked or unverifiable evidence takes priority. Quote the exact blocker and suggest `wiki-delivery-sync` to reconcile it or `openspec-explore` to clarify scope.
 - For active Now work, suggest `release-train-supervisor` to resume monitoring or closeout, or `openspec-delivery <change_id>` for that specific change.
-- For a ready parallel queue, suggest `release-train-supervisor` for one manual wave or `release-train-supervisor wave-train <project>` for a bounded train. For a single ready change (including a clean one-brief `sequential` recommendation), suggest `openspec-delivery` for the named change or `openspec-next` to resolve its stage.
+- For a ready parallel queue, suggest `release-train-supervisor` for one manual wave. Offer `release-train-supervisor wave-train <project>` for a bounded train only when all briefs belong to one project other than `wiki`.
+- For a single ready change (including a clean one-brief `sequential` recommendation), suggest `openspec-delivery` for the named change or `openspec-next` to resolve its stage.
 - For empty Next with Later candidates, suggest `wiki-delivery-sync` for `brief-move --lane next` after review or `capability-wireframes` for a human-facing UI.
 - With no candidates, state which lanes are empty or parked. Suggest `wiki-delivery-sync` for `brief-new` or `openspec-propose` for a defined change.
 

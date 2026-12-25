@@ -40,6 +40,10 @@ test("milestone hints stay advisory and onboarding shows the same immediate choi
     assert.ok(block.split("\n").length <= 5, skill);
     guardrails(block);
     for (const term of transitions) assert.ok(block.includes(term), skill + " missing " + term);
+    if (skill.startsWith("software-development/openspec-")) {
+      assert.match(block, /^- After proposal or spec approval, .*`openspec-next`.* or `openspec-delivery`[^`\n]+$/m);
+      assert.match(block, /^- After implementation and local gates pass, .*`autonomous-implementation-review` for independent review\.$/m);
+    }
   }
   assert.doesNotMatch(await source("skills/software-development/git-commit-message/SKILL.md"), /## Next-step hints/);
   const supervisor = await source("skills/delivery-operations/release-train-supervisor/SKILL.md");

@@ -239,5 +239,5 @@ measured signals. `--propose-later` permits capped Later writes. Run
 Only at a completed milestone, offer one advisory line with 1–2 skill names and why each fits. Skip Q&A, code reading and debugging.
 Never auto-invoke a skill or infer Git, GitHub, spend or dispatch authority from a hint.
 - After `brief-new` in Later, suggest `capability-wireframes` for a human-facing UI or `wiki-delivery-sync` for `brief-move --lane next` when ready.
-- After promotion to Next or `wave-plan`, suggest `release-train-supervisor` for one manual wave or a bounded `wave-train <project>` for multiple briefs. For one manual change, suggest `openspec-delivery` by ID or `openspec-next` to resolve scope.
+- After promotion to Next or `wave-plan`, suggest `release-train-supervisor` for one manual wave. Offer a bounded `wave-train <project>` only for parallel briefs in one project other than `wiki`. For one manual change, suggest `openspec-delivery` by ID or `openspec-next` to resolve scope.
 - After `brief-ship`, suggest `wiki-delivery-sync` with `wiki.mjs wave-plan` to inspect the next wave.

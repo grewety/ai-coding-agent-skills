@@ -2121,7 +2121,9 @@ fixtureTest("wiki and Supervisor ship identical private record I/O", async () =>
   assert.deepEqual(wikiBytes, supervisorBytes);
 });
 
-async function checkBriefHints(invoke) {
+async function checkBriefHints({ invoke, vault }) {
+  gitIn(vault, "config", "user.name", "Wiki Fixture");
+  gitIn(vault, "config", "user.email", "wiki@example.com");
   const create = ["brief-new", "--project", "alpha", "--slug", "layout", "--title", "Layout", "--lane", "later"];
   const created = JSON.parse(invoke(...create, "--json"));
   assert.match(created.change_id, /^layout-[a-z0-9]{26}$/);
@@ -2151,13 +2153,20 @@ async function checkBriefHints(invoke) {
   const plain = ["--project", "alpha", "--change-id", plainId];
   assert.equal(invoke("brief-move", ...plain, "--lane", "next"), "brief-move ok");
   assert.equal(invoke("brief-ship", ...plain, "--summary", "Done", "--commit", "abc1234"), "brief-ship ok");
+
+  const committed = JSON.parse(invoke(...create, "--commit", "--json"));
+  const moved = JSON.parse(invoke("brief-move", "--project", "alpha", "--change-id", committed.change_id,
+    "--lane", "next", "--commit", "--json"));
+  assert.equal(moved.change_id, committed.change_id);
+  assert.match(moved.nextHint, /wiki-delivery-sync.*wave-plan/);
+  const saved = gitIn(vault, "show", `HEAD:projects/alpha/briefs/next/${committed.change_id}.md`);
+  assert.equal(note(saved).data.lane, "next");
 }
 
 fixtureTest("wiki CLI recognizes both shipment SHA forms with a scoped commit", async (t) => {
   const { vault, invoke, put } = await waveFixture(t);
   await t.test("brief transitions preserve plain output and offer JSON hints only after a milestone", async t => {
-    const fixture = await waveFixture(t);
-    await checkBriefHints(fixture.invoke);
+    await checkBriefHints(await waveFixture(t));
   });
   const id = await put("shipment", {}, { lane: "now" });
   const args = ["brief-ship", "--project", "alpha", "--change-id", id, "--summary", "Ship fixture"];
@@ -2645,6 +2654,33 @@ fixtureTest("wave-plan verifies prerequisites, rejects cycles and ambiguous iden
   await rm(path.join(vault, "projects/alpha/briefs/shipped/2026-02", `${shippedId}.md`));
   await put("missing", {}, { lane: "now" });
   assert.deepEqual(recommendedIds(plan()), []);
+});
+
+fixtureTest("waveNextHint offers a train only for a single non-wiki project", async () => {
+  const { waveNextHint } = await loadWiki("wiki-wave");
+  for (const [projects, expected] of [
+    [["wiki", "wiki"], "release-train-supervisor for one manual wave."],
+    [["alpha", "beta"], "release-train-supervisor to review one cross-project wave."],
+    [["alpha", "alpha"], "release-train-supervisor for one wave or wave-train alpha for a bounded train."],
+  ]) {
+    const briefs = projects.map(project => ({ project }));
+    assert.equal(waveNextHint({ mode: "parallel", briefs }), expected, projects.join(", "));
+  }
+});
+
+fixtureTest("waveNextHint distinguishes full capacity from readiness blockers", async () => {
+  const { waveNextHint } = await loadWiki("wiki-wave");
+  const monitor = "release-train-supervisor to monitor active Drivers until a slot is free.";
+  const inspect = "wiki-delivery-sync to inspect readiness blockers before selecting work.";
+  const limit = { blockers: [{ type: "driver_limit" }] };
+  const blocked = { blockers: [{ type: "project_check_failed" }] };
+  for (const [excluded, expected] of [
+    [[], monitor],
+    [[limit], monitor],
+    [[limit, blocked], inspect],
+  ]) {
+    assert.equal(waveNextHint({ mode: "empty", briefs: [], availableSlots: 0, excluded }), expected);
+  }
 });
 
 fixtureTest("wave-plan explains incomplete metadata and overlap-only sequential fallback", async (t) => {

@@ -21,7 +21,7 @@ Start with the smallest set your project adopts. The [skill inventory](../refere
 | Intake | `wiki-delivery-sync` | Draft a brief in Later or promote a reviewed candidate to Next. |
 | UI design | `capability-wireframes` | Agree on human-facing screens before implementation. |
 | Planning | `openspec-explore` or `openspec-propose` | Clarify uncertainty or draft a defined change. |
-| Ready queue | `release-train-supervisor` | Coordinate one manual wave or request a bounded `wave-train <project>`. |
+| Ready queue | `release-train-supervisor` | Coordinate one manual wave. Request a bounded `wave-train <project>` only for parallel briefs in one project other than `wiki`. |
 | Approved change | `openspec-next` or `openspec-delivery` | Resolve the next stage or implement a named change under its grant. |
 | Review and closeout | `autonomous-implementation-review` or `wiki-delivery-sync` | Get independent review or record verified shipment with `brief-ship`. |
 
