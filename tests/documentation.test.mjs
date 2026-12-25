@@ -529,6 +529,14 @@ test("next and delivery spellings preserve authority across native host routes",
   assert.match(workflow, /deploy preview has its own approval and\s+operator review before protected merge/);
   assert.match(workflow, /Before any separately authorized push, verify the trigger\s+inventory/);
   const contract = await readFile(new URL("AGENTS.md", root), "utf8");
+  // Check the working copy too. Committed companion discovery cannot catch displaced markers before commit.
+  const { integratedContractPolicy } = await import("../skills/software-development/openspec-delivery/scripts/delivery-control.mjs");
+  const policy = integratedContractPolicy(contract, true);
+  assert.equal(policy.directReviewer, true);
+  assert.equal(policy.proofLevel, "receipt-only");
+  assert.equal(policy.goalFirstOptIn, true);
+  assert.equal(policy.proposeToFinishReady, true);
+  assert.equal(policy.intentAdr, true);
   assert.equal(contract.match(/^<!-- openspec-delivery-mode: goal-first -->$/gm)?.length, 1);
   assert.match(contract, /verified integrated plan parent contains this contract/);
   assert.match(contract, /Existing frozen approvals and authority stay bound to their integrated parent/);

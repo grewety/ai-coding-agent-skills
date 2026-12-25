@@ -1,5 +1,14 @@
 # AI Coding Agent Skills
 
+<!-- openspec-delivery-mode: goal-first -->
+<!-- openspec-proposal: propose-to-finish-ready -->
+<!-- openspec-low-touch: {"maxReviews":12,"budget":{"schemaVersion":2,"mode":"tokens","maxInvocationTokens":1000000,"maxRunTokens":10000000,"maxChangeTokens":20000000,"maxPackets":20,"maxRounds":4},"publicZeroCost":true} -->
+<!-- openspec-reviewer: direct-cli-v1 -->
+<!-- openspec-review-proof: receipt-only -->
+<!-- openspec-review-protocol: incremental-v1 -->
+<!-- openspec-intent-adr: staged-v1 -->
+<!-- openspec-mechanical-companions: {"packages":{"skills/software-development/openspec-delivery":["README.md","AGENTS.md","docs/environment-preparation.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/openspec-installation.md","docs/openspec-workflow.md","docs/worker-runtime.md","docs/openspec-operator-runbook.md","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs"],"skills/autonomous-ai-agents/autonomous-implementation-review":["README.md","AGENTS.md","docs/environment-preparation.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/claude-reviewer.md","docs/openspec-installation.md","docs/openspec-workflow.md","docs/worker-runtime.md","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs"],"skills/delivery-operations/release-train-supervisor":["README.md","AGENTS.md","docs/environment-preparation.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/delivery-operations.md","docs/openspec-workflow.md","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs"],"skills/delivery-operations/wiki-delivery-sync":["README.md","AGENTS.md","docs/environment-preparation.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/delivery-operations.md","docs/openspec-workflow.md","packages/delivery-wiki-cli/package.json","skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs","tests/wiki-bootstrap-installers.test.mjs","tests/delivery-operations.test.mjs","tests/delivery-operations-wave-train.mjs","tests/release-notes.test.mjs","tests/documentation.test.mjs"]}} -->
+
 ## Verification
 
 Run the affected suites and these gates from the linked worktree. Replace the example suite with the affected paths.
@@ -44,15 +53,6 @@ Isolate fixtures and preserve behavioral, security and aggregate coverage eviden
 - Never infer write permission from lifecycle text, presets, an installed skill, a displayed launch example, a handover or an issue. No direct target push, force, bypass, branch deletion, release or next change is implied.
 
 ## Local Contracts
-
-<!-- openspec-delivery-mode: goal-first -->
-<!-- openspec-proposal: propose-to-finish-ready -->
-<!-- openspec-low-touch: {"maxReviews":12,"budget":{"schemaVersion":2,"mode":"tokens","maxInvocationTokens":1000000,"maxRunTokens":10000000,"maxChangeTokens":20000000,"maxPackets":20,"maxRounds":4},"publicZeroCost":true} -->
-<!-- openspec-reviewer: direct-cli-v1 -->
-<!-- openspec-review-proof: receipt-only -->
-<!-- openspec-review-protocol: incremental-v1 -->
-<!-- openspec-intent-adr: staged-v1 -->
-<!-- openspec-mechanical-companions: {"packages":{"skills/software-development/openspec-delivery":["README.md","AGENTS.md","docs/environment-preparation.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/openspec-installation.md","docs/openspec-workflow.md","docs/worker-runtime.md","docs/openspec-operator-runbook.md","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs"],"skills/autonomous-ai-agents/autonomous-implementation-review":["README.md","AGENTS.md","docs/environment-preparation.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/claude-reviewer.md","docs/openspec-installation.md","docs/openspec-workflow.md","docs/worker-runtime.md","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs"],"skills/delivery-operations/release-train-supervisor":["README.md","AGENTS.md","docs/environment-preparation.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/delivery-operations.md","docs/openspec-workflow.md","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs"],"skills/delivery-operations/wiki-delivery-sync":["README.md","AGENTS.md","docs/environment-preparation.md",".claude-plugin/marketplace.json","docs/claude-installation.md","docs/delivery-operations.md","docs/openspec-workflow.md","packages/delivery-wiki-cli/package.json","skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs","tests/claude-packaging.test.mjs","tests/well-known-skills.test.mjs","tests/wiki-bootstrap-installers.test.mjs","tests/delivery-operations.test.mjs","tests/delivery-operations-wave-train.mjs","tests/release-notes.test.mjs","tests/documentation.test.mjs"]}} -->
 
 Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-approval) before delivery. Only the Driver writes Git and native `tasks.md`. GitHub issues and PRs document and review. Keep this repository `spec-driven`.
 
