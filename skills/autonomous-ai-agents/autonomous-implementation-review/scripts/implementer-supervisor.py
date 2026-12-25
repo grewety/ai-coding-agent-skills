@@ -38,8 +38,11 @@ def validate_directory_path(directory, message):
     # Hosts choose recordsRoot and tests use temporary directories. The caller's digest binds the intent.
     if (not isinstance(directory, str) or not os.path.isabs(directory)
             or os.path.normpath(directory) != directory
-            or any(ord(character) < 32 or ord(character) == 127 for character in directory)
-            or os.path.realpath(directory, strict=True) != directory):
+            or any(ord(character) < 32 or ord(character) == 127 for character in directory)):
+        raise ValueError(message)
+    # macOS system python3 can be 3.9, which lacks realpath(..., strict=True).
+    os.lstat(directory)
+    if os.path.realpath(directory) != directory:
         raise ValueError(message)
 
 
