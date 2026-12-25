@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add project custom review gates, exact-commit evidence checks and wave recap summaries with drafts for recurring findings. Update release-train-supervisor to 1.28.0, wiki-delivery-sync and @grewety/delivery-wiki to 1.37.0 and delivery-operations to 1.45.0.
+
 - Add optional project brief review before Next and Now promotion, a read-only `brief-review-hash` command and review diagnostics in wave planning, audits and strict checks. Update `release-train-supervisor` to 1.27.1, `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.36.0 and `delivery-operations` to 1.44.0.
 
 - Add backlog revisit with a read-only audit, guarded brief deletion and reprioritization, and an operator-approved Backlog Revisit Card. Update `release-train-supervisor` to 1.27.0, `wiki-delivery-sync` and `@grewety/delivery-wiki` to 1.35.0 and `delivery-operations` to 1.43.0.

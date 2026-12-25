@@ -156,8 +156,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.44.0, wiki sync
-  is 1.36.0, and Supervisor is 1.27.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.45.0, wiki sync
+  is 1.37.0, and Supervisor is 1.28.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -386,6 +386,70 @@ The digest is SHA-256 of compact UTF-8 JSON with keys in order `title`, `scope_p
 Missing or malformed approval produces `brief_review_missing`. A different digest produces `brief_review_stale`. Both block Next and Now promotion and appear in wiki-check for those lanes. Wave planning excludes affected Next briefs. `brief-audit` reports both conditions in Next and Later and omits affected Later briefs from `promotionCandidates`. You can still move a brief to Later or Parked for revision.
 
 When a dependency edit would invalidate a required Next approval, the command refuses the edit. Use `brief-move --lane later`, run `brief-reprioritize --depends-on` with the revised prerequisites, then re-review the brief. Record the new `brief-review-hash` output in `brief_review_sha256` with the current reviewer and date before using `brief-move --lane next`.
+
+### Custom review gates
+
+Omit `custom_review_gates` or use `[]` in `projects/<name>/PROJECT.md` to keep this feature off. It operates independently of brief approval. Start with a flat list of mappings in the existing frontmatter. This example selects visual evaluation for UI changes, an API contract review for tagged briefs and a performance budget on request.
+
+```yaml
+custom_review_gates:
+  - id: visual-check
+    phase: pre_finish
+    trigger: "paths:ui/**/*.tsx,assets/**"
+    mode: evidence_only
+    rubric: projects/alpha/visual-check.md
+    required: true
+  - id: api-contract
+    phase: pre_plan
+    trigger: "brief_tag:api,public"
+    mode: skill
+    skill: contract-review
+    required: true
+  - id: perf-budget
+    phase: post_merge
+    trigger: opt_in
+    mode: command
+    command: measure-latency
+    trusted_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    required: false
+```
+
+- Use unique lowercase kebab-case IDs, the three phases and modes shown, and literal booleans. A required gate blocks its phase. An advisory gate reports findings. Optional Markdown rubrics follow the same safe path rules as brief review above and count as incoming links.
+- Use `always` for every brief. Tag triggers match exact `tags` or `labels` entries in lists or comma-separated scalars. Blank tags and null `review_gates` add no selections.
+- Path triggers match any comma-separated `scope_paths` entry. Use forward slashes, `*` and `?` within a component (including leading dots), and `**` for zero or more directories. Declare scope before scheduling or shipping with required path gates. Every entry must be a nonempty relative path without `..` segments. Use `scope_paths: none` alone for read-only work. Capitalization of `none` is immaterial.
+- End directory scopes with `/` or use `.` for the whole repository. With path gates configured, `wave-plan` blocks a known directory such as `src` until you write `src/`. Offline checks conservatively match literal prefixes before `**`, so `src` matches `src/**/*.mjs`. A file such as `src/app.ts` does not match `src/**/*.tsx`.
+- Add a brief scalar such as `review_gates: perf-budget, visual-check` to request extra reviews. It cannot remove automatic matches. Unknown IDs block planning. Check `recommendation.briefs[].customReviewGates` in `wave-plan --json` before dispatch and include each definition and rubric in both review packets.
+- Markdown never runs commands or skills. Use a single-line command descriptor with a 64-digit lowercase hex `trusted_sha256` pin or a kebab-case skill name for the corresponding mode. Replace the synthetic pin with the approved executable digest. The authorized Driver or host verifies trust, permissions and the pin before invocation. Never pipe descriptors to a shell.
+
+Append attempts in execution order to a private JSON array at `<records-root>/changes/<change-id>/review-gates.json`. Use a regular file without symbolic links. Keep reviewer and evidence references nonblank and all free text single-line without control or format characters. Use shareable failure summaries because they appear in retained recaps.
+
+```json
+[
+  {
+    "gate_id": "visual-check",
+    "phase": "pre_finish",
+    "head_sha": "0123456789abcdef0123456789abcdef01234567",
+    "status": "pass",
+    "reviewed_by": "ui-reviewer",
+    "reviewed_at": "2026-12-25",
+    "evidence_ref": "reports/visual-check",
+    "findings_count": 0,
+    "findings_summary": "No regressions",
+    "rework_rounds": 0,
+    "duration_ms": 1250
+  }
+]
+```
+
+Use a real YYYY-MM-DD date, nonnegative integer findings and optional rework counts, and optional nonnegative elapsed milliseconds. Record `pass`, `fail`, `skipped` or `waived`. Only the latest attempt for each required ID and phase can qualify. A waiver requires a nonempty `waiver_reason` and an explicit operator decision. Independently verify the reviewer and waiver against trusted records. JSON alone cannot prove authority.
+
+Check the corresponding phase before planning and finish. For `brief-ship`, pass the absolute `--records-root <dir>` or set `RECORDS_ROOT`. Required `pre_plan` and `pre_finish` gates need a pass or waiver on the shipped commit, including with `--commit`. Use the same 40 lowercase hex digits for `head_sha` and `--shipped-commit`. Rerun stale reviews after a revision change.
+
+Shipment stamps the required matches in `review_gates_required`, for example `visual-check:pre_finish, smoke:post_merge`, or `none`. Bare checks and hooks validate policy, brief structure and stamp syntax without reading private gate records, even with `RECORDS_ROOT` set. After integration, run `node scripts/wiki-check.mjs --strict --records-root <dir>` to verify every stamped pair including `post_merge`. Policy changes and retired IDs leave historical requirements intact. Unstamped legacy shipments have no gate evidence requirement.
+
+Provide a nonblank `findings_summary` for every failure or positive finding count. Recap checks summaries for private paths, account names, environment references and secrets before writing either format or staging drafts.
+
+Preview `wave-recap` with the closed record’s `shipped_change_ids` and the same records root (defaults to the evidence root when unset). Use `--json` for `review_gates` or `--markdown` for the table. All attempts contribute to status totals, failure reasons, findings, rework and elapsed time. The evidence digest covers compact JSON of each change’s ordered array. A current failure or positive finding count that repeats within the wave or across retained project recaps yields a candidate. Clean gates generate none. With authorization, `--write-recap` retains JSON and Markdown and `--write-briefs` stages Later drafts. Each gate draft carries its gate ID in `review_gate_key`. An existing match in Now, Next or Later prevents another draft across waves.
 
 ### Plan the next wave
 

@@ -31,6 +31,13 @@ Use the wave's gate results, timeline, spend ledger and handovers.
 6. **Unnecessary Human Interruptions** — Which interruptions could the zero-confirmation default have handled within the existing grant?
 7. **Plan Overhaul & Re-Prioritization** — Which work should move up, be combined or be dropped based on current evidence?
 
+Preview `wave-recap --records-root <dir>` with the shipped IDs. For question 2
+compare gate rework rounds and duration. For question 4 inspect failure reasons
+and findings, including defects caught on passing runs. For question 7 review
+recurring gate candidates against earlier waves and existing work. Require a
+current defect and recurrence before drafting a gate improvement. Clean passes
+alone create no work. Use `--write-briefs` only with separate authority.
+
 Turn actionable findings into prioritized engineering briefs. Put changes that
 shorten the critical path and unblock delivery first. Overhaul `briefs/next/`
 before the next wave by reconciling its order, dependencies and stale entries.

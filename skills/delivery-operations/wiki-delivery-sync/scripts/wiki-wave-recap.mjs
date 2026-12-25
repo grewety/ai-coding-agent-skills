@@ -1,3 +1,4 @@
+import { readGateRecords } from "./wiki-review-gates.mjs";
 import { validSpecKey } from "./wiki-briefs.mjs";
 import { constants, closeSync, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -117,10 +118,14 @@ function candidate(record, kind, count, evidence, isGovernance) {
   };
 }
 
-function shippedCapabilities(root, { project, shipped_change_ids: ids }) {
+function assertShippedIds(ids) {
   if (!Array.isArray(ids) || !ids.every(validChangeId) || new Set(ids).size !== ids.length) {
     throw new Error("Expected unique shipped_change_ids");
   }
+}
+
+function shippedCapabilities(root, { project, shipped_change_ids: ids }) {
+  assertShippedIds(ids);
   const shipped = readShippedBriefs(root, project);
   const capabilities = new Map();
   for (const id of ids) {
@@ -213,12 +218,12 @@ const driftPrivatePath = /(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/
 const driftHomeReference = /\$\{?(?:env:)?(?:HOME|USERPROFILE|USERNAME|USER)\b|%(?:USERPROFILE|HOMEPATH|USERNAME)%/i;
 const driftAccountKey = /\buser[ _-]?name\s*[:=]/i;
 
-function checkDriftSummary(summary) {
+function checkSummary(summary, field) {
   const violations = [];
   scanHygiene("summary", summary, violations);
   if (violations.length || driftPrivatePath.test(summary) || driftHomeReference.test(summary) ||
       driftAccountKey.test(summary)) {
-    throw new Error("Unsafe drift summary. Remove private paths, usernames and sensitive data.");
+    throw new Error("Unsafe " + field + ". Remove private paths, usernames and sensitive data.");
   }
 }
 
@@ -237,7 +242,7 @@ function validateDivergence(snapshot, request, item) {
       !item.summary.trim() || item.summary.length > 500 || !Array.isArray(item.citations)) {
     throw new Error("Invalid drift finding");
   }
-  checkDriftSummary(item.summary);
+  checkSummary(item.summary, "drift summary");
   const cited = new Set();
   for (const citation of item.citations) {
     const match = typeof citation === "string" && /^([\w.@+/-]+):([1-9]\d*)$/.exec(citation);
@@ -452,7 +457,23 @@ export function validateRetrospective(input) {
   }));
 }
 
-export function auditWave(root, { project, evidenceRoot, waveRecord, allSpecs = false, findings, retrospective, pitfallsContent }) {
+export function runWaveRecap(root, values, positionals, optionNames, recordsRoot) {
+  const supported = new Set(["project", "root", "json", "wave-record", "evidence-root",
+    "records-root", "markdown", "prune-pitfalls", "retrospective", "write-recap", "write-briefs", "all-specs", "findings"]);
+  if (positionals.length !== 1 || optionNames.some((name) => !supported.has(name))) {
+    throw new Error("Unsupported wave-recap argument. Use --help for usage.");
+  }
+  const prune = values["prune-pitfalls"] && preparePitfallsPrune(root);
+  const recap = auditWave(root, {
+    recordsRoot, retrospective: values.retrospective, pitfallsContent: prune?.content,
+    allSpecs: values["all-specs"], findings: values.findings,
+    project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
+  });
+  writeWaveRecap(root, recap, { prune, writeRecap: values["write-recap"], writeBriefs: values["write-briefs"] });
+  return recap;
+}
+
+export function auditWave(root, { project, recordsRoot, evidenceRoot, waveRecord, allSpecs = false, findings, retrospective, pitfallsContent }) {
   requireProject(root, project, "wave-recap");
   if (!path.isAbsolute(evidenceRoot ?? "")) throw new Error("An absolute --evidence-root is required");
   const { bytes, record } = readVerificationRecord(evidenceRoot, waveRecord);
@@ -478,6 +499,7 @@ export function auditWave(root, { project, evidenceRoot, waveRecord, allSpecs = 
   if (record.shipped_change_ids !== undefined || allSpecs || findings !== undefined) {
     recap.drift = auditDrift(root, record, evidence.sha256, evidenceRoot, allSpecs, findings);
     candidates.push(...driftCandidates(record, recap.drift));
+    if (record.shipped_change_ids !== undefined) auditReviewGates(root, recordsRoot ?? evidenceRoot, record, recap);
   }
   return recap;
 }
@@ -489,15 +511,104 @@ function laterBrief(recap, item) {
     slug: item.slug, change_id: item.change_id, github_issue: null, lane: "later",
     status: item.status, gate: item.gate, track: "loop-improvement", updated: recap.date,
     ...(item.drift_key && { drift_key: item.drift_key, scope_specs: item.capability }),
+    ...(item.gate_id && { review_gate_key: item.gate_id }),
   };
+  const references = item.gate_id ? item.evidence.map(entry =>
+    "Review records for " + entry.change_id + " (SHA-256 " + entry.sha256 + ")") :
+    [(item.drift_key ? "Drift findings" : "Friction log") + ": " + item.evidence.source +
+      " (SHA-256 " + item.evidence.sha256 + ")"];
   return ["---", ...Object.entries(fields).map(([key, value]) => `${key}: ${formatYamlScalar(value)}`), "---", "",
     `# ${fields.title}`, "", item.detail, "",
     `Wave ${recap.wave_id} recorded ${item.count} event(s).`,
     `Verification record: ${recap.evidence.source} (SHA-256 ${recap.evidence.sha256})`,
-    `${item.drift_key ? "Drift findings" : "Friction log"}: ${item.evidence.source} (SHA-256 ${item.evidence.sha256})`, "",
+    ...references, "",
     "## Scope", "", "Verify the evidence and establish concrete scope before promotion.", "",
     "## Hard Invariants", "", "Preserve all applicable approvals, independent review, CI and security gates.", "",
   ].join("\n");
+}
+
+function gateSummary(gate_id) {
+  return { gate_id, runs: 0, pass: 0, fail: 0, waived: 0, skipped: 0, failure_reasons: [],
+    actionable_runs: 0, findings_count: 0, rework_rounds: 0, duration_ms: 0, evidence: [] };
+}
+
+function auditReviewGates(root, recordsRoot, record, recap) {
+  const ids = record.shipped_change_ids;
+  assertShippedIds(ids);
+  const summaries = new Map();
+  for (const change_id of [...ids].sort()) {
+    const attempts = readGateRecords(recordsRoot, change_id);
+    const evidence = { change_id, sha256: sha256Hex(JSON.stringify(attempts)) };
+    for (const run of attempts) {
+      checkSummary(run.findings_summary, "findings_summary");
+      const row = summaries.get(run.gate_id) ?? gateSummary(run.gate_id);
+      summaries.set(run.gate_id, row);
+      if (row.evidence.at(-1) !== evidence) row.evidence.push(evidence);
+      row.runs++;
+      row[run.status]++;
+      if (run.status === "fail") row.failure_reasons.push(run.findings_summary);
+      if (run.status === "fail" || run.findings_count > 0) row.actionable_runs++;
+      row.findings_count += run.findings_count;
+      row.rework_rounds += run.rework_rounds ?? 0;
+      row.duration_ms += run.duration_ms ?? 0;
+      if (!Number.isFinite(row.duration_ms) || !Number.isSafeInteger(row.rework_rounds) ||
+          !Number.isSafeInteger(row.findings_count)) throw new Error("Review gate totals exceed numeric limits");
+    }
+  }
+  if (!summaries.size) return;
+  recap.review_gates = [...summaries.keys()].sort().map(id => summaries.get(id));
+  let history;
+  for (const row of recap.review_gates) {
+    const { gate_id, actionable_runs: count, evidence } = row;
+    if (!count) continue;
+    if (count === 1) {
+      history ??= readRecentRecaps(root, record.project, 0, Date.parse(record.date));
+      const repeated = history.some(previous => previous.wave_id !== record.wave_id &&
+        previous.review_gates?.some(prior => prior.gate_id === gate_id &&
+          Number.isSafeInteger(prior.actionable_runs) && prior.actionable_runs > 0));
+      if (!repeated) continue;
+    }
+    const kind = "review_gate_" + gate_id;
+    const identity = candidateIdentity(record, "review_gate_" + sha256Hex(gate_id).slice(0, 16));
+    recap.candidates.push({ ...identity, kind, gate_id, count, evidence,
+      status: "brief", gate: "full-delivery",
+      detail: "Investigate recurring findings from " + gate_id + " and verify a preventive check." });
+  }
+}
+
+function markdownCell(text) {
+  return text.replace(/[^\p{L}\p{N} .,~-]/gu, char => "&#" + char.codePointAt(0) + ";");
+}
+
+export function renderWaveRecap(recap) {
+  const output = ["# Wave " + recap.wave_id];
+  if (recap.review_gates) {
+    const table = [
+      "| Gate | Runs | Pass | Fail | Waived | Skipped | Failure reasons | Findings | Rework rounds | Duration (ms) |",
+      "| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |",
+    ];
+    for (const row of recap.review_gates) {
+      const cells = [row.gate_id, row.runs, row.pass, row.fail, row.waived, row.skipped,
+        row.failure_reasons.map(markdownCell).join(", "), row.findings_count, row.rework_rounds, row.duration_ms];
+      table.push("| " + cells.join(" | ") + " |");
+    }
+    output.push("## Custom review gates", table.join("\n"));
+    const actions = recap.candidates.filter(item => item.gate_id).map(item => "- " + item.detail);
+    if (actions.length) output.push("## Improvement candidates", actions.join("\n"));
+  }
+  if (recap.retrospective !== undefined) {
+    const answers = validateRetrospective(recap.retrospective);
+    const questions = [
+      "What determined the critical path?", "Which round trips were preventable?",
+      "How efficiently did we use tokens?", "What unexpected problems did we encounter?",
+      "Which limits are approaching?", "Which interruptions were unnecessary?",
+      "How should the plan change?",
+    ];
+    const sections = RETROSPECTIVE_KEYS.map((key, index) =>
+      `### ${index + 1}. ${questions[index]}\n\n${answers[key]}`);
+    output.push("## Retrospective", ...sections);
+  }
+  return output.join("\n\n");
 }
 
 export function writeWaveRecap(root, recap, { writeRecap, writeBriefs, prune }) {
@@ -517,31 +628,26 @@ export function writeWaveRecap(root, recap, { writeRecap, writeBriefs, prune }) 
       }
     };
     if (writeRecap) add(`logs/wave-recaps/${project}/${wave}.json`, `${JSON.stringify(recap, null, 2)}\n`);
-    if (writeRecap && recap.retrospective !== undefined) {
-      const answers = validateRetrospective(recap.retrospective);
-      const questions = [
-        "What determined the critical path?", "Which round trips were preventable?",
-        "How efficiently did we use tokens?", "What unexpected problems did we encounter?",
-        "Which limits are approaching?", "Which interruptions were unnecessary?",
-        "How should the plan change?",
-      ];
-      const sections = RETROSPECTIVE_KEYS.map((key, index) =>
-        `### ${index + 1}. ${questions[index]}\n\n${answers[key]}`);
-      add(`logs/wave-recaps/${project}/${wave}.md`, ["# Wave " + wave, "## Retrospective", ...sections].join("\n\n") + "\n");
+    if (writeRecap && (recap.retrospective !== undefined || recap.review_gates)) {
+      add("logs/wave-recaps/" + project + "/" + wave + ".md", renderWaveRecap(recap) + "\n");
     }
     if (writeBriefs && recap.candidates.length) {
       const occupied = new Map();
-      const activeKeys = new Set();
+      const activeDrift = new Set();
+      const activeGates = new Set();
       const hasDrift = recap.candidates.some((item) => item.drift_key);
+      const hasGates = recap.candidates.some((item) => item.gate_id);
       const briefs = lanes.flatMap((lane) => {
         const entries = readLaneBriefs(root, project, lane, { includeInvalid: true });
-        if (hasDrift && ["now", "next", "later"].includes(lane)) {
+        if ((hasDrift || hasGates) && ["now", "next", "later"].includes(lane)) {
           for (const entry of entries) {
             if (entry.invalid || !matchesBriefIdentity(entry, project, lane)) {
               const relative = path.relative(root, entry.file).split(path.sep).join("/");
-              throw new Error(`Cannot verify drift duplicates in ${lane}: ${relative}`);
+              const kind = hasDrift ? "drift" : "review gate";
+              throw new Error(`Cannot verify ${kind} duplicates in ${lane}: ${relative}`);
             }
-            activeKeys.add(entry.data.drift_key);
+            if (entry.data.drift_key) activeDrift.add(entry.data.drift_key);
+            if (entry.data.review_gate_key) activeGates.add(entry.data.review_gate_key);
           }
         }
         return entries;
@@ -554,7 +660,7 @@ export function writeWaveRecap(root, recap, { writeRecap, writeBriefs, prune }) 
         }
       }
       for (const item of recap.candidates) {
-        if (item.drift_key && activeKeys.has(item.drift_key)) continue;
+        if (activeDrift.has(item.drift_key) || activeGates.has(item.gate_id)) continue;
         const relative = `projects/${project}/briefs/later/${item.change_id}.md`;
         const claims = occupied.get(item.change_id) ?? [];
         if (claims.length && (claims.length !== 1 || claims[0] !== safeVaultPath(root, relative))) {

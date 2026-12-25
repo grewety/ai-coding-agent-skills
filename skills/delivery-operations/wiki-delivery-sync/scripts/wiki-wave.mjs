@@ -1,3 +1,4 @@
+import { customReviewPolicy, resolveReviewGates } from "./wiki-review-gates.mjs";
 import { rotationOptions } from "./wiki-help.mjs";
 import { existsSync, lstatSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -43,9 +44,10 @@ function diagnostic(error) {
 
 function assessProject(root, project, next, eligible, excluded, options, claims) {
   let compare;
-  let projectError;
+  let projectError, gates;
   let configured = true;
   try {
+    gates = customReviewPolicy(root, project);
     const ids = next.map(({ data }) => data.change_id).filter(validChangeId);
     configured = claimProjectConfigured(root, project);
     const projection = configured ? claimProjection(root, project, ids, options) : null;
@@ -68,6 +70,8 @@ function assessProject(root, project, next, eligible, excluded, options, claims)
     try {
       const { briefs: [scope], conflicts } = compare([brief.changeId]);
       brief = briefSummary(project, { file: item.file, data: scope.sourceData });
+      const matched = resolveReviewGates(gates, scope.sourceData);
+      if (gates.length) brief.customReviewGates = matched;
       const review = conflicts.find(({ type }) => type === "brief_review_missing" || type === "brief_review_stale");
       if (review) {
         exclude(review.type, review.detail);

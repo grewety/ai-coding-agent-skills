@@ -20,7 +20,10 @@ import {
   recordState, verifyRetainedDecision,
 } from "./wiki-contribution-intake.mjs";
 import { isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
-import { briefReviewPolicy, briefReviewProblem, reviewHint } from "./wiki-review-gates.mjs";
+import {
+  briefReviewPolicy, briefReviewProblem, reviewHint, customReviewPolicy, resolveReviewGates,
+  shippedReviewGates, checkGateEvidence,
+} from "./wiki-review-gates.mjs";
 import {
   datePattern,
   git,
@@ -54,6 +57,7 @@ const checkHelp = `Usage:
 
 Options:
   --root <dir>  Vault root directory (default: repository root)
+  --records-root <dir>  Verify shipped review gates including post_merge
   --strict      Treat warnings as failures (exit code 1)
   -h, --help    Show this help message
 `;
@@ -387,7 +391,7 @@ function checkProject(root, options, project, markdown, incomingLinks, today, st
     }
   }
   const projectFile = markdown.get(`${base}/PROJECT.md`);
-  let target, review;
+  let target, review, gates = [];
   if (projectFile) {
     try {
       const { data, companions, missing } = projectPlaybook(projectFile);
@@ -396,6 +400,14 @@ function checkProject(root, options, project, markdown, incomingLinks, today, st
         if (review.rubric) recordIncoming(incomingLinks, review.rubric, `${base}/PROJECT.md`);
       } catch (error) {
         findings.push(fail(`${base}/PROJECT.md`, 1, "brief-review", error.message));
+      }
+      try {
+        gates = customReviewPolicy(root, project, data);
+        for (const { rubric } of gates) {
+          if (rubric) recordIncoming(incomingLinks, rubric, base + "/PROJECT.md");
+        }
+      } catch (error) {
+        findings.push(fail(base + "/PROJECT.md", 1, "custom-review-gates", error.message));
       }
       target = mergeTarget(data);
       storeSettings(data);
@@ -415,10 +427,10 @@ function checkProject(root, options, project, markdown, incomingLinks, today, st
       findings.push(fail(`${base}/PROJECT.md`, 1, "frontmatter", error.message));
     }
   }
-  checkBriefs(root, options, project, markdown, today, staleDays, findings, target, review);
+  checkBriefs(root, options, project, markdown, today, staleDays, findings, target, review, gates);
 }
 
-function checkBriefs(root, options, project, markdown, today, staleDays, findings, target, review) {
+function checkBriefs(root, options, project, markdown, today, staleDays, findings, target, review, gates) {
   const prefix = `projects/${project}/briefs/`;
   const seen = new Map();
   for (const [file, text] of markdown) {
@@ -438,6 +450,17 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
       findings.push(fail(file, 1, "contribution", error.message));
     }
     validateBrief(file, project, parts, data, today, staleDays, findings);
+    try {
+      const required = shippedReviewGates(data.review_gates_required);
+      if (parts[0] !== "shipped") {
+        resolveReviewGates(gates, data);
+      } else if (options.recordsRoot !== undefined) {
+        const audit = options.includePostMerge === false ? required.filter(gate => gate.phase !== "post_merge") : required;
+        checkGateEvidence(audit, data, data.shipped_commit, options.recordsRoot);
+      }
+    } catch (error) {
+      findings.push(fail(file, 1, "custom-review-gates", error.message));
+    }
     if (parts[0] === "next" || parts[0] === "now") {
       const problem = briefReviewProblem(review, { data, body });
       if (problem) findings.push(fail(file, 1, "brief-review", problem + ". " + reviewHint(review)));
@@ -548,6 +571,7 @@ const scalarBriefFields = [
   "contributed_date", "shipped_commit", "shipped_date", "receipt_sha256", "summary", "signal_key",
   "drift_key", "roi_result", "fixes_main_ci", "intake_origin", "source_ref", "source_issue_sha256",
   "evidence_sha256", "analysis_sha256", "reviewed_outcome", "review_revoked", "reviewer",
+  "review_gates", "review_gates_required", "review_gate_key",
   "brief_review_status", "brief_review_by", "brief_review_at", "brief_review_sha256",
 ];
 
@@ -650,6 +674,7 @@ function main() {
   const { values } = parseArgs({
     options: {
       root: { type: "string" },
+      "records-root": { type: "string" },
       strict: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -659,7 +684,7 @@ function main() {
     return;
   }
   const root = path.resolve(values.root ?? vaultRoot());
-  const findings = checkVault(root);
+  const findings = checkVault(root, { recordsRoot: values["records-root"] });
   const failures = findings.filter((item) => item.severity === "fail");
   const warnings = findings.filter((item) => item.severity === "warn");
 

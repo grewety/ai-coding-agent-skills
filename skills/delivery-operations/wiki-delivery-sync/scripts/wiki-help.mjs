@@ -1,3 +1,6 @@
+export {
+  parseFrontmatter, projectPlaybook, markdownOutsideCode,
+} from "./wiki-markdown.mjs";
 import { parseArgs } from "node:util";
 
 export function workspaceOverview(workspaces, projects) {
@@ -263,9 +266,11 @@ Example:
   node scripts/wiki.mjs brief-move --project wiki --change-id my-brief-01... --lane now --dry-run`,
 
   "brief-ship": `Usage:
-  node scripts/wiki.mjs brief-ship --project <name> --change-id <id> --summary <text> --shipped-commit <sha> [--receipt <sha>] [--issue <n>] [--prs <n,n>] [--date YYYY-MM-DD] [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--root <dir>] [--json]
+  node scripts/wiki.mjs brief-ship --project <name> --change-id <id> --summary <text> --shipped-commit <sha> [--records-root <dir>] [--receipt <sha>] [--issue <n>] [--prs <n,n>] [--date YYYY-MM-DD] [--dry-run | --commit [--message <text>]] [--expected-sha <sha256>] [--root <dir>] [--json]
 
 Description:
+  Supply --records-root or RECORDS_ROOT for required pre_plan and pre_finish proof.
+  Audit stamped gates including post_merge with wiki-check.mjs --strict --records-root <dir>.
   Shared external projects require --online for live custody at shipment.
   Stamp shipping metadata onto an active brief and move it to briefs/shipped/YYYY-MM/<change_id>.md. Legacy --commit <sha> still selects the shipped product revision.
 
@@ -388,7 +393,7 @@ Reset the project streak or the selected brief's streak. This leaves any
 recorded main CI signal in place. RECORDS_ROOT supplies the default path.`,
 
   "wave-recap": `Usage:
-  node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--retrospective <json-file>] [--prune-pitfalls] [--write-recap] [--write-briefs] [--root <dir>]
+  node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--records-root <dir>] [--json | --markdown] [--retrospective <json-file>] [--prune-pitfalls] [--write-recap] [--write-briefs] [--root <dir>]
 
 Including shipped_change_ids automatically enables the drift audit without a flag.
 Preview drift requests first. Add --all-specs only for a full sweep.
@@ -446,6 +451,7 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
       summary: { type: "string" },
       commit: { type: "boolean" },
       "shipped-commit": { type: "string" },
+      markdown: { type: "boolean" },
       "records-root": { type: "string" },
       message: { type: "string" },
       receipt: { type: "string", default: "none" },
@@ -522,6 +528,7 @@ export function waveOptionError(command, values, optionNames) {
     return `--${waveOption} is only supported by wave-plan${waveOption === "max-drivers" ? " or heartbeat" : ""}.`;
   }
   const writeOption = optionNames.find((name) => ["write-recap", "write-briefs", "all-specs", "findings", "prune-pitfalls", "retrospective"].includes(name));
+  if (values.markdown && (command !== "wave-recap" || values.json)) return "Use --markdown only with wave-recap without --json.";
   if (writeOption && command !== "wave-recap") {
     return `--${writeOption} is only supported by wave-recap.`;
   }
@@ -597,132 +604,6 @@ export function parseTrustedApprovers(data) {
   return approvers;
 }
 
-function malformed() {
-  throw new Error("Malformed frontmatter value");
-}
-
-// Keep collection bytes for existing callers. Only approver lists need decoded entries.
-function fieldValue(text, approvers = false) {
-  let pos = 0;
-  function space() {
-    while (text[pos] === " " || text[pos] === "\t") pos++;
-  }
-  function quoted() {
-    const start = pos;
-    const quote = text[pos++];
-    while (pos < text.length) {
-      const char = text[pos++];
-      if (quote === '"' && char === "\\") {
-        pos++;
-      } else if (char === quote) {
-        if (quote === "'" && text[pos] === "'") {
-          pos++;
-          continue;
-        }
-        if (quote === "'") return text.slice(start + 1, pos - 1).replace(/''/g, "'");
-        try {
-          return JSON.parse(text.slice(start, pos));
-        } catch {
-          malformed();
-        }
-      }
-    }
-    malformed();
-  }
-  function scalar(flow, key = false) {
-    if (text[pos] === '"' || text[pos] === "'") return quoted();
-    const start = pos;
-    while (pos < text.length) {
-      const char = text[pos];
-      if (flow && ",[]{}".includes(char)) break;
-      if (char === ":" && (key || pos + 1 === text.length || /\s/.test(text[pos + 1]) ||
-        (flow && ",[]{}".includes(text[pos + 1])))) break;
-      if (char === "#" && (pos === start || /\s/.test(text[pos - 1]))) malformed();
-      pos++;
-    }
-    const value = text.slice(start, pos).trimEnd();
-    if (!value || /^(?:[-?:](?:\s|$)|[,\]{}&*!|>%@`])/.test(value)) malformed();
-    return value;
-  }
-  function value(depth) {
-    if (depth > 32) malformed();
-    const start = pos;
-    const mapping = text[pos] === "{";
-    if (!mapping && text[pos] !== "[") return scalar(depth > 0);
-    const end = mapping ? "}" : "]";
-    const keys = new Set();
-    const entries = [];
-    pos++;
-    space();
-    while (text[pos] !== end) {
-      if (mapping) {
-        const key = scalar(true, true);
-        space();
-        if (keys.has(key) || text[pos++] !== ":") malformed();
-        keys.add(key);
-        space();
-      }
-      entries.push(value(depth + 1));
-      space();
-      if (text[pos] === end) break;
-      if (text[pos++] !== ",") malformed();
-      space();
-    }
-    pos++;
-    return approvers && !depth && !mapping ? entries : text.slice(start, pos);
-  }
-  const result = value(0);
-  if (pos !== text.length) malformed();
-  return result;
-}
-
-export function parseFrontmatter(text) {
-  const normalized = text.replace(/\r\n/g, "\n");
-  const source = normalized.replace(/^\uFEFF/, "");
-  const opening = /^---[ \t]*(?:\n|$)/.exec(source);
-  if (!opening) return { data: {}, body: normalized };
-  const rest = source.slice(opening[0].length);
-  const close = /^---[ \t]*(?:\n|$)/m.exec(rest);
-  if (!close) throw new Error("Unclosed frontmatter");
-  const header = rest.slice(0, close.index);
-  if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/.test(header)) malformed();
-  const data = {};
-  let listKey;
-  let indent;
-  for (const line of header.split("\n")) {
-    if (!line.trim() || /^ *#/.test(line)) continue;
-    const item = /^( *)-[ \t]+(.*)$/.exec(line);
-    if (item && listKey) {
-      indent ??= item[1];
-      if (indent !== item[1]) malformed();
-      data[listKey] ??= [];
-      data[listKey].push(fieldValue(item[2].trim()));
-      continue;
-    }
-    const match = /^([\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?:[ \t]+(.*))?$/u.exec(line);
-    if (!match) throw new Error("Malformed frontmatter line");
-    const key = match[1].trimEnd();
-    if (Object.hasOwn(data, key)) throw new Error("Duplicate frontmatter key");
-    const raw = match[2]?.trim();
-    listKey = raw ? undefined : key;
-    indent = undefined;
-    const value = !raw || raw === "null" || raw === "~" ? null : fieldValue(raw, key === "trusted_approvers");
-    Object.defineProperty(data, key, { value, enumerable: true, writable: true, configurable: true });
-  }
-  return { data, body: rest.slice(close.index + close[0].length) };
-}
-
-export function projectPlaybook(text) {
-  const { data, body } = parseFrontmatter(text);
-  const companions = String(data.parallel_companions ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  const section = body.match(/^##\s+Parallelism & Conflict Playbook\s*#*\s*$([\s\S]*?)(?=^#{1,2}\s|$(?![\s\S]))/m);
-  const missing = companions.filter((p) => {
-    const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return !section || !new RegExp(`(?<![A-Za-z0-9._/-])${escaped}(?![A-Za-z0-9._/-])`).test(section[1]);
-  });
-  return { data, companions, missing, hasSection: Boolean(section) };
-}
-
 export function formatYamlScalar(value) {
   if (value == null) return "null";
   const text = String(value);
@@ -743,17 +624,4 @@ export function upsertField(text, key, value) {
   if (index < 0) lines.splice(end, 0, field);
   else lines[index] = field;
   return lines.join("\n");
-}
-
-export function markdownOutsideCode(text) {
-  const lines = text.split("\n");
-  let fenced = false;
-  return lines.map((line) => {
-    if (/^(```|~~~)/.test(line.trim())) {
-      fenced = !fenced;
-      return "";
-    }
-    if (fenced) return "";
-    return line.replace(/`[^`]*`/g, "");
-  });
 }
