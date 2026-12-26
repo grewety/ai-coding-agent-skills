@@ -267,10 +267,31 @@ function maskInline(lines, start, end) {
   }
 }
 
-function blockLine(line) {
-  const containers = [];
-  let depth = 0;
-  let offset = 0;
+function matchContainers(line, containers) {
+  let count = 0;
+  let rest = line;
+  for (const container of containers) {
+    if (container === "quote") {
+      const prefix = /^[ \t]*>[ \t]?/.exec(rest);
+      if (!prefix) break;
+      rest = rest.slice(prefix[0].length);
+    } else {
+      // Blank lines continue a list but still need any inner quote markers.
+      const indent = /^[ \t]*/.exec(rest)[0];
+      if (rest.trim() && indent.replaceAll("\t", "    ").length < container) break;
+      rest = rest.slice(Math.min(container, indent.length));
+    }
+    count++;
+  }
+  return { count, rest };
+}
+
+function blockLine(line, activeList = []) {
+  const { count, rest } = matchContainers(line, activeList);
+  const containers = activeList.slice(0, count);
+  let depth = containers.filter(value => value === "quote").length;
+  let list = false;
+  let offset = line.length - rest.length;
   const marker = /([ \t]*)(?:(>)[ \t]?|(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$))/y;
   while (offset < line.length) {
     marker.lastIndex = offset;
@@ -280,31 +301,25 @@ function blockLine(line) {
       depth++;
       containers.push("quote");
     } else {
+      list = true;
       // Both ordered and bullet examples can continue with two spaces.
       containers.push(match[1].length + 2);
     }
     offset = marker.lastIndex;
   }
-  return { depth, list: containers.length > depth, containers, content: line.slice(offset).trim() };
+  return { depth, list, containers, content: line.slice(offset).trim() };
 }
 
-// Only consume the containers that opened the fence. Markers in the code
-// itself are literal, including nested list markers followed by backticks.
-function fenceContent(line, containers) {
-  let rest = line;
-  for (const container of containers) {
-    if (container === "quote") {
-      const prefix = /^[ \t]*>[ \t]?/.exec(rest);
-      if (!prefix) return null;
-      rest = rest.slice(prefix[0].length);
-    } else {
-      if (!rest.trim()) return "";
-      const indent = /^[ \t]*/.exec(rest)[0];
-      if (indent.replaceAll("\t", "    ").length < container) return null;
-      rest = rest.slice(Math.min(container, indent.length));
-    }
+// An explicitly paired, indented example can contain flush-left sample
+// list items. Give its closing delimiter precedence over those markers.
+function pairedExample(lines, opening, marker) {
+  const indent = /^[ \t]+/.exec(lines[opening])?.[0];
+  if (!indent) return false;
+  for (let i = opening + 1; i < lines.length; i++) {
+    const next = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(lines[i]);
+    if (next) return next[1] === indent && next[2].startsWith(marker) && !next[3].trim();
   }
-  return rest.trim();
+  return false;
 }
 
 function tableCells(content) {
@@ -340,12 +355,14 @@ export function markdownOutsideCode(text, { stripFrontmatter = false } = {}) {
     }
   }
   let fence;
+  let activeList = [];
   let quoteDepth = 0;
   let inTable = false;
   for (let i = start; i < lines.length; i++) {
     if (fence) {
-      const code = fenceContent(lines[i], fence.containers);
-      if (code !== null) {
+      const { count, rest } = matchContainers(lines[i], fence.containers);
+      if (count === fence.containers.length) {
+        const code = rest.trim();
         lines[i] = "";
         if (code.startsWith(fence.marker) && /^(?:`+|~+)$/.test(code)) {
           fence = undefined;
@@ -357,7 +374,11 @@ export function markdownOutsideCode(text, { stripFrontmatter = false } = {}) {
       fence = undefined;
       start = i;
     }
-    const { depth, list, containers, content } = blockLine(lines[i]);
+    const { depth, list, containers, content } = blockLine(lines[i], activeList);
+    // Keep indentation for continuation lines. Quotes after the last list
+    // marker are parsed afresh because a blank line can end just the quote.
+    const lastList = containers.findLastIndex(value => value !== "quote");
+    activeList = containers.slice(0, lastList + 1);
     const marker = /^(`{3,}|~{3,})(.*)$/.exec(content);
     if (depth !== quoteDepth || list) inTable = false;
     inTable = inTable ? tableCells(content).length > 0 : startsTable(content, lines[i + 1], depth);
@@ -373,7 +394,8 @@ export function markdownOutsideCode(text, { stripFrontmatter = false } = {}) {
     if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
       maskInline(lines, start, i);
       inTable = false;
-      fence = { marker: marker[1], containers };
+      const paired = !list && !depth && containers.length && pairedExample(lines, i, marker[1]);
+      fence = { marker: marker[1], containers: paired ? [] : containers };
       lines[i] = "";
     } else if (standalone) {
       maskInline(lines, start, i);

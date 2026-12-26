@@ -1380,6 +1380,12 @@ async function shipmentBoundaryCases(t) {
 
   const link = "[visible](../../PROJECT.md)";
   for (const [open, inside, close] of [
+    ["1. example\n   ~~~", "2. ", "   ~~~\n3. "],
+    ["- a\n  ```", "  ", "- "],
+    ["- a\n  ```", "  ", ""],
+    ["- > ```", "  > ", "\n  > "],
+    ["> - a\n>   ```", ">   ", "> - "],
+    ["- a\n  - nested\n    ~~~", "    ", "  - "],
     ["- ```", "  ", "  ```\n"],
     ["1. ```sh", "  ", "  ```\n"],
     ["+ ~~~", "  ", ""],
@@ -1418,6 +1424,8 @@ async function shipmentBoundaryCases(t) {
     assert.equal(rebaseBriefLinks(text, links), text);
   }
   for (const text of [
+    "- a\n  ```\n  code\n- " + link,
+    "- > ```\n\n  > " + link,
     "> `a\n> b` " + link + " `c`",
     "> `a\nb` " + link + " `c`",
     "`a || b\nc` " + link + " `d`",
