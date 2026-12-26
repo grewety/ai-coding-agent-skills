@@ -1,0 +1,125 @@
+## Purpose
+
+Define how Supervisors bind and monitor native Windows Herdr runs and transfer interactive Core session custody safely.
+
+## ADDED Requirements
+
+### Requirement: Explicit native Windows Herdr binding
+Supervisor SHALL select Herdr Core/standalone explicitly, verify exe/runtime/attachment pre-launch/interaction & bind existing terminals to exact Driver/worktree. Honor Windows paths/extensions/standalone override; env aids discovery only
+#### Scenario: Authorized launch
+- WHEN proved launch grant/runtime/attachment/scope/worktree cwd, prior launch reconciled
+- THEN one terminal; verify exact terminal/worktree pre-prompt; reconcile uncertain creation read-only pre-retry
+#### Scenario: Explicit Core on PowerShell
+- WHEN selected Core client/pipe/scope/terminal match exact Driver/worktree
+- THEN qualified Core session commands; proved Driver checkpoint governs phase acceptance
+#### Scenario: Standalone failure
+- WHEN unproved standalone incl. Core-only server_not_running
+- THEN report missing attachment/explicit supported recovery; bar automatic Core selection/Driver launch/prompt
+#### Scenario: Uncertain handover/output
+- WHEN terminal ID/delivery/handover ambiguous/mismatched/missing
+- THEN keep checkpoint; reconcile read-only; no duplicate launch/prompt
+
+### Requirement: Qualify Windows PowerShell Herdr supervision
+Windows PowerShell Herdr SHALL prove exact versions live, preserve literal input/live sessions, bound waits, isolate profile diagnostics from structured results
+#### Scenario: Disposable Core pilot
+- WHEN separately authorized on pinned Windows/PowerShell/Herdr Core
+- THEN private status/discovery, disposable launch/exact cwd, literal dollar/USD receipt, bounded wait/readback, authoritative handover reconciliation, owned terminal cleanup; keep live Core/unrelated terminals
+#### Scenario: Unverified capability
+- WHEN exact standalone/Core capability untestable/unproved
+- THEN report limits, proved fallback/read-only only; keep qualified Linux/macOS Herdr & Orca
+
+### Requirement: Verify Windows Herdr runtime before agent launch
+Harness SHALL verify explicit supported profile/runtime, exe/version, attachment/interaction pre-launch; fail closed without Orca/bare shell/other fallback
+#### Scenario: Invalid profile
+- WHEN profile absent/unsupported
+- THEN preflight error; no terminal/input
+#### Scenario: Unproved regular attachment
+- WHEN regular run: unverified Core, server_not_running or standalone/Core hints conflict with attachment
+- THEN fail preflight; no terminal/input
+
+### Requirement: Bind regular Windows Herdr agent runs to approved worktrees
+Supervisor SHALL expose explicit Windows Core regular/test profiles; bind regular Drivers/implementers to approved linked worktrees/exact owned terminals & isolate tests
+#### Scenario: Authorized regular run
+- WHEN regular Driver/implementer has approved registered linked worktree/role/launch/input grants
+- THEN check canonical cwd/worktree; one unique owned background terminal; log Core ID/address/creation time/PID, dir device/file ID. Keep approved records/cache/agent state/worktree; Core Codex no-daemon; reverify pre-input/bounded observation/cleanup; long prompts via verified private attempt-bound file off argv
+#### Scenario: Replaced regular resources
+- WHEN registered worktree/runtime/terminal changes pre-input/teardown
+- THEN fail closed; keep replacement/unrelated terminals
+
+### Requirement: Isolate native Windows Herdr test-agent runs
+Opt-in PowerShell 7+ harness SHALL need explicit Herdr runtime, proved attachment & run-owned session/terminal/checkout/records/cache roots/agent profiles pre-launch
+#### Scenario: Attached Core test
+- WHEN authorized supported Core/client test on Windows
+- THEN exact exe/version/named pipe/test-session ID; private session/config, isolated checkout/agent state, unique background terminal; launch Core Codex no-daemon
+#### Scenario: Unproved transport/isolation
+- WHEN absent attachment, standalone server_not_running, ambiguous transport/exposed personal profile
+- THEN report failed prerequisite pre-launch/input; keep sessions; no implicit adapter swap
+
+### Requirement: Observe bounded Windows Herdr runs in both profiles
+Both profiles SHALL send bounded literal prompts to proved owned terminals, observe exact native completion & keep private transcript/lifecycle proof by deadline
+#### Scenario: Test observation
+- WHEN supported integrated/plain-terminal/detached agent starts in owned terminal
+- THEN keep PowerShell dollars/USD/apostrophes in supported ≤650-char prompts; native/outer wait deadlines; bind transcript/completion to exact terminal/attempt; known-agent idle alone insufficient
+#### Scenario: Regular input then idle
+- WHEN regular Driver/implementer gets dollar/apostrophe prompt or long-input attempt pointer
+- THEN keep approved input, observe owned terminal by native/outer deadlines; bind handover/exit proof to attempt & terminal readback; idle alone insufficient; keep relevant private transcript/lifecycle proof pre-teardown
+#### Scenario: PowerShell diagnostics
+- WHEN diagnostics accompany structured output
+- THEN parse output; separate diagnostics
+
+### Requirement: Reconcile and tear down owned Windows Herdr execution assets
+Both profiles SHALL verify settlement & remove only owned terminal resources, even on timeout/partial launch. Keep live Core without hc server stop/restart; keep approved regular worktree/agent state, release test scratch or explain quarantine
+#### Scenario: Regular failure/timeout
+- WHEN regular agent fails/times out after owned terminal identified
+- THEN keep available private transcript/handover/lifecycle proof; reconcile settlement, kill/remove owned terminal only, verify absence; keep regular assets per teardown rule
+#### Scenario: Core test timeout
+- WHEN Core test overruns
+- THEN keep available proof, reconcile terminal/children, idempotently kill/remove only owned terminal, verify absence pre-release; report failure, quarantine unresolved scratch if settlement unproved
+#### Scenario: Uncertain terminal creation
+- WHEN launch unproved
+- THEN reconcile original via runtime inventory pre-retry; no duplicate/untracked terminal; keep unrelated terminals/live Core
+
+### Requirement: Qualify Windows test-agent capabilities from live evidence
+Project SHALL distinguish offline fixtures/bounded Windows live proof; publish only proved exact Herdr/agent qualifications
+#### Scenario: Native Windows qualification
+- WHEN assessing Core matrix
+- THEN private exact-version launch/prompt/observation/capture/teardown proof for both profiles, ≥1 integrated & ≥1 plain-terminal/detached agent. Unproved combos unqualified; qualify standalone interaction separately; no live agents in default cross-platform offline tests
+
+### Requirement: Launch interactive Core agents in the caller's space
+Herdr Core Driver dispatch and Core Supervisor rotation SHALL launch the interactive agent executable directly in the Core PTY on POSIX and Windows and register the live agent in the agents sidebar. The launch SHALL use the explicit space override or the resolved caller space when available.
+#### Scenario: Interactive Core launch
+- **WHEN** a qualified Core runtime launches an authorized Driver or rotation successor
+- **THEN** the TUI is watchable and steerable in the PTY, free of shell wrappers and output redirection. Codex uses its interactive no-daemon route. Limit plain or non-interactive exec to read-only reviewers or bounded diagnostics.
+- **AND** Windows regular Driver launch checks use the owned terminal's live non-shell agent, first-message delivery when reported, and resolved space alongside existing worktree, input and observation guards.
+#### Scenario: Caller space and override
+- **WHEN** the verified caller terminal has a `herdr.space` and optional `ovis.workspace`, or the operator supplies `--space <id>`
+- **THEN** apply the override before inherited space and pass the resolved `herdr.space`.
+- **AND** carry a verified caller `ovis.workspace` when the resolved space equals the caller space. An override to a different or unverified caller space carries only the explicit `herdr.space`. Omit `herdr.tab` and `herdr.seen` in every case.
+#### Scenario: Caller outside a space
+- **WHEN** no override is given and either verified caller context has no space or there is no caller terminal
+- **THEN** omit space labels and preserve Core's native placement.
+#### Scenario: Caller lookup fails
+- **WHEN** a caller terminal identifier is present but `hc get` fails or returns a different or unverifiable caller identity on the selected attachment
+- **THEN** block dispatch if there is no explicit space override. With an explicit override and an independently verified Core attachment, use only the explicit `herdr.space`. Skip automatic cleanup when the caller's identity is unverified.
+
+### Requirement: Prove a Core successor before retirement
+Core rotation SHALL launch with `--outlive-parent` and require verified live startup and active-turn evidence for the newly launched successor before returning `safeToRetirePredecessor: true`.
+#### Scenario: Verified active successor
+- **WHEN** `hc get` identifies the new owned terminal as live with a recognized non-shell agent, `first_message.sent` is absent or not false, the observed space matches the resolved target when present, and status is working or fresh `hc read` output proves the matching active turn
+- **THEN** report that the predecessor may retire.
+#### Scenario: Unproven successor
+- **WHEN** any required proof is absent, contradictory or stale, the terminal shows a shell such as bash, zsh, sh or pwsh, `first_message.sent` is false, or the resolved space differs
+- **THEN** retain the predecessor, with no stale Supervisor cleanup and `safeToRetirePredecessor: false`.
+- **AND** report the attempted launch identity and exact successor handle when known, leave that terminal available for read-only reconciliation, and reconcile the existing attempt before permitting a retry.
+
+### Requirement: Scope Core predecessor cleanup
+After positive startup proof, Core rotation SHALL close only earlier Supervisor terminals verifiably retired or exited, or idle with independent proof of released wave custody, in the exact wiki root and applicable space. The caller retains responsibility for retiring its own terminal after consuming the positive rotation result.
+#### Scenario: Stale predecessor and unrelated terminals
+- **WHEN** `hc ls` discovery and exact `hc get` readback confirm a stale predecessor's identity, Supervisor naming or labels, wiki root and applicable space
+- **THEN** kill and remove only that verified stale Supervisor using Core commands. Preserve the caller, successor, active Drivers, unrelated shells, unverified terminals and terminals in other spaces.
+#### Scenario: Cleanup without a resolved space
+- **WHEN** launch uses native placement without a resolved space, successor startup is verified, and the caller can be excluded or there is no attached caller
+- **THEN** apply the same exact wiki, stale custody and ownership checks. Only candidates whose exact Core readback shows no `herdr.space` label are eligible. Preserve every space-labeled terminal.
+#### Scenario: Rotation invoked inside the predecessor
+- **WHEN** the current Supervisor terminal invokes rotation and successor startup is verified
+- **THEN** exclude the calling terminal from automatic cleanup and return `safeToRetirePredecessor: true` so the caller can retire itself after consuming the result.
