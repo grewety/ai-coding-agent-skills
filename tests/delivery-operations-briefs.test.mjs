@@ -1379,13 +1379,40 @@ async function shipmentBoundaryCases(t) {
   }
 
   const link = "[visible](../../PROJECT.md)";
-  for (const boundary of ["- ", "1. ", "### ", "> ", "| cell | ", "cell | ", "***\n", "---\n", "___\n"]) {
+  for (const boundary of ["- ", "1. ", "### ", "> ", "***\n", "---\n", "___\n"]) {
     const text = "unmatched `\n" + boundary + link + "\n" + boundary + "another `";
     const links = briefLinks(vault, from, text, to);
     assert.equal(links.length, 1, boundary);
     assert.ok(rebaseBriefLinks(text, links).includes("[visible](../../../PROJECT.md)"));
   }
-  assert.deepEqual(briefLinks(vault, from, "`one\n" + link + "\nend`", to), []);
+  for (const text of [
+    "`one\n" + link + "\nend`",
+    "> `one\n> " + link + "\n> end`",
+    "`a | b\n" + link + "\nend`",
+    "> `a || b\n> " + link + "\n> end`",
+    "> `a [[a|b]]\n> " + link + "\n> end`",
+    "> `a\n> `\n> ```\n> " + link + "\n> ```",
+  ]) {
+    const links = briefLinks(vault, from, text, to);
+    assert.deepEqual(links, [], text);
+    assert.equal(rebaseBriefLinks(text, links), text);
+  }
+  for (const text of [
+    "> `a\n> b` " + link + " `c`",
+    "`a || b\nc` " + link + " `d`",
+    "[[a|b]] and `x\ny` " + link + " `z`",
+    "`a | b\nc` " + link + " `d`",
+    "| col |\n| --- |\n| unmatched ` |\n| " + link + " |\n| end` |",
+    "left | right\n:--- | ---:\nx | `\ny | " + link + "\nz | `",
+    "> | col |\n> | --- |\n> | ` |\n> | " + link + " |\n> | ` |",
+    "> `one\n> ### Title\n> " + link + "\n> end`",
+    "> - `one\n> - " + link + "\n> - end`",
+    "> `one\n> ---\n> " + link + "\n> end`",
+  ]) {
+    const links = briefLinks(vault, from, text, to);
+    assert.deepEqual(links.map(l => l.severity), ["info"], text);
+    assert.equal(rebaseBriefLinks(text, links), text.replace(link, "[visible](../../../PROJECT.md)"));
+  }
 
   const labels = [
     "[root](../../../..)", "[directory](../../briefs/)", "[![img](../../icon.png)](../../PROJECT.md)",

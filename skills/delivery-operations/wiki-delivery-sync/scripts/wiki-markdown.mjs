@@ -267,11 +267,31 @@ function maskInline(lines, start, end) {
   }
 }
 
-function separateBlock(line) {
-  const trimmed = line.trim();
-  return !trimmed || /^(?:#{1,6}(?:\s|$)|>)/.test(trimmed) ||
-    /^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/.test(trimmed) ||
-    /(?<!\\)\|/.test(trimmed);
+function blockLine(line) {
+  const prefix = /^(?:[ \t]*>)+/.exec(line)?.[0] ?? "";
+  return { depth: prefix.split(">").length - 1, content: line.slice(prefix.length).trim() };
+}
+
+function tableCells(content) {
+  const cells = content.split(/(?<!\\)\|/);
+  if (cells.length < 2) return [];
+  if (!cells[0]) cells.shift();
+  if (!cells.at(-1)) cells.pop();
+  return cells;
+}
+
+function startsTable(header, nextLine, depth) {
+  if (!header.includes("|") || !nextLine?.includes("|")) return false;
+  const next = blockLine(nextLine);
+  if (next.depth !== depth) return false;
+  const cells = tableCells(next.content);
+  return cells.length > 0 && cells.every(cell => /^:?-+:?$/.test(cell.trim())) &&
+    cells.length === tableCells(header).length;
+}
+
+function separateBlock(content) {
+  return !content || /^#{1,6}(?:\s|$)/.test(content) ||
+    /^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/.test(content);
 }
 
 export function markdownOutsideCode(text, { stripFrontmatter = false } = {}) {
@@ -285,8 +305,23 @@ export function markdownOutsideCode(text, { stripFrontmatter = false } = {}) {
     }
   }
   let fence;
+  let quoteDepth = 0;
+  let inTable = false;
   for (let i = start; i < lines.length; i++) {
-    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(lines[i]);
+    // Classify the inner block, retaining quote markers in the original spans.
+    const { depth, content } = blockLine(lines[i]);
+    if (fence && depth > quoteDepth) {
+      lines[i] = "";
+      continue;
+    }
+    if (depth !== quoteDepth) {
+      if (!fence) maskInline(lines, start, i);
+      start = i;
+      fence = undefined;
+      inTable = false;
+      quoteDepth = depth;
+    }
+    const marker = /^(`{3,}|~{3,})(.*)$/.exec(content);
     if (fence) {
       lines[i] = "";
       if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
@@ -295,15 +330,19 @@ export function markdownOutsideCode(text, { stripFrontmatter = false } = {}) {
       }
     } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
       maskInline(lines, start, i);
+      inTable = false;
       fence = marker[1];
       lines[i] = "";
-    } else if (separateBlock(lines[i])) {
-      maskInline(lines, start, i);
-      maskInline(lines, i, i + 1);
-      start = i + 1;
-    } else if (/^\s*(?:[-+*]|\d{1,9}[.)])(?:\s|$)/.test(lines[i])) {
-      maskInline(lines, start, i);
-      start = i;
+    } else {
+      inTable = inTable ? tableCells(content).length > 0 : startsTable(content, lines[i + 1], depth);
+      if (inTable || separateBlock(content)) {
+        maskInline(lines, start, i);
+        maskInline(lines, i, i + 1);
+        start = i + 1;
+      } else if (/^(?:[-+*]|\d{1,9}[.)])(?:\s|$)/.test(content)) {
+        maskInline(lines, start, i);
+        start = i;
+      }
     }
   }
   if (!fence) maskInline(lines, start, lines.length);
