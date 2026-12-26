@@ -588,7 +588,7 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
   function addDeclaredSpecs(list) {
     for (const part of list.split(",")) {
       const key = part.trim();
-      if (!key) throw new Error("Invalid scope_specs. Use comma-separated capability keys.");
+      if (!key) throw new Error(`Invalid scope_specs for ${changeId}. Use comma-separated capability keys.`);
       if (key !== "none") specSet.add(key);
     }
   }

@@ -1921,6 +1921,11 @@ fixtureTest("split overlap helpers retain conflict detection through the public 
     assert.doesNotMatch(JSON.stringify(report), /openspec\/specs\/none/);
     assert.equal(report.conflicts.some(item => item.type === "spec_overlap"), conflict);
   }
+  await writeFile(path.join(root, "projects/wiki/briefs/now", ids[1] + ".md"),
+    `---\ntype: brief\nproject: wiki\nchange_id: ${ids[1]}\nlane: now\nscope_paths: src/shared\nscope_specs: alpha,,beta\n---\n`);
+  assert.throws(() => overlapCheck(root, { project: "wiki", changeIds: ids }), {
+    message: "Invalid scope_specs for " + ids[1] + ". Use comma-separated capability keys.",
+  });
 });
 
 async function manualSnapshotCases(t) {

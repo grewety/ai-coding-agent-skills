@@ -433,8 +433,10 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     const cli = fileURLToPath(new URL("../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs", import.meta.url));
     const env = { ...process.env, RECORDS_ROOT: undefined, OPENSPEC_DELIVERY_CONFIG_ROOT: undefined,
       XDG_CONFIG_HOME: path.join(vault, "absent") };
-    const run = (...args) => childProcess.spawnSync(process.execPath,
-      [cli, "--preflight", "--root", vault, "--project", "app", ...args], { env, encoding: "utf8" });
+    const runAt = (root, ...args) => childProcess.spawnSync(process.execPath,
+      [cli, "--preflight", ...(root === undefined ? [] : ["--root", root]), "--project", "app", ...args],
+      { env, encoding: "utf8" });
+    const run = (...args) => runAt(vault, ...args);
     await mkdir(path.join(vault, "projects/app"), { recursive: true });
     await write(vault, "projects/app/PROJECT.md", "---\nproject_key: app\nrepository: example/app\n---\n");
     const first = run("--json");
@@ -489,6 +491,17 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     const before = await snapshotFiles(vault);
     const success = ready();
     assert.equal(success.status, 0, success.stdout);
+    for (const root of [path.join(vault, "absent"), path.join(records, "grant.json"), undefined]) {
+      const result = runAt(root, "--records-root", records, "--json");
+      assert.equal(result.status, 1);
+      const report = JSON.parse(result.stdout);
+      assert.deepEqual(report.checks.map(check => check.status), ["blocked", "pass", "pass", "blocked"]);
+      for (const check of [report.checks[0], report.checks[3]]) {
+        assert.equal(check.remedy, "Supply an existing delivery-wiki root via --root <vault>");
+      }
+      assert.doesNotMatch(result.stdout, /wiki-delivery-sync|Unverified wiki helpers/);
+      assert.ok(!result.stdout.includes(vault) && !result.stdout.includes(records));
+    }
     assert.ok(!success.stdout.includes(vault) && !success.stdout.includes("private-secret"));
     assert.deepEqual(await snapshotFiles(vault), before);
     await write(vault, "projects/app/PROJECT.md", "---\nrepository: example/app\nmerge_authority: external\n---\n");

@@ -674,7 +674,7 @@ async function installedWiki(vault) {
       realpathSync.native(self) !== self) throw new Error("Unexpected package layout");
   for (const directory of directoryChain(parent)) canonicalDirectory(directory);
   for (const directory of [supervisor, path.dirname(self), sibling, scripts]) canonicalDirectory(directory);
-  const relative = path.relative(realpathSync.native(vault), realpathSync.native(sibling));
+  const relative = path.relative(vault, realpathSync.native(sibling));
   if (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep)) {
     throw new Error("Refusing vault helpers");
   }
@@ -802,7 +802,18 @@ export async function trainPreflight({ project, root, recordsRoot, ambient }) {
   } catch {
     Object.assign(storage, storageFailure(recordsRoot, ambient));
   }
-  const helpers = await installedWiki(root).catch(() => null);
+  let canonicalVault;
+  try {
+    if (!lstatSync(root).isDirectory()) throw new Error("Expected a vault directory");
+    canonicalVault = realpathSync.native(root);
+  } catch {
+    const reason = "Missing or invalid delivery-wiki root";
+    const remedy = "Supply an existing delivery-wiki root via --root <vault>";
+    checks[0] = blocked(authority.id, reason, remedy);
+    checks[3] = blocked(binding.id, reason, remedy);
+    return { ok: false, authority: "none", checks };
+  }
+  const helpers = await installedWiki(canonicalVault).catch(() => null);
   if (helpers) {
     const [lib, wiki, paths] = helpers;
     let vault, repository;
@@ -850,11 +861,11 @@ async function printTrainPreflight(args) {
     throw new Error("Invalid --preflight arguments");
   }
   const { values, tokens } = parsed;
-  if (!values.root || !values.project || !waveProjectKey.test(values.project) || /--|-$/.test(values.project) ||
+  if (!values.project || !waveProjectKey.test(values.project) || /--|-$/.test(values.project) ||
       values.project === "wiki" || tokens.length !== Object.keys(values).length) {
     throw new Error("Use --preflight --project <key> --root <vault> [--records-root <dir>] [--json]");
   }
-  const report = await trainPreflight({ project: values.project, root: path.resolve(values.root),
+  const report = await trainPreflight({ project: values.project, root: values.root && path.resolve(values.root),
     recordsRoot: values["records-root"], ambient: process.env.RECORDS_ROOT });
   console.log(values.json ? JSON.stringify(report) : report.checks.map(({ id, status, reason, remedy }) =>
     [id, status, reason, remedy].filter(Boolean).join(" ")).join("\n"));
