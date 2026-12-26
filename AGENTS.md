@@ -65,6 +65,8 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 
 ## Work Guidance
 
+- If linked-worktree metadata is read-only, follow the [Driver handoff checks](skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#read-only-worktree-metadata). Preserve verified edits for an authorized Driver. Git custody stays with the Driver here.
+
 - A wiki readiness timeout blocks admission. Check the reported command and budget under [Supervisor readiness](docs/delivery-operations.md#supervisor-readiness) before retrying.
 
 - On OpenSpec 2.4.2+ keep `skillsScope` and `githubCopilot` in checkout, shared `context`, artifact-ID `rules` and `operations` in the effective store. Inspect `openspec config path`, `list` or `get`. Check `openspec update --dry-run --json`. Stop on failure, invalid output, edited or unverifiable global files or `asks: true`. A sole `legacy-artifacts` note passes 2.4.2 read-only readiness only with empty changes and failures, global changes absent or empty and all legacy artifacts verified tracked `.windsurf/workflows/openspec-*.md` routes per [Supervisor readiness](docs/delivery-operations.md#supervisor-readiness). Keep routes intact. Setup stops on prompts. `openspec init --force` and `openspec update --force` require explicit Operator Decision Card approval.

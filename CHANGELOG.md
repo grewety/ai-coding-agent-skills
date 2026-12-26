@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document sandboxed Git handoff, AgY stream input and results, closeout commands and finished Driver retirement. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.3 with `release-train-supervisor` 1.31.2 in `delivery-operations` 1.49.2 (#1057).
+
 - Diagnose wave evidence by field, preview matching record templates, default briefs to empty spec scope and check Wave-Train startup in one pass. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.2 with `release-train-supervisor` 1.31.1 in `delivery-operations` 1.49.1 (#1054).
 
 - Add optional cross-family second opinions with replayable paired receipts and stream static AgY packets over stdin. This ships in `autonomous-implementation-review` 0.39.0 (`autonomous-orchestration` 1.29.0), `openspec-delivery` and `openspec-development` 1.30.0, and `release-train-supervisor` 1.31.0 (`delivery-operations` 1.49.0) (#1049).

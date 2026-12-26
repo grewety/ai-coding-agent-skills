@@ -100,6 +100,14 @@ Use the [two-tier verification manifest](dispatch.md#verification-before-integra
 Leave Playwright E2E, visual WCAG and preview smoke tests to the Supervisor on the exact clean Driver worktree HEAD alongside independent review. Hold push and merge pending all required passes. Handle bundled host failures and both review stages in one authorized pre-merge fix turn. After any revision change renew both tiers and independent review. Follow [CI attribution](dispatch.md#ci-failure-attribution) before classifying existing debt.
 
 
+## Read-only worktree metadata
+
+Codex `workspace-write` can mount the parent repository's `.git/worktrees/<name>` read-only even when linked files are writable. If `git add` or `git commit` cannot create `index.lock`, never remove the lock or widen sandbox access.
+
+1. Leave verified edits uncommitted in place. Record the base SHA, changed paths (including new files), diff and gate evidence privately. Include new file contents in the handoff since a plain diff omits untracked files.
+2. Only with explicit permission, use a writable scratch repository to commit the exact edits directly above the agreed base and export a single-commit `git bundle`. Bundling unchanged HEAD loses the edits. Check the base prerequisite with `git bundle verify`, check for one tip with `git bundle list-heads`, and verify its sole parent is the base and its tree matches the verified edits.
+3. Stop for an authorized Driver. Only when adopting-project policy and an explicit grant permit Supervisor Git writes may the Supervisor stage and commit on the host or import that verified bundle. Repeat [both verification tiers and independent review](dispatch.md#verification-before-integration), including E2E, on the exact clean HEAD before `finish-ready` or separately authorized integration.
+
 ## Dispatch and retry
 
 The Supervisor owns the local request journal and qualifications. Use the same change, phase, linked worktree, runtime, request digest and grant throughout dispatch and retry.

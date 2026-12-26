@@ -65,6 +65,16 @@ takes its fast path.
   separately from prompt approval. Verify ordered `agent_response` text
   deltas against the terminal result. Require command denial for each AgY stage.
 
+For `agy --input-format stream-json --output-format stream-json`, use a JSON encoder to serialize the prompt as one newline-terminated NDJSON record. Escape embedded newlines inside the string.
+
+```json
+{"event":"user","message":{"content":"<prompt>"}}
+```
+
+The Go decoder `printmode.StreamInputUserMessage` needs `event` and an object under `message`. Using `"type":"user"` alone omits `event`. Using `"message":"<string>"` loses the required `content` field. Reject either shape. Parse each output line and read the terminal record where `event === "result"`. Surface `result.error` on failure. Require a nonempty `result.response` matching the ordered text deltas on success. Missing or inconsistent results leave review incomplete.
+
+If a large PR approaches `print_timeout`, a manual fallback may pair the full `git diff --stat` with just code, tests and config patches for the same revisions. List omitted paths and report incomplete coverage. Required independent review still applies.
+
 [Antigravity CLI best practices](https://antigravity.google/docs/cli/best-practices/)
 
 ## Codex CLI
@@ -238,6 +248,28 @@ Keep the 180–360 second one-shot fallback and use early [Herdr](herdr.md) or [
 One authorized writer updates the selected [brief checkpoint](../templates/brief-checkpoint.md) for durable lifecycle changes and reads it back against authoritative evidence. Use the linked wiki checkout and the wiki CLI's path-scoped `--commit` for authorized lane transitions. The static Dataview boards derive their state from brief files. Pass the approved private `RECORDS_ROOT` to `wiki.mjs runtime-state` for intermediate Git heads, PR and CI progress, run handles and next-action notes. Read those observations via `view` or `reconcile`. Reconcile an interrupted update against the exact selected brief before another dispatch.
 
 Use the [Driver handover contract](handover.md) for private schema and CLI details. A valid handover or decision is an observation. Verify the separately held approval or grant before using it.
+
+### Driver retirement
+
+Keep finished Driver sessions alive only while the change is active. Once the change is integrated on `main`, pushed and verified, and its worktree deleted, the Supervisor **MUST** immediately retire any remaining finished session following [Driver retirement](herdr.md#retire-finished-drivers).
+
+## Closeout commands
+
+From the wiki vault with its installed runtime, preview shipment with the verified integration SHA and UTC closure date.
+
+```sh
+node scripts/wiki.mjs brief-ship --project demo --change-id "$CHANGE" --summary "Updated guide" --shipped-commit "$SHA" --date 2026-12-26 --dry-run
+```
+
+For enforced `pre_plan` or `pre_finish` review gates, also pass `--records-root <dir>` or set `RECORDS_ROOT`. Replace `--dry-run` with `--commit` only for an authorized write. Quote YAML frontmatter scalars whenever whitespace precedes `#`, as in `next_action: "Review #42"`, so the parser preserves the full value.
+
+Use these optional helpers only where the adopting checkout provides them in its root `scripts/` directory. They are outside the packaged skill. Supply the project's required arguments and verify authority for each operation.
+
+- Use `worktree-lifecycle.mjs create --no-link-node-modules` before `archive-change.mjs` to prevent an untracked `node_modules` link from failing the scope check.
+- From the checkout root, set `CHECKOUT` to its absolute path and run `node "$CHECKOUT/scripts/check-candidate.mjs" --json` for JSON without an npm banner. For Pages parity use positional arguments in `verify-pages-parity.mjs <dir> <url> [retries] [delayMs]`.
+- Use `worktree-lifecycle.mjs retire --remove-copied-node-modules --force-branch` only when both conditions apply. Include `--remove-copied-node-modules` only for a verified untracked dependency copy. Include `--force-branch` only for a verified squash merge with explicit branch deletion authority. Omit each flag independently otherwise.
+
+For authorized runtime replacement, use `delivery-wiki upgrade --replace-runtime` with `--root <vault> --dry-run` and repeat `--replace-runtime` with `--root <vault> --preview-id <id> --confirm` for the same approved preview. In a workspace defining a `"deploy"` script, use `pnpm run deploy` only with separate deployment authority.
 
 ## Observe a fork submission
 

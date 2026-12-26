@@ -1,6 +1,6 @@
 # Supervisor dispatch
 
-Use these instructions with the adopting project's policy and the [Driver safeguards](driver-safeguards.md). The human Operator decides. The Supervisor coordinates, an isolated Driver owns implementation and Git, and a fresh independent Reviewer reads the result. A prompt, a wiki note or an adapter never grants authority.
+Use these instructions with the adopting project's policy and the [Driver safeguards](driver-safeguards.md). The human Operator decides. The Supervisor coordinates and a fresh independent Reviewer reads the result. By default an isolated Driver owns implementation and Git. Only adopting-project policy **and** an explicit grant can allow Supervisor Git writes for the handoff below. A prompt, a wiki note or an adapter never grants authority.
 
 ## Prepare a decision
 
@@ -25,6 +25,12 @@ Use the verified selection from the card. The wiki planner can populate the requ
 Bind the approved change, phase, exact worktree, revision, session and request identity. Include the outcome, scope, exclusions, invariants, verification gates, evidence destination, time and spend limits and mandatory stops in the [private phase brief](cli-efficiency.md). Use only the selected qualified adapter. Read back the intended session, directory and delivered request. If delivery is uncertain, reconcile the original request before any retry.
 
 Arm a one-shot monitor on launch and unblock. On wake inspect the bound Driver, repository and [private checkpoint](handover.md). Verify progress against live evidence and rearm before yielding while active. If attachment fails, use a proved in-session monitor or escalate. Keep custody until verified settlement or a governance stop.
+
+## Sandboxed Git handoff
+
+Codex `workspace-write` can leave the parent repository's `.git/worktrees/<name>` read-only. If `git add` or `git commit` fails with an `index.lock` permission error, preserve verified edits and follow the [handoff checks](driver-safeguards.md#read-only-worktree-metadata). Never remove the lock or broaden access.
+
+Keep Git with an authorized Driver unless both adopting-project policy and an explicit grant permit Supervisor staging or bundle import. In that case the Supervisor may stage and commit the verified edits on the host or import the verified single-commit bundle. Match the base, paths and tree to the handoff. Stop on drift. Require both gate tiers, including E2E, and independent review on that exact clean HEAD before `finish-ready` or separately authorized integration.
 
 ## Verification before integration
 
