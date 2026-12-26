@@ -298,6 +298,66 @@ async function checkReadinessRoots(supervisorReadiness, base) {
   assert.equal(probe(legacy).status, "fail");
 }
 
+const readinessChecks = ["version --json", "config list --json", "workset list --json", "update --dry-run --json"];
+
+fixtureTest("OpenSpec probe budgets allow slow previews and keep discovery fast", async t => {
+  const { supervisorReadiness, observeHost, probeContext } = await loadWiki("wiki-env-probe-host");
+  const root = await scratch(t);
+  await write(root, "AGENTS.md", "<!-- openspec-minimum: 2.4.2 -->");
+  for (const binary of ["openspec", "openspec.cmd"]) {
+    const calls = [];
+    const hooks = offlineOpenSpec(root, { binary, calls });
+    const command = (file, argv, options) => {
+      const result = hooks.command(file, argv, options);
+      if (argv.includes("update") && options.timeout < 3100) return { error: { code: "ETIMEDOUT" } };
+      return result;
+    };
+    assert.equal(supervisorReadiness(root, { ...hooks, command }).status, "ok");
+    assert.deepEqual(calls.map(({ argv }) => argv.slice(binary === "openspec" ? 0 : 1).join(" ")), readinessChecks);
+    for (const { options } of calls) {
+      assert.equal(options.timeout, 15000);
+      assert.equal(options.windowsHide, true);
+      assert.equal(options.shell, false);
+      assert.equal(options.env.OPENSPEC_NO_UPDATE_CHECK, "1");
+    }
+  }
+  const calls = [];
+  const hooks = offlineOpenSpec(root, { calls });
+  hooks.filesystem.statSync = file => ({ isFile: () => ["/fixture/openspec", "/fixture/git"].includes(file) });
+  observeHost(probeContext(hooks), { online: true });
+  assert.deepEqual(calls.map(({ argv, options }) => [argv, options.timeout]), [
+    [["version", "--json", "--check"], 3000], [["--version"], 3000],
+  ]);
+});
+
+fixtureTest("OpenSpec probe timeouts identify the check without leaking private evidence", async t => {
+  const { supervisorReadiness } = await loadWiki("wiki-env-probe");
+  const root = await scratch(t);
+  await write(root, "AGENTS.md", "<!-- openspec-minimum: 2.4.2 -->");
+  for (const check of [...readinessChecks, "--version"]) {
+    for (const timeout of [undefined, 87]) {
+      const calls = [];
+      const report = check === "--version" ? { status: 1, stderr: "unknown command 'version'" } : undefined;
+      const hooks = offlineOpenSpec(root, { binary: "openspec.cmd", calls, report });
+      const command = (file, argv, options) => {
+        const result = hooks.command(file, argv, options);
+        if (argv.slice(1).join(" ") !== check) return result;
+        return { ...result, stderr: "private member", error: { code: "ETIMEDOUT", message: root } };
+      };
+      const budget = timeout ?? (check === "--version" ? 3000 : 15000);
+      assert.deepEqual(supervisorReadiness(root, { ...hooks, command, timeout }), {
+        status: "fail", message: `OpenSpec: openspec ${check} timed out after ${budget} ms`,
+      });
+      assert.equal(calls.at(-1).options.timeout, budget);
+      assert.equal(calls.at(-1).argv.slice(1).join(" "), check);
+    }
+  }
+  const drift = offlineOpenSpec(root, { preview: { changes: [{ skillsScope: "project" }] } });
+  const result = supervisorReadiness(root, drift);
+  assert.equal(result.status, "fail");
+  assert.match(result.message, /Review openspec update --dry-run --json/);
+});
+
 fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant", async () => {
   const { supervisorReadiness } = await loadWiki("wiki-env-probe");
   const scratch = await realpath(await mkdtemp(path.join(tmpdir(), "supervisor-pin-")));

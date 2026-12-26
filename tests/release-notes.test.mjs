@@ -10,7 +10,7 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const tag = "v1.37.1";
+const tag = "v1.37.2";
 
 async function releaseSource(directory, source = root) {
   await mkdir(directory);
@@ -24,8 +24,8 @@ async function releaseSource(directory, source = root) {
   const sections = contents.replace(/\r\n/g, "\n").split(/^## /m);
   if (sections.some((section) => section.split("\n", 1)[0] === tag)) return directory;
   const unreleased = sections.find((section) => section.startsWith("Unreleased\n"));
-  const entry = unreleased?.split("\n\n").find(paragraph => paragraph.startsWith("- Add project custom review gates"));
-  assert.match(entry ?? "", /1\.37\.1[\s\S]*1\.45\.1/u);
+  const entry = unreleased?.split("\n\n").find(paragraph => paragraph.startsWith("- Allow 15 seconds per offline OpenSpec"));
+  assert.match(entry ?? "", /1\.37\.2[\s\S]*1\.45\.2/u);
   // Exercise the future tagged release without changing the source changelog.
   await appendFile(file, `\n## ${tag}\n\n### Features\n\n### Fixes\n\n${entry}\n\n### Documentation\n\n### Operations and governance\n`);
   return directory;
@@ -43,15 +43,15 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /\| capability-wireframes \| 1\.5\.2 \|/);
   assert.match(first, /\| openspec-next \| 0\.11\.6 \|/);
   assert.match(first, /\| release-train-supervisor \| 1\.28\.0 \| 28 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.45\.1 \| 2 \|/);
-  assert.match(first, /\| wiki-delivery-sync \| 1\.37\.1 \| 46 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.45\.2 \| 2 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.37\.2 \| 46 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.29\.6 \| 47 \|/);
   assert.match(first, /\| openspec-development \| 1\.29\.6 \| 4 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.38\.31 \| 44 \|/);
   assert.match(first, /\| autonomous-orchestration \| 1\.28\.31 \| 1 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.37.1/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.37.1"', "@grewety/delivery-wiki@1.37.1 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.37.2/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.37.2"', "@grewety/delivery-wiki@1.37.2 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }

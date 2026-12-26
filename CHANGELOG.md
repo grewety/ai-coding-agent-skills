@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Allow 15 seconds per offline OpenSpec JSON readiness check on slow filesystems. Timeouts now identify the command and budget. Discovery and explicit online checks retain their three-second limit. This fix ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.37.2, bundled in `delivery-operations` 1.45.2 (#1036).
+
 ## v1.37.1
 
 > **Release note:** Tag `v1.37.0` failed during CI verification before any GitHub Release or npm publish due to a broken-gitfile error-message change in newer Git on `ubuntu-latest` (`tests/check-candidate.test.mjs`). `v1.37.1` includes that 1-line test regex fix and is the first published release containing all Waves 1–11 changes below.
