@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { readFileSync, promises as fsPromises } from "node:fs";
@@ -1003,6 +1004,7 @@ async function gitCandidate(t, behavior = "valid", concurrency) {
     return result.stdout;
   };
   git("init", "-q");
+  configureFixtureGit(f.workspace);
   if (windows) git("config", "core.longpaths", "true");
   const changeFiles = concurrency ? ["one.txt", "six.txt", "ten.txt", "two.txt"] : ["one.txt", "two.txt"];
   if (concurrency) {

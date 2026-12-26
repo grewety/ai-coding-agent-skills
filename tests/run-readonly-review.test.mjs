@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import limits from "../scripts/limits.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -46,6 +47,7 @@ async function fixture(t) {
     return git("rev-parse", "HEAD");
   };
   git("init", "--initial-branch=main");
+  configureFixtureGit(repo);
   await put("README.md", "Baseline\n");
   const base = commit("Base");
   git("switch", "--quiet", "-c", "review");

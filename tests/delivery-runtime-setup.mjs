@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -92,6 +93,7 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
     staged, continuous, extraScope, mechanicalFixture, planningExtra, testGate, Boolean(beforeFreeze)]);
   const prepared = await copyGitTemplate(templateKey, repo, async (template) => {
     git(template, "init", "-b", "main");
+    configureFixtureGit(template);
     await write(template, "AGENTS.md", `# Fixtures\n${integratedOptIn ? "<!-- openspec-delivery-mode: goal-first -->\n" : ""}` +
       (proposeToFinishReady ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" :
         proposeToFreeze ? "<!-- openspec-proposal: propose-to-freeze -->\n" : "") +

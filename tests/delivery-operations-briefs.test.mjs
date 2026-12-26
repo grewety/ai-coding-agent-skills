@@ -11,7 +11,7 @@ import { cp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import {
-  boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note, privateNote, privateFixtureDirectory,
+  boot, cloneFixture, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note, privateNote, privateFixtureDirectory,
   read, registerProject, repoPair, run, scratch, seedExistingBrief, snapshotFiles, testWaveScopes, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 
@@ -139,7 +139,7 @@ fixtureTest("claim rules require full active GitHub protection and no hidden byp
 async function seedProtectedClaims(t) {
   const root = await scratch(t);
   const source = path.join(root, "seed");
-  gitIn(root, "init", "-qb", "main", source);
+  run("git", ["init", "-qb", "main", source], { cwd: root });
   await mkdir(path.join(source, "projects/demo/briefs/next"), { recursive: true });
   await write(source, "projects/demo/PROJECT.md", markdown({
     data: { type: "project", project_key: "demo", repository: "fixture/product", owners: "alice,bob" }, body: "# Demo\n",
@@ -164,7 +164,7 @@ async function seedProtectedClaims(t) {
   commitFixture(source);
   gitIn(source, "branch", "claims");
   const remote = path.join(root, "protected.git");
-  gitIn(root, "clone", "--bare", source, remote);
+  cloneFixture(root, source, remote, "--bare");
   const hook = await protectClaimFixture(remote);
   return { root, source, remote, hook, first, second, third, later, laterPath };
 }
@@ -172,17 +172,21 @@ async function seedProtectedClaims(t) {
 fixtureTest("protected claim appends handle disjoint and same-path races", async (t) => {
   const { root, remote, source, hook, first, second, third } = await seedProtectedClaims(t);
   const one = path.join(root, "one");
-  gitIn(root, "clone", remote, one);
+  cloneFixture(root, remote, one);
   const two = path.join(root, "two");
-  gitIn(root, "clone", remote, two);
+  cloneFixture(root, remote, two);
+  for (const directory of [source, remote, one, two]) {
+    assert.equal(gitIn(directory, "config", "--local", "maintenance.auto"), "false");
+    assert.equal(gitIn(directory, "config", "--local", "gc.auto"), "0");
+  }
   const { runClaim } = await loadWiki("wiki-claims");
   const time = Date.parse("2026-03-01T10:00:00.000Z");
   const fixture = claimFixtureProvider(remote, () => time);
   const opts = (action, id, fields = {}) => ({ action, project: "demo", "change-id": id, owner: "alice", ...fields });
   const unsafe = path.join(root, "unprotected.git");
   const control = path.join(root, "control");
-  gitIn(root, "clone", "--bare", source, unsafe);
-  gitIn(root, "clone", unsafe, control);
+  cloneFixture(root, source, unsafe, "--bare");
+  cloneFixture(root, unsafe, control);
   const controlBase = gitIn(unsafe, "rev-parse", "refs/heads/claims");
   const controlTree = await snapshotFiles(path.join(control, "projects"));
   assert.throws(() => runClaim(control, opts("acquire", first), claimFixtureProvider(unsafe, () => time)),
@@ -218,7 +222,7 @@ fixtureTest("protected claim appends handle disjoint and same-path races", async
 fixtureTest("protected claim roster and offline observations preserve custody", async (t) => {
   const { root, remote, first, later, laterPath } = await seedProtectedClaims(t);
   const one = path.join(root, "one");
-  gitIn(root, "clone", remote, one);
+  cloneFixture(root, remote, one);
   const { runClaim, claimProjection, claimSnapshot, validateClaimRecord, checkOwnerEdits, checkLaneCustody } = await loadWiki("wiki-claims");
   let time = Date.parse("2026-03-01T10:00:00.000Z");
   const fixture = claimFixtureProvider(remote, () => time);
@@ -242,8 +246,8 @@ fixtureTest("protected claim roster and offline observations preserve custody", 
     const seed = await seedProtectedClaims(sub);
     const vault = path.join(seed.root, "bound");
     const product = path.join(seed.root, "product");
-    gitIn(seed.root, "clone", seed.remote, vault);
-    gitIn(seed.root, "init", "-qb", "main", product);
+    cloneFixture(seed.root, seed.remote, vault);
+    run("git", ["init", "-qb", "main", product], { cwd: seed.root });
     gitIn(product, "remote", "add", "origin", "https://github.com/fixture/product.git");
     commitFixture(product);
     await write(product, "AGENTS.md", "<!-- openspec-minimum: 2.5.0 -->\n");
@@ -370,9 +374,9 @@ fixtureTest("protected claim roster and offline observations preserve custody", 
 fixtureTest("protected claim appends recover lost acknowledgments and reject forgeries after expiry and ledger history", async (t) => {
   const { root, remote, first, second } = await seedProtectedClaims(t);
   const one = path.join(root, "one");
-  gitIn(root, "clone", remote, one);
+  cloneFixture(root, remote, one);
   const two = path.join(root, "two");
-  gitIn(root, "clone", remote, two);
+  cloneFixture(root, remote, two);
   const { runClaim, claimSnapshot, checkLaneCustody } = await loadWiki("wiki-claims");
   let time = Date.parse("2026-03-01T10:00:00.000Z");
   const fixture = claimFixtureProvider(remote, () => time);
@@ -448,7 +452,7 @@ fixtureTest("protected claim appends recover lost acknowledgments and reject for
   assert.equal(expired.result, "no-pending-append");
   assert.equal(expired.live, false);
   const foreign = path.join(root, "foreign");
-  gitIn(root, "clone", "--branch", "claims", remote, foreign);
+  cloneFixture(root, remote, foreign, "--branch", "claims");
   const prefix = "claims/" + second;
   async function appendForeignEvent(event) {
     await write(foreign, `${prefix}/${event.epoch}-${event.nonce}-${event.seq}.json`, JSON.stringify(event) + "\n");
@@ -471,7 +475,7 @@ fixtureTest("protected claim appends recover lost acknowledgments and reject for
 fixtureTest("first shared roster requires its exact confirmed card with or without a shared profile", async (t) => {
   const root = await scratch(t);
   const source = path.join(root, "seed");
-  gitIn(root, "init", "-qb", "main", source);
+  run("git", ["init", "-qb", "main", source], { cwd: root });
   const original = (project) => markdown({
     data: { type: "project", project_key: project, repository: "fixture/product" },
     body: "# Profile\n\nowners: This text belongs to the body.\n",
@@ -485,7 +489,7 @@ fixtureTest("first shared roster requires its exact confirmed card with or witho
   commitFixture(source);
   gitIn(source, "branch", "claims");
   const remote = path.join(root, "protected.git");
-  gitIn(root, "clone", "--bare", source, remote);
+  cloneFixture(root, source, remote, "--bare");
   await protectClaimFixture(remote);
   const fixture = claimFixtureProvider(remote);
   const { runClaim, claimSnapshot } = await loadWiki("wiki-claims");
@@ -496,7 +500,7 @@ fixtureTest("first shared roster requires its exact confirmed card with or witho
     for (const project of ["existing", "new"]) {
       const vault = path.join(root, project);
       const file = "projects/" + project + "/PROJECT.md";
-      gitIn(root, "clone", remote, vault);
+      cloneFixture(root, remote, vault);
       if (project === "new") await register(vault, project);
       const { snapshot } = claimSnapshot(vault, { online: true }, fixture);
       const options = { project, operation: "roster", owner: "alice", owners: "alice,bob" };
@@ -569,7 +573,7 @@ fixtureTest("foreground lease monitor renews on its own timer and stops on lost 
 fixtureTest("publication-pending custody survives transitive prerequisite regression", async (t) => {
   const root = await scratch(t);
   const local = path.join(root, "vault");
-  gitIn(root, "init", "-qb", "main", local);
+  run("git", ["init", "-qb", "main", local], { cwd: root });
   await mkdir(path.join(local, "projects/demo/briefs/next"), { recursive: true });
   await mkdir(path.join(local, "projects/demo/briefs/shipped/2026-03"), { recursive: true });
   await write(local, "projects/demo/PROJECT.md", markdown({
@@ -594,7 +598,7 @@ fixtureTest("publication-pending custody survives transitive prerequisite regres
   commitFixture(local);
   gitIn(local, "branch", "claims");
   const remote = path.join(root, "shared.git");
-  gitIn(root, "clone", "--bare", local, remote);
+  cloneFixture(root, local, remote, "--bare");
   gitIn(local, "remote", "add", "origin", remote);
   await protectClaimFixture(remote);
   let regressed = false;
@@ -1817,12 +1821,12 @@ fixtureTest("parallel wiki lane commits rebase disjoint moves and shipments with
   gitIn(vault,"branch","-M","main");
   gitIn(vault, "branch", "claims");
   const upstream=path.join(root,"shared.git");
-  gitIn(root,"clone","--bare",vault,upstream);
+  cloneFixture(root, vault, upstream, "--bare");
   await protectClaimFixture(upstream);
   const first = path.join(root, "first");
   const second = path.join(root, "second");
-  gitIn(root,"clone",upstream,first);
-  gitIn(root,"clone",upstream,second);
+  cloneFixture(root, upstream, first);
+  cloneFixture(root, upstream, second);
   let observedAt = Date.now();
   const claimFixture = claimFixtureProvider(upstream, () => observedAt);
   const held = (directory, id, owner) => runClaim(directory, { action: "acquire", project: "wiki", "change-id": id, owner }, claimFixture);

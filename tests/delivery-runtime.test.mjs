@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
@@ -72,6 +73,7 @@ test("portable planning batches check object bytes, framing and Git metadata on 
   const git = (args, input) => execFileSync("git", ["-C", root, "-c", `core.hooksPath=${nullDevice}`, ...args],
     { env, input, encoding: "utf8" }).trim();
   git(["init", "-q", "--object-format=sha1"]);
+  configureFixtureGit(root);
   git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture", "--allow-empty"]);
   const head = git(["rev-parse", "HEAD"]);
   const contents = ["first blob", "second blob"];

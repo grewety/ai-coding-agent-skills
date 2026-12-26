@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { lstat, mkdir, mkdtemp, realpath, readdir, rm } from "node:fs/promises";
@@ -40,10 +41,12 @@ test("new process, worktree and independent clone have exactly one durable host 
   ], { cwd, env: { PATH: process.platform === "win32" ? process.env.PATH : "/usr/bin:/bin", SystemRoot: process.env.SystemRoot, HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1" },
     stdio: ["ignore", "pipe", "pipe"] });
   git(first, "init", "-q", "-b", "main");
+  configureFixtureGit(first);
   git(first, "remote", "add", "origin", "git@github.com:Fixture/Replay.git");
   git(first, "commit", "--allow-empty", "-qm", "synthetic baseline");
   git(first, "worktree", "add", "-qb", "fixture", branch);
   git(dir, "clone", "-q", first, clone);
+  configureFixtureGit(clone);
   git(clone, "remote", "set-url", "origin", "https://github.com/fixture/replay");
   const childProgram = `
 import { writeSync } from "node:fs";

@@ -9,7 +9,7 @@ import { release as osRelease, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note,
+  boot, cloneFixture, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note,
   privateFixtureDirectory, read, registerProject, removeScratch, repoPair, run, scratch, setupProviderProbe, skills,
   snapshotFiles, write,
 } from "./delivery-operations-fixture.mjs";
@@ -1312,8 +1312,8 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
   }
   gitIn(upstream, "add", "--all");
   commitFixture(upstream);
-  gitIn(root, "clone", "-q", upstream, repo);
-  gitIn(root, "clone", "-q", upstream, sibling);
+  cloneFixture(root, upstream, repo, "-q");
+  cloneFixture(root, upstream, sibling, "-q");
   for (const checkout of [repo, sibling, upstream]) {
     gitIn(checkout, "config", "user.name", "Refinery Test");
     gitIn(checkout, "config", "user.email", "refinery@example.com");
@@ -3647,7 +3647,7 @@ async function evaluationRuntime(t, provider) {
   gitIn(repo, "add", "source");
   commitFixture(repo);
   grant.commit_sha = gitIn(repo, "rev-parse", "HEAD");
-  gitIn(repo, "init", "--bare", mirror);
+  run("git", ["init", "--bare", mirror], { cwd: repo });
   fs.cpSync(path.join(repo, ".git", "objects"), path.join(mirror, "objects"), { recursive: true });
   gitIn(mirror, "update-ref", "refs/evaluation/head", grant.commit_sha);
   gitIn(mirror, "update-ref", "refs/evaluation/base", grant.merge_base_sha);

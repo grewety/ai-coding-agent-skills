@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -146,9 +147,10 @@ function fixture(t) {
   });
   fs.mkdirSync(repo);
   git(repo, "init", "-b", "main");
+  configureFixtureGit(repo);
   git(repo, "config", "user.name", "Lifecycle Fixture");
   git(repo, "config", "user.email", "fixture@example.invalid");
-  fs.writeFileSync(path.join(repo, ".gitignore"), "/node_modules\n");
+  fs.copyFileSync(new URL("../.gitignore", import.meta.url), path.join(repo, ".gitignore"));
   git(repo, "add", ".gitignore");
   commit(repo);
   const manifest = path.join(repo, "node_modules", "yaml", "package.json");
@@ -1159,6 +1161,22 @@ test("archive CLI repairs a new current spec and preserves existing frontmatter 
   assert.ok(repairedNative.startsWith(metadata("native")));
   assert.match(repairedNative, /\n## Purpose\n\n[^\n]{50,}\n/);
   assert.doesNotMatch(repairedNative, /TBD/);
+});
+
+test("archive accepts a lifecycle dependency link and rejects unrelated files", async t => {
+  const { createWorktree } = await import("../scripts/worktree-lifecycle.mjs");
+  const { archiveChanges } = await import("../scripts/archive-change.mjs");
+  const { repo, worktree, link } = fixture(t);
+  const result = await createWorktree({ repo, worktree, branch: "topic", skipFf: true, linkNodeModules: true });
+  assert.equal(result.linkedNodeModules, true);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(repo, "node_modules")));
+  assert.equal(git(worktree, "status", "--porcelain", "--untracked-files=all"), "");
+  spec(worktree, "promoted", "# Promoted Specification\n\n" + requirements);
+  const archive = () => archiveChanges({ repo: worktree, changeIds: ["fixture"], skipOpenSpecCli: true });
+  assert.deepEqual((await archive()).repaired, ["openspec/specs/promoted/spec.md"]);
+  fs.writeFileSync(path.join(worktree, "unrelated.txt"), "outside");
+  await assert.rejects(archive, /Change outside openspec\/: unrelated\.txt/);
 });
 
 test("archive CLI defaults to the current checkout root", t => {

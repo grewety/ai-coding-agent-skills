@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -25,6 +26,7 @@ test("starter ships the read-only Hermes director check with supervision disable
   const vault = await mkdtemp(path.join(await realpath(tmpdir()), "wiki director "));
   t.after(() => rm(vault, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   await run("git", ["init", "-q", vault]);
+  configureFixtureGit(vault);
   initVault(vault, { confirm: true, previewId: initVault(vault, { dryRun: true }).previewId });
   const script = path.join(vault, "scripts/scaffold-paths.mjs");
   const local = path.join(vault, "_meta/local.md");
@@ -59,6 +61,7 @@ test("Hindsight starter and upgrade keep tools opt-in and private notes local", 
   const vault = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-memory-"));
   t.after(() => rm(vault, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   await run("git", ["init", "-q", vault]);
+  configureFixtureGit(vault);
   const { previewId } = initVault(vault, { dryRun: true });
   initVault(vault, { confirm: true, previewId });
   const local = path.join(vault, "_meta/local.md");
@@ -165,6 +168,7 @@ const npm = (args, options) => isWindows ? run("cmd.exe", ["/d", "/c", "npm", ..
 
 async function referenceVault(target, env) {
   await git(env, "init", "--quiet", "--template=", target);
+  configureFixtureGit(target);
   const { stdout } = await run(process.execPath, [canonical, "init", "--root", target, "--dry-run"], { env });
   const { previewId } = JSON.parse(stdout);
   await run(process.execPath, [canonical, "init", "--root", target, "--confirm", "--preview-id", previewId], { env });
@@ -242,6 +246,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
   await t.test("npm exposes recap and previews adoption without installing scripts", async () => {
     assert.match((await cli("wave-recap", "--help")).stdout, /--retrospective/);
     await run("git", ["init", "-q", "fork"], { cwd: consumer, env });
+    configureFixtureGit(path.join(consumer, "fork"));
     const preview = JSON.parse((await cli("adopt", "--root", "fork", "--dry-run")).stdout);
     assert.equal(preview.baselineAction, "established");
     assert.match(preview.previewId, /^[a-f0-9]{64}$/);
@@ -324,6 +329,7 @@ test("shell installer previews without target writes and preserves unsafe roots,
   await absent(target);
   await mkdir(target);
   await run("git", ["init", "--quiet", target], { env });
+  configureFixtureGit(target);
   const readme = path.join(target, "README.md");
   await writeFile(readme, "user-owned\n");
   await assert.rejects(() => install(target, "--yes"), /Existing files require reconciliation/);
@@ -333,6 +339,7 @@ test("shell installer previews without target writes and preserves unsafe roots,
   await assert.rejects(() => install(alias, "--yes"), /canonical vault directory/);
   const existing = path.join(scratch, "hooks");
   await run("git", ["init", "--quiet", existing], { env });
+  configureFixtureGit(existing);
   await run("git", ["-C", existing, "config", "--local", "core.hooksPath", "custom"], { env });
   await install(existing, "--yes", "--no-hooks");
   assert.equal((await run("git", ["-C", existing, "config", "--local", "--get", "core.hooksPath"], { env })).stdout.trim(), "custom");
@@ -379,6 +386,7 @@ test("first-project bootstrap registers locally without writes to the selected c
   const checkout = path.join(scratch, "app");
   const vault = path.join(scratch, "vault");
   await run("git", ["init", "--quiet", checkout], { env });
+  configureFixtureGit(checkout);
   await run("git", ["-C", checkout, "remote", "add", "origin", "https://github.com/example/app.git"], { env });
   const config = await readFile(path.join(checkout, ".git", "config"));
   const args = ["--project", "app", "--repo", "example/app", "--repo-root", checkout];
@@ -415,6 +423,7 @@ async function historicalStarter(t, version, additions) {
   const vault = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-grooming-upgrade-"));
   t.after(() => rm(vault, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   await run("git", ["init", "-q", vault]);
+  configureFixtureGit(vault);
   initVault(vault, { confirm: true, previewId: initVault(vault, { dryRun: true }).previewId });
   const runtime = path.join(vault, "scripts/runtime-manifest.json");
   const baseline = path.join(vault, "_meta/baseline/1.json");
@@ -498,6 +507,7 @@ test("1.33.4 upgrades install the complete helper set and reject ambiguous owner
   const vault = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-upgrade-"));
   t.after(() => rm(vault, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   await run("git", ["init", "-q", vault]);
+  configureFixtureGit(vault);
   initVault(vault, { confirm: true, previewId: initVault(vault, { dryRun: true }).previewId });
   const helpers = ["scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
     groomingModule, reviewModule, markdownModule, adapterModule];
@@ -531,6 +541,7 @@ test("upgrade recognizes the 1.6.0 inventory and blocks an unowned bootstrap scr
   const { scratch, env } = await fixture(t);
   const vault = path.join(scratch, "old-vault");
   await git(env, "init", "--quiet", vault);
+  configureFixtureGit(vault);
   const files = starterFiles();
   const bootstrap = "scripts/bootstrap.mjs";
   const claims = "scripts/wiki-claims.mjs";
@@ -576,6 +587,7 @@ test("hook preview refuses shared and incompatible effective configuration", { s
   const repo = path.join(scratch, "main");
   const linked = path.join(scratch, "linked");
   await git(env, "init", "--quiet", "--template=", repo);
+  configureFixtureGit(repo);
   await git(env, "-C", repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
     "commit", "--quiet", "--allow-empty", "-m", "root");
   await git(env, "-C", repo, "worktree", "add", "--quiet", "--detach", linked);
@@ -603,6 +615,7 @@ test("hosted extraction and canonical preview reject a temp directory inside the
     "--dir", vault, "--yes"], options), /Temporary root overlaps/);
   await absent(path.join(vault, ".git"));
   await git(env, "init", "--quiet", vault);
+  configureFixtureGit(vault);
   await assert.rejects(() => run(process.execPath, [path.join(root, skillPath, "scripts/bootstrap.mjs"),
     "--dir", vault, "--dry-run"], options), /Temporary root overlaps/);
   assert.deepEqual(await readdir(temp), []);
@@ -632,7 +645,9 @@ test("bootstrap refuses nested first-project roots before writing a vault", asyn
   const outer = path.dirname(checkout);
   await mkdir(outer);
   await git(env, "init", "--quiet", outer);
+  configureFixtureGit(outer);
   await git(env, "init", "--quiet", checkout);
+  configureFixtureGit(checkout);
   await git(env, "-C", checkout, "remote", "add", "origin", "https://github.com/example/app.git");
   const nested = path.join(checkout, "new-vault");
   for (const target of [nested, outer]) {
@@ -649,8 +664,10 @@ test("first-project initialization detects an existing different train before cr
   const checkout = path.join(scratch, "app");
   const vault = path.join(scratch, "vault");
   await git(env, "init", "--quiet", checkout);
+  configureFixtureGit(checkout);
   await git(env, "-C", checkout, "remote", "add", "origin", "https://github.com/example/app.git");
   await git(env, "init", "--quiet", vault);
+  configureFixtureGit(vault);
   const train = path.join(vault, "projects", "app", "TRAIN.md");
   await mkdir(path.dirname(train), { recursive: true });
   await writeFile(train, "# Existing project train\n");

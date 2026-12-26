@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import limits from "../scripts/limits.json" with { type: "json" };
 import test from 'node:test';
 import { packageFileMaximum } from '../scripts/check-candidate-contracts.mjs';
@@ -450,6 +451,7 @@ test('promotion stamps only new current specs and preserves invalid headers for 
   const delta = `openspec/changes/${change}/specs/example/spec.md`;
   const current = path.join(repo, 'openspec/specs/example/spec.md');
   git('init', '-q');
+  configureFixtureGit(repo);
   mkdirSync(path.dirname(path.join(repo, delta)), { recursive: true });
   writeFileSync(path.join(repo, delta), '## ADDED Requirements\n\n' + requirement);
   git('add', '--', delta);
@@ -499,6 +501,7 @@ test('archive verifies promotion, unchanged skipped specs and both validation ga
       writeFileSync(file, value);
     };
     git('init', '-q');
+    configureFixtureGit(repo);
     write(path.join(active, 'specs/sample/spec.md'), '## ADDED Requirements\n\n' + requirement);
     if (promoted) write(current, header + body);
     if (mode === 'promotion-omitted') write(current, header + body.replace('Requirement: Example', 'Requirement: Unrelated'));
@@ -564,7 +567,10 @@ test('rebase comparison binds both ranges and refuses altered successor content'
   t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   const commit = (name, contents, message) => { writeFileSync(path.join(repo, name), contents); git('add', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
-  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  git('init', '-q');
+  configureFixtureGit(repo);
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
   const base = commit('base.txt', 'base\n', 'base');
   const oldPlan = commit('plan.txt', 'plan\n', 'plan');
   const oldHead = commit('code.txt', 'reviewed\n', 'implementation');
@@ -584,7 +590,10 @@ test('rebase exact-match parsing ignores equals signs in commit subjects', (t) =
   t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   const save = (file, value, subject) => { writeFileSync(path.join(repo, file), value); git('add', '.'); git('commit', '-qm', subject); return git('rev-parse', 'HEAD'); };
-  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  git('init', '-q');
+  configureFixtureGit(repo);
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
   const base = save('base', 'base', 'base'); const oldPlan = save('plan', 'plan', 'plan');
   save('code', 'old intermediate', 'review = first'); const oldHead = save('code', 'final', 'review = second');
   git('checkout', '-qb', 'new', base); save('upstream', 'upstream', 'upstream');
@@ -598,7 +607,10 @@ test('rebase comparison accepts only a computed declared mechanical union', (t) 
   t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   const save = (message) => { git('add', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
-  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  git('init', '-q');
+  configureFixtureGit(repo);
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
   const skill = 'skills/software-development/example-skill';
   mkdirSync(path.join(repo, skill), { recursive: true });
   writeFileSync(path.join(repo, skill, 'SKILL.md'), '---\nversion: 1.0.0\n---\n');
@@ -629,7 +641,10 @@ test('mechanical union rejects a transient unreviewed non-companion edit', (t) =
   t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   const save = (message) => { git('add', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
-  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  git('init', '-q');
+  configureFixtureGit(repo);
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
   const skill = 'skills/software-development/example-skill';
   writeFileSync(path.join(repo, 'AGENTS.md'), `<!-- openspec-mechanical-companions: ${JSON.stringify({ packages: { [skill]: ['README.md'] } })} -->\n`);
   const original = '# example-skill\nVersion 1.0.0\na\nb\nc\nd\ne\n';
@@ -667,6 +682,7 @@ function companionFixture(t, skill = 'skills/software-development/example-skill'
   t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   git('init', '-q');
+  configureFixtureGit(repo);
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', 'fixture@example.invalid');
   mkdirSync(path.join(repo, skill, 'scripts'), { recursive: true });
@@ -736,7 +752,10 @@ test('declared companions discover exact assertions and admit only scoped mechan
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'mechanical-companion-'));
   t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
-  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  git('init', '-q');
+  configureFixtureGit(repo);
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
   mkdirSync(path.join(repo, 'tests'), { recursive: true });
   mkdirSync(path.join(repo, '.claude-plugin'), { recursive: true });
   const skill = 'skills/software-development/example-skill', file = 'tests/inventory.test.mjs';
@@ -791,7 +810,10 @@ test('mechanical companion rejects moved assertions and unrelated numeric edits'
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'companion-hardening-'));
   t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
-  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  git('init', '-q');
+  configureFixtureGit(repo);
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
   const skill = 'skills/software-development/example-skill';
   mkdirSync(path.join(repo, skill), { recursive: true });
   writeFileSync(path.join(repo, skill, 'SKILL.md'), '---\nversion: 1.0.0\n---\n');
@@ -807,7 +829,10 @@ test('mechanical companion rejects moving an assertion into a skipped test', (t)
   const repo = mkdtempSync(path.join(realpathSync(tmpdir()), 'companion-move-'));
   t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
-  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  git('init', '-q');
+  configureFixtureGit(repo);
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
   const skill = 'skills/software-development/example-skill', file = 'tests/inventory.test.mjs';
   mkdirSync(path.join(repo, skill), { recursive: true }); mkdirSync(path.join(repo, 'tests'));
   writeFileSync(path.join(repo, skill, 'SKILL.md'), '---\nversion: 1.0.0\n---\n');
@@ -824,6 +849,7 @@ test('local feasibility measures package and script bounds and refuses bad evide
   const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'feasibility-'));
   t.after(() => rmSync(root, removeTempDirOptions));
   execFileSync('git', ['init', '-q', root]);
+  configureFixtureGit(root);
   for (const name of ['skills/software-development/openspec-delivery', 'skills/autonomous-ai-agents/autonomous-implementation-review']) {
     mkdirSync(path.join(root, name, 'scripts'), { recursive: true });
     writeFileSync(path.join(root, name, 'SKILL.md'), 'fixture');
@@ -946,7 +972,10 @@ test('record-only proof binds the complete trees, relocation and new receipt', (
   const repo = mkdtempSync(path.join(tmpdir(), 'record-only-'));
   t.after(() => rmSync(repo, removeTempDirOptions));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
-  git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  git('init', '-q');
+  configureFixtureGit(repo);
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
   const change = 'sample-change', active = `openspec/changes/${change}`;
   const archive = `openspec/changes/archive/2026-12-01-${change}`;
   mkdirSync(path.join(repo, active), { recursive: true });

@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { access, constants, link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
@@ -63,6 +64,7 @@ async function fixture(t, scratch = tmpdir()) {
   const git = (cwd, ...args) => execFileSync("/usr/bin/git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
     { cwd, env: { PATH: "/usr/bin:/bin", HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1" }, encoding: "utf8" }).trim();
   git(repository, "init", "-q");
+  configureFixtureGit(repository);
   git(repository, "add", ".");
   git(repository, "commit", "-qm", "fixture");
   git(repository, "worktree", "add", "-qb", "change/agy-fixture", workspace);

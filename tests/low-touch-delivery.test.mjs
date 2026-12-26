@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -75,6 +76,7 @@ function fixture(t, adopt = true, direct = false, proofLevel, goalFirst = false)
       encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" },
     }).trim();
     templateGit("init", "-b", "main");
+    configureFixtureGit(template);
     if (process.platform === "win32") templateGit("config", "core.longpaths", "true");
     // Under the isolated POSIX test environment Git's built-in default is
     // already false; retain the explicit override for ambient or Windows runs.
@@ -629,6 +631,7 @@ test("host-owned CLI and MCP harnesses both seal the committed SHA and fail clos
   const linked = path.join(f.root, "linked-checkout");
   f.git("worktree", "add", "--detach", linked, plan);
   f.git("clone", "--no-local", "--no-checkout", f.repo, checkout);
+  configureFixtureGit(checkout);
   const cloneGit = (...args) => execFileSync((process.platform === "win32" ? "git" : "/usr/bin/git"), ["-C", checkout, ...args], { stdio: "ignore" });
   cloneGit("checkout", "--detach", plan);
   if (process.platform === 'win32') {

@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -99,6 +100,7 @@ test("planning checkout rejects ignored files only in the selected planning path
   const change = "scope-fixture";
   const directory = `openspec/changes/${change}`;
   execFileSync("git", ["-C", repo, "init", "-q"], { stdio: ["ignore", "pipe", "pipe"] });
+  configureFixtureGit(repo);
   await mkdir(path.join(repo, directory), { recursive: true });
   await mkdir(path.join(repo, "node_modules"));
   const ignores = path.join(repo, ".gitignore");

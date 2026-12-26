@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { registerDirectEditTests } from "./direct-edit-custody-fixtures.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -41,6 +42,7 @@ function fixture(t, standingTriggers, localHarness, proofLevel, taskChild = fals
     return { file, sha256: sha256(bytes) };
   };
   git(repo, "init", "-b", "main");
+  configureFixtureGit(repo);
   writeFileSync(path.join(repo, "AGENTS.md"), "# Fixture\n" +
     (goalFirst ? "<!-- openspec-delivery-mode: goal-first -->\n" : "") +
     (finishReadyPolicy ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" : "") +

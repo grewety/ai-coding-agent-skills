@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { chmod, readFile, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
@@ -637,6 +638,7 @@ test("citation closure binds the first assigned postimage, exact excerpt and rel
     "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8",
     env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" } }).trim();
   git("init", "-q");
+  configureFixtureGit(root);
   const save = async (value) => {
     await writeFile(path.join(root, "other"), value);
     git("add", "other");
@@ -1107,6 +1109,7 @@ test("the integrated token policy admits a charter and two multi-packet executio
   const git = (...args) => execFixtureSync("git", ["-C", workspace, "-c", "user.name=Fixture",
     "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8" }).trim();
   git("init");
+  configureFixtureGit(workspace);
   await writeFile(path.join(workspace, "AGENTS.md"), await readFile(new URL("../AGENTS.md", import.meta.url)));
   git("add", "AGENTS.md");
   git("commit", "-m", "Adopt shipped review policy");

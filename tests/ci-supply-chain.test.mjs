@@ -1,8 +1,9 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { link, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, link, mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -442,6 +443,7 @@ test("versioned release checks protection, event identity and actual Git ancestr
     "-c", "tag.gpgsign=false", ...args,
   ], { cwd, encoding: "utf8" }).trim();
   git("init", "--quiet", "--initial-branch=main", "--object-format=sha1");
+  configureFixtureGit(cwd);
   git("commit", "--quiet", "--allow-empty", "-m", "integrated");
   const integrated = git("rev-parse", "HEAD");
   git("update-ref", "refs/remotes/origin/main", integrated);
@@ -643,6 +645,7 @@ test("classifier verifies PR and push comparisons and counts deletes and both re
   ], { cwd, input, stdio: "pipe" });
   const oid = (args, input) => git(args, input).toString().trim();
   git(["init", "--quiet", "--initial-branch=fixture", "--object-format=sha1"]);
+  configureFixtureGit(cwd);
   const blob = oid(["hash-object", "-w", "--stdin"], "fixture content\n");
   const add = (name) => git(["update-index", "--add", "--cacheinfo", `100644,${blob},${name}`]);
   const remove = (name) => git(["update-index", "--force-remove", "--", name]);
@@ -892,3 +895,117 @@ for (const [label, inputs] of [
     });
   });
 }
+
+test("fixture maintenance settings stay local to working and bare destinations", async t => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "fixture-local-"));
+  t.after(() => rm(cwd, removeTempDirOptions));
+  const global = path.join(cwd, "gitconfig");
+  const original = "[maintenance]\n  auto = true\n[gc]\n  auto = 100\n";
+  await writeFile(global, original);
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args) => execFileSync("git", args, {
+    cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+  const source = path.join(cwd, "source");
+  git("init", "-q", source);
+  git("init", "-q", "control");
+  const configs = ["source", "control"].map(name => path.join(cwd, name, ".git/config"));
+  const before = await Promise.all(configs.map(file => readFile(file)));
+  const helper = new URL("./git-fixture-maintenance.mjs", import.meta.url);
+  for (const command of ["init", "clone"]) {
+    for (const bare of [false, true]) {
+      const target = path.join(cwd, command + (bare ? "-bare" : "-working"));
+      git(command, "-q", ...(bare ? ["--bare"] : []), ...(command === "clone" ? [source] : []), target);
+      // Exercise inherited redirects without changing the suite process or its real home.
+      execFileSync(process.execPath, ["--input-type=module", "-e",
+        'import { configureFixtureGit } from "' + helper.href + '";\n' +
+        'configureFixtureGit(process.argv[1], { bare: process.argv[2] === "true" });',
+        target, String(bare)], {
+        cwd, env: { ...env, HOME: cwd, USERPROFILE: cwd, GIT_DIR: path.join(source, ".git") },
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      assert.equal(git("-C", target, "config", "--local", "maintenance.auto"), "false");
+      assert.equal(git("-C", target, "config", "--local", "gc.auto"), "0");
+    }
+  }
+  const nested = path.join(source, "uninitialized");
+  await mkdir(nested);
+  assert.throws(() => configureFixtureGit(nested), /ENOENT/);
+  assert.deepEqual(await Promise.all(configs.map(file => readFile(file))), before);
+  assert.equal(await readFile(global, "utf8"), original);
+});
+
+test("default build and prepack refresh the complete wiki CLI payload after validation", async t => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "wiki-build-"));
+  t.after(() => rm(cwd, removeTempDirOptions));
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const cli = "packages/delivery-wiki-cli";
+  for (const name of ["skills", "scripts", "LICENSE", ".claude-plugin", "node_modules/yaml",
+    "node_modules/fflate", cli + "/pack.mjs", cli + "/package.json"]) {
+    await cp(path.join(root, name), path.join(cwd, name), { recursive: true });
+  }
+  const run = (...args) => execFileSync(process.execPath, args, {
+    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  const build = "scripts/build-distribution.mjs";
+  const pack = cli + "/pack.mjs";
+  const source = path.join(cwd, "skills/delivery-operations/wiki-delivery-sync");
+  const dist = path.join(cwd, cli, "dist");
+  const output = path.join(dist, "wiki-delivery-sync");
+  const manifest = path.join(cwd, cli, "package.json");
+  const valid = await readFile(manifest, "utf8");
+  const invalid = JSON.stringify({ ...JSON.parse(valid), version: "0.0.0-invalid" });
+  async function rejectMismatch(command) {
+    const log = path.join(cwd, "rejected.log");
+    const errors = await open(log, "w");
+    try {
+      const result = spawnSync(process.execPath, [command], { cwd, stdio: ["ignore", "ignore", errors.fd] });
+      assert.equal(result.status, 1);
+    } finally {
+      await errors.close();
+    }
+    assert.match(await readFile(log, "utf8"), /mismatched npm version/);
+  }
+  await writeFile(manifest, invalid);
+  for (const command of [build, pack]) {
+    await rejectMismatch(command);
+    assert.equal(existsSync(dist), false);
+    assert.equal(existsSync(path.join(cwd, "dist")), false);
+  }
+  run(build, "--out", "preview");
+  assert.equal(existsSync(dist), false);
+  await writeFile(manifest, valid);
+  const inventory = async directory => {
+    const files = await readdir(directory, { recursive: true, withFileTypes: true });
+    return files.filter(file => !file.isDirectory())
+      .map(file => path.relative(directory, path.join(file.parentPath, file.name))).sort();
+  };
+  const expected = await inventory(source);
+  const verify = async () => {
+    assert.deepEqual(await inventory(output), expected);
+    for (const file of expected) {
+      assert.deepEqual(await readFile(path.join(output, file)), await readFile(path.join(source, file)), file);
+    }
+  };
+  run(build);
+  await verify();
+  const script = "scripts/bootstrap.mjs";
+  const reference = expected.find(name => name.startsWith("references" + path.sep));
+  for (const command of [build, pack]) {
+    await writeFile(path.join(output, script), "stale");
+    await rm(path.join(output, reference));
+    await writeFile(path.join(output, "scripts/obsolete.mjs"), "obsolete");
+    await writeFile(path.join(source, script), "// same version, changed source\n", { flag: "a" });
+    const index = path.join(cwd, "dist/index.html");
+    await writeFile(index, "preserve");
+    await writeFile(manifest, invalid);
+    await rejectMismatch(command);
+    assert.equal(await readFile(index, "utf8"), "preserve");
+    assert.equal(await readFile(path.join(output, script), "utf8"), "stale");
+    await writeFile(manifest, valid);
+    run(command);
+    await verify();
+    run(command);
+    await verify();
+  }
+});
