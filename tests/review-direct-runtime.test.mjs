@@ -260,6 +260,57 @@ test("second opinion host rejects family aliases, unsupported clients and inheri
   assert.throws(() => adapters.checkReviewFamilies(host.reviewer, agy, "anthropic"), /independent/);
 });
 
+test("cancellation after primary capture settles an incomplete second opinion", async t => {
+  if (process.platform === "win32") return t.skip("POSIX fixture records stdin");
+  const proofLevel = "receipt-only";
+  const f = await directFixture(t, "paired-ok", { proofLevel });
+  const second = await directFixture(t, "paired-ok", { proofLevel, client: "codex" });
+  f.env.PATH = second.file("bin") + path.delimiter + f.env.PATH;
+  const host = JSON.parse(await readFile(f.file("host.json")));
+  host.secondOpinionReviewer = { client: "codex", model: "gpt-5" };
+  f.request.implementerFamily = "google";
+  const admission = JSON.parse(await readFile(f.file("admission.json")));
+  admission.configurationSha256 = f.expect.configurationSha256 = hash(jsonBytes(host));
+  admission.phaseGrant.requestSha256 = f.expect.requestSha256 = hash(jsonBytes(f.request));
+  admission.nativeQualifications = [null, null];
+  for (const [name, data] of Object.entries({ host, request: f.request, expect: f.expect, admission })) {
+    await writeFile(f.file(name + ".json"), jsonBytes(data));
+  }
+  await prepareFixture(f);
+
+  // Invoke only the review's signal handler at the boundary between the two launches.
+  const prior = new Set(process.listeners("SIGTERM"));
+  const open = fs.promises.open;
+  const hook = t.mock.method(fs.promises, "open", async (file, ...args) => {
+    if (file === path.join(f.output, "raw", "1.jsonl")) {
+      hook.mock.restore();
+      syncBuiltinESMExports();
+      const handlers = process.listeners("SIGTERM").filter(handler => !prior.has(handler));
+      assert.equal(handlers.length, 1);
+      handlers[0]();
+    }
+    return open(file, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const { launch } = await replayFixture(f, "incomplete-packets");
+    assert.equal(launch.settled, true);
+    assert.equal(fs.existsSync(second.file("captured-prompt")), false);
+    const evidence = JSON.parse(await readFile(path.join(f.output, "launch.json")));
+    assert.equal(evidence.launches.length, 1);
+    assert.equal(evidence.launches[0].secondOpinion, undefined);
+    await readFile(path.join(f.output, "result.json"));
+    assert.equal(hash(await readFile(path.join(f.output, "status.json"))), launch.statusSha256);
+    const ledger = path.join(f.file("ledger"), f.request.worker.identity.change);
+    const entry = (await readdir(ledger)).find(name => name.startsWith("settlement-"));
+    assert.equal(JSON.parse(await readFile(path.join(ledger, entry))).statusSha256, launch.statusSha256);
+    assert.ok(!(await readdir(f.file("ledger"))).some(name => name.startsWith(".direct-review-")));
+  } finally {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test("Claude and AgY require ordered native proof and derive the approved second prompt", async t => {
   if (process.platform === "win32") return t.skip("POSIX fixture records stdin");
   const opts = { proofLevel: "receipt-only", authMode: "native-home" };

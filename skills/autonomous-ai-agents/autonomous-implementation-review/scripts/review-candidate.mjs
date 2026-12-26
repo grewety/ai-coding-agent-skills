@@ -314,9 +314,10 @@ async function directLaunch({ secondObserved, tokenLimits, pairedReservation, di
       const session = approvedSession(1) ?? (ordinal === 0 ? request.session : randomUUID());
       need(!retry || !retry.verified.sessions.includes(session), "Retried reviewer session is not fresh");
       const prompt = directPacketPrompt(packetRequest, context, prepared, index, session, config.reviewer, config.maxBudgetUsd, expect.proofLevel);
+      const signal = AbortSignal.any([cancellation.signal, stop]);
       const observation = await runDirectWithFallback({ request: packetRequest, expect, prepared, config, executable, python, exportDirectory,
         excluded: [...excluded, directory, ...request.worker.evidenceRoots, ...repositoryRoots], index, session, prompt, begin,
-        signal: AbortSignal.any([cancellation.signal, stop]) }, context, clock);
+        signal }, context, clock);
       if (!observation) return false;
       const { launch } = observation;
       telemetry[ordinal] = observation.costTelemetry;
@@ -346,8 +347,8 @@ async function directLaunch({ secondObserved, tokenLimits, pairedReservation, di
           maxRequests: tokenLimits?.[1].maxRequests },
         executable: secondObserved.executable, python: secondObserved.python,
         excluded: [...excluded, directory, ...request.worker.evidenceRoots, ...repositoryRoots],
-        expectedBefore: launch.after, signal: AbortSignal.any([cancellation.signal, stop]),
-        begin: () => clock.remaining() });
+        expectedBefore: launch.after, signal,
+        begin: () => signal.aborted ? 0 : clock.remaining() });
       if (!next) {
         halt();
         return false;
