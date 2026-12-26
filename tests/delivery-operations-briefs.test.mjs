@@ -1408,6 +1408,7 @@ async function shipmentBoundaryCases(t) {
     assert.ok(rebaseBriefLinks(text, links).includes("[visible](../../../PROJECT.md)"));
   }
   for (const text of [
+    "- a\r\n  ```\r\n- [p](../../PROJECT.md)\r\n  ```\r\nend",
     "`one\n" + link + "\nend`",
     "> `one\n> " + link + "\n> end`",
     "> `one\n" + link + "\nend`",

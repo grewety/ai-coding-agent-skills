@@ -316,7 +316,7 @@ function pairedExample(lines, opening, marker) {
   const indent = /^[ \t]+/.exec(lines[opening])?.[0];
   if (!indent) return false;
   for (let i = opening + 1; i < lines.length; i++) {
-    const next = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(lines[i]);
+    const next = /^([ \t]*)(`{3,}|~{3,})(.*)\r?$/.exec(lines[i]);
     if (next) return next[1] === indent && next[2].startsWith(marker) && !next[3].trim();
   }
   return false;
