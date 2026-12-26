@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -25,6 +26,7 @@ function fixture(t, { privateRoot = false } = {}) {
   const write = (name, value) => { const file = path.join(repo, name); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, value); };
   const commit = message => { git('add', '-A'); git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message); return git('rev-parse', 'HEAD'); };
   git('init', '-q', '-b', 'main');
+  configureFixtureGit(repo);
   write('AGENTS.md', '<!-- openspec-low-touch: {} -->\n');
   write('openspec/config.yaml', 'schema: spec-driven\n');
   const base = commit('base'); git('switch', '-q', '-c', 'change/sample');

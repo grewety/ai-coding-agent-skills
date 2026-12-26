@@ -314,7 +314,11 @@ async function main() {
   if (args.length !== 0 && (args.length !== 2 || args[0] !== "--out" || !args[1])) {
     throw new Error("Usage: node scripts/build-distribution.mjs [--out <directory>]");
   }
+  // Scratch builds must not modify the checkout's npm package.
+  const cli = args.length === 0 ? await import("../packages/delivery-wiki-cli/pack.mjs") : null;
+  if (cli) await cli.validatePackage(scriptRoot);
   const result = await buildDistribution({ output: args[1] ?? "dist" });
+  if (cli) await cli.preparePackage(scriptRoot);
   console.log(`Built ${result.skills.length} skills and ${result.catalog.plugins.length} Claude plugins at ${path.resolve(args[1] ?? "dist")}`);
 }
 

@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
@@ -166,6 +167,7 @@ function repository(t) {
   const gitAt = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   const git = (...args) => gitAt(repo, ...args);
   git("init", "-q", "-b", "main");
+  configureFixtureGit(repo);
   git("config", "user.name", "Fixture");
   git("config", "user.email", "fixture@example.invalid");
   git("config", "core.longpaths", "true");

@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
@@ -24,9 +25,27 @@ function note(source) {
 }
 
 const markdown = ({ data, body }) => "---\n" + stringify(data) + "---\n" + body;
-const run = (program, args, options = {}) =>
-  execFixtureSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
-const gitIn = (root, ...args) => run("git", ["-C", root, ...args]);
+const run = (program, args, options = {}) => {
+  const output = execFixtureSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
+  // Direct init calls in the delivery suites always supply a destination.
+  if (program === "git" && args[0] === "init") {
+    configureFixtureGit(path.resolve(options.cwd ?? process.cwd(), args.at(-1)), { bare: args.includes("--bare") });
+  }
+  return output;
+};
+const gitIn = (root, ...args) => {
+  const output = run("git", ["-C", root, ...args]);
+  if (args[0] === "init") configureFixtureGit(root, { bare: args.includes("--bare") });
+  return output;
+};
+
+export function cloneFixture(root, source, destination, ...options) {
+  gitIn(root, "clone", ...options, source, destination);
+  configureFixtureGit(path.resolve(root, destination), {
+    bare: options.includes("--bare") || options.includes("--mirror"),
+  });
+}
+
 function shell(code, bindings = {}) {
   const isPath = key => process.platform === "win32" && key.toUpperCase() === "PATH";
   const inherited = Object.keys(bindings).some(isPath)

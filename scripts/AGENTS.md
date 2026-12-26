@@ -12,6 +12,8 @@ Generate and verify the static well-known skill endpoint and Claude upload packa
 
 ## Ownership
 
+- For `npm run build`, `build-distribution.mjs` validates wiki CLI inputs before replacing either output. After site generation it calls `packages/delivery-wiki-cli/pack.mjs` to refresh `packages/delivery-wiki-cli/dist/wiki-delivery-sync/` and verify canonical file names and bytes, as in npm prepack. Explicit `--out` builds stay isolated.
+
 - `check-candidate.mjs` owns the read-only candidate gate, CLI reporting, and scratch build and scanner orchestration. `project-openspec-spec.mjs` applies deltas in memory.
 - `instruction-headroom.mjs` measures physical lines, cumulative instruction bytes and compatibility siblings for candidate and review inventories.
 - `check-candidate-contracts.mjs` owns static repository contracts, documentation test paths, package inventory checks, byte caps, and individual and combined active delta projections.

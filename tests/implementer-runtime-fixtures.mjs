@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -137,6 +138,7 @@ export async function fixture(t, label = "first", mode = "task-guided", prospect
     }
     if (explicit) await writeFile(path.join(template, "AGENTS.md"), "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n");
     git(template, "init", "-q", "-b", "change/runtime");
+    configureFixtureGit(template);
     git(template, "remote", "add", "origin", "git@github.com:Example/Runtime.git");
     git(template, "add", ".");
     git(template, "commit", "-qm", "fixture baseline");

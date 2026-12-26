@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
@@ -279,6 +280,7 @@ test("archive help works and missing YAML is actionable in a linked worktree", a
     return result.stdout;
   }
   git(primary, "init");
+  configureFixtureGit(primary);
   git(primary, "add", ".");
   git(primary, "commit", "-m", "Archive fixture");
   git(primary, "worktree", "add", "--detach", checkout, "HEAD");
@@ -437,6 +439,7 @@ test("Candidate admission rejects ignored inputs and binds gates to a fresh disp
   const guard = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/change-guard.mjs", import.meta.url));
   const evidence = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs", import.meta.url));
   git(repo, "init", "-b", "main");
+  configureFixtureGit(repo);
   await writeFile(path.join(repo, ".gitignore"), "/dist/\n/ambient\n");
   await writeFile(path.join(repo, "openspec/config.yaml"), "schema: spec-driven\n");
   await writeFile(path.join(repo, planPath, ".openspec.yaml"), "schema: spec-driven\n");

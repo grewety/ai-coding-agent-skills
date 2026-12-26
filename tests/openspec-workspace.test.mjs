@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -46,6 +47,7 @@ async function fixture(t) {
   const repo = path.join(root, "repo");
   await mkdir(repo);
   run("git", ["init", "-b", "main", repo]);
+  configureFixtureGit(repo);
   git(repo, "config", "user.name", "Fixture");
   git(repo, "config", "user.email", "fixture@example.invalid");
   await writeFile(path.join(repo, "source.txt"), "original\n");

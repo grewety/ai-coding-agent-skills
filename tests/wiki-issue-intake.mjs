@@ -3,7 +3,7 @@ import { access, mkdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fixtureTest } from "./test-shards.mjs";
 import {
-  boot, commitFixture, digest, gitIn, loadWiki, privateFixtureDirectory, markdown, note, read, run, scratch, snapshotFiles, write,
+  boot, cloneFixture, commitFixture, digest, gitIn, loadWiki, privateFixtureDirectory, markdown, note, read, run, scratch, snapshotFiles, write,
 } from "./delivery-operations-fixture.mjs";
 
 const created = "2026-12-01T10:00:00Z";
@@ -138,7 +138,7 @@ async function assertBriefMoveRejectsUnpinnedIntake(t) {
   gitIn(root, "add", ".");
   commitFixture(root);
   gitIn(root, "branch", "claims");
-  gitIn(root, "clone", "--bare", root, upstream);
+  cloneFixture(root, root, upstream, "--bare");
   gitIn(root, "remote", "add", "origin", upstream);
   const fixture = {
     defaultBranch: "main",

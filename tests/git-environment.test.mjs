@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -80,7 +81,7 @@ test("Windows name simulation canonicalizes allowlist names and refuses ambiguou
   for (const platform of ["linux", "darwin"]) assert.deepEqual(gitEnvironment({ PATH: "one", Path: "two", home: "ignored" }, platform), { PATH: "one", ...fixed });
 });
 
-async function fixture(t) {
+async function fixture(t, { simpleConfig = false } = {}) {
   const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), "git-environment-")));
   t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
   const repo = path.join(scratch, "repo");
@@ -99,6 +100,8 @@ async function fixture(t) {
     return result.stdout.trim();
   };
   git("init", "-b", "main");
+  // Extra config sections would force fallback before topology probes run.
+  if (!simpleConfig) configureFixtureGit(repo);
   git("config", "user.name", "Fixture");
   git("config", "user.email", "fixture@example.invalid");
   git("config", "commit.gpgsign", "false");
@@ -264,7 +267,7 @@ for (const helper of ["change-guard.mjs", "change-workspace.mjs"]) {
 }
 
 test("planning rejects corrupted batch blobs and topology changes on native Git", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, { simpleConfig: true });
   const module = pathToFileURL(path.join(scripts, "change-guard.mjs")).href;
   const probe = `
     import cp from "node:child_process";
@@ -355,7 +358,7 @@ function runSnapshotProbe(f, source, ...args) {
 }
 
 test("verified snapshots preserve NUL tree bytes and bounds across regular and linked checkouts", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, { simpleConfig: true });
   const linked = path.join(f.scratch, "linked");
   f.git("worktree", "add", "--detach", linked, f.base);
   f.git("config", "core.precomposeunicode", "true");
@@ -381,7 +384,7 @@ test("verified snapshots preserve NUL tree bytes and bounds across regular and l
 test("the native Darwin Git installation qualifies with Unicode and case settings", {
   skip: process.platform !== "darwin" && "Requires the native macOS Git PATH",
 }, async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { simpleConfig: true });
   f.git("config", "core.precomposeunicode", "true");
   f.git("config", "core.ignorecase", "true");
   const { inspectImmutableStore } = await environmentModule();
@@ -391,7 +394,7 @@ test("the native Darwin Git installation qualifies with Unicode and case setting
 test("a Windows git.com shadow prevents native Git qualification", {
   skip: process.platform !== "win32" && "Requires Windows executable discovery",
 }, async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { simpleConfig: true });
   const shadow = path.join(f.scratch, "shadow");
   await mkdir(shadow);
   await writeFile(path.join(shadow, "git.com"), "inert fixture");
@@ -400,7 +403,7 @@ test("a Windows git.com shadow prevents native Git qualification", {
 });
 
 test("fresh checkpoints reject config edits with both ordinary and linked object stores", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { simpleConfig: true });
   const config = path.join(f.repo, ".git", "config");
   const before = await readFile(config);
   const mutation = `
@@ -432,7 +435,7 @@ test("fresh checkpoints reject config edits with both ordinary and linked object
 });
 
 test("packed replacement refs are refused and alternate or shallow stores stay uncached", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { simpleConfig: true });
   const objects = path.join(f.repo, ".git", "objects");
   const alternate = path.join(f.scratch, "alternate");
   await mkdir(alternate);
@@ -461,7 +464,7 @@ test("packed replacement refs are refused and alternate or shallow stores stay u
 });
 
 test("object store replacement invalidates an open snapshot even when its objects are identical", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { simpleConfig: true });
   runSnapshotProbe(f, `
     assert.throws(() => withGitSnapshot(() => {
       repositoryTopology(repo);
@@ -475,7 +478,7 @@ test("object store replacement invalidates an open snapshot even when its object
 });
 
 test("separate Git topology selectors retain contributor contract bytes on the fallback path", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { simpleConfig: true });
   f.git("config", "core.fsync", "none");
   await mkdir(path.join(f.repo, "nested"));
   await writeFile(path.join(f.repo, "AGENTS.md"), "# Root contract\n");
@@ -515,6 +518,7 @@ test("SHA-256 repositories retain Git commit and exact tree semantics", async t 
   };
   await mkdir(repo);
   git("init", "--object-format=sha256");
+  configureFixtureGit(repo);
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "SHA-256");
   const head = git("rev-parse", "HEAD");
   runSnapshotProbe({ ...f, repo, base: head }, `

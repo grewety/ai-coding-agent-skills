@@ -1,4 +1,5 @@
 // Opt-in real upstream probe. The credential-minimized child environment is not an OS sandbox.
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -485,6 +486,7 @@ async function main() {
       await step(`${profile} ${operation} ${check} and sibling preservation`, async () => {
         const context = await fixture(`${profile}-${operation.replaceAll(" ", "-")}`);
         await run(context, "/usr/bin/git", ["init", "--quiet"]);
+        configureFixtureGit(context.cwd);
         await cli(context, ["config", "set", "profile", profile]);
         if (profile === "custom") await cli(context, ["config", "set", "workflows", JSON.stringify(workflows)]);
         const expectedSkills = profile === "core" ? coreSkills : workflowSkills;

@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -50,6 +51,7 @@ function fixture(t, { adopted = true, config = "schema: intent-driven\n", select
     return git("rev-parse", "HEAD");
   };
   git("init", "--initial-branch=main");
+  configureFixtureGit(repo);
   write("AGENTS.md", "<!-- openspec-low-touch: {} -->\n" + (adopted ?
     "<!-- openspec-intent-adr: staged-v1 -->\n<!-- openspec-proposal: propose-to-freeze -->\n" : ""));
   write("openspec/config.yaml", config);

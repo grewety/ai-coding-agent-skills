@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -107,6 +108,7 @@ async function planningFixture(t) {
     return result.stdout.trim();
   };
   git("init", "-b", "main");
+  configureFixtureGit(repo);
   if (process.platform === "win32") git("config", "core.longpaths", "true");
   git("commit", "--allow-empty", "-m", "Integrated parent");
   const base = git("rev-parse", "HEAD");

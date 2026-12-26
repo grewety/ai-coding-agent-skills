@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import limits from "../scripts/limits.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -272,6 +273,7 @@ test("candidate static scope reports the first undeclared identifier in packaged
     "-c", "commit.gpgsign=false", ...args,
   ], { cwd: repo, windowsHide: true });
   git("init", "--quiet");
+  configureFixtureGit(repo);
   const pkg = "skills/workflows/example";
   await put(`${pkg}/SKILL.md`, "---\nname: example\ndescription: Scope fixture.\nversion: 1.0.0\n---\n\n# Example\n");
   const script = `${pkg}/scripts/nested/wiki.mjs`;
@@ -332,6 +334,7 @@ test("candidate script checks reuse content reads across cleanup, static scope, 
     "-c", "commit.gpgsign=false", ...args,
   ], { cwd: repo, windowsHide: true });
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const pkg = "skills/workflows/example";
   const names = ["scripts/example.mjs", "tests/example.mjs", `${pkg}/scripts/example.mjs`];
@@ -418,6 +421,7 @@ test("candidate checks calibrated fixture registrations without executing test b
     "-c", "commit.gpgsign=false", ...args,
   ], { cwd: repo, windowsHide: true });
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const reviewSuite = "review-incremental.test.mjs";
   const fourWorkerSuites = [
@@ -706,6 +710,7 @@ test("candidate CLI honors an explicit checkout over its script checkout", async
     "-c", "commit.gpgsign=false", ...args,
   ], { cwd: repo, encoding: "utf8", windowsHide: true });
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("commit", "--quiet", "--allow-empty", "-m", "Candidate CLI override fixture");
   const base = git("rev-parse", "HEAD").trim();
   const output = spawnSync(process.execPath, [
@@ -895,6 +900,7 @@ test("candidate gate rejects a semantic regression in an active modified delta",
   const scenario = "#### Scenario: Observe\n- THEN check at least every 30m.";
   await put("openspec/specs/example/spec.md", currentSpec(scenario));
   execFileSync("git", ["init", "--quiet"], { cwd: repo });
+  configureFixtureGit(repo);
   execFileSync("git", ["-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
     "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Base"], { cwd: repo });
   const check = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
@@ -1122,6 +1128,7 @@ test("candidate preflight reports dynamic filesystem sinks across Git change sta
   await put(metadata, original);
   await put("scripts/removed.mjs", baseline);
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
   const base = git("rev-parse", "HEAD").toString().trim();
@@ -1237,6 +1244,7 @@ test("release manifest read exemption covers only its original call", async t =>
     "-c", "commit.gpgsign=false", ...args,
   ], { cwd: repo, windowsHide: true });
   git("init", "--quiet");
+  configureFixtureGit(repo);
   const script = "scripts/build-release-notes.mjs";
   const helper = '  const readJson = async (file) => JSON.parse(await readFile(file, "utf8"));';
   const releaseSource = await readFile(path.join(root, script), "utf8");
@@ -1303,6 +1311,7 @@ test("base diff rejects same-capability active and current spec edits and admits
   await put(previous, "Archived delta");
   await put("openspec/specs/archived/spec.md", "Current archive capability");
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
   const base = git("rev-parse", "HEAD").trim();
@@ -1337,6 +1346,7 @@ test("Pages parity source passes the sink check and a direct dynamic read fails"
     "-c", "commit.gpgsign=false", ...args,
   ], { cwd: repo, encoding: "utf8", windowsHide: true });
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
   const script = "scripts/verify-pages-parity.mjs";
@@ -1526,6 +1536,7 @@ test("candidate preflight blocks added packaged opens and receiver writes across
   ].join("\n");
   await put(script, baseline);
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
   const run = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
@@ -1624,6 +1635,7 @@ test("packaged sink checks follow filesystem bindings and edits through the clos
   await put(script, baseline);
   const git = (...args) => execFileSync("git", args, { cwd: repo, windowsHide: true });
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("add", ".");
   git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
     "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Base");
@@ -1872,6 +1884,7 @@ test("candidate preflight warns only for added packaged script path wrappers", a
   await put(skill + "/SKILL.md", "---\nname: example\ndescription: Fixture skill.\nversion: 1.0.0\n---\n");
   await put(script, baseline);
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
   const base = git("rev-parse", "HEAD").toString().trim();
@@ -2019,6 +2032,7 @@ test("script sink inspection warns for unsafe packaged script postimages and fai
   const directories = [`${skill}/scripts/directory.mjs`, "scripts/directory.mjs"];
   for (const name of directories) await put(name, "export {};\n");
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("add", ".");
   git("commit", "--quiet", "-m", "Base");
   const base = git("rev-parse", "HEAD").toString().trim();
@@ -2104,6 +2118,7 @@ test("instruction checks reject index symlinks checked out as regular files", as
   await put("openspec/specs/example/spec.md", "");
   const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
   git("init", "-q");
+  configureFixtureGit(repo);
   git("config", "core.symlinks", "false");
   await put("AGENTS.md", "root");
   await put("guide.md", "target.md");
@@ -2416,6 +2431,7 @@ test("candidate advises on long top-level scripts without failing the build", as
   await put("scripts/boundary.mjs", "// line\n".repeat(900));
   await put("scripts/nested/example.mjs", long);
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("add", ".");
   git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Base");
   const result = await checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
@@ -2429,6 +2445,7 @@ test("cumulative instruction byte caps surface in candidate headroom and failure
   const { repo, put, git } = await candidateCopy(t);
   await put(".gitattributes", "* text=auto eol=lf\n");
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("add", "--", ".");
   git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
     "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Base");
@@ -2480,6 +2497,7 @@ test("CLI puts build output in disposable scratch and leaves tracked files and i
   const original = await readFile(path.join(repo, entry), "utf8");
   await put(entry, original + "x".repeat(20_400 - Buffer.byteLength(original)));
   git("init", "--quiet");
+  configureFixtureGit(repo);
   git("add", "--", ".");
   git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Fixture");
   await put("README.md", (await readFile(path.join(repo, "README.md"), "utf8")) + "\nLocal candidate fixture.\n");

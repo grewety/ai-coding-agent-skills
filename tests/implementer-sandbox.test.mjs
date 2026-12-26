@@ -1,3 +1,4 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, realpath, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
@@ -65,6 +66,7 @@ async function fixture(t, { linked = false } = {}) {
   const git = (...args) => execFileSync((process.platform === "win32" ? "git" : "/usr/bin/git"), ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
     { cwd: checkout, env: { PATH: process.platform === "win32" ? process.env.PATH : "/usr/bin:/bin", SystemRoot: process.env.SystemRoot, HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1" }, stdio: "ignore" });
   git("init", "-q");
+  configureFixtureGit(checkout);
   git("add", ".");
   git("commit", "-qm", "synthetic fixture");
   if (linked) git("worktree", "add", "-q", "--detach", workspace);
