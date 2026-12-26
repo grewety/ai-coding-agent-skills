@@ -78,11 +78,23 @@
     50371,
     50377
   ],
+  "delivery-operations-env-probe.test.mjs": [
+    7631,
+    13,
+    9,
+    6
+  ],
+  "delivery-operations-portfolio.test.mjs": [
+    53160,
+    55744,
+    48224,
+    48869
+  ],
   "delivery-operations.test.mjs": [
-    77725,
-    77652,
-    77651,
-    77651
+    24285,
+    24294,
+    24179,
+    24265
   ],
   "run-readonly-review.test.mjs": [
     48673,

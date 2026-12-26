@@ -58,10 +58,20 @@
         169244,
         149045
       ],
+      "delivery-operations-env-probe.test.mjs": [
+        3159,
+        4706,
+        4015
+      ],
+      "delivery-operations-portfolio.test.mjs": [
+        84978,
+        126582,
+        107982
+      ],
       "delivery-operations.test.mjs": [
-        128161,
-        190908,
-        162855
+        40024,
+        59620,
+        50858
       ],
       "delivery-preflight.test.mjs": [
         36485,
@@ -435,10 +445,20 @@
         54286,
         23565
       ],
+      "delivery-operations-env-probe.test.mjs": [
+        914,
+        1344,
+        957
+      ],
+      "delivery-operations-portfolio.test.mjs": [
+        24587,
+        36156,
+        25742
+      ],
       "delivery-operations.test.mjs": [
-        37082,
-        54530,
-        38824
+        11581,
+        17030,
+        12125
       ],
       "delivery-preflight.test.mjs": [
         11759,
@@ -843,12 +863,26 @@
           12594,
           12516
         ],
+        "delivery-operations-env-probe.test.mjs": [
+          399,
+          410,
+          393,
+          330,
+          475
+        ],
+        "delivery-operations-portfolio.test.mjs": [
+          10721,
+          11027,
+          10576,
+          8888,
+          12774
+        ],
         "delivery-operations.test.mjs": [
-          16169,
-          16631,
-          15950,
-          13405,
-          19265
+          5049,
+          5194,
+          4981,
+          4187,
+          6016
         ],
         "delivery-preflight.test.mjs": [
           6682,
@@ -1310,7 +1344,9 @@
         "claude-packaging.test.mjs": 3600,
         "delivery-operations-briefs.test.mjs": 11300,
         "delivery-operations-supervisor.test.mjs": 11100,
-        "delivery-operations.test.mjs": 16200,
+        "delivery-operations-env-probe.test.mjs": 400,
+        "delivery-operations-portfolio.test.mjs": 10800,
+        "delivery-operations.test.mjs": 5100,
         "delivery-preflight.test.mjs": 5000,
         "delivery-runtime.test.mjs": 17300,
         "delivery-status.test.mjs": 100,
@@ -1437,10 +1473,20 @@
           70069,
           74153
         ],
+        "delivery-operations-env-probe.test.mjs": [
+          1338,
+          1257,
+          1435
+        ],
+        "delivery-operations-portfolio.test.mjs": [
+          35979,
+          33797,
+          38595
+        ],
         "delivery-operations.test.mjs": [
-          54262,
-          50972,
-          58208
+          16945,
+          15918,
+          18178
         ],
         "delivery-preflight.test.mjs": [
           13177,
@@ -1774,7 +1820,9 @@
         "claude-packaging.test.mjs": 8300,
         "delivery-operations-briefs.test.mjs": 44300,
         "delivery-operations-supervisor.test.mjs": 74200,
-        "delivery-operations.test.mjs": 54300,
+        "delivery-operations-env-probe.test.mjs": 1400,
+        "delivery-operations-portfolio.test.mjs": 36000,
+        "delivery-operations.test.mjs": 17000,
         "delivery-preflight.test.mjs": 12900,
         "delivery-runtime.test.mjs": 50200,
         "delivery-status.test.mjs": 100,
@@ -1840,6 +1888,14 @@
         "worktree-lifecycle.test.mjs": 35300,
         "xdg-records.test.mjs": 100
       }
+    },
+    "deliveryOperationsSplit": {
+      "source": "Estimated from the original suite spans in proportion to summed fixture durations. Each run retains its original total.",
+      "fixtureTotalsMs": {
+        "delivery-operations-env-probe.test.mjs": 7659,
+        "delivery-operations-portfolio.test.mjs": 205997,
+        "delivery-operations.test.mjs": 97023
+      }
     }
   },
   "win32": {
@@ -1853,7 +1909,9 @@
     "claude-packaging.test.mjs": 23400,
     "delivery-operations-briefs.test.mjs": 105800,
     "delivery-operations-supervisor.test.mjs": 153800,
-    "delivery-operations.test.mjs": 166500,
+    "delivery-operations-env-probe.test.mjs": 4200,
+    "delivery-operations-portfolio.test.mjs": 110400,
+    "delivery-operations.test.mjs": 52000,
     "delivery-preflight.test.mjs": 35900,
     "delivery-runtime.test.mjs": 83800,
     "delivery-status.test.mjs": 200,
@@ -1930,7 +1988,9 @@
     "claude-packaging.test.mjs": 8900,
     "delivery-operations-briefs.test.mjs": 34800,
     "delivery-operations-supervisor.test.mjs": 35000,
-    "delivery-operations.test.mjs": 43800,
+    "delivery-operations-env-probe.test.mjs": 1100,
+    "delivery-operations-portfolio.test.mjs": 29100,
+    "delivery-operations.test.mjs": 13700,
     "delivery-preflight.test.mjs": 11000,
     "delivery-runtime.test.mjs": 54200,
     "delivery-status.test.mjs": 100,

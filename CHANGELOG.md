@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Package session rotation with a separate terminal adapter and split the delivery operations tests by domain. Existing vaults can upgrade without changing rotation commands. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.1 in `delivery-operations` 1.48.1 (#1048).
+
 - Split sandbox checks from host browser gates before integration. Compare CI failures against the pinned base so an existing defect cannot hide a new regression. This ships in `release-train-supervisor` 1.30.0 in `delivery-operations` 1.48.0 (#1043).
 
 - Preserve brief links when shipping into monthly folders. Preview automatic rewrites and flag links that need manual repair before dispatch. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.0 alongside `release-train-supervisor` 1.29.0 in `delivery-operations` 1.47.0 (#1042).

@@ -423,6 +423,8 @@ test("candidate checks calibrated fixture registrations without executing test b
   const fourWorkerSuites = [
     "operator-workflow.test.mjs",
     "delivery-operations-briefs.test.mjs",
+    "delivery-operations-env-probe.test.mjs",
+    "delivery-operations-portfolio.test.mjs",
     "delivery-operations.test.mjs",
     "protected-finish.test.mjs",
     "item55-pr-fix-lineage-goal-first.test.mjs",
@@ -2359,6 +2361,7 @@ async function candidateCopy(t) {
   const git = (...args) => execFileSync("git", args, { cwd: repo, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
   for (const file of ["skills", "docs", "scripts", "README.md", "AGENTS.md", ".claude-plugin", "openspec/specs",
     "tests/wiki-bootstrap-installers.test.mjs", "tests/delivery-operations.test.mjs",
+    "tests/delivery-operations-env-probe.test.mjs", "tests/delivery-operations-portfolio.test.mjs",
     "tests/claude-packaging.test.mjs", "tests/well-known-skills.test.mjs", "tests/release-notes.test.mjs",
     "tests/documentation.test.mjs", "tests/review-direct-receipts.test.mjs", "tests/review-direct-runtime.test.mjs"]) {
     await cp(path.join(root, file), path.join(repo, file), { recursive: true });
