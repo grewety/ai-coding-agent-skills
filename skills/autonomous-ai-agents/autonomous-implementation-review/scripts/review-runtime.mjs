@@ -7,9 +7,9 @@ import { verifyHarnessSeal } from "./harness-result.mjs";
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { homedir, userInfo } from "node:os";
-import { extractCostTelemetry, extractTokenTelemetry, installedReviewer, invocation, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
+import { extractCostTelemetry, extractTokenTelemetry, installedReviewer, invocation, packetContent, secondConfig, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
   reviewerMetadataEnvironment, reviewerProvider } from "./review-direct-adapters.mjs";
-import { admitReceipt, classifyNativeOutputError, describeFile, directPacketPrompt, checkPacketInputs, checkStaticAgyPackets, packetIdentity, receiptContext, sanitizeNative } from "./review-direct-receipt.mjs";
+import { admitReceipt, classifyNativeOutputError, describeFile, directPacketPrompt, checkPacketInputs, checkCommandLimit, verifyStaticStages, checkStaticAgyPackets, packetIdentity, receiptContext, sanitizeNative } from "./review-direct-receipt.mjs";
 import { randomUUID } from "node:crypto";
 import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand, unavailableProcess } from "./review-direct-supervisor.mjs";
 import { observeWorktree } from "./review-direct-worktree.mjs";
@@ -168,7 +168,7 @@ async function packetCopyStatus(root, files) {
 }
 
 export async function runDirectPacket({ request, expect, prepared, config, executable, python, exportDirectory,
-  excluded, index, session, prompt, begin, signal, probe = false, deadline, expectedBefore }) {
+  excluded, index, session, prompt, supplement = "", begin, signal, probe = false, deadline, expectedBefore }) {
   const { runtime } = expect;
   const { client, maxBudgetUsd, timeoutMs, tokenAccounting } = config;
   const workspace = probe ? null : request.worker.identity.workspace;
@@ -180,7 +180,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
   const cwd = path.join(scratch, "packet");
   const promptFile = path.join(scratch, "prompt.txt");
   const maxTurns = client === "claude" && config.maxRequests !== undefined ? Math.min(128, config.maxRequests) : undefined;
-  const launch = { schemaVersion: 1, packet: index + 1, ...packetIdentity(prepared, index, session), invocationSha256: null,
+  const launch = { schemaVersion: client === "agy" ? 2 : 1, packet: index + 1, ...packetIdentity(prepared, index, session), invocationSha256: null,
     ...(request.mode === "approach" ? { planningRubric } : {}),
     ...(config.schemaVersion === 4 ? { canonicalCitations: true } : {}),
     ...(maxTurns === undefined ? {} : { maxTurns }),
@@ -208,7 +208,18 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
         await writeClosed(file, bytes, true);
       }
-      const command = invocation({ config, executable, session, prompt, files, cwd, promptFile, environmentRoots, excluded, maxTurns });
+      const command = invocation({ config, executable, session, prompt, files, cwd, promptFile, environmentRoots, excluded, maxTurns, supplement });
+      if (config.tokenLimit) checkCommandLimit(command, config.tokenLimit, config.reviewer, session,
+        maxBudgetUsd, config.proofLevel, files, prompt);
+      if (client === "agy" && expect.secondOpinionRuntime) {
+        const stage = supplement ? 2 : 1;
+        const pin = expect.staticAgyQualifications.find(record => record.stage === stage);
+        const base = packetContent(prompt, files);
+        need(pin.sessions[index] === session && pin.qualification.packets[index] === hash(Buffer.from(base)) &&
+          command.input === JSON.stringify({ event: "user", message: { content: base + supplement } }) + "\n",
+        "Unapproved AgY packet content");
+        launch.promptSha256 = hash(Buffer.from(base + supplement));
+      }
       launch.invocationSha256 = command.fingerprint;
       if (command.attachment) supportFiles.set(promptFile, Buffer.from(command.attachment));
       if (command.home) await mkdir(command.home, { mode: 0o700 });
@@ -301,7 +312,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
       }
     }
     if (tokenAccounting && costTelemetry.state === "present") {
-      costTelemetry = { ...costTelemetry, packet: launch.packet, session: launch.session, attempt: expectedBefore ? "fallback" : "primary" };
+      costTelemetry = { ...costTelemetry, packet: launch.packet, session: launch.session, attempt: supplement ? "secondOpinion" : expectedBefore ? "fallback" : "primary" };
     }
     return { launch, stdout, costTelemetry };
   } finally {
@@ -351,10 +362,23 @@ export function reviewExportPreflight({ prepared, command, request, config, expe
 }
 
 export async function prepareDirectExport({ request, options, expect, hostFile, configurationSha256, exportDirectory,
-  launchRoots, observed, excluded, repositoryRoots, runtimeReadback, policy, config, autoWorkspace, preflight }) {
+  launchRoots, observed, secondObserved, excluded, repositoryRoots, runtimeReadback, policy, config, autoWorkspace, preflight }) {
   const { python } = observed;
   let staticAgy;
-  if (options["static-agy"]) {
+  const stagePaths = [];
+  if (secondObserved && options["static-agy"]) {
+    const { value } = await trustedJson(options["static-agy"], [...excluded, ...repositoryRoots, hostFile], true);
+    need(Array.isArray(value) && value.length > 0 && value.length <= 2, "Expected static AgY stages");
+    runtimeReadback.staticAgyQualifications = [];
+    for (const { settings, ...record } of value) {
+      const selected = [observed, secondObserved][record.stage - 1];
+      need(selected?.runtime.client === "agy", "Static qualification selects a non-AgY stage");
+      const loaded = await trustedJson(settings, launchRoots, true);
+      need(hash(jsonBytes(loaded.value)) === record.qualification?.settingsSha256, "Static AgY settings pin differs");
+      stagePaths[record.stage - 1] = { settings, executable: selected.executable };
+      runtimeReadback.staticAgyQualifications.push(record);
+    }
+  } else if (options["static-agy"]) {
     need(config.client === "agy" && config.proofLevel === "receipt-only",
       "Static AgY packet checks require a pinned receipt-only AgY host");
     const { value } = await trustedJson(options["static-agy"], [...excluded, ...repositoryRoots, hostFile], true);
@@ -367,6 +391,10 @@ export async function prepareDirectExport({ request, options, expect, hostFile, 
   }
   const exportSha256 = await prepareExport(exportDirectory, request, expect.exportSha256, (prepared) => {
     preflight(prepared);
+    // Discovery supplies the runtime and export pins needed for a separate offline approval.
+    const discovery = secondObserved && !options["static-agy"] && !options.admission &&
+      expect.staticAgyQualifications === undefined;
+    if (!discovery) verifyStaticStages(request, { ...expect, ...runtimeReadback }, prepared, stagePaths);
     if (staticAgy) checkStaticAgyPackets({ request, prepared, config, executable: observed.executable,
       settings: staticAgy.settings, qualification: staticAgy.qualification });
   });
@@ -375,12 +403,13 @@ export async function prepareDirectExport({ request, options, expect, hostFile, 
     const prepared = await checkExport(exportDirectory, exportSha256, request);
     const spendContext = { transport: "direct-cli", file: options.admission, policy, request,
       expect: { ...expect, ...runtimeReadback, exportSha256 }, prepared, config,
-      excluded: [...excluded, ...repositoryRoots, hostFile, observed.executable, python],
+      excluded: [...excluded, ...repositoryRoots, hostFile, observed.executable, python, ...(secondObserved ? [secondObserved.executable] : [])],
       extensionFiles: options["operator-key"] && { key: options["operator-key"], sha256: options["operator-key-sha256"],
         record: options["budget-extension"] } };
     const checkEnvironment = (spend) => {
       if (spend.tokenLimits) checkPacketInputs(request, prepared, config, spend.tokenLimits);
       reviewerAuthHome(config, { excluded: [...launchRoots, spend.root] });
+      if (secondObserved) reviewerAuthHome(secondConfig(config), { excluded: [...launchRoots, spend.root] });
     };
     if (options.template) {
       try { await lstat(options.admission); }

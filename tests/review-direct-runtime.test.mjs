@@ -199,8 +199,8 @@ test("native stream entry points share audit and session-bound telemetry checks"
 const supervisorFixture = supervisorScriptPath(fileURLToPath(new URL(
   "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.py", import.meta.url)));
 
-test("qualified static AgY uses literal argv and rejects overlong escaped input", () => {
-  const reviewer = { client: "agy", model: "claude-opus-5-5-medium", timeoutMs: 1000 };
+test("qualified static AgY streams large approved prompts within a fixed argv bound", () => {
+  const reviewer = { client: "agy", model: "claude-opus-5-5-medium", reasoningEffort: "medium", timeoutMs: 1000 };
   const config = { reviewer, proofLevel: "receipt-only" };
   const sessionId = "b11295be-da06-4c28-a353-7a41d71ac3a1";
   const adapter = directAdapter(reviewer, sessionId, undefined, config.proofLevel);
@@ -212,7 +212,22 @@ test("qualified static AgY uses literal argv and rejects overlong escaped input"
     maxCommandLine: 32767 };
   const input = { config, settings, executable, prompt, qualification, platform: "win32" };
   assert.deepEqual(staticAgyArgv(input), ["--model", reviewer.model, "--mode", "plan", "--disable-slash-commands",
-    "--settings", settings, "--print=" + prompt]);
+    "--settings", settings, "--input-format", "stream-json", "--output-format", "stream-json",
+    "--continue=false", "--conversation=", "--effort", "medium"]);
+  const large = prompt + "α".repeat(70000);
+  const largeArgs = staticAgyArgv({ ...input, prompt: large, qualification: {
+    ...qualification, promptSha256: hash(Buffer.from(large)) } });
+  assert.deepEqual(largeArgs, staticAgyArgv(input));
+  const command = invocation({ config, prompt: large, files: new Map(), cwd: "packet", session: sessionId,
+    environmentRootsSha256: "a".repeat(64) });
+  const result = spawnSync(process.execPath, ["-e", 'process.stdout.write(require("fs").readFileSync(0))', "--", ...command.args],
+    { input: command.input, encoding: "utf8", shell: false });
+  assert.equal(result.status, 0);
+  assert.deepEqual(JSON.parse(result.stdout), { event: "user", message: { content: large +
+    "\n\nAssigned files encoded as JSON data:\n[]" } });
+  assert.deepEqual(command.args.slice(command.args.indexOf("--effort"), command.args.indexOf("--effort") + 2), ["--effort", "medium"]);
+  assert.ok(command.args.includes("--continue=false") && command.args.includes("--conversation="));
+  assert.ok(!command.args.includes("--mode") && !command.args.some(arg => arg.startsWith("--print=")));
   assert.throws(() => staticAgyArgv({ ...input, prompt: "different" }), /prompt approval/);
   assert.throws(() => staticAgyArgv({ ...input, qualification: { ...qualification, commandStarted: true } }), /not verified/);
   assert.throws(() => staticAgyArgv({ ...input, qualification: { ...qualification, maxCommandLine: 32 } }),
@@ -230,6 +245,158 @@ test("qualified static AgY uses literal argv and rejects overlong escaped input"
   assert.doesNotThrow(() => check([hash(Buffer.from(packet))]));
   assert.throws(() => check([]), /exact packet inventory/);
   assert.throws(() => check([promptSha256]), /prompt approval/);
+});
+
+test("second opinion host rejects family aliases, unsupported clients and inherited overrides", () => {
+  const host = { schemaVersion: 4, proofLevel: "receipt-only", reviewer: { client: "claude", model: "claude-opus-5-5" } };
+  const pair = secondOpinionReviewer => directReviewHost({ ...host, secondOpinionReviewer });
+  const agy = { client: "agy", model: "gemini-4-carbon-medium" };
+  assert.equal(pair(agy).secondOpinionReviewer.reviewer.model, agy.model);
+  for (const bad of [{ client: "pi", model: "gpt-5" }, { ...agy, model: "claude-opus-5-5-medium" },
+    { ...agy, model: "unknown" }, { ...agy, timeoutMs: 2000 }, { ...agy, authentication: null }]) {
+    assert.throws(() => pair(bad));
+  }
+  assert.throws(() => adapters.checkReviewFamilies(host.reviewer, agy, "google"), /independent/);
+  assert.throws(() => adapters.checkReviewFamilies(host.reviewer, agy, "anthropic"), /independent/);
+});
+
+test("cancellation after primary capture settles an incomplete second opinion", async t => {
+  if (process.platform === "win32") return t.skip("POSIX fixture records stdin");
+  const proofLevel = "receipt-only";
+  const f = await directFixture(t, "paired-ok", { proofLevel });
+  const second = await directFixture(t, "paired-ok", { proofLevel, client: "codex" });
+  f.env.PATH = second.file("bin") + path.delimiter + f.env.PATH;
+  const host = JSON.parse(await readFile(f.file("host.json")));
+  host.secondOpinionReviewer = { client: "codex", model: "gpt-5" };
+  f.request.implementerFamily = "google";
+  const admission = JSON.parse(await readFile(f.file("admission.json")));
+  admission.configurationSha256 = f.expect.configurationSha256 = hash(jsonBytes(host));
+  admission.phaseGrant.requestSha256 = f.expect.requestSha256 = hash(jsonBytes(f.request));
+  admission.nativeQualifications = [null, null];
+  for (const [name, data] of Object.entries({ host, request: f.request, expect: f.expect, admission })) {
+    await writeFile(f.file(name + ".json"), jsonBytes(data));
+  }
+  await prepareFixture(f);
+
+  // Invoke only the review's signal handler at the boundary between the two launches.
+  const prior = new Set(process.listeners("SIGTERM"));
+  const open = fs.promises.open;
+  const hook = t.mock.method(fs.promises, "open", async (file, ...args) => {
+    if (file === path.join(f.output, "raw", "1.jsonl")) {
+      hook.mock.restore();
+      syncBuiltinESMExports();
+      const handlers = process.listeners("SIGTERM").filter(handler => !prior.has(handler));
+      assert.equal(handlers.length, 1);
+      handlers[0]();
+    }
+    return open(file, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const { launch } = await replayFixture(f, "incomplete-packets");
+    assert.equal(launch.settled, true);
+    assert.equal(fs.existsSync(second.file("captured-prompt")), false);
+    const evidence = JSON.parse(await readFile(path.join(f.output, "launch.json")));
+    assert.equal(evidence.launches.length, 1);
+    assert.equal(evidence.launches[0].secondOpinion, undefined);
+    await readFile(path.join(f.output, "result.json"));
+    assert.equal(hash(await readFile(path.join(f.output, "status.json"))), launch.statusSha256);
+    const ledger = path.join(f.file("ledger"), f.request.worker.identity.change);
+    const entry = (await readdir(ledger)).find(name => name.startsWith("settlement-"));
+    assert.equal(JSON.parse(await readFile(path.join(ledger, entry))).statusSha256, launch.statusSha256);
+    assert.ok(!(await readdir(f.file("ledger"))).some(name => name.startsWith(".direct-review-")));
+  } finally {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("Claude and AgY require ordered native proof and derive the approved second prompt", async t => {
+  if (process.platform === "win32") return t.skip("POSIX fixture records stdin");
+  const opts = { proofLevel: "receipt-only", authMode: "native-home" };
+  const f = await directFixture(t, "paired-local-findings", opts);
+  const agy = await directFixture(t, "paired-ok", { ...opts, client: "agy" });
+  f.env.PATH = agy.file("bin") + path.delimiter + f.env.PATH;
+  const read = async name => JSON.parse(await readFile(f.file(name + ".json")));
+  const save = (name, data) => writeFile(f.file(name + ".json"), jsonBytes(data), { mode: 0o600 });
+  const host = await read("host");
+  const authentication = { mode: "native-home", home: agy.file("approved-login") };
+  host.secondOpinionReviewer = { client: "agy", model: "gemini-4-carbon-medium", authentication };
+  const config = adapters.secondConfig(directReviewHost(host));
+  f.request.implementerFamily = "openai";
+  f.expect.requestSha256 = hash(jsonBytes(f.request));
+  const configurationSha256 = f.expect.configurationSha256 = hash(jsonBytes(host));
+  await save("host", host);
+  await save("request", f.request);
+  await save("expect", f.expect);
+  for (const flags of [["--probe-check"], ["--probe", "--expect", f.file("expect.json"), ...f.admissionFlags, ...f.evidenceFlags]]) {
+    assert.match((await runFixture(f, ...flags, ...f.hostFlags)).error, /do not support probes/);
+  }
+  const initial = await prepareFixture(f);
+  const second = initial.secondOpinionRuntime;
+  assert.equal(second.client, "agy");
+  assert.equal(initial.staticAgyQualifications, undefined);
+  const unqualified = await runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags);
+  assert.match(unqualified.error, /static AgY stage inventory/);
+  const blocked = await runFixture(f, "--mode", f.request.mode, ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+  assert.match(blocked.error, /static AgY stage inventory/);
+  assert.equal(fs.existsSync(f.output), false);
+  f.flags = f.flags.map(arg => arg === f.file("export") ? f.file("qualified-export") : arg);
+  const prepared = await buildExport(f.request);
+  const sid = "581c69c2-a53c-4c0d-bf5d-96c3ff80e70c";
+  const prompt = directPacketPrompt(f.request, receipts.receiptContext(f.request, prepared), prepared,
+    0, sid, config.reviewer, config.maxBudgetUsd, opts.proofLevel);
+  const command = invocation({ config, session: sid, prompt, files: receipts.packetBytes(prepared, 0), cwd: "packet" });
+  const historical = invocation({ config, session: sid, prompt, files: receipts.packetBytes(prepared, 0),
+    cwd: "packet", packetVersion: 1 });
+  assert.equal(historical.fingerprint, command.fingerprint);
+  assert.ok(historical.args.includes("--continue=false") && historical.args.includes("--conversation="));
+  const settings = Object.values(command.config)[0];
+  await save("settings", settings);
+  const commandDenial = { reference: "verified-denial", settingsSha256: hash(jsonBytes(settings)),
+    outcome: "denied", commandStarted: false };
+  const pin = { stage: 2, configurationSha256, runtimeSha256: hash(jsonBytes(second)), settings: f.file("settings.json"),
+    qualification: { ...commandDenial, maxCommandLine: 8192,
+      packets: [hash(Buffer.from(JSON.parse(command.input).message.content))] },
+    sessions: [sid], secondOpinionTemplate: receipts.secondOpinionTemplate };
+  await save("static", [pin]);
+  const prep = await runFixture(f, "--prepare", ...f.flags, ...f.hostFlags, "--static-agy", f.file("static.json"));
+  assert.ok(prep.secondOpinionRuntime, JSON.stringify(prep));
+  assert.equal(prep.exportSha256, initial.exportSha256);
+  assert.deepEqual(prep.secondOpinionRuntime, second);
+  Object.assign(f.expect, prep);
+  await save("expect", f.expect);
+  const admission = await read("admission");
+  admission.phaseGrant.requestSha256 = f.expect.requestSha256;
+  admission.configurationSha256 = configurationSha256;
+  const proofs = [prep.runtime, second].map((runtime, index) => ({
+    schemaVersion: 1, kind: "native-reviewer-qualification", reference: "approved-" + index,
+    accountReference: "account-" + index, verified: true, configurationSha256,
+    runtimeSha256: hash(jsonBytes(runtime)), authenticationSha256: hash(jsonBytes(index ? authentication : host.authentication)),
+    proofLevel: opts.proofLevel, ...(index && { commandDenial }) }));
+  for (const wrong of [null, proofs[0], { ...proofs[1], commandDenial: { ...commandDenial, commandStarted: true } },
+    { ...proofs[1], commandDenial: { ...commandDenial, settingsSha256: "0".repeat(64) } }]) {
+    await save("admission", { ...admission, nativeQualifications: [proofs[0], wrong] });
+    const check = await runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags);
+    assert.match(check.error, /qualification|denial/i);
+    assert.equal(fs.existsSync(f.file("captured-prompt")), false);
+  }
+  await save("admission", { ...admission, nativeQualifications: proofs });
+  await replayFixture(f, "complete");
+  const receipt = JSON.parse(await readFile(path.join(f.output, "receipt.json")));
+  const primary = receipt.pairs[0].stages[0].receipt;
+  const { staticAgyQualifications, ...withoutApproval } = f.expect;
+  await save("expect", withoutApproval);
+  const missing = await runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags);
+  assert.match(missing.error, /Second opinion reservation differs|static AgY stage inventory/);
+  await save("expect", f.expect);
+  assert.equal(primary.findings.length, 1);
+  assert.equal(await readFile(agy.file("captured-prompt"), "utf8"),
+    JSON.parse(command.input).message.content + receipts.primarySupplement(primary));
+  for (const patch of [{ secondOpinionTemplate: {} }, { qualification: { ...pin.qualification, packets: ["a".repeat(64)] } }]) {
+    const changed = { ...f.expect, staticAgyQualifications: [{ ...staticAgyQualifications[0], ...patch }] };
+    assert.throws(() => receipts.verifyStaticStages(f.request, changed, prepared));
+  }
 });
 
 const nativeNoFork = process.platform === "darwin";

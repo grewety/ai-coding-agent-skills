@@ -4,7 +4,7 @@ import { chmod, readFile, mkdir, mkdtemp, readdir, rename, rm, writeFile } from 
 import os, { homedir, userInfo } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { readLowTouchPolicy, reviewAuthority, reviewBudget } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
+import { chargedTokens, reviewPacketCount, readLowTouchPolicy, reviewAuthority, reviewBudget } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
 import { checkReviewSpend, claimReviewRun, ledgerIdentity, reviewSpendScope, settleReviewRun, withDirectReviewSettlement, writeReviewAdmission } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { extractCostTelemetry, extractTokenTelemetry } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
 import { deduplicateAttachments, hash, jsonBytes, reviewPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
@@ -74,6 +74,31 @@ test("archive relocation preserves the active entry and rejects a mode change", 
   assert.deepEqual(relocate(), baseTree);
   targetTree.set(archive, { ...entry, mode: "100755" });
   assert.throws(relocate, /changed or omitted a file's bytes or mode/);
+});
+
+test("second opinion reservations retain unreconciled stage charges and reject duplicate sessions", () => {
+  const request = { mode: "candidate", snapshot: { target: "a".repeat(40) }, implementerFamily: "google",
+    worker: { identity: { change: "fixture", attempt: "test" } } };
+  const expect = { schemaVersion: 2, runtime: { model: "claude-opus-5-5" }, secondOpinionRuntime: { model: "gpt-5" } };
+  const budget = { mode: "tokens", maxInvocationTokens: 100, maxRunTokens: 200 };
+  const reserve = () => reviewSpendScope(request, expect, { manifest: { packets: [{}] } },
+    { secondOpinionReviewer: {} }, { phase: "execution", nativeQualifications: [null, null] }, budget);
+  const scope = reserve();
+  assert.equal(scope.upperTokens, 200);
+  assert.equal(scope.invocations, 2);
+  assert.equal(reviewPacketCount(scope), 1);
+  const launch = { packet: 1, session: randomUUID(), secondOpinion: randomUUID() };
+  const usage = { packet: 1, session: launch.secondOpinion, attempt: "secondOpinion", nativeSession: "unique",
+    state: "present", format: "codex-json", sha256: "a".repeat(64), input: 5, output: 4, reasoning: 1 };
+  assert.equal(chargedTokens(scope, [usage], [launch]), 110);
+  assert.throws(() => chargedTokens(scope, [usage, usage], [launch]), /telemetry/);
+  assert.throws(() => chargedTokens(scope, [{ ...usage, attempt: "primary" }], [launch]), /telemetry/);
+  assert.throws(() => chargedTokens(scope, [], [{ ...launch, secondOpinion: launch.session }]), /launch/);
+  assert.throws(() => reviewPacketCount({ ...scope, tokenInvocations: { ...scope.tokenInvocations, fallback: true } }));
+  request.implementerFamily = "xai";
+  assert.notEqual(reserve().scopeSha256, scope.scopeSha256);
+  budget.maxRunTokens = 199;
+  assert.throws(reserve, /run token cap/);
 });
 
 test("reservation caps retain the worst case until verified settlement", () => {
@@ -357,6 +382,16 @@ test("qualification binds concurrency and invocation limits to the exact runtime
   const check = () => preflight.checkConcurrencyQualification({ reviewProtocol: "incremental-v1" }, expect,
     { packetConcurrency: 3 }, qualification);
   assert.doesNotThrow(check);
+  const secondOpinionRuntime = { client: "claude" };
+  const paired = { ...expect, secondOpinionRuntime };
+  const second = { ...qualification, reference: "second", runtimeSha256: hash(jsonBytes(secondOpinionRuntime)) };
+  const checkPair = records => preflight.checkConcurrencyQualification({ reviewProtocol: "incremental-v1" },
+    paired, { packetConcurrency: 3 }, records);
+  assert.doesNotThrow(() => checkPair([qualification, second]));
+  for (const invalid of [qualification, [qualification], [second, qualification], [qualification, qualification],
+    [qualification, { ...second, verified: false }], [qualification, { ...second, packetConcurrency: 2 }]]) {
+    assert.throws(() => checkPair(invalid), /concurrency qualification/);
+  }
   qualification.reference = "rate";
   assert.throws(check, /pinned host or runtime/);
   const limits = { runtimeSha256, maxInputTokens: 8, maxOutputTokens: 2, maxRequests: 1, overheadTokens: 1, tokensPerByte: 1 };

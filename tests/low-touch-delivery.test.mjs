@@ -239,6 +239,8 @@ test("sealed brief continues only a reviewed exact freeze within its scope and b
     briefLedger: { identity: pin, tokens: 900, maxChangeTokens: 1000 } };
   await assert.rejects(claimReviewRun({ ...candidateClaim, scope: { ...scope, invocations: 2, upperTokens: 200,
     tokenInvocations: { packets: [1, 2], fallback: false } } }), /change token cap/);
+  await assert.rejects(claimReviewRun({ ...candidateClaim, scope: { ...scope, invocations: 2, upperTokens: 200,
+    tokenInvocations: { packets: [1], fallback: false, secondOpinion: true } } }), /change token cap/);
   await claimReviewRun(candidateClaim);
   assert.deepEqual(verifyBriefContinuation(tokenArgs), continued);
   await assert.rejects(claimReviewRun({ ...candidateClaim, scope: { ...scope, attempt: "another", target: "e".repeat(40) } }), /change token cap/);

@@ -404,8 +404,30 @@ preparation before spend reservation. Launch still requires its own admission.
 `--prepare --static-agy QUALIFICATION` checks the separately qualified
 read-only AgY transport offline. The private qualification binds the host and
 runtime hashes, a private settings file, denial evidence, an argv length bound
-and one approved prompt digest per packet. Preparation checks the full quoted
-invocation and keeps prompts out of diagnostics.
+and one approved prompt digest per packet. Preparation checks only the quoted executable and fixed arguments against
+the command bound. Approve packet content separately. Use stream-json stdin
+and output with fresh conversations, pinned settings and configured effort.
+Keep prompts out of argv and diagnostics.
+
+For a paired host with AgY, first run `--prepare` without `--static-agy` or
+admission inputs. Retain the export digest and both observed runtimes in
+the expectation. This discovery step grants no launch authority. Use the
+sealed packet inventory and runtime pins to qualify the settings, command
+denial and base prompts offline. Repeat `--prepare --static-agy QUALIFICATION`
+with the same request, pinned expectation and a fresh export directory.
+Use the qualified expectation and matching export for admission, launch
+with `--mode candidate` and offline `--verify`. Missing AgY evidence blocks
+each of these steps.
+
+For two stages supply an ordered JSON array to `--static-agy`, one entry per
+AgY stage. Each adds `stage` (1 or 2) and `sessions` (fresh packet UUIDs) to
+the single-stage settings, host, runtime and qualification record. The first
+primary session matches the request. Bind `qualification.packets` to base
+prompt hashes. Stage 2 adds `secondOpinionTemplate` with version 1,
+delimiter `\n\nPrimary review data:\n` and serializer `jsonBytes`. Retain
+`staticAgyQualifications` from preparation. Before launch verify the final
+content derived from the exact base, delimiter and canonical JSON of
+`primaryReceiptSha256` and ordered `findings`. Recheck input bounds.
 
 Token-budget reviews may use `--admit` in place of `--check`. The offline
 command derives runtime pins, verifies the ledger identity retained at
@@ -428,6 +450,14 @@ Candidate preparation reports `deduplicatedAttachments` in the manifest when an 
 The whole-file export limit is 128 KiB per file and the aggregate export
 limit is 8 MiB. Diff packets, packet feasibility and native replies have
 their own bounds. Preparation and replay verify complete file bytes.
+
+For ordinary receipt-only candidates, pin `secondOpinionReviewer` with
+`client`, `model`, optional `reasoningEffort` and separate `authentication`.
+Inherit timeout and concurrency. Bind verified `implementerFamily` in the
+request and retain `secondOpinionRuntime` alongside the primary runtime.
+All three model families must differ. Reserve two invocations per packet.
+Keep both ordered receipts and every blocker. Do not combine with fallback,
+approach, packet retries, fixes, citation follow-ups or probes.
 
 Use a schema 4 host with `reviewer` settings (client, model, optional
 reasoning effort, timeout and concurrency) for a versioned budget.
@@ -467,10 +497,16 @@ The supported static AgY review route supplies the packet as data and binds
 an explicit `--settings` file with strict permissions, empty allow and ask
 lists, and `command(*)` denied. Use that qualified route for static delta
 reviews. The native job and original-process settlement still apply.
-Versioned AgY admission requires a `nativeQualification.commandDenial`
+Single-stage versioned AgY admission requires a `nativeQualification.commandDenial`
 observation from a separately authorized harmless command attempt under the
 exact runtime and settings. Retain its `reference`, the canonical settings
 `settingsSha256`, `outcome: "denied"` and `commandStarted: false`.
+
+For two-stage admission supply `nativeQualifications` in primary then
+second order. Use null only where no native proof is required. Each proof
+binds its own runtime, account, host, authentication digest and proof level.
+Every AgY stage requires `commandDenial`. List both runtimes in the same
+order under `tokenQualification.runtimes`.
 
 The versioned budget uses `schemaVersion: 2` and `mode: "tokens"` or
 `mode: "unlimited"`. Token mode requires positive safe integer
@@ -564,8 +600,11 @@ requires `concurrencyQualification` in the private admission record, with
 `runtimeSha256`, `packetConcurrency: 3`, `containmentReference`, and
 `rateLimitsReference`. The three references must be distinct. Independently
 qualify containment and rate limits for that host and value, and reserve the
-bounded spend before launch. Lower or legacy settings retain their own pins;
-no integer alone proves qualification.
+bounded spend before launch. For paired hosts at concurrency three,
+`concurrencyQualification` is an ordered array of two such records, primary
+then second, for every protocol. Each must match its own runtime. The
+private admission template can omit derived hashes. Lower concurrency
+uses no such record. Legacy single-stage settings retain their own pins.
 
 
 ### Targeted PR fixes and native probes

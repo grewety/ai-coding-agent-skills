@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.29.6
+version: 1.30.0
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -14,6 +14,8 @@ metadata:
 # OpenSpec Delivery
 
 Use `scripts/detect-agents.mjs` to inspect hosts and `scripts/setup.mjs` for exact external previews and separately confirmed writes. Pilots require independent qualification and run authority. CLI and MCP harnesses use clean standalone detached clones at the committed SHA. Read `workspace.md` for `--openspec-store`.
+
+For a pinned second opinion, budget two reviewer invocations per packet. Require both sealed decisions before accepting the candidate.
 
 Preserve a reviewed committed candidate and truthful post-merge evidence for one change.
 The project explicitly selects this workflow. Installing OpenSpec or this package never selects it.

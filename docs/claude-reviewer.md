@@ -37,7 +37,7 @@ The runner checks the worktree before and after launch and accepts only a strict
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.38.31 from the optional `autonomous-orchestration` 1.28.31 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.39.0 from the optional `autonomous-orchestration` 1.29.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Windows native help probes recheck incomplete Job membership snapshots within
 the existing deadline. Help requires a zero exit and confirmed settlement.
@@ -49,6 +49,8 @@ reports the supervisor outcome, quiescence, exit code and any signal. Captured
 stdout and stderr stay out of the error.
 
 Versioned admission binds the trusted tools and fixed launch roots. Shell PATH reordering preserves admission when it resolves the same tools and roots. Changing the resolved reviewer, supervisor or authentication root still invalidates admission. The repository's integrated token policy allows 20 cumulative packets across planning and candidate reviews. A signed extension can raise a lower held packet allowance within the verified integrated ceiling on the same ledger.
+
+For [two-stage candidate review](openspec-review-configuration.md#optional-second-opinion), qualify Claude and the second reviewer independently. A passing second opinion cannot clear a primary finding.
 
 For static AgY delta review, use the qualified Direct-CLI route. It supplies inline packet data through the native JSONL interface and passes an explicit `--settings` file that denies `command(*)` in strict mode with empty allow and ask lists. This keeps gate execution with the Driver.
 

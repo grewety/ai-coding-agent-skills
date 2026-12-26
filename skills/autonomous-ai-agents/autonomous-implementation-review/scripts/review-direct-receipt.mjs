@@ -3,7 +3,7 @@ export { packetBytes, packetIdentity };
 import path from "node:path";
 import { legacyReviewIdentity } from "./worker-handoff.mjs";
 import { acceptConvergenceReview, convergencePacket } from "./orchestration-core.mjs";
-import { nativeOutputReasons, directAdapter, invocation, staticAgyArgv } from "./review-direct-adapters.mjs";
+import { nativeOutputReasons, directAdapter, invocation, packetContent, secondConfig, verifyAgyCommandDenial, staticAgyArgv } from "./review-direct-adapters.mjs";
 import { digest, equal, fields, hash, jsonBytes, need, parseStrictJson, relative, text, utf8, uuid } from "./review-inputs.mjs";
 import { citationPacket, citationPostimage } from "./review-direct-worktree.mjs";
 import { auditClaudeStream, boundModel, evidenceForReport, jsonl, reviewAnswer, safeReport } from "./review-direct-supervisor.mjs";
@@ -42,17 +42,18 @@ const diagnosticDetailPattern = /^[a-z0-9_/:.-]{1,64}$/;
 const passProcess = (process) => process.quiescent === true && process.code === 0 && process.signal === null && process.outcome === "exit";
 
 export function verifyDirectPacket({ request, context, prepared, index, launch, stdout, runtime, maxBudgetUsd, proofLevel, reference,
-  requireUpstreamProof = false, versioned = false }) {
+  requireUpstreamProof = false, versioned = false, supplement = "", paired = false }) {
   fields(launch, ["schemaVersion", "packet", "session", "runtime", "inventorySha256", "invocationSha256", "backend", "timeoutMs",
     "before", "after", "exportBefore", "exportAfter", "copyBefore", "copyAfter", "process", "diagnostic"],
-  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence", "canonicalCitations", "maxTurns", "planningRubric"]);
+  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence", "canonicalCitations", "maxTurns", "planningRubric", ...(paired && runtime.client === "agy" ? ["promptSha256"] : [])]);
   need(launch.planningRubric === undefined || request.mode === "approach" && launch.planningRubric === planningRubric,
     "Invalid planning rubric");
   need(launch.canonicalCitations === undefined || versioned && launch.canonicalCitations === true, "Invalid citation path policy");
   need(launch.maxTurns === undefined || versioned && runtime.client === "claude" &&
     Number.isSafeInteger(launch.maxTurns) && launch.maxTurns > 0 && launch.maxTurns <= 128, "Invalid Claude turn bound");
   fields(launch.process, ["code", "signal", "outcome", "quiescent"], "Direct-CLI process settlement");
-  need(launch.schemaVersion === 1 && launch.packet === index + 1 && uuid(launch.session) &&
+  const currentAgy = runtime.client === "agy" && launch.schemaVersion === 2;
+  need((currentAgy || launch.schemaVersion === 1 && !(paired && runtime.client === "agy")) && launch.packet === index + 1 && uuid(launch.session) &&
     equal(launch.runtime, runtime) && launch.backend === runtime.supervisor.backend &&
     Number.isSafeInteger(launch.timeoutMs) && launch.timeoutMs >= 1 && launch.timeoutMs <= runtime.timeoutMs &&
     launch.inventorySha256 === packetIdentity(prepared, index, launch.session).inventorySha256 &&
@@ -63,9 +64,12 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   const legacyCitations = launch.canonicalCitations === undefined;
   const prompt = directPacketPrompt(request, context, prepared, index, launch.session, settings, maxBudgetUsd, proofLevel,
     legacyCitations, launch.planningRubric === undefined);
-  const { format, fingerprint } = invocation({ config: { reviewer: settings, maxBudgetUsd, proofLevel,
+  const { format, fingerprint, input } = invocation({ packetVersion: launch.schemaVersion, supplement, config: { reviewer: settings, maxBudgetUsd, proofLevel,
     ...(runtime.authenticationMode ? { authentication: { mode: runtime.authenticationMode } } : {}) }, session: launch.session,
     prompt, files, cwd: "packet", promptFile: "packet-prompt.txt", environmentRootsSha256: runtime.environmentRootsSha256, maxTurns: launch.maxTurns });
+  if (paired && currentAgy && launch.invocationSha256 !== null) {
+    need(launch.promptSha256 === hash(Buffer.from(JSON.parse(input).message.content)), "Changed derived AgY prompt");
+  }
   need(digest(runtime.environmentRootsSha256) && (launch.invocationSha256 === fingerprint ||
     launch.invocationSha256 === null && launch.diagnostic !== null && launch.process.outcome === "not-started"),
   "Retained native reviewer invocation differs");
@@ -263,6 +267,7 @@ export function admitReceipt(request, context, report, index, reference, packet,
       }
     }
     if (warnings.length) return { ...receipt, verdict, warnings,
+      ...(request.implementerFamily && { originalFindings: receipt.findings }),
       findings: receipt.findings.filter((finding) => !warnings.some((warning) => warning.finding === finding)),
       coverageLimitations: [...receipt.coverageLimitations,
         ...warnings.map(({ finding }) => `Unresolved out-of-packet citation in packet ${index + 1}: ${finding.path}:${finding.line}`)] };
@@ -350,7 +355,7 @@ export function legacyReviewStatus(directory, expect, identity, count, outcome, 
   };
 }
 
-export function directReviewArtifacts({ directory, request, expect, launches, schedule, captures, diagnostics,
+export function directReviewArtifacts({ directory, request, expect, pairedReservation, launches, schedule, captures, diagnostics,
   observations, phase, failure, sessions, citations, requestBytes, bound }) {
   const { proofLevel } = expect;
   const complete = phase === "complete";
@@ -363,7 +368,8 @@ export function directReviewArtifacts({ directory, request, expect, launches, sc
   const runtime = directRuntime(expect, request.session, observations);
   const reviewerExecution = mixedReviewerExecution(observations);
   const record = { schemaVersion: 2, transport: "direct-cli", requestSha256: expect.requestSha256,
-    exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256, ...proof, launches, schedule, captures };
+    exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256, ...proof, launches, schedule, captures,
+    ...(expect.secondOpinionRuntime && { pairedReservation }) };
   const files = { "launch.json": jsonBytes(record),
     "stdout.jsonl": Buffer.concat(captures.map(jsonBytes)), "stderr.log": Buffer.concat(diagnostics.map(jsonBytes)) };
   const describe = (name, bytes) => describeFile(directory, name, bytes);
@@ -373,6 +379,9 @@ export function directReviewArtifacts({ directory, request, expect, launches, sc
   if (phase === "complete" && request.mode === "candidate") {
     files["native.txt"] = native;
     files["receipt.json"] = jsonBytes({ coverage, ...proof, packets: observations.map((item) => item.receipt),
+      ...(expect.secondOpinionRuntime && { schemaVersion: 2, candidate: request.snapshot.target,
+        exportSha256: expect.exportSha256, requestSha256: expect.requestSha256,
+        scopeSha256: pairedReservation.scopeSha256, implementerFamily: request.implementerFamily, pairs: observations.map(item => item.pair) }),
       ...(expect.fallbackRuntime ? { reviewers: observations.map((item) => item.reviewer) } : {}) });
     const review = observations.map(({ receipt, coverage: packetCoverage }) => packetCoverage === "whole-file" || proofLevel === "receipt-only" ? receipt :
       { ...receipt, coverageLimitations: [...receipt.coverageLimitations, "Receipt-only packet has no independent whole-file coverage"] });
@@ -407,46 +416,124 @@ export function directReviewArtifacts({ directory, request, expect, launches, sc
   return { coverage, proof, runtime, reviewerExecution, handoff, approach, result, files, status };
 }
 
+export const secondOpinionTemplate = Object.freeze({
+  version: 1, delimiter: "\n\nPrimary review data:\n", serializer: "jsonBytes",
+});
+
+export function primarySupplement(receipt) {
+  return secondOpinionTemplate.delimiter + utf8(jsonBytes({
+    primaryReceiptSha256: hash(jsonBytes(receipt)), findings: receipt.originalFindings ?? receipt.findings,
+  }));
+}
+
+export function mergePacketReviews(index, primary, second, launch, expect) {
+  const stages = [primary, second].map(({ receipt }, ordinal) => ({
+    stage: ordinal + 1, session: ordinal ? launch.secondOpinion.session : launch.session,
+    runtime: ordinal ? expect.secondOpinionRuntime : expect.runtime,
+    receiptSha256: hash(jsonBytes(receipt)), receipt,
+  }));
+  const findings = stages.flatMap(({ receipt, stage }) => (receipt.originalFindings ?? receipt.findings).map((finding, i) =>
+    ({ packet: index + 1, stage, ordinal: i + 1, finding })));
+  const warnings = stages.flatMap(({ receipt }) => receipt.warnings ?? []);
+  const merged = {
+    target: primary.receipt.target, packet: index + 1,
+    verdict: stages.some(stage => stage.receipt.verdict === "Verdict: Findings") ? "Verdict: Findings" : clean,
+    findings: stages.flatMap(stage => stage.receipt.findings),
+    coverageLimitations: stages.flatMap(stage => stage.receipt.coverageLimitations),
+    ...(warnings.length && { warnings }),
+  };
+  return {
+    ...primary, receipt: merged,
+    report: primary.report.trimEnd() + "\n\n" + second.report,
+    pair: { packet: index + 1, stages, findings },
+  };
+}
+
 export function checkPacketInputs(request, prepared, config, limits) {
   const context = receiptContext(request, prepared);
   const { maxBudgetUsd, proofLevel, reviewer: primary, fallbackReviewer } = config;
   const { session } = request;
-  const reviewers = [primary, ...(fallbackReviewer ? [{ ...primary, ...fallbackReviewer }] : [])];
+  const reviewers = [primary];
+  if (config.secondOpinionReviewer) reviewers.push(config.secondOpinionReviewer.reviewer);
+  if (fallbackReviewer) reviewers.push({ ...primary, ...fallbackReviewer });
   for (const [ordinal, reviewer] of reviewers.entries()) {
-    const options = { ...config, ...reviewer, reviewer };
+    const options = ordinal && config.secondOpinionReviewer ? secondConfig(config) : { ...config, ...reviewer, reviewer };
     for (const [index] of prepared.manifest.packets.entries()) {
       const prompt = directPacketPrompt(request, context, prepared, index, session, reviewer, maxBudgetUsd, proofLevel);
       const files = packetBytes(prepared, index);
       const command = invocation({ config: options, session, prompt, files, cwd: "packet", promptFile: "packet-prompt.txt" });
       if (!limits) continue;
-      const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limits[ordinal];
-      const input = command.input || (command.attachment ? command.attachment + "Review the supplied packet and follow its output contract." : prompt);
-      const claudeRead = reviewer.client === "claude" && proofLevel !== "receipt-only";
-      const argumentRead = directAdapter(reviewer, session, maxBudgetUsd, proofLevel).transport === "argument";
-      const fileBytes = argumentRead ? Buffer.byteLength(JSON.stringify([...files].map(([name, bytes]) =>
-        [name, utf8(bytes)]))) : 0;
-      // Prior requests can each read the packet in parallel. The last request
-      // can carry every prior Read result and the earlier assistant output.
-      const priorTurns = claudeRead ? Math.min(128, maxRequests) - 1 : 0;
-      const readContext = claudeRead ? priorTurns * (claudeReadTurnBytes(files) * tokensPerByte + maxOutputTokens) : 0;
-      const required = overheadTokens + (Buffer.byteLength(input) + fileBytes) * tokensPerByte + readContext;
-      need(Number.isSafeInteger(required) && required <= maxInputTokens, "Packet input exceeds the qualified invocation token cap");
-      need(!claudeRead || files.size === 0 || priorTurns >= 1, "Qualified invocation token cap allows no Read round trip");
+      checkCommandLimit(command, limits[ordinal], reviewer, session, maxBudgetUsd, proofLevel, files, prompt);
     }
   }
 }
 
-export function checkStaticAgyPackets({ request, prepared, config, executable, settings, qualification }) {
+export function checkCommandLimit(command, limit, reviewer, session, maxBudgetUsd, proofLevel, files, prompt) {
+  const { maxInputTokens, maxOutputTokens, maxRequests, overheadTokens, tokensPerByte } = limit;
+  const input = command.input || (command.attachment ? command.attachment + "Review the supplied packet and follow its output contract." : prompt);
+  const claudeRead = reviewer.client === "claude" && proofLevel !== "receipt-only";
+  const argumentRead = directAdapter(reviewer, session, maxBudgetUsd, proofLevel).transport === "argument";
+  const fileBytes = argumentRead ? Buffer.byteLength(JSON.stringify([...files].map(([name, bytes]) =>
+    [name, utf8(bytes)]))) : 0;
+  // Prior requests can each read the packet in parallel. The last request
+  // can carry every prior Read result and the earlier assistant output.
+  const priorTurns = claudeRead ? Math.min(128, maxRequests) - 1 : 0;
+  const readContext = claudeRead ? priorTurns * (claudeReadTurnBytes(files) * tokensPerByte + maxOutputTokens) : 0;
+  const required = overheadTokens + (Buffer.byteLength(input) + fileBytes) * tokensPerByte + readContext;
+  need(Number.isSafeInteger(required) && required <= maxInputTokens, "Packet input exceeds the qualified invocation token cap");
+  need(!claudeRead || files.size === 0 || priorTurns >= 1, "Qualified invocation token cap allows no Read round trip");
+}
+
+export function verifyStaticStages(request, expect, prepared, paths = []) {
+  const { runtime, secondOpinionRuntime, staticAgyQualifications: records } = expect;
+  if (!secondOpinionRuntime) return;
+  const stages = [runtime, secondOpinionRuntime];
+  const count = stages.filter(item => item.client === "agy").length;
+  need(!count ? records === undefined : Array.isArray(records) && records.length === count,
+    "Expected exact static AgY stage inventory");
+  const sessions = new Set([request.worker.identity.implementerSession, request.worker.authority.authorSession,
+    request.worker.authority.orchestrator]);
+  let ordinal = 0;
+  for (const [index, stage] of stages.entries()) {
+    if (stage.client !== "agy") continue;
+    const record = records[ordinal++];
+    fields(record, ["stage", "configurationSha256", "runtimeSha256", "qualification", "sessions",
+      ...(index ? ["secondOpinionTemplate"] : [])], "static AgY stage");
+    need(record.stage === index + 1 && record.configurationSha256 === expect.configurationSha256 &&
+      record.runtimeSha256 === hash(jsonBytes(stage)) && (!index || equal(record.secondOpinionTemplate, secondOpinionTemplate)),
+    "Static AgY stage or template differs");
+    need(Array.isArray(record.sessions) && record.sessions.length === prepared.manifest.packets.length,
+      "Missing static AgY packet sessions");
+    for (const [packet, session] of record.sessions.entries()) {
+      need(uuid(session) && !sessions.has(session) && (session === request.session) === (!index && !packet),
+        "Invalid static AgY session");
+      sessions.add(session);
+    }
+    const { client, model, reasoningEffort, timeoutMs, packetConcurrency } = stage;
+    const config = { reviewer: { client, model, timeoutMs, packetConcurrency,
+      ...(reasoningEffort && { reasoningEffort }) }, proofLevel: expect.proofLevel,
+      authentication: stage.authenticationMode && { mode: stage.authenticationMode } };
+    checkStaticAgyPackets({ request, prepared, config, sessions: record.sessions,
+      qualification: record.qualification, offline: !paths[index], ...paths[index] });
+  }
+}
+
+export function checkStaticAgyPackets({ request, prepared, config, executable, settings, qualification, sessions, offline = false }) {
   const context = receiptContext(request, prepared);
   const { packets, ...denial } = qualification;
   need(Array.isArray(packets) && packets.length === prepared.manifest.packets.length,
     "Static AgY qualification does not cover the exact packet inventory");
   for (const [index, packet] of packets.entries()) {
-    const instructions = directPacketPrompt(request, context, prepared, index, request.session,
+    const instructions = directPacketPrompt(request, context, prepared, index, sessions?.[index] ?? request.session,
       config.reviewer, config.maxBudgetUsd, config.proofLevel);
-    const prompt = instructions + "\n\nAssigned files encoded as JSON data:\n" +
-      JSON.stringify([...packetBytes(prepared, index)].map(([name, bytes]) => ({ name, text: utf8(bytes) })));
-    staticAgyArgv({ config, executable, settings, prompt, qualification: { ...denial, promptSha256: packet } });
+    const prompt = packetContent(instructions, packetBytes(prepared, index));
+    if (!offline) staticAgyArgv({ config, executable, settings, prompt, qualification: { ...denial, promptSha256: packet } });
+    else {
+      const { maxCommandLine, ...proof } = denial;
+      need(Number.isSafeInteger(maxCommandLine) && maxCommandLine > 0 && hash(Buffer.from(prompt)) === packet,
+        "Static AgY prompt approval differs");
+      verifyAgyCommandDenial(config, proof);
+    }
   }
 }
 

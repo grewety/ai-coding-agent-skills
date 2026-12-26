@@ -10,7 +10,7 @@ import path from "node:path";
 import { createPublicKey, randomUUID, verify } from "node:crypto";
 export { createReviewValidation } from "./orchestration-core.mjs";
 import { chargedTokens, reviewAuthority, reviewPacketCount, reviewPacketLimit, usdMicros } from "./low-touch-policy.mjs";
-import { collectFallbackSession } from "./review-direct-adapters.mjs";
+import { checkReviewFamilies, collectFallbackSession } from "./review-direct-adapters.mjs";
 export { pinnedFallbackRuntime, directRuntime, mixedReviewerExecution, collectFallbackSession,
   createDirectPacket, createRuntimeSettingsValidator, createDirectInputLoader } from "./review-direct-adapters.mjs";
 
@@ -439,17 +439,26 @@ const separateGrant = (admission, reference) =>
   ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference].includes(reference);
 
 export function checkConcurrencyQualification(request, expect, config, qualification, admission = {}) {
-  if (request.reviewProtocol !== "incremental-v1" || config.packetConcurrency < 3) {
+  const paired = Boolean(expect.secondOpinionRuntime);
+  if ((!paired && request.reviewProtocol !== "incremental-v1") || config.packetConcurrency < 3) {
     need(qualification === undefined, "Unexpected concurrency qualification");
     return;
   }
+  if (paired) {
+    need(Array.isArray(qualification) && qualification.length === 2, "Expected two ordered concurrency qualifications");
+    checkConcurrencyPin(qualification[0], expect.configurationSha256, expect.runtime, config, admission);
+    checkConcurrencyPin(qualification[1], expect.configurationSha256, expect.secondOpinionRuntime, config, admission);
+  } else checkConcurrencyPin(qualification, expect.configurationSha256, expect.runtime, config, admission);
+}
+
+function checkConcurrencyPin(qualification, configurationSha256, runtime, config, admission) {
   fields(qualification, ["schemaVersion", "kind", "verified", "reference", "configurationSha256", "runtimeSha256",
     "packetConcurrency", "containmentReference", "rateLimitsReference"], "review concurrency qualification");
   const references = [qualification.reference, qualification.containmentReference, qualification.rateLimitsReference];
   need(qualification.schemaVersion === 1 && qualification.kind === "review-concurrency-qualification" &&
     qualification.verified === true && references.every(text) && new Set(references).size === 3 &&
     separateGrant(admission, qualification.reference) &&
-    qualification.configurationSha256 === expect.configurationSha256 && qualification.runtimeSha256 === hash(jsonBytes(expect.runtime)) &&
+    qualification.configurationSha256 === configurationSha256 && qualification.runtimeSha256 === hash(jsonBytes(runtime)) &&
     qualification.packetConcurrency === config.packetConcurrency, "Review concurrency qualification differs from the pinned host or runtime");
 }
 
@@ -461,7 +470,7 @@ export function qualifiedTokenLimits(admission, expect, budget) {
   const qualification = admission.tokenQualification;
   fields(qualification, ["schemaVersion", "kind", "reference", "enforcementReference", "verified",
     "configurationSha256", "runtimes"], "token runtime qualification");
-  const runtime = [expect.runtime, ...(expect.fallbackRuntime ? [expect.fallbackRuntime] : [])];
+  const runtime = [expect.runtime, expect.fallbackRuntime, expect.secondOpinionRuntime].filter(Boolean);
   need(qualification.schemaVersion === 1 && qualification.kind === "bounded-review-tokens" &&
     qualification.verified === true && text(qualification.reference) && text(qualification.enforcementReference) &&
     separateGrant(admission, qualification.reference) &&
@@ -517,6 +526,15 @@ export function checkedHostConfig(request, expect, policy, versioned, hostConfig
     "Host review proof level differs from the integrated parent");
   need(versioned === (hostConfig.schemaVersion === 4), "Host accounting differs from the selected review policy");
   const config = { ...hostConfig, proofLevel };
+  need(Boolean(config.secondOpinionReviewer) === Boolean(request.implementerFamily),
+    "Second opinion requires a pinned implementer family and reviewer");
+  if (config.secondOpinionReviewer) {
+    const { reviewer } = config.secondOpinionReviewer;
+    need(proofLevel === "receipt-only" && (!expect.runtime ||
+      equal(settingsFromRuntime(expect.secondOpinionRuntime, proofLevel), reviewer)),
+    "Second opinion runtime differs from independent expectation");
+    checkReviewFamilies(config.reviewer, reviewer, request.implementerFamily);
+  }
   need(!config.fallbackReviewer || policy.fallbackAllowed, "Integrated policy has not adopted reviewer fallback");
   need(proofLevel === "receipt-only" || config.client === "claude",
     "Selected reviewer cannot provide structured whole-file reads");
@@ -531,7 +549,7 @@ const optional = (key, value) => value ? { [key]: value } : {};
 export const workerSessions = ({ identity, authority }) => [identity.implementerSession, authority.authorSession, authority.orchestrator];
 const nativeSessionIds = (observations) => observations.flatMap(({ nativeSession }) => nativeSession ? [nativeSession] : []);
 
-export async function replayDirectPackets({ request, expect, prepared, launches, schedule, retry, localParent, readCapture, directPacket }) {
+export async function replayDirectPackets({ request, expect, prepared, launches, schedule, retry, localParent, readCapture, directPacket, primarySupplement, mergePacketReviews }) {
   const packetNumbers = retry ? request.packetRetry.packets : null;
   const sessions = [];
   const priorSessions = retry?.verified.sessions ?? [];
@@ -551,7 +569,34 @@ export async function replayDirectPackets({ request, expect, prepared, launches,
     "Reused Direct-CLI reviewer session");
     sessions.push(launch.session);
     collectFallbackSession(launch, sessions, priorSessions, nativeSessions, request);
-    const reviewed = directPacket(retry?.prior ?? request, expect, prepared, index, launch, stdout);
+    const { secondOpinion, ...primary } = launch;
+    need(expect.secondOpinionRuntime || secondOpinion === undefined, "Unexpected second review");
+    let reviewed = directPacket(retry?.prior ?? request, expect, prepared, index, primary, stdout);
+    const capture = { packet: index + 1, sha256: hash(stdout), bytes: stdout.length };
+    if (expect.secondOpinionRuntime) {
+      for (const record of expect.staticAgyQualifications ?? []) {
+        const item = record.stage === 1 ? primary : secondOpinion;
+        if (item) need(record.sessions[index] === item.session, "Approved AgY packet session differs");
+      }
+      if (secondOpinion) {
+        const { session } = secondOpinion;
+        need(!reviewed.failure && !primary.fallback && !secondOpinion.fallback &&
+          !sessions.includes(session) && !reservedSessions.includes(session) &&
+          !nativeSessions.has(session) && session !== reviewed.nativeSession, "Invalid second opinion sequence");
+        sessions.push(session);
+        const out = await readCapture(ordinal, true);
+        capture.secondOpinion = { sha256: hash(out), bytes: out.length };
+        const next = directPacket(request, { ...expect, runtime: expect.secondOpinionRuntime },
+          prepared, index, secondOpinion, out, primarySupplement(reviewed.receipt));
+        if (!next.failure) need(equal(primary.after, secondOpinion.before), "Invalid second opinion sequence");
+        if (next.nativeSession) {
+          need(next.nativeSession !== reviewed.nativeSession && !nativeSessions.has(next.nativeSession) &&
+            !reservedSessions.includes(next.nativeSession), "Reused second opinion session");
+          nativeSessions.add(next.nativeSession);
+        }
+        reviewed = next.failure ? next : mergePacketReviews(index, reviewed, next, launch, expect);
+      } else if (!reviewed.failure) reviewed = { failure: "incomplete-packets" };
+    }
     if (!reviewed.failure) {
       need(equal(launch.before, launches[0].before), "Worktree drifted between reviewer packets");
       need(!reviewed.nativeSession || !nativeSessions.has(reviewed.nativeSession) &&
@@ -559,7 +604,7 @@ export async function replayDirectPackets({ request, expect, prepared, launches,
       if (reviewed.nativeSession) nativeSessions.add(reviewed.nativeSession);
     }
     replacements.push(reviewed);
-    captures.push({ packet: index + 1, sha256: hash(stdout), bytes: stdout.length });
+    captures.push(capture);
     if (reviewed.failure) diagnostics.push({ packet: index + 1, classification: reviewed.failure,
       ...optional("reason", reviewed.reason), ...optional("detail", reviewed.detail) });
   }

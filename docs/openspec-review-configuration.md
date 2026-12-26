@@ -1,5 +1,26 @@
 # OpenSpec review and finish configuration
 
+## Optional second opinion
+
+A receipt-only candidate host can pin a `secondOpinionReviewer`. For example,
+an OpenAI implementer can use a Claude primary and an AgY second reviewer
+with a Google model. The additional object requires `client` and `model`.
+It accepts optional `reasoningEffort` and its own `authentication`. Timeout,
+packet concurrency and proof level are shared. Credentials are separate.
+Pin the verified `implementerFamily` in the candidate request. Keep
+`secondOpinionRuntime` with the primary expectation. Unknown or repeated
+families block admission. Omit fallback. Approach reviews, probes, packet
+retries, fixes and citation follow-ups require a single-stage host.
+
+For N packets reserve 2N invocations on the same ledger. Supply two ordered
+`nativeQualifications` slots. Use null only for an unneeded proof. Bind each
+proof to the exact runtime, account, host, proof level and `authenticationSha256`
+of the canonical authentication object or null. Each AgY stage needs verified
+command denial and [static preparation](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#direct-cli-candidate-and-approach-review).
+The second reviewer receives identical packet bytes plus the verified first
+findings. Offline replay verifies both sessions and preserves blockers from
+either reviewer.
+
 See [external AI roles and backend setup](configurable-backends.md) for explicit role settings and route dispositions.
 
 Read the [workflow](openspec-workflow.md) for authorization and the
@@ -38,7 +59,7 @@ plans frozen under the adopting commit.
 `tokens` requires positive safe integers for `maxInvocationTokens`,
 `maxRunTokens` and `maxChangeTokens`, in ascending order. The host operator
 declares a conservative token bound for each native invocation. Admission
-reserves that amount for every possible invocation, including a configured
+reserves that amount for every possible invocation, including a second opinion or configured
 fallback, before reviewer contact. The ledger counts the result against the
 run and change ceilings. Verified Codex or Claude terminal usage may reduce
 the reservation. Codex cached input is included in input and reasoning
@@ -109,8 +130,8 @@ Token-mode admission requires an independently verified `tokenQualification`
 in the private schema-2 admission. Use `schemaVersion: 1`,
 `kind: "bounded-review-tokens"`, `verified: true`, an independent
 `reference`, an `enforcementReference` and the matching
-`configurationSha256`. List the primary and any fallback in order in
-`runtimes`. Each entry binds `runtimeSha256` to the canonical runtime
+`configurationSha256`. List the primary followed by the second opinion or any configured fallback in
+`tokenQualification.runtimes`. Each entry binds `runtimeSha256` to the canonical runtime
 JSON and declares the enforced `maxInputTokens`, `maxOutputTokens`,
 `maxRequests`, tokenizer upper bound `tokensPerByte`, and
 `overheadTokens` for system and transport framing. Request and output
@@ -212,7 +233,7 @@ packet feasibility. Claude reserves ten of 128 native turns. The standalone
 `--mode ... --host-config HOST --admission ADMISSION` claims a durable
 reservation before the first provider contact. Direct-CLI reserves the
 sum of the authorized per-session bounds for every packet, including both
-primary and fallback invocations when fallback is configured. Under versioned
+invocations for second opinions or configured fallback. Under versioned
 review budgets, the packet cap counts each reserved packet once per run.
 For a single-model run with an independently supported USD 2.50 bound, six
 sessions reserve USD 15.00;

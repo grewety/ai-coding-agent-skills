@@ -8,11 +8,11 @@ import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promis
 import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, text } from "./review-inputs.mjs";
 import { reviewAuthority, reviewPacketCount, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
 import { reservationFields, sameScope, validReservation, verifyGrant, withinPacketAllowance, samePhase, tokenCharge, unused,
-  checkReservationCaps, reviewSpendScope } from "./review-schemas.mjs";
+  checkReservationCaps, qualificationDigests, reviewSpendScope } from "./review-schemas.mjs";
 export { reviewSpendScope };
 import { checkConcurrencyQualification, qualifiedTokenLimits } from "./review-preflight.mjs";
 export { checkConcurrencyQualification } from "./review-preflight.mjs";
-import { verifyAgyCommandDenial } from "./review-direct-adapters.mjs";
+import { secondConfig, verifyAgyCommandDenial } from "./review-direct-adapters.mjs";
 import { extensionCaps, legacySettlement, plannedReviewCost, publishPreparedAdmission, timestamp, trustedJson, validateSettlement, verifyExtension } from "./review-preflight.mjs";
 import { readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 export { tokenLaunchIdentity } from "./review-direct-adapters.mjs";
@@ -391,12 +391,44 @@ export async function checkReviewSpend({ file, excluded, ...context }) {
   return verifyReviewSpend(admission, { ...context, file, excluded });
 }
 
+export function verifyNativeQualifications(config, expect, admission) {
+  const { phaseGrant: grant, explicitGrant, nativeQualification, nativeQualifications } = admission;
+  const paired = Boolean(config.secondOpinionReviewer);
+  need(paired ? nativeQualification === undefined && Array.isArray(nativeQualifications) &&
+    nativeQualifications.length === 2 && expect.secondOpinionRuntime : nativeQualifications === undefined,
+  "Invalid ordered native qualifications");
+  const stages = paired ? [config, secondConfig(config)] : [config];
+  for (const [index, stage] of stages.entries()) {
+    const runtime = index ? expect.secondOpinionRuntime : expect.runtime;
+    const qualification = paired ? nativeQualifications[index] : nativeQualification;
+    const staticAgy = (paired || stage.schemaVersion === 4) && stage.client === "agy";
+    const requiresQualification = expect.schemaVersion === 2 && (staticAgy || stage.authentication ||
+      stage.client === "grok" && stage.proofLevel === "receipt-only" && stage.packetConcurrency > 1);
+    if (paired && !requiresQualification) need(qualification === null, "Unexpected native qualification");
+    if (requiresQualification || (paired ? qualification !== null : qualification !== undefined)) {
+      fields(qualification, ["schemaVersion", "kind", "reference", "accountReference", "verified",
+        "runtimeSha256", "configurationSha256", "proofLevel", ...(paired ? ["authenticationSha256"] : []), ...(staticAgy ? ["commandDenial"] : [])],
+      "private native reviewer qualification");
+      const { schemaVersion, kind, verified, reference, accountReference,
+        runtimeSha256, configurationSha256, proofLevel } = qualification;
+      need(schemaVersion === 1 && kind === "native-reviewer-qualification" &&
+        verified === true && text(reference) && text(accountReference) &&
+        reference !== grant?.reference && reference !== explicitGrant?.reference &&
+        runtimeSha256 === jsonHash(runtime) && configurationSha256 === expect.configurationSha256 &&
+        (!paired || qualification.authenticationSha256 === jsonHash(stage.authentication ?? null)) &&
+        proofLevel === (expect.proofLevel ?? "whole-file-read"),
+      "Native reviewer qualification differs from the exact host, runtime, account or proof level");
+      if (staticAgy) verifyAgyCommandDenial(stage, qualification.commandDenial);
+    }
+  }
+}
+
 async function verifyReviewSpend(admission, { file, policy, request, expect, prepared, config, excluded, extensionFiles, transport }) {
   const standalone = request.standalone === true;
   fields(admission, ["schemaVersion", "configurationSha256", "ledger", "phase", ...(standalone ? [] : ["phaseGrant"])],
-    "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "recovery", "nativeQualification", "concurrencyQualification", "budget", "tokenQualification"]);
+    "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "recovery", "nativeQualification", "nativeQualifications", "concurrencyQualification", "budget", "tokenQualification"]);
   const { phase, ledger, phaseGrant: grant, explicitGrant, retryGrant, recovery,
-    nativeQualification: qualification, configurationSha256: hostPin } = admission;
+    configurationSha256: hostPin } = admission;
   const { mode, worker: { identity: { plan, planDigest }, authority: workerAuthority } } = request;
   need(admission.schemaVersion === (policy?.budget || standalone ? 2 : 1) && digest(hostPin) &&
     hostPin === expect.configurationSha256, "Trusted host.json configuration pin mismatch");
@@ -404,23 +436,7 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
     "Review purpose differs from its authorized phase");
   checkConcurrencyQualification(request, expect, config, admission.concurrencyQualification, admission);
   await protectedLedger(ledger, excluded);
-  const staticAgy = config.schemaVersion === 4 && config.client === "agy";
-  const requiresQualification = expect.schemaVersion === 2 && (staticAgy || config.authentication ||
-    config.client === "grok" && config.proofLevel === "receipt-only" && config.packetConcurrency > 1);
-  if (requiresQualification || qualification !== undefined) {
-    fields(qualification, ["schemaVersion", "kind", "reference", "accountReference", "verified",
-      "runtimeSha256", "configurationSha256", "proofLevel", ...(staticAgy ? ["commandDenial"] : [])],
-    "private native reviewer qualification");
-    const { schemaVersion, kind, verified, reference, accountReference,
-      runtimeSha256, configurationSha256, proofLevel } = qualification;
-    need(schemaVersion === 1 && kind === "native-reviewer-qualification" &&
-      verified === true && text(reference) && text(accountReference) &&
-      reference !== grant?.reference && reference !== explicitGrant?.reference &&
-      runtimeSha256 === jsonHash(expect.runtime) && configurationSha256 === expect.configurationSha256 &&
-      proofLevel === (expect.proofLevel ?? "whole-file-read"),
-    "Native reviewer qualification differs from the exact host, runtime, account or proof level");
-    if (staticAgy) verifyAgyCommandDenial(config, qualification.commandDenial);
-  }
+  verifyNativeQualifications(config, expect, admission);
   const authority = reviewAuthority(standalone ? null : policy, admission);
   const { budget } = authority;
   need(!standalone || budget && phase === "execution",
@@ -475,6 +491,8 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   }
   need(withinPacketAllowance(packetPolicy, packetCount), "Review packet cap exceeded");
   return { root: ledger, excluded, scope, policy: authority, explicitGrant, retryGrant, recovery,
+    ...(config.secondOpinionReviewer && { pairedReservation: { scopeSha256: scope.scopeSha256,
+      qualifications: qualificationDigests(admission), ...(identityPin && { identityPin, budget }) } }),
     correctionCleared: mode === "approach" && request.snapshot?.correction === null,
     extension, tokenLimits, identityPin, briefLedger, ledgerIdentity: identity ?? identityPin };
 }
@@ -498,14 +516,29 @@ export async function writeReviewAdmission({ template, costControl, ...context }
   const { runtime, fallbackRuntime } = expect;
   const runtimes = [runtime];
   if (fallbackRuntime) runtimes.push(fallbackRuntime);
+  if (expect.secondOpinionRuntime) runtimes.push(expect.secondOpinionRuntime);
   const limits = value.tokenQualification?.runtimes;
   need(Array.isArray(limits) && limits.length === runtimes.length,
     "Admission token limits do not cover the pinned runtimes");
   const bindRuntime = (record, runtime) => bind(record, "runtimeSha256", jsonHash(runtime));
   admission.tokenQualification = { ...value.tokenQualification,
     runtimes: runtimes.map((runtime, index) => bindRuntime(limits[index], runtime)) };
-  for (const field of ["nativeQualification", "concurrencyQualification"]) {
-    if (value[field] !== undefined) admission[field] = bindRuntime(value[field], runtime);
+  if (expect.secondOpinionRuntime) {
+    need(Array.isArray(value.nativeQualifications) && value.nativeQualifications.length === 2,
+      "Missing ordered native qualifications");
+    const stages = [context.config, secondConfig(context.config)];
+    admission.nativeQualifications = value.nativeQualifications.map((record, index) => record === null ? null :
+      bind(bind(bindRuntime(record, runtimes[index]), "configurationSha256", expect.configurationSha256),
+        "authenticationSha256", jsonHash(stages[index].authentication ?? null)));
+  }
+  if (value.nativeQualification !== undefined) admission.nativeQualification = bindRuntime(value.nativeQualification, runtime);
+  const concurrency = value.concurrencyQualification;
+  if (concurrency !== undefined) {
+    if (expect.secondOpinionRuntime) {
+      need(Array.isArray(concurrency) && concurrency.length === 2, "Expected two ordered concurrency qualifications");
+      admission.concurrencyQualification = concurrency.map((record, index) =>
+        bind(bindRuntime(record, runtimes[index]), "configurationSha256", expect.configurationSha256));
+    } else admission.concurrencyQualification = bindRuntime(concurrency, runtime);
   }
   const ledgerExcluded = [...excluded, file, template, ...(costControl ? [costControl] : [])];
   const spend = await verifyReviewSpend(admission, { ...context, excluded: ledgerExcluded });
