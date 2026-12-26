@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readFileSync, promises as fsPromises } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { privatePath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import path from "node:path";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
@@ -368,6 +369,26 @@ test("offline admission verifies the retained phase ledger and awaits environmen
   assert.equal(JSON.parse(await readFile(base.file)).phaseGrant.ledgerIdentity, pin);
   assert.deepEqual(await readdir(ledger), []);
   await rename(base.file, file("retained-admission.json"));
+
+  const second = { client: "codex" };
+  const paired = { ...base, request: { ...base.request, implementerFamily: "google", reviewProtocol: "incremental-v1" },
+    expect: { ...expect, runtime: { client: "claude" }, secondOpinionRuntime: second },
+    config: { ...base.config, packetConcurrency: 3, secondOpinionReviewer: { reviewer: second } } };
+  const concurrencyQualification = ["primary", "second"].map(reference => ({
+    schemaVersion: 1, kind: "review-concurrency-qualification", verified: true, reference,
+    packetConcurrency: 3, containmentReference: "containment", rateLimitsReference: "rate" }));
+  const template = { ...value, nativeQualifications: [null, null], concurrencyQualification,
+    tokenQualification: { ...value.tokenQualification, runtimes: Array(2).fill(value.tokenQualification.runtimes[0]) } };
+  await writeFile(base.template, jsonBytes(template));
+  await writeReviewAdmission(paired, checkEnvironment);
+  const records = JSON.parse(await readFile(base.file)).concurrencyQualification;
+  assert.deepEqual(records.map(record => record.runtimeSha256),
+    [paired.expect.runtime, second].map(runtime => hash(jsonBytes(runtime))));
+  await rename(base.file, file("paired-admission.json"));
+  concurrencyQualification[1].runtimeSha256 = records[0].runtimeSha256;
+  await writeFile(base.template, jsonBytes(template));
+  await assert.rejects(writeReviewAdmission(paired, checkEnvironment), /runtimeSha256 differs/);
+  await writeFile(base.template, jsonBytes(value));
   await rename(ledger, file("retained-ledger"));
   await mkdir(ledger, { mode: 0o700 });
   await assert.rejects(writeReviewAdmission(base, checkEnvironment), /ledgerIdentity differs/);
@@ -866,8 +887,10 @@ test("CLI usage rejects a request-selected host override before filesystem reads
   assert.match(run.stderr, /CLI option/);
 });
 
-for (const blocker of [1, 2, 0]) {
-  test("two-stage packet replay preserves blocker at stage " + blocker, { skip: process.platform === "win32" }, async t => {
+for (const blocker of [1, 2, 0, "drift", "unobservable"]) {
+  const failure = typeof blocker === "string";
+  const scenario = failure ? "settles Stage 2 " + blocker : "preserves blocker at stage " + blocker;
+  test("two-stage packet replay " + scenario, { skip: process.platform === "win32" }, async t => {
     const behavior = stage => stage === blocker ? "paired-local-findings" : "paired-ok";
     const proofLevel = "receipt-only";
     const f = await directFixture(t, behavior(1), { proofLevel });
@@ -886,6 +909,43 @@ for (const blocker of [1, 2, 0]) {
       await writeFile(f.file(name + ".json"), jsonBytes(data));
     }
     await prepareFixture(f);
+    if (failure) {
+      // Introduce drift exactly when the primary capture is sealed, before Stage 2 observes the checkout.
+      const open = fsPromises.open;
+      let captured = false;
+      const extra = path.join(f.workspace, "untracked.txt");
+      const hook = t.mock.method(fsPromises, "open", async (file, ...args) => {
+        if (!captured && file === path.join(f.output, "raw", "1.jsonl")) {
+          captured = true;
+          if (blocker === "drift") await writeFile(extra, "changed");
+        }
+        if (captured && blocker === "unobservable" && file === extra) {
+          hook.mock.restore();
+          syncBuiltinESMExports();
+          throw new Error("Synthetic worktree observation failure");
+        }
+        return open(file, ...args);
+      });
+      syncBuiltinESMExports();
+      try {
+        const { launch } = await replayFixture(f, "integrity-failed");
+        assert.equal(launch.settled, true);
+        const evidence = JSON.parse(await readFile(path.join(f.output, "launch.json")));
+        const [packet] = evidence.launches;
+        assert.notDeepEqual(packet.secondOpinion.before, packet.after);
+        assert.equal(packet.secondOpinion.before === null, blocker === "unobservable");
+        assert.equal(packet.secondOpinion.process.outcome, "not-started");
+        for (const name of ["result.json", "status.json"]) await readFile(path.join(f.output, name));
+        const ledger = f.file(path.join("ledger", f.request.worker.identity.change));
+        const entry = (await readdir(ledger)).find(name => name.startsWith("settlement-"));
+        assert.equal(JSON.parse(await readFile(path.join(ledger, entry))).statusSha256, launch.statusSha256);
+        assert.ok(!(await readdir(f.file("ledger"))).some(name => name.startsWith(".direct-review-")));
+      } finally {
+        hook.mock.restore();
+        syncBuiltinESMExports();
+      }
+      return;
+    }
     const { verified } = await replayFixture(f, "complete");
     const aggregate = JSON.parse(await readFile(path.join(f.output, "receipt.json")));
     const [pair] = aggregate.pairs;

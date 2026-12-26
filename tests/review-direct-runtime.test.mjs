@@ -265,13 +265,12 @@ test("Claude and AgY require ordered native proof and derive the approved second
   const opts = { proofLevel: "receipt-only", authMode: "native-home" };
   const f = await directFixture(t, "paired-local-findings", opts);
   const agy = await directFixture(t, "paired-ok", { ...opts, client: "agy" });
-  const { runtime: second } = await prepareFixture(agy);
   f.env.PATH = agy.file("bin") + path.delimiter + f.env.PATH;
   const read = async name => JSON.parse(await readFile(f.file(name + ".json")));
   const save = (name, data) => writeFile(f.file(name + ".json"), jsonBytes(data), { mode: 0o600 });
   const host = await read("host");
   const authentication = { mode: "native-home", home: agy.file("approved-login") };
-  host.secondOpinionReviewer = { client: "agy", model: second.model, authentication };
+  host.secondOpinionReviewer = { client: "agy", model: "gemini-4-carbon-medium", authentication };
   const config = adapters.secondConfig(directReviewHost(host));
   f.request.implementerFamily = "openai";
   f.expect.requestSha256 = hash(jsonBytes(f.request));
@@ -282,6 +281,16 @@ test("Claude and AgY require ordered native proof and derive the approved second
   for (const flags of [["--probe-check"], ["--probe", "--expect", f.file("expect.json"), ...f.admissionFlags, ...f.evidenceFlags]]) {
     assert.match((await runFixture(f, ...flags, ...f.hostFlags)).error, /do not support probes/);
   }
+  const initial = await prepareFixture(f);
+  const second = initial.secondOpinionRuntime;
+  assert.equal(second.client, "agy");
+  assert.equal(initial.staticAgyQualifications, undefined);
+  const unqualified = await runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags);
+  assert.match(unqualified.error, /static AgY stage inventory/);
+  const blocked = await runFixture(f, "--mode", f.request.mode, ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+  assert.match(blocked.error, /static AgY stage inventory/);
+  assert.equal(fs.existsSync(f.output), false);
+  f.flags = f.flags.map(arg => arg === f.file("export") ? f.file("qualified-export") : arg);
   const prepared = await buildExport(f.request);
   const sid = "581c69c2-a53c-4c0d-bf5d-96c3ff80e70c";
   const prompt = directPacketPrompt(f.request, receipts.receiptContext(f.request, prepared), prepared,
@@ -302,6 +311,8 @@ test("Claude and AgY require ordered native proof and derive the approved second
   await save("static", [pin]);
   const prep = await runFixture(f, "--prepare", ...f.flags, ...f.hostFlags, "--static-agy", f.file("static.json"));
   assert.ok(prep.secondOpinionRuntime, JSON.stringify(prep));
+  assert.equal(prep.exportSha256, initial.exportSha256);
+  assert.deepEqual(prep.secondOpinionRuntime, second);
   Object.assign(f.expect, prep);
   await save("expect", f.expect);
   const admission = await read("admission");
@@ -323,11 +334,16 @@ test("Claude and AgY require ordered native proof and derive the approved second
   await replayFixture(f, "complete");
   const receipt = JSON.parse(await readFile(path.join(f.output, "receipt.json")));
   const primary = receipt.pairs[0].stages[0].receipt;
+  const { staticAgyQualifications, ...withoutApproval } = f.expect;
+  await save("expect", withoutApproval);
+  const missing = await runFixture(f, "--verify", ...f.flags, ...f.evidenceFlags);
+  assert.match(missing.error, /Second opinion reservation differs|static AgY stage inventory/);
+  await save("expect", f.expect);
   assert.equal(primary.findings.length, 1);
   assert.equal(await readFile(agy.file("captured-prompt"), "utf8"),
     JSON.parse(command.input).message.content + receipts.primarySupplement(primary));
   for (const patch of [{ secondOpinionTemplate: {} }, { qualification: { ...pin.qualification, packets: ["a".repeat(64)] } }]) {
-    const changed = { ...f.expect, staticAgyQualifications: [{ ...prep.staticAgyQualifications[0], ...patch }] };
+    const changed = { ...f.expect, staticAgyQualifications: [{ ...staticAgyQualifications[0], ...patch }] };
     assert.throws(() => receipts.verifyStaticStages(f.request, changed, prepared));
   }
 });

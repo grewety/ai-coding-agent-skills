@@ -391,7 +391,10 @@ export async function prepareDirectExport({ request, options, expect, hostFile, 
   }
   const exportSha256 = await prepareExport(exportDirectory, request, expect.exportSha256, (prepared) => {
     preflight(prepared);
-    verifyStaticStages(request, { ...expect, ...runtimeReadback }, prepared, stagePaths);
+    // Discovery supplies the runtime and export pins needed for a separate offline approval.
+    const discovery = secondObserved && !options["static-agy"] && !options.admission &&
+      expect.staticAgyQualifications === undefined;
+    if (!discovery) verifyStaticStages(request, { ...expect, ...runtimeReadback }, prepared, stagePaths);
     if (staticAgy) checkStaticAgyPackets({ request, prepared, config, executable: observed.executable,
       settings: staticAgy.settings, qualification: staticAgy.qualification });
   });

@@ -409,6 +409,16 @@ the command bound. Approve packet content separately. Use stream-json stdin
 and output with fresh conversations, pinned settings and configured effort.
 Keep prompts out of argv and diagnostics.
 
+For a paired host with AgY, first run `--prepare` without `--static-agy` or
+admission inputs. Retain the export digest and both observed runtimes in
+the expectation. This discovery step grants no launch authority. Use the
+sealed packet inventory and runtime pins to qualify the settings, command
+denial and base prompts offline. Repeat `--prepare --static-agy QUALIFICATION`
+with the same request, pinned expectation and a fresh export directory.
+Use the qualified expectation and matching export for admission, launch
+with `--mode candidate` and offline `--verify`. Missing AgY evidence blocks
+each of these steps.
+
 For two stages supply an ordered JSON array to `--static-agy`, one entry per
 AgY stage. Each adds `stage` (1 or 2) and `sessions` (fresh packet UUIDs) to
 the single-stage settings, host, runtime and qualification record. The first
@@ -590,8 +600,11 @@ requires `concurrencyQualification` in the private admission record, with
 `runtimeSha256`, `packetConcurrency: 3`, `containmentReference`, and
 `rateLimitsReference`. The three references must be distinct. Independently
 qualify containment and rate limits for that host and value, and reserve the
-bounded spend before launch. Lower or legacy settings retain their own pins;
-no integer alone proves qualification.
+bounded spend before launch. For paired hosts at concurrency three,
+`concurrencyQualification` is an ordered array of two such records, primary
+then second, for every protocol. Each must match its own runtime. The
+private admission template can omit derived hashes. Lower concurrency
+uses no such record. Legacy single-stage settings retain their own pins.
 
 
 ### Targeted PR fixes and native probes

@@ -382,6 +382,16 @@ test("qualification binds concurrency and invocation limits to the exact runtime
   const check = () => preflight.checkConcurrencyQualification({ reviewProtocol: "incremental-v1" }, expect,
     { packetConcurrency: 3 }, qualification);
   assert.doesNotThrow(check);
+  const secondOpinionRuntime = { client: "claude" };
+  const paired = { ...expect, secondOpinionRuntime };
+  const second = { ...qualification, reference: "second", runtimeSha256: hash(jsonBytes(secondOpinionRuntime)) };
+  const checkPair = records => preflight.checkConcurrencyQualification({ reviewProtocol: "incremental-v1" },
+    paired, { packetConcurrency: 3 }, records);
+  assert.doesNotThrow(() => checkPair([qualification, second]));
+  for (const invalid of [qualification, [qualification], [second, qualification], [qualification, qualification],
+    [qualification, { ...second, verified: false }], [qualification, { ...second, packetConcurrency: 2 }]]) {
+    assert.throws(() => checkPair(invalid), /concurrency qualification/);
+  }
   qualification.reference = "rate";
   assert.throws(check, /pinned host or runtime/);
   const limits = { runtimeSha256, maxInputTokens: 8, maxOutputTokens: 2, maxRequests: 1, overheadTokens: 1, tokensPerByte: 1 };

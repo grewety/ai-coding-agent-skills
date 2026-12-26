@@ -531,8 +531,14 @@ export async function writeReviewAdmission({ template, costControl, ...context }
       bind(bind(bindRuntime(record, runtimes[index]), "configurationSha256", expect.configurationSha256),
         "authenticationSha256", jsonHash(stages[index].authentication ?? null)));
   }
-  for (const field of ["nativeQualification", "concurrencyQualification"]) {
-    if (value[field] !== undefined) admission[field] = bindRuntime(value[field], runtime);
+  if (value.nativeQualification !== undefined) admission.nativeQualification = bindRuntime(value.nativeQualification, runtime);
+  const concurrency = value.concurrencyQualification;
+  if (concurrency !== undefined) {
+    if (expect.secondOpinionRuntime) {
+      need(Array.isArray(concurrency) && concurrency.length === 2, "Expected two ordered concurrency qualifications");
+      admission.concurrencyQualification = concurrency.map((record, index) =>
+        bind(bindRuntime(record, runtimes[index]), "configurationSha256", expect.configurationSha256));
+    } else admission.concurrencyQualification = bindRuntime(concurrency, runtime);
   }
   const ledgerExcluded = [...excluded, file, template, ...(costControl ? [costControl] : [])];
   const spend = await verifyReviewSpend(admission, { ...context, excluded: ledgerExcluded });

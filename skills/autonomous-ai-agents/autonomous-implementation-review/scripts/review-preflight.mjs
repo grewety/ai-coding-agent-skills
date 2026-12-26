@@ -439,17 +439,26 @@ const separateGrant = (admission, reference) =>
   ![admission.phaseGrant?.reference, admission.explicitGrant?.reference, admission.retryGrant?.reference].includes(reference);
 
 export function checkConcurrencyQualification(request, expect, config, qualification, admission = {}) {
-  if (request.reviewProtocol !== "incremental-v1" || config.packetConcurrency < 3) {
+  const paired = Boolean(expect.secondOpinionRuntime);
+  if ((!paired && request.reviewProtocol !== "incremental-v1") || config.packetConcurrency < 3) {
     need(qualification === undefined, "Unexpected concurrency qualification");
     return;
   }
+  if (paired) {
+    need(Array.isArray(qualification) && qualification.length === 2, "Expected two ordered concurrency qualifications");
+    checkConcurrencyPin(qualification[0], expect.configurationSha256, expect.runtime, config, admission);
+    checkConcurrencyPin(qualification[1], expect.configurationSha256, expect.secondOpinionRuntime, config, admission);
+  } else checkConcurrencyPin(qualification, expect.configurationSha256, expect.runtime, config, admission);
+}
+
+function checkConcurrencyPin(qualification, configurationSha256, runtime, config, admission) {
   fields(qualification, ["schemaVersion", "kind", "verified", "reference", "configurationSha256", "runtimeSha256",
     "packetConcurrency", "containmentReference", "rateLimitsReference"], "review concurrency qualification");
   const references = [qualification.reference, qualification.containmentReference, qualification.rateLimitsReference];
   need(qualification.schemaVersion === 1 && qualification.kind === "review-concurrency-qualification" &&
     qualification.verified === true && references.every(text) && new Set(references).size === 3 &&
     separateGrant(admission, qualification.reference) &&
-    qualification.configurationSha256 === expect.configurationSha256 && qualification.runtimeSha256 === hash(jsonBytes(expect.runtime)) &&
+    qualification.configurationSha256 === configurationSha256 && qualification.runtimeSha256 === hash(jsonBytes(runtime)) &&
     qualification.packetConcurrency === config.packetConcurrency, "Review concurrency qualification differs from the pinned host or runtime");
 }
 
@@ -573,13 +582,13 @@ export async function replayDirectPackets({ request, expect, prepared, launches,
         const { session } = secondOpinion;
         need(!reviewed.failure && !primary.fallback && !secondOpinion.fallback &&
           !sessions.includes(session) && !reservedSessions.includes(session) &&
-          !nativeSessions.has(session) && session !== reviewed.nativeSession &&
-          equal(primary.after, secondOpinion.before), "Invalid second opinion sequence");
+          !nativeSessions.has(session) && session !== reviewed.nativeSession, "Invalid second opinion sequence");
         sessions.push(session);
         const out = await readCapture(ordinal, true);
         capture.secondOpinion = { sha256: hash(out), bytes: out.length };
         const next = directPacket(request, { ...expect, runtime: expect.secondOpinionRuntime },
           prepared, index, secondOpinion, out, primarySupplement(reviewed.receipt));
+        if (!next.failure) need(equal(primary.after, secondOpinion.before), "Invalid second opinion sequence");
         if (next.nativeSession) {
           need(next.nativeSession !== reviewed.nativeSession && !nativeSessions.has(next.nativeSession) &&
             !reservedSessions.includes(next.nativeSession), "Reused second opinion session");
