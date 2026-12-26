@@ -1,4 +1,3 @@
-import { testWaveScopes } from "./delivery-operations-wave-train.mjs";
 import { fixtureTest } from "./test-shards.mjs";
 import "./wiki-brief-grooming.mjs";
 import { reviewAdmittedBrief } from "./wiki-review-gates.mjs";
@@ -13,7 +12,7 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import {
   boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note, privateNote, privateFixtureDirectory,
-  read, registerProject, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wikiCli, write,
+  read, registerProject, repoPair, run, scratch, seedExistingBrief, snapshotFiles, testWaveScopes, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 
 function openSpecReports(windows, version = "2.4.2") {
@@ -696,7 +695,7 @@ fixtureTest("publication-pending custody survives transitive prerequisite regres
   assert.equal(action("release").record.state, "released");
 });
 
-fixtureTest("spec-only brief scopes remain comparable", t => testWaveScopes(t, openSpecReports));
+fixtureTest("spec-only brief scopes remain comparable", t => testWaveScopes(t, openSpecReports, offlineOpenSpec));
 
 fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at pinned revisions", async (t) => {
   await t.test("external submissions retain identity, resume on red checks and ship only with custody", async t => {
