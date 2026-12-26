@@ -18,6 +18,118 @@ function need(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+const gateId = value => typeof value === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(value);
+const sandboxKinds = new Set(["build", "lint", "typecheck", "unit", "static"]);
+const hostKinds = new Set(["e2e", "wcag", "preview"]);
+
+// The inventory comes from verified project and change policy, never the Driver's proposed assignment.
+export function formatVerificationManifest(inventory, { driver, host }) {
+  need(Array.isArray(inventory) && inventory.length && Array.isArray(driver) && Array.isArray(host),
+    "Expected a gate inventory and both verification tiers");
+  const remaining = new Map();
+  for (const { id, kind, listener, argv } of inventory) {
+    need(gateId(id) && !remaining.has(id) && (sandboxKinds.has(kind) || hostKinds.has(kind)) &&
+      typeof listener === "boolean", "Invalid or duplicate verification gate");
+    need(Array.isArray(argv) && argv.length && [...argv].every(arg =>
+      typeof arg === "string" && /^[a-zA-Z0-9_@./:-]+$/.test(arg)), "Unsafe gate arguments");
+    remaining.set(id, { onHost: listener || hostKinds.has(kind), argv });
+  }
+  const lines = ["Driver sandbox (workspace-write, no loopback binds)"];
+  function assign(id, onHost) {
+    const gate = remaining.get(id);
+    need(gate && gate.onHost === onHost, "Unknown, repeated or misplaced gate");
+    remaining.delete(id);
+    if (!gate.onHost) lines.push(id + ": " + gate.argv.join(" "));
+  }
+  for (const id of driver) assign(id, false);
+  for (const id of host) assign(id, true);
+  need(!remaining.size, "Missing verification gate");
+  if (!driver.length) lines.push("none declared");
+  lines.push("Supervisor host only (do not run): " + (host.join(", ") || "none declared"));
+  const block = lines.join("\n");
+  need(Buffer.byteLength(block) <= recordLimit, "Verification manifest exceeds private brief limit");
+  return block;
+}
+
+const ciText = value => typeof value === "string" && value.length > 0 && value.trim() === value && !control.test(value);
+const ciPath = value => ciText(value) && value.split("/").every(part =>
+  /^[a-zA-Z0-9_.@-]+$/.test(part) && !part.endsWith(".") && !/^\.git$/i.test(part));
+const positive = value => Number.isSafeInteger(value) && value > 0;
+
+function indexCiResults(run, role, revision) {
+  need(typeof revision === "string" && sha.test(revision) && run.sha === revision && run.role === role &&
+    run.complete === true && run.stable === true && gateId(run.gate) && ciText(run.matrix) &&
+    ciText(run.inventory) && Array.isArray(run.results) && run.results.length, "Unverified CI observation");
+  const index = new Map();
+  for (const row of run.results) {
+    need(ciText(row.id) && !index.has(row.id) && ciPath(row.file) && positive(row.line),
+      "Missing or ambiguous CI test identity");
+    if (row.count === 0) {
+      need(row.signature === undefined && row.severity === undefined && row.paths === undefined,
+        "Conflicting CI pass evidence");
+    } else {
+      need(positive(row.count) && ciText(row.signature) && ciText(row.severity) &&
+        Array.isArray(row.paths) && row.paths.length && [...row.paths].every(ciPath), "Incomplete CI failure");
+    }
+    index.set(row.id, row);
+  }
+  return index;
+}
+
+function debtReason(evidence, scope, allowDebt, dispositions) {
+  const affected = [evidence.file, ...evidence.paths].map(file => file.toLowerCase());
+  if (affected.some(file => scope.some(root => file === root || file.startsWith(root + "/") ||
+    root.startsWith(file + "/")))) return "in-scope";
+  if (allowDebt !== true) return "policy-blocked";
+  const recorded = dispositions.some(record =>
+    Object.entries(evidence).every(([key, value]) => JSON.stringify(record[key]) === JSON.stringify(value)) &&
+    ((ciPath(record.brief) && /^briefs\/later\/[^/]+\.md$/.test(record.brief)) ||
+      ciText(record.operatorDisposition)));
+  return recorded ? "base-debt" : "disposition-required";
+}
+
+// Compare one equivalent gate/matrix pair. A thrown validation error always holds advancement.
+export function compareCiFailures({ base, candidate, integrated, baseline, head, scope_paths,
+  allowDebt = false, dispositions = [] }) {
+  need(["candidate", "integrated"].includes(head.role) && Array.isArray(dispositions) &&
+    Array.isArray(scope_paths) && scope_paths.length, "Missing CI role, scope or records");
+  const scope = [...scope_paths].map(entry => {
+    const root = entry.replace(/\/$/, "");
+    need(ciPath(root), "Unresolved scope path");
+    return root.toLowerCase();
+  });
+  const before = indexCiResults(baseline, "base", base);
+  const after = indexCiResults(head, head.role, head.role === "candidate" ? candidate : integrated);
+  const { gate, matrix, inventory, role } = head;
+  need(gate === baseline.gate && matrix === baseline.matrix && inventory === baseline.inventory &&
+    before.size === after.size && [...before.keys()].every(id => after.has(id)), "Incomparable CI coverage");
+  const baseFailures = [];
+  const failures = [];
+  const resolved = [];
+  for (const id of [...after.keys()].sort()) {
+    const prior = before.get(id);
+    const { file, line, count, signature, severity, paths } = after.get(id);
+    if (prior.count) baseFailures.push(id);
+    if (!count) {
+      if (prior.count) resolved.push(id);
+      continue;
+    }
+    const evidence = { base, head: head.sha, role, gate, matrix, inventory, id, file, line,
+      count, signature, severity, paths: [...paths].sort() };
+    let reason = "new";
+    if (prior.count) {
+      const identical = prior.file === file && prior.line === line && prior.count === count &&
+        prior.signature === signature && prior.severity === severity &&
+        JSON.stringify([...prior.paths].sort()) === JSON.stringify(evidence.paths);
+      reason = identical ? debtReason(evidence, scope, allowDebt, dispositions) : "regressed";
+    }
+    failures.push({ reason, evidence });
+  }
+  return { base, head: head.sha, role, gate, matrix, inventory, baseFailures, failures, resolved,
+    blocked: failures.some(item => item.reason !== "base-debt") };
+}
+
+
 export function validateCorePrompt(request, profile) {
   need(agents.has(request.agent) && sha.test(request.head) && Number.isSafeInteger(request.timeoutSeconds) &&
     request.timeoutSeconds >= 10 && request.timeoutSeconds <= 600, "Expected agent, exact checkout head and 10–600 second deadline");

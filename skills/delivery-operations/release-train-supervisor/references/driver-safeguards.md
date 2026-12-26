@@ -93,6 +93,13 @@ the Windows restrictions on `--approve-for-me` and never use YOLO on Drivers.
 Require verified Driver-only suppression on hosts without argument passthrough.
 Follow the [Herdr launch rules](herdr.md#quiet-driver-launches) for both runtimes.
 
+## Driver verification boundary
+
+Use the [two-tier verification manifest](dispatch.md#verification-before-integration) in the private implementation brief. Keep `workspace-write`. Run assigned build, lint, typecheck, unit and static checks without binding loopback TCP. If a check unexpectedly needs a listener, report it as blocked and reconcile ownership before retrying. Never request a sandbox bypass to start a server.
+
+Leave Playwright E2E, visual WCAG and preview smoke tests to the Supervisor on the exact clean Driver worktree HEAD alongside independent review. Hold push and merge pending all required passes. Handle bundled host failures and both review stages in one authorized pre-merge fix turn. After any revision change renew both tiers and independent review. Follow [CI attribution](dispatch.md#ci-failure-attribution) before classifying existing debt.
+
+
 ## Dispatch and retry
 
 The Supervisor owns the local request journal and qualifications. Use the same change, phase, linked worktree, runtime, request digest and grant throughout dispatch and retry.

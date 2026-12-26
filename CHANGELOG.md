@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Split sandbox checks from host browser gates before integration. Compare CI failures against the pinned base so an existing defect cannot hide a new regression. This ships in `release-train-supervisor` 1.30.0 in `delivery-operations` 1.48.0 (#1043).
+
 - Preserve brief links when shipping into monthly folders. Preview automatic rewrites and flag links that need manual repair before dispatch. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.0 alongside `release-train-supervisor` 1.29.0 in `delivery-operations` 1.47.0 (#1042).
 
 - Launch Drivers and rotating Supervisors directly in Herdr Core and carry the caller's verified Herdr/Ovis space. Rotation proves successor activity before retirement, scopes stale cleanup to the wiki and space, and budgets all three wave-plan calls for per-project readiness. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.38.0, with `release-train-supervisor` 1.29.0 in `delivery-operations` 1.46.0 (#1039).
