@@ -1,3 +1,5 @@
+import childProcess from "node:child_process";
+import { boot, commitFixture, exampleId, loadWiki, markdown, privateNote, registerProject, repoPair, seedExistingBrief, wikiCli } from "./delivery-operations-fixture.mjs";
 import assert from "node:assert/strict";
 import fs, { fstatSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
@@ -310,7 +312,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.38.0");
+    assert.equal(recorded?.skill_version, "1.39.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -1152,4 +1154,426 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     }
     assert.throws(() => claimWave(proposal(4).input), /exhausted/);
   });
+}
+
+export async function testWaveScopes(t, openSpecReports) {
+  await t.test("OpenSpec 2.4 lifecycle pins and change diagnostics stay offline", async t => {
+    const { repo } = await repoPair(t);
+    const { inspectPlanning, validSpecKey, extractSpecNamesFromText } = await loadWiki("wiki-briefs");
+    for (const key of ["a//b", "/a", "auth/../b", "auth/o--b", "b/", "a".repeat(201)]) assert.ok(!validSpecKey(key));
+    assert.deepEqual([...extractSpecNamesFromText("specs/a/b/spec.md openspec/specs/auth/oauth-token/spec.md")],
+      ["a/b", "auth/oauth-token"]);
+    await mkdir(path.join(repo, "openspec/packs/presets"), { recursive: true });
+    const config = text => write(repo, "openspec/config.yaml", text);
+    const trigger = "{ on: change.apply.before, action: verify, mode: auto }";
+    const source = ["lifecycle:", "  actions:", "    verify:", "      instructions: |", "        Review the build",
+      "  triggers: [" + trigger + "]"].join("\n");
+    const inspect = () => inspectPlanning(repo).lifecycle;
+    await config(source);
+    const summary = inspect();
+    assert.equal(summary.status, "ok");
+    assert.equal(summary.auto_triggers.length, 1);
+    assert.match(summary.issues.join(), /untrusted mode: auto/);
+    const { parseConfig } = await loadWiki("scaffold-paths");
+    assert.equal(parseConfig("text: |\n  Review").text, "Review");
+    for (const [marker, ending] of [["|", "\n"], ["|-", ""], ["|+", "\n\n\n"]]) {
+      assert.equal(parseConfig("text: " + marker + "\n  Review\n\n\nnext: yes").text, "Review" + ending);
+    }
+    await config(source.replace("build", "build  \n\n"));
+    assert.equal(inspect().lifecycle_sha256, summary.lifecycle_sha256);
+    const pin = { trusted_lifecycle_sha256: summary.lifecycle_sha256 };
+    assert.deepEqual(inspectPlanning(repo, {}, pin).findings, []);
+    assert.deepEqual(inspectPlanning(repo, pin, { lifecycle_policy: "hold" }).findings, summary.issues);
+    const guidance = "operations:\n  archive:\n    guidance:\n      - Before archiving: run npm test";
+    await config(guidance + "\n" + source);
+    const clean = inspectPlanning(repo, {}, pin);
+    assert.deepEqual(clean.findings, []);
+    assert.deepEqual(clean.lifecycle.operations, ["archive"]);
+    assert.equal(clean.lifecycle.lifecycle_sha256, summary.lifecycle_sha256);
+    assert.deepEqual(clean.lifecycle.auto_triggers, summary.auto_triggers);
+    for (const bad of ["skillsScope: local", "githubCopilot: { cloudAgent: 1 }", "operations: []",
+      "operations: { other: {} }", "operations: { apply: { guidance: text } }", "operations: ["]) {
+      await config(bad + "\n" + source);
+      const invalid = inspectPlanning(repo, {}, pin).lifecycle;
+      assert.equal(invalid.status, "invalid", bad);
+      assert.match(invalid.issues.join(), /Invalid/);
+      assert.equal(invalid.lifecycle_sha256, summary.lifecycle_sha256, bad);
+      assert.deepEqual(invalid.auto_triggers, summary.auto_triggers, bad);
+    }
+    await config(source.replace("build", "tests"));
+    assert.match(inspectPlanning(repo, pin).findings.join(), /untrusted/);
+    for (const bad of [source + "\nlifecycle: {}", source.replace("verify:", "verify: &unsafe"),
+      source.replace("instructions:", "title: one\n      title: two\n      instructions:"),
+      source.replace("auto", "always"), source.replace("action: verify", "action: missing"),
+      source.replace(trigger, trigger + ", " + trigger), "lifecycle: *alias", "lifecycle: { policy: auto }",
+      "presets: [{ path: C:foo, use: [demo] }]", "presets: [{ repo: remote, use: [demo] }]"]) {
+      await config(bad);
+      assert.equal(inspect().status, "invalid", bad);
+    }
+    await write(repo, "openspec/packs/presets/demo.yaml", source);
+    const remote = sha => "{ repo: org/repo, sha: " + sha.repeat(40) + ", use: [remote] }";
+    await config("presets: [{ path: packs, use: [demo] }, " + remote("a") + "]");
+    const linked = inspect().lifecycle_sha256;
+    assert.notEqual(linked, summary.lifecycle_sha256);
+    assert.equal(inspect().auto_triggers.length, 1);
+    await config("presets: [{ path: ./packs/, use: [demo] }, " + remote("A") + "]");
+    assert.equal(inspect().lifecycle_sha256, linked);
+    const trusted = { lifecycle_policy: "trusted" };
+    const repin = () => ({ ...trusted, trusted_lifecycle_sha256: inspect().lifecycle_sha256 });
+    await config("presets: [" + remote("a") + "]");
+    assert.match(inspectPlanning(repo, trusted).findings.join(), /uninspected preset lifecycle \(remote\)/);
+    const pinned = repin();
+    assert.match(inspectPlanning(repo, { trusted_lifecycle_sha256: pinned.trusted_lifecycle_sha256 }).findings.join(),
+      /uninspected preset lifecycle/);
+    assert.deepEqual(inspectPlanning(repo, pinned).findings, []);
+    await config("presets: [" + remote("b") + "]");
+    assert.match(inspectPlanning(repo, pinned).findings.join(), /uninspected preset lifecycle/);
+    assert.deepEqual(inspectPlanning(repo, repin()).findings, []);
+    await config("presets: [{ path: packs, use: [missing] }]");
+    assert.match(inspect().issues.join(), /uninspected preset lifecycle \(missing\)/);
+    const outside = path.resolve(repo, "../outside/presets");
+    await mkdir(outside, { recursive: true });
+    await write(outside, "demo.yaml", source);
+    await config('presets: [{ path: "../../outside", use: [demo] }]');
+    const reads = t.mock.method(fs, "readFileSync");
+    syncBuiltinESMExports();
+    try {
+      const escaped = inspect();
+      assert.match(escaped.issues.join(), /uncontained local preset path/);
+      assert.deepEqual(escaped.auto_triggers, []);
+      assert.ok(!reads.mock.calls.some(call => call.arguments[0] === path.join(outside, "demo.yaml")));
+    } finally {
+      reads.mock.restore();
+      syncBuiltinESMExports();
+    }
+    await mkdir(path.join(repo, "openspec/changes/area/sub"), { recursive: true });
+    await mkdir(path.join(repo, "openspec/changes/demo/specs/area"), { recursive: true });
+    await write(repo, "openspec/changes/area/sub/proposal.md", "# Proposal");
+    await write(repo, "openspec/changes/demo/specs/area/notes.md", "# Delta");
+    await write(repo, "openspec/changes/demo/.openspec.yaml", "preset: absent\nissue: 3\nx-extra: ok\nskip_specs: true");
+    const findings = inspectPlanning(repo).findings.join();
+    for (const pattern of [/nested change/, /unlinked preset/, /skip_specs/, /unknown .*issue/]) assert.match(findings, pattern);
+    assert.doesNotMatch(findings, /x-extra/);
+  });
+  async function retirementFixture(t, external) {
+    const { root, vault, repo } = await repoPair(t);
+    const { initVault, addProject } = await loadWiki("scaffold");
+    const { auditWave } = await loadWiki("wiki-wave-recap");
+    boot(initVault, vault);
+    const store = external ? path.join(root, "store") : repo;
+    const spec = "openspec/specs/auth/token/spec.md";
+    const archive = "openspec/changes/archive/2026-01-01-" + exampleId;
+    for (const folder of ["openspec/specs/auth/token", archive + "/specs/auth/old"]) {
+      await mkdir(path.join(store, folder), { recursive: true });
+    }
+    if (external) {
+      gitIn(store, "init", "-qb", "main");
+      await mkdir(path.join(store, ".openspec-store"));
+      await write(store, ".openspec-store/store.yaml", "id: fork-one\n");
+      await mkdir(path.join(repo, "openspec"));
+      await write(repo, "openspec/config.yaml", "store: fork-one\n");
+    }
+    await write(store, spec, "See src.mjs\nSecond line\n");
+    await write(store, archive + "/specs/auth/old/spec.md", "## REMOVED Requirements\n\n### Requirement: Old\n");
+    await write(store, archive + "/.openspec.yaml", "schema: spec-driven\nretire_capabilities: true\n");
+    await write(repo, "src.mjs", "export const test = true;\n");
+    for (const dir of new Set([repo, store])) {
+      gitIn(dir, "add", ".");
+      commitFixture(dir);
+    }
+    await registerProject(root, vault, () => addProject(vault, { project: "alpha", repository: "team/alpha",
+      repositoryRoot: repo, ...(external && { openspecStore: "fork-one", openspecStoreRoot: store }), confirm: true }));
+    const lane = "projects/alpha/briefs/shipped/2026-01";
+    await mkdir(path.join(vault, lane), { recursive: true });
+    await write(vault, lane + "/" + exampleId + ".md", markdown({ data: {
+      type: "brief", project: "alpha", slug: exampleId.slice(0, -27), change_id: exampleId, lane: "shipped",
+      status: "shipped", updated: date, scope_specs: "auth/token, auth/old" }, body: "# Shipped\n" }));
+    const header = { schema_version: 1, project: "alpha", wave_id: "audit" };
+    const log = JSON.stringify({ ...header, events: [], complete: true });
+    await write(root, "log.json", log);
+    await write(root, "wave.json", JSON.stringify({ ...header, date, state: "completed", shipped_change_ids: [exampleId],
+      friction_log: { source: "log.json", sha256: digest(log) } }));
+    const audit = options => auditWave(vault, { project: "alpha", waveRecord: "wave.json", evidenceRoot: root, ...options }).drift;
+    return { audit, root, repo, store, archive, spec };
+  }
+  await t.test("in-repo retirement requires a pure removal", async t => {
+    const { audit, repo, archive } = await retirementFixture(t, false);
+    assert.deepEqual(audit().retired_capabilities, ["auth/old"]);
+    const delta = archive + "/specs/auth/old/spec.md";
+    const removal = await read(repo, delta);
+    for (const heading of ["## ADDED Requirements", "## MODIFIED Requirements", "  ##  MODIFIED Requirements"]) {
+      await write(repo, delta, removal + "\n" + heading + "\n\n### Requirement: Still active\n");
+      gitIn(repo, "add", delta);
+      commitFixture(repo);
+      assert.throws(() => audit(), /Missing canonical spec/);
+    }
+  });
+  await t.test("nested drift binds clean pointer store and product commits and verifies retirement", async t => {
+    const { audit, root, repo, store, archive, spec } = await retirementFixture(t, true);
+    const { requests, retired_capabilities } = audit();
+    assert.deepEqual(retired_capabilities, ["auth/old"]);
+    assert.equal(audit({ allSpecs: true }).requests[0].capability, "auth/token");
+    const [request] = requests;
+    assert.equal(request.head, gitIn(repo, "rev-parse", "HEAD").trim());
+    assert.equal(request.store_head, gitIn(store, "rev-parse", "HEAD").trim());
+    assert.deepEqual(request.paths, ["src.mjs"]);
+    const record = lines => write(root, "results.json", JSON.stringify([{ request_id: request.request_id,
+      findings: [{ key: "missing", confirmed: true, type: "spec-ahead", summary: "Check token", citations: lines }] }]));
+    await record([spec + ":2", "src.mjs:1"]);
+    assert.ok(audit({ findings: "results.json" }).complete);
+    await write(root, "results.json", JSON.stringify([{ request_id: request.request_id,
+      findings: [{ key: "missing", confirmed: true, type: "spec-ahead", summary: "Check token",
+        spec_citations: [spec + ":2"], code_citations: ["src.mjs:1"] }] }]));
+    assert.ok(audit({ findings: "results.json" }).complete);
+    await record([spec + ":2", "src.mjs:2"]);
+    assert.throws(() => audit({ findings: "results.json" }), /Invalid drift citation/);
+    commitFixture(store);
+    assert.notEqual(audit().requests[0].request_id, request.request_id);
+    await write(store, archive + "/.openspec.yaml", "schema: spec-driven\n");
+    assert.throws(() => audit(), /clean OpenSpec store/);
+    gitIn(store, "add", ".");
+    commitFixture(store);
+    assert.throws(() => audit(), /Missing canonical spec/);
+  });
+  await t.test("external store separates clean product worktrees from proposal and capability evidence", async t => {
+    const { root, vault, repo } = await repoPair(t);
+    const store = path.join(root, "store");
+    await mkdir(path.join(store, ".openspec-store"), { recursive: true });
+    await write(store, ".openspec-store/store.yaml", "version: 1\n'id': fork-one # pinned\nremote: https://example.invalid/repo\n");
+    await mkdir(path.join(store, "openspec/specs"), { recursive: true });
+    await write(store, "openspec/config.yml", [
+      "context: >-", "  Use foo: bar", "  store: ignored", "rules:", "  proposal:",
+      "    - Use foo: bar", "operations:", "  apply:", "    guidance:", "      - >-", "        multi-line", "        continuation",
+      "githubCopilot: {}", "presets: []", "lifecycle: {}", "references: [fork-one]",
+    ].join("\n"));
+    const { initVault } = await loadWiki("scaffold");
+    const { lintNextBriefs } = await loadWiki("wiki-overlap");
+    boot(initVault, vault);
+    commitFixture(repo);
+    const hooks = offlineOpenSpec(root);
+    const bin = path.join(root, "fixture-bin");
+    const windows = process.platform === "win32";
+    const entry = path.join(bin, windows ? "node_modules/@fission-ai/openspec/bin/openspec.js" : "openspec");
+    await mkdir(path.dirname(entry), { recursive: true });
+    if (windows) await write(bin, "openspec.cmd", "@exit /b 1\n");
+    await writeFile(entry, [
+      "#!/usr/bin/env node",
+      "if (process.env.OPENSPEC_NO_UPDATE_CHECK !== '1') process.exit(1);",
+      "const reports = " + JSON.stringify(openSpecReports(windows)) + ";",
+      "const report = reports[process.argv.slice(2).join(' ')];",
+      "if (!report) process.exit(1);",
+      "console.log(JSON.stringify(report));",
+    ].join("\n"), { mode: 0o755 });
+    const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault], {
+      env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH },
+    });
+    const flags = ["--openspec-store", "fork-one", "--openspec-store-root", store];
+    await registerProject(root, vault, () => invoke("project-add", "--project", "alpha", "--repository", "team/alpha",
+      "--repository-root", repo, ...flags, "--confirm"));
+    const file = "projects/alpha/PROJECT.md";
+    const profile = await read(vault, file);
+    assert.match(profile, /openspec_store: fork-one/);
+    assert.ok(!profile.includes(store));
+    const local = await read(vault, privateNote);
+    const report = JSON.parse(invoke("env-probe", ...flags, "--json"));
+    assert.equal(report.projects[1].reciprocalPointerStatus, "not-applicable");
+    assert.ok(!report.verification.pendingActions.some(action => /reciprocal/i.test(action)));
+    assert.equal(await read(vault, privateNote), local);
+    assert.match(invoke("doctor", "--json"), /not-applicable \(external-store\)/);
+
+    const id = "feature-01arz3ndektsv4rrffq69g5fav";
+    await write(vault, `projects/alpha/briefs/next/${id}.md`, markdown({ data: {
+      type: "brief", project: "alpha", slug: "feature", change_id: id, lane: "next", status: "ready",
+      updated: date, depends_on: "none", scope_paths: "none", scope_specs: "planned",
+    }, body: "# Brief\n" }));
+    gitIn(vault, "add", "--all");
+    commitFixture(vault);
+    assert.match(invoke("reconcile", "--json"), /"pending": false/);
+    const plan = () => invoke("wave-plan", "--project", "alpha", "--max-drivers", "2", "--readiness-lint", "--json");
+    const before = JSON.parse(plan());
+    assert.equal(before.topSingle?.changeId, id);
+    assert.deepEqual(before.readiness, []);
+    const { doctor, wavePlan } = await loadWiki("wiki");
+    const { readBindings } = await loadWiki("scaffold");
+    const original = readBindings(local);
+    const shared = local.replace(JSON.stringify(original), JSON.stringify([{ ...original[0],
+      repository_root: path.join(root, "unused"), openspec_store_root: path.join(root, "unused-store"),
+      ["repository_root_" + process.platform]: repo, ["openspec_store_root_" + process.platform]: store }]));
+    await write(vault, privateNote, shared);
+    const { findLocalBinding } = await loadWiki("wiki-briefs");
+    assert.equal(findLocalBinding(shared, "Target Repository", "alpha", null, "team/alpha"), repo);
+    assert.equal(JSON.parse(invoke("env-probe", "--json")).projects[1].repository_root, repo);
+    assert.match(invoke("reconcile", "--json"), /"pending": false/);
+    assert.equal(JSON.parse(plan()).topSingle?.changeId, id);
+    assert.equal(await read(vault, privateNote), shared);
+    const binding = { ...original[0] };
+    delete binding.openspec_store_root;
+    const setBinding = entry => write(vault, privateNote, local.replace(JSON.stringify(original), JSON.stringify([entry])));
+    await setBinding(binding);
+    const registry = stores => () => ({ status: 0, stdout: JSON.stringify({ stores, status: [] }) });
+    const { checks } = doctor(vault, { ...hooks, listStores: registry([]) });
+    assert.ok(checks.some(check => check.name === "local:alpha:store" && check.status === "fail" && /fork-one/.test(check.message)));
+    assert.ok(checks.some(check => check.name === "gh"));
+    const listStores = registry([{ id: "fork-one", root: store }]);
+    const planned = wavePlan(vault, { ...hooks, project: "alpha", readinessLint: true, listStores });
+    assert.equal(planned.topSingle?.changeId, id);
+    assert.deepEqual(planned.readiness, []);
+    await setBinding({ ...binding, repository_root: path.join(root, "absent") });
+    const { envProbe } = await loadWiki("wiki-env-probe");
+    const missing = envProbe(vault, { listStores, command: (file, args, options) =>
+      args.includes("-C") ? childProcess.spawnSync(file, args, options) : {} });
+    assert.equal(missing.projects[1].reciprocalPointerStatus, "checkout-unverified");
+    assert.equal(missing.projects[1].openspecStoreRoot, store);
+    const { createOverlapCheck } = await loadWiki("wiki-overlap");
+    assert.doesNotThrow(() => createOverlapCheck(vault, "alpha", { listStores: () => assert.fail("unexpected registry lookup") }));
+    assert.throws(() => wavePlan(vault, { project: "alpha", listStores }), /unverified/);
+    await write(vault, privateNote, local);
+    const wt = path.join(root, id);
+    gitIn(repo, "worktree", "add", "-qb", "change/" + id, wt);
+    assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    assert.equal(JSON.parse(plan()).topSingle?.changeId, id);
+    const change = "openspec/changes/" + id;
+    await mkdir(path.join(store, change, "specs/billing"), { recursive: true });
+    assert.match(lintNextBriefs(vault, "alpha").join(), /Missing or invalid proposal/);
+    await write(store, change + "/.openspec.yaml", "schema: custom\n");
+    assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    await mkdir(path.join(store, change, "docs"));
+    await write(store, change + "/docs/plan.md", "See specs/auth/oauth/spec.md");
+    await mkdir(path.join(store, change, "specs/auth/token"), { recursive: true });
+    await write(store, change + "/specs/auth/token/spec.md", "# Token");
+    await write(store, change + "/.openspec.yaml", "preset: demo\n");
+    assert.match(lintNextBriefs(vault, "alpha").join(), /unlinked preset demo/);
+    await write(store, change + "/.openspec.yaml", "schema: [");
+    assert.match(lintNextBriefs(vault, "alpha").join(), /invalid .openspec.yaml/);
+    await rm(path.join(store, change, ".openspec.yaml"));
+    await write(store, change + "/proposal.md", "# Proposal\n");
+    await write(store, change + "/specs/billing/spec.md", "# Billing\n");
+    const other = await seedExistingBrief(vault, "alpha", "other", "Other");
+    const now = `projects/alpha/briefs/now/${other}.md`;
+    await write(vault, now, (await read(vault, now)).replace("lane: now", "scope_specs: billing\nlane: now"));
+    assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), e => /spec_overlap/.test(e.stdout));
+    const { checkVault } = await loadWiki("wiki-check");
+    await write(vault, file, profile.replace("fork-one", "../private"));
+    assert.ok(checkVault(vault).some(finding => finding.file === file && /openspec_store/.test(finding.message)));
+    await write(vault, file, profile.replace("fork-one", "different"));
+    assert.throws(() => lintNextBriefs(vault, "alpha"), /disagrees/);
+    await write(vault, file, profile.replace("openspec_store: fork-one\n", ""));
+    assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    await write(vault, file, profile.replace("openspec_store: fork-one", "openspec_mode: external-store"));
+    assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    await write(vault, file, profile.replace("openspec_store: fork-one\n", ""));
+    await write(vault, privateNote, local.replace(/,"openspec_store":"fork-one","openspec_store_root":"[^"]+"/, ""));
+    assert.match(lintNextBriefs(vault, "alpha").join(), /Missing change directory in matching worktree/);
+    for (const checkout of [repo, wt]) assert.deepEqual(fs.readdirSync(checkout), [".git"]);
+    await mkdir(path.join(repo, "openspec/.local"), { recursive: true });
+    const configure = text => write(repo, "openspec/config.yaml", text);
+    await configure("store: { id: fork-one, checkout: dedicated }\n");
+    await write(repo, "openspec/.local/store-checkout.yaml", JSON.stringify({ project: repo, path: store, store: "fork-one" }));
+    await write(repo, "openspec/.gitignore", ".local/\n");
+    gitIn(repo, "add", "openspec");
+    commitFixture(repo);
+    await mkdir(path.join(wt, "openspec/.local"), { recursive: true });
+    await write(wt, "openspec/config.yaml", await read(repo, "openspec/config.yaml"));
+    const checkout = "openspec/.local/store-checkout.yaml";
+    await write(wt, checkout, await read(repo, checkout));
+    assert.match(lintNextBriefs(vault, "alpha").join(), /worktree-lifecycle/);
+    await write(wt, checkout, JSON.stringify({ project: wt, path: store, store: "fork-one" }));
+    assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), e => /spec_overlap/.test(e.stdout));
+    assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    const empty = path.join(root, "empty-store");
+    await mkdir(path.join(empty, ".openspec-store"), { recursive: true });
+    await write(empty, ".openspec-store/store.yaml", "id: fork-one\n");
+    await write(wt, checkout, JSON.stringify({ project: wt, path: empty, store: "fork-one" }));
+    assert.deepEqual(lintNextBriefs(vault, "alpha"), []);
+    assert.throws(() => invoke("overlap-check", "--project", "alpha", id, other), e => /spec_overlap/.test(e.stdout));
+    const { reconcile } = await loadWiki("wiki");
+    const verify = pattern => {
+      assert.match(JSON.stringify(doctor(vault, { ...hooks, listStores }).checks), pattern);
+      assert.match(reconcile(vault, { listStores }).messages.join(), pattern);
+      const observation = envProbe(vault, { listStores, command: (file, args, options) =>
+        args.includes("-C") ? childProcess.spawnSync(file, args, options) : {} });
+      assert.match(observation.projects[1].relationships.join(), pattern);
+    };
+    await configure("store: { id: fork-one, checkout: dedicated }\n");
+    gitIn(vault, "add", "--all");
+    commitFixture(vault);
+    assert.deepEqual(wavePlan(vault, { ...hooks, project: "alpha", readinessLint: true }).readiness, []);
+    await configure("store: [");
+    verify(/root_pointer_invalid/);
+    const pointer = "store: fork-one\nskillsScope: project\ngithubCopilot: { cloudAgent: false }\n";
+    await configure(pointer + "presets: []\nlifecycle: {}\nreferences: [ignored]\ncontext: text\nrules: {}\noperations: {}\n");
+    verify(/inertPointerDeclarations: references, presets, lifecycle, context, rules, operations/);
+    await configure(pointer);
+    assert.doesNotMatch(reconcile(vault, { listStores }).messages.join(), /inertPointerDeclarations/);
+    await write(store, "openspec/config.yml", "references: [fork-one, { id: missing, remote: https://example.invalid }]");
+    verify(/Unavailable OpenSpec reference: missing/);
+    await write(store, "openspec/config.yml", [
+      "skillsScope: ignored-in-store", "githubCopilot: { cloudAgent: ignored }",
+      "operations:", "  apply: { guidance: [Review] }", "  archive:", "    guidance:",
+      "      - Before archiving: run npm test",
+      "lifecycle:", "  actions: { check: { instructions: Review } }",
+      "  triggers: [{ on: custom.review, action: check, mode: auto }]",
+    ].join("\n"));
+    verify(/untrusted mode: auto/);
+    assert.match(lintNextBriefs(vault, "alpha", { listStores }).join(), /untrusted mode: auto/);
+    const summary = doctor(vault, { ...hooks, listStores }).checks.find(check => check.name === "local:alpha:lifecycle").lifecycle;
+    assert.match(summary.lifecycle_sha256, /^[a-f0-9]{64}$/);
+    const probe = JSON.parse(invoke("env-probe", ...flags, "--json"));
+    const lifecycle = probe.projects.find(entry => entry.project_key === "alpha").lifecycle;
+    for (const result of [summary, probe.projects.find(entry => entry.project_key === "alpha")]) {
+      assert.equal(result.skillsScope, "project");
+      assert.deepEqual(result.operations, ["apply", "archive"]);
+    }
+    assert.equal(lifecycle.lifecycle_sha256, summary.lifecycle_sha256);
+    assert.equal(summary.status, "ok");
+    assert.deepEqual(summary.auto_triggers, lifecycle.auto_triggers);
+    assert.deepEqual(lifecycle.auto_triggers, [{ on: "custom.review", action: "check", mode: "auto" }]);
+    const { renderOverview } = await loadWiki("wiki-env-probe");
+    assert.ok(renderOverview(probe).includes("alpha lifecycle ok, SHA-256 " + summary.lifecycle_sha256 + ", automatic triggers 1."));
+    const previous = await read(vault, privateNote);
+    const [active] = readBindings(previous);
+    await setBinding({ ...active, trusted_lifecycle_sha256: summary.lifecycle_sha256 });
+    assert.deepEqual(lintNextBriefs(vault, "alpha", { listStores }), []);
+    await write(vault, privateNote, previous);
+    await mkdir(path.join(repo, "openspec/changes"));
+    verify(/root_pointer_ignored/);
+    await configure("store: [");
+    verify(/root_pointer_invalid/);
+  });
+  const { root, vault, repo } = await repoPair(t);
+  const { initVault, addProject } = await loadWiki("scaffold"); boot(initVault, vault);
+  await registerProject(root, vault, () => addProject(vault, {project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true}));
+  const invoke = (...args) => run(process.execPath, [wikiCli, ...args, "--root", vault]);
+  const a = await seedExistingBrief(vault, "alpha", "one", "One");
+  const b = await seedExistingBrief(vault, "alpha", "two", "Two");
+  const first = `projects/alpha/briefs/now/${a}.md`, second = `projects/alpha/briefs/now/${b}.md`;
+  await write(vault, first, (await read(vault, first)).replace("lane: now", "scope_paths: none\nscope_specs: shared\nlane: now"));
+  await write(vault, second, (await read(vault, second)).replace("lane: now", "scope_paths: none\nscope_specs: shared\nlane: now"));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), (error) => /spec_overlap/.test(error.stdout));
+  await write(vault, second, (await read(vault, second)).replace("scope_specs: shared", "scope_specs: other"));
+  assert.match(invoke("overlap-check", "--project", "alpha", a, b), /overlap-check ok/);
+  await write(vault, first, (await read(vault, first)).replace("scope_specs: shared", "scope_specs: billing/invoices"));
+  const pathScope = (await read(vault, second)).replace("scope_paths: none", "scope_paths: openspec/specs/billing/invoices/spec.md");
+  await write(vault, second, pathScope);
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), (error) => /path_overlap/.test(error.stdout));
+  const withPunctuation = note(pathScope.replace("scope_paths: openspec/specs/billing/invoices/spec.md", "scope_paths: docs"));
+  const { overlapCheck } = await loadWiki("wiki");
+  for (const reference of ["openspec/specs/billing/invoices.", "openspec/specs/billing/invoices/",
+    "[Requirements](openspec/specs/billing/invoices/spec.md#requirements)"]) {
+    withPunctuation.body = `# Brief\n\n## Scope\n\nUpdate ${reference} and **openspec/specs/billing/taxes/spec.md**.\n`;
+    await write(vault, second, markdown(withPunctuation));
+    const compared = overlapCheck(vault, { project: "alpha", changeIds: [a, b] });
+    assert.deepEqual(compared.briefs[1].specs, ["billing/invoices", "billing/taxes", "other"]);
+    assert.ok(compared.conflicts.some(({ type }) => type === "spec_overlap"));
+  }
+  const projectFile = "projects/alpha/PROJECT.md";
+  const project = await read(vault, projectFile);
+  await rm(path.join(vault, projectFile));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Missing or invalid PROJECT.md/);
+  await write(vault, projectFile, project.replace(/^(repo|repository):.*\n/gm, ""));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /disagrees with private binding/);
+  await write(vault, projectFile, project);
+  await write(vault, second, pathScope.replace("scope_paths: openspec/specs/billing/invoices/spec.md", "scope_paths: none"));
+  await write(vault, second, (await read(vault, second)).replace("scope_paths: none", "scope_paths: none, docs"));
+  assert.throws(() => invoke("overlap-check", "--project", "alpha", a, b), /Invalid explicit brief scope/);
 }

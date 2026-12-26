@@ -1,3 +1,5 @@
+import { posix as path } from "node:path";
+
 function malformed() {
   throw new Error("Malformed frontmatter value");
 }
@@ -235,15 +237,117 @@ export function projectPlaybook(text) {
   return { data, companions, missing, hasSection: Boolean(section) };
 }
 
+// Preserve offsets so callers can edit only destination spans in the original text.
+function maskInline(lines, start, end) {
+  const block = lines.slice(start, end).join("\n");
+  const runs = [...block.matchAll(/`+/g)];
+  const next = new Map();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i];
+    run.close = next.get(run[0]);
+    next.set(run[0], i);
+  }
+  let offset = 0;
+  const parts = [];
+  for (let i = 0; i < runs.length; i++) {
+    const { index, close } = runs[i];
+    if (close === undefined) continue;
+    let before = index;
+    while (block[before - 1] === "\\") before--;
+    if ((index - before) % 2) continue;
+    const stop = runs[close].index + runs[close][0].length;
+    parts.push(block.slice(offset, index), block.slice(index, stop).replace(/[^\n]/g, " "));
+    offset = stop;
+    i = close;
+  }
+  if (offset) {
+    parts.push(block.slice(offset));
+    const masked = parts.join("").split("\n");
+    for (let i = start; i < end; i++) lines[i] = masked[i - start];
+  }
+}
+
 export function markdownOutsideCode(text) {
   const lines = text.split("\n");
-  let fenced = false;
-  return lines.map((line) => {
-    if (/^(```|~~~)/.test(line.trim())) {
-      fenced = !fenced;
-      return "";
+  let start = 0;
+  if (/^\uFEFF?---[ \t]*\r?$/.test(lines[0])) {
+    const close = lines.findIndex((line, i) => i && /^---[ \t]*\r?$/.test(line));
+    if (close > 0) {
+      start = close + 1;
+      lines.fill("", 0, start);
     }
-    if (fenced) return "";
-    return line.replace(/`[^`]*`/g, "");
+  }
+  let fence;
+  for (let i = start; i < lines.length; i++) {
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(lines[i]);
+    if (fence) {
+      lines[i] = "";
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
+        fence = undefined;
+        start = i + 1;
+      }
+    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+      maskInline(lines, start, i);
+      fence = marker[1];
+      lines[i] = "";
+    } else if (!lines[i].trim()) {
+      maskInline(lines, start, i);
+      start = i + 1;
+    }
+  }
+  if (!fence) maskInline(lines, start, lines.length);
+  // Escaped brackets cannot open Markdown links.
+  return lines.map(line => line.replace(/\\+\[/g, run =>
+    run.length % 2 === 0 ? " ".repeat(run.length) : run));
+}
+
+export const portabilityLanes = ["later", "next", "now", "parked"];
+const automaticNote = "Advisory: brief-ship will rebase automatically. Do not add ../ by hand.";
+const manualNote = "Cannot safely rebase this link. Use a repo-relative path in backticks or an intra-vault link through a common ancestor.";
+
+// The resolver validates actual vault entries. Compare normalized paths before
+// touching a candidate so a decoy at shipped depth can never authorize a rewrite.
+export function collectBriefLinks(text, file, destination, verify) {
+  const from = path.dirname(file);
+  const to = destination ? path.dirname(destination) : path.join(from, "../shipped/YYYY-MM");
+  const links = [];
+  const original = text.split("\n");
+  let offset = 0;
+  markdownOutsideCode(text).forEach((line, index) => {
+    const start = offset;
+    offset += original[index].length + 1;
+    for (const match of line.matchAll(/!?\[[^\[\]]*\]\((\s*)([^)]+)\)/g)) {
+      const raw = match[2].split(/\s+["']/)[0].trimEnd();
+      if (/^(?:[a-z][a-z0-9+.-]*:|#)/i.test(raw)) continue;
+      const column = match.index + match[0].length - match[2].length - 1;
+      const entry = { line: index + 1, offset: start + column, raw };
+      try {
+        const decoded = decodeURIComponent(raw.split("#", 1)[0]);
+        if (!decoded || /^(?:\/|[a-z]:)|[\\\x00-\x1f]/i.test(decoded) || /\p{Cc}/u.test(raw) ||
+            original[index].slice(column, column + raw.length) !== raw) throw new Error("Unsafe Markdown link");
+        const target = path.join(from, decoded);
+        verify(target);
+        if (target === file || path.join(to, "..", decoded) !== target) {
+          links.push({ ...entry, severity: "warn", message: manualNote });
+        } else if (path.join(to, decoded) !== target) {
+          links.push({ ...entry, severity: "info", message: automaticNote });
+        }
+      } catch {
+        links.push({ ...entry, severity: "fail", message: "Broken Markdown link or unsafe vault path" });
+      }
+    }
   });
+  return links;
+}
+
+export function rebaseBriefLinks(text, links) {
+  const chunks = [];
+  let end = text.length;
+  for (const { offset, severity } of links.toReversed()) {
+    if (severity !== "info") throw new Error("Unverified brief link");
+    chunks.push(text.slice(offset, end), "../");
+    end = offset;
+  }
+  chunks.push(text.slice(0, end));
+  return chunks.reverse().join("");
 }

@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.38.0
+version: 1.39.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -226,6 +226,10 @@ Pass `--commit` for a local path-scoped commit with `brief-new`, `brief-move`,
 `brief-ship` or `log-new`. Provide `--shipped-commit <product-sha>` for shipping
 and optionally set the local commit message with `--message`. Retain custody,
 verification and compare-and-swap guards.
+
+Preview link changes with `brief-ship --dry-run`. Leave automatic rebasing to
+shipment. For manual repair warnings, use a repo-relative path in backticks
+or a vault link through a common ancestor. Recheck with `wiki-check.mjs --strict`.
 
 Pass a complete JSON observation through standard input to `runtime-state`
 with `--project`, `--change-id` and a private `RECORDS_ROOT`. Read it via `view`

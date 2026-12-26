@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { inspectPlanning, validSpecKey, readLaneBriefs } from "./wiki-briefs.mjs";
+import { portabilityLanes } from "./wiki-markdown.mjs";
+import { briefLinks, inspectPlanning, validSpecKey, readLaneBriefs } from "./wiki-briefs.mjs";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -283,7 +284,11 @@ export function doctor(root, options = {}) {
   if (options.readinessLint) {
     for (const project of projectNames(root)) {
       try {
-        for (const message of lintNextBriefs(root, project, options)) checks.push({ name: `readiness:${project}`, status: "warn", message });
+        const name = `readiness:${project}`;
+        const onAdvisory = message => checks.push({ name, status: "ok", message });
+        for (const message of lintNextBriefs(root, project, { ...options, onAdvisory })) {
+          checks.push({ name, status: "warn", message });
+        }
       } catch (error) {
         checks.push({ name: `readiness:${project}`, status: "warn", message: error.message });
       }
@@ -450,6 +455,13 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
       findings.push(fail(file, 1, "contribution", error.message));
     }
     validateBrief(file, project, parts, data, today, staleDays, findings);
+    if (parts.length === 2 && portabilityLanes.includes(parts[0])) {
+      for (const { line, message, severity } of briefLinks(root, file, text)) {
+        if (severity === "info" && !options.includeAdvisories) continue;
+        if (severity === "fail" && findings.some(f => f.file === file && f.line === line && f.rule === "markdown-link")) continue;
+        findings.push({ file, line, severity, rule: "brief-portability", message });
+      }
+    }
     try {
       const required = shippedReviewGates(data.review_gates_required);
       if (parts[0] !== "shipped") {
@@ -684,7 +696,10 @@ function main() {
     return;
   }
   const root = path.resolve(values.root ?? vaultRoot());
-  const findings = checkVault(root, { recordsRoot: values["records-root"] });
+  const findings = checkVault(root, { recordsRoot: values["records-root"], includeAdvisories: true });
+  for (const item of findings) {
+    if (item.severity === "info") console.log(`INFO ${item.file}:${item.line} [${item.rule}]: ${item.message}`);
+  }
   const failures = findings.filter((item) => item.severity === "fail");
   const warnings = findings.filter((item) => item.severity === "warn");
 
