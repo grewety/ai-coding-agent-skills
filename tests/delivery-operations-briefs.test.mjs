@@ -1353,7 +1353,7 @@ async function retainedProofCases(t) {
   }
 }
 
-  fixtureTest("portable links survive committed moves, readiness and shipment", async t => {
+async function portableShipmentCases(t) {
   const { vault } = await repoPair(t);
   boot((await loadWiki("scaffold")).initVault, vault);
   const { briefNew, briefMove, briefShip } = await loadWiki("wiki-briefs");
@@ -1467,9 +1467,10 @@ async function retainedProofCases(t) {
   assert.equal(upsertField(inserted, "summary", "item#section"), inserted);
   assert.equal(parseFrontmatter(inserted).data.summary, "item#section");
   assert.deepEqual(checkVault(vault), []);
-});
+}
 
 fixtureTest("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
+  await t.test("portable links survive committed moves, readiness and shipment", portableShipmentCases);
   await t.test("retained decision proof", retainedProofCases);
   await t.test("vault hooks check legacy associations without installed runtime or project digest checks", async t => {
     const root = await scratch(t);
