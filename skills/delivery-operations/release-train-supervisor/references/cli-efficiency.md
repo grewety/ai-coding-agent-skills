@@ -58,10 +58,12 @@ takes its fast path.
 - As an operator heuristic, consider `/compact` at 60–70% of available context.
   Keep side questions to `/btw` and match `/effort` to task complexity where
   the installed CLI supports those controls.
-- For an approved static cross-family audit, retain the pinned tool-denied
-  `--settings` and `--print=` route. On Windows, pass literal argv directly
-  with `shell: false` to avoid the 8,191-character cmd.exe command limit.
-  Stay within the independently qualified transport and prompt limits.
+- For an approved static cross-family audit, pin tool-denied `--settings`,
+  use `--input-format stream-json --output-format stream-json` with
+  `--continue=false --conversation=` and preserve configured `--effort`.
+  Send one user event on stdin without a shell. Check fixed argv limits
+  separately from prompt approval. Verify ordered `agent_response` text
+  deltas against the terminal result. Require command denial for each AgY stage.
 
 [Antigravity CLI best practices](https://antigravity.google/docs/cli/best-practices/)
 

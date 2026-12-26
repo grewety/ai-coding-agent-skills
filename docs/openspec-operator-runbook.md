@@ -1,5 +1,7 @@
 # OpenSpec operator runbook
 
+For a [second opinion](openspec-review-configuration.md#optional-second-opinion), verify the implementer family and both runtime pins. Check the two-invocation estimate per packet before reservation. Require both receipts during replay.
+
 The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
 
 See [external AI roles and backend setup](configurable-backends.md) for explicit role settings and route dispositions.

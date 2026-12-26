@@ -22,6 +22,7 @@ import { convergencePacket, startConvergenceReview } from "../skills/autonomous-
 import { autoDetachedWorkspace, deduplicateAttachments } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { ledgerIdentity, reviewSpendScope, writeReviewAdmission } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
+import { prepareFixture, replayFixture } from "./review-direct-cli-fixture.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { superviseReview, supervisorScriptPath, supervisorExecutablePath, supervisorWorkingDirectory }
@@ -864,6 +865,42 @@ test("CLI usage rejects a request-selected host override before filesystem reads
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /CLI option/);
 });
+
+for (const blocker of [1, 2, 0]) {
+  test("two-stage packet replay preserves blocker at stage " + blocker, { skip: process.platform === "win32" }, async t => {
+    const behavior = stage => stage === blocker ? "paired-local-findings" : "paired-ok";
+    const proofLevel = "receipt-only";
+    const f = await directFixture(t, behavior(1), { proofLevel });
+    const next = await directFixture(t, behavior(2), { proofLevel, client: "codex" });
+    f.env.PATH = next.file("bin") + path.delimiter + f.env.PATH;
+    const host = JSON.parse(await readFile(f.file("host.json")));
+    host.secondOpinionReviewer = { client: "codex", model: "gpt-5" };
+    f.request.implementerFamily = "google";
+    f.expect.requestSha256 = hash(jsonBytes(f.request));
+    f.expect.configurationSha256 = hash(jsonBytes(host));
+    const admission = JSON.parse(await readFile(f.file("admission.json")));
+    admission.phaseGrant.requestSha256 = f.expect.requestSha256;
+    admission.configurationSha256 = f.expect.configurationSha256;
+    admission.nativeQualifications = [null, null];
+    for (const [name, data] of Object.entries({ host, request: f.request, expect: f.expect, admission })) {
+      await writeFile(f.file(name + ".json"), jsonBytes(data));
+    }
+    await prepareFixture(f);
+    const { verified } = await replayFixture(f, "complete");
+    const aggregate = JSON.parse(await readFile(path.join(f.output, "receipt.json")));
+    const [pair] = aggregate.pairs;
+    assert.deepEqual(pair.stages.map(stage => stage.runtime.client), ["claude", "codex"]);
+    assert.deepEqual(pair.findings.map(item => item.stage), blocker ? [blocker] : []);
+    assert.equal(verified.result.verdict, blocker ? "findings" : "no_findings");
+    const first = await readFile(f.file("captured-prompt"), "utf8");
+    const [second, data] = (await readFile(next.file("captured-prompt"), "utf8")).split("\n\nPrimary review data:\n");
+    const separator = "Assigned files encoded as JSON data:";
+    assert.ok(first.includes(separator));
+    assert.equal(second.split(separator)[1], first.split(separator)[1]);
+    assert.deepEqual(JSON.parse(data), { primaryReceiptSha256: pair.stages[0].receiptSha256,
+      findings: pair.stages[0].receipt.findings });
+  });
+}
 
 async function fixture(t, mode = "approach", behavior = "valid") {
   const root = makePrivateTempDir("review-test-", t);

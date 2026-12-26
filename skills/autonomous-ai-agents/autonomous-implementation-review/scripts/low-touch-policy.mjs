@@ -55,10 +55,11 @@ function boundedBudget(policy, held) {
 
 export function reviewPacketCount({ invocations, tokenInvocations }) {
   if (tokenInvocations === undefined) return invocations;
-  const { packets, fallback } = tokenInvocations ?? {};
-  need(keys(tokenInvocations, ["packets", "fallback"]) && typeof fallback === "boolean" &&
+  const { packets, fallback, secondOpinion } = tokenInvocations ?? {};
+  need(keys(tokenInvocations, ["packets", "fallback", "secondOpinion"]) &&
+    (secondOpinion === undefined || secondOpinion === true && !fallback) && typeof fallback === "boolean" &&
     Array.isArray(packets) && packets.every((packet) => count(packet) && packet <= 32) &&
-    new Set(packets).size === packets.length && packets.length * (fallback ? 2 : 1) === invocations,
+    new Set(packets).size === packets.length && packets.length * (fallback || secondOpinion ? 2 : 1) === invocations,
   "Invalid retained review packet inventory");
   return packets.length;
 }
@@ -88,10 +89,15 @@ export function chargedTokens(record, packets, launches) {
     launches.length <= record.tokenInvocations.packets.length, "Malformed token launch inventory");
   const inventory = new Map(), sessions = new Set(), nativeSessions = new Set();
   for (const launch of launches) {
-    need(keys(launch, ["packet", "session", "fallback"]), "Invalid token launch");
+    need(keys(launch, ["packet", "session", "fallback", "secondOpinion"]), "Invalid token launch");
     need(record.tokenInvocations.packets.includes(launch.packet) && !inventory.has(launch.packet) &&
       uuid(launch.session) && !sessions.has(launch.session), "Token launch is outside the reserved invocation inventory");
     sessions.add(launch.session);
+    if (launch.secondOpinion !== undefined) {
+      need(record.tokenInvocations.secondOpinion === true && uuid(launch.secondOpinion) &&
+        !sessions.has(launch.secondOpinion), "Invalid second opinion token launch");
+      sessions.add(launch.secondOpinion);
+    }
     if (launch.fallback !== undefined) {
       need(record.tokenInvocations.fallback && uuid(launch.fallback) && !sessions.has(launch.fallback), "Invalid fallback token launch");
       sessions.add(launch.fallback);
@@ -108,8 +114,8 @@ export function chargedTokens(record, packets, launches) {
     need(keys(packet, ["state", "format", "sha256", "packet", "session", "attempt", "nativeSession", ...counts]), "Invalid review token telemetry");
     const launch = inventory.get(packet.packet);
     need(packet.state === "present" && ["codex-json", "claude-read"].includes(packet.format) &&
-      ["primary", "fallback"].includes(packet.attempt) && uuid(packet.session) &&
-      packet.session === launch?.[packet.attempt === "primary" ? "session" : "fallback"] &&
+      ["primary", "fallback", "secondOpinion"].includes(packet.attempt) && uuid(packet.session) &&
+      packet.session === launch?.[packet.attempt === "primary" ? "session" : packet.attempt] &&
       !reportedSessions.has(packet.session) && label(packet.nativeSession) && !nativeSessions.has(packet.nativeSession) &&
       (packet.format !== "claude-read" || packet.nativeSession === packet.session) &&
       sha256Value(packet.sha256) && counts.every((name) => Number.isSafeInteger(packet[name]) && packet[name] >= 0),

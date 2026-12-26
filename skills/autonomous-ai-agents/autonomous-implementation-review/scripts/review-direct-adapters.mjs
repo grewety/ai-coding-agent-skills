@@ -5,6 +5,7 @@ import { hashBytes as hash, privatePath, trustedHostPath } from "./agent-configu
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { directReviewSettings, validateDirectHost } from "./agent-role-adapters.mjs";
 import { reviewProofLevels } from "./low-touch-policy.mjs";
+import { opinionFamily, secondOpinionSettings } from "./agent-role-config.mjs";
 import { need } from "./role-config.mjs";
 import { absolute, equal, jsonBytes, separate, utf8, within, fields, text, uuid } from "./review-schemas.mjs";
 export { auditClaudeStream, auditPiStream, extractCostTelemetry, extractTokenTelemetry } from "./review-stream-audit.mjs";
@@ -12,7 +13,7 @@ export { auditClaudeStream, auditPiStream, extractCostTelemetry, extractTokenTel
 const noMcp = '{"mcpServers":{}}';
 
 export function directReviewHost(value) {
-  const { proofLevel, authentication, fallbackReviewer, ...host } = value ?? {};
+  const { proofLevel, authentication, fallbackReviewer, secondOpinionReviewer, ...host } = value ?? {};
   const config = validateDirectHost(host);
   const { reviewer } = config;
   const { client, model, timeoutMs, packetConcurrency } = reviewer;
@@ -27,6 +28,8 @@ export function directReviewHost(value) {
         client === "agy" && native && receiptOnly),
     "Unsupported reviewer authentication binding");
   }
+  const second = secondOpinionSettings(value, reviewer);
+  if (second) checkReviewFamilies(reviewer, second.reviewer);
   const fallback = fallbackReviewer;
   if (fallback !== undefined) {
     need(fallback && Object.getPrototypeOf(fallback) === Object.prototype &&
@@ -38,7 +41,7 @@ export function directReviewHost(value) {
     directReviewSettings({ ...fallback, timeoutMs, packetConcurrency });
   }
   return { ...config, ...reviewer, ...(proofLevel && { proofLevel }), ...(authentication && { authentication }),
-    ...(fallback && { fallbackReviewer }) };
+    ...(second && { secondOpinionReviewer: second }), ...(fallback && { fallbackReviewer }) };
 }
 
 const provider = {
@@ -71,7 +74,8 @@ export function staticAgyArgv({ config, executable, settings, prompt, qualificat
     promptSha256 === hash(Buffer.from(prompt)) && Number.isSafeInteger(maxCommandLine) && maxCommandLine > 0,
   "Static AgY argv requires exact read-only settings, prompt approval and a qualified command bound");
   const args = ["--model", model, "--mode", "plan", "--disable-slash-commands",
-    "--settings", settings, "--print=" + prompt];
+    "--settings", settings, "--input-format", "stream-json", "--output-format", "stream-json",
+    "--continue=false", "--conversation=", ...effort("--effort", config.reviewer.reasoningEffort)];
   // Match CreateProcess quoting of embedded quotes and closing backslashes.
   const quote = (arg) => '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&') + '"';
   const argv = [executable, ...args];
@@ -91,7 +95,7 @@ const openCodeSettings = { permissions: [{ action: "*", resource: "*", effect: "
 // Tokenize fixed arguments only.
 const literalArgs = (source) => source.trim().split(/\s+/);
 
-export function directAdapter(settings, session, maxBudgetUsd, proofLevel, authentication, maxTurns = 128) {
+export function directAdapter(settings, session, maxBudgetUsd, proofLevel, authentication, maxTurns = 128, packetVersion = 1) {
   const { client, model, reasoningEffort } = directReviewSettings(settings);
   const modelArgs = ["--model", model];
   const effortArgs = [...modelArgs, ...effort("--effort", reasoningEffort)];
@@ -135,7 +139,7 @@ export function directAdapter(settings, session, maxBudgetUsd, proofLevel, authe
     }
     case "agy":
       return command(["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
-        ...(nativeHome(authentication) ? ["--continue=false", "--conversation="] : []),
+        ...(packetVersion === 2 || nativeHome(authentication) ? ["--continue=false", "--conversation="] : []),
         ...effortArgs], "agy-json", "agy", {
       config: { [settingsFile]: agyConfiguration(authentication) } });
   }
@@ -196,6 +200,22 @@ export function worktreeReviewerFamily(settings) {
   need(native && !family || family === routed, native ?
     "Reviewer client and model family differ" : "Reviewer provider and model family differ");
   return native ? routed : family;
+}
+
+export function checkReviewFamilies(primary, second, implementer) {
+  const families = [primary, second].map(settings => {
+    const family = opinionFamily(settings);
+    need(worktreeReviewerFamily(settings) === family, "Ambiguous reviewer model family");
+    return family;
+  });
+  need(families[0] !== families[1] && !families.includes(implementer),
+    "Second opinion requires three independent model families");
+}
+
+export function secondConfig(config) {
+  const { reviewer, authentication } = config.secondOpinionReviewer;
+  return { schemaVersion: config.schemaVersion, maxBudgetUsd: config.maxBudgetUsd,
+    proofLevel: config.proofLevel, reviewer, ...reviewer, authentication };
 }
 
 const unboundedHermes = "Hermes chat --oneshot delegates to an independently owned gateway without bounded turn settlement";
@@ -362,10 +382,15 @@ export function reviewerEnvironmentDigest(roots, config, authentication) {
   return hash(jsonBytes(config.authentication ? { roots, authentication: config.authentication.mode } : roots));
 }
 
+export function packetContent(prompt, files) {
+  return prompt + "\n\nAssigned files encoded as JSON data:\n" +
+    JSON.stringify([...files].map(([name, bytes]) => ({ name, text: utf8(bytes) })));
+}
+
 export function invocation({ config, executable, session, prompt, files, cwd, promptFile,
-  environmentRoots, environmentRootsSha256, env = process.env, excluded, maxTurns }) {
+  environmentRoots, environmentRootsSha256, env = process.env, excluded, maxTurns, packetVersion = 2, supplement = "" }) {
   const { reviewer, maxBudgetUsd, proofLevel, authentication: authBinding } = config;
-  const adapter = directAdapter(reviewer, session, maxBudgetUsd, proofLevel, authBinding, maxTurns);
+  const adapter = directAdapter(reviewer, session, maxBudgetUsd, proofLevel, authBinding, maxTurns, packetVersion);
   const { client } = reviewer;
   const { format, transport, config: filesToWrite, env: overrides, args } = adapter;
   const scratch = path.dirname(cwd);
@@ -387,8 +412,7 @@ export function invocation({ config, executable, session, prompt, files, cwd, pr
     environment = { ...environmentRoots, ...packetEnvironment(client, overrides, scratch),
       ...authHome, ...auth };
   }
-  const contents = () => prompt + "\n\nAssigned files encoded as JSON data:\n" +
-    JSON.stringify([...files].map(([name, bytes]) => ({ name, text: utf8(bytes) })));
+  const contents = () => packetContent(prompt, files) + supplement;
   let input = "";
   let attachment;
   switch (transport) {
@@ -421,8 +445,8 @@ export function invocation({ config, executable, session, prompt, files, cwd, pr
     home: isolatedClients.has(client) ? home : null, fingerprint };
 }
 
-export function tokenLaunchIdentity({ packet, session, fallback }) {
-  return { packet, session, ...(fallback ? { fallback: fallback.session } : {}) };
+export function tokenLaunchIdentity({ packet, session, fallback, secondOpinion }) {
+  return { packet, session, ...(secondOpinion && { secondOpinion: secondOpinion.session }), ...(fallback ? { fallback: fallback.session } : {}) };
 }
 
 export function pinnedFallbackRuntime(runtime, fallback) {
@@ -482,7 +506,7 @@ export function createDirectInputLoader({ readJson, validateReviewRequest, diges
     validateReviewRequest(request);
     const expect = await readJson(expectFile);
     fields(expect, ["schemaVersion", "requestSha256", "exportSha256", "configurationSha256", "model"],
-      "independent Direct-CLI expectation", ["statusSha256", "harness", "runtime", "fallbackRuntime", "maxBudgetUsd", "proofLevel", "packetRetry"]);
+      "independent Direct-CLI expectation", ["statusSha256", "harness", "runtime", "fallbackRuntime", "secondOpinionRuntime", "staticAgyQualifications", "maxBudgetUsd", "proofLevel", "packetRetry"]);
     const { schemaVersion, requestSha256, exportSha256, configurationSha256, model,
       statusSha256, proofLevel, runtime, fallbackRuntime, packetRetry, maxBudgetUsd } = expect;
     need(schemaVersion === 2 && requestSha256 === hash(jsonBytes(request)) &&
@@ -497,6 +521,12 @@ export function createDirectInputLoader({ readJson, validateReviewRequest, diges
       if (maxBudgetUsd !== undefined) usdMicros(maxBudgetUsd);
       need(runtime.model === model, "Direct-CLI runtime model differs");
     }
+    const second = expect.secondOpinionRuntime;
+    need((second === undefined || runtime && second && request.implementerFamily && !fallbackRuntime &&
+      proofLevel === "receipt-only") && (!runtime || !request.implementerFamily || second) &&
+      (expect.staticAgyQualifications === undefined || second), "Incomplete second opinion binding");
+    if (second) checkReviewFamilies(settingsFromRuntime(runtime, proofLevel),
+      settingsFromRuntime(second, proofLevel), request.implementerFamily);
     if (fallbackRuntime) need(proofLevel === "receipt-only" && runtime &&
       equal(pinnedFallbackRuntime(runtime, settingsFromRuntime(fallbackRuntime, proofLevel)), fallbackRuntime),
     "Fallback runtime differs from its pinned primary");
@@ -510,11 +540,11 @@ export function createDirectInputLoader({ readJson, validateReviewRequest, diges
 }
 
 export function createDirectPacket({ verifyDirectPacket, receiptContext, ReceiptFramingError }) {
-  return function directPacket(request, expect, prepared, index, launch, stdout) {
+  return function directPacket(request, expect, prepared, index, launch, stdout, supplement = "") {
     try {
       const verifyPacket = (launch, stdout, runtime, requireUpstreamProof) =>
         verifyDirectPacket({ request, context: receiptContext(request, prepared), prepared, index, launch, stdout,
-          runtime, maxBudgetUsd: expect.maxBudgetUsd, proofLevel: expect.proofLevel,
+          runtime, supplement, paired: Boolean(request.implementerFamily), maxBudgetUsd: expect.maxBudgetUsd, proofLevel: expect.proofLevel,
           reference: "direct-cli:" + request.session, ...(requireUpstreamProof && { requireUpstreamProof }),
           versioned: expect.maxBudgetUsd === undefined });
       let runtime = expect.runtime;

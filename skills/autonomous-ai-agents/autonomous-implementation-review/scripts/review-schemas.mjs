@@ -31,7 +31,13 @@ export function createReviewValidation({ plain, digest, maxPackets, validateRequ
   }
 
   function validateReviewRequest(request) {
-    fields(request, ["schemaVersion", "mode", "session", "worker", "snapshot", "attachments", "limits"], "review request", ["policy", "fileAcceptance", "reviewProtocol", "packetRetry", "receiptSchemaVersion", "containmentClassification", "standalone"]);
+    fields(request, ["schemaVersion", "mode", "session", "worker", "snapshot", "attachments", "limits"], "review request", ["policy", "fileAcceptance", "reviewProtocol", "packetRetry", "receiptSchemaVersion", "containmentClassification", "standalone", "implementerFamily"]);
+    if (request.implementerFamily !== undefined) {
+      const { localFix, prFix, citationPrior } = request.snapshot;
+      need(["openai", "anthropic", "google", "xai"].includes(request.implementerFamily) &&
+        request.mode === "candidate" && !request.packetRetry && !localFix && !prFix && !citationPrior,
+      "Invalid second opinion implementer family or unsupported review mode");
+    }
     need(request.standalone === undefined || request.standalone === true && !request.policy && request.mode === "candidate",
       "Invalid standalone review selection");
     need(request.reviewProtocol === undefined || request.reviewProtocol === "incremental-v1" && request.policy,
@@ -290,6 +296,23 @@ export function validateExportHostPaths(prepared, protectedRoots, tempDirectory,
   }
 }
 
+// Retain only digests of the private qualification records in packet evidence.
+export function qualificationDigests(admission) {
+  return Object.fromEntries(["tokenQualification", "nativeQualification", "nativeQualifications", "concurrencyQualification"]
+    .filter(key => admission[key]).map(key => [key + "Sha256", jsonHash(admission[key])]));
+}
+
+export function reviewScopeDigest(request, expect, qualifications, identityPin, budget) {
+  const { authority, acceptance, scope, nonGoals } = request.worker;
+  const { schemaVersion, explicit, generator, runtime, proofLevel, secondOpinionRuntime } = expect;
+  return jsonHash({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
+    ...(identityPin ? { ledgerIdentity: identityPin, budget } : {}),
+    ...qualifications, ...(secondOpinionRuntime && { secondOpinion: true, implementerFamily: request.implementerFamily,
+      secondOpinionRuntime, staticAgyQualifications: expect.staticAgyQualifications ?? null }),
+    ...(explicit ? { explicit, generator } : {}),
+    ...(schemaVersion === 2 ? { reviewer: runtime, ...(proofLevel ? { proofLevel } : {}) } : {}) });
+}
+
 // Reservation identity and accounting are independent of ledger storage.
 const scopeFields = ["change", "phase", "purpose", "target", "requestSha256", "exportSha256", "configurationSha256",
   "attempt", "scopeSha256", "invocations"];
@@ -316,27 +339,24 @@ const withinPacketAllowance = (policy, count) => {
 };
 
 export function reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin) {
-  const { identity, authority, acceptance, scope, nonGoals } = request.worker;
-  const { schemaVersion, requestSha256, exportSha256, configurationSha256, explicit, generator, runtime, proofLevel } = expect;
+  const { identity } = request.worker;
+  const { schemaVersion, requestSha256, exportSha256, configurationSha256 } = expect;
   const packets = (budget && request.packetRetry?.packets) || prepared.manifest.packets.map((_packet, index) => index + 1);
   const fallback = Boolean(config.fallbackReviewer);
-  const invocations = packets.length * (fallback ? 2 : 1) + (schemaVersion === 2 ? 0 : 1);
+  const secondOpinion = Boolean(config.secondOpinionReviewer);
+  const invocations = packets.length * (fallback || secondOpinion ? 2 : 1) + (schemaVersion === 2 ? 0 : 1);
   const target = request.mode === "candidate" ? request.snapshot.target :
     jsonHash({ inputs: identity.inputs, modes: request.policy?.planningModes });
   const reservation = budget ? {
     budget, citationPriorStatus: request.snapshot?.citationPrior?.statusSha256 ?? null,
-    ...(budget.mode === "tokens" || fallback ? { tokenInvocations: { packets, fallback } } : {}),
+    ...(budget.mode === "tokens" || fallback || secondOpinion ? { tokenInvocations: { packets, fallback, ...(secondOpinion && { secondOpinion }) } } : {}),
     ...(budget.mode === "tokens" ? { upperTokens: reviewRunTokenReservation(budget, invocations, packets.length) } : {}),
   } : { upperUsdMicros: invocations * usdMicros(config.maxBudgetUsd) };
   need(budget || positive(reservation.upperUsdMicros), "Unproved full review cost");
-  const qualifications = Object.fromEntries(["tokenQualification", "nativeQualification", "concurrencyQualification"]
-    .filter((key) => admission[key]).map((key) => [key + "Sha256", jsonHash(admission[key])]));
+  const qualifications = qualificationDigests(admission);
   return { change: identity.change, phase: admission.phase, purpose: request.mode, target,
     requestSha256, exportSha256, configurationSha256,
-    attempt: identity.attempt, scopeSha256: jsonHash({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
-      ...(identityPin ? { ledgerIdentity: identityPin, budget } : {}),
-      ...qualifications, ...(explicit ? { explicit, generator } : {}),
-      ...(schemaVersion === 2 ? { reviewer: runtime, ...(proofLevel ? { proofLevel } : {}) } : {}) }),
+    attempt: identity.attempt, scopeSha256: reviewScopeDigest(request, expect, qualifications, identityPin, budget),
     ...reservation, invocations };
 }
 

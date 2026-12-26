@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.38.31
+version: 0.39.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -25,7 +25,7 @@ One authorized change, one task group per worker; no GitHub writes.
 
 ## Portable core
 
-Use the [portable core](references/worker-handoff.md) without Hermes or Herdr.
+See [worker handoff](references/worker-handoff.md) for portable use and cross-family second opinions.
 Charter-v1 readiness grants no freeze, approval, execution or remote writes.
 
 ## Optional runtime and review

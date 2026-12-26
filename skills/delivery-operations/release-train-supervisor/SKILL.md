@@ -2,12 +2,14 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.30.0
+version: 1.31.0
 ---
 
 # Supervise a release train
 
 Use the [portable dispatch protocol and request templates](references/dispatch.md) for parallel or sequential choices, monitoring and escalation.
+
+For static AgY review, follow the [stdin and tool-denial checks](references/cli-efficiency.md#antigravity-cli-agy) for each qualified stage.
 
 For intake, use the [reviewed admission procedure](references/contribution-analyst.md) before promotion and every planning dispatch. Relay only authenticated decision references. Keep operator writes separate from Supervisor sessions and verify the exact projected prompt before sending.
 

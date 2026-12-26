@@ -6,7 +6,7 @@ import { validateExportHostPaths } from "../skills/autonomous-ai-agents/autonomo
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { directReviewHost } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { directReviewHost, invocation } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { verifyReviewContainmentPolicy } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { classifyNativeOutputError, reviewPrompt, sanitizeNative } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { buildExport, changedEntries, hash, jsonBytes, tree } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
@@ -18,7 +18,7 @@ import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture
 const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
 
 import * as packetChecks from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/run-implementer.mjs";
-import { packetIdentity, packetBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
+import { packetIdentity, packetBytes, receiptContext, verifyDirectPacket, directPacketPrompt } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 
 test("packet identity and Read cost use only assigned bytes", () => {
   assert.strictEqual(packetIdentity, packetChecks.packetIdentity);
@@ -344,6 +344,25 @@ for (const client of ["grok", "codex", "agy", "pi", "claude"]) {
         else assert.equal(verified.result.verdict, "no_findings");
         const launch = await readFile(path.join(f.output, "launch.json"), "utf8");
         assert.ok(!launch.includes(f.env.HOME) && !launch.includes("fixture-host-login"));
+        if (client === "agy" && mode === "candidate") {
+          const retained = JSON.parse(launch).launches[0];
+          const prepared = await buildExport(f.request);
+          const context = receiptContext(f.request, prepared);
+          const config = directReviewHost(JSON.parse(await readFile(f.file("host.json"))));
+          const prompt = directPacketPrompt(f.request, context, prepared, 0, retained.session,
+            config.reviewer, config.maxBudgetUsd, config.proofLevel);
+          const original = invocation({ config, session: retained.session, prompt, packetVersion: 1,
+            files: packetBytes(prepared, 0), cwd: "packet", environmentRootsSha256: prep.runtime.environmentRootsSha256 });
+          assert.ok(!original.args.includes("--continue=false") && !original.args.includes("--conversation="));
+          assert.notEqual(original.fingerprint, retained.invocationSha256);
+          const stdout = await readFile(path.join(f.output, "raw", "1.jsonl"));
+          const replay = (version, fingerprint) => verifyDirectPacket({ request: f.request, context, prepared, index: 0,
+            launch: { ...retained, schemaVersion: version, invocationSha256: fingerprint }, stdout, runtime: prep.runtime,
+            proofLevel: config.proofLevel, maxBudgetUsd: config.maxBudgetUsd, reference: "direct-cli:" + f.request.session });
+          assert.equal(replay(1, original.fingerprint).receipt.verdict, "Verdict: No findings");
+          assert.throws(() => replay(2, original.fingerprint), /invocation differs/);
+          assert.throws(() => replay(1, retained.invocationSha256), /invocation differs/);
+        }
         const legacyRuntime = client === "grok" ? { ...prep.runtime, capabilitySha256: hash(jsonBytes(grokHelp)) } : prep.runtime;
         if (client === "grok") {
           const capabilitySha256 = hash(jsonBytes({ ...grokHelp, flags: [...grokHelp.flags, "--prompt-file"] }));

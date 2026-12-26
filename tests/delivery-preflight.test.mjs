@@ -857,6 +857,20 @@ test('local feasibility measures package and script bounds and refuses bad evide
     assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').ok, expected, name);
     if (name === 'grok') assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').costSettlement, 'retained-upper-bound');
   }
+  const pairedHost = { schemaVersion: 3, proofLevel: 'receipt-only', maxBudgetUsd: 2.5,
+    reviewer: { client: 'claude', model: 'claude-opus-5-5' },
+    secondOpinionReviewer: { client: 'codex', model: 'gpt-5' } };
+  input.feasibility.host = ref('pair.json', pairedHost);
+  const estimate = () => run().checks.find(v => v.id === 'reviewEstimate');
+  assert.equal(estimate().ok, false);
+  input.feasibility.maxPackets = 2;
+  input.feasibility.maxUsd = 5;
+  assert.equal(estimate().invocations, 2);
+  assert.equal(estimate().estimatedUsd, 5);
+  input.feasibility.host = ref('bad-pair.json', { ...pairedHost, secondOpinionReviewer: { client: 'codex' } });
+  assert.equal(estimate().ok, false);
+  input.feasibility.maxPackets = 1;
+  input.feasibility.maxUsd = 2.5;
   input.feasibility.host = ref('fallback.json', { schemaVersion: 3,
     reviewer: { client: 'agy', model: 'claude-opus-5-5-medium' }, maxBudgetUsd: 2.5, proofLevel: 'receipt-only',
     authentication: { mode: 'native-home', home: '/tmp/agy-home' },

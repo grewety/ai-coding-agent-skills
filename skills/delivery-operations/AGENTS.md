@@ -8,6 +8,8 @@ Use the [catalog](../../.claude-plugin/marketplace.json) for versions and [limit
 
 ## Authority and ownership
 
+The Supervisor CLI guide owns static AgY stdin guidance. Preserve explicit denial and separate packet approval for either review stage.
+
 The wiki probe host owns [Supervisor readiness](../../docs/delivery-operations.md#supervisor-readiness) timeouts. Keep the offline JSON budget separate from tool discovery and report only the logical command and elapsed limit on timeout.
 
 Supervisor packages the [standalone evaluator](release-train-supervisor/references/contribution-analyst.md#exceptional-evaluation). Only an independent evaluator may consume the signed single-use grant. Never invoke it from admission, dispatch or worker launch. Preserve private evidence and unresolved teardown holds.

@@ -298,6 +298,13 @@ test("agy implementer setup pins exact settings and requires separately held, ho
   applySetup(input, preview.confirmationSha256, options);
   const { path: file, sha256 } = preview.outputs[1];
   assert.deepEqual(readRoleBindings({ path: file, sha256 }).roles.implementer, roleConfig(implementer));
+  const binding = JSON.parse(readFileSync(file, "utf8"));
+  const paired = { schemaVersion: 4, proofLevel: "receipt-only", reviewer: input.reviewer,
+    secondOpinionReviewer: { client: "codex", model: "gpt-5" } };
+  const roles = pin("paired-roles.json", { ...binding, reviewerHost: pin("paired-host.json", paired) });
+  assert.equal(readRoleBindings(roles).reviewer.client, "claude");
+  const invalid = pin("bad-host.json", { ...paired, secondOpinionReviewer: { ...paired.secondOpinionReviewer, timeoutMs: 1 } });
+  assert.throws(() => readRoleBindings(pin("bad-roles.json", { ...binding, reviewerHost: invalid })));
   assert.deepEqual(nativeRoleBinding(implementer, "implementer").args, ["--model", implementer.model, "--effort", "medium"]);
   for (const change of [{ provider: "openai" }, { reasoningEffort: "none" }, { versionCheck: false }, { transport: "interactive" }]) {
     assert.throws(() => nativeRoleBinding({ ...implementer, ...change }, "implementer"), /agy implementer|Selected transport/);

@@ -1,5 +1,5 @@
 import { absolute, fields, need, roleConfig, roleNames, validatePin } from "./role-config.mjs";
-import { validateDirectHost } from "./agent-role-adapters.mjs";
+import { directReviewSettings, validateDirectHost } from "./agent-role-adapters.mjs";
 import { inspectPinnedFile, parseStrictJson } from "./agent-configuration.mjs";
 
 function validateWorksetRoots(roots) {
@@ -30,13 +30,52 @@ export function validateRoleBindings(input) {
   };
 }
 
+// Resolve the model itself, including when a general-purpose client routes it.
+export function opinionFamily({ client, model }) {
+  const segments = model.split("/");
+  const name = segments.at(-1);
+  const family = /^claude[-.]/i.test(name) ? "anthropic" : /^gemini[-.]/i.test(name) ? "google" :
+    /^(?:gpt[-.]|o[134](?:-|$))/i.test(name) ? "openai" : /^grok[-.]/i.test(name) ? "xai" : null;
+  const native = { claude: "anthropic", codex: "openai", grok: "xai" };
+  const routed = ["opencode", "kilo"].includes(client);
+  need(family && segments.every(Boolean) && (routed ?
+    segments.length > 1 && [family, "openrouter", "opencode", "opencode-go"].includes(segments[0]) :
+    client === "agy" || native[client] === family), "Unknown or conflicting reviewer model family");
+  return family;
+}
+
+export function secondOpinionSettings(host, primary) {
+  const value = host.secondOpinionReviewer;
+  if (value === undefined) return;
+  fields(value, ["client", "model"], ["reasoningEffort", "authentication"], "second opinion reviewer");
+  const { authentication, ...settings } = value;
+  const { timeoutMs, packetConcurrency } = primary;
+  const reviewer = directReviewSettings({ ...settings, timeoutMs, packetConcurrency });
+  const eligible = ["claude", "codex", "agy", "grok", "opencode", "kilo"];
+  need(host.fallbackReviewer === undefined && eligible.includes(primary.client) &&
+    eligible.includes(reviewer.client) && host.proofLevel === "receipt-only",
+  "Second opinion requires independent receipt-only reviewers without fallback");
+  need(opinionFamily(primary) !== opinionFamily(reviewer), "Second opinion requires independent model families");
+  if (authentication !== undefined) {
+    const native = authentication?.mode === "native-home";
+    fields(authentication, native ? ["mode", "home"] : ["mode"], [], "second opinion authentication");
+    need(native ? ["claude", "agy", "grok"].includes(reviewer.client) && absolute(authentication.home) &&
+      authentication.home !== host.authentication?.home :
+      reviewer.client === "grok" && authentication.mode === "xai-api-key",
+    "Invalid second opinion authentication");
+  }
+  return { reviewer, ...(authentication && { authentication }) };
+}
+
 export function readRoleBindings(pin, excluded = []) {
   const binding = validateRoleBindings(parseStrictJson(inspectPinnedFile(pin, { read: true, excluded })));
   const host = parseStrictJson(inspectPinnedFile(binding.reviewerHost, { read: true, excluded }));
   if (binding.schemaVersion === 2) {
     need([3, 4].includes(host.schemaVersion), "Direct-CLI reviewer host differs from role schema");
-    const { proofLevel, authentication, fallbackReviewer, ...core } = host;
-    return { ...binding, reviewer: validateDirectHost(core).reviewer };
+    const { proofLevel, authentication, fallbackReviewer, secondOpinionReviewer, ...core } = host;
+    const { reviewer } = validateDirectHost(core);
+    secondOpinionSettings(host, reviewer);
+    return { ...binding, reviewer };
   }
   if (![2, 4].includes(host.schemaVersion) || JSON.stringify(roleConfig(host.roleBinding)) !== JSON.stringify(binding.roles.reviewer)) {
     throw new Error("Reviewer host differs from the independently pinned role tuple");

@@ -287,7 +287,7 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
     attachments: { "gate.txt": hash("fixture passed\n") }, limits: { diffBytes: count === 1 ? 4096 : 490 },
     snapshot: { base: plan, target, plan, planDigest, diffSha256: hash(diff),
       gates: [{ command: "fixture", commit: target, exitCode: 0, evidence: "gate.txt" }] } };
-  const model = fallback ? "claude-opus-5-5-medium" : client === "agy" ? "fixture-gemini-model" : "claude-review-fixture";
+  const model = fallback ? "claude-opus-5-5-medium" : client === "agy" ? (behavior === "paired-ok" ? "gemini-4-carbon-medium" : "fixture-gemini-model") : "claude-review-fixture";
   if (mode === "approach") {
     request.policy.planningModes = Object.fromEntries(Object.keys(sources).map((name) => [name, "100644"]));
     Object.assign(request.worker.identity, { role: "approach-reviewer", plan: null, planDigest: null, candidate: null, implementerSession: null });
@@ -502,6 +502,9 @@ raw = sys.stdin.read()
 if client == 'agy': prompt = json.loads(raw)['message']['content']
 elif client == 'grok': prompt = pathlib.Path(arg('--prompt-file')).read_text() if proof == 'receipt-only' else args[-1]
 else: prompt = raw
+if behavior.startswith('paired-'):
+    pathlib.Path(c['root'], 'captured-prompt').write_text(prompt)
+    behavior = behavior[7:]
 begin = prompt.rfind('BEGIN_REVIEW_RECEIPT')
 end = prompt.find('END_REVIEW_RECEIPT', begin) + len('END_REVIEW_RECEIPT')
 frame = prompt[begin:end]

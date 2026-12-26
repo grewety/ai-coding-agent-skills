@@ -1,6 +1,7 @@
 // Deterministic read-only status from verified producer observations.
 import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { secondOpinionSettings } from "./agent-role-config.mjs";
 import path from "node:path";
 import { gitEnvironment } from "./git-environment.mjs";
 import { readBounded, separate, sha256 } from "./evidence-retention.mjs";
@@ -216,8 +217,9 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
     const maxPackets = options?.maxPackets, maxUsd = options?.maxUsd;
     need(manifest.schemaVersion === 1 && Array.isArray(manifest.packets) && manifest.packets.length > 0 &&
       manifest.packets.every((packet) => Array.isArray(packet.paths) && packet.paths.length > 0 && packet.paths.every(relative)), 'Invalid review packet inventory');
-    const { proofLevel, authentication, fallbackReviewer, ...baseHost } = host ?? {};
+    const { proofLevel, authentication, fallbackReviewer, secondOpinionReviewer, ...baseHost } = host ?? {};
     const config = validateDirectHost(baseHost);
+    secondOpinionSettings(host, config.reviewer);
     need(proofLevel === undefined || reviewProofLevels.includes(proofLevel), 'Unsupported host review proof level');
     if (authentication !== undefined) {
       need(authentication !== null && typeof authentication === 'object' && Object.getPrototypeOf(authentication) === Object.prototype,
@@ -238,7 +240,7 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
         proofLevel === 'receipt-only' && authentication?.mode === 'native-home', 'Unsupported pinned reviewer fallback');
       directReviewSettings({ ...fallbackReviewer, timeoutMs: config.reviewer.timeoutMs, packetConcurrency: config.reviewer.packetConcurrency });
     }
-    const packetCount = manifest.packets.length, invocations = packetCount * (fallbackReviewer ? 2 : 1);
+    const packetCount = manifest.packets.length, invocations = packetCount * (fallbackReviewer || secondOpinionReviewer ? 2 : 1);
     if (options?.budget !== undefined) {
       const budget = reviewBudget(options.budget);
       need(config.schemaVersion === 4 && maxUsd === undefined && maxPackets === undefined,
@@ -253,7 +255,7 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
     // Native Claude result streams can report cost; missing or invalid telemetry
     // still retains the applicable reservation during actual settlement.
     const costSettlement = config.reviewer.client === 'claude' ? 'reported' : 'retained-upper-bound';
-    return { packetCount, ...(fallbackReviewer ? { invocations } : {}), maxPackets, estimatedUsd, maxUsd, costSettlement, estimateOnly: true };
+    return { packetCount, ...(fallbackReviewer || secondOpinionReviewer ? { invocations } : {}), maxPackets, estimatedUsd, maxUsd, costSettlement, estimateOnly: true };
   });
   add('hermes', () => {
     const source = env.HERMES_SOURCE, pythonPath = env.PYTHONPATH;
