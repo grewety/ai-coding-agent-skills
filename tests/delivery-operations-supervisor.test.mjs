@@ -2600,6 +2600,7 @@ fixtureTest("wave-recap scopes drift to shipped specs and stages only unique con
   assert.deepEqual(JSON.parse(await read(vault, "logs/wave-recaps/alpha/audit.json")), final);
   const [name] = await files();
   assert.match(await read(later, name), /drift_key: alpha\/disabled/);
+  assert.equal(note(await read(later, name)).data.scope_specs, "alpha");
   assert.match(await read(later, name), /^> Missing disable option\n> The default is active\.\n> No override exists\.$/m);
   for (const lane of ["later", "next", "now"]) {
     if (lane !== "later") {
@@ -2614,6 +2615,28 @@ fixtureTest("wave-recap scopes drift to shipped specs and stages only unique con
     await submit("--write-briefs");
     assert.equal((await files()).length, lane === "later" ? 1 : 0);
   }
+  await t.test("a review-gate brief ships without adding a drift request", async () => {
+    const { writeWaveRecap } = await loadWiki("wiki-wave-recap");
+    const slug = "review-visual-check";
+    const change_id = slug + "-01arz3ndektsv4rrffq69g5fav";
+    const candidate = {
+      slug, change_id, kind: "review_gate_visual-check", gate_id: "visual-check", gate: "full-delivery",
+      status: "brief", count: 1, detail: "Review the visual check.",
+      evidence: [{ change_id: shipped_change_ids[0], sha256: digest(log) }],
+    };
+    writeWaveRecap(vault, { ...record, evidence: record.friction_log, candidates: [candidate] }, { writeBriefs: true });
+    const file = change_id + ".md";
+    const draft = note(await read(later, file));
+    assert.equal(draft.data.review_gate_key, candidate.gate_id);
+    assert.equal(draft.data.scope_specs, "none");
+    assert.equal(draft.data.drift_key, undefined);
+    draft.data.lane = draft.data.status = "shipped";
+    await write(vault, "projects/alpha/briefs/shipped/2026-01/" + file, markdown(draft));
+    await rm(path.join(later, file));
+    record.shipped_change_ids = [change_id];
+    await save();
+    assert.deepEqual(recap().drift.requests, []);
+  });
   assert.equal(gitIn(repo, "status", "--porcelain"), "");
 });
 

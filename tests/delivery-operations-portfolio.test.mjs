@@ -284,11 +284,13 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
   for (const item of staged.proposed) {
     const note = await read(vault, `projects/alpha/briefs/later/${item.change_id}.md`);
     assert.match(note, /^lane: later$/m);
+    assert.match(note, /^scope_specs: none$/m);
     assert.deepEqual(JSON.parse(note.match(/^roi_metric: (.+)$/m)[1]), item.roi_metric);
     assert.ok(item.roi_metric.score >= 0.1);
   }
   const remaining = portfolio("heartbeat", [...args, "--propose-later"]);
   assert.equal(remaining.proposed.length, 1);
+  assert.ok(!staged.proposed.some(item => item.change_id === remaining.proposed[0].change_id));
   assert.ok(remaining.proposed[0].roi_metric.score >= 0.15);
   assert.equal(portfolio("heartbeat", [...args, "--propose-later"]).reason, "roi-floor-not-met");
   const projectNote = "projects/alpha/PROJECT.md";

@@ -4,6 +4,7 @@ project: sample-widget
 slug: pin-note
 change_id: pin-note-01arz3ndektsv4rrffq69g5fav
 github_issue: null
+scope_specs: none
 lane: now
 status: ready
 stage: brief

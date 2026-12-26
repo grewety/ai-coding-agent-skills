@@ -170,7 +170,8 @@ fixtureTest("authorized intake mints one trusted identity, repairs a lane write,
   let briefRelative = "briefs/now/" + identity.name + ".md";
   const brief = note((await wiki("templates/change-brief.md")).replaceAll(exampleId, identity.name));
   assert.deepEqual(Object.keys(brief.data).sort(), ["change_id", "github_issue", "lane", "next_action",
-    "project", "prs", "slug", "stage", "status", "type", "updated", "worktree_head"]);
+    "project", "prs", "scope_specs", "slug", "stage", "status", "type", "updated", "worktree_head"]);
+  assert.equal(brief.data.scope_specs, "none");
   await write(project, briefRelative, markdown(brief), "wx");
   await assert.rejects(write(project, briefRelative, markdown(brief), "wx"), { code: "EEXIST" });
 
@@ -178,6 +179,7 @@ fixtureTest("authorized intake mints one trusted identity, repairs a lane write,
   assert.equal(await discoverFrom(f, vault), project);
   const recovered = note(await read(project, briefRelative));
   assert.equal(recovered.data.change_id, identity.name);
+  assert.equal(recovered.data.scope_specs, "none");
   assert.equal(recovered.data.github_issue, null);
   assert.equal(mintCount, 1);
   const train = await read(project, "TRAIN.md");

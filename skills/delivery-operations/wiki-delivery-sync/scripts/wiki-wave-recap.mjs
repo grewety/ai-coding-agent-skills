@@ -552,7 +552,8 @@ function laterBrief(recap, item) {
     type: "brief", project: recap.project,
     slug: item.slug, change_id: item.change_id, github_issue: null, lane: "later",
     status: item.status, gate: item.gate, track: "loop-improvement", updated: recap.date,
-    ...(item.drift_key && { drift_key: item.drift_key, scope_specs: item.capability }),
+    scope_specs: item.drift_key ? item.capability : "none",
+    ...(item.drift_key && { drift_key: item.drift_key }),
     ...(item.gate_id && { review_gate_key: item.gate_id }),
   };
   const references = item.gate_id ? item.evidence.map(entry =>

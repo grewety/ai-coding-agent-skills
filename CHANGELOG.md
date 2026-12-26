@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Default recap, heartbeat, intake and starter briefs to `scope_specs: none` so shipped briefs pass recap validation. Drift briefs retain their capability. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.5 in `delivery-operations` 1.49.4 (#1066).
+
 - Move brief custody and wave selection instructions into linked references and split wiki onboarding and Herdr supervision into dedicated specifications. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.4 in `delivery-operations` 1.49.3 (#1060).
 
 - Document sandboxed Git handoff, AgY stream input and results, closeout commands and finished Driver retirement. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.3 with `release-train-supervisor` 1.31.2 in `delivery-operations` 1.49.2 (#1057).

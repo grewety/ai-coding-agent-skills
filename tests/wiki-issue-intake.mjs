@@ -274,6 +274,7 @@ fixtureTest("issue intake pins canonical source and accepts only fresh, hash-bou
   const { data } = note(original);
   assert.equal(data.source_issue_sha256, hash);
   assert.equal(data.scope_paths, ".github/workflows/test.yml,src/widget.js");
+  assert.equal(data.scope_specs, "none");
   assert.equal(checkIssueIntakeAdmission(root, "wiki", data, { ...options, ...provider([third]) }), "intake-review-required");
   assert.equal(checkIssueIntakeAdmission(root, "wiki", data), "issue-approval-requires-online");
   const tampered = { ...third, body: "See src/other.js", comments: [comment("/wave-approve",
@@ -781,6 +782,7 @@ async function githubAdmissionCases(t) {
     } : provider([source]).gh;
     const row = issueIntake(root, { ...options, write: true, ...(pr && { pr: "42" }) }, { gh }).created[0];
     const file = briefPath(row);
+    assert.equal(note(await read(root, file)).data.scope_specs, "none");
     const outcome = { requirements: "Display", criteria: "Visible", exclusions: "Writes", effects: "none" };
     await write(root, file, (await read(root, file)).replace("---\n", "---\nscope_paths: src/widget.js\nreviewed_outcome: " +
       JSON.stringify(outcome) + "\n"));
