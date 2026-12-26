@@ -31,7 +31,7 @@ export function formatVerificationManifest(inventory, { driver, host }) {
     need(gateId(id) && !remaining.has(id) && (sandboxKinds.has(kind) || hostKinds.has(kind)) &&
       typeof listener === "boolean", "Invalid or duplicate verification gate");
     need(Array.isArray(argv) && argv.length && [...argv].every(arg =>
-      typeof arg === "string" && /^[a-zA-Z0-9_@./:-]+$/.test(arg)), "Unsafe gate arguments");
+      typeof arg === "string" && /^[a-zA-Z0-9_@./:=-]+$/.test(arg)), "Unsafe gate arguments");
     remaining.set(id, { onHost: listener || hostKinds.has(kind), argv });
   }
   const lines = ["Driver sandbox (workspace-write, no loopback binds)"];
@@ -102,22 +102,22 @@ export function compareCiFailures({ base, candidate, integrated, baseline, head,
   const after = indexCiResults(head, head.role, head.role === "candidate" ? candidate : integrated);
   const { gate, matrix, inventory, role } = head;
   need(gate === baseline.gate && matrix === baseline.matrix && inventory === baseline.inventory &&
-    before.size === after.size && [...before.keys()].every(id => after.has(id)), "Incomparable CI coverage");
+    [...before.keys()].every(id => after.has(id)), "Incomparable CI coverage");
   const baseFailures = [];
   const failures = [];
   const resolved = [];
   for (const id of [...after.keys()].sort()) {
     const prior = before.get(id);
     const { file, line, count, signature, severity, paths } = after.get(id);
-    if (prior.count) baseFailures.push(id);
+    if (prior?.count) baseFailures.push(id);
     if (!count) {
-      if (prior.count) resolved.push(id);
+      if (prior?.count) resolved.push(id);
       continue;
     }
     const evidence = { base, head: head.sha, role, gate, matrix, inventory, id, file, line,
       count, signature, severity, paths: [...paths].sort() };
     let reason = "new";
-    if (prior.count) {
+    if (prior?.count) {
       const identical = prior.file === file && prior.line === line && prior.count === count &&
         prior.signature === signature && prior.severity === severity &&
         JSON.stringify([...prior.paths].sort()) === JSON.stringify(evidence.paths);

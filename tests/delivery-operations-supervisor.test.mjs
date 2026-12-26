@@ -1651,6 +1651,14 @@ fixtureTest("verification manifest assigns declared checks once and keeps host c
   assert.doesNotMatch(block, /(?:e2e|wcag|preview)-job/);
   assert.equal(coreLiteralPromptMode(block, "unique_marker", "regular", "terminal"), "private-brief");
   assert.match(format(inventory.slice(0, 5), driver, []), /none declared/);
+  const flagged = inventory.map(gate => ({ ...gate, argv: [...gate.argv,
+    gate.kind === "e2e" ? "--project=chromium" : "--workers=1"] }));
+  assert.ok(format(flagged).includes("npm run unit-job --workers=1"));
+  assert.doesNotMatch(format(flagged), /chromium/);
+  for (const token of ["two words", "'quoted'", '"quoted"', "$HOME", "`cmd`", "a|b", "a&&b", ">file"]) {
+    assert.throws(() => format([{ ...inventory[0], argv: ["npm", "--arg=" + token] },
+      ...inventory.slice(1)]), /Unsafe gate arguments/);
+  }
   for (const bad of [[], ["e2e", "wcag", "other"], [...host, "unit"], [...host, "e2e"]]) {
     assert.throws(() => format(inventory, driver, bad));
   }
@@ -1687,6 +1695,14 @@ fixtureTest("CI attribution binds exact observations, reports mixed regressions 
   assert.deepEqual([debt.base, debt.head, debt.role], [base, candidate, "candidate"]);
   assert.equal(debt.failures[0].reason, "base-debt");
   assert.deepEqual(debt, check([pass, failure], recorded));
+  const added = { ...pass, id: "checkout", line: 12 };
+  assert.deepEqual(check([failure, pass, added], recorded), debt);
+  const addedFailure = check([failure, pass, { ...failure, ...added, count: 1 }], recorded);
+  assert.equal(addedFailure.blocked, true);
+  assert.deepEqual(addedFailure.failures.map(({ evidence, reason }) => [evidence.id, reason]),
+    [["checkout", "new"], ["search", "base-debt"]]);
+  assert.throws(() => check([failure], recorded), /Incomparable CI coverage/);
+  assert.throws(() => check([failure, added], recorded), /Incomparable CI coverage/);
   assert.equal(check([failure, pass], recorded, "integrated").blocked, true);
   const operator = { ...pending.failures[0].evidence, operatorDisposition: "decision-17" };
   assert.equal(check([failure, pass], { dispositions: [operator] }).blocked, false);
@@ -1708,7 +1724,7 @@ fixtureTest("CI attribution binds exact observations, reports mixed regressions 
   assert.equal(check([fixed, pass]).blocked, false);
   assert.ok(check([fixed, regression]).blocked);
   for (const bad of [{ complete: false }, { stable: false }, { sha: candidate }, { matrix: "mac" },
-    { results: [failure] }, { results: [failure, failure] }]) {
+    { inventory: "other-suite" }, { results: [failure, failure] }]) {
     assert.throws(() => check([failure, pass], { ...recorded, baseline: { ...baseline, ...bad } }));
   }
   assert.throws(() => check([failure, pass], { scope_paths: ["../src"] }));
