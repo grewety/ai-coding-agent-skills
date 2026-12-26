@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.39.3
+version: 1.39.4
 ---
 
 # Maintain a Markdown delivery wiki
@@ -45,111 +45,22 @@ For a backlog review, use `release-train-supervisor revisit [<project>]`. Start 
 
 For approved ownerless items, preview each command with `--project <name> --change-id <id> --dry-run --expected-sha <sha256>`. Use `brief-drop [--superseded-by <id>] [--reason <text>]` for Git deletion only after resolving open dependents and links. Never ship dropped work. Use `brief-reprioritize [--priority <int>] [--depends-on <ids|none>]` for nonnegative priority or acyclic full IDs. Inspect the refreshed order. Use `brief-move` for approved lane changes. Recheck the digest, verify `node scripts/wiki-check.mjs --strict`, review the diff and use `--commit` only with local commit authority. Stop without dispatch.
 
-When `PROJECT.md` sets `brief_review_gate: required`, review the brief against any `brief_review_rubric` before Next or Now.
-Use read-only `brief-review-hash` and record approval separately per `docs/delivery-operations.md` (Optional brief review).
-
-See `docs/delivery-operations.md` (Custom review gates) for `custom_review_gates`, brief `review_gates` and evidence examples.
-Pass `wave-plan --json` matches to reviewers. End directory scopes with `/`. Never execute Markdown.
-Supply `--records-root` at shipment for required pre-ship proof. After integration, run
-`node scripts/wiki-check.mjs --strict --records-root <dir>` to verify all stamped gates including `post_merge`.
-Bare checks and hooks validate structure only. Recap recurring findings without retaining sensitive summaries.
-
-Single operators can create, move and ship ownerless briefs with local revision
-checks when no roster, claim configuration or ledger refs exist. GitHub hosting
-alone leaves this mode available. Reserve `brief-new --owner` for shared projects. Online doctor and reconcile check the latest
-completed main runs for the wiki and registered GitHub repositories.
-
-For a locally bound project, `brief-claim acquire` and `brief-claim steal` verify the product checkout, store and OpenSpec readiness. Without a local binding, ledger-only claims still require the protected ledger and all applicable custody checks. A lease never authorizes dispatch. Recheck the clean checkouts before wave admission.
-
-Shared brief writers need an operator-confirmed `owner:` on the shared
-project roster and a live protected lease. Run `node scripts/wiki.mjs brief-claim --help`
-for acquire, renew, release, inspect, settle, card and publication verification
-options. Inspect refreshes observations. Settle can resolve an uncertain append
-or retire a superseded checkpoint before the operator retries. Confirm roster
-edits using a card bound to the shared branch and protected ledger. For the
-first roster, include the confirming operator in the proposed list and pass
-the same card and `--confirm` to roster verification.
-Keep the Supervisor's foreground `brief-claim watch` or its independent
-timer active while the lease is held. Recheck custody and dependencies online
-immediately before each authorized publication. View and recap expose the
-private mirror projection. Maintain a distinct local Supervisor dispatch claim.
-
-With shared active briefs, set a public `owner` or select one full change ID.
-Use `reconcile --owner <handle>`, `WIKI_OPERATOR`, or `reconcile --change-id <id>`
-to check local custody. Use explicit `--online` for declared GitHub issue
-and PR verification or a commit-pinned remote `overlap-check`. Readiness lint
-is opt-in through `doctor --readiness-lint` and `wave-plan --readiness-lint`.
-
-Use slash-separated kebab-case capability keys such as `auth/oauth-token`.
-Check lifecycle pins and preset links with [local onboarding](references/local-environment-onboarding.md).
-Drift audits require a clean Git store for external specs. Verify code at
-`head` and planning citations at `store_head` when present.
-
-Before an authorized lane move or shipment, fetch the verified shared wiki
-branch and immediately record its full tracking-ref commit, for example
-`refs/remotes/origin/main`. Rebase onto that exact commit and evaluate the
-lane decision on the resulting `git rev-parse HEAD`. Fetch again before
-mutation. Pass the evaluated HEAD and the original rebase input to
-`brief-move` or `brief-ship` via
-`--expected-head`, `--upstream-ref`, and `--expected-upstream`. Pass the current
-brief hash separately via `--expected-sha`. On non-fast-forward publication,
-fetch, rebase and revalidate the lane decision. Use per-change wiki branches
-for concurrent edits and retain disjoint changes on rebase. Apply the adopting
-`PROJECT.md` playbook for declared parallel companions. Reconcile issue, PR
-and Git evidence before retrying a conflict on the same brief.
-OpenSpec `tasks.md` remains the task authority.
+Follow [brief custody and publication](references/brief-custody.md) before
+claiming, moving or shipping work. Verify required review gates and local
+revision checks. Shared writers need a confirmed roster owner and a live
+protected lease. Keep renewal active and recheck custody and dependencies
+online before publication. A lease never authorizes dispatch.
 
 ### Plan a Driver wave
 
 Use `doctor` and `wave-plan --readiness-lint` before claim or dispatch. Resolve [local OpenSpec prerequisites](references/local-environment-onboarding.md) first. Prompt and handover output exclude blocked projects.
 
-On Core, use the qualified `session-rotation.mjs rotate --adapter herdr-core`
-route with the existing wave grant and bounds. Preview space selection with
-`--dry-run` and use `--space <id>` only for an intentional override. The
-caller retires after verified successor startup. Each wave-plan operation
-covers the sequential readiness budget for every selected project.
-
-Use `wave-plan --all-projects --portfolio --json` with owner-private
-`RECORDS_ROOT` outside Git. Rank urgent, security and broken-main recovery
-first, then loop-improvement and numeric priority. Break ties by least recent
-repository dispatch. Now briefs occupy global Driver slots. Check budget,
-circuit, brief, overlap and authority before dispatch. Ledger updates via
-`budget-status`, `circuit-record` and `circuit-reset` require explicit authority.
-
+Follow [wave selection and rotation](references/wave-friction.md#select-a-driver-wave)
+for project readiness, portfolio limits, dependency checks and overlap rules.
 Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified
-vault. Omit `--project` for all projects. Each wave stays within one project
-where overlap checks establish disjointness. `--max-drivers <n>` sets a
-positive limit (default 3). Use `--emit-prompt` for advisory requests with verified IDs and Now checks. Add `--json` for `prompt`. Planning
-neither writes nor launches. `--emit-handover` provides versioned JSON with
-identities, evidence and provisional hints. Supply `--project`, `--evidence-root`
-and `--wave-record` for freshly audited hints.
+vault. Treat recommendations, prompts and handovers as advisory.
 
-- In `next`, records of type `brief` with status `ready` or `brief` are open. Use the existing scope
-  fields or scope sources supported by `overlap-check`. Declare `depends_on`
-  using full brief IDs or `none`. Listed or linked prerequisites must resolve
-  to a matching shipped brief in the same project with a valid calendar date,
-  commit SHA and receipt field. Use the full brief ID as the linked basename.
-  Invalid identity, scope or dependency values and unmet prerequisites block
-  that brief. An explicit valid `scope_paths` declaration replaces path
-  inference from backticked prose. Capability and dependency checks still apply.
-  Without explicit paths, unresolved path-like code spans require concrete scope
-  before parallel selection.
-- Rank `track: loop-improvement` first, then higher nonnegative integer
-  `priority` (default 0), then newer
-  `updated` dates, then ascending project and full ID. Missing or unusable
-  dates sort last. Use the first passing pair in rank order, then add each
-  remaining ranked brief that passes overlap-check against every selected
-  brief, up to the driver limit. Apply the project's documented playbook for
-  any shared `parallel_companions`. Review decoupling hints for coarse paths and
-  rerun overlap checks after verifying and narrowing scope.
-- With incomplete scope or missing `depends_on` on an eligible brief, or
-  when no pair passes, the planner recommends the top eligible single and
-  explains the blockers. An empty or all-blocked next lane has no dispatch
-  target. Ready briefs in `projects/wiki/briefs/later/` with unique active and
-  shipped identity appear separately as candidates for possible promotion,
-  including when a project filter is used.
-
-Use the [wave evidence contract](references/wave-friction.md) to audit and,
+Use the [wave evidence contract](references/wave-friction.md#retained-wave-evidence) to audit and,
 with explicit write authority, record friction and Later brief candidates.
 Preview synthetic templates with `wave-recap --project example --scaffold-record`.
 Replace the new brief default `scope_specs: none` with comma-separated keys

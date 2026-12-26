@@ -164,8 +164,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.2, wiki sync
-  is 1.39.3, and Supervisor is 1.31.2. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.3, wiki sync
+  is 1.39.4, and Supervisor is 1.31.2. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -511,7 +511,7 @@ Now Driver in the same project using the overlap and companion rules. Conflicts
 or unverifiable scope require a refreshed card. The Supervisor asks for explicit
 confirmation and verifies each applicable phase grant before dispatch.
 See the [wiki playbook](../skills/delivery-operations/wiki-delivery-sync/SKILL.md#plan-a-driver-wave)
-for metadata and priority rules.
+for readiness checks, [wave selection](../skills/delivery-operations/wiki-delivery-sync/references/wave-friction.md#select-a-driver-wave) for metadata and priority rules, and [brief custody](../skills/delivery-operations/wiki-delivery-sync/references/brief-custody.md) for lease and publication checks.
 
 ### Plan across repositories
 

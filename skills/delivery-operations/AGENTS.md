@@ -8,7 +8,7 @@ Use the [catalog](../../.claude-plugin/marketplace.json) for versions and [limit
 
 ## Authority and ownership
 
-The wiki owns read-only [record templates](wiki-delivery-sync/references/wave-friction.md) and field diagnostics. The Supervisor owns [bootstrap preflight](release-train-supervisor/references/wave-train.md#bootstrap-preflight). Keep all four results visible even when the installed wiki sibling cannot be verified.
+Wiki owns [brief custody and publication](wiki-delivery-sync/references/brief-custody.md), [wave selection and read-only record templates](wiki-delivery-sync/references/wave-friction.md) and field diagnostics. Supervisor owns [bootstrap preflight](release-train-supervisor/references/wave-train.md#bootstrap-preflight). Show all four results even if the installed wiki is unverifiable.
 
 The Supervisor CLI guide owns AgY framing and coverage. Preserve explicit denial and separate packet approval for either review stage. Match wiki closeout and Herdr Driver retirement guidance. Keep checkout helpers optional.
 

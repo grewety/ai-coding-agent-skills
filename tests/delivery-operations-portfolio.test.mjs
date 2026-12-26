@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import {
-  commitFixture, exampleId, exists, gitIn, loadWiki, markdown, privateNote, read, write,
+  commitFixture, exampleId, exists, gitIn, loadWiki, markdown, privateNote, read, wiki, write,
 } from "./delivery-operations-fixture.mjs";
 import { portfolioFixture } from "./delivery-operations-wave-train.mjs";
 
@@ -373,6 +373,10 @@ fixtureTest("heartbeat reports dirty primary checkout after authorized vault wri
 });
 
 fixtureTest("portfolio ranking rounds across repositories, honors priorities and keeps overlap local", async (t) => {
+  const guide = await wiki("references/wave-friction.md");
+  assert.match(guide, /wave-plan --all-projects --portfolio --json/);
+  assert.match(guide, /least recent\s+repository dispatch/);
+  assert.match(guide, /Now briefs occupy global Driver slots/);
   const { invoke, put, records, vault, repositories, plan, budget, outcome } = await portfolioFixture(t);
   const alpha = await put("alpha", "alpha-work", { scope_paths: "src/shared.mjs" });
   const overlap = await put("alpha", "blocked", { scope_paths: "src/shared.mjs", updated: "2026-01-13" });

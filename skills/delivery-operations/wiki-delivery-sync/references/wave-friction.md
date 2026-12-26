@@ -1,4 +1,54 @@
-# Retained wave evidence
+# Wave planning and evidence
+
+## Select a Driver wave
+
+On Core, use the qualified `session-rotation.mjs rotate --adapter herdr-core`
+route with the existing wave grant and bounds. Preview space selection with
+`--dry-run` and use `--space <id>` only for an intentional override. The
+caller retires after verified successor startup. Each wave-plan operation
+covers the sequential readiness budget for every selected project.
+
+Use `wave-plan --all-projects --portfolio --json` with owner-private
+`RECORDS_ROOT` outside Git. Rank urgent, security and broken-main recovery
+first, then loop-improvement and numeric priority. Break ties by least recent
+repository dispatch. Now briefs occupy global Driver slots. Check budget,
+circuit, brief, overlap and authority before dispatch. Ledger updates via
+`budget-status`, `circuit-record` and `circuit-reset` require explicit authority.
+
+Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified
+vault. Omit `--project` for all projects. Each wave stays within one project
+where overlap checks establish disjointness. `--max-drivers <n>` sets a
+positive limit (default 3). Use `--emit-prompt` for advisory requests with verified IDs and Now checks. Add `--json` for `prompt`. Planning
+neither writes nor launches. `--emit-handover` provides versioned JSON with
+identities, evidence and provisional hints. Supply `--project`, `--evidence-root`
+and `--wave-record` for freshly audited hints.
+
+- In `next`, records of type `brief` with status `ready` or `brief` are open. Use the existing scope
+  fields or scope sources supported by `overlap-check`. Declare `depends_on`
+  using full brief IDs or `none`. Listed or linked prerequisites must resolve
+  to a matching shipped brief in the same project with a valid calendar date,
+  commit SHA and receipt field. Use the full brief ID as the linked basename.
+  Invalid identity, scope or dependency values and unmet prerequisites block
+  that brief. An explicit valid `scope_paths` declaration replaces path
+  inference from backticked prose. Capability and dependency checks still apply.
+  Without explicit paths, unresolved path-like code spans require concrete scope
+  before parallel selection.
+- Rank `track: loop-improvement` first, then higher nonnegative integer
+  `priority` (default 0), then newer
+  `updated` dates, then ascending project and full ID. Missing or unusable
+  dates sort last. Use the first passing pair in rank order, then add each
+  remaining ranked brief that passes overlap-check against every selected
+  brief, up to the driver limit. Apply the project's documented playbook for
+  any shared `parallel_companions`. Review decoupling hints for coarse paths and
+  rerun overlap checks after verifying and narrowing scope.
+- With incomplete scope or missing `depends_on` on an eligible brief, or
+  when no pair passes, the planner recommends the top eligible single and
+  explains the blockers. An empty or all-blocked next lane has no dispatch
+  target. Ready briefs in `projects/wiki/briefs/later/` with unique active and
+  shipped identity appear separately as candidates for possible promotion,
+  including when a project filter is used.
+
+## Retained wave evidence
 
 The adopting Supervisor retains one verification record for each closed wave.
 Keep the evidence root private and use opaque relative source names. The miner
