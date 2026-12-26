@@ -495,14 +495,14 @@ export function archiveBriefLinks(file, text, changeId, resolve) {
     // A nested example under another change or an archive belongs to that outer tree.
     const index = parts.findIndex((part, i) => part === "openspec" && parts[i + 1] === "changes");
     if (index < 0 || parts[index + 2] !== changeId) continue;
-    const segments = raw.split("#", 1)[0].split("/");
-    if (parts.length !== segments.length || parts.slice(index + 3).includes("..")) {
-      throw new Error("Unsafe archive link");
-    }
     const changes = normalizedTarget(path.dirname(file), parts.slice(0, index + 2).join("/"));
     if (!archives.has(changes)) archives.set(changes, archiveName(resolve, changes, changeId));
     const name = archives.get(changes);
     if (!name) continue;
+    const segments = raw.split("#", 1)[0].split("/");
+    if (parts.length !== segments.length || parts.slice(index + 3).includes("..")) {
+      throw new Error("Unsafe archive link");
+    }
     // Keep the original URL spelling outside the replaced directory segment.
     const prefix = segments.slice(0, index + 2).join("/") + "/";
     const suffix = raw.slice(prefix.length + segments[index + 2].length);

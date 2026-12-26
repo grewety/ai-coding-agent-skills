@@ -1631,6 +1631,22 @@ fixtureTest("wiki readiness lint checks scope and reports missing dependencies o
       assert.equal(await exists(path.join(vault, to)), false);
     };
     await refuse(source, /Broken Markdown link/);
+    await mkdir(path.join(vault, base, "archive"), { recursive: true });
+    await t.test("active and archive roots must be real directories", async t => {
+      const outside = await scratch(t);
+      for (const [relative, error] of [[active, /Unsafe active change directory/], [archive, /Unsafe archive directory/]]) {
+        const node = path.join(vault, relative);
+        await write(vault, relative, "file");
+        await refuse(source, error);
+        await rm(node);
+        await symlink(outside, node, "junction");
+        try {
+          await refuse(source, /Symbolic link in vault path/);
+        } finally {
+          await rm(node);
+        }
+      }
+    });
     await mkdir(path.join(vault, archive, "nested"), { recursive: true });
     await write(vault, archive + "/nested/proposal.md", "# Why\n");
     await mkdir(path.join(vault, active));
@@ -1638,6 +1654,16 @@ fixtureTest("wiki readiness lint checks scope and reports missing dependencies o
     await mkdir(path.join(vault, active, "nested"), { recursive: true });
     await write(vault, active + "/nested/proposal.md", "# Why\n");
     assert.ok(ship(true).includes(raw + " -> ../" + raw));
+    await t.test("active links retain ordinary normalization and encoded separators", async () => {
+      await mkdir(path.join(vault, active, "specs"));
+      await write(vault, active + "/proposal.md", "# Why\n");
+      await write(vault, active + "/specs/a.md", "# Why\n");
+      const parent = raw.replace("nested/", "specs/../");
+      const encoded = raw.replace("nested/proposal.md", "specs%2Fa.md");
+      await write(vault, from, source + `[parent](${parent}) [encoded](${encoded})\n`);
+      const preview = ship(true);
+      for (const target of [parent, encoded]) assert.ok(preview.includes(target + " -> ../" + target));
+    });
     await rm(path.join(vault, active), { recursive: true, maxRetries: 3 });
     await mkdir(path.join(vault, alternate));
     await refuse(source, /ambiguous/i);
@@ -1663,6 +1689,24 @@ fixtureTest("wiki readiness lint checks scope and reports missing dependencies o
     await write(vault, from, source.replace(archived, saved));
     assert.ok(ship(true).includes(raw + " -> " + saved));
     fs.renameSync(path.join(vault, alternate), path.join(vault, archive));
+    await t.test("restoring the active change after planning cancels shipment", async () => {
+      await write(vault, from, source);
+      const values = {
+        project: "wiki", "change-id": id, date, summary: "Done", commit: "a".repeat(40),
+        // The source CAS check runs after the first plan, before the final link verification.
+        get "expected-sha"() {
+          fs.cpSync(path.join(vault, archive), path.join(vault, active), { recursive: true });
+          return digest(source);
+        },
+      };
+      try {
+        assert.throws(() => briefShip(vault, values), /Brief link resolution changed during shipment/);
+        assert.equal(await read(vault, from), source);
+        assert.equal(await exists(path.join(vault, to)), false);
+      } finally {
+        await rm(path.join(vault, active), { recursive: true, force: true, maxRetries: 3 });
+      }
+    });
     await refuse(source, /CAS conflict/, { "expected-sha": "0".repeat(64) });
     await refuse(source, /HEAD changed/, { "expected-head": "0".repeat(40) });
     const owned = source.replace("---\n", "---\nowner: alice\n");
@@ -1684,6 +1728,45 @@ fixtureTest("wiki readiness lint checks scope and reports missing dependencies o
     assert.ok(shipped.includes(protectedText));
     assert.ok(shipped.includes("[copy](../../)"));
     assert.ok(shipped.includes(`[plan](../${archived} "Title") [project](../../../PROJECT.md) [copy](../${archived})`));
+  });
+  await t.test("committed archive shipment rolls back rejected bytes and records verified links", async t => {
+    const { vault } = await repoPair(t);
+    boot((await loadWiki("scaffold")).initVault, vault);
+    const { briefShip } = await loadWiki("wiki-briefs");
+    const id = await seedExistingBrief(vault, "wiki", "archived", "Archived");
+    const from = `projects/wiki/briefs/now/${id}.md`;
+    const to = from.replace("/now/", "/shipped/2026-01/");
+    const archive = "openspec/changes/archive/2026-01-01-" + id;
+    await mkdir(path.join(vault, "projects/wiki", archive), { recursive: true });
+    await write(vault, "projects/wiki/" + archive + "/proposal.md", "# Why\n");
+    const source = await read(vault, from) + `\n[plan](../../openspec/changes/${id}/proposal.md#why)\n`;
+    gitIn(vault, "config", "user.name", "Test");
+    gitIn(vault, "config", "user.email", "test@example.com");
+    const save = async text => {
+      await write(vault, from, text);
+      gitIn(vault, "add", ".");
+      commitFixture(vault);
+      return gitIn(vault, "rev-parse", "HEAD");
+    };
+    const ship = () => briefShip(vault, {
+      project: "wiki", "change-id": id, date, summary: "Done", commit: "a".repeat(40), commitTransition: true,
+    });
+    const invalid = source.replace("slug: archived", "slug: invalid");
+    const before = await save(invalid);
+    assert.throws(ship, /Strict wiki-check rejected the transition: .*change_id must/);
+    assert.equal(gitIn(vault, "rev-parse", "HEAD"), before);
+    assert.equal(await read(vault, from), invalid);
+    assert.equal(await exists(path.join(vault, to)), false);
+    assert.equal(gitIn(vault, "status", "--porcelain"), "");
+
+    const parent = await save(source);
+    ship();
+    assert.equal(gitIn(vault, "rev-parse", "HEAD^"), parent);
+    const committed = gitIn(vault, "show", "HEAD:" + to);
+    assert.ok(committed.includes(`[plan](../../../${archive}/proposal.md#why)`));
+    assert.equal(committed, (await read(vault, to)).trim());
+    assert.equal(await exists(path.join(vault, from)), false);
+    assert.equal(gitIn(vault, "status", "--porcelain"), "");
   });
   await t.test("portable links survive committed moves, readiness and shipment", portableShipmentCases);
   await t.test("retained decision proof", retainedProofCases);
