@@ -30,8 +30,9 @@ export function formatVerificationManifest(inventory, { driver, host }) {
   for (const { id, kind, listener, argv } of inventory) {
     need(gateId(id) && !remaining.has(id) && (sandboxKinds.has(kind) || hostKinds.has(kind)) &&
       typeof listener === "boolean", "Invalid or duplicate verification gate");
-    need(Array.isArray(argv) && argv.length && [...argv].every(arg =>
-      typeof arg === "string" && /^[a-zA-Z0-9_@./:=-]+$/.test(arg)), "Unsafe gate arguments");
+    need(Array.isArray(argv) && argv.length && [...argv].every((arg, index) =>
+      typeof arg === "string" && /^[a-zA-Z0-9_@./:=-]+$/.test(arg) &&
+      (index > 0 || !arg.includes("="))), "Unsafe gate arguments");
     remaining.set(id, { onHost: listener || hostKinds.has(kind), argv });
   }
   const lines = ["Driver sandbox (workspace-write, no loopback binds)"];

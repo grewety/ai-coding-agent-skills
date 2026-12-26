@@ -1655,6 +1655,9 @@ fixtureTest("verification manifest assigns declared checks once and keeps host c
     gate.kind === "e2e" ? "--project=chromium" : "--workers=1"] }));
   assert.ok(format(flagged).includes("npm run unit-job --workers=1"));
   assert.doesNotMatch(format(flagged), /chromium/);
+  const browser = argv => format([{ ...inventory[5], argv }], [], ["e2e"]);
+  assert.doesNotThrow(() => browser(["playwright", "test", "--project=chromium"]));
+  assert.throws(() => browser(["NAME=value", "playwright", "test"]), /Unsafe gate arguments/);
   for (const token of ["two words", "'quoted'", '"quoted"', "$HOME", "`cmd`", "a|b", "a&&b", ">file"]) {
     assert.throws(() => format([{ ...inventory[0], argv: ["npm", "--arg=" + token] },
       ...inventory.slice(1)]), /Unsafe gate arguments/);
