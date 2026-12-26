@@ -1592,6 +1592,13 @@ fixtureTest("the Supervisor CLI playbooks use portable examples and external mod
     }
   });
   const reference = await readFile(new URL("release-train-supervisor/references/cli-efficiency.md", skills), "utf8");
+  await t.test("Stage 2 provides evidence without records access", () => {
+    const agy = reference.split("## Antigravity CLI")[1].split("\n## ")[0].replace(/\s+/g, " ");
+    assert.match(agy, /Stage 2.*read-only.*inline.*exact diff patch.*Stage 1 findings/i);
+    assert.match(agy, /Never.*read_file.*\$RECORDS_ROOT.*agy-readonly-settings\.json/);
+    assert.match(agy, /--mode plan. has no effect.*--disable-slash-commands.*--settings/);
+    assert.match(agy, /150 KB.*transport.*argv.*print_timeout.*git diff --stat.*Stage 1 findings.*omitted paths.*incomplete coverage/);
+  });
   const modelAlias = /\b(?:claude-(?:opus|sonnet|haiku)|gpt|gemini|grok)[-\w.]*-?\d+(?:[-.][\w]+)*\b|\b(?:opus|sonnet|haiku|o[34](?:-mini)?|(?:gpt|gemini|grok)-latest)\b/i;
   const localIdentity = /\b[a-z]:(?:\\|\/(?!\/))|\\\\\w[\w.-]*\\|\/(?:home|Users)\/[^\s/]+|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i;
   for (const [pattern, fixtures] of [

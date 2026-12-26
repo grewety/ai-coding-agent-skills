@@ -1604,6 +1604,87 @@ async function portableShipmentCases(t) {
 
 fixtureTest("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
   await t.test("shipment boundaries preserve vault checks and stage tracked renames", shipmentBoundaryCases);
+  await t.test("shipment resolves only a unique, contained shadow archive", async t => {
+    const { vault } = await repoPair(t);
+    boot((await loadWiki("scaffold")).initVault, vault);
+    const { briefShip } = await loadWiki("wiki-briefs");
+    const id = await seedExistingBrief(vault, "wiki", "shadow", "Shadow");
+    const from = `projects/wiki/briefs/now/${id}.md`;
+    const to = from.replace("/now/", "/shipped/2026-01/");
+    const base = "projects/wiki/openspec/changes/";
+    const active = base + id;
+    const archive = base + "archive/2026-01-01-" + id;
+    const alternate = base + "archive/saved-" + id;
+    const raw = "../../openspec/changes/" + id + "/nested/proposal.md#why";
+    const archived = raw.replace(id, "archive/2026-01-01-" + id);
+    const link = `[plan](${raw} "Title")`;
+    const protectedText = "\n`" + link + "`\n~~~\n" + link + "\n~~~\n";
+    const source = (await read(vault, from)).replace("---\n", `---\nrelated: '[copy](../../)'\n`) +
+      protectedText + link + " [project](../../PROJECT.md) [copy](" + archived + ")\n";
+    const ship = (dryRun, extra) => briefShip(vault, {
+      project: "wiki", "change-id": id, date, summary: "Done", commit: "a".repeat(40), ...extra,
+    }, { dryRun });
+    const refuse = async (text, pattern, extra) => {
+      await write(vault, from, text);
+      for (const dry of [true, false]) assert.throws(() => ship(dry, extra), pattern);
+      assert.equal(await read(vault, from), text);
+      assert.equal(await exists(path.join(vault, to)), false);
+    };
+    await refuse(source, /Broken Markdown link/);
+    await mkdir(path.join(vault, archive, "nested"), { recursive: true });
+    await write(vault, archive + "/nested/proposal.md", "# Why\n");
+    await mkdir(path.join(vault, active));
+    await refuse(source, /Broken Markdown link/);
+    await mkdir(path.join(vault, active, "nested"), { recursive: true });
+    await write(vault, active + "/nested/proposal.md", "# Why\n");
+    assert.ok(ship(true).includes(raw + " -> ../" + raw));
+    await rm(path.join(vault, active), { recursive: true, maxRetries: 3 });
+    await mkdir(path.join(vault, alternate));
+    await refuse(source, /ambiguous/i);
+    await rm(path.join(vault, alternate), { recursive: true, maxRetries: 3 });
+    const withTarget = target => source.replace(link + " [project]", "[bad](" + target + ") [project]");
+    await refuse(withTarget(raw.replace("proposal", "missing")), /Broken Markdown link/);
+    await refuse(withTarget(raw.replace("#why", "#missing")), /anchor/i);
+    await refuse(withTarget(raw.replace("nested/", "%2e%2e/nested/")), /unsafe|broken/i);
+    await refuse(withTarget(raw.replace("nested/", "%zz/")), /Broken Markdown link/);
+    await refuse(source.replace("[copy](../../)", "[copy](" + raw + ")"), /Broken Markdown link/);
+    await refuse(withTarget(raw.replace(id, "other-" + id)), /Broken Markdown link/);
+    const junction = path.join(vault, archive, "outside");
+    const outside = await scratch(t);
+    await write(outside, "proposal.md", "# Why\n");
+    await symlink(outside, junction, "junction");
+    try {
+      await refuse(withTarget(raw.replace("nested", "outside")), /unsafe|symbolic/i);
+    } finally {
+      await rm(junction);
+    }
+    fs.renameSync(path.join(vault, archive), path.join(vault, alternate));
+    const saved = archived.replace("2026-01-01", "saved");
+    await write(vault, from, source.replace(archived, saved));
+    assert.ok(ship(true).includes(raw + " -> " + saved));
+    fs.renameSync(path.join(vault, alternate), path.join(vault, archive));
+    await refuse(source, /CAS conflict/, { "expected-sha": "0".repeat(64) });
+    await refuse(source, /HEAD changed/, { "expected-head": "0".repeat(40) });
+    const owned = source.replace("---\n", "---\nowner: alice\n");
+    await write(vault, from, owned);
+    assert.throws(() => ship(true), /pending-unverifiable/);
+    assert.equal(await read(vault, from), owned);
+    const invalid = source.replace("slug: shadow", "slug: invalid");
+    await write(vault, from, invalid);
+    assert.throws(() => ship(false), /change_id must/);
+    assert.equal(await read(vault, from), invalid);
+    assert.equal(await exists(path.join(vault, to)), false);
+    await write(vault, from, source);
+    const preview = ship(true);
+    assert.ok(preview.includes(raw + " -> " + archived));
+    assert.ok(preview.indexOf(archived + " -> ../" + archived) > preview.indexOf(raw + " -> " + archived));
+    assert.equal(await read(vault, from), source);
+    ship(false, { "expected-sha": digest(source) });
+    const shipped = await read(vault, to);
+    assert.ok(shipped.includes(protectedText));
+    assert.ok(shipped.includes("[copy](../../)"));
+    assert.ok(shipped.includes(`[plan](../${archived} "Title") [project](../../../PROJECT.md) [copy](../${archived})`));
+  });
   await t.test("portable links survive committed moves, readiness and shipment", portableShipmentCases);
   await t.test("retained decision proof", retainedProofCases);
   await t.test("vault hooks check legacy associations without installed runtime or project digest checks", async t => {

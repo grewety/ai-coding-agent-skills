@@ -45,6 +45,8 @@ For authorized runtime replacement, use `delivery-wiki upgrade --replace-runtime
 
 ## Apply and read back
 
+Preview with `brief-ship --dry-run`. If the shadow change directory is absent, shipment first redirects links to the unique sibling `openspec/changes/archive/*-<change_id>/`, then adds the verified monthly folder depth. An existing active directory wins. For missing or ambiguous targets, verify archive identity and correct the brief under the same custody before previewing again. Never choose by date alone.
+
 1. Use the adopter's compatible `brief-ship` command under the same writer.
    Preserve the basename, original identity and brief body. Set
    `lane: shipped`, `status: shipped`, `shipped_date`, `shipped_commit`,

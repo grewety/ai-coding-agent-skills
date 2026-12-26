@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inline Stage 2 AgY review evidence and resolve verified shadow archive links before shipping briefs. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.6 with `release-train-supervisor` 1.31.3 in `delivery-operations` 1.49.5 (#1069).
+
 - Default recap, heartbeat, intake and starter briefs to `scope_specs: none` so shipped briefs pass recap validation. Drift briefs retain their capability. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.5 in `delivery-operations` 1.49.4 (#1066).
 
 - Move brief custody and wave selection instructions into linked references and split wiki onboarding and Herdr supervision into dedicated specifications. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.4 in `delivery-operations` 1.49.3 (#1060).
