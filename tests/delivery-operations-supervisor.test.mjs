@@ -2499,6 +2499,14 @@ fixtureTest("wave-recap scopes drift to shipped specs and stages only unique con
     ".*scope_specs: none.*comma-separated"));
   await checkRecapTemplates(root, invoke);
   assert.match(invoke("wave-recap", "--help"), /shipped_change_ids automatically enables the drift audit/);
+  await ship("one", ["private-scope", "alpha"]);
+  assert.throws(() => recap(), error => {
+    const message = String(error.stderr);
+    assert.ok(message.includes("Invalid shipped scope_specs for " + shipped_change_ids[0]));
+    assert.match(message, /comma-separated capability keys.*scope_specs: none/);
+    assert.doesNotMatch(message, /private-scope|TypeError|split is not a function/);
+    return true;
+  });
   await ship("one", "alpha, bad scope");
   assert.throws(() => recap(), /Invalid shipped scope_specs/);
   await ship("one", "beta, none, alpha");

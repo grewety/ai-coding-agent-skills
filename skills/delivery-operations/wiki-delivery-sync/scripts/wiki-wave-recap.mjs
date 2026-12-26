@@ -161,11 +161,15 @@ function shippedCapabilities(root, { project, shipped_change_ids: ids }) {
     if (matches.length !== 1 || !matchesBriefIdentity({ data, file }, project, "shipped")) {
       throw new Error("Missing or ambiguous shipped scope for " + id);
     }
-    if (!data.scope_specs) {
+    const scope = data.scope_specs;
+    if (scope === undefined || scope === null || scope === "") {
       throw new Error(`Missing shipped scope_specs for ${id}. Add frontmatter line 'scope_specs: none' or use comma-separated capability keys if specs shipped.`);
     }
-    for (const key of data.scope_specs.split(",").map((part) => part.trim())) {
-      if (!validSpecKey(key) || key === "null") throw new Error("Invalid shipped scope_specs");
+    const keys = typeof scope === "string" ? scope.split(",").map(part => part.trim()) : [];
+    if (!keys.length || keys.some(key => !validSpecKey(key) || key === "null")) {
+      throw new Error(`Invalid shipped scope_specs for ${id}. Expected comma-separated capability keys or 'scope_specs: none'.`);
+    }
+    for (const key of keys) {
       if (key !== "none") capabilities.set(key, id);
     }
   }

@@ -453,11 +453,12 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     const preflight = directory => JSON.parse(run("--records-root", directory, "--json").stdout).checks;
     const missing = preflight(path.join(records, "missing"));
     assert.match(missing[1].reason, /missing/i);
+    assert.match(missing[1].remedy, /--records-root <dir>/);
+    assert.doesNotMatch(missing[1].remedy, /\$(env:)?RECORDS_ROOT/);
     assert.equal(missing[2].status, "blocked");
     if (process.platform !== "win32") {
-      for (const item of [checks[1], missing[1]]) {
-        assert.match(item.remedy, /mkdir -p "\$RECORDS_ROOT" && chmod 700 "\$RECORDS_ROOT"/);
-      }
+      assert.match(checks[1].remedy, /mkdir -p "\$RECORDS_ROOT" && chmod 700 "\$RECORDS_ROOT"/);
+      assert.match(missing[1].remedy, /mkdir -p "<dir>" && chmod 700 "<dir>"/);
     }
     assert.match(preflight(records)[2].reason, /missing grant.json/i);
     for (const invalid of ["{", "{}"]) {
@@ -469,6 +470,7 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     for (const unsafe of [link, vault, path.join(records, "grant.json")]) {
       const failures = preflight(unsafe);
       assert.match(failures[1].reason, /unsafe/i);
+      assert.match(failures[1].remedy, /--records-root <dir>/);
       assert.doesNotMatch(failures[1].remedy, /chmod|mkdir/);
       assert.equal(failures[2].status, "blocked");
     }
@@ -493,10 +495,17 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     assert.equal(JSON.parse(ready().stdout).checks[0].status, "fail");
     if (process.platform !== "win32") {
       await chmod(records, 0o755);
-      const denied = preflight(records);
-      assert.match(denied[1].reason, /permission/i);
-      assert.equal(denied[1].remedy, 'chmod 700 "$RECORDS_ROOT"');
-      assert.equal(denied[2].status, "blocked");
+      for (const ambient of [undefined, vault]) {
+        env.RECORDS_ROOT = ambient;
+        const denied = preflight(records);
+        assert.match(denied[1].reason, /permission/i);
+        assert.match(denied[1].remedy, /--records-root <dir>.*chmod 700 "<dir>"/);
+        assert.doesNotMatch(denied[1].remedy, /\$RECORDS_ROOT/);
+        assert.ok(!denied[1].remedy.includes(records) && !denied[1].remedy.includes(vault));
+        assert.equal(denied[2].status, "blocked");
+      }
+      env.RECORDS_ROOT = records;
+      assert.equal(JSON.parse(run("--json").stdout).checks[1].remedy, 'chmod 700 "$RECORDS_ROOT"');
     }
   });
   await t.test("Hermes bindings preserve projects-only grammar and reject ambiguous profile names", async t => {

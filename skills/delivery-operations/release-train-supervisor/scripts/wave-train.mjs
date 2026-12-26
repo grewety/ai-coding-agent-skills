@@ -744,16 +744,21 @@ function outsideGit(directory) {
   return !result.error && result.status === 128 && /not a git repository/i.test(result.stderr);
 }
 
-function storageFailure(directory) {
+function storageFailure(recordsRoot, ambient) {
+  const directory = recordsRoot ?? ambient;
+  const explicit = recordsRoot !== undefined;
+  const selection = explicit ? "--records-root <dir>" : "RECORDS_ROOT";
+  const target = explicit ? '"<dir>"' : '"$RECORDS_ROOT"';
+  const create = process.platform === "win32"
+    ? 'New-Item -ItemType Directory -Path ' + (explicit ? target : "$env:RECORDS_ROOT") + " and verify owner-only ACLs."
+    : "mkdir -p " + target + " && chmod 700 " + target;
   const missing = {
-    reason: "Missing RECORDS_ROOT directory",
-    remedy: process.platform === "win32"
-      ? "Set RECORDS_ROOT outside Git. Use New-Item -ItemType Directory -Path $env:RECORDS_ROOT and verify owner-only ACLs."
-      : 'Set RECORDS_ROOT to a fresh absolute path outside Git. Run mkdir -p "$RECORDS_ROOT" && chmod 700 "$RECORDS_ROOT"',
+    reason: "Missing " + selection + " directory",
+    remedy: "Set " + selection + " to a fresh absolute path outside Git. Run " + create,
   };
   const unsafe = {
     reason: "Unsafe or unverifiable records path",
-    remedy: "Select an absolute, unlinked private directory you own outside Git.",
+    remedy: "Use " + selection + " to select an absolute, unlinked private directory you own outside Git.",
   };
   if (!directory) return missing;
   if (!path.isAbsolute(directory) || directory.split(path.sep).includes("..")) return unsafe;
@@ -769,7 +774,8 @@ function storageFailure(directory) {
     }
     if (process.platform !== "win32" && info.uid === process.getuid() &&
         (info.mode & 0o7777) !== 0o700 && outsideGit(parent)) {
-      return { reason: "Records directory permissions must be 0700", remedy: 'chmod 700 "$RECORDS_ROOT"' };
+      const prefix = explicit ? "For --records-root <dir>, substitute the selected directory in " : "";
+      return { reason: "Records directory permissions must be 0700", remedy: prefix + "chmod 700 " + target };
     }
   } catch {
     return unsafe;
@@ -794,7 +800,7 @@ export async function trainPreflight({ project, root, recordsRoot, ambient }) {
     checks[1] = { id: storage.id, status: "pass", reason: "Verified private storage" };
     checks[2] = checkBootstrapGrant(verified, project, recordsRoot, ambient);
   } catch {
-    Object.assign(storage, storageFailure(directory));
+    Object.assign(storage, storageFailure(recordsRoot, ambient));
   }
   const helpers = await installedWiki(root).catch(() => null);
   if (helpers) {
