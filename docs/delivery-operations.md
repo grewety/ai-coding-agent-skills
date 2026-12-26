@@ -162,8 +162,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.45.2, wiki sync
-  is 1.37.2, and Supervisor is 1.28.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.46.0, wiki sync
+  is 1.38.0, and Supervisor is 1.29.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -209,12 +209,20 @@ workflow for the wiki and registered GitHub projects. Failures cause drift.
 Use `session-rotation.mjs check` for context thresholds. With a nonempty
 recommendation, `wave-plan --emit-rotation` can write explicit handover and
 rotation paths. Add `--pointer` and a pause path for a single-line pointer.
-Only an authorized Supervisor may run `session-rotation.mjs rotate` with
-an explicit qualified `--adapter orca` or `--adapter herdr`. Carry the existing
+Only an authorized Supervisor may run `session-rotation.mjs rotate`. Select
+`--adapter herdr-core` for a verified Core 0.1.23+ attachment,
+`--adapter herdr` for standalone Herdr, or `--adapter orca` for Orca.
+Omitting the adapter requires exactly one attached Herdr runtime. Carry the existing
 `--deadline`, `--waves-remaining`, `--max-wall-hours` and `--auto-promote`
 values and repeat `--hold` for each active hold. Preview with `--dry-run`.
 Live rotation defaults to zero-touch permissions and stale Supervisor cleanup.
-Keep the predecessor until successor activity is verified.
+Core launches the successor directly, inherits the caller's space when present
+and accepts an explicit `--space <id>` override. The caller may retire after
+Core proves live interactive startup and an active turn. Earlier stale
+Supervisors are eligible for cleanup only in the same wiki and applicable
+space. Every wave-plan invocation gets four 15-second readiness checks per
+selected project plus overhead. Timeout diagnostics identify the operation and
+its effective budget.
 
 `npx @grewety/delivery-wiki wave-recap` reports a 15-rule pitfalls budget. Explicit
 `--prune-pitfalls` removes rules whose tracked fixes have shipped.

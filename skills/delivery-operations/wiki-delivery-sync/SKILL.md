@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.37.2
+version: 1.38.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -102,6 +102,12 @@ OpenSpec `tasks.md` remains the task authority.
 ### Plan a Driver wave
 
 Use `doctor` and `wave-plan --readiness-lint` before claim or dispatch. Resolve [local OpenSpec prerequisites](references/local-environment-onboarding.md) first. Prompt and handover output exclude blocked projects.
+
+On Core, use the qualified `session-rotation.mjs rotate --adapter herdr-core`
+route with the existing wave grant and bounds. Preview space selection with
+`--dry-run` and use `--space <id>` only for an intentional override. The
+caller retires after verified successor startup. Each wave-plan operation
+covers the sequential readiness budget for every selected project.
 
 Use `wave-plan --all-projects --portfolio --json` with owner-private
 `RECORDS_ROOT` outside Git. Rank urgent, security and broken-main recovery

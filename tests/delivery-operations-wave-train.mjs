@@ -36,6 +36,179 @@ export function offlineOpenSpec(home, { version = "2.5.0", binary = "openspec", 
   };
 }
 
+export async function testCoreRotation(t, loadWiki) {
+  await t.test("Core rotation launches a direct agent, validates space and scopes stale cleanup", async t => {
+    const { executeRotation } = await loadWiki("session-rotation");
+    const root = await scratch(t);
+    privateFixtureDirectory(root);
+    const base = { adapter: "herdr-core", env: { HC_TERMINAL_ID: "t1" }, wikiRoot: root, recordsRoot: root,
+      skipCleanCheck: true, deadline: new Date(Date.now() + 600_000).toISOString(),
+      wavesRemaining: 2, maxWallHours: 1, autoPromote: false, agent: "codex", zeroTouch: false,
+      verifyTimeoutMs: 100, verifyIntervalMs: 50 };
+    const pointer = "Read the authorized handover.";
+    const terminal = (address, extra = {}) => ({ address, name: "supervisor-" + address, cwd: root,
+      created_ms: 10, pid: 24, state: "live", agent: "codex", labels: { "herdr.space": "alpha" }, ...extra });
+    const success = data => ({ status: 0, stdout: JSON.stringify(data) });
+    const missing = { status: 3, stderr: '{"error":{"kind":"not_found"}}' };
+    const cases = [
+      { name: "inherits", expected: ["herdr.space=alpha", "ovis.workspace=team"], cleaned: ["t3", "t9"] },
+      { name: "override", space: "beta", expected: ["herdr.space=beta"], cleaned: ["t4"] },
+      { name: "matching-override", space: "alpha", expected: ["herdr.space=alpha", "ovis.workspace=team"], cleaned: ["t3", "t9"] },
+      { name: "outside", callerLabels: {}, expected: [], cleaned: ["t5"], screen: true },
+      { name: "no-caller", env: {}, expected: [], cleaned: ["t5"] },
+      { name: "failed-lookup", missingCaller: true, noLaunch: true },
+      { name: "override-failed-lookup", space: "alpha", missingCaller: true, expected: ["herdr.space=alpha"], cleaned: [] },
+      { name: "shell", agent: "bash", fails: true },
+      { name: "unrecognized-agent", agent: "unrecognized", fails: true },
+      { name: "failed-message", sent: false, fails: true },
+      { name: "wrong-space", wrongSpace: true, fails: true },
+      { name: "idle", idle: true, fails: true },
+      { name: "uncertain-launch", launchFailed: true, fails: true },
+    ];
+    for (const example of cases) await t.test(example.name, () => {
+      let now = 0;
+      const state = new Map([
+        ["t1", terminal("t1", { labels: example.callerLabels ?? {
+          "herdr.space": "alpha", "ovis.workspace": "team", "herdr.tab": "tab", "herdr.seen": "1",
+        } })],
+        ["t3", terminal("t3", { state: "finished" })],
+        ["t4", terminal("t4", { state: "finished", labels: { "herdr.space": "beta" } })],
+        ["t5", terminal("t5", { state: "finished", labels: {} })],
+        ["t6", terminal("t6", { state: "finished", labels: { "herdr.space": "alpha", role: "driver" } })],
+        ["t7", terminal("t7", { agent: "bash", state: "finished" })],
+        ["t8", terminal("t8", { status: { state: "idle" } })],
+        ["t9", terminal("t9", { status: { state: "retired" } })],
+        ["ta", terminal("ta", { state: "finished", cwd: path.join(root, "other") })],
+      ]);
+      const mutations = [];
+      let launch;
+      const runner = (command, args) => {
+        if (command === process.execPath) return args.includes("--pointer") ? { status: 0, stdout: pointer } :
+          success({ handover: { recommendation: { mode: "sequential", briefs: [{}] } }, rotation_prompt: "Core rotation fixture" });
+        assert.equal(command, "hc");
+        const [verb, target] = args;
+        if (verb === "server") return success({ version: "0.1.23", core: { id: "a".repeat(32) } });
+        if (verb === "get") {
+          if (target === "t1" && example.missingCaller) return missing;
+          const entry = state.get(target) ?? [...state.values()].find(item => item.name === target);
+          return entry ? success(entry) : missing;
+        }
+        if (verb === "run") {
+          launch = args;
+          const split = args.indexOf("--");
+          const labels = Object.fromEntries(args.slice(0, split).flatMap((arg, i) =>
+            arg === "--label" ? [args[i + 1].split("=")] : []));
+          assert.ok(args.slice(0, split).includes("--json"));
+          assert.deepEqual(args.slice(split + 1), ["codex", "--no-daemon", "-c", "tui.notifications=false",
+            "--approve-for-me", "-C", root, "--", pointer]);
+          assert.ok(args.includes("--outlive-parent"));
+          for (const key of ["herdr.tab", "herdr.seen"]) assert.equal(Object.hasOwn(labels, key), false);
+          if (example.expected) {
+            assert.deepEqual(Object.entries(labels).filter(([key]) => key.startsWith("herdr.") || key.startsWith("ovis."))
+              .map(([key, value]) => key + "=" + value), example.expected);
+          }
+          if (example.wrongSpace) labels["herdr.space"] = "stray";
+          state.set("t2", terminal("t2", { name: args[args.indexOf("--name") + 1], labels,
+            agent: example.agent ?? "codex", first_message: { sent: example.sent ?? true },
+            status: example.screen ? null : { state: example.idle ? "idle" : "working" } }));
+          return example.launchFailed ? { status: 1, stdout: '{"address":"t2"}' } : success({ address: "t2" });
+        }
+        if (verb === "read") return success({ text: example.screen ? "• Working (2s)" : "> Ask about this code" });
+        if (verb === "ls") return success({ terminals: [...state.values()] });
+        if (verb === "kill") {
+          mutations.push([verb, target]);
+          state.get(target).state = "finished";
+          return success({});
+        }
+        if (verb === "rm") {
+          mutations.push([verb, target]);
+          state.delete(target);
+          return success({});
+        }
+        assert.fail(args.join(" "));
+      };
+      const options = { ...base, wave: example.name, ...(example.env && { env: example.env }),
+        space: example.space, now: () => now, sleep: ms => { now += ms; } };
+      const result = executeRotation(options, runner);
+      if (example.noLaunch) {
+        assert.equal(launch, undefined);
+        assert.match(result.reason, /caller/);
+      } else {
+        assert.ok(launch);
+        assert.equal(result.newHandle, "t2");
+      }
+      assert.equal(result.safeToRetirePredecessor, !(example.fails || example.noLaunch));
+      assert.deepEqual(result.closedStaleHandles ?? [], example.cleaned ?? []);
+      assert.deepEqual(mutations.filter(([verb]) => verb === "rm").map(([, address]) => address), example.cleaned ?? []);
+      if (example.cleaned?.includes("t9")) assert.ok(mutations.some(([verb, address]) => verb === "kill" && address === "t9"));
+      for (const address of ["t1", "t6", "t7", "t8", "ta"]) assert.ok(state.has(address));
+      if (example.fails) {
+        const retry = executeRotation(options, (command, args, settings) => {
+          assert.notEqual(args[0], "run");
+          return runner(command, args, settings);
+        });
+        assert.equal(retry.newHandle, "t2");
+        assert.match(retry.reason, /reconcile/i);
+      }
+    });
+    assert.throws(() => executeRotation({ ...base, adapter: undefined, env: { HC_TERMINAL_ID: "t1", HERDR_ENV: "1" } },
+      () => assert.fail("Ambiguous runtime reached a terminal command")), /identify one Herdr runtime/);
+    const preview = executeRotation({ ...base, adapter: undefined, env: { HC_TERMINAL_ID: "t1" }, wave: "implicit", dryRun: true },
+      (command, args) => command === "hc" && args[0] === "server" ? success({ version: "0.1.23", core: { id: "a".repeat(32) } }) :
+        command === "hc" ? success(terminal("t1")) : args.includes("--pointer") ? { status: 0, stdout: pointer } :
+          success({ handover: { recommendation: { mode: "sequential", briefs: [{}] } }, rotation_prompt: "Dry run" }));
+    assert.equal(preview.adapter, "herdr-core");
+    assert.ok(preview.launchArgv.includes("--outlive-parent"));
+  });
+
+  await t.test("rotation budgets every wave-plan call and preserves Orca and standalone routes", async t => {
+    const { executeRotation } = await loadWiki("session-rotation");
+    const root = await scratch(t);
+    privateFixtureDirectory(root);
+    for (const name of ["alpha", "beta", "wiki"]) await mkdir(path.join(root, "projects", name), { recursive: true });
+    const base = { adapter: "orca", env: {}, wikiRoot: root, recordsRoot: root, skipCleanCheck: true,
+      deadline: new Date(Date.now() + 600_000).toISOString(), wavesRemaining: 2, maxWallHours: 1, autoPromote: false };
+    const pointers = [];
+    const fixtureNode = path.join(root, "bin", "node");
+    for (const route of ["full", "pointer", "diagnosis"]) {
+      const timeout = { status: 1, stderr: "", error: Object.assign(new Error(`spawnSync ${fixtureNode} ETIMEDOUT`), { code: "ETIMEDOUT" }) };
+      const result = executeRotation({ ...base, wave: route, dryRun: true }, (command, args, options) => {
+        assert.equal(command, process.execPath);
+        assert.ok(options.timeoutMs > 3 * 60_000);
+        const step = args.includes("--pointer") ? "pointer" : args.includes("--readiness-lint") ? "diagnosis" : "full";
+        pointers.push(step);
+        if (route === step) return timeout;
+        return { status: 0, stdout: JSON.stringify({ rotation_prompt: "Fixture", handover: { recommendation: {
+          mode: route === "diagnosis" ? "empty" : "sequential", briefs: route === "diagnosis" ? [] : [{}],
+        } } }) };
+      });
+      assert.match(result.reason, /wave-plan.*timed out after 195000 ms/);
+      assert.ok(!result.reason.includes(fixtureNode));
+      assert.equal(result.safeToRetirePredecessor, false);
+    }
+    assert.deepEqual(pointers, ["full", "full", "pointer", "full", "diagnosis"]);
+    for (const adapter of ["orca", "herdr"]) {
+      const calls = [];
+      const result = executeRotation({ ...base, adapter, project: "alpha", wave: adapter, closeOldPanes: false },
+        (command, args, options) => {
+          if (command === process.execPath) {
+            assert.equal(options.timeoutMs, 75_000);
+            return { status: 0, stdout: args.includes("--pointer") ? "Read the handover." :
+              JSON.stringify({ rotation_prompt: "Fixture", handover: { recommendation: { mode: "sequential", briefs: [{}] } } }) };
+          }
+          assert.equal(command, adapter);
+          calls.push(args.slice(0, 2).join(" "));
+          const stdout = adapter === "orca" ? JSON.stringify({ result: { handle: "new", screen: "Working" } }) :
+            args[1] === "split" ? "new" : "Working";
+          return { status: 0, stdout };
+        });
+      assert.equal(result.safeToRetirePredecessor, true);
+      assert.ok(calls.includes(adapter === "orca" ? "terminal create" : "pane split"));
+      assert.ok(calls.includes(adapter === "orca" ? "terminal read" : "pane send-text"));
+    }
+  });
+}
+
 export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommendedIds, blockersFor }) {
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
     await t.test("wave refuses cleared provenance on declared manual intake", async child => {
@@ -120,7 +293,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.37.2");
+    assert.equal(recorded?.skill_version, "1.38.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -183,9 +356,11 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       assert.equal(JSON.parse(await read(root, "handover.md")).recommendation.briefs[0].changeId, next);
       gitIn(vault, "add", "--", "projects/alpha/briefs/next/" + next + ".md");
       gitIn(vault, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "record recommendation");
+      const rotationEnv = Object.fromEntries(Object.entries(process.env)
+        .filter(([name]) => !/^(?:HC_|HERDR_)/i.test(name)));
       const rotate = (...flags) => run(process.execPath, [path.join(vault, "scripts/session-rotation.mjs"),
         "rotate", "--wave", "test", "--records-root", root, "--deadline", new Date(Date.now() + 600000).toISOString(),
-        "--project", "alpha", "--waves-remaining", "2", "--dry-run", "--json", ...flags]);
+        "--project", "alpha", "--waves-remaining", "2", "--dry-run", "--json", ...flags], { env: rotationEnv });
       assert.throws(() => rotate(), /--adapter/);
       assert.throws(() => rotate("--adapter", "orca"), /--max-wall-hours/);
       assert.throws(() => rotate("--adapter", "orca", "--max-wall-hours", "1"), /--auto-promote/);
@@ -357,7 +532,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       const recordsRoot = path.join(root, "records");
       await mkdir(recordsRoot, { mode: 0o700 });
       privateFixtureDirectory(recordsRoot);
-      const base = { adapter: "orca", wikiRoot: root, recordsRoot, wave: "next", wavesRemaining: 2,
+      const base = { adapter: "orca", env: {}, wikiRoot: root, recordsRoot, wave: "next", wavesRemaining: 2,
         maxWallHours: 1.5, autoPromote: false, holds: ["defer billing", "--effort high"],
         deadline: new Date(Date.now() + 600000).toISOString(), currentTerminal: "old" };
       const noRun = () => assert.fail("Refused rotation must not launch commands");
