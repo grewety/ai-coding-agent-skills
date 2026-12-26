@@ -2,17 +2,55 @@
 
 ## Quiet Driver launches
 
-For every authorized Windows Core Driver launch require `hc run --bg` with
-`--no-parent --no-notify` before the child command. On both hosts launch raw
-Codex Drivers with `-c tui.notifications=false`, including plain exec turns.
+For authorized Herdr Core Driver launches on POSIX and Windows, use
+`hc run --bg` with `--no-parent --no-notify` and the interactive agent as
+the foreground process. Launch Codex with
+`codex --no-daemon -c tui.notifications=false`, Claude with `claude`, and
+Antigravity with `agy` on their qualified interactive routes. Keep the TUI
+in the Core PTY so it can be watched and steered from the agents sidebar.
+Pass the short private brief pointer by the qualified initial prompt or
+literal send route. Keep shell wrappers and output redirection out of
+interactive launches. Reserve plain or exec runs for headless read-only
+review or bounded diagnostics.
 
-On POSIX use `herdr tab create --no-focus` with the verified Driver cwd.
+On POSIX standalone Herdr, use `herdr tab create --no-focus` with the verified Driver cwd.
 Focus control alone leaves sound and toast settings unchanged. In a separate
 Driver configuration mute agent sounds under `[ui.sound.agents]` and disable
 toasts under `[ui.toast]`. Verify the installed settings and test a background
 turn stop for silence and unchanged focus. Keep the Supervisor unmuted for
 numbered governance Decision Cards requiring input. If settings would affect
 both sessions, require an isolated Driver instance or stop.
+
+## Core space and startup
+
+Select `hc` for a verified Herdr Core attachment (Core 0.1.23 or later).
+Standalone Herdr uses the separate `herdr` client and its own socket.
+Use explicit selection when both runtimes are present. On POSIX read the
+verified caller using `hc get "$HC_TERMINAL_ID" --json`. On PowerShell use
+`hc.exe get $env:HC_TERMINAL_ID --json`. Pass
+`--label "herdr.space=<space_id>"` for the resolved space before the child
+argv and `--label "ovis.workspace=<name>"` when the selected space matches
+the caller's space and its workspace label is present. Use `--space <id>`
+for a rotation override or the `space` field in a Windows regular request.
+Leave `herdr.tab` and `herdr.seen` on the caller. A verified caller without
+a space uses native placement unless an override is supplied. When a
+present caller fails verification, stop unless an explicit space override
+and verified attachment permit launch with only the override label.
+
+Use `hc get <handle> --json` to confirm the exact owned terminal and its
+`labels["herdr.space"]` placement. Live terminals expose `foreground.name`,
+`foreground.argv`, `status.app`, and `status.state` when detected. Compare
+the process and app identity with the expected agent and use top-level
+`argv` to identify the launched executable. Finished terminals may have
+null `foreground` and `status`, so use top-level `argv` for their identity.
+The `agent` field appears on `hc ls --json` rows.
+
+Check `first_message.sent` on the `hc run --json` receipt and defensively
+on `hc get` if present. Use bounded `hc wait` and `hc read` to observe the
+turn. For Core rotation, use matching screen output as active-turn proof
+only when status is absent. A shell, failed first message, mismatched
+space, or uncertain startup keeps the predecessor available. Reconcile
+the returned handle before retrying an uncertain launch.
 
 ## Host verification
 
@@ -124,15 +162,17 @@ that must be supplied verbatim in a private instruction file.
   worktree and `head` set to its exact revision. The attached Core uses the
   operator-approved environment and installed client profile. The controller
   checks the linked Git registration and HEAD, creates a named background
-  terminal, and preserves the worktree and approved state. An integrated
-  launch needs a client-specific `readyText`. Provide `route: "plain"` for
-  the bounded Claude print or Codex exec route. Optional `agentVersion`
+  terminal, and preserves the worktree and approved state. The interactive
+  agent runs directly and needs a client-specific `readyText`. For an
+  authorized headless read-only review, provide `route: "plain"` with
+  `readOnly: true` for the bounded Claude print or Codex exec route. Optional `agentVersion`
   checks the full native version string. Optional `args` are literal approved
   client arguments. Integrated and other interactive regular runs require
-  `requireHandover: true`. Have the approved receiver atomically record
-  `attempt`, `head` and `state: "completed"` at `HERDR_RUN_HANDOVER` using
-  `HERDR_RUN_ATTEMPT` and `HERDR_RUN_HEAD` through an independently authorized
-  route. For integrated Codex with explicit `grantHandoverWrite: true`, provide
+  `requireHandover: true`. The controller sends a private request pointer
+  containing the original instruction, attempt, head and handover path.
+  At completion, have the independently authorized receiver atomically record
+  `attempt`, `head` and `state: "completed"` at that path. For integrated
+  Codex with explicit `grantHandoverWrite: true`, provide
   the authorized, ACL-protected `handoverWriteRoot` outside the private config
   and records roots. The controller adds only the new attempt directory under
   that root and retains it for readback. A transcript marker
@@ -169,12 +209,13 @@ unrelated terminals stay up.
 
 ### Windows Core qualification matrix
 
-The following observations use native Windows build 26300, PowerShell 7.6.10,
-and Core 0.1.23. Other combinations require equivalent evidence.
+These pilot observations use native Windows build 26300, PowerShell 7.6.10,
+and Core 0.1.23. Verify the direct regular launch and its space readback on
+the exact host before relying on them for live dispatch.
 
 | Profile | Native route | Observed qualification |
 |---|---|---|
-| Regular | Codex 0.172.0 with `--no-daemon` | Verified literal input, a linked worktree and cleanup. The integrated TUI retained a matched handover. Bounded exec retained its exit result. |
+| Regular | Codex 0.172.0 with `--no-daemon` | The pilot verified literal input, linked worktree custody, a matched TUI handover, bounded exec exit evidence and cleanup. |
 | Regular | Claude Code 2.1.337 | Bounded plain-terminal request, completion, evidence and cleanup verified. |
 | Test | Codex 0.172.0 echo and Claude Code 2.1.337 timeout probes | Scratch Core, checkout, empty client homes, delivery roots, literal input, bounded observation and teardown verified. Authenticated model turns remain unqualified until independently exercised with dedicated test-only credentials. |
 | Regular or test | Antigravity, Grok and Hermes | Unqualified. Any regular launch is an explicitly scoped qualification attempt. |
@@ -239,8 +280,19 @@ A trust-model objection gives no clearance for a concrete defect.
 
 ## Retire Supervisor panes on rotation
 
-Follow the [Wave-Train retirement procedure](wave-train.md#retire-old-supervisor-panes)
-on the selected qualified Herdr route. Bind `prior_supervisor_handle` to the
+Core rotation uses `session-rotation.mjs rotate --adapter herdr-core` and
+`hc run --outlive-parent`. The successor must be independent of the calling
+terminal and demonstrate a working status or matching live turn output before
+the caller receives permission to retire. Automatic cleanup rechecks the
+exact wiki root, Supervisor custody and resolved space with `hc ls` and
+`hc get`. With no resolved space, only verified unlabeled stale Supervisors
+are eligible. Use `hc kill` for a verified stale terminal whose process is
+still live and `hc rm` once it is finished. Keep the caller, successor,
+active Drivers and unrelated terminals. The caller retires itself after
+receiving the verified rotation result.
+
+On standalone Herdr, follow the [Wave-Train retirement procedure](wave-train.md#retire-old-supervisor-panes)
+on the selected qualified route. Bind `prior_supervisor_handle` to the
 retiring pane, verified wiki workspace and native Supervisor session. Verify
 live turn startup and exact prompt ingestion in the visible successor pane,
 then focus it and read back focus before closing anything. By default close

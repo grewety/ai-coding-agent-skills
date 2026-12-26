@@ -11,7 +11,126 @@ import {
   privateFixtureDirectory, read, registerProject, removeScratch, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wiki, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
-import { offlineOpenSpec } from "./delivery-operations-wave-train.mjs";
+import { offlineOpenSpec, testCoreRotation } from "./delivery-operations-wave-train.mjs";
+
+async function testWindowsCoreDrivers(t) {
+  const { invocation, runCoreLifecycle, selectCoreProfile } = await import("../skills/delivery-operations/release-train-supervisor/scripts/herdr-windows-run.mjs");
+  await t.test("plain and test profiles enforce their launch restrictions", () => {
+    assert.throws(() => selectCoreProfile({ adapter: "core", profile: "test", probe: "echo", space: "alpha" }, "win32", {}),
+      /isolated Core without a space override/);
+    const plain = { adapter: "core", profile: "regular", route: "plain", agent: "codex" };
+    for (const readOnly of [undefined, false, "true"]) {
+      assert.throws(() => selectCoreProfile({ ...plain, readOnly }, "win32", {}), /explicitly authorized read-only review/);
+    }
+    const approved = { ...plain, readOnly: true };
+    assert.equal(selectCoreProfile(approved, "win32", {}), "regular");
+    const exe = "C:\\Tools\\codex.exe";
+    const custody = { platform: "win32", cwd: "C:\\Fixture\\worktree", privateRoots: ["C:\\Fixture\\private"],
+      canonicalize: file => file };
+    for (const args of [["-s", "workspace-write"], ["--sandbox", "read-only"], ["--sandbox=read-only"],
+      ["-s=read-only"], ["-c", 'sandbox_mode="read-only"'],
+      ['--config=sandbox_workspace_write.writable_roots=["C:/Fixture/worktree"]']]) {
+      assert.throws(() => invocation({ ...approved, args }, exe, custody), /fixed read-only sandbox/);
+    }
+    const { argv } = invocation(approved, exe, custody);
+    assert.deepEqual(argv.slice(argv.indexOf("-s"), argv.indexOf("-s") + 2), ["-s", "read-only"]);
+    assert.equal(argv.filter(option => option === "-s").length, 1);
+  });
+  const root = await scratch(t);
+  const codex = "C:\\Tools\\codex.EXE";
+  const base = { profile: "regular", route: "integrated", direct: true, callerId: "t1",
+    agent: "codex", name: "fixture-driver", launch: [codex, "--no-daemon"], attempt: "fixture",
+    coreId: "a".repeat(32), workspace: { path: root, id: "fixture-worktree" }, prompt: "Keep $USD literal.",
+    readyMarker: "READY", timeoutSeconds: 10, completed: text => text.endsWith("COMPLETE") };
+  const expectedSpace = ["herdr.space=alpha", "ovis.workspace=team"];
+  for (const example of [
+    { name: "inherits", expected: expectedSpace },
+    { name: "override", space: "beta", expected: ["herdr.space=beta"] },
+    { name: "same-override", space: "alpha", expected: expectedSpace },
+    { name: "outside-space", callerLabels: {}, expected: [] },
+    { name: "no-caller", callerId: null, expected: [] },
+    { name: "failed-caller", missingCaller: true, refusal: /caller/ },
+    { name: "explicit-space-without-caller-proof", space: "alpha", missingCaller: true, expected: ["herdr.space=alpha"] },
+    { name: "test-isolation", profile: "test", route: "probe", direct: false, expected: [] },
+    { name: "antigravity", agent: "agy", foregroundName: "agy", app: "antigravity", launch: ["C:\\Tools\\agy.exe"] },
+    { name: "path-prefixed-argv", foregroundName: "node.EXE", app: null },
+    { name: "foreground-shell", foregroundName: "C:\\Tools\\bash.EXE", failure: /startup deadline/ },
+    { name: "argv-shell", argv0: "C:\\Tools\\cmd.exe", failure: /startup deadline/ },
+    { name: "mismatched-status", app: "claude-code", failure: /startup deadline/ },
+    { name: "message-failed-observed", firstMessageSent: false, failure: /startup deadline/ },
+    { name: "message-failed-receipt", receiptSent: false, failure: /initial message was not sent/ },
+    { name: "space-mismatch", wrongSpace: true, failure: /outside the resolved space/ },
+  ]) await t.test(example.name, async () => {
+    let ticking = 0;
+    let output;
+    let sent;
+    let argv;
+    let callerReads = 0;
+    const request = { ...base, ...example };
+    const result = await runCoreLifecycle(request, {
+      persist() {},
+      identify(file) { assert.equal(file, root); return request.workspace; },
+      now: () => ticking,
+      pause: async ms => { ticking += ms; },
+      call(args) {
+        const [verb, json, target] = args;
+        const missing = () => Object.assign(new Error("not found"), { status: 3, stderr: '{"error":{"kind":"not_found"}}' });
+        assert.equal(json, "--json");
+        if (verb === "server") return JSON.stringify({ version: "0.1.23", core: { id: request.coreId } });
+        if (verb === "get") {
+          if (target === "t1") {
+            callerReads++;
+            if (example.missingCaller) throw missing();
+            return JSON.stringify({ address: "t1", state: "live", labels: example.callerLabels ?? {
+              "herdr.space": "alpha", "ovis.workspace": "team", "herdr.tab": "tab", "herdr.seen": "1",
+            } });
+          }
+          if (output) return JSON.stringify(output);
+          throw missing();
+        }
+        if (verb === "run") {
+          assert.equal(argv, undefined);
+          argv = args;
+          const split = args.indexOf("--");
+          assert.deepEqual(args.slice(split + 1), request.launch);
+          const labels = Object.fromEntries(args.slice(0, split).flatMap((arg, i) =>
+            arg === "--label" ? [args[i + 1].split("=")] : []));
+          assert.deepEqual(Object.entries(labels).filter(([key]) => key !== "attempt").map(pair => pair.join("=")),
+            example.expected ?? expectedSpace);
+          if (example.wrongSpace) labels["herdr.space"] = "stray";
+          const observedArgv = [example.argv0 ?? request.launch[0], ...request.launch.slice(1)];
+          const foregroundName = example.foregroundName ?? "codex.exe";
+          output = { name: request.name, address: "t2", cwd: root, state: "live", created_ms: 10, pid: 24, labels,
+            argv: observedArgv, foreground: { pid: 25, cwd: root, name: foregroundName, argv: [foregroundName, ...observedArgv.slice(1)] },
+            status: example.app === null ? null : { app: example.app ?? "codex", state: "working" },
+            ...(example.firstMessageSent === false && { first_message: { sent: false } }) };
+          return JSON.stringify({ address: "t2", first_message: { sent: example.receiptSent ?? true } });
+        }
+        if (verb === "read") return JSON.stringify({ text: sent ? "READY\nCOMPLETE" : "READY" });
+        if (verb === "send") { sent = args[3]; return "{}"; }
+        if (verb === "wait") return "{}";
+        if (verb === "kill") { Object.assign(output, { state: "killed", foreground: null, status: null }); return "{}"; }
+        if (verb === "rm") { output = null; return "{}"; }
+        assert.fail(args.join(" "));
+      },
+    });
+    if (example.refusal) {
+      assert.equal(argv, undefined);
+      assert.match(result.failure, example.refusal);
+    } else if (example.failure) {
+      assert.equal(sent, undefined);
+      assert.match(result.failure, example.failure);
+      assert.equal(result.terminalRemoved, true);
+      assert.equal(result.cleanupFailure, undefined);
+      assert.equal(output, null);
+    } else {
+      assert.equal(sent, request.prompt);
+      assert.equal(result.completed, true);
+      assert.equal(result.terminalRemoved, true);
+    }
+    if (example.profile === "test") assert.equal(callerReads, 0);
+  });
+}
 
 async function portfolioFixture(t, { prepare, listStores } = {}) {
   const { root, vault: primary, repo } = await repoPair(t);
@@ -1326,7 +1445,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.37.2");
+  assert.equal(upgraded.recorded.skill_version, "1.38.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -1604,6 +1723,8 @@ fixtureTest("project registration rejects nested verified roots and allows sibli
 });
 
 fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindings", async (t) => {
+  await testCoreRotation(t, loadWiki);
+  await t.test("Windows Core Drivers inherit only verified space labels and check the direct agent", testWindowsCoreDrivers);
   await t.test("private roots select platform overrides independently and reject ambiguous paths", async t => {
     const { readBindings } = await loadWiki("scaffold");
     const identity = { project_key: "app", project_path: "projects/app", repository: "team/app" };

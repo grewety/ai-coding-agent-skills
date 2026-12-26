@@ -15,6 +15,17 @@ import { execFixtureSync } from "./test-shards.mjs";
 import "./harness-manifests.mjs";
 import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
+test("Herdr Core operator guidance binds interactive launches and retirement to the verified space", async () => {
+  const herdr = await readFile(new URL("../skills/delivery-operations/release-train-supervisor/references/herdr.md",
+    import.meta.url), "utf8");
+  const operations = await readFile(new URL("../docs/delivery-operations.md", import.meta.url), "utf8");
+  for (const phrase of ["--adapter herdr-core", "--outlive-parent", "herdr.space", "ovis.workspace",
+    "herdr.tab", "herdr.seen", "first_message.sent", "codex --no-daemon -c tui.notifications=false", "readOnly: true"]) {
+    assert.ok(herdr.includes(phrase), "Herdr guidance is missing " + phrase);
+  }
+  assert.match(operations, /four 15-second readiness checks per\s+selected project plus overhead/);
+});
+
 test("milestone hints stay advisory and onboarding shows the same immediate choices", async () => {
   const source = file => readFile(new URL("../" + file, import.meta.url), "utf8");
   const guardrails = text => {
@@ -695,8 +706,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.45\.2/);
-      assert.match(source, /Supervisor is 1\.28\.0/);
+      assert.match(source, /1\.46\.0/);
+      assert.match(source, /Supervisor is 1\.29\.0/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

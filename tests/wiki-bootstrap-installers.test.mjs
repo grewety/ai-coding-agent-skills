@@ -229,7 +229,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.37\.2\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.38\.0\s*$/);
   assert.match((await cli("project-add", "--help")).stdout, /--merge-authority.*--upstream-repository.*--upstream-branch/);
   for (const command of ["brief-review-hash", "brief-audit", "brief-drop", "brief-reprioritize"]) {
     assert.ok((await cli(command, "--help")).stdout.includes(command + " --project <name>"));
@@ -270,6 +270,9 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
   assert.deepEqual(preview.changes, []);
   assert.equal(JSON.parse((await cli(...upgradeArgs, "--confirm", "--preview-id", preview.previewId)).stdout).dryRun, false);
   assert.ok(preview.baseline.installed.manifest.some((entry) => entry.path === "scripts/session-rotation.mjs"));
+  const rotation = await readFile(path.join(consumer, "npm-vault", "scripts/session-rotation.mjs"), "utf8");
+  assert.match(rotation, /--adapter orca\|herdr\|herdr-core/);
+  assert.ok(rotation.includes("--outlive-parent"));
   if (shell) {
     const shellTarget = path.join(scratch, "shell vault");
     await install(shellTarget, "--yes");

@@ -22,6 +22,7 @@ const outputLimit = 1024 * 1024;
 const coreIdPattern = /^[0-9a-f]{32}$/;
 const control = /[\p{Cc}]/u;
 const terminalAddress = /^t[0-9a-z]+$/;
+const shellAgents = new Set(["bash", "zsh", "sh", "fish", "dash", "cmd", "pwsh", "powershell"]);
 function need(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -34,8 +35,11 @@ export function selectCoreProfile(request, platform, env) {
   need(platform === "win32", "Windows Herdr execution requires native Windows");
   need(["regular", "test"].includes(request.profile), "Select the regular or test profile explicitly");
   need(request.adapter === "core", "Windows standalone execution is unqualified. Select Core explicitly");
+  need(request.profile !== "test" || request.space === undefined, "Test profile owns an isolated Core without a space override");
   need(request.profile !== "test" || request.probe || request.route === "plain",
     "Authenticated interactive test routes are unqualified");
+  need(request.profile !== "regular" || request.route !== "plain" || request.readOnly === true,
+    "Regular plain runs require an explicitly authorized read-only review");
   const socket = windowsEnv(env, "HC_TERMINAL_SOCKET");
   need(windowsEnv(env, "HERDR_ENV") !== "1" &&
     (!socket || /^\\\\\.\\pipe\\herdr-core-/i.test(socket)), "Windows Herdr attachment is ambiguous");
@@ -106,6 +110,54 @@ function terminalBinding(observed, request, identify) {
     coreId: request.coreId, directoryId: request.workspace.id };
 }
 
+function validSpaceLabel(value) {
+  return typeof value === "string" && value.trim() === value && value.length > 0 &&
+    value.length <= 256 && !/[\p{Cc}\u2028\u2029]/u.test(value);
+}
+
+function regularSpace({ profile, callerId, space }, lookup) {
+  if (profile !== "regular") return { space: undefined, labelArgs: [] };
+  need(space === undefined || validSpaceLabel(space), "Invalid Herdr Core space override");
+  let labels;
+  if (callerId) {
+    try {
+      need(terminalAddress.test(callerId), "Invalid caller terminal address");
+      const caller = lookup(callerId);
+      need(caller.address === callerId && caller.state === "live" && caller.labels &&
+        typeof caller.labels === "object" && !Array.isArray(caller.labels), "Herdr caller identity differs");
+      for (const key of ["herdr.space", "ovis.workspace"]) {
+        need(!Object.hasOwn(caller.labels, key) || validSpaceLabel(caller.labels[key]), "Invalid caller labels");
+      }
+      labels = caller.labels;
+    } catch {
+      need(space !== undefined, "Cannot verify the Core caller terminal or its space");
+    }
+  }
+  const inherited = labels?.["herdr.space"];
+  const target = space ?? inherited;
+  const labelArgs = target === undefined ? [] : ["--label", "herdr.space=" + target];
+  if (target !== undefined && target === inherited && labels["ovis.workspace"] !== undefined) {
+    labelArgs.push("--label", "ovis.workspace=" + labels["ovis.workspace"]);
+  }
+  return { space: target, labelArgs };
+}
+
+function coreExecutable(value) {
+  const executable = typeof value === "string" ? path.win32.basename(value).toLowerCase().replace(/\.exe$/, "") : "";
+  const aliases = { "claude-code": "claude", "grok-build": "grok", antigravity: "agy" };
+  return Object.hasOwn(aliases, executable) ? aliases[executable] : executable;
+}
+
+function liveRegularAgent(terminal, expected) {
+  if (terminal.state !== "live" || terminal.first_message?.sent === false) return false;
+  const foreground = coreExecutable(terminal.foreground?.name);
+  const argv0 = coreExecutable(terminal.argv?.[0]);
+  if (shellAgents.has(foreground) || shellAgents.has(argv0)) return false;
+  const app = terminal.status?.app;
+  if (app != null && coreExecutable(app) !== expected) return false;
+  return foreground === expected || coreExecutable(app) === expected || argv0 === expected;
+}
+
 export async function runCoreLifecycle(request, { call, persist, identify = directory, pause = delay, now = Date.now }) {
   const evidence = { profile: request.profile, route: request.route, attempt: request.attempt,
     workspace: request.workspace, coreVersion, agent: request.agent, agentVersion: request.agentVersion,
@@ -123,17 +175,20 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
     need(observed.version === coreVersion && observed.core?.id === request.coreId, "Herdr Core identity differs");
   };
   let binding;
+  let placement;
   let launchAttempted = false;
   let launchRejected = false;
   function get(target) {
     status();
     return query(["get", target]);
   }
-  function inspect(target) {
+  function inspect(target, { checkSpace = true } = {}) {
     const observed = get(target);
     const current = terminalBinding(observed, request, identify);
     need(!binding || Object.keys(current).every(key => current[key] === binding[key]), "Owned Herdr terminal was replaced");
     binding ??= current;
+    need(!checkSpace || placement.space === undefined || observed.labels["herdr.space"] === placement.space,
+      "Owned Herdr terminal is outside the resolved space");
     return observed;
   }
   function verifyAbsent(target) {
@@ -144,9 +199,8 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
     }
     throw new Error("Owned terminal still exists");
   }
-  function read() {
-    inspect(binding.address);
-    const snapshot = query(["read", binding.address, "--lines", "100"]);
+  function read(observed = inspect(binding.address)) {
+    const snapshot = query(["read", observed.address, "--lines", "100"]);
     need(typeof snapshot.text === "string", "Herdr transcript text is missing");
     evidence.transcript = snapshot.text;
     return snapshot.text;
@@ -160,11 +214,13 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
   }
   try {
     status();
+    placement = regularSpace(request, get);
     verifyAbsent(request.name);
     launchAttempted = true;
     try {
-      query(["run", "--bg", "--name", request.name, "--cwd", request.workspace.path,
-        "--no-parent", "--no-notify", "--label", "attempt=" + request.attempt, "--", ...request.launch]);
+      const launchReceipt = query(["run", "--bg", "--name", request.name, "--cwd", request.workspace.path,
+        "--no-parent", "--no-notify", "--label", "attempt=" + request.attempt, ...placement.labelArgs, "--", ...request.launch]);
+      need(launchReceipt?.first_message?.sent !== false, "Herdr Core initial message was not sent");
     } catch (error) {
       launchRejected = Number.isInteger(error.status) && error.status > 0;
       throw error;
@@ -173,12 +229,15 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
     evidence.binding = binding;
     persist(evidence);
     await until(() => {
-      const transcript = read();
+      const observed = inspect(binding.address);
+      if (request.direct && !liveRegularAgent(observed, request.agent)) return false;
+      const transcript = read(observed);
       need(request.route !== "integrated" || !transcript.includes("Trust this folder?"),
         "Codex is waiting for worktree trust");
       return transcript.includes(request.readyMarker);
     }, "Agent startup deadline exceeded");
-    inspect(binding.address);
+    const ready = inspect(binding.address);
+    need(!request.direct || liveRegularAgent(ready, request.agent), "Core Driver agent changed before input");
     query(["send", binding.address, request.prompt]);
     const seconds = Math.max(1, Math.floor((deadline - now()) / 1000));
     inspect(binding.address);
@@ -192,17 +251,17 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
     if (launchAttempted) {
       try {
         let observed;
-        try { observed = inspect(binding?.address ?? request.name); }
+        try { observed = inspect(binding?.address ?? request.name, { checkSpace: false }); }
         catch (error) { if (!absent(error) || !binding && !launchRejected) throw error; }
         if (observed) {
           evidence.binding = binding;
           let captureError;
-          try { read(); persist(evidence); } catch (error) { captureError = error; }
+          try { read(observed); persist(evidence); } catch (error) { captureError = error; }
           if (observed.state === "live") {
-            inspect(binding.address);
+            inspect(binding.address, { checkSpace: false });
             query(["kill", binding.address]);
           }
-          const settled = inspect(binding.address);
+          const settled = inspect(binding.address, { checkSpace: false });
           need(["finished", "exited", "failed", "killed"].includes(settled.state),
             "Herdr terminal did not settle");
           query(["rm", binding.address]);
@@ -397,12 +456,22 @@ export function invocation(request, exe, custody) {
   if (request.probe) return { route: "probe", argv: [exe, "--version"] };
   if (request.agent === "codex") {
     const codexOptions = codexArguments(options, custody);
+    if (request.profile === "regular" && request.route === "plain") {
+      const sandboxOverride = codexOptions.some(option => {
+        const setting = option.replace(/^(?:-c=?|--config=)/, "");
+        return /^(?:-s|--sandbox(?:=|$))/.test(option) ||
+          /^\s*(?:sandbox_mode|(?:sandbox_workspace_write\.)?writable_roots)\s*(?:=|$)/.test(setting);
+      });
+      need(!sandboxOverride, "Regular plain Codex runs require the fixed read-only sandbox");
+    }
     const locked = request.profile === "test" ?
       ["-c", 'cli_auth_credentials_store="file"', "-s", "read-only", "-a", "never",
         "--disable", "shell_tool", "--disable", "hooks"] : [];
     const argv = [exe, "--no-daemon", "-c", "tui.notifications=false", ...locked, ...codexOptions];
     if (request.route === "plain") {
-      return { route: "plain", argv: [...argv, "exec", "--ephemeral",
+      const readOnly = request.profile === "regular" ? ["-s", "read-only", "-a", "never",
+        "--disable", "shell_tool", "--disable", "hooks"] : [];
+      return { route: "plain", argv: [...argv, ...readOnly, "exec", "--ephemeral",
         "--ignore-user-config", "--ignore-rules", "-"] };
     }
     return { route: "integrated", argv };
@@ -433,6 +502,13 @@ async function execute(request) {
   const exe = executable(request.agent);
   const records = privateDirectory(request.evidenceRoot, pwsh).path;
   const launchEnv = runtimeEnv(process.env);
+  const callerId = profile === "regular" ? windowsEnv(process.env, "HC_TERMINAL_ID") : undefined;
+  if (profile === "regular") {
+    for (const key of ["HC_SCOPE", "HC_TERMINAL_SOCKET"]) {
+      const value = windowsEnv(process.env, key);
+      if (value) launchEnv[key] = value;
+    }
+  }
   const diagnostics = [];
   const diagnostic = (command, stderr) => {
     if (diagnostics.length < 24) diagnostics.push({ command, stderr });
@@ -454,6 +530,7 @@ async function execute(request) {
     process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex")].filter(Boolean);
   const custody = { cwd: boundWorktree?.path ?? scratch, privateRoots, canonicalize: canonicalLocation };
   const agent = invocation(request, exe, custody);
+  const direct = profile === "regular" && ["integrated", "terminal"].includes(agent.route);
   need(profile !== "regular" || agent.route === "plain" || request.requireHandover === true,
     "Regular integrated or terminal agents require an attempt-bound handover");
   let handoverParent;
@@ -521,17 +598,32 @@ async function execute(request) {
     const handoverIdentity = handoverRoot ? directory(handoverRoot) : undefined;
     if (handoverParent) agent.argv.push("--add-dir", handoverRoot);
     const completion = request.probe ? "HERDR-RECEIVED-" + attempt : request.completion;
-    writeJson(manifest, { argv: agent.argv, cwd: workspace.path, head: request.head, env: profile === "test" ? env : null,
-      route: agent.route, readyMarker, attempt, childExit, childPid, handover, probe: request.probe,
-      promptFile: plainPromptFile, promptTrigger: plainPromptFile ? prompt : undefined });
-    const launch = [process.execPath, script, "--child", manifest];
+    let launch = agent.argv;
+    let launchPrompt = prompt;
+    if (direct) {
+      // Core starts the foreground program in its own environment. Give the
+      // receiver the attempt binding in the same private request as the task.
+      const envelope = path.join(scratch, "driver-request.txt");
+      const receipt = JSON.stringify({ attempt, head: request.head, state: "completed" });
+      const header = "Follow the authorized instruction below. After completion, use the authorized receiver to " +
+        `atomically record ${receipt} at ${JSON.stringify(handover)}.\n\nAuthorized instruction:\n`;
+      publishBytes(envelope, Buffer.concat([Buffer.from(header), bytes || Buffer.from(request.prompt)]));
+      launchPrompt = "Read and follow the private Driver request at " + JSON.stringify(envelope);
+      need(launchPrompt.length <= 500 && !control.test(launchPrompt) && !launchPrompt.includes(request.completion),
+        "Private Driver request pointer exceeds the literal transport limits");
+    } else {
+      writeJson(manifest, { argv: agent.argv, cwd: workspace.path, head: request.head, env: profile === "test" ? env : null,
+        route: agent.route, readyMarker, attempt, childExit, childPid, handover, probe: request.probe,
+        promptFile: plainPromptFile, promptTrigger: plainPromptFile ? prompt : undefined });
+      launch = [process.execPath, script, "--child", manifest];
+    }
     if (profile === "test") {
       coreStartAttempted = true;
       scratchCore = startScratchCore(hc, env, ambient, diagnostic);
     }
     lifecycleStarted = true;
     evidence = await runCoreLifecycle({
-      ...request, ...agent, attempt, workspace, prompt, readyMarker, launch,
+      ...request, ...agent, attempt, workspace, prompt: launchPrompt, readyMarker, launch, direct, callerId,
       name: "herdr-" + attempt.replaceAll("-", "").slice(0, 20),
       coreId: scratchCore?.id ?? ambient.core.id,
       powershellVersion,
@@ -549,8 +641,8 @@ async function execute(request) {
     if (request.probe) evidence.probe = request.probe;
     if (lstatSync(childExit, { throwIfNoEntry: false })) evidence.exit = readJson(childExit);
     if (handover && evidence.completed) evidence.handover = readJson(handover);
-    if (lstatSync(childPid, { throwIfNoEntry: false })) {
-      evidence.process = readJson(childPid);
+    if ((direct && evidence.binding) || lstatSync(childPid, { throwIfNoEntry: false })) {
+      evidence.process = direct ? { attempt, pid: evidence.binding.pid } : readJson(childPid);
       need(evidence.process.attempt === attempt && Number.isSafeInteger(evidence.process.pid) &&
         evidence.process.pid > 0, "Agent process evidence differs");
       if (evidence.terminalRemoved) {

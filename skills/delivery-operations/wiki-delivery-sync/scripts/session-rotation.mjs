@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
-import { assertUnlinkedPath, localGitEnv, readText, safeVaultPath, vaultRoot } from "./lib.mjs";
+import { assertUnlinkedPath, localGitEnv, projectNames, readText, safeVaultPath, sameNativePath, vaultRoot } from "./lib.mjs";
 import { privateSafe, readBindings } from "./scaffold.mjs";
 
 export const DEFAULT_THRESHOLD_PCT = 65;
@@ -42,7 +43,14 @@ const DEFAULT_VERIFY_INTERVAL_MS = 1_000;
 const MAX_READ_STDERR_LENGTH = 240;
 const MAX_BLOCKED_DETAIL_ITEMS = 5;
 const MAX_BLOCKED_REASON_LENGTH = 1_024;
-const READINESS_LINT_TIMEOUT_MS = 30_000;
+const READINESS_PER_PROJECT_MS = 4 * 15_000;
+const WAVE_PLAN_OVERHEAD_MS = 15_000;
+const CORE_COMMAND_TIMEOUT_MS = 5_000;
+const CORE_ADDRESS = /^t[0-9a-z]+$/;
+const CORE_SELECTOR = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
+const CORE_ACTIVE_LINE = /^\s*[•◦✦✢✳✶✻✽…]?\s*(?:Working|Thinking|Running)(?:\s*\(|…|\.{3}|\s*$)/im;
+const CORE_SETTLED = new Set(["finished", "exited", "failed", "killed"]);
+const CORE_SHELLS = new Set(["bash", "zsh", "sh", "fish", "dash", "cmd", "pwsh", "powershell"]);
 const sleepSignal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 const FORBIDDEN_FLAGS = new Set(["--resume", "--continue", "/compact", "ConversationService/CreateConversation"]);
 const SUPPORTED_ROTATION_MODES = Object.freeze(["sequential", "parallel"]);
@@ -50,7 +58,7 @@ export const VERIFIED_YOLO_SUPERVISOR_AGENTS = Object.freeze(["agy", "codex", "c
 
 const usage = `Usage:
   node scripts/session-rotation.mjs check [--transcript <path>] [--used-pct <n>] [--threshold-pct <n>] [--soft-bytes <n>] [--hard-bytes <n>] [--json]
-  node scripts/session-rotation.mjs rotate [--project <name|all>] --wave <id> --records-root <dir> --deadline <iso> --waves-remaining <n> --max-wall-hours <n> --auto-promote <true|false> --adapter orca|herdr [--hold <text> ...] [--pause-file <path>] [--agent agy|codex|claude|grok|hermes] [--profile <hermes-profile>] [--zero-touch <true|false>] [--close-old-panes <true|false>] [--current-terminal <handle>] [--layout split|tab] [--repo-root <dir>] [--wiki-root <dir>] [--verify-timeout-ms <ms>] [--dry-run] [--json]
+  node scripts/session-rotation.mjs rotate [--project <name|all>] --wave <id> --records-root <dir> --deadline <iso> --waves-remaining <n> --max-wall-hours <n> --auto-promote <true|false> [--adapter orca|herdr|herdr-core] [--space <id>] [--hold <text> ...] [--pause-file <path>] [--agent agy|codex|claude|grok|hermes] [--profile <hermes-profile>] [--zero-touch <true|false>] [--close-old-panes <true|false>] [--current-terminal <handle>] [--layout split|tab] [--repo-root <dir>] [--wiki-root <dir>] [--verify-timeout-ms <ms>] [--dry-run] [--json]
 `;
 
 function normalizeOutput(value) {
@@ -70,14 +78,16 @@ function sanitizeBlockedDetail(value) {
   return String(value ?? "").replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, " ").trim();
 }
 
-function diagnoseEmptyRotationPlan(wikiScript, project, wikiRoot, runner) {
-  // This second call is diagnostics-only and supplies details omitted by the rotation envelope.
-  const result = runner(process.execPath, [wikiScript, "wave-plan", ...(project === "all" ? [] : ["--project", project]), "--readiness-lint", "--json"], {
-    cwd: wikiRoot,
-    timeoutMs: READINESS_LINT_TIMEOUT_MS,
-  });
+function wavePlanDiagnostic(subcommand, result, timeoutMs) {
+  if (result.error?.code === "ETIMEDOUT") return `${subcommand} timed out after ${timeoutMs} ms`;
+  return formatRunnerDiagnostic(subcommand + " failed", result, { fallback: result.error?.code ?? "" });
+}
+
+function diagnoseEmptyRotationPlan(wikiScript, project, planOptions, runner) {
+  const result = runner(process.execPath, [wikiScript, "wave-plan",
+    ...(project === "all" ? [] : ["--project", project]), "--readiness-lint", "--json"], planOptions);
   if (result.status !== 0) {
-    return formatRunnerDiagnostic("wave-plan --readiness-lint failed", result);
+    return wavePlanDiagnostic("wave-plan --readiness-lint", result, planOptions.timeoutMs);
   }
   let plan;
   try {
@@ -156,6 +166,7 @@ function defaultRunner(command, args, options = {}) {
   const res = spawnSync(executable, args, {
     encoding: "utf8",
     shell: false,
+    windowsHide: true,
     timeout: options.timeoutMs ?? 30_000,
     cwd: options.cwd,
     env,
@@ -163,7 +174,7 @@ function defaultRunner(command, args, options = {}) {
   return {
     status: res.status ?? (res.error ? 1 : 0),
     stdout: String(res.stdout ?? ""),
-    stderr: String(res.stderr ?? res.error?.message ?? ""),
+    stderr: String(res.stderr || res.error?.code || ""),
     error: res.error ?? null,
   };
 }
@@ -255,7 +266,7 @@ export function checkSessionSize(options = {}) {
   };
 }
 
-export function buildAgentLaunchCommand({ agent = "agy", zeroTouch = true, pointer, wikiRoot, profile }) {
+export function buildAgentLaunchCommand({ agent = "agy", zeroTouch = true, pointer, wikiRoot, profile, core = false }) {
   if (!pointer || typeof pointer !== "string" || !pointer.trim()) {
     throw new Error("A non-empty rotation pointer is required.");
   }
@@ -279,6 +290,7 @@ export function buildAgentLaunchCommand({ agent = "agy", zeroTouch = true, point
     args = zeroTouch
       ? ["codex", "--dangerously-bypass-approvals-and-sandbox", "-C", wikiRoot, "--", pointer]
       : ["codex", "--approve-for-me", "-C", wikiRoot, "--", pointer];
+    if (core) args.splice(1, 0, "--no-daemon", "-c", "tui.notifications=false");
   } else if (agent === "claude" || agent === "claude-code") {
     args = zeroTouch
       ? ["claude", "--dangerously-skip-permissions", pointer]
@@ -346,6 +358,206 @@ function normalizeFsPath(p) {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
+function parseCommandJson(result) {
+  try { return JSON.parse(String(result.stdout || result.stderr || "")); }
+  catch { return null; }
+}
+
+function chooseAdapter(explicit, env) {
+  if (explicit !== undefined) {
+    if (["orca", "herdr", "herdr-core"].includes(explicit)) return explicit;
+    throw new Error("Expected --adapter orca, herdr or herdr-core.");
+  }
+  const core = Boolean(env.HC_TERMINAL_ID || env.HC_TERMINAL_SOCKET || env.HC_SCOPE);
+  const standalone = env.HERDR_ENV === "1" || Boolean(env.HERDR_SOCKET_PATH);
+  if (core === standalone) {
+    throw new Error("Cannot identify one Herdr runtime. Select --adapter explicitly.");
+  }
+  return core ? "herdr-core" : "herdr";
+}
+
+function coreLabels(value) {
+  const labels = value?.labels;
+  return labels && typeof labels === "object" && !Array.isArray(labels) ? labels : null;
+}
+
+function validCoreLabel(value) {
+  return typeof value === "string" && value.trim() === value && value.length > 0 &&
+    value.length <= 256 && !/[\p{Cc}\u2028\u2029]/u.test(value);
+}
+
+function coreVersionSupported(value) {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(value ?? "");
+  if (!match) return false;
+  const [major, minor, patch] = match.slice(1).map(Number);
+  return major > 0 || minor > 1 || (minor === 1 && patch >= 23);
+}
+
+function coreAttachment({ env, wikiRoot, currentTerminal, space }, runner) {
+  const call = (args, timeoutMs = CORE_COMMAND_TIMEOUT_MS) => {
+    const argv = args[0] === "run" ? ["run", "--json", ...args.slice(1)] : [...args, "--json"];
+    return runner("hc", argv, { cwd: wikiRoot, timeoutMs, env });
+  };
+  const query = (args, timeoutMs) => {
+    const result = call(args, timeoutMs);
+    return result.status === 0 ? parseCommandJson(result) : null;
+  };
+  const status = query(["server", "status"]);
+  const id = status?.core?.id;
+  if (!coreVersionSupported(status?.version) || !/^[0-9a-f]{32}$/i.test(id ?? "")) return null;
+  const connected = () => {
+    const observed = query(["server", "status"]);
+    return observed?.core?.id === id && observed.version === status.version;
+  };
+  const callerId = env.HC_TERMINAL_ID || currentTerminal;
+  const caller = CORE_SELECTOR.test(callerId ?? "") ? query(["get", callerId]) : null;
+  const labels = coreLabels(caller);
+  const callerKnown = Boolean(caller?.state === "live" && CORE_ADDRESS.test(caller.address) &&
+    (caller.address === callerId || caller.name === callerId) &&
+    (!currentTerminal || [caller.address, caller.name].includes(currentTerminal)) && labels &&
+    (!Object.hasOwn(labels, "herdr.space") || validCoreLabel(labels["herdr.space"])) &&
+    (!Object.hasOwn(labels, "ovis.workspace") || validCoreLabel(labels["ovis.workspace"])));
+  if (callerId && !callerKnown && space === undefined) {
+    return { error: "Cannot verify the Core caller terminal or its space. No successor was launched." };
+  }
+  const callerSpace = callerKnown ? labels["herdr.space"] : undefined;
+  const targetSpace = space ?? callerSpace;
+  const labelArgs = targetSpace === undefined ? [] : ["--label", "herdr.space=" + targetSpace];
+  if (targetSpace !== undefined && targetSpace === callerSpace && labels["ovis.workspace"] !== undefined) {
+    labelArgs.push("--label", "ovis.workspace=" + labels["ovis.workspace"]);
+  }
+  return { call, query, connected, caller: callerKnown ? caller.address : null, canClean: !callerId || callerKnown,
+    space: targetSpace, labelArgs };
+}
+
+function coreExecutable(value) {
+  return typeof value === "string" ? path.win32.basename(value).toLowerCase().replace(/\.exe$/, "") : "";
+}
+
+function coreAgent(value) {
+  const executable = coreExecutable(value);
+  const aliases = { "claude-code": "claude", "grok-build": "grok", antigravity: "agy" };
+  const agent = Object.hasOwn(aliases, executable) ? aliases[executable] : executable;
+  return VERIFIED_YOLO_SUPERVISOR_AGENTS.includes(agent) ? agent : null;
+}
+
+function resolvedCoreAgent(terminal, expected = null) {
+  const foreground = coreExecutable(terminal.foreground?.name);
+  const argv0 = terminal.argv?.[0];
+  if (CORE_SHELLS.has(foreground) || CORE_SHELLS.has(coreExecutable(argv0))) return null;
+  if (CORE_SETTLED.has(terminal.state)) return coreAgent(argv0);
+  if (terminal.state !== "live") return null;
+  const app = terminal.status?.app;
+  const statusAgent = coreAgent(app);
+  const foregroundAgent = coreAgent(foreground);
+  if (app != null && (!statusAgent || foregroundAgent && foregroundAgent !== statusAgent)) return null;
+  const agent = statusAgent ?? foregroundAgent ?? (/^(?:node|python3?)$/.test(foreground) ? coreAgent(argv0) : null);
+  return expected === null || expected === agent ? agent : null;
+}
+
+function coreTerminal(terminal, address, wikiRoot) {
+  return terminal?.address === address && CORE_ADDRESS.test(address) && typeof terminal.cwd === "string" && path.isAbsolute(terminal.cwd) &&
+    sameNativePath(terminal.cwd, wikiRoot) && Number.isSafeInteger(terminal.created_ms) && terminal.created_ms > 0 &&
+    Number.isSafeInteger(terminal.pid) && terminal.pid > 0 && coreLabels(terminal) &&
+    (terminal.foreground?.cwd == null || sameNativePath(terminal.foreground.cwd, wikiRoot));
+}
+
+function sameCoreTerminal(left, right) {
+  return left.created_ms === right.created_ms && left.pid === right.pid && left.name === right.name;
+}
+
+function closeCorePredecessors(core, wikiRoot, newHandle) {
+  if (!core.canClean || !core.connected()) return [];
+  const listed = core.query(["ls", "--all"])?.terminals;
+  if (!Array.isArray(listed)) return [];
+  const closed = [];
+  const inspect = (address) => {
+    const terminal = core.query(["get", address]);
+    if (!coreTerminal(terminal, address, wikiRoot) || terminal.labels["herdr.space"] !== core.space) return null;
+    const { role, "rotation.attempt": attempt } = terminal.labels;
+    if (role !== undefined && role !== "supervisor") return null;
+    const tagged = role === "supervisor" && /^[0-9a-f-]{36}$/.test(attempt ?? "");
+    const taggedWithoutArgv = tagged && CORE_SETTLED.has(terminal.state) && terminal.argv == null &&
+      !CORE_SHELLS.has(coreExecutable(terminal.foreground?.name));
+    if (!(tagged || /(?:^|[-_])supervisor(?:$|[-_])/i.test(terminal.name ?? "")) ||
+        (!resolvedCoreAgent(terminal) && !taggedWithoutArgv)) return null;
+    return terminal;
+  };
+  for (const address of new Set(listed.map((terminal) => terminal?.address))) {
+    if (!CORE_ADDRESS.test(address ?? "") || address === core.caller || address === newHandle) continue;
+    const terminal = inspect(address);
+    if (!terminal) continue;
+    if (!CORE_SETTLED.has(terminal.state)) {
+      // An idle status alone does not release wave custody.
+      if (terminal.state !== "live" || !["retired", "exited"].includes(terminal.status?.state ?? terminal.status)) continue;
+      if (core.call(["kill", address]).status !== 0) continue;
+    }
+    const settled = inspect(address);
+    if (settled && sameCoreTerminal(settled, terminal) && CORE_SETTLED.has(settled.state) &&
+        core.call(["rm", address]).status === 0) {
+      closed.push(address);
+    }
+  }
+  return closed;
+}
+
+function coreLaunchConflict(core, name) {
+  const existing = core.call(["get", name]);
+  const observed = parseCommandJson(existing);
+  if (existing.status === 3 && (observed?.error?.kind ?? observed?.kind) === "not_found") return null;
+  const newHandle = existing.status === 0 && CORE_ADDRESS.test(observed?.address ?? "") ? observed.address : null;
+  return { ...rotationFailure("Reconcile the existing or unverified Core rotation attempt before retrying."),
+    adapter: "herdr-core", newHandle, attemptedName: name, closedStaleHandles: [] };
+}
+
+function openCoreSuccessor(core, config) {
+  const { agent, launch, pointer, wikiRoot, name, launchArgs, verifyTimeoutMs, verifyIntervalMs, now, sleep, mayProceed } = config;
+  let newHandle = null;
+  const failed = (reason) => ({ ...rotationFailure(reason), adapter: "herdr-core", newHandle,
+    attemptedName: name, closedStaleHandles: [] });
+  if (!core.connected()) return failed("The verified Core attachment changed before launch.");
+  const conflict = coreLaunchConflict(core, name);
+  if (conflict) return conflict;
+  if (!mayProceed()) return failed("Rotation paused or expired before launch.");
+  const attempt = randomUUID();
+  const started = core.call([...launchArgs, "--label", "rotation.attempt=" + attempt, "--", ...launch.args]);
+  const receipt = parseCommandJson(started);
+  const address = typeof receipt === "string" ? receipt : receipt?.address ?? receipt?.terminal?.address;
+  if (CORE_ADDRESS.test(address ?? "") && address !== core.caller) newHandle = address;
+  const verifyDeadline = now() + verifyTimeoutMs;
+  let binding;
+  let pointerPending = launch.deliverPointerViaPane;
+  while (mayProceed() && now() < verifyDeadline) {
+    if (receipt?.first_message?.sent === false) break;
+    const timeoutMs = Math.max(1, Math.min(CORE_COMMAND_TIMEOUT_MS, Math.ceil(verifyDeadline - now())));
+    const observed = core.query(["get", newHandle ?? name], timeoutMs);
+    if (coreTerminal(observed, observed?.address, wikiRoot) && observed.name === name &&
+        observed.labels["rotation.attempt"] === attempt && observed.address !== core.caller) {
+      newHandle ??= observed.address;
+      binding ??= observed;
+      if (observed.address !== newHandle || !sameCoreTerminal(binding, observed) ||
+          observed.state !== "live" || observed.labels["herdr.space"] !== core.space ||
+          observed.first_message?.sent === false) break;
+      if (started.status !== 0) break;
+      if (now() < verifyDeadline && resolvedCoreAgent(observed, coreAgent(agent))) {
+        const status = observed.status?.state ?? observed.status;
+        if (pointerPending && status === "idle") {
+          if (core.call(["send", newHandle, pointer, "--if", "idle"], timeoutMs).status !== 0) break;
+          pointerPending = false;
+        } else if (!pointerPending && (status === "working" || status == null &&
+            CORE_ACTIVE_LINE.test(core.query(["read", newHandle, "--lines", "0"], timeoutMs)?.text ?? "")) &&
+            now() <= verifyDeadline && mayProceed() && core.connected()) {
+          return { ok: true, newHandle };
+        }
+      }
+    } else if (binding || started.status !== 0) break;
+    const remaining = verifyDeadline - now();
+    if (remaining <= 0) break;
+    sleep(Math.min(verifyIntervalMs, remaining));
+  }
+  return failed(`Core did not prove the successor's active turn within ${verifyTimeoutMs} ms. Keep the predecessor and reconcile this attempt before retrying.`);
+}
+
 export function closeStaleSupervisorPanes({ adapter, wikiRoot, newHandle, currentTerminal = null, runner }) {
   const isStale = (pane) => ["idle", "retired", "exited"].includes(pane.status ?? pane.state);
   const closedStaleHandles = [];
@@ -409,9 +621,10 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   if (options.background) {
     throw new Error("Hidden background rotation (ConversationService) is forbidden when a visible pane adapter is active.");
   }
-  const adapter = options.adapter;
-  if (!["orca", "herdr"].includes(adapter)) {
-    throw new Error("Expected explicit --adapter orca or herdr.");
+  const env = options.env ?? process.env;
+  const adapter = chooseAdapter(options.adapter, env);
+  if (options.space !== undefined && (adapter !== "herdr-core" || !validCoreLabel(options.space))) {
+    throw new Error("--space requires herdr-core and a valid space ID.");
   }
   const agent = options.agent ?? "agy";
   const zeroTouch = options.zeroTouch !== false;
@@ -480,6 +693,21 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     }
   }
 
+  let core;
+  if (adapter === "herdr-core") {
+    core = coreAttachment({ env, wikiRoot, currentTerminal: options.currentTerminal, space: options.space }, runner);
+    if (!core || core.error) return rotationFailure(core?.error ?? "Cannot verify the Herdr Core attachment (requires hc 0.1.23+).");
+  } else if (adapter === "herdr" && options.adapter === undefined) {
+    const observed = runner("herdr", ["pane", "list", "--json"], { cwd: wikiRoot, env, timeoutMs: CORE_COMMAND_TIMEOUT_MS });
+    const parsed = parseCommandJson(observed);
+    if (observed.status !== 0 || !Array.isArray(parsed?.panes ?? parsed?.terminals ?? parsed)) {
+      return rotationFailure("Cannot verify the standalone Herdr attachment. Select the intended --adapter.");
+    }
+  }
+  const currentTerminal = core ? core.caller : options.currentTerminal ?? null;
+  const selectedProjects = project === "all" ? Math.max(1, projectNames(wikiRoot).length) : 1;
+  const planOptions = { cwd: wikiRoot, timeoutMs: selectedProjects * READINESS_PER_PROJECT_MS + WAVE_PLAN_OVERHEAD_MS };
+  const mayProceed = () => !existsSync(pauseFile) && Date.parse(deadline) > Date.now();
   const waveDir = path.join(recordsRoot, "waves", wave);
   const handoverFile = path.join(waveDir, "handover.md");
   const rotationFile = path.join(waveDir, "rotation-prompt.md");
@@ -499,10 +727,12 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     ...holds.map((hold) => `--hold=${hold}`),
     "--pause-file", pauseFile,
   ];
-  const fullRes = runner(process.execPath, [...wavePlanBaseArgs, "--json"], { cwd: wikiRoot });
+  const fullRes = runner(process.execPath, [...wavePlanBaseArgs, "--json"], planOptions);
   if (fullRes.status !== 0) {
-    if (/empty next lane/.test(fullRes.stderr)) return rotationFailure(diagnoseEmptyRotationPlan(wikiScript, project, wikiRoot, runner));
-    return rotationFailure(formatRunnerDiagnostic("wave-plan --emit-rotation failed", fullRes));
+    if (fullRes.error?.code !== "ETIMEDOUT" && /empty next lane/.test(fullRes.stderr)) {
+      return rotationFailure(diagnoseEmptyRotationPlan(wikiScript, project, planOptions, runner));
+    }
+    return rotationFailure(wavePlanDiagnostic("wave-plan --emit-rotation", fullRes, planOptions.timeoutMs));
   }
   let fullPayload;
   try {
@@ -518,7 +748,7 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     if (recommendation.briefs.length > 0) {
       return rotationFailure('wave-plan --emit-rotation returned an inconsistent payload: mode "empty" has non-empty briefs.');
     }
-    return rotationFailure(diagnoseEmptyRotationPlan(wikiScript, project, wikiRoot, runner));
+    return rotationFailure(diagnoseEmptyRotationPlan(wikiScript, project, planOptions, runner));
   }
   if (!SUPPORTED_ROTATION_MODES.includes(recommendation.mode)) {
     return rotationFailure(`wave-plan --emit-rotation returned unsupported recommendation mode ${JSON.stringify(recommendation.mode)}.`);
@@ -527,14 +757,17 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     return rotationFailure("wave-plan --emit-rotation returned an invalid payload.");
   }
 
-  const ptrRes = runner(process.execPath, [...wavePlanBaseArgs, "--pointer"], { cwd: wikiRoot });
+  const ptrRes = runner(process.execPath, [...wavePlanBaseArgs, "--pointer"], planOptions);
   if (ptrRes.status !== 0) {
-    return rotationFailure(formatRunnerDiagnostic("wave-plan --emit-rotation --pointer failed", ptrRes));
+    return rotationFailure(wavePlanDiagnostic("wave-plan --emit-rotation --pointer", ptrRes, planOptions.timeoutMs));
   }
   const pointer = normalizeOutput(ptrRes.stdout);
   if (!pointer) return rotationFailure("wave-plan --emit-rotation --pointer returned an empty pointer.");
-  if (existsSync(pauseFile) || Date.parse(deadline) <= Date.now()) return rotationFailure("Rotation paused or expired");
-  const launch = buildAgentLaunchCommand({ agent, zeroTouch, pointer, wikiRoot, profile: options.profile });
+  if (!mayProceed()) return rotationFailure("Rotation paused or expired");
+  const launch = buildAgentLaunchCommand({ agent, zeroTouch, pointer, wikiRoot, profile: options.profile, core: Boolean(core) });
+  const name = core && "supervisor-" + createHash("sha256").update(JSON.stringify([wikiRoot, wave])).digest("hex").slice(0, 20);
+  const launchArgs = core && ["run", "--bg", "--name", name, "--cwd", wikiRoot, "--no-parent", "--no-notify",
+    "--outlive-parent", "--label", "role=supervisor", ...core.labelArgs];
 
   if (dryRun) {
     return {
@@ -548,21 +781,41 @@ export function executeRotation(options = {}, runner = defaultRunner) {
       rotationFile,
       pointer,
       launchCommand: launch.commandString,
+      ...(core && { launchArgv: ["hc", ...launchArgs, "--", ...launch.args] }),
       safeToRetirePredecessor: false,
     };
   }
 
+  const conflict = core && coreLaunchConflict(core, name);
+  if (conflict) return conflict;
   verifyPrivateDirectory(recordsRoot);
   safeVaultPath(recordsRoot, "waves/" + wave);
   mkdirSync(waveDir, { recursive: true, mode: 0o700 });
   verifyPrivateDirectory(waveDir);
   const handoverDoc = {
     ...fullPayload.handover,
-    ...(options.currentTerminal ? { prior_supervisor_handle: options.currentTerminal, prior_supervisor_adapter: adapter } : {}),
+    ...(currentTerminal ? { prior_supervisor_handle: currentTerminal, prior_supervisor_adapter: adapter } : {}),
   };
   publishBytes(handoverFile, Buffer.from(JSON.stringify(handoverDoc, null, 2) + "\n"), { replace: true });
-  publishBytes(rotationFile, Buffer.from(fullPayload.rotation_prompt + "\n"), { replace: true });
-  if (existsSync(pauseFile) || Date.parse(deadline) <= Date.now()) return rotationFailure("Rotation paused or expired");
+  const rotationPrompt = core
+    ? fullPayload.rotation_prompt.replace(/^5\. Default pane cleanup on startup:.*$/m,
+      "5. Use the Herdr Core adapter (hc) in this space. The verified predecessor retires itself after receiving the rotation result. Preserve unrelated terminals.")
+    : fullPayload.rotation_prompt;
+  publishBytes(rotationFile, Buffer.from(rotationPrompt + "\n"), { replace: true });
+  if (!mayProceed()) return rotationFailure("Rotation paused or expired");
+
+  if (core) {
+    const opened = openCoreSuccessor(core, {
+      agent, launch, pointer, wikiRoot, name, launchArgs, verifyTimeoutMs, verifyIntervalMs, now, sleep, mayProceed,
+    });
+    if (!opened.ok) return opened;
+    const { newHandle } = opened;
+    if (!mayProceed()) return { ...rotationFailure("Rotation paused or expired during startup"), newHandle };
+    const closedStaleHandles = closeOldPanes ? closeCorePredecessors(core, wikiRoot, newHandle) : [];
+    return { ok: true, adapter, agent, zeroTouch, closeOldPanes, newHandle, priorSupervisorHandle: currentTerminal,
+      closedStaleHandles, title, handoverFile, rotationFile, pointer, launchCommand: launch.commandString,
+      safeToRetirePredecessor: true };
+  }
 
   let newHandle = null;
 
@@ -715,6 +968,7 @@ function main() {
         hold: { type: "string", multiple: true },
         "pause-file": { type: "string" },
         adapter: { type: "string" },
+        space: { type: "string" },
         agent: { type: "string" },
         profile: { type: "string" },
         "zero-touch": { type: "string" },
@@ -775,6 +1029,7 @@ function main() {
         holds: values.hold,
         pauseFile: values["pause-file"],
         adapter: values.adapter,
+        space: values.space,
         agent: values.agent,
         profile: values.profile,
         zeroTouch,

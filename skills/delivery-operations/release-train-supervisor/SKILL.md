@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.28.0
+version: 1.29.0
 ---
 
 # Supervise a release train
@@ -168,12 +168,15 @@ Run the [spec drift audit](references/self-improvement-loop.md#spec-drift-audit)
 For a bounded train, retain the Friction Miner recap and recheck the grant,
 pause file and safety before [claiming and dispatching a successor](references/wave-train.md#claim-one-wave-before-dispatch).
 
-For [rotation](references/wave-train.md#rotate-with-fresh-context), verify live
-turn startup and prompt ingestion in the visible successor Orca or Herdr pane
-and verify focus. Then close stale Supervisor panes in the verified wiki
-workspace by default. Pass `prior_supervisor_handle` so the successor closes
-the retiring predecessor on boot after verifying both bindings. Preserve active Driver panes,
-operator shells and any pane with uncertain identity or workspace.
+For [rotating with Herdr Core](references/herdr.md#retire-supervisor-panes-on-rotation),
+launch the agent directly with `--outlive-parent`, carry the resolved space
+and prove the successor's active turn. The caller retires itself after
+receiving that proof. Automatic cleanup covers verified earlier Supervisors
+in the same wiki and applicable space.
+For [Orca or standalone Herdr rotation](references/wave-train.md#rotate-with-fresh-context),
+verify prompt ingestion, active turn and focus, then use the bound
+`prior_supervisor_handle` for successor-led retirement. Preserve active
+Drivers, operator shells and terminals with uncertain custody.
 
 ## Next-step hints
 
