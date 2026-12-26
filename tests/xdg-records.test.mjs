@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
   rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -45,6 +45,18 @@ test("Wave-Train preflight honors private claim and decision roots without publi
   writeFileSync(path.join(claims, "grant.json"), JSON.stringify(pinned));
   const report = await trainPreflight({ root, project: "app", ambient: claims });
   assert.equal(report.checks[2].status, "pass");
+  if (process.platform !== "win32") {
+    for (const mode of [0o755, 0o500]) {
+      chmodSync(decisions, mode);
+      try {
+        const denied = await trainPreflight({ root, project: "app", ambient: claims });
+        assert.equal(denied.checks[2].status, "fail");
+        assert.match(denied.checks[2].remedy, /0700/);
+      } finally {
+        chmodSync(decisions, 0o700);
+      }
+    }
+  }
   assert.deepEqual(readdirSync(claims), ["grant.json"]);
   writeFileSync(path.join(claims, grant.pause_file), "");
   assert.equal(await inspect({}), "fail");

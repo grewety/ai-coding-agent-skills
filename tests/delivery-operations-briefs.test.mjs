@@ -1912,9 +1912,11 @@ fixtureTest("split overlap helpers retain conflict detection through the public 
   const { briefTemplate } = await loadWiki("wiki-transition");
   assert.match(briefTemplate("wiki", ids[0], "first", "First", "now"), /^scope_specs: none$/m);
   for (const [scope, prose, conflict] of [["none", "none", false], ["none, shared", "none", true],
-    ["none", "shared, none", true]]) {
+    ["none", "shared, none", true], ["none", "none,", false], ["none", "none by default", false],
+    ["\n  - none\n  - shared", "none", true]]) {
+    const declaration = prose === "none by default" ? "- scope_specs: " + prose : "scope_specs: " + prose;
     for (const id of ids) await writeFile(path.join(root, "projects/wiki/briefs/now", id + ".md"),
-      `---\ntype: brief\nproject: wiki\nchange_id: ${id}\nlane: now\nscope_paths: src/${id}\nscope_specs: ${scope}\n---\n## Scope\nscope_specs: ${prose}\n`);
+      `---\ntype: brief\nproject: wiki\nchange_id: ${id}\nlane: now\nscope_paths: src/${id}\nscope_specs: ${scope}\n---\n## Scope\n${declaration}\n`);
     const report = overlapCheck(root, { project: "wiki", changeIds: ids });
     assert.doesNotMatch(JSON.stringify(report), /openspec\/specs\/none/);
     assert.equal(report.conflicts.some(item => item.type === "spec_overlap"), conflict);

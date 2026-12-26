@@ -2495,7 +2495,8 @@ fixtureTest("wave-recap scopes drift to shipped specs and stages only unique con
     "--wave-record", "wave.json", "--evidence-root", root, ...args));
   const { requests } = recap().drift;
   await put("one", { lane: "shipped", status: "shipped" }, { lane: "shipped/2026-01" });
-  assert.throws(() => recap(), /scope_specs: none.*comma-separated/);
+  assert.throws(() => recap(), new RegExp("Missing shipped scope_specs for " + shipped_change_ids[0] +
+    ".*scope_specs: none.*comma-separated"));
   await checkRecapTemplates(root, invoke);
   assert.match(invoke("wave-recap", "--help"), /shipped_change_ids automatically enables the drift audit/);
   await ship("one", "alpha, bad scope");

@@ -162,7 +162,7 @@ function shippedCapabilities(root, { project, shipped_change_ids: ids }) {
       throw new Error("Missing or ambiguous shipped scope for " + id);
     }
     if (!data.scope_specs) {
-      throw new Error("Missing shipped scope_specs. Add frontmatter line 'scope_specs: none' or use comma-separated capability keys if specs shipped.");
+      throw new Error(`Missing shipped scope_specs for ${id}. Add frontmatter line 'scope_specs: none' or use comma-separated capability keys if specs shipped.`);
     }
     for (const key of data.scope_specs.split(",").map((part) => part.trim())) {
       if (!validSpecKey(key) || key === "null") throw new Error("Invalid shipped scope_specs");

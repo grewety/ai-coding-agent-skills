@@ -450,9 +450,35 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     assert.equal(run("--project", "app").status, 1);
     assert.equal(run("wave-train").status, 1);
     const records = privateFixtureDirectory(await scratch(t));
+    const preflight = directory => JSON.parse(run("--records-root", directory, "--json").stdout).checks;
+    const missing = preflight(path.join(records, "missing"));
+    assert.match(missing[1].reason, /missing/i);
+    assert.equal(missing[2].status, "blocked");
+    if (process.platform !== "win32") {
+      for (const item of [checks[1], missing[1]]) {
+        assert.match(item.remedy, /mkdir -p "\$RECORDS_ROOT" && chmod 700 "\$RECORDS_ROOT"/);
+      }
+    }
+    assert.match(preflight(records)[2].reason, /missing grant.json/i);
+    for (const invalid of ["{", "{}"]) {
+      await write(records, "grant.json", invalid);
+      assert.match(preflight(records)[2].reason, /invalid grant.json/i);
+    }
+    const link = path.join(records, "linked");
+    await symlink(vault, link, process.platform === "win32" ? "junction" : "dir");
+    for (const unsafe of [link, vault, path.join(records, "grant.json")]) {
+      const failures = preflight(unsafe);
+      assert.match(failures[1].reason, /unsafe/i);
+      assert.doesNotMatch(failures[1].remedy, /chmod|mkdir/);
+      assert.equal(failures[2].status, "blocked");
+    }
     const grant = { schema_version: 1, grant_id: "demo", project: "app", issued_at_ms: Date.now(),
       expires_at_ms: Date.now() + 60000, max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause",
       auto_promote_loop_improvements: false };
+    await write(records, "grant.json", JSON.stringify({ ...grant, requirePinnedDecisionRoot: true }));
+    const pin = preflight(records)[2];
+    assert.match(pin.reason, /decision-records-root-required/);
+    assert.match(pin.remedy, /grant.decisionRecordsRoot/);
     await write(records, "grant.json", JSON.stringify(grant));
     await mkdir(path.join(vault, "_meta"));
     await write(vault, ".gitignore", "/_meta/local.md\n");
@@ -467,7 +493,10 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     assert.equal(JSON.parse(ready().stdout).checks[0].status, "fail");
     if (process.platform !== "win32") {
       await chmod(records, 0o755);
-      assert.equal(JSON.parse(ready().stdout).checks[2].status, "blocked");
+      const denied = preflight(records);
+      assert.match(denied[1].reason, /permission/i);
+      assert.equal(denied[1].remedy, 'chmod 700 "$RECORDS_ROOT"');
+      assert.equal(denied[2].status, "blocked");
     }
   });
   await t.test("Hermes bindings preserve projects-only grammar and reject ambiguous profile names", async t => {

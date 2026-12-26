@@ -40,6 +40,8 @@ function nodeInfo(file) {
   }
 }
 
+const missingDecisionPin = "decision-records-root-required: pin grant.decisionRecordsRoot";
+
 function validatedGrant(grant) {
   if (!grant || grant.schema_version !== 1 || typeof grant.grant_id !== "string" ||
       typeof grant.project !== "string" || !identifier.test(grant.grant_id) || !waveProjectKey.test(grant.project) ||
@@ -56,7 +58,7 @@ function validatedGrant(grant) {
         (typeof grant.decisionRecordsRoot !== "string" || !path.isAbsolute(grant.decisionRecordsRoot))) ||
       (grant.recovery_public_key !== undefined && !wavePublicKey(grant.recovery_public_key))) throw new Error("Missing or invalid Wave-Train grant");
   if (grant.requirePinnedDecisionRoot && grant.decisionRecordsRoot === undefined) {
-    throw new Error("decision-records-root-required: pin grant.decisionRecordsRoot");
+    throw new Error(missingDecisionPin);
   }
   return {
     schema_version: grant.schema_version, grant_id: grant.grant_id, project: grant.project,
@@ -222,7 +224,7 @@ export function claimWave({
 }) {
   const verified = validatedGrant(grant);
   if (requirePinnedDecisionRoot && verified.decisionRecordsRoot === undefined) {
-    throw new Error("decision-records-root-required: pin grant.decisionRecordsRoot");
+    throw new Error(missingDecisionPin);
   }
   const grantSha = grantDigest(verified);
   if (typeof handoverSha256 !== "string" || !digest.test(handoverSha256)) throw new Error("Invalid handover digest");
@@ -643,14 +645,36 @@ function refineryRequest(args) {
     gates: values.gate, companions: values.companion, reason: values.reason, operator: values.operator, force: values.force };
 }
 
+function canonicalDirectory(directory) {
+  const info = lstatSync(directory);
+  if (info.isSymbolicLink() || !info.isDirectory() || realpathSync.native(directory) !== directory) {
+    throw new Error("Unsafe directory");
+  }
+  return info;
+}
+
+function directoryChain(directory) {
+  const chain = [directory];
+  while (path.dirname(chain.at(-1)) !== chain.at(-1)) chain.push(path.dirname(chain.at(-1)));
+  return chain.reverse();
+}
+
 async function installedWiki(vault) {
-  const self = realpathSync.native(fileURLToPath(import.meta.url));
+  const self = fileURLToPath(import.meta.url);
+  // Node can resolve a linked launcher before constructing import.meta.url.
+  if (process.argv[1] && canonicalEntry(process.argv[1]) === self && path.resolve(process.argv[1]) !== self) {
+    throw new Error("Linked Supervisor entrypoint");
+  }
   const supervisor = path.dirname(path.dirname(self));
   const parent = path.dirname(supervisor);
   const sibling = path.join(parent, "wiki-delivery-sync");
+  const scripts = path.join(sibling, "scripts");
   if (path.basename(supervisor) !== "release-train-supervisor" ||
-      self !== path.join(supervisor, "scripts", "wave-train.mjs")) throw new Error("Unexpected package layout");
-  const relative = path.relative(vault, sibling);
+      self !== path.join(supervisor, "scripts", "wave-train.mjs") ||
+      realpathSync.native(self) !== self) throw new Error("Unexpected package layout");
+  for (const directory of directoryChain(parent)) canonicalDirectory(directory);
+  for (const directory of [supervisor, path.dirname(self), sibling, scripts]) canonicalDirectory(directory);
+  const relative = path.relative(realpathSync.native(vault), realpathSync.native(sibling));
   if (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep)) {
     throw new Error("Refusing vault helpers");
   }
@@ -661,10 +685,8 @@ async function installedWiki(vault) {
       throw new Error("Unexpected installed skill");
     }
   }
-  const scripts = path.join(sibling, "scripts");
   const modules = ["lib.mjs", "wiki.mjs", "scaffold-paths.mjs"];
   // Check the whole local module directory before evaluating any transitive import.
-  if (!lstatSync(scripts).isDirectory()) throw new Error("Unsafe scripts directory");
   const files = readdirSync(scripts);
   for (const file of files) {
     if (file.endsWith(".mjs")) readBytes(path.join(scripts, file), 1024 * 1024);
@@ -673,22 +695,36 @@ async function installedWiki(vault) {
   return Promise.all(modules.map(file => import(pathToFileURL(path.join(scripts, file)).href)));
 }
 
+function requirePrivateMode(directory) {
+  if (process.platform !== "win32" && (lstatSync(directory).mode & 0o7777) !== 0o700) {
+    throw new Error("Expected mode 0700");
+  }
+}
+
 function checkBootstrapGrant(directory, project, recordsRoot, ambient) {
   const failure = (reason, remedy) => ({ id: "grant", status: "fail", reason, remedy });
   let grant;
   try {
-    grant = validatedGrant(readPrivateJson(path.join(directory, "grant.json"), 64 * 1024));
-  } catch {
-    return failure("Missing or invalid grant.json", "Obtain an authorized v1 grant.json for the claim directory.");
+    const record = readPrivateJson(path.join(directory, "grant.json"), 64 * 1024);
+    if (record === undefined) {
+      return failure("Missing grant.json", "Obtain an authorized v1 grant.json for the claim directory.");
+    }
+    grant = validatedGrant(record);
+  } catch (error) {
+    if (error.message === missingDecisionPin) {
+      return failure("decision-records-root-required", "Ask the operator to pin grant.decisionRecordsRoot to a private absolute directory.");
+    }
+    return failure("Invalid grant.json", "Verify readable v1 JSON and required fields with the issuing operator.");
   }
   if (grant.project !== project) {
     return failure("Grant project mismatch", "Select the claim directory authorized for this project.");
   }
   try {
-    decisionDirectory(directory, grant, { RECORDS_ROOT: ambient }, undefined, recordsRoot);
+    const decisionRoot = decisionDirectory(directory, grant, { RECORDS_ROOT: ambient }, undefined, recordsRoot);
+    requirePrivateMode(decisionRoot);
   } catch {
     return failure("Invalid or conflicting decision root",
-      "Match the claim directory or pin a private decisionRecordsRoot and omit conflicting overrides.");
+      "Match the claim directory or pin a private decisionRecordsRoot (POSIX 0700) and omit conflicting overrides.");
   }
   try {
     verifyTimeAndPause(directory, grant, Date.now);
@@ -696,6 +732,49 @@ function checkBootstrapGrant(directory, project, recordsRoot, ambient) {
     return failure("Grant outside its time bounds or paused", "Check the clock and pause file with the operator.");
   }
   return { id: "grant", status: "pass", reason: "Valid grant file only" };
+}
+
+// A mode failure can precede the shared guard's Git check. Verify the location
+// independently before suggesting any command that changes permissions.
+function outsideGit(directory) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  const result = spawnSync("git", ["-C", directory, "rev-parse", "--git-dir"], {
+    env: { ...env, LC_ALL: "C", LANGUAGE: "" }, encoding: "utf8", timeout: 10000, windowsHide: true,
+  });
+  return !result.error && result.status === 128 && /not a git repository/i.test(result.stderr);
+}
+
+function storageFailure(directory) {
+  const missing = {
+    reason: "Missing RECORDS_ROOT directory",
+    remedy: process.platform === "win32"
+      ? "Set RECORDS_ROOT outside Git. Use New-Item -ItemType Directory -Path $env:RECORDS_ROOT and verify owner-only ACLs."
+      : 'Set RECORDS_ROOT to a fresh absolute path outside Git. Run mkdir -p "$RECORDS_ROOT" && chmod 700 "$RECORDS_ROOT"',
+  };
+  const unsafe = {
+    reason: "Unsafe or unverifiable records path",
+    remedy: "Select an absolute, unlinked private directory you own outside Git.",
+  };
+  if (!directory) return missing;
+  if (!path.isAbsolute(directory) || directory.split(path.sep).includes("..")) return unsafe;
+  try {
+    let parent, info;
+    for (const current of directoryChain(path.resolve(directory))) {
+      try {
+        info = canonicalDirectory(current);
+      } catch (error) {
+        return error.code === "ENOENT" && parent && outsideGit(parent) ? missing : unsafe;
+      }
+      parent = current;
+    }
+    if (process.platform !== "win32" && info.uid === process.getuid() &&
+        (info.mode & 0o7777) !== 0o700 && outsideGit(parent)) {
+      return { reason: "Records directory permissions must be 0700", remedy: 'chmod 700 "$RECORDS_ROOT"' };
+    }
+  } catch {
+    return unsafe;
+  }
+  return unsafe;
 }
 
 export async function trainPreflight({ project, root, recordsRoot, ambient }) {
@@ -711,20 +790,13 @@ export async function trainPreflight({ project, root, recordsRoot, ambient }) {
   const directory = recordsRoot ?? ambient;
   try {
     const verified = privateRecordsRoot(directory);
-    if (process.platform !== "win32" && (lstatSync(verified).mode & 0o7777) !== 0o700) {
-      throw new Error("Expected mode 0700");
-    }
+    requirePrivateMode(verified);
     checks[1] = { id: storage.id, status: "pass", reason: "Verified private storage" };
     checks[2] = checkBootstrapGrant(verified, project, recordsRoot, ambient);
   } catch {
-    storage.reason = directory ? "Unsafe or inaccessible records root" : "Missing RECORDS_ROOT";
-    storage.remedy = directory
-      ? "Verify the selected root is absolute, outside Git, unlinked and owner-only (POSIX 0700 or private Windows ACL)."
-      : "Set RECORDS_ROOT to a fresh absolute path outside Git. " + (process.platform === "win32"
-        ? "Use New-Item -ItemType Directory -Path $env:RECORDS_ROOT and verify owner-only ACLs."
-        : 'Use mkdir -m 700 "$RECORDS_ROOT" under a trusted, unlinked parent.');
+    Object.assign(storage, storageFailure(directory));
   }
-  const helpers = await installedWiki(canonicalEntry(root)).catch(() => null);
+  const helpers = await installedWiki(root).catch(() => null);
   if (helpers) {
     const [lib, wiki, paths] = helpers;
     let vault, repository;
