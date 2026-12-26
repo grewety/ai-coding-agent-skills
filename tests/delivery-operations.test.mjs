@@ -14,10 +14,32 @@ import "./delivery-operations-workflows.mjs";
 import { offlineOpenSpec, testCoreRotation } from "./delivery-operations-wave-train.mjs";
 
 async function testWindowsCoreDrivers(t) {
-  const { runCoreLifecycle } = await import("../skills/delivery-operations/release-train-supervisor/scripts/herdr-windows-run.mjs");
+  const { invocation, runCoreLifecycle, selectCoreProfile } = await import("../skills/delivery-operations/release-train-supervisor/scripts/herdr-windows-run.mjs");
+  await t.test("plain and test profiles enforce their launch restrictions", () => {
+    assert.throws(() => selectCoreProfile({ adapter: "core", profile: "test", probe: "echo", space: "alpha" }, "win32", {}),
+      /isolated Core without a space override/);
+    const plain = { adapter: "core", profile: "regular", route: "plain", agent: "codex" };
+    for (const readOnly of [undefined, false, "true"]) {
+      assert.throws(() => selectCoreProfile({ ...plain, readOnly }, "win32", {}), /explicitly authorized read-only review/);
+    }
+    const approved = { ...plain, readOnly: true };
+    assert.equal(selectCoreProfile(approved, "win32", {}), "regular");
+    const exe = "C:\\Tools\\codex.exe";
+    const custody = { platform: "win32", cwd: "C:\\Fixture\\worktree", privateRoots: ["C:\\Fixture\\private"],
+      canonicalize: file => file };
+    for (const args of [["-s", "workspace-write"], ["--sandbox", "read-only"], ["--sandbox=read-only"],
+      ["-s=read-only"], ["-c", 'sandbox_mode="read-only"'],
+      ['--config=sandbox_workspace_write.writable_roots=["C:/Fixture/worktree"]']]) {
+      assert.throws(() => invocation({ ...approved, args }, exe, custody), /fixed read-only sandbox/);
+    }
+    const { argv } = invocation(approved, exe, custody);
+    assert.deepEqual(argv.slice(argv.indexOf("-s"), argv.indexOf("-s") + 2), ["-s", "read-only"]);
+    assert.equal(argv.filter(option => option === "-s").length, 1);
+  });
   const root = await scratch(t);
+  const codex = "C:\\Tools\\codex.EXE";
   const base = { profile: "regular", route: "integrated", direct: true, callerId: "t1",
-    agent: "codex", name: "fixture-driver", launch: ["codex.exe", "--no-daemon"], attempt: "fixture",
+    agent: "codex", name: "fixture-driver", launch: [codex, "--no-daemon"], attempt: "fixture",
     coreId: "a".repeat(32), workspace: { path: root, id: "fixture-worktree" }, prompt: "Keep $USD literal.",
     readyMarker: "READY", timeoutSeconds: 10, completed: text => text.endsWith("COMPLETE") };
   const expectedSpace = ["herdr.space=alpha", "ovis.workspace=team"];
@@ -30,8 +52,13 @@ async function testWindowsCoreDrivers(t) {
     { name: "failed-caller", missingCaller: true, refusal: /caller/ },
     { name: "explicit-space-without-caller-proof", space: "alpha", missingCaller: true, expected: ["herdr.space=alpha"] },
     { name: "test-isolation", profile: "test", route: "probe", direct: false, expected: [] },
-    { name: "shell", observedAgent: "bash", failure: /startup deadline/ },
-    { name: "message-failed", firstMessageSent: false, failure: /startup deadline/ },
+    { name: "antigravity", agent: "agy", foregroundName: "agy", app: "antigravity", launch: ["C:\\Tools\\agy.exe"] },
+    { name: "path-prefixed-argv", foregroundName: "node.EXE", app: null },
+    { name: "foreground-shell", foregroundName: "C:\\Tools\\bash.EXE", failure: /startup deadline/ },
+    { name: "argv-shell", argv0: "C:\\Tools\\cmd.exe", failure: /startup deadline/ },
+    { name: "mismatched-status", app: "claude-code", failure: /startup deadline/ },
+    { name: "message-failed-observed", firstMessageSent: false, failure: /startup deadline/ },
+    { name: "message-failed-receipt", receiptSent: false, failure: /initial message was not sent/ },
     { name: "space-mismatch", wrongSpace: true, failure: /outside the resolved space/ },
   ]) await t.test(example.name, async () => {
     let ticking = 0;
@@ -71,14 +98,18 @@ async function testWindowsCoreDrivers(t) {
           assert.deepEqual(Object.entries(labels).filter(([key]) => key !== "attempt").map(pair => pair.join("=")),
             example.expected ?? expectedSpace);
           if (example.wrongSpace) labels["herdr.space"] = "stray";
-          output = { name: request.name, address: "t2", cwd: root, state: "live", created_ms: 10, pid: 24,
-            agent: example.observedAgent ?? "codex", first_message: { sent: example.firstMessageSent ?? true }, labels };
-          return "{}";
+          const observedArgv = [example.argv0 ?? request.launch[0], ...request.launch.slice(1)];
+          const foregroundName = example.foregroundName ?? "codex.exe";
+          output = { name: request.name, address: "t2", cwd: root, state: "live", created_ms: 10, pid: 24, labels,
+            argv: observedArgv, foreground: { pid: 25, cwd: root, name: foregroundName, argv: [foregroundName, ...observedArgv.slice(1)] },
+            status: example.app === null ? null : { app: example.app ?? "codex", state: "working" },
+            ...(example.firstMessageSent === false && { first_message: { sent: false } }) };
+          return JSON.stringify({ address: "t2", first_message: { sent: example.receiptSent ?? true } });
         }
         if (verb === "read") return JSON.stringify({ text: sent ? "READY\nCOMPLETE" : "READY" });
         if (verb === "send") { sent = args[3]; return "{}"; }
         if (verb === "wait") return "{}";
-        if (verb === "kill") { output.state = "finished"; return "{}"; }
+        if (verb === "kill") { Object.assign(output, { state: "killed", foreground: null, status: null }); return "{}"; }
         if (verb === "rm") { output = null; return "{}"; }
         assert.fail(args.join(" "));
       },
@@ -89,6 +120,9 @@ async function testWindowsCoreDrivers(t) {
     } else if (example.failure) {
       assert.equal(sent, undefined);
       assert.match(result.failure, example.failure);
+      assert.equal(result.terminalRemoved, true);
+      assert.equal(result.cleanupFailure, undefined);
+      assert.equal(output, null);
     } else {
       assert.equal(sent, request.prompt);
       assert.equal(result.completed, true);

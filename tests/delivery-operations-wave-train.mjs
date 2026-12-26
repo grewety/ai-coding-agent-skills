@@ -46,8 +46,12 @@ export async function testCoreRotation(t, loadWiki) {
       wavesRemaining: 2, maxWallHours: 1, autoPromote: false, agent: "codex", zeroTouch: false,
       verifyTimeoutMs: 100, verifyIntervalMs: 50 };
     const pointer = "Read the authorized handover.";
-    const terminal = (address, extra = {}) => ({ address, name: "supervisor-" + address, cwd: root,
-      created_ms: 10, pid: 24, state: "live", agent: "codex", labels: { "herdr.space": "alpha" }, ...extra });
+    const terminal = (address, { state = "live", argv = ["codex"], foregroundName = "codex",
+      status = { app: "codex", state: "working" }, ...extra } = {}) => ({
+      address, name: "supervisor-" + address, cwd: root, created_ms: 10, pid: 24, state, argv,
+      foreground: state === "live" ? { pid: 25, name: foregroundName, argv: [foregroundName, ...argv.slice(1)], cwd: root } : null,
+      status: state === "live" ? status : null, labels: { "herdr.space": "alpha" }, ...extra,
+    });
     const success = data => ({ status: 0, stdout: JSON.stringify(data) });
     const missing = { status: 3, stderr: '{"error":{"kind":"not_found"}}' };
     const cases = [
@@ -58,9 +62,14 @@ export async function testCoreRotation(t, loadWiki) {
       { name: "no-caller", env: {}, expected: [], cleaned: ["t5"] },
       { name: "failed-lookup", missingCaller: true, noLaunch: true },
       { name: "override-failed-lookup", space: "alpha", missingCaller: true, expected: ["herdr.space=alpha"], cleaned: [] },
-      { name: "shell", agent: "bash", fails: true },
-      { name: "unrecognized-agent", agent: "unrecognized", fails: true },
-      { name: "failed-message", sent: false, fails: true },
+      { name: "antigravity", launchAgent: "agy", app: "antigravity", cleaned: ["t3", "t9"] },
+      { name: "interpreter", foregroundName: "node", argv0: "C:\\Tools\\codex.EXE", screen: true, cleaned: ["t3", "t9"] },
+      { name: "foreground-shell", foregroundName: "/bin/bash", fails: true },
+      { name: "argv-shell", argv0: "C:\\Tools\\pwsh.EXE", fails: true },
+      { name: "unrecognized-agent", app: "unrecognized", fails: true },
+      { name: "mismatched-agent", app: "claude-code", fails: true },
+      { name: "failed-message-observed", sent: false, fails: true },
+      { name: "failed-message-receipt", receiptSent: false, fails: true },
       { name: "wrong-space", wrongSpace: true, fails: true },
       { name: "idle", idle: true, fails: true },
       { name: "uncertain-launch", launchFailed: true, fails: true },
@@ -75,9 +84,11 @@ export async function testCoreRotation(t, loadWiki) {
         ["t4", terminal("t4", { state: "finished", labels: { "herdr.space": "beta" } })],
         ["t5", terminal("t5", { state: "finished", labels: {} })],
         ["t6", terminal("t6", { state: "finished", labels: { "herdr.space": "alpha", role: "driver" } })],
-        ["t7", terminal("t7", { agent: "bash", state: "finished" })],
-        ["t8", terminal("t8", { status: { state: "idle" } })],
-        ["t9", terminal("t9", { status: { state: "retired" } })],
+        ["t7", terminal("t7", { state: "finished", argv: ["/bin/bash"], labels: {
+          "herdr.space": "alpha", role: "supervisor", "rotation.attempt": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        } })],
+        ["t8", terminal("t8", { status: { app: "codex", state: "idle" } })],
+        ["t9", terminal("t9", { argv: ["C:\\Tools\\codex.exe"], status: { app: "codex", state: "retired" } })],
         ["ta", terminal("ta", { state: "finished", cwd: path.join(root, "other") })],
       ]);
       const mutations = [];
@@ -99,8 +110,9 @@ export async function testCoreRotation(t, loadWiki) {
           const labels = Object.fromEntries(args.slice(0, split).flatMap((arg, i) =>
             arg === "--label" ? [args[i + 1].split("=")] : []));
           assert.ok(args.slice(0, split).includes("--json"));
-          assert.deepEqual(args.slice(split + 1), ["codex", "--no-daemon", "-c", "tui.notifications=false",
-            "--approve-for-me", "-C", root, "--", pointer]);
+          const launchArgs = example.launchAgent === "agy" ? ["agy", "-i", pointer] :
+            ["codex", "--no-daemon", "-c", "tui.notifications=false", "--approve-for-me", "-C", root, "--", pointer];
+          assert.deepEqual(args.slice(split + 1), launchArgs);
           assert.ok(args.includes("--outlive-parent"));
           for (const key of ["herdr.tab", "herdr.seen"]) assert.equal(Object.hasOwn(labels, key), false);
           if (example.expected) {
@@ -109,15 +121,20 @@ export async function testCoreRotation(t, loadWiki) {
           }
           if (example.wrongSpace) labels["herdr.space"] = "stray";
           state.set("t2", terminal("t2", { name: args[args.indexOf("--name") + 1], labels,
-            agent: example.agent ?? "codex", first_message: { sent: example.sent ?? true },
-            status: example.screen ? null : { state: example.idle ? "idle" : "working" } }));
-          return example.launchFailed ? { status: 1, stdout: '{"address":"t2"}' } : success({ address: "t2" });
+            argv: [example.argv0 ?? launchArgs[0], ...launchArgs.slice(1)],
+            foregroundName: example.foregroundName ?? launchArgs[0],
+            ...(example.sent === false && { first_message: { sent: false } }),
+            status: example.screen ? null : { app: example.app ?? "codex", state: example.idle ? "idle" : "working" } }));
+          return example.launchFailed ? { status: 1, stdout: '{"address":"t2"}' } :
+            success({ address: "t2", first_message: { sent: example.receiptSent ?? true } });
         }
-        if (verb === "read") return success({ text: example.screen ? "• Working (2s)" : "> Ask about this code" });
-        if (verb === "ls") return success({ terminals: [...state.values()] });
+        if (verb === "read") return success({ text: example.idle ? "Running…" : "• Working (2s)" });
+        if (verb === "ls") return success({ terminals: [...state.values()].map(({ address, status }) => ({
+          address, agent: status?.app ?? null,
+        })) });
         if (verb === "kill") {
           mutations.push([verb, target]);
-          state.get(target).state = "finished";
+          Object.assign(state.get(target), { state: "killed", foreground: null, status: null });
           return success({});
         }
         if (verb === "rm") {
@@ -128,7 +145,7 @@ export async function testCoreRotation(t, loadWiki) {
         assert.fail(args.join(" "));
       };
       const options = { ...base, wave: example.name, ...(example.env && { env: example.env }),
-        space: example.space, now: () => now, sleep: ms => { now += ms; } };
+        agent: example.launchAgent ?? base.agent, space: example.space, now: () => now, sleep: ms => { now += ms; } };
       const result = executeRotation(options, runner);
       if (example.noLaunch) {
         assert.equal(launch, undefined);

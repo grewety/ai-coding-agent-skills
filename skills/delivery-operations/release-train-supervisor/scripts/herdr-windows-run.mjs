@@ -38,6 +38,8 @@ export function selectCoreProfile(request, platform, env) {
   need(request.profile !== "test" || request.space === undefined, "Test profile owns an isolated Core without a space override");
   need(request.profile !== "test" || request.probe || request.route === "plain",
     "Authenticated interactive test routes are unqualified");
+  need(request.profile !== "regular" || request.route !== "plain" || request.readOnly === true,
+    "Regular plain runs require an explicitly authorized read-only review");
   const socket = windowsEnv(env, "HC_TERMINAL_SOCKET");
   need(windowsEnv(env, "HERDR_ENV") !== "1" &&
     (!socket || /^\\\\\.\\pipe\\herdr-core-/i.test(socket)), "Windows Herdr attachment is ambiguous");
@@ -140,11 +142,20 @@ function regularSpace({ profile, callerId, space }, lookup) {
   return { space: target, labelArgs };
 }
 
+function coreExecutable(value) {
+  const executable = typeof value === "string" ? path.win32.basename(value).toLowerCase().replace(/\.exe$/, "") : "";
+  const aliases = { "claude-code": "claude", "grok-build": "grok", antigravity: "agy" };
+  return Object.hasOwn(aliases, executable) ? aliases[executable] : executable;
+}
+
 function liveRegularAgent(terminal, expected) {
-  const agent = typeof terminal.agent === "string" ? terminal.agent.toLowerCase().replace(/\.exe$/, "") : "";
-  const recognized = agent === expected || (expected === "claude" && agent === "claude-code") ||
-    (expected === "grok" && agent === "grok-build");
-  return terminal.state === "live" && recognized && !shellAgents.has(agent) && terminal.first_message?.sent !== false;
+  if (terminal.state !== "live" || terminal.first_message?.sent === false) return false;
+  const foreground = coreExecutable(terminal.foreground?.name);
+  const argv0 = coreExecutable(terminal.argv?.[0]);
+  if (shellAgents.has(foreground) || shellAgents.has(argv0)) return false;
+  const app = terminal.status?.app;
+  if (app != null && coreExecutable(app) !== expected) return false;
+  return foreground === expected || coreExecutable(app) === expected || argv0 === expected;
 }
 
 export async function runCoreLifecycle(request, { call, persist, identify = directory, pause = delay, now = Date.now }) {
@@ -171,13 +182,13 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
     status();
     return query(["get", target]);
   }
-  function inspect(target) {
+  function inspect(target, { checkSpace = true } = {}) {
     const observed = get(target);
     const current = terminalBinding(observed, request, identify);
     need(!binding || Object.keys(current).every(key => current[key] === binding[key]), "Owned Herdr terminal was replaced");
-    need(placement?.space === undefined || observed.labels["herdr.space"] === placement.space,
-      "Owned Herdr terminal is outside the resolved space");
     binding ??= current;
+    need(!checkSpace || placement.space === undefined || observed.labels["herdr.space"] === placement.space,
+      "Owned Herdr terminal is outside the resolved space");
     return observed;
   }
   function verifyAbsent(target) {
@@ -207,8 +218,9 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
     verifyAbsent(request.name);
     launchAttempted = true;
     try {
-      query(["run", "--bg", "--name", request.name, "--cwd", request.workspace.path,
+      const launchReceipt = query(["run", "--bg", "--name", request.name, "--cwd", request.workspace.path,
         "--no-parent", "--no-notify", "--label", "attempt=" + request.attempt, ...placement.labelArgs, "--", ...request.launch]);
+      need(launchReceipt?.first_message?.sent !== false, "Herdr Core initial message was not sent");
     } catch (error) {
       launchRejected = Number.isInteger(error.status) && error.status > 0;
       throw error;
@@ -239,17 +251,17 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
     if (launchAttempted) {
       try {
         let observed;
-        try { observed = inspect(binding?.address ?? request.name); }
+        try { observed = inspect(binding?.address ?? request.name, { checkSpace: false }); }
         catch (error) { if (!absent(error) || !binding && !launchRejected) throw error; }
         if (observed) {
           evidence.binding = binding;
           let captureError;
-          try { read(); persist(evidence); } catch (error) { captureError = error; }
+          try { read(observed); persist(evidence); } catch (error) { captureError = error; }
           if (observed.state === "live") {
-            inspect(binding.address);
+            inspect(binding.address, { checkSpace: false });
             query(["kill", binding.address]);
           }
-          const settled = inspect(binding.address);
+          const settled = inspect(binding.address, { checkSpace: false });
           need(["finished", "exited", "failed", "killed"].includes(settled.state),
             "Herdr terminal did not settle");
           query(["rm", binding.address]);
@@ -444,6 +456,14 @@ export function invocation(request, exe, custody) {
   if (request.probe) return { route: "probe", argv: [exe, "--version"] };
   if (request.agent === "codex") {
     const codexOptions = codexArguments(options, custody);
+    if (request.profile === "regular" && request.route === "plain") {
+      const sandboxOverride = codexOptions.some(option => {
+        const setting = option.replace(/^(?:-c=?|--config=)/, "");
+        return /^(?:-s|--sandbox(?:=|$))/.test(option) ||
+          /^\s*(?:sandbox_mode|(?:sandbox_workspace_write\.)?writable_roots)\s*(?:=|$)/.test(setting);
+      });
+      need(!sandboxOverride, "Regular plain Codex runs require the fixed read-only sandbox");
+    }
     const locked = request.profile === "test" ?
       ["-c", 'cli_auth_credentials_store="file"', "-s", "read-only", "-a", "never",
         "--disable", "shell_tool", "--disable", "hooks"] : [];
@@ -474,8 +494,6 @@ function validateRequest(request, profile) {
 async function execute(request) {
   const profile = selectCoreProfile(request, process.platform, process.env);
   const promptMode = validateRequest(request, profile);
-  need(profile !== "regular" || request.route !== "plain" || request.readOnly === true,
-    "Regular plain runs require an explicitly authorized read-only review");
   const pwsh = executable("pwsh");
   const powershellVersion = run([pwsh, "-NoProfile", "-Version"]);
   need(/^PowerShell 7\./.test(powershellVersion), "Windows Herdr requires PowerShell 7");

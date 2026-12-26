@@ -15,9 +15,9 @@ workspaces unread. Only the Supervisor may alert the operator when a numbered
 governance Decision Card needs input. Clear its workspace marker on resolution.
 Keep routine completions in private handovers and monitor readbacks.
 
-Use `hc run --bg --no-parent --no-notify` on Windows Core and
-`herdr tab create --no-focus` with isolated Driver sound and toast settings on
-POSIX. Require `-c tui.notifications=false` for raw Codex Drivers across hosts.
+Use `hc run --bg --no-parent --no-notify` for Core on POSIX and Windows.
+Use `herdr tab create --no-focus` with isolated Driver sound and toast settings
+for standalone Herdr on POSIX. Require `-c tui.notifications=false` for raw Codex Drivers across hosts.
 Follow the [Driver safeguards](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#operator-attention)
 before dispatch. Keep the Supervisor unmuted and global preferences unchanged.
 

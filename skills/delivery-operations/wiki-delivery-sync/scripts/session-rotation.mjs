@@ -50,6 +50,7 @@ const CORE_ADDRESS = /^t[0-9a-z]+$/;
 const CORE_SELECTOR = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
 const CORE_ACTIVE_LINE = /^\s*[•◦✦✢✳✶✻✽…]?\s*(?:Working|Thinking|Running)(?:\s*\(|…|\.{3}|\s*$)/im;
 const CORE_SETTLED = new Set(["finished", "exited", "failed", "killed"]);
+const CORE_SHELLS = new Set(["bash", "zsh", "sh", "fish", "dash", "cmd", "pwsh", "powershell"]);
 const sleepSignal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 const FORBIDDEN_FLAGS = new Set(["--resume", "--continue", "/compact", "ConversationService/CreateConversation"]);
 const SUPPORTED_ROTATION_MODES = Object.freeze(["sequential", "parallel"]);
@@ -429,11 +430,29 @@ function coreAttachment({ env, wikiRoot, currentTerminal, space }, runner) {
     space: targetSpace, labelArgs };
 }
 
+function coreExecutable(value) {
+  return typeof value === "string" ? path.win32.basename(value).toLowerCase().replace(/\.exe$/, "") : "";
+}
+
 function coreAgent(value) {
-  const agent = typeof value === "string" ? value.toLowerCase() : "";
-  if (agent === "claude-code") return "claude";
-  if (agent === "grok-build") return "grok";
+  const executable = coreExecutable(value);
+  const aliases = { "claude-code": "claude", "grok-build": "grok", antigravity: "agy" };
+  const agent = Object.hasOwn(aliases, executable) ? aliases[executable] : executable;
   return VERIFIED_YOLO_SUPERVISOR_AGENTS.includes(agent) ? agent : null;
+}
+
+function resolvedCoreAgent(terminal, expected = null) {
+  const foreground = coreExecutable(terminal.foreground?.name);
+  const argv0 = terminal.argv?.[0];
+  if (CORE_SHELLS.has(foreground) || CORE_SHELLS.has(coreExecutable(argv0))) return null;
+  if (CORE_SETTLED.has(terminal.state)) return coreAgent(argv0);
+  if (terminal.state !== "live") return null;
+  const app = terminal.status?.app;
+  const statusAgent = coreAgent(app);
+  const foregroundAgent = coreAgent(foreground);
+  if (app != null && (!statusAgent || foregroundAgent && foregroundAgent !== statusAgent)) return null;
+  const agent = statusAgent ?? foregroundAgent ?? (/^(?:node|python3?)$/.test(foreground) ? coreAgent(argv0) : null);
+  return expected === null || expected === agent ? agent : null;
 }
 
 function coreTerminal(terminal, address, wikiRoot) {
@@ -458,8 +477,10 @@ function closeCorePredecessors(core, wikiRoot, newHandle) {
     const { role, "rotation.attempt": attempt } = terminal.labels;
     if (role !== undefined && role !== "supervisor") return null;
     const tagged = role === "supervisor" && /^[0-9a-f-]{36}$/.test(attempt ?? "");
+    const taggedWithoutArgv = tagged && CORE_SETTLED.has(terminal.state) && terminal.argv == null &&
+      !CORE_SHELLS.has(coreExecutable(terminal.foreground?.name));
     if (!(tagged || /(?:^|[-_])supervisor(?:$|[-_])/i.test(terminal.name ?? "")) ||
-        (!coreAgent(terminal.agent) && !(tagged && terminal.agent == null && CORE_SETTLED.has(terminal.state)))) return null;
+        (!resolvedCoreAgent(terminal) && !taggedWithoutArgv)) return null;
     return terminal;
   };
   for (const address of new Set(listed.map((terminal) => terminal?.address))) {
@@ -507,6 +528,7 @@ function openCoreSuccessor(core, config) {
   let binding;
   let pointerPending = launch.deliverPointerViaPane;
   while (mayProceed() && now() < verifyDeadline) {
+    if (receipt?.first_message?.sent === false) break;
     const timeoutMs = Math.max(1, Math.min(CORE_COMMAND_TIMEOUT_MS, Math.ceil(verifyDeadline - now())));
     const observed = core.query(["get", newHandle ?? name], timeoutMs);
     if (coreTerminal(observed, observed?.address, wikiRoot) && observed.name === name &&
@@ -517,12 +539,12 @@ function openCoreSuccessor(core, config) {
           observed.state !== "live" || observed.labels["herdr.space"] !== core.space ||
           observed.first_message?.sent === false) break;
       if (started.status !== 0) break;
-      if (now() < verifyDeadline && coreAgent(observed.agent) === coreAgent(agent)) {
+      if (now() < verifyDeadline && resolvedCoreAgent(observed, coreAgent(agent))) {
         const status = observed.status?.state ?? observed.status;
         if (pointerPending && status === "idle") {
           if (core.call(["send", newHandle, pointer, "--if", "idle"], timeoutMs).status !== 0) break;
           pointerPending = false;
-        } else if (!pointerPending && (status === "working" || !["blocked", "done", "error"].includes(status) &&
+        } else if (!pointerPending && (status === "working" || status == null &&
             CORE_ACTIVE_LINE.test(core.query(["read", newHandle, "--lines", "0"], timeoutMs)?.text ?? "")) &&
             now() <= verifyDeadline && mayProceed() && core.connected()) {
           return { ok: true, newHandle };

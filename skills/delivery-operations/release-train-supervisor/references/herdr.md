@@ -37,12 +37,20 @@ a space uses native placement unless an override is supplied. When a
 present caller fails verification, stop unless an explicit space override
 and verified attachment permit launch with only the override label.
 
-Use `hc get <handle> --json` to confirm the exact owned terminal, live
-`agent` identity, `status`, `first_message.sent` when reported, and
-`labels["herdr.space"]` when a space was resolved. Use bounded
-`hc wait` and `hc read` to observe the turn. A shell, failed first
-message, mismatched space, or uncertain startup keeps the predecessor
-available. Reconcile the returned handle before retrying an uncertain launch.
+Use `hc get <handle> --json` to confirm the exact owned terminal and its
+`labels["herdr.space"]` placement. Live terminals expose `foreground.name`,
+`foreground.argv`, `status.app`, and `status.state` when detected. Compare
+the process and app identity with the expected agent and use top-level
+`argv` to identify the launched executable. Finished terminals may have
+null `foreground` and `status`, so use top-level `argv` for their identity.
+The `agent` field appears on `hc ls --json` rows.
+
+Check `first_message.sent` on the `hc run --json` receipt and defensively
+on `hc get` if present. Use bounded `hc wait` and `hc read` to observe the
+turn. For Core rotation, use matching screen output as active-turn proof
+only when status is absent. A shell, failed first message, mismatched
+space, or uncertain startup keeps the predecessor available. Reconcile
+the returned handle before retrying an uncertain launch.
 
 ## Host verification
 
