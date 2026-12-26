@@ -491,15 +491,17 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     const before = await snapshotFiles(vault);
     const success = ready();
     assert.equal(success.status, 0, success.stdout);
-    for (const root of [path.join(vault, "absent"), path.join(records, "grant.json"), undefined]) {
+    const nonVault = await scratch(t);
+    for (const root of [path.join(vault, "absent"), path.join(records, "grant.json"), undefined, nonVault]) {
       const result = runAt(root, "--records-root", records, "--json");
       assert.equal(result.status, 1);
       const report = JSON.parse(result.stdout);
       assert.deepEqual(report.checks.map(check => check.status), ["blocked", "pass", "pass", "blocked"]);
       for (const check of [report.checks[0], report.checks[3]]) {
+        assert.equal(check.reason, "Missing or invalid delivery-wiki root");
         assert.equal(check.remedy, "Supply an existing delivery-wiki root via --root <vault>");
       }
-      assert.doesNotMatch(result.stdout, /wiki-delivery-sync|Unverified wiki helpers/);
+      assert.doesNotMatch(result.stdout, /wiki-delivery-sync|Unverified wiki helpers|PROJECT\.md/);
       assert.ok(!result.stdout.includes(vault) && !result.stdout.includes(records));
     }
     assert.ok(!success.stdout.includes(vault) && !success.stdout.includes("private-secret"));

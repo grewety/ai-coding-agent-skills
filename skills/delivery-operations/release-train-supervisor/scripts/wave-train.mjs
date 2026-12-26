@@ -802,25 +802,32 @@ export async function trainPreflight({ project, root, recordsRoot, ambient }) {
   } catch {
     Object.assign(storage, storageFailure(recordsRoot, ambient));
   }
-  let canonicalVault;
-  try {
-    if (!lstatSync(root).isDirectory()) throw new Error("Expected a vault directory");
-    canonicalVault = realpathSync.native(root);
-  } catch {
+  function invalidVault() {
     const reason = "Missing or invalid delivery-wiki root";
     const remedy = "Supply an existing delivery-wiki root via --root <vault>";
     checks[0] = blocked(authority.id, reason, remedy);
     checks[3] = blocked(binding.id, reason, remedy);
     return { ok: false, authority: "none", checks };
   }
+  let canonicalVault;
+  try {
+    if (!lstatSync(root).isDirectory()) return invalidVault();
+    canonicalVault = realpathSync.native(root);
+  } catch {
+    return invalidVault();
+  }
   const helpers = await installedWiki(canonicalVault).catch(() => null);
   if (helpers) {
     const [lib, wiki, paths] = helpers;
     let vault, repository;
+    try {
+      vault = paths.verifyRoot(root);
+    } catch {
+      return invalidVault();
+    }
     binding.reason = "Project identity unavailable";
     binding.remedy = "Restore one private checkout binding. Verify git check-ignore -q -- _meta/local.md in the vault.";
     try {
-      vault = paths.verifyRoot(root);
       const file = wiki.projectFile(vault, project, "PROJECT.md");
       const { data } = lib.parseFrontmatter(readBytes(file, 1024 * 1024).toString("utf8"));
       const expected = lib.projectRepository(data, project);
