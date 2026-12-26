@@ -162,8 +162,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.48.0, wiki sync
-  is 1.39.0, and Supervisor is 1.30.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.48.1, wiki sync
+  is 1.39.1, and Supervisor is 1.30.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -206,6 +206,7 @@ Local and origin `claims` branches containing only `claims/README.md` or
 Online doctor and reconcile inspect the latest completed main run per
 workflow for the wiki and registered GitHub projects. Failures cause drift.
 
+Keep `session-rotation-adapters.mjs` alongside the rotation entry point when upgrading a vault.
 Use `session-rotation.mjs check` for context thresholds. With a nonempty
 recommendation, `wave-plan --emit-rotation` can write explicit handover and
 rotation paths. Add `--pointer` and a pause path for a single-line pointer.

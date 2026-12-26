@@ -114,7 +114,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.39.0");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.39.1");
     assert.deepEqual([...wiki.files].sort(), [
       "SKILL.md",
       "assets/pre-commit",
@@ -128,7 +128,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/lib.mjs",
       "scripts/record-io.mjs",
       "scripts/scaffold-paths.mjs",
-      "scripts/scaffold.mjs", "scripts/session-rotation.mjs",
+      "scripts/scaffold.mjs", "scripts/session-rotation-adapters.mjs", "scripts/session-rotation.mjs",
       "scripts/wiki-brief-grooming.mjs",
       "scripts/wiki-briefs.mjs",
       "scripts/wiki-check-hygiene.mjs",

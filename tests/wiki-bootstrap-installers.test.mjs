@@ -229,7 +229,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.39\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.39\.1\s*$/);
   assert.match((await cli("project-add", "--help")).stdout, /--merge-authority.*--upstream-repository.*--upstream-branch/);
   for (const command of ["brief-review-hash", "brief-audit", "brief-drop", "brief-reprioritize"]) {
     assert.ok((await cli(command, "--help")).stdout.includes(command + " --project <name>"));
@@ -270,6 +270,9 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
   assert.deepEqual(preview.changes, []);
   assert.equal(JSON.parse((await cli(...upgradeArgs, "--confirm", "--preview-id", preview.previewId)).stdout).dryRun, false);
   assert.ok(preview.baseline.installed.manifest.some((entry) => entry.path === "scripts/session-rotation.mjs"));
+  assert.ok(preview.baseline.installed.manifest.some(entry => entry.path === adapterModule));
+  const installed = await import(pathToFileURL(path.join(consumer, "npm-vault", "scripts/session-rotation.mjs")));
+  assert.equal(typeof installed.closeStaleSupervisorPanes, "function");
   const rotation = await readFile(path.join(consumer, "npm-vault", "scripts/session-rotation.mjs"), "utf8");
   assert.match(rotation, /--adapter orca\|herdr\|herdr-core/);
   assert.ok(rotation.includes("--outlive-parent"));
@@ -402,6 +405,7 @@ test("prepack rejects forbidden canonical files before staging", async (t) => {
   await absent(path.join(synthetic, "packages/delivery-wiki-cli/dist"));
 });
 
+const adapterModule = "scripts/session-rotation-adapters.mjs";
 const markdownModule = "scripts/wiki-markdown.mjs";
 const reviewModule = "scripts/wiki-review-gates.mjs";
 const groomingModule = "scripts/wiki-brief-grooming.mjs";
@@ -431,10 +435,22 @@ async function historicalStarter(t, version, additions) {
   return { vault, preview, upgradeVault, runtime };
 }
 
-test("1.36.0 safely adds the gate-aware parser and retains owned scripts", async t => {
-  const { vault, preview, upgradeVault, runtime } = await historicalStarter(t, "1.36.0", [markdownModule]);
+test("1.39.0 upgrades rotation with its adapter and records ownership", async t => {
+  const { vault, preview, upgradeVault, runtime } = await historicalStarter(t, "1.39.0", [adapterModule]);
   const result = preview();
-  assert.deepEqual(result.changes.filter(change => change.action === "create").map(change => change.path), [markdownModule]);
+  assert.deepEqual(result.changes.filter(change => change.action === "create").map(change => change.path), [adapterModule]);
+  await absent(path.join(vault, adapterModule));
+  upgradeVault(vault, { replaceRuntime: true, confirm: true, previewId: result.previewId });
+  const bytes = await readFile(path.join(vault, adapterModule));
+  assert.deepEqual(bytes, await readFile(path.join(root, skillPath, adapterModule)));
+  assert.equal(JSON.parse(await readFile(runtime))[adapterModule], digest(bytes));
+  assert.deepEqual(preview().changes, []);
+});
+
+test("1.36.0 safely adds the gate-aware parser and retains owned scripts", async t => {
+  const { vault, preview, upgradeVault, runtime } = await historicalStarter(t, "1.36.0", [markdownModule, adapterModule]);
+  const result = preview();
+  assert.deepEqual(result.changes.filter(change => change.action === "create").map(change => change.path), [markdownModule, adapterModule]);
   upgradeVault(vault, { replaceRuntime: true, confirm: true, previewId: result.previewId });
   const bytes = await readFile(path.join(vault, markdownModule));
   assert.equal(JSON.parse(await readFile(runtime))[markdownModule], digest(bytes));
@@ -442,7 +458,7 @@ test("1.36.0 safely adds the gate-aware parser and retains owned scripts", async
 });
 
 test("1.34.0 adds grooming and review modules and previews new dependency checks", async t => {
-  const added = [groomingModule, reviewModule, markdownModule];
+  const added = [groomingModule, reviewModule, markdownModule, adapterModule];
   const { vault, preview } = await historicalStarter(t, "1.34.0", added);
   const id = "cycle-01arz3ndektsv4rrffq69g5fav";
   await writeFile(path.join(vault, "projects/wiki/briefs/later", id + ".md"),
@@ -454,7 +470,7 @@ test("1.34.0 adds grooming and review modules and previews new dependency checks
 });
 
 test("1.35.0 previews review checks and preserves the project and its rubric during upgrade", async t => {
-  const { vault, preview, upgradeVault, runtime } = await historicalStarter(t, "1.35.0", [reviewModule, markdownModule]);
+  const { vault, preview, upgradeVault, runtime } = await historicalStarter(t, "1.35.0", [reviewModule, markdownModule, adapterModule]);
   const project = path.join(vault, "projects/wiki/PROJECT.md");
   const rubric = path.join(vault, "projects/wiki/checklist.md");
   const fields = "brief_review_gate: required\nbrief_review_rubric: projects/wiki/checklist.md\n";
@@ -466,7 +482,7 @@ test("1.35.0 previews review checks and preserves the project and its rubric dur
     ["---", "type: brief", "project: wiki", "slug: pending", "lane: next", "status: brief",
       "change_id: " + id, "depends_on: none", "---", "# Pending"].join("\n"));
   const result = preview();
-  assert.deepEqual(result.changes.filter(change => change.action === "create").map(change => change.path), [reviewModule, markdownModule]);
+  assert.deepEqual(result.changes.filter(change => change.action === "create").map(change => change.path), [reviewModule, markdownModule, adapterModule]);
   assert.deepEqual(result.checkPreview.newRules, ["brief-review"]);
   upgradeVault(vault, { replaceRuntime: true, confirm: true, previewId: result.previewId });
   assert.equal(await readFile(project, "utf8"), profile);
@@ -484,7 +500,7 @@ test("1.33.4 upgrades install the complete helper set and reject ambiguous owner
   await run("git", ["init", "-q", vault]);
   initVault(vault, { confirm: true, previewId: initVault(vault, { dryRun: true }).previewId });
   const helpers = ["scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
-    groomingModule, reviewModule, markdownModule];
+    groomingModule, reviewModule, markdownModule, adapterModule];
   const runtime = path.join(vault, "scripts/runtime-manifest.json");
   const baseline = path.join(vault, "_meta/baseline/1.json");
   const record = JSON.parse(await readFile(baseline));
@@ -524,7 +540,7 @@ test("upgrade recognizes the 1.6.0 inventory and blocks an unowned bootstrap scr
     "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
     "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/wiki-contribution-intake.mjs", "scripts/session-rotation.mjs",
     "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
-    groomingModule, reviewModule, markdownModule]) {
+    groomingModule, reviewModule, markdownModule, adapterModule]) {
     delete owned[newer];
     delete files[newer];
   }

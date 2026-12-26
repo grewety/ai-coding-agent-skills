@@ -265,6 +265,8 @@ test("the native workflow schedules the full test inventory on each OS", async (
   const files = discoverTestFiles();
   assert.deepEqual(files.filter(name => /^delivery-operations.*\.test\.mjs$/.test(name)), [
     "delivery-operations-briefs.test.mjs",
+    "delivery-operations-env-probe.test.mjs",
+    "delivery-operations-portfolio.test.mjs",
     "delivery-operations-supervisor.test.mjs",
     "delivery-operations.test.mjs",
   ]);

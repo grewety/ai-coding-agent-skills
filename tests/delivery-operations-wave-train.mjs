@@ -6,7 +6,61 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import path from "node:path";
 import nodeTest from "node:test";
 import { fileURLToPath } from "node:url";
-import { date, digest, exists, gitIn, note, privateFixtureDirectory, read, removeScratch, run, scratch, skills, snapshotFiles, write } from "./delivery-operations-fixture.mjs";
+import { testChildEnvironment } from "./test-shards.mjs";
+import {
+  boot, commitFixture, date, digest, exists, gitIn, loadWiki, markdown, note, privateFixtureDirectory,
+  read, registerProject, removeScratch, repoPair, run, scratch, skills, snapshotFiles, write,
+} from "./delivery-operations-fixture.mjs";
+
+export async function portfolioFixture(t, { prepare, listStores } = {}) {
+  const { root, vault: primary, repo } = await repoPair(t);
+  const betaRepo = path.join(root, "beta");
+  const records = path.join(root, "records");
+  await mkdir(betaRepo);
+  await mkdir(records, { mode: 0o700 });
+  privateFixtureDirectory(records);
+  gitIn(betaRepo, "init", "-qb", "main");
+  gitIn(betaRepo, "remote", "add", "origin", "https://github.com/team/beta.git");
+  const repositories = { alpha: repo, beta: betaRepo };
+  const { initVault, addProject } = await loadWiki("scaffold");
+  boot(initVault, primary);
+  for (const [project, repositoryRoot] of Object.entries(repositories)) {
+    await prepare?.(project, repositoryRoot);
+    commitFixture(repositoryRoot);
+    await registerProject(root, primary, () => addProject(primary, {
+      project, repository: "team/" + project, repositoryRoot, confirm: true,
+    }, { listStores }));
+  }
+  gitIn(primary, "add", "--all");
+  commitFixture(primary);
+  const vault = path.join(root, "linked-wiki");
+  gitIn(primary, "worktree", "add", "-qb", "portfolio-fixture", vault);
+  const put = async (project, slug, props = {}, lane = "next") => {
+    const id = `${slug}-01arz3ndektsv4rrffq69g5fav`;
+    const relative = `projects/${project}/briefs/${lane}/${id}.md`;
+    await write(vault, relative, markdown({ data: {
+      type: "brief", project, slug, change_id: id, lane, status: "ready",
+      updated: date, depends_on: "none", scope_paths: `src/${slug}.mjs`, ...props,
+    }, body: "# Brief\n" }));
+    return id;
+  };
+  const at = "2026-01-12T12:00:00Z";
+  const invoke = (command, ...args) => {
+    const env = { ...process.env };
+    // This portfolio uses one shared store across both projects.
+    if (args.includes("--records-root")) delete env.XDG_STATE_HOME;
+    return run(process.execPath, [path.join(vault, "scripts/wiki.mjs"), command, "--root", vault, ...args],
+      { env: testChildEnvironment(env) });
+  };
+  const portfolio = (command, args, now = at) => JSON.parse(invoke(command,
+    "--records-root", records, ...(now === null ? [] : ["--now", now]), "--json", ...args));
+  const plan = (limit = 3, now = at) => portfolio("wave-plan", ["--all-projects", "--portfolio", "--max-drivers", String(limit)], now);
+  const budget = (args, now = at) => portfolio("budget-status", args, now);
+  const outcome = (project, change, event, result, stage = "verification", ...flags) =>
+    portfolio("circuit-record", ["--project", project, "--change", change, "--event", event,
+      "--outcome", result, "--stage", stage, "--reason", event + " evidence", ...flags]);
+  return { invoke, put, records, vault, primary, repositories, portfolio, plan, budget, outcome };
+}
 
 export function offlineOpenSpec(home, { version = "2.5.0", binary = "openspec", preview = {}, config = {},
   worksets = [], report, calls = [] } = {}) {
@@ -310,7 +364,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.39.0");
+    assert.equal(recorded?.skill_version, "1.39.1");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -319,7 +373,8 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       "scripts/scaffold-paths.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-publication-evidence.mjs", "scripts/wiki-env-probe.mjs",
       "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/wiki-contribution-intake.mjs", "scripts/session-rotation.mjs",
       "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
-      "scripts/wiki-brief-grooming.mjs", "scripts/wiki-review-gates.mjs", "scripts/wiki-markdown.mjs"]) {
+      "scripts/wiki-brief-grooming.mjs", "scripts/wiki-review-gates.mjs", "scripts/wiki-markdown.mjs",
+    "scripts/session-rotation-adapters.mjs"]) {
       delete manifest[file];
       await rm(path.join(root, file));
     }
