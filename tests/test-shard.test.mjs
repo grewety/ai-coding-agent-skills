@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  suiteHint, testChildEnvironment,
+  balanceMacosReplay, suiteHint, testChildEnvironment,
   assertBlacksmithWindowsReplayConfig, assertBlacksmithWindowsSeedGroups, assertShippedBlacksmithWindowsSeedGroups,
   blacksmithWindowsReplayCeilings, estimateShardFileDuration as shardDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
@@ -312,6 +312,22 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadro
 function replayLoads(shards, runs, spansMs) {
   return runs.map((run, index) => [run, shardLoads(shards, file => spansMs[file][index])]);
 }
+
+test("macOS replay respects separation and colocation on both sides of an improving swap", () => {
+  const setup = testFile("agent-setup");
+  const preflight = testFile("delivery-preflight");
+  const original = [[candidateCheck, setup], [documentation, preflight]];
+  const replay = (separate, together) => {
+    const bins = original.map(files => ({ files: [...files] }));
+    balanceMacosReplay(bins, separate, together);
+    return bins.map(bin => bin.files);
+  };
+  const improved = [[documentation, setup], [candidateCheck, preflight]];
+  deepEqual(replay([], []), improved);
+  deepEqual(replay([[candidateCheck, documentation]], []), improved);
+  for (const pair of improved) deepEqual(replay([pair], []), original);
+  for (const pair of original) deepEqual(replay([], [pair]), original);
+});
 
 test("the two-shard Blacksmith macOS layout covers the full inventory and keeps hotspot pairs apart", () => {
   assertBlacksmithLayout(2, "darwin", [

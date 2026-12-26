@@ -4,8 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import {
-  commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, privateNote, read, run,
-  wiki, write,
+  commitFixture, exampleId, exists, gitIn, loadWiki, markdown, privateNote, read, write,
 } from "./delivery-operations-fixture.mjs";
 import { portfolioFixture } from "./delivery-operations-wave-train.mjs";
 

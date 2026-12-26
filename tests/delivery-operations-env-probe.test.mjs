@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
-  boot, gitIn, loadWiki, privateNote, repoPair, run, scratch, snapshotFiles, wiki, write,
+  boot, gitIn, loadWiki, privateNote, repoPair, scratch, snapshotFiles, write,
 } from "./delivery-operations-fixture.mjs";
 
 fixtureTest("env-probe uses bounded direct commands and platform-specific defaults", async (t) => {

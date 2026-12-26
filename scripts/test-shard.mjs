@@ -252,20 +252,26 @@ function twoLanePeak(weights) {
   return Math.max(...lanes);
 }
 
-// Equal median weights can hide different slow runs. Choose one unconstrained
+// Equal median weights can hide different slow runs. Choose one permitted
 // swap that minimizes the worst historical macOS shard without changing load.
-function balanceMacosReplay([left, right]) {
+export function balanceMacosReplay([left, right], separate, together) {
   const { spansMs, runs, weightsMs } = blacksmithMacos;
   if (![...left.files, ...right.files].every(file => Object.hasOwn(spansMs, file))) return;
   const sums = files => runs.map((_, i) => files.reduce((total, file) => total + spansMs[file][i], 0));
   const a = sums(left.files);
   const b = sums(right.files);
+  const canReplace = (files, outgoing, incoming) => {
+    const remaining = files.filter(file => file !== outgoing);
+    return canShareShard(incoming, remaining, separate) &&
+      !together.some(group => group.includes(outgoing) && group.some(file => remaining.includes(file)));
+  };
   let peak = Math.max(...a, ...b);
   let swap;
   for (const [i, first] of left.files.entries()) {
     if (blacksmithMacosAnchors.has(first)) continue;
     for (const [j, second] of right.files.entries()) {
       if (blacksmithMacosAnchors.has(second) || weightsMs[first] !== weightsMs[second]) continue;
+      if (!canReplace(left.files, first, second) || !canReplace(right.files, second, first)) continue;
       const next = Math.max(...runs.map((_, k) => {
         const delta = spansMs[first][k] - spansMs[second][k];
         return Math.max(a[k] - delta, b[k] + delta);
@@ -366,7 +372,7 @@ function partitionWindowsJobs(jobs, total, separate, blacksmithWeights) {
     // Score each shard's replay excess so improving one shard still counts
     // when a different shard has the highest excess.
     // Retain the tighter tail budgets on Blacksmith shards four and six.
-    const tailExcess = Math.max(0, medians[3] - 175_500, medians[5] - 171_800);
+    const tailExcess = Math.max(0, (medians[3] ?? 0) - 175_500, (medians[5] ?? 0) - 171_800);
     const penalty = sum(scores.map(score => score.replayPenalty)) + 5 * (medianExcess ** 2 + tailExcess ** 2);
     const liveScore = Math.max(...scores.map(score => score.livePeak)) + Math.max(...scores.map(score => score.liveSum));
     // Initial placement trades off replay performance against excess.
@@ -510,7 +516,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const together = colocatedGroups.get(layout) ?? [];
   placeJobs(jobs, bins, separate, together, layout);
-  if (layout === "darwin/2") balanceMacosReplay(bins);
+  if (layout === "darwin/2") balanceMacosReplay(bins, separate, together);
   return bins.map(bin => bin.files.sort());
 }
 
