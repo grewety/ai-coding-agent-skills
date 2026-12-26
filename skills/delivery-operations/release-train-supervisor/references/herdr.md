@@ -278,6 +278,12 @@ Driver repair genuine logic, integrity or custody defects with regression
 coverage, then reverify and obtain the applicable independent disposition.
 A trust-model objection gives no clearance for a concrete defect.
 
+## Retire finished Drivers
+
+Keep a finished Driver session (hc, Herdr or Orca) alive only while its change is active in review, E2E or awaiting fixes that can reuse its history. Once the change is integrated on `main`, pushed and verified, and its worktree deleted, the Supervisor **MUST** immediately retire any remaining finished Driver session.
+
+Verify the separate retirement grant, ownership and exact terminal identity first. For a running Core process use `hc kill <t> && hc rm <t>`. For an exited process use `hc rm <t>`. Use the qualified Herdr or Orca equivalent where applicable. Orca stop may already have closed the terminal. Check for absence before acting again and verify removal afterward. Report missing authority, uncertain identity or failed cleanup immediately. Supervisor rotation is separate.
+
 ## Retire Supervisor panes on rotation
 
 Core rotation uses `session-rotation.mjs rotate --adapter herdr-core` and

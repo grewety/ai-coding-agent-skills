@@ -15,6 +15,37 @@ import { execFixtureSync } from "./test-shards.mjs";
 import "./harness-manifests.mjs";
 import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
+test("portable Driver guidance preserves custody, stream framing and safe closeout", async () => {
+  const base = new URL("../skills/delivery-operations/", import.meta.url);
+  const guide = name => readFile(new URL(`release-train-supervisor/references/${name}.md`, base), "utf8");
+  const { parseWikiArgs } = await import("../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-help.mjs");
+  const cli = await guide("cli-efficiency");
+  const envelope = cli.match(/^\{"event":"user".+$/m)?.[0];
+  assert.deepEqual(JSON.parse(envelope), { event: "user", message: { content: "<prompt>" } });
+  for (const token of ['"type":"user"', '"message":"<string>"', 'event === "result"', "result.error",
+    "result.response", "print_timeout", "git diff --stat", "incomplete coverage"]) assert.ok(cli.includes(token), token);
+  for (const source of [await guide("driver-safeguards"), await guide("dispatch")]) {
+    assert.match(source, /index\.lock/);
+    assert.match(source, /adopting-project policy.*explicit grant.*Supervisor Git writes/);
+  }
+  for (const source of [cli, await guide("herdr")]) {
+    assert.match(source, /pushed and verified.*worktree deleted.*immediately retire/);
+    assert.ok(source.includes("hc kill <t> && hc rm <t>"));
+  }
+  for (const source of [cli, await readFile(new URL("wiki-delivery-sync/references/closeout.md", base), "utf8")]) {
+    const example = source.match(/^node scripts\/wiki\.mjs (brief-ship .+)$/m)[1];
+    const args = example.match(/"[^"]*"|\S+/g).map(token => token.startsWith('"') ? JSON.parse(token) : token);
+    const { values, positionals } = parseWikiArgs(args);
+    assert.deepEqual(positionals, ["brief-ship"]);
+    assert.equal(values["shipped-commit"], "$SHA");
+    assert.equal(values.summary, "Updated guide");
+    assert.equal(values.date, "2026-12-26");
+    assert.ok(values["dry-run"] && !values.commit);
+    assert.equal(parse(source.match(/next_action: "[^"]+"/)[0]).next_action, "Review #42");
+    assert.doesNotMatch(source, /--(?:shipped-date|commit-sha)\b/);
+  }
+});
+
 test("Herdr Core operator guidance binds interactive launches and retirement to the verified space", async () => {
   const herdr = await readFile(new URL("../skills/delivery-operations/release-train-supervisor/references/herdr.md",
     import.meta.url), "utf8");
@@ -706,8 +737,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.49\.1/);
-      assert.match(source, /Supervisor is 1\.31\.1/);
+      assert.match(source, /1\.49\.2/);
+      assert.match(source, /Supervisor is 1\.31\.2/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

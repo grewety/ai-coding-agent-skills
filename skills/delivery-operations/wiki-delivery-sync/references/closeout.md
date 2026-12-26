@@ -25,6 +25,24 @@ receipt and archive checks agree.
    in any lane or month. Missing, stale or conflicting evidence stops the
    write. Preserve unrelated briefs and history.
 
+## Closeout commands
+
+From the wiki vault with its installed runtime, preview shipment with the verified integration SHA and UTC closure date.
+
+```sh
+node scripts/wiki.mjs brief-ship --project demo --change-id "$CHANGE" --summary "Updated guide" --shipped-commit "$SHA" --date 2026-12-26 --dry-run
+```
+
+For enforced `pre_plan` or `pre_finish` review gates, also pass `--records-root <dir>` or set `RECORDS_ROOT`. Replace `--dry-run` with `--commit` only for an authorized write. Quote YAML frontmatter scalars whenever whitespace precedes `#`, as in `next_action: "Review #42"`, so the parser preserves the full value.
+
+Use these optional helpers only where the adopting checkout provides them in its root `scripts/` directory. They are outside the packaged skill. Supply the project's required arguments and verify authority for each operation.
+
+- Use `worktree-lifecycle.mjs create --no-link-node-modules` before `archive-change.mjs` to prevent an untracked `node_modules` link from failing the scope check.
+- From the checkout root, set `CHECKOUT` to its absolute path and run `node "$CHECKOUT/scripts/check-candidate.mjs" --json` for JSON without an npm banner. For Pages parity use positional arguments in `verify-pages-parity.mjs <dir> <url> [retries] [delayMs]`.
+- Use `worktree-lifecycle.mjs retire --remove-copied-node-modules --force-branch` only when both conditions apply. Include `--remove-copied-node-modules` only for a verified untracked dependency copy. Include `--force-branch` only for a verified squash merge with explicit branch deletion authority. Omit each flag independently otherwise.
+
+For authorized runtime replacement, use `delivery-wiki upgrade --replace-runtime` with `--root <vault> --dry-run` and repeat `--replace-runtime` with `--root <vault> --preview-id <id> --confirm` for the same approved preview. In a workspace defining a `"deploy"` script, use `pnpm run deploy` only with separate deployment authority.
+
 ## Apply and read back
 
 1. Use the adopter's compatible `brief-ship` command under the same writer.
