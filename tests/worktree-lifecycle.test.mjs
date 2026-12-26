@@ -1175,6 +1175,17 @@ test("archive accepts a lifecycle dependency link and rejects unrelated files", 
   spec(worktree, "promoted", "# Promoted Specification\n\n" + requirements);
   const archive = () => archiveChanges({ repo: worktree, changeIds: ["fixture"], skipOpenSpecCli: true });
   assert.deepEqual((await archive()).repaired, ["openspec/specs/promoted/spec.md"]);
+  const report = path.join(path.dirname(worktree), "archive.json");
+  const fd = fs.openSync(report, "wx");
+  try {
+    execFileSync(process.execPath, [archiveCli, "--repo", worktree, "--change-id", "fixture",
+      "--skip-openspec-cli", "--json"], { cwd: worktree, stdio: ["ignore", fd, "pipe"] });
+  } finally {
+    fs.closeSync(fd);
+  }
+  assert.deepEqual(JSON.parse(fs.readFileSync(report, "utf8")), {
+    ok: true, changeIds: ["fixture"], repaired: [], skippedOpenSpecCli: true,
+  });
   fs.writeFileSync(path.join(worktree, "unrelated.txt"), "outside");
   await assert.rejects(archive, /Change outside openspec\/: unrelated\.txt/);
 });

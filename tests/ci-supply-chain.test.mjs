@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, link, mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, link, mkdir, mkdtemp, open, readFile, readdir, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -928,6 +928,17 @@ test("fixture maintenance settings stay local to working and bare destinations",
       assert.equal(git("-C", target, "config", "--local", "gc.auto"), "0");
     }
   }
+  const { cloneFixture, gitIn } = await import("./delivery-operations-fixture.mjs");
+  const bare = path.join(cwd, "bare.git");
+  const mirror = path.join(cwd, "mirror.git");
+  await mkdir(bare);
+  gitIn(bare, "init", "--bare");
+  cloneFixture(cwd, source, mirror, "--mirror");
+  for (const target of [bare, mirror]) {
+    assert.equal(gitIn(target, "rev-parse", "--is-bare-repository"), "true");
+    assert.equal(gitIn(target, "config", "--local", "maintenance.auto"), "false");
+    assert.equal(gitIn(target, "config", "--local", "gc.auto"), "0");
+  }
   const nested = path.join(source, "uninitialized");
   await mkdir(nested);
   assert.throws(() => configureFixtureGit(nested), /ENOENT/);
@@ -989,10 +1000,22 @@ test("default build and prepack refresh the complete wiki CLI payload after vali
   };
   run(build);
   await verify();
+  const { preparePackage, verifyPackage } = await import("../packages/delivery-wiki-cli/pack.mjs");
+  for (const directory of [dist, output]) {
+    const saved = directory + "-saved";
+    await rename(directory, saved);
+    await symlink(saved, directory, process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(verifyPackage(cwd), /must be a regular directory/);
+    await assert.rejects(preparePackage(cwd), /must be a regular directory/);
+    await unlink(directory);
+    await rename(saved, directory);
+    await verify();
+  }
   const script = "scripts/bootstrap.mjs";
   const reference = expected.find(name => name.startsWith("references" + path.sep));
   for (const command of [build, pack]) {
     await writeFile(path.join(output, script), "stale");
+    await assert.rejects(verifyPackage(cwd), /CLI package content mismatch: scripts\/bootstrap\.mjs/);
     await rm(path.join(output, reference));
     await writeFile(path.join(output, "scripts/obsolete.mjs"), "obsolete");
     await writeFile(path.join(source, script), "// same version, changed source\n", { flag: "a" });

@@ -30,7 +30,8 @@ export async function validatePackage(root) {
   return { skill, output };
 }
 
-async function verifyPackage(skill, output) {
+export async function verifyPackage(root) {
+  const { skill, output } = await validatePackage(root);
   const missing = new Set(skill.files);
   const entries = await readdir(output, { recursive: true, withFileTypes: true });
   for (const entry of entries) {
@@ -52,7 +53,7 @@ export async function preparePackage(root) {
     await mkdir(path.dirname(target), { recursive: true });
     await copyFile(path.join(skill.directory, file), target);
   }
-  await verifyPackage(skill, output);
+  await verifyPackage(root);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

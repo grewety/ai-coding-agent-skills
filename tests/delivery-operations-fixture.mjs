@@ -35,13 +35,15 @@ const run = (program, args, options = {}) => {
 };
 const gitIn = (root, ...args) => {
   const output = run("git", ["-C", root, ...args]);
-  if (args[0] === "init") configureFixtureGit(root);
+  if (args[0] === "init") configureFixtureGit(root, { bare: args.includes("--bare") });
   return output;
 };
 
 export function cloneFixture(root, source, destination, ...options) {
   gitIn(root, "clone", ...options, source, destination);
-  configureFixtureGit(path.resolve(root, destination), { bare: options.includes("--bare") });
+  configureFixtureGit(path.resolve(root, destination), {
+    bare: options.includes("--bare") || options.includes("--mirror"),
+  });
 }
 
 function shell(code, bindings = {}) {
