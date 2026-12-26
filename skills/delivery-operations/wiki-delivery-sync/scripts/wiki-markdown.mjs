@@ -1,3 +1,4 @@
+import { lstatSync, readdirSync } from "node:fs";
 import { posix as path } from "node:path";
 
 function malformed() {
@@ -436,36 +437,105 @@ function normalizedTarget(directory, relative) {
   return path.join(directory, relative).replace(/\/+$/, "");
 }
 
+function* briefDestinations(text) {
+  const original = text.split("\n");
+  let offset = 0;
+  for (const [index, line] of markdownOutsideCode(text, { stripFrontmatter: true }).entries()) {
+    const start = offset;
+    offset += original[index].length + 1;
+    for (const { column, raw } of destinations(line)) {
+      if (/^(?:[a-z][a-z0-9+.-]+:|#)/i.test(raw)) continue;
+      const entry = { line: index + 1, offset: start + column, raw };
+      const value = raw.split("#", 1)[0];
+      let decoded;
+      try {
+        decoded = decodeURIComponent(value);
+      } catch {
+        // Report invalid escapes with the other broken links during collection.
+      }
+      if (!decoded || /^(?:\/|[a-z]:)|[\\\x00-\x1f]/i.test(decoded) || /\p{Cc}/u.test(raw) ||
+          original[index].slice(column, column + raw.length) !== raw) decoded = null;
+      yield { entry, decoded };
+    }
+  }
+}
+
+function archiveName(resolve, changes, changeId) {
+  const active = resolve(changes + "/" + changeId);
+  try {
+    if (!lstatSync(active).isDirectory()) throw new Error("Unsafe active change directory");
+    return null;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  const archive = resolve(changes + "/archive");
+  let names;
+  try {
+    names = readdirSync(archive).filter(name => name.endsWith("-" + changeId));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  if (!names.length) return null;
+  if (names.length > 1) throw new Error("Ambiguous change archive for " + changeId);
+  const directory = resolve(changes + "/archive/" + names[0]);
+  if (!lstatSync(directory).isDirectory()) throw new Error("Unsafe archive directory");
+  return names[0];
+}
+
+export function archiveBriefLinks(file, text, changeId, resolve) {
+  if (!text.includes(changeId) && !text.includes("%")) return { text, preview: [] };
+  const archives = new Map();
+  const preview = [];
+  const chunks = [];
+  let end = 0;
+  for (const { entry: { raw, line, offset }, decoded } of briefDestinations(text)) {
+    if (!decoded?.includes("openspec/changes/")) continue;
+    const parts = decoded.split("/");
+    // A nested example under another change or an archive belongs to that outer tree.
+    const index = parts.findIndex((part, i) => part === "openspec" && parts[i + 1] === "changes");
+    if (index < 0 || parts[index + 2] !== changeId) continue;
+    const changes = normalizedTarget(path.dirname(file), parts.slice(0, index + 2).join("/"));
+    if (!archives.has(changes)) archives.set(changes, archiveName(resolve, changes, changeId));
+    const name = archives.get(changes);
+    if (!name) continue;
+    const segments = raw.split("#", 1)[0].split("/");
+    if (parts.length !== segments.length || parts.slice(index + 3).includes("..")) {
+      throw new Error("Unsafe archive link");
+    }
+    // Keep the original URL spelling outside the replaced directory segment.
+    const prefix = segments.slice(0, index + 2).join("/") + "/";
+    const suffix = raw.slice(prefix.length + segments[index + 2].length);
+    const encoded = encodeURIComponent(name).replaceAll("(", "%28").replaceAll(")", "%29");
+    const replacement = prefix + "archive/" + encoded + suffix;
+    preview.push(`line ${line}: ${raw} -> ${replacement}`);
+    chunks.push(text.slice(end, offset), replacement);
+    end = offset + raw.length;
+  }
+  chunks.push(text.slice(end));
+  return { text: chunks.join(""), preview };
+}
+
 // The resolver validates actual vault entries. Compare normalized paths before
 // touching a candidate so a decoy at shipped depth can never authorize a rewrite.
 export function collectBriefLinks(text, file, destination, verify) {
   const from = path.dirname(file);
   const to = destination ? path.dirname(destination) : path.join(from, "../shipped/YYYY-MM");
   const links = [];
-  const original = text.split("\n");
-  let offset = 0;
-  markdownOutsideCode(text, { stripFrontmatter: true }).forEach((line, index) => {
-    const start = offset;
-    offset += original[index].length + 1;
-    for (const { column, raw } of destinations(line)) {
-      if (/^(?:[a-z][a-z0-9+.-]+:|#)/i.test(raw)) continue;
-      const entry = { line: index + 1, offset: start + column, raw };
-      try {
-        const decoded = decodeURIComponent(raw.split("#", 1)[0]);
-        if (!decoded || /^(?:\/|[a-z]:)|[\\\x00-\x1f]/i.test(decoded) || /\p{Cc}/u.test(raw) ||
-            original[index].slice(column, column + raw.length) !== raw) throw new Error("Unsafe Markdown link");
-        const target = normalizedTarget(from, decoded);
-        verify(target);
-        if (target === file || normalizedTarget(path.dirname(to), decoded) !== target) {
-          links.push({ ...entry, severity: "warn", message: manualNote });
-        } else if (normalizedTarget(to, decoded) !== target) {
-          links.push({ ...entry, severity: "info", message: automaticNote });
-        }
-      } catch {
-        links.push({ ...entry, severity: "fail", message: "Broken Markdown link or unsafe vault path" });
+  for (const { entry, decoded } of briefDestinations(text)) {
+    try {
+      if (!decoded) throw new Error("Unsafe Markdown link");
+      const target = normalizedTarget(from, decoded);
+      verify(target);
+      if (target === file || normalizedTarget(path.dirname(to), decoded) !== target) {
+        links.push({ ...entry, severity: "warn", message: manualNote });
+      } else if (normalizedTarget(to, decoded) !== target) {
+        links.push({ ...entry, severity: "info", message: automaticNote });
       }
+    } catch {
+      links.push({ ...entry, severity: "fail", message: "Broken Markdown link or unsafe vault path" });
     }
-  });
+  }
   return links;
 }
 

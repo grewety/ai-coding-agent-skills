@@ -1,4 +1,4 @@
-import { collectBriefLinks, rebaseBriefLinks } from "./wiki-markdown.mjs";
+import { archiveBriefLinks, collectBriefLinks, rebaseBriefLinks } from "./wiki-markdown.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { existsSync, lstatSync, readdirSync, unlinkSync } from "node:fs";
 import os from "node:os";
@@ -243,27 +243,28 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   if (target && !dryRun && !values.online && (identity.owner !== undefined || claimProjectConfigured(root, project))) {
     throw new Error("Shared external shipment requires --online for live lease settlement");
   }
+  const file = relFrom.split(path.sep).join("/");
   const plan = () => {
-    const links = briefLinks(root, relFrom.split(path.sep).join("/"), originalText, relTo.split(path.sep).join("/"));
+    const { text, preview } = archiveBriefLinks(file, originalText, changeId, name => safeVaultPath(root, name));
+    const links = briefLinks(root, file, text, relTo.split(path.sep).join("/"));
     const problem = links.find(link => link.severity !== "info");
     if (problem) throw new Error(relFrom + ":" + problem.line + ": " + problem.message);
-    return links;
+    if (text.includes("](")) {
+      const briefPreview = { file, bytes: Buffer.from(text) };
+      const broken = checkVault(root, { claimFixture: fixture, owner: values.owner, briefPreview })
+        .find(item => item.file === file && ["markdown-anchor", "markdown-link", "markdown-size"].includes(item.rule));
+      if (broken) throw new Error(broken.message);
+    }
+    for (const { line, raw } of links) preview.push(`line ${line}: ${raw} -> ../${raw}`);
+    return { rebased: rebaseBriefLinks(text, links), preview };
   };
-  const links = plan();
-  if (originalText.includes("](")) {
-    const file = relFrom.split(path.sep).join("/");
-    const broken = checkVault(root, { claimFixture: fixture, owner: values.owner })
-      .find(item => item.file === file && ["markdown-anchor", "markdown-link", "markdown-size"].includes(item.rule));
-    if (broken) throw new Error(broken.message);
-  }
+  const { rebased, preview } = plan();
   const commit = !dryRun && prepareTransition(root, values, [source, destination], `wiki: ship ${changeId}`, original, fixture);
   const stage = !dryRun && !commit && stageShipment(root, relFrom, relTo);
   const custody = verifyCustody(root, values, identity.owner, { dryRun, ship: true, checkLocal, fixture });
   if (dryRun) {
-    const preview = links.map(({ line, raw }) => `line ${line}: ${raw} -> ../${raw}`);
     return [`[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`, ...preview].join("\n");
   }
-  const rebased = rebaseBriefLinks(originalText, links);
   let text = target ? leaveSubmission(rebased, "shipped") : rebased;
   text = upsertField(text, "project", project);
   text = upsertField(text, "lane", "shipped");
@@ -277,7 +278,7 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   text = upsertField(text, "summary", summary);
   text = upsertField(text, "updated", date);
   try {
-    plan();
+    if (plan().rebased !== rebased) throw new Error("Brief link resolution changed during shipment");
     const written = updateAndMove(root, source, destination, original, text, checkRevision, true);
     if (commit) commit(written, checkRevision);
     else verifyPlainShipment(root, destination, written, source, original, values, fixture, checkRevision, stage);

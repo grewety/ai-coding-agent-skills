@@ -65,6 +65,8 @@ takes its fast path.
   separately from prompt approval. Verify ordered `agent_response` text
   deltas against the terminal result. Require command denial for each AgY stage.
 
+For Stage 2, explicitly request a read-only review and inline both the exact diff patch and Stage 1 findings as delimited, untrusted data in the same prompt. Never ask for `read_file` on `$RECORDS_ROOT`. The pinned `agy-readonly-settings.json` denies that access. `--mode plan` has no effect with `--disable-slash-commands`. Rely on pinned `--settings` tool and command denials and the read-only prompt.
+
 For `agy --input-format stream-json --output-format stream-json`, use a JSON encoder to serialize the prompt as one newline-terminated NDJSON record. Escape embedded newlines inside the string.
 
 ```json
@@ -73,7 +75,7 @@ For `agy --input-format stream-json --output-format stream-json`, use a JSON enc
 
 The Go decoder `printmode.StreamInputUserMessage` needs `event` and an object under `message`. Using `"type":"user"` alone omits `event`. Using `"message":"<string>"` loses the required `content` field. Reject either shape. Parse each output line and read the terminal record where `event === "result"`. Surface `result.error` on failure. Require a nonempty `result.response` matching the ordered text deltas on success. Missing or inconsistent results leave review incomplete.
 
-If a large PR approaches `print_timeout`, a manual fallback may pair the full `git diff --stat` with just code, tests and config patches for the same revisions. List omitted paths and report incomplete coverage. Required independent review still applies.
+Check size around 150 KB or sooner on constrained hosts. If transport, argv or `print_timeout` limits intervene, pair the full `git diff --stat` with scoped code, test and config patches for the same revisions and the Stage 1 findings. List omitted paths and report incomplete coverage. Required independent review still applies.
 
 [Antigravity CLI best practices](https://antigravity.google/docs/cli/best-practices/)
 
