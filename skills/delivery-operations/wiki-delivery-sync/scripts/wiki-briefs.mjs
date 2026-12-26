@@ -1,4 +1,6 @@
-import { existsSync, readdirSync, unlinkSync } from "node:fs";
+import { collectBriefLinks, rebaseBriefLinks } from "./wiki-markdown.mjs";
+import { checkVault } from "./wiki-check.mjs";
+import { existsSync, lstatSync, readdirSync, unlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -151,10 +153,61 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   return values.json ? briefResult(project, changeId, lane) : "brief-move ok";
 }
 
+export function briefLinks(root, file, text, destination) {
+  return collectBriefLinks(text, file, destination, relative => {
+    const stat = lstatSync(relative === "." ? root : safeVaultPath(root, relative));
+    if (!stat.isFile() && !stat.isDirectory()) throw new Error("Unsupported link target");
+  });
+}
+
+function stageShipment(root, from, to) {
+  const paths = [from, to].map(file => file.split(path.sep).join("/"));
+  const index = () => git(root, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...paths]).stdout;
+  const before = index();
+  if (before && (!/^100(?:644|755) [a-f0-9]+ 0\t/.test(before) || before.split("\t")[1] !== paths[0] + "\0")) {
+    throw new Error("Shipment index conflict");
+  }
+  return () => {
+    if (index() !== before) throw new Error("Shipment index changed");
+    if (before) git(root, ["--literal-pathspecs", "add", "--", ...paths]);
+  };
+}
+
+function verifyPlainShipment(root, destination, written, source, original, values, fixture, checkRevision, stage) {
+  try {
+    const file = path.relative(root, destination).split(path.sep).join("/");
+    const issues = checkVault(root, {
+      claimFixture: fixture, owner: values.owner, includePostMerge: false,
+      recordsRoot: values["records-root"] ?? process.env.RECORDS_ROOT,
+    }).filter(item => item.file === file);
+    if (issues.length) throw new Error("Shipment rejected: " + issues.map(item => item.message).join("; "));
+    checkRevision();
+    safeVaultPath(root, file);
+    assertFileSnapshot(destination, written);
+    if (lstatSync(source, { throwIfNoEntry: false })) throw new Error("Wiki source reappeared during shipment");
+    stage();
+  } catch (error) {
+    try {
+      safeVaultPath(root, path.relative(root, source));
+      safeVaultPath(root, path.relative(root, destination));
+      assertFileSnapshot(destination, written);
+      atomicWrite(source, original.bytes, { createOnly: true });
+      assertFileSnapshot(destination, written);
+      unlinkSync(destination);
+    } catch (rollback) {
+      throw new Error("Shipment needs reconciliation: " + rollback.message, { cause: error });
+    }
+    throw error;
+  }
+}
+
 export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   const project = requireProject(root, values.project, "brief-ship");
   const changeId = requireChangeId(values["change-id"], "brief-ship");
-  const summary = requireSingleLine(values.summary, "Summary", "brief-ship");
+  const summary = values.summary;
+  if (typeof summary !== "string" || !summary.trim() || /[\r\n]/.test(summary)) {
+    throw new Error("Summary must be a single line. See brief-ship --help.");
+  }
   if (!values.commit) {
     throw new Error('brief-ship requires --commit <sha>.\nHint: run "node scripts/wiki.mjs brief-ship --help" for an example.');
   }
@@ -190,12 +243,28 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   if (target && !dryRun && !values.online && (identity.owner !== undefined || claimProjectConfigured(root, project))) {
     throw new Error("Shared external shipment requires --online for live lease settlement");
   }
+  const plan = () => {
+    const links = briefLinks(root, relFrom.split(path.sep).join("/"), originalText, relTo.split(path.sep).join("/"));
+    const problem = links.find(link => link.severity !== "info");
+    if (problem) throw new Error(relFrom + ":" + problem.line + ": " + problem.message);
+    return links;
+  };
+  const links = plan();
+  if (originalText.includes("](")) {
+    const file = relFrom.split(path.sep).join("/");
+    const broken = checkVault(root, { claimFixture: fixture, owner: values.owner })
+      .find(item => item.file === file && ["markdown-anchor", "markdown-link", "markdown-size"].includes(item.rule));
+    if (broken) throw new Error(broken.message);
+  }
   const commit = !dryRun && prepareTransition(root, values, [source, destination], `wiki: ship ${changeId}`, original, fixture);
+  const stage = !dryRun && !commit && stageShipment(root, relFrom, relTo);
   const custody = verifyCustody(root, values, identity.owner, { dryRun, ship: true, checkLocal, fixture });
   if (dryRun) {
-    return `[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`;
+    const preview = links.map(({ line, raw }) => `line ${line}: ${raw} -> ../${raw}`);
+    return [`[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`, ...preview].join("\n");
   }
-  let text = target ? leaveSubmission(originalText, "shipped") : originalText;
+  const rebased = rebaseBriefLinks(originalText, links);
+  let text = target ? leaveSubmission(rebased, "shipped") : rebased;
   text = upsertField(text, "project", project);
   text = upsertField(text, "lane", "shipped");
   text = upsertField(text, "status", "shipped");
@@ -208,8 +277,10 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   text = upsertField(text, "summary", summary);
   text = upsertField(text, "updated", date);
   try {
-    const written = updateAndMove(root, source, destination, original, text, checkRevision, Boolean(commit));
-    commit?.(written, checkRevision);
+    plan();
+    const written = updateAndMove(root, source, destination, original, text, checkRevision, true);
+    if (commit) commit(written, checkRevision);
+    else verifyPlainShipment(root, destination, written, source, original, values, fixture, checkRevision, stage);
   } catch (error) {
     if (!custody) throw error;
     throw new Error(`Shipment interrupted after retaining publication-pending custody at ${custody.head}. Reconcile before resuming the shipment. ${error.message}`, { cause: error });
@@ -252,7 +323,7 @@ export function verifyExpectedSha(root, file, actual, expectedSha) {
   }
 }
 
-function updateAndMove(root, source, destination, original, updatedText, checkRevision, commit) {
+function updateAndMove(root, source, destination, original, updatedText, checkRevision, captureDestination) {
   if (path.resolve(source) !== path.resolve(destination) && existsSync(destination)) {
     throw new Error(`Destination already exists: ${path.relative(root, destination)}`);
   }
@@ -260,7 +331,7 @@ function updateAndMove(root, source, destination, original, updatedText, checkRe
     safeVaultPath(root, path.relative(root, source));
     assertFileSnapshot(source, snapshot);
   };
-  if (commit) {
+  if (captureDestination) {
     checkRevision();
     checkSource(original);
     const written = atomicWrite(destination, updatedText, { createOnly: true, captureIdentity: true });

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve brief links when shipping into monthly folders. Preview automatic rewrites and flag links that need manual repair before dispatch. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.0 alongside `release-train-supervisor` 1.29.0 in `delivery-operations` 1.47.0 (#1042).
+
 - Launch Drivers and rotating Supervisors directly in Herdr Core and carry the caller's verified Herdr/Ovis space. Rotation proves successor activity before retirement, scopes stale cleanup to the wiki and space, and budgets all three wave-plan calls for per-project readiness. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.38.0, with `release-train-supervisor` 1.29.0 in `delivery-operations` 1.46.0 (#1039).
 
 - Allow 15 seconds per offline OpenSpec JSON readiness check on slow filesystems. Timeouts now identify the command and budget. Discovery and explicit online checks retain their three-second limit. This fix ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.37.2, bundled in `delivery-operations` 1.45.2 (#1036).

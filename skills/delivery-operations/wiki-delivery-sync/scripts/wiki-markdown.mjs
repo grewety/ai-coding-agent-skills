@@ -1,3 +1,5 @@
+import { posix as path } from "node:path";
+
 function malformed() {
   throw new Error("Malformed frontmatter value");
 }
@@ -235,15 +237,246 @@ export function projectPlaybook(text) {
   return { data, companions, missing, hasSection: Boolean(section) };
 }
 
-export function markdownOutsideCode(text) {
-  const lines = text.split("\n");
-  let fenced = false;
-  return lines.map((line) => {
-    if (/^(```|~~~)/.test(line.trim())) {
-      fenced = !fenced;
-      return "";
+// Preserve offsets so callers can edit only destination spans in the original text.
+function maskInline(lines, start, end) {
+  const block = lines.slice(start, end).join("\n");
+  const runs = [...block.matchAll(/`+/g)];
+  const next = new Map();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i];
+    run.close = next.get(run[0]);
+    next.set(run[0], i);
+  }
+  let offset = 0;
+  const parts = [];
+  for (let i = 0; i < runs.length; i++) {
+    const { index, close } = runs[i];
+    if (close === undefined) continue;
+    let before = index;
+    while (block[before - 1] === "\\") before--;
+    if ((index - before) % 2) continue;
+    const stop = runs[close].index + runs[close][0].length;
+    parts.push(block.slice(offset, index), block.slice(index, stop).replace(/[^\n]/g, " "));
+    offset = stop;
+    i = close;
+  }
+  if (offset) {
+    parts.push(block.slice(offset));
+    const masked = parts.join("").split("\n");
+    for (let i = start; i < end; i++) lines[i] = masked[i - start];
+  }
+}
+
+function matchContainers(line, containers) {
+  let count = 0;
+  let rest = line;
+  for (const container of containers) {
+    if (container === "quote") {
+      const prefix = /^[ \t]*>[ \t]?/.exec(rest);
+      if (!prefix) break;
+      rest = rest.slice(prefix[0].length);
+    } else {
+      // Blank lines continue a list but still need any inner quote markers.
+      const indent = /^[ \t]*/.exec(rest)[0];
+      if (rest.trim() && indent.replaceAll("\t", "    ").length < container) break;
+      rest = rest.slice(Math.min(container, indent.length));
     }
-    if (fenced) return "";
-    return line.replace(/`[^`]*`/g, "");
+    count++;
+  }
+  return { count, rest };
+}
+
+function blockLine(line, activeList = []) {
+  const { count, rest } = matchContainers(line, activeList);
+  const containers = activeList.slice(0, count);
+  let depth = containers.filter(value => value === "quote").length;
+  let list = false;
+  let offset = line.length - rest.length;
+  const marker = /([ \t]*)(?:(>)[ \t]?|(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$))/y;
+  while (offset < line.length) {
+    marker.lastIndex = offset;
+    const match = marker.exec(line);
+    if (!match) break;
+    if (match[2]) {
+      depth++;
+      containers.push("quote");
+    } else {
+      list = true;
+      // Both ordered and bullet examples can continue with two spaces.
+      containers.push(match[1].length + 2);
+    }
+    offset = marker.lastIndex;
+  }
+  return { depth, list, containers, content: line.slice(offset).trim() };
+}
+
+// An explicitly paired, indented example can contain flush-left sample
+// list items. Give its closing delimiter precedence over those markers.
+function pairedExample(lines, opening, marker) {
+  const indent = /^[ \t]+/.exec(lines[opening])?.[0];
+  if (!indent) return false;
+  for (let i = opening + 1; i < lines.length; i++) {
+    const next = /^([ \t]*)(`{3,}|~{3,})(.*)\r?$/.exec(lines[i]);
+    if (next) return next[1] === indent && next[2].startsWith(marker) && !next[3].trim();
+  }
+  return false;
+}
+
+function tableCells(content) {
+  const cells = content.split(/(?<!\\)\|/);
+  if (cells.length < 2) return [];
+  if (!cells[0]) cells.shift();
+  if (!cells.at(-1)) cells.pop();
+  return cells;
+}
+
+function startsTable(header, nextLine, depth) {
+  if (!header.includes("|") || !nextLine?.includes("|")) return false;
+  const next = blockLine(nextLine);
+  if (next.depth !== depth) return false;
+  const cells = tableCells(next.content);
+  return cells.length > 0 && cells.every(cell => /^:?-+:?$/.test(cell.trim())) &&
+    cells.length === tableCells(header).length;
+}
+
+function separateBlock(content) {
+  return !content || /^#{1,6}(?:\s|$)/.test(content) ||
+    /^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/.test(content);
+}
+
+export function markdownOutsideCode(text, { stripFrontmatter = false } = {}) {
+  const lines = text.split("\n");
+  let start = 0;
+  if (stripFrontmatter && /^\uFEFF?---[ \t]*\r?$/.test(lines[0])) {
+    const close = lines.findIndex((line, i) => i && /^---[ \t]*\r?$/.test(line));
+    if (close > 0) {
+      start = close + 1;
+      lines.fill("", 0, start);
+    }
+  }
+  let fence;
+  let activeList = [];
+  let quoteDepth = 0;
+  let inTable = false;
+  for (let i = start; i < lines.length; i++) {
+    if (fence) {
+      const { count, rest } = matchContainers(lines[i], fence.containers);
+      if (count === fence.containers.length) {
+        const code = rest.trim();
+        lines[i] = "";
+        if (code.startsWith(fence.marker) && /^(?:`+|~+)$/.test(code)) {
+          fence = undefined;
+          start = i + 1;
+        }
+        continue;
+      }
+      // A sibling item or the end of the enclosing block also ends its fence.
+      fence = undefined;
+      start = i;
+    }
+    const { depth, list, containers, content } = blockLine(lines[i], activeList);
+    // Keep indentation for continuation lines. Quotes after the last list
+    // marker are parsed afresh because a blank line can end just the quote.
+    const lastList = containers.findLastIndex(value => value !== "quote");
+    activeList = containers.slice(0, lastList + 1);
+    const marker = /^(`{3,}|~{3,})(.*)$/.exec(content);
+    if (depth !== quoteDepth || list) inTable = false;
+    inTable = inTable ? tableCells(content).length > 0 : startsTable(content, lines[i + 1], depth);
+    const standalone = inTable || separateBlock(content);
+    // Fewer quote markers on plain paragraph lines are lazy continuations.
+    // Retain the paragraph depth so an explicit marker can resume the quote.
+    if (depth < quoteDepth && start < i && !list && !marker && !standalone) continue;
+    if (depth !== quoteDepth || list) {
+      maskInline(lines, start, i);
+      start = i;
+    }
+    quoteDepth = depth;
+    if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+      maskInline(lines, start, i);
+      inTable = false;
+      const paired = !list && !depth && containers.length && pairedExample(lines, i, marker[1]);
+      fence = { marker: marker[1], containers: paired ? [] : containers };
+      lines[i] = "";
+    } else if (standalone) {
+      maskInline(lines, start, i);
+      maskInline(lines, i, i + 1);
+      start = i + 1;
+    }
+  }
+  if (!fence) maskInline(lines, start, lines.length);
+  // Escaped brackets cannot delimit Markdown labels.
+  return lines.map(line => line.replace(/\\+[\[\]]/g, run =>
+    run.length % 2 === 0 ? " ".repeat(run.length) : run));
+}
+
+export const portabilityLanes = ["later", "next", "now", "parked"];
+const automaticNote = "Advisory: brief-ship will rebase automatically. Do not add ../ by hand.";
+const manualNote = "Cannot safely rebase this link. Use a repo-relative path in backticks or an intra-vault link through a common ancestor.";
+
+// Consume destinations in source order. Closing an image label leaves the
+// enclosing link label open, so both targets receive their own edit.
+function* destinations(line) {
+  let depth = 0;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "[") depth++;
+    if (line[i] !== "]" || !depth) continue;
+    depth--;
+    if (line[i + 1] !== "(") continue;
+    const end = line.indexOf(")", i + 2);
+    if (end < 0) break;
+    const spec = line.slice(i + 2, end);
+    const value = spec.trimStart();
+    const raw = value.split(/\s+["']/)[0].trimEnd();
+    if (raw) yield { column: end - value.length, raw };
+    i = end;
+  }
+}
+
+function normalizedTarget(directory, relative) {
+  return path.join(directory, relative).replace(/\/+$/, "");
+}
+
+// The resolver validates actual vault entries. Compare normalized paths before
+// touching a candidate so a decoy at shipped depth can never authorize a rewrite.
+export function collectBriefLinks(text, file, destination, verify) {
+  const from = path.dirname(file);
+  const to = destination ? path.dirname(destination) : path.join(from, "../shipped/YYYY-MM");
+  const links = [];
+  const original = text.split("\n");
+  let offset = 0;
+  markdownOutsideCode(text, { stripFrontmatter: true }).forEach((line, index) => {
+    const start = offset;
+    offset += original[index].length + 1;
+    for (const { column, raw } of destinations(line)) {
+      if (/^(?:[a-z][a-z0-9+.-]+:|#)/i.test(raw)) continue;
+      const entry = { line: index + 1, offset: start + column, raw };
+      try {
+        const decoded = decodeURIComponent(raw.split("#", 1)[0]);
+        if (!decoded || /^(?:\/|[a-z]:)|[\\\x00-\x1f]/i.test(decoded) || /\p{Cc}/u.test(raw) ||
+            original[index].slice(column, column + raw.length) !== raw) throw new Error("Unsafe Markdown link");
+        const target = normalizedTarget(from, decoded);
+        verify(target);
+        if (target === file || normalizedTarget(path.dirname(to), decoded) !== target) {
+          links.push({ ...entry, severity: "warn", message: manualNote });
+        } else if (normalizedTarget(to, decoded) !== target) {
+          links.push({ ...entry, severity: "info", message: automaticNote });
+        }
+      } catch {
+        links.push({ ...entry, severity: "fail", message: "Broken Markdown link or unsafe vault path" });
+      }
+    }
   });
+  return links;
+}
+
+export function rebaseBriefLinks(text, links) {
+  const chunks = [];
+  let end = text.length;
+  for (const { offset, severity } of links.toReversed()) {
+    if (severity !== "info") throw new Error("Unverified brief link");
+    chunks.push(text.slice(offset, end), "../");
+    end = offset;
+  }
+  chunks.push(text.slice(0, end));
+  return chunks.reverse().join("");
 }

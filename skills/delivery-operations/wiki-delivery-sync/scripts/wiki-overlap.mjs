@@ -1,9 +1,10 @@
+import { portabilityLanes } from "./wiki-markdown.mjs";
 import { briefReviewPolicy, briefReviewProblem, reviewHint } from "./wiki-review-gates.mjs";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import {
-  changeMetadata, inspectPlanning, extractBriefDependencies, readGoalContract, extractMarkdownSection, extractBacktickSpans, resolveScopeToken,
+  briefLinks, changeMetadata, inspectPlanning, extractBriefDependencies, readGoalContract, extractMarkdownSection, extractBacktickSpans, resolveScopeToken,
   normalizeScopePath, validSpecKey, extractSpecNamesFromText, collapseRedundantPaths, pathsOverlap,
 } from "./wiki-briefs.mjs";
 import { mergeTarget, validateContribution, briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
@@ -479,7 +480,31 @@ function loadProjectRepoContext(root, project, listStores, wave = false, skipUnb
 }
 
 export function lintNextBriefs(root, project, options = {}) {
-  const next = readLaneBriefs(root, project, "next", { includeInvalid: true });
+  const messages = [];
+  let next;
+  for (const lane of portabilityLanes) {
+    const briefs = readLaneBriefs(root, project, lane, { includeInvalid: true, snapshot: true });
+    if (lane === "next") next = briefs;
+    for (const item of briefs) {
+      if (item.invalid) continue;
+      const file = path.relative(root, item.file).split(path.sep).join("/");
+      for (const link of briefLinks(root, file, item.source.bytes.toString("utf8"))) {
+        const message = `${file}:${link.line}: ${link.message}`;
+        if (link.severity === "info" && options.onAdvisory) options.onAdvisory(message);
+        else messages.push(message);
+      }
+    }
+  }
+  try {
+    return messages.concat(lintNextScope(root, project, options, next));
+  } catch (error) {
+    if (!messages.length) throw error;
+    const reason = error.code ? "Readiness check failed. Inspect the vault and repository." : error.message.split("\n", 1)[0];
+    return [...messages, reason];
+  }
+}
+
+function lintNextScope(root, project, options, next) {
   const repo = loadProjectRepoContext(root, project, options.listStores ?? options.fixture?.listStores, false, !next.length);
   if (!repo?.repoRoot) {
     if (!next.length) return [];
@@ -492,10 +517,10 @@ export function lintNextBriefs(root, project, options = {}) {
       findings.push(`${path.basename(item.file)} has invalid next brief identity`);
       continue;
     }
-    const { data, data: { change_id: id }, file } = item;
+    const { data, data: { change_id: id } } = item;
     let scope;
     try {
-      scope = extractBriefScope(id, data, parseFrontmatter(readText(file)).body, repo, true);
+      scope = extractBriefScope(id, data, item.body, repo, true);
     } catch (error) {
       findings.push(`${id} has unusable scope (${error.message})`);
       continue;

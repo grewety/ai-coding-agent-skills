@@ -162,8 +162,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.46.0, wiki sync
-  is 1.38.0, and Supervisor is 1.29.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.47.0, wiki sync
+  is 1.39.0, and Supervisor is 1.29.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -290,7 +290,11 @@ publication and reports persistent rename or custody failures.
 
 For read-only orientation use `/release-train-supervisor next [<project>]` or `$release-train-supervisor next [<project>]`. The Supervisor checks live lanes, reconciliation and readiness, reports blockers or up to two next steps, then stops without writes, claims or dispatch. Omit the project to inspect all projects. A plain invocation remains manual.
 
-The wiki CLI provides an advisory `nextHint` with `--json` on `brief-new`, `brief-move`, `brief-ship` and `wave-plan`. Successful brief transitions include `project`, `change_id` and `lane`. Previews and no-ops return a message and a null hint. Plain brief output remains one line. The planner retains `sequential` for one selected brief. Inspect blockers before acting. No hint grants authority.
+The wiki CLI provides an advisory `nextHint` with `--json` on `brief-new`, `brief-move`, `brief-ship` and `wave-plan`. Successful brief transitions include `project`, `change_id` and `lane`. Previews and no-ops return a message and a null hint. Successful live brief output remains one line. The planner retains `sequential` for one selected brief. Inspect blockers before acting. No hint grants authority.
+
+For Later, Next, Now and Parked, `wiki-check.mjs` and `wave-plan --readiness-lint` flag links affected by the deeper shipped folder. An advisory alone can trigger the generic inspect-readiness hint. It leaves selection, strict checks and committed moves unchanged. Keep `../../PROJECT.md` in the active brief. Shipment adds `../` automatically after verifying the same target. A manual repair warning blocks strict checks and committed moves. Replace a lane sibling link with a link through a common ancestor or a repo-relative path in backticks.
+
+Use `brief-ship --dry-run` to inspect rewrites in document order, including for verified Contributed shipments. Broken, escaping or ambiguous links stop shipment. Code, header links, external URLs and pure fragments stay untouched. Check the original and destination before retrying any reported rollback conflict.
 
 Run wiki `doctor` and `wave-plan --readiness-lint` at startup and before claim or dispatch. Follow [Supervisor OpenSpec admission](openspec-workflow.md#supervisor-openspec-admission) to resolve version, skill or personal workset blockers. Prompt, handover and rotation output also check readiness.
 
