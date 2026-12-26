@@ -6,6 +6,36 @@ one revocable Wave-Train grant for the named project. Preserve the verified gran
 and its identity across sessions. A new or amended grant requires operator
 authority. The manual Decision Card remains available when no train is granted.
 
+## Bootstrap preflight
+
+Run this read-only check from the installed Supervisor package. Install
+`wiki-delivery-sync` alongside it. The check uses those sibling helpers
+without loading vault scripts or requiring an intake configuration.
+
+```sh
+node scripts/wave-train.mjs --preflight --project example --root "$VAULT" --records-root "$RECORDS_ROOT" --json
+```
+
+Omit `--json` for text. Both formats show four ordered checks. Resolve each
+failure or blocked dependency and repeat. Exit zero means all four passed.
+A valid file alone grants no authority. Recheck live approval, revocation,
+pause, time, signature, receipt and claim conditions at startup.
+
+1. Check PROJECT.md. Omitted `merge_authority` means operator. External
+   authority needs a distinct upstream repository.
+2. Select the claim directory with `--records-root` or, when omitted,
+   `RECORDS_ROOT`. Use an absolute, unlinked directory outside Git with
+   owner-only access. On POSIX, create a fresh one with
+   `mkdir -m 700 "$RECORDS_ROOT"`. Verify owner and location before fixing permissions.
+3. Preflight reads only `<claimDir>/grant.json`. Have the operator provide
+   the authorized grant there. Never overwrite an existing grant. Without
+   a pin, the environment and explicit option must agree. For a separate
+   decision ledger, set `RECORDS_ROOT` to the claim directory, omit the
+   option and pin the private ledger in `grant.decisionRecordsRoot`.
+   An explicit option must also match the selected decision root.
+4. Verify one ignored, untracked `_meta/local.md` project binding and its
+   checkout. Run `git check-ignore -q -- _meta/local.md` in the vault.
+
 ## Short-entry startup
 
 1. Validate the entire explicit invocation using the [skill entrypoint](../SKILL.md#choose-the-entrypoint).

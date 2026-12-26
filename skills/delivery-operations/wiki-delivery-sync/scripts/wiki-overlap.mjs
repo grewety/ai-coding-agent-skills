@@ -1,4 +1,4 @@
-import { portabilityLanes } from "./wiki-markdown.mjs";
+import { markdownOutsideCode, portabilityLanes } from "./wiki-markdown.mjs";
 import { briefReviewPolicy, briefReviewProblem, reviewHint } from "./wiki-review-gates.mjs";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -294,9 +294,6 @@ function compareBriefs(root, project, ids, {
           !data.depends_on.split(/[\s,]+/).every(validChangeId))) {
         throw new Error("Invalid depends_on. Use full brief IDs or none.");
       }
-      if (data.scope_specs?.split(",").some((part) => !part.trim())) {
-        throw new Error("Invalid scope_specs. Use comma-separated capability keys.");
-      }
     }
     const { paths, specs, readonlyScope, dependencies, unresolvedScope } =
       extractBriefScope(changeId, data, body, repoContext, wave, Boolean(candidateNotes));
@@ -588,8 +585,17 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
   const declaredPaths = new Map();
   const scopeSection = extractMarkdownSection(body, "Scope");
 
-  if (data.scope_specs) {
-    for (const spec of String(data.scope_specs).split(",").map((key) => key.trim()).filter(Boolean)) specSet.add(spec);
+  function addDeclaredSpecs(list) {
+    for (const part of list.split(",")) {
+      const key = part.trim();
+      if (!key) throw new Error(`Invalid scope_specs for ${changeId}. Use comma-separated capability keys.`);
+      if (key !== "none") specSet.add(key);
+    }
+  }
+  if (data.scope_specs !== undefined && data.scope_specs !== null) addDeclaredSpecs(String(data.scope_specs));
+  for (const line of markdownOutsideCode(scopeSection)) {
+    const declaration = /^\s*(?:[-*+]\s+)?scope_specs:\s*([a-z0-9/-]+(?:\s*,\s*[a-z0-9/-]+)*)\s*$/.exec(line);
+    if (declaration) addDeclaredSpecs(declaration[1]);
   }
 
   const { paths, specs, planningRoot } = readOpenSpecChangeScope(changeId, repoContext);

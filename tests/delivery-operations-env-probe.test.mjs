@@ -1,10 +1,11 @@
 import { fixtureTest } from "./test-shards.mjs";
 import childProcess from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
-  boot, gitIn, loadWiki, privateNote, repoPair, scratch, snapshotFiles, write,
+  boot, gitIn, loadWiki, privateNote, privateFixtureDirectory, repoPair, scratch, snapshotFiles, write,
 } from "./delivery-operations-fixture.mjs";
 
 fixtureTest("env-probe uses bounded direct commands and platform-specific defaults", async (t) => {
@@ -427,6 +428,101 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
 });
 
 fixtureTest("env-probe preserves private YAML and projects only allowed host configuration fields", async (t) => {
+  await t.test("Wave-Train preflight needs no config root or intake pin", async t => {
+    const { vault, repo } = await repoPair(t, "https://github.com/example/app.git");
+    const cli = fileURLToPath(new URL("../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs", import.meta.url));
+    const env = { ...process.env, RECORDS_ROOT: undefined, OPENSPEC_DELIVERY_CONFIG_ROOT: undefined,
+      XDG_CONFIG_HOME: path.join(vault, "absent") };
+    const runAt = (root, ...args) => childProcess.spawnSync(process.execPath,
+      [cli, "--preflight", ...(root === undefined ? [] : ["--root", root]), "--project", "app", ...args],
+      { env, encoding: "utf8" });
+    const run = (...args) => runAt(vault, ...args);
+    await mkdir(path.join(vault, "projects/app"), { recursive: true });
+    await write(vault, "projects/app/PROJECT.md", "---\nproject_key: app\nrepository: example/app\n---\n");
+    const first = run("--json");
+    assert.equal(first.status, 1);
+    const { checks } = JSON.parse(first.stdout);
+    assert.deepEqual(checks.map(check => check.id), ["merge_authority", "records_root", "grant", "binding"]);
+    assert.deepEqual(checks.map(check => check.status), ["pass", "fail", "blocked", "fail"]);
+    const text = run();
+    assert.equal(text.status, 1);
+    for (const check of checks.slice(1)) assert.ok(check.remedy && text.stdout.includes(check.remedy));
+    assert.match(checks[1].remedy, /mkdir|New-Item/);
+    assert.equal(run("--json", "--json").status, 1);
+    assert.equal(run("--project", "app").status, 1);
+    assert.equal(run("wave-train").status, 1);
+    const records = privateFixtureDirectory(await scratch(t));
+    const preflight = directory => JSON.parse(run("--records-root", directory, "--json").stdout).checks;
+    const missing = preflight(path.join(records, "missing"));
+    assert.match(missing[1].reason, /missing/i);
+    assert.match(missing[1].remedy, /--records-root <dir>/);
+    assert.doesNotMatch(missing[1].remedy, /\$(env:)?RECORDS_ROOT/);
+    assert.equal(missing[2].status, "blocked");
+    if (process.platform !== "win32") {
+      assert.match(checks[1].remedy, /mkdir -p "\$RECORDS_ROOT" && chmod 700 "\$RECORDS_ROOT"/);
+      assert.match(missing[1].remedy, /mkdir -p "<dir>" && chmod 700 "<dir>"/);
+    }
+    assert.match(preflight(records)[2].reason, /missing grant.json/i);
+    for (const invalid of ["{", "{}"]) {
+      await write(records, "grant.json", invalid);
+      assert.match(preflight(records)[2].reason, /invalid grant.json/i);
+    }
+    const link = path.join(records, "linked");
+    await symlink(vault, link, process.platform === "win32" ? "junction" : "dir");
+    for (const unsafe of [link, vault, path.join(records, "grant.json")]) {
+      const failures = preflight(unsafe);
+      assert.match(failures[1].reason, /unsafe/i);
+      assert.match(failures[1].remedy, /--records-root <dir>/);
+      assert.doesNotMatch(failures[1].remedy, /chmod|mkdir/);
+      assert.equal(failures[2].status, "blocked");
+    }
+    const grant = { schema_version: 1, grant_id: "demo", project: "app", issued_at_ms: Date.now(),
+      expires_at_ms: Date.now() + 60000, max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause",
+      auto_promote_loop_improvements: false };
+    await write(records, "grant.json", JSON.stringify({ ...grant, requirePinnedDecisionRoot: true }));
+    const pin = preflight(records)[2];
+    assert.match(pin.reason, /decision-records-root-required/);
+    assert.match(pin.remedy, /grant.decisionRecordsRoot/);
+    await write(records, "grant.json", JSON.stringify(grant));
+    await mkdir(path.join(vault, "_meta"));
+    await write(vault, ".gitignore", "/_meta/local.md\n");
+    await write(vault, privateNote, `---\nprojects:\n  - project_key: app\n    repository: example/app\n    project_path: projects/app\n    repository_root: ${JSON.stringify(repo)}\n---\nprivate-secret\n`);
+    const ready = () => run("--records-root", records, "--json");
+    const before = await snapshotFiles(vault);
+    const success = ready();
+    assert.equal(success.status, 0, success.stdout);
+    const nonVault = await scratch(t);
+    for (const root of [path.join(vault, "absent"), path.join(records, "grant.json"), undefined, nonVault]) {
+      const result = runAt(root, "--records-root", records, "--json");
+      assert.equal(result.status, 1);
+      const report = JSON.parse(result.stdout);
+      assert.deepEqual(report.checks.map(check => check.status), ["blocked", "pass", "pass", "blocked"]);
+      for (const check of [report.checks[0], report.checks[3]]) {
+        assert.equal(check.reason, "Missing or invalid delivery-wiki root");
+        assert.equal(check.remedy, "Supply an existing delivery-wiki root via --root <vault>");
+      }
+      assert.doesNotMatch(result.stdout, /wiki-delivery-sync|Unverified wiki helpers|PROJECT\.md/);
+      assert.ok(!result.stdout.includes(vault) && !result.stdout.includes(records));
+    }
+    assert.ok(!success.stdout.includes(vault) && !success.stdout.includes("private-secret"));
+    assert.deepEqual(await snapshotFiles(vault), before);
+    await write(vault, "projects/app/PROJECT.md", "---\nrepository: example/app\nmerge_authority: external\n---\n");
+    assert.equal(JSON.parse(ready().stdout).checks[0].status, "fail");
+    if (process.platform !== "win32") {
+      await chmod(records, 0o755);
+      for (const ambient of [undefined, vault]) {
+        env.RECORDS_ROOT = ambient;
+        const denied = preflight(records);
+        assert.match(denied[1].reason, /permission/i);
+        assert.match(denied[1].remedy, /--records-root <dir>.*chmod 700 "<dir>"/);
+        assert.doesNotMatch(denied[1].remedy, /\$RECORDS_ROOT/);
+        assert.ok(!denied[1].remedy.includes(records) && !denied[1].remedy.includes(vault));
+        assert.equal(denied[2].status, "blocked");
+      }
+      env.RECORDS_ROOT = records;
+      assert.equal(JSON.parse(run("--json").stdout).checks[1].remedy, 'chmod 700 "$RECORDS_ROOT"');
+    }
+  });
   await t.test("Hermes bindings preserve projects-only grammar and reject ambiguous profile names", async t => {
     const { readBindings, wikiHermesProfile } = await loadWiki("scaffold-paths");
     const { repo } = await repoPair(t);

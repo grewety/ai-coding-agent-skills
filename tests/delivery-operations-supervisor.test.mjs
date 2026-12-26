@@ -2431,6 +2431,44 @@ fixtureTest("linked wiki surfaces private runtime state and gates on both primar
   assert.throws(() => plan("--project", "alpha"), /alpha stale or orphaned worktree registration/);
 });
 
+async function checkRecapTemplates(root, invoke) {
+  await write(root, "verification.json", "signed");
+  const scaffold = (...flags) => invoke("wave-recap", "--project", "alpha", "--scaffold-record", ...flags);
+  const files = JSON.parse(scaffold()).files;
+  assert.equal(await read(root, "verification.json"), "signed");
+  assert.throws(() => scaffold("--write-recap"), /scaffold-record/);
+  assert.throws(() => scaffold("--evidence-root", root), /scaffold-record/);
+  assert.ok(files["friction.json"].endsWith("\n"));
+  const verification = JSON.parse(files["verification.json"]);
+  assert.equal(verification.friction_log.sha256, digest(files["friction.json"]));
+  for (const [file, bytes] of Object.entries(files)) await write(root, file, bytes);
+  const preview = (...flags) => invoke("wave-recap", "--project", "alpha", "--evidence-root", root,
+    "--wave-record", "verification.json", ...flags);
+  assert.equal(JSON.parse(preview()).friction.receipt_retries, 0);
+  await write(root, "friction.json", '{"events":"private-value"}');
+  assert.match(preview("--markdown"), /friction_log.sha256/);
+  assert.doesNotMatch(preview(), /private-value/);
+  verification.friction_log.sha256 = digest(await read(root, "friction.json"));
+  await write(root, "verification.json", JSON.stringify(verification));
+  assert.match(preview("--markdown"), /events\[\]: expected an array/);
+  await write(root, "verification.json", '{"project":"private-value"}');
+  assert.throws(preview, error => {
+    assert.match(String(error.stderr), /schema_version.*project.*wave_id.*date.*state.*friction_log\.source.*friction_log\.sha256/s);
+    assert.doesNotMatch(String(error.stderr), /private-value/);
+    return true;
+  });
+  const bad = JSON.stringify({ events: ["private-value", null] });
+  await write(root, "friction.json", bad);
+  verification.friction_log.sha256 = digest(bad);
+  await write(root, "verification.json", JSON.stringify(verification));
+  const friction = JSON.parse(preview()).friction;
+  assert.equal(friction.counts, null);
+  for (const output of [JSON.stringify(friction), preview("--markdown")]) {
+    assert.match(output, /schema_version.*project.*wave_id.*complete: true.*events\[0\].*events\[1\].*receipt_retry/s);
+    assert.doesNotMatch(output, /private-value/);
+  }
+}
+
 fixtureTest("wave-recap scopes drift to shipped specs and stages only unique confirmed citations", async (t) => {
   const { root, repo, vault, invoke, put } = await waveFixture(t);
   for (const key of ["alpha", "beta", "other"]) {
@@ -2456,7 +2494,19 @@ fixtureTest("wave-recap scopes drift to shipped specs and stages only unique con
   const recap = (...args) => JSON.parse(invoke("wave-recap", "--project", "alpha",
     "--wave-record", "wave.json", "--evidence-root", root, ...args));
   const { requests } = recap().drift;
+  await put("one", { lane: "shipped", status: "shipped" }, { lane: "shipped/2026-01" });
+  assert.throws(() => recap(), new RegExp("Missing shipped scope_specs for " + shipped_change_ids[0] +
+    ".*scope_specs: none.*comma-separated"));
+  await checkRecapTemplates(root, invoke);
   assert.match(invoke("wave-recap", "--help"), /shipped_change_ids automatically enables the drift audit/);
+  await ship("one", ["private-scope", "alpha"]);
+  assert.throws(() => recap(), error => {
+    const message = String(error.stderr);
+    assert.ok(message.includes("Invalid shipped scope_specs for " + shipped_change_ids[0]));
+    assert.match(message, /comma-separated capability keys.*scope_specs: none/);
+    assert.doesNotMatch(message, /private-scope|TypeError|split is not a function/);
+    return true;
+  });
   await ship("one", "alpha, bad scope");
   assert.throws(() => recap(), /Invalid shipped scope_specs/);
   await ship("one", "beta, none, alpha");

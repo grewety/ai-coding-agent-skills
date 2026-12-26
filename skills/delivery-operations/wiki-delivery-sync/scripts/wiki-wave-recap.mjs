@@ -76,30 +76,57 @@ function readVerificationRecord(root, source) {
   }
 }
 
+export function scaffoldRecord(project) {
+  if (typeof project !== "string" || !slugPattern.test(project)) throw new Error("Expected a project slug");
+  const identity = { schema_version: 1, project, wave_id: "example-wave" };
+  const serialize = value => JSON.stringify(value, null, 2) + "\n";
+  const friction = serialize({ ...identity, complete: true, events: [] });
+  const verification = serialize({ ...identity, date: "2000-01-01", state: "halted",
+    friction_log: { source: "friction.json", sha256: sha256Hex(friction) } });
+  return {
+    notice: "Synthetic example only. Replace with observed evidence and recompute SHA-256 over exact UTF-8 bytes including LF.",
+    files: { "friction.json": friction, "verification.json": verification },
+  };
+}
+
 function auditFriction(root, record) {
   const { source, sha256 } = record.friction_log;
   const evidence = { source, sha256 };
-  const unavailable = (reason) => ({ status: "unavailable", evidence, reason, receipt_retries: null, counts: null });
+  const unavailable = (reason, diagnostics) => ({
+    status: "unavailable", evidence, reason, diagnostics, receipt_retries: null, counts: null,
+  });
   let bytes;
   try {
     bytes = readEvidence(root, source);
   } catch (error) {
-    return unavailable(error.code === "ENOENT" ? "missing" : "unreadable");
+    const reason = error.code === "ENOENT" ? "missing" : "unreadable";
+    return unavailable(reason, ["friction_log.source: " + reason + ", expected a readable evidence file"]);
   }
-  if (sha256Hex(bytes) !== sha256) return unavailable("digest_mismatch");
+  if (sha256Hex(bytes) !== sha256) return unavailable("digest_mismatch", ["friction_log.sha256: expected digest of exact log bytes"]);
+  let log;
   try {
-    const log = JSON.parse(bytes);
-    const counts = Object.fromEntries([...Object.keys(operational), ...Object.keys(governance)].map((key) => [key, 0]));
-    if (log.schema_version !== 1 || log.project !== record.project || log.wave_id !== record.wave_id ||
-        log.complete !== true || !Array.isArray(log.events)) return unavailable("incomplete_or_invalid");
-    for (const kind of log.events) {
-      if (typeof kind !== "string" || !Object.hasOwn(counts, kind)) return unavailable("incomplete_or_invalid");
-      counts[kind] += 1;
-    }
-    return { status: "measured", evidence, receipt_retries: counts.receipt_retry, counts };
+    log = JSON.parse(bytes);
   } catch {
-    return unavailable("incomplete_or_invalid");
+    return unavailable("incomplete_or_invalid", ["friction_log.source: expected valid JSON"]);
   }
+  const issues = [];
+  if (log?.schema_version !== 1) issues.push("schema_version: 1");
+  if (log?.project !== record.project) issues.push("project: match verification record");
+  if (log?.wave_id !== record.wave_id) issues.push("wave_id: match verification record");
+  if (log?.complete !== true) issues.push("complete: true");
+  const kinds = [...Object.keys(operational), ...Object.keys(governance)];
+  const counts = Object.fromEntries(kinds.map(key => [key, 0]));
+  if (!Array.isArray(log?.events)) issues.push("events[]: expected an array of supported event kinds");
+  else {
+    const invalid = [];
+    for (const [index, kind] of log.events.entries()) {
+      if (typeof kind !== "string" || !Object.hasOwn(counts, kind)) invalid.push("events[" + index + "]");
+      else counts[kind]++;
+    }
+    if (invalid.length) issues.push(invalid.join(", ") + ": expected one of " + kinds.join(", "));
+  }
+  if (issues.length) return unavailable("incomplete_or_invalid", issues);
+  return { status: "measured", evidence, receipt_retries: counts.receipt_retry, counts };
 }
 
 function candidateIdentity(record, kind) {
@@ -131,12 +158,18 @@ function shippedCapabilities(root, { project, shipped_change_ids: ids }) {
   for (const id of ids) {
     const matches = shipped.filter((brief) => briefIdClaims(brief).has(id));
     const { data, file } = matches[0] ?? {};
-    if (matches.length !== 1 || !matchesBriefIdentity({ data, file }, project, "shipped") ||
-        !data.scope_specs) {
+    if (matches.length !== 1 || !matchesBriefIdentity({ data, file }, project, "shipped")) {
       throw new Error("Missing or ambiguous shipped scope for " + id);
     }
-    for (const key of data.scope_specs.split(",").map((part) => part.trim())) {
-      if (!validSpecKey(key) || key === "null") throw new Error("Invalid shipped scope_specs");
+    const scope = data.scope_specs;
+    if (scope === undefined || scope === null || scope === "") {
+      throw new Error(`Missing shipped scope_specs for ${id}. Add frontmatter line 'scope_specs: none' or use comma-separated capability keys if specs shipped.`);
+    }
+    const keys = typeof scope === "string" ? scope.split(",").map(part => part.trim()) : [];
+    if (!keys.length || keys.some(key => !validSpecKey(key) || key === "null")) {
+      throw new Error(`Invalid shipped scope_specs for ${id}. Expected comma-separated capability keys or 'scope_specs: none'.`);
+    }
+    for (const key of keys) {
       if (key !== "none") capabilities.set(key, id);
     }
   }
@@ -477,11 +510,20 @@ export function auditWave(root, { project, recordsRoot, evidenceRoot, waveRecord
   requireProject(root, project, "wave-recap");
   if (!path.isAbsolute(evidenceRoot ?? "")) throw new Error("An absolute --evidence-root is required");
   const { bytes, record } = readVerificationRecord(evidenceRoot, waveRecord);
-  if (record?.schema_version !== 1 || record.project !== project ||
-      typeof record.wave_id !== "string" || record.wave_id.length > 100 || !slugPattern.test(record.wave_id) ||
-      !validCalendarDate(record.date) || record.date < "1970-01-01" || !["completed", "halted"].includes(record.state) ||
-      !validEvidencePath(record.friction_log?.source) || typeof record.friction_log.sha256 !== "string" ||
-      !digestPattern.test(record.friction_log.sha256)) throw new Error(`Wave verification record ${waveRecord}: invalid closed record`);
+  const issues = [];
+  if (record?.schema_version !== 1) issues.push("schema_version: 1");
+  if (record?.project !== project) issues.push("project: match selected project");
+  if (typeof record?.wave_id !== "string" || record.wave_id.length > 100 || !slugPattern.test(record.wave_id)) {
+    issues.push("wave_id: lowercase letters and digits separated by single hyphens, starting with a letter, at most 100 characters");
+  }
+  if (!validCalendarDate(record?.date) || record.date < "1970-01-01") issues.push("date: YYYY-MM-DD from 1970-01-01");
+  if (!["completed", "halted"].includes(record?.state)) issues.push("state: completed or halted");
+  if (!validEvidencePath(record?.friction_log?.source)) {
+    issues.push("friction_log.source: relative .json path up to 240 characters with alphanumeric, underscore or hyphen components");
+  }
+  const hash = record?.friction_log?.sha256;
+  if (typeof hash !== "string" || !digestPattern.test(hash)) issues.push("friction_log.sha256: 64 lowercase hex digits");
+  if (issues.length) throw new Error("Wave verification record: " + issues.join("\n"));
   const evidence = { source: waveRecord, sha256: sha256Hex(bytes) };
   const friction = auditFriction(evidenceRoot, record);
   const candidates = Object.entries(friction.counts ?? {}).filter(([, count]) => count > 0)
@@ -582,6 +624,9 @@ function markdownCell(text) {
 
 export function renderWaveRecap(recap) {
   const output = ["# Wave " + recap.wave_id];
+  if (recap.friction?.diagnostics) {
+    output.push("## Friction unavailable", recap.friction.diagnostics.map(issue => "- " + issue).join("\n"));
+  }
   if (recap.review_gates) {
     const table = [
       "| Gate | Runs | Pass | Fail | Waived | Skipped | Failure reasons | Findings | Rework rounds | Duration (ms) |",

@@ -1906,9 +1906,26 @@ fixtureTest("split overlap helpers retain conflict detection through the public 
   boot(initVault, root);
   const ids = ["first-01arz3ndektsv4rrffq69g5fav", "second-01arz3ndektsv4rrffq69g5faw"];
   for (const id of ids) await writeFile(path.join(root, "projects/wiki/briefs/now", `${id}.md`),
-    `---\ntype: brief\nproject: wiki\nchange_id: ${id}\nlane: now\nscope_paths: src/shared\n---\n\n# Brief\n`);
+    `---\ntype: brief\nproject: wiki\nchange_id: ${id}\nlane: now\nscope_paths: src/shared\nscope_specs: none\n---\n\n# Brief\n`);
   assert.equal(pathsOverlap("src/shared", "src/shared/file.mjs"), true);
   assert.ok(overlapCheck(root, { project: "wiki", changeIds: ids }).conflicts.some((entry) => entry.type === "path_overlap"));
+  const { briefTemplate } = await loadWiki("wiki-transition");
+  assert.match(briefTemplate("wiki", ids[0], "first", "First", "now"), /^scope_specs: none$/m);
+  for (const [scope, prose, conflict] of [["none", "none", false], ["none, shared", "none", true],
+    ["none", "shared, none", true], ["none", "none,", false], ["none", "none by default", false],
+    ["\n  - none\n  - shared", "none", true]]) {
+    const declaration = prose === "none by default" ? "- scope_specs: " + prose : "scope_specs: " + prose;
+    for (const id of ids) await writeFile(path.join(root, "projects/wiki/briefs/now", id + ".md"),
+      `---\ntype: brief\nproject: wiki\nchange_id: ${id}\nlane: now\nscope_paths: src/${id}\nscope_specs: ${scope}\n---\n## Scope\n${declaration}\n`);
+    const report = overlapCheck(root, { project: "wiki", changeIds: ids });
+    assert.doesNotMatch(JSON.stringify(report), /openspec\/specs\/none/);
+    assert.equal(report.conflicts.some(item => item.type === "spec_overlap"), conflict);
+  }
+  await writeFile(path.join(root, "projects/wiki/briefs/now", ids[1] + ".md"),
+    `---\ntype: brief\nproject: wiki\nchange_id: ${ids[1]}\nlane: now\nscope_paths: src/shared\nscope_specs: alpha,,beta\n---\n`);
+  assert.throws(() => overlapCheck(root, { project: "wiki", changeIds: ids }), {
+    message: "Invalid scope_specs for " + ids[1] + ". Use comma-separated capability keys.",
+  });
 });
 
 async function manualSnapshotCases(t) {
@@ -1959,6 +1976,7 @@ async function manualSnapshotCases(t) {
   const original = await read(root, relative(second));
   const { data } = note(original);
   assert.equal(data.intake_origin, "external-manual");
+  assert.equal(data.scope_specs, "none");
   assert.equal(data.evidence_sha256, pin);
   const { verifyPlanningTransport } = await import("../skills/delivery-operations/release-train-supervisor/scripts/driver-prompt.mjs");
   const prompt = { change: second, recordsRoot: await scratch(t) };

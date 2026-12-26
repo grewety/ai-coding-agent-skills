@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.31.0
+version: 1.31.1
 ---
 
 # Supervise a release train
@@ -33,6 +33,8 @@ See [hook checks](references/driver-safeguards.md#lifecycle-guidance).
 For zero-footprint forks, start in the wiki and follow
 [external store dispatch](references/driver-safeguards.md#external-store-dispatch)
 and [Wave-Train startup](references/wave-train.md#short-entry-startup).
+Use [bootstrap preflight](references/wave-train.md#bootstrap-preflight) to diagnose
+project, records, grant and checkout issues together before admission.
 Pass `--store <id>` on every applicable OpenSpec command.
 
 Keep Drivers silent. Use coordinator-owned `worker-start` on qualified Orca,

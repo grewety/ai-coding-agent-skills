@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.39.1
+version: 1.39.2
 ---
 
 # Maintain a Markdown delivery wiki
@@ -151,6 +151,9 @@ and `--wave-record` for freshly audited hints.
 
 Use the [wave evidence contract](references/wave-friction.md) to audit and,
 with explicit write authority, record friction and Later brief candidates.
+Preview synthetic templates with `wave-recap --project example --scaffold-record`.
+Replace the new brief default `scope_specs: none` with comma-separated keys
+when capabilities change.
 
 Use the adopting `node scripts/wiki-check.mjs --strict` check before publishing
 or accepting template changes. Verify filename/frontmatter agreement, one copy
