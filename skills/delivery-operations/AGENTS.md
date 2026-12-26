@@ -8,6 +8,8 @@ Use the [catalog](../../.claude-plugin/marketplace.json) for versions and [limit
 
 ## Authority and ownership
 
+The wiki owns read-only [record templates](wiki-delivery-sync/references/wave-friction.md) and field diagnostics. The Supervisor owns [bootstrap preflight](release-train-supervisor/references/wave-train.md#bootstrap-preflight). Keep all four results visible even when the installed wiki sibling cannot be verified.
+
 The Supervisor CLI guide owns static AgY stdin guidance. Preserve explicit denial and separate packet approval for either review stage.
 
 The wiki probe host owns [Supervisor readiness](../../docs/delivery-operations.md#supervisor-readiness) timeouts. Keep the offline JSON budget separate from tool discovery and report only the logical command and elapsed limit on timeout.

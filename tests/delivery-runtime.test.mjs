@@ -20,6 +20,32 @@ import { boundary, change, current, currentSpec, fixture, own, twoGroupGuidance 
 const evidence = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs", import.meta.url));
 const verifier = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs", import.meta.url));
 
+test("Wave-Train preflight keeps the checklist when the installed sibling is missing", async t => {
+  const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), "train-install-")));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
+  const installed = path.join(root, "release-train-supervisor");
+  await cp(new URL("../skills/delivery-operations/release-train-supervisor/", import.meta.url), installed, { recursive: true });
+  const vault = path.join(root, "vault");
+  await mkdir(path.join(vault, "scripts"), { recursive: true });
+  await writeFile(path.join(vault, "scripts/wiki.mjs"), "process.exit(42)");
+  const { privateFixtureDirectory, scratch } = await import("./delivery-operations-fixture.mjs");
+  const records = privateFixtureDirectory(await scratch(t));
+  await writeFile(path.join(records, "grant.json"), JSON.stringify({
+    schema_version: 1, grant_id: "example", project: "app", issued_at_ms: Date.now(),
+    expires_at_ms: Date.now() + 60000, max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause",
+    auto_promote_loop_improvements: false,
+  }));
+  const result = childProcess.spawnSync(process.execPath, [path.join(installed, "scripts/wave-train.mjs"),
+    "--preflight", "--project", "app", "--root", vault, "--json"], {
+    encoding: "utf8", env: { ...process.env, RECORDS_ROOT: records },
+  });
+  assert.equal(result.status, 1);
+  const { checks } = JSON.parse(result.stdout);
+  assert.deepEqual(checks.map(item => item.status), ["blocked", "pass", "pass", "blocked"]);
+  assert.ok(checks[0].remedy && checks[3].remedy);
+  assert.ok(!result.stdout.includes(root));
+});
+
 test("portable planning batches check object bytes, framing and Git metadata on every host", async (t) => {
   const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), "planning-batch-")));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));

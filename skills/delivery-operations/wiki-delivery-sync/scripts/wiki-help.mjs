@@ -393,6 +393,8 @@ Reset the project streak or the selected brief's streak. This leaves any
 recorded main CI signal in place. RECORDS_ROOT supplies the default path.`,
 
   "wave-recap": `Usage:
+  node scripts/wiki.mjs wave-recap --project <name> --scaffold-record [--json]
+    Print synthetic verification.json and friction.json strings without writing evidence.
   node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--records-root <dir>] [--json | --markdown] [--retrospective <json-file>] [--prune-pitfalls] [--write-recap] [--write-briefs] [--root <dir>]
 
 Including shipped_change_ids automatically enables the drift audit without a flag.
@@ -483,6 +485,7 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
       "emit-handover": { type: "boolean" },
       "evidence-root": { type: "string" },
       "wave-record": { type: "string" },
+      "scaffold-record": { type: "boolean" },
       "all-specs": { type: "boolean" },
       findings: { type: "string" },
       "write-recap": { type: "boolean" },
@@ -517,6 +520,10 @@ const rotationFields = ["handover-file", "rotation-file", "deadline", "waves-rem
 export const rotationOptions = [...rotationFields, "pointer", "hold", "emit-rotation"];
 
 export function waveOptionError(command, values, optionNames) {
+  if (values["scaffold-record"] && (command !== "wave-recap" || new Set(optionNames).size !== optionNames.length ||
+      optionNames.some(key => !["root", "project", "json", "scaffold-record", "help"].includes(key)))) {
+    return "Use wave-recap --scaffold-record without audit or write options.";
+  }
   const rotation = optionNames.find((name) => rotationOptions.includes(name) && !(command === "heartbeat" && name === "pause-file"));
   if (rotation && (command !== "wave-plan" || (!values["emit-rotation"] &&
       !(values["emit-handover"] && optionNames.every((key) => key === "handover-file" || !rotationOptions.includes(key)))))) {

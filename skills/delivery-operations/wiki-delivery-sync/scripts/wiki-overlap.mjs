@@ -1,4 +1,4 @@
-import { portabilityLanes } from "./wiki-markdown.mjs";
+import { markdownOutsideCode, portabilityLanes } from "./wiki-markdown.mjs";
 import { briefReviewPolicy, briefReviewProblem, reviewHint } from "./wiki-review-gates.mjs";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -588,8 +588,17 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
   const declaredPaths = new Map();
   const scopeSection = extractMarkdownSection(body, "Scope");
 
-  if (data.scope_specs) {
-    for (const spec of String(data.scope_specs).split(",").map((key) => key.trim()).filter(Boolean)) specSet.add(spec);
+  function addDeclaredSpecs(list) {
+    for (const part of list.split(",")) {
+      const key = part.trim();
+      if (!key) throw new Error("Invalid scope_specs. Use comma-separated capability keys.");
+      if (key !== "none") specSet.add(key);
+    }
+  }
+  if (data.scope_specs) addDeclaredSpecs(data.scope_specs);
+  for (const line of markdownOutsideCode(scopeSection)) {
+    const declaration = /^\s*(?:[-*+]\s+)?scope_specs:\s*([a-z0-9/,-][a-z0-9/, \t-]*)$/.exec(line);
+    if (declaration) addDeclaredSpecs(declaration[1]);
   }
 
   const { paths, specs, planningRoot } = readOpenSpecChangeScope(changeId, repoContext);

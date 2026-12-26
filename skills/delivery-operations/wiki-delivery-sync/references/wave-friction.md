@@ -6,11 +6,25 @@ reads the record and verifies the exact friction log bytes against its SHA-256
 pin. The record's classification is input from the adopting workflow. Verify
 live delivery and governance separately.
 
+Preview a synthetic pair with
+`node scripts/wiki.mjs wave-recap --project example --scaffold-record`.
+It prints JSON without opening the records directory. Decode the two strings
+under `files` as UTF-8, preserving the final LF. Save only to new files with
+exclusive creation in private storage. Never overwrite signed records. Replace
+sample identities, dates, status and events with verified observations and
+recompute SHA-256 over the exact friction.json bytes before use.
+
 Run the audit from the vault with a canonical absolute evidence directory.
 
 ```sh
 node scripts/wiki.mjs wave-recap --project example --evidence-root "$records" --wave-record wave-02/verification.json
 ```
+
+Fix the listed verification fields before retrying. Unavailable friction
+keeps counts unknown. Check the source and digest before correcting any
+indexed event errors. New briefs declare `scope_specs: none`. Replace that
+line with comma-separated capability keys when specs change. The sentinel
+adds no overlap and never cancels real paths or other declared keys.
 
 The verification record has schema version 1 and this shape.
 

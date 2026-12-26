@@ -164,7 +164,7 @@ export function doctor(root, options = {}) {
 import { overlapCheck, renderOverlapCheck, verifyProjectClaims, requestGitHub } from "./wiki-overlap.mjs";
 import { planWave, renderRecap, renderView, renderWavePlan, runWaveCommand, watchClaim } from "./wiki-wave.mjs";
 export { DEFAULT_RECAP_MAX_CHARS, renderRecap } from "./wiki-wave.mjs";
-import { auditWave, renderWaveRecap, portfolioDigest, renderPortfolioDigest, runWaveRecap } from "./wiki-wave-recap.mjs";
+import { auditWave, renderWaveRecap, portfolioDigest, renderPortfolioDigest, runWaveRecap, scaffoldRecord } from "./wiki-wave-recap.mjs";
 import { heartbeat, observationArgs, validateObservationArgs } from "./wiki-heartbeat.mjs";
 import { runIssueIntake } from "./wiki-issue-intake.mjs";
 export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./lib.mjs";
@@ -230,6 +230,10 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
   };
 
   try {
+    if (values["scaffold-record"]) {
+      if (positionals.length !== 1) throw new Error("Unexpected --scaffold-record arguments");
+      return print(scaffoldRecord(values.project));
+    }
     const selectedRoot = path.resolve(values.root ?? vaultRoot());
     if (command === "brief-review-hash") {
       if (positionals.length !== 1 || new Set(optionNames).size !== optionNames.length ||

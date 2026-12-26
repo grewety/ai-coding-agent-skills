@@ -1,10 +1,11 @@
 import { fixtureTest } from "./test-shards.mjs";
 import childProcess from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
-  boot, gitIn, loadWiki, privateNote, repoPair, scratch, snapshotFiles, write,
+  boot, gitIn, loadWiki, privateNote, privateFixtureDirectory, repoPair, scratch, snapshotFiles, write,
 } from "./delivery-operations-fixture.mjs";
 
 fixtureTest("env-probe uses bounded direct commands and platform-specific defaults", async (t) => {
@@ -427,6 +428,48 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
 });
 
 fixtureTest("env-probe preserves private YAML and projects only allowed host configuration fields", async (t) => {
+  await t.test("Wave-Train preflight needs no config root or intake pin", async t => {
+    const { vault, repo } = await repoPair(t, "https://github.com/example/app.git");
+    const cli = fileURLToPath(new URL("../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs", import.meta.url));
+    const env = { ...process.env, RECORDS_ROOT: undefined, OPENSPEC_DELIVERY_CONFIG_ROOT: undefined,
+      XDG_CONFIG_HOME: path.join(vault, "absent") };
+    const run = (...args) => childProcess.spawnSync(process.execPath,
+      [cli, "--preflight", "--root", vault, "--project", "app", ...args], { env, encoding: "utf8" });
+    await mkdir(path.join(vault, "projects/app"), { recursive: true });
+    await write(vault, "projects/app/PROJECT.md", "---\nproject_key: app\nrepository: example/app\n---\n");
+    const first = run("--json");
+    assert.equal(first.status, 1);
+    const { checks } = JSON.parse(first.stdout);
+    assert.deepEqual(checks.map(check => check.id), ["merge_authority", "records_root", "grant", "binding"]);
+    assert.deepEqual(checks.map(check => check.status), ["pass", "fail", "blocked", "fail"]);
+    const text = run();
+    assert.equal(text.status, 1);
+    for (const check of checks.slice(1)) assert.ok(check.remedy && text.stdout.includes(check.remedy));
+    assert.match(checks[1].remedy, /mkdir|New-Item/);
+    assert.equal(run("--json", "--json").status, 1);
+    assert.equal(run("--project", "app").status, 1);
+    assert.equal(run("wave-train").status, 1);
+    const records = privateFixtureDirectory(await scratch(t));
+    const grant = { schema_version: 1, grant_id: "demo", project: "app", issued_at_ms: Date.now(),
+      expires_at_ms: Date.now() + 60000, max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause",
+      auto_promote_loop_improvements: false };
+    await write(records, "grant.json", JSON.stringify(grant));
+    await mkdir(path.join(vault, "_meta"));
+    await write(vault, ".gitignore", "/_meta/local.md\n");
+    await write(vault, privateNote, `---\nprojects:\n  - project_key: app\n    repository: example/app\n    project_path: projects/app\n    repository_root: ${JSON.stringify(repo)}\n---\nprivate-secret\n`);
+    const ready = () => run("--records-root", records, "--json");
+    const before = await snapshotFiles(vault);
+    const success = ready();
+    assert.equal(success.status, 0, success.stdout);
+    assert.ok(!success.stdout.includes(vault) && !success.stdout.includes("private-secret"));
+    assert.deepEqual(await snapshotFiles(vault), before);
+    await write(vault, "projects/app/PROJECT.md", "---\nrepository: example/app\nmerge_authority: external\n---\n");
+    assert.equal(JSON.parse(ready().stdout).checks[0].status, "fail");
+    if (process.platform !== "win32") {
+      await chmod(records, 0o755);
+      assert.equal(JSON.parse(ready().stdout).checks[2].status, "blocked");
+    }
+  });
   await t.test("Hermes bindings preserve projects-only grammar and reject ambiguous profile names", async t => {
     const { readBindings, wikiHermesProfile } = await loadWiki("scaffold-paths");
     const { repo } = await repoPair(t);

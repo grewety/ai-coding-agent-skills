@@ -90,6 +90,7 @@ export function briefTemplate(project, changeId, slug, title, lane, owner) {
     `slug: ${formatYamlScalar(slug)}`,
     `change_id: ${formatYamlScalar(changeId)}`,
     "github_issue: null",
+    "scope_specs: none",
     `lane: ${formatYamlScalar(lane)}`,
     ...(owner === undefined ? [] : [`owner: ${formatYamlScalar(owner)}`]),
     "status: brief",

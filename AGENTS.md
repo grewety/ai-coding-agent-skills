@@ -73,6 +73,7 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 - Follow [delivery operations](docs/delivery-operations.md#repository-custody-and-wiki-setup) for wiki intake, leases, evidence and dispatch. Check [wave authority](docs/delivery-operations.md#wave-authorization-and-retrospective) and [terminal custody](docs/delivery-operations.md#supervisor-terminal-custody) before supervision.
 - Follow the [Supervisor default and retrospective](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md). Run all seven questions after every wave, including manual waves. Adopted Wave-Trains require the Friction Miner and retained evidence recap before successors.
 - Preview `wave-recap` without write flags. Follow the [spec drift audit](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit).
+- Treat `wave-recap --scaffold-record` as synthetic data. Replace the brief default `scope_specs: none` when capabilities change. [Wave-Train preflight](skills/delivery-operations/release-train-supervisor/references/wave-train.md#bootstrap-preflight) grants no authority.
 
 ## Child DOX Index
 

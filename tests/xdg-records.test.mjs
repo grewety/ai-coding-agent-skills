@@ -15,6 +15,41 @@ const day = 86_400_000;
 const win = (value) => value.replaceAll("/", "\\");
 const fixture = { project: "demo", change: "sample", exists: () => false, home: "/home/alice", env: {} };
 
+test("Wave-Train preflight honors private claim and decision roots without publishing records", async t => {
+  const { privateFixtureDirectory, scratch } = await import("./delivery-operations-fixture.mjs");
+  const { trainPreflight } = await import("../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs");
+  const root = await scratch(t);
+  const claims = privateFixtureDirectory(await scratch(t));
+  const decisions = privateFixtureDirectory(await scratch(t));
+  const grant = { schema_version: 1, grant_id: "train", project: "app", issued_at_ms: Date.now(),
+    expires_at_ms: Date.now() + day, max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause",
+    auto_promote_loop_improvements: false };
+  const inspect = async (extra, recordsRoot = claims, ambient = claims) => {
+    const bytes = JSON.stringify({ ...grant, ...extra });
+    const file = path.join(claims, "grant.json");
+    writeFileSync(file, bytes);
+    const report = await trainPreflight({ project: "app", root, recordsRoot, ambient });
+    assert.equal(readFileSync(file, "utf8"), bytes);
+    assert.equal(readdirSync(decisions).length, 0);
+    assert.ok(!JSON.stringify(report).includes(claims));
+    return report.checks[2].status;
+  };
+  assert.equal(await inspect({}), "pass");
+  assert.equal(await inspect({}, claims, claims + path.sep + "."), "pass");
+  assert.equal(await inspect({}, claims, decisions), "fail");
+  assert.equal(await inspect({ project: "other" }), "fail");
+  assert.equal(await inspect({ issued_at_ms: 0, expires_at_ms: 1 }), "fail");
+  assert.equal(await inspect({ requirePinnedDecisionRoot: true }), "fail");
+  assert.equal(await inspect({ decisionRecordsRoot: decisions }), "fail");
+  const pinned = { ...grant, decisionRecordsRoot: decisions };
+  writeFileSync(path.join(claims, "grant.json"), JSON.stringify(pinned));
+  const report = await trainPreflight({ root, project: "app", ambient: claims });
+  assert.equal(report.checks[2].status, "pass");
+  assert.deepEqual(readdirSync(claims), ["grant.json"]);
+  writeFileSync(path.join(claims, grant.pause_file), "");
+  assert.equal(await inspect({}), "fail");
+});
+
 test("delivery and review resolve identical Linux, macOS and independent Windows fallbacks", () => {
   for (const { resolveRecordsLayout } of [delivery, review]) {
     for (const platform of ["linux", "darwin"]) {
