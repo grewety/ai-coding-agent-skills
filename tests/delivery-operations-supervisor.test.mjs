@@ -1636,8 +1636,107 @@ fixtureTest("the Supervisor CLI playbooks use portable examples and external mod
   assert.match(commands[1], /--profile .*--config .*--mode standard .*--output-format stream-json/);
 });
 
+fixtureTest("verification manifest assigns declared checks once and keeps host commands private", async () => {
+  const { formatVerificationManifest, coreLiteralPromptMode } = await loadSupervisor("driver-prompt");
+  const inventory = ["build", "lint", "typecheck", "unit", "static", "e2e", "wcag", "preview"].map(kind =>
+    ({ id: kind, kind, listener: kind === "preview", argv: ["npm", "run", kind + "-job"] }));
+  const driver = inventory.slice(0, 5).map(gate => gate.id);
+  const host = ["e2e", "wcag", "preview"];
+  const format = (gates = inventory, local = driver, remote = host) =>
+    formatVerificationManifest(gates, { driver: local, host: remote });
+  const block = format();
+  assert.match(block, /Driver sandbox.*workspace-write/);
+  assert.match(block, /Supervisor host only.*e2e, wcag, preview/);
+  for (const id of driver) assert.ok(block.includes("npm run " + id + "-job"));
+  assert.doesNotMatch(block, /(?:e2e|wcag|preview)-job/);
+  assert.equal(coreLiteralPromptMode(block, "unique_marker", "regular", "terminal"), "private-brief");
+  assert.match(format(inventory.slice(0, 5), driver, []), /none declared/);
+  const flagged = inventory.map(gate => ({ ...gate, argv: [...gate.argv,
+    gate.kind === "e2e" ? "--project=chromium" : "--workers=1"] }));
+  assert.ok(format(flagged).includes("npm run unit-job --workers=1"));
+  assert.doesNotMatch(format(flagged), /chromium/);
+  const browser = argv => format([{ ...inventory[5], argv }], [], ["e2e"]);
+  assert.doesNotThrow(() => browser(["playwright", "test", "--project=chromium"]));
+  assert.throws(() => browser(["NAME=value", "playwright", "test"]), /Unsafe gate arguments/);
+  for (const token of ["two words", "'quoted'", '"quoted"', "$HOME", "`cmd`", "a|b", "a&&b", ">file"]) {
+    assert.throws(() => format([{ ...inventory[0], argv: ["npm", "--arg=" + token] },
+      ...inventory.slice(1)]), /Unsafe gate arguments/);
+  }
+  for (const bad of [[], ["e2e", "wcag", "other"], [...host, "unit"], [...host, "e2e"]]) {
+    assert.throws(() => format(inventory, driver, bad));
+  }
+  for (const gate of [{ listener: true }, { kind: "unknown" }, { id: "x\nrun" },
+    { argv: ["npm", "run;exit"] }, { argv: ["x".repeat(65536)] }]) {
+    assert.throws(() => format([{ ...inventory[0], ...gate }, ...inventory.slice(1)]));
+  }
+  assert.throws(() => format([...inventory, inventory[0]]));
+  assert.throws(() => format(inventory, [...driver, ...host], []));
+});
+
+fixtureTest("CI attribution binds exact observations, reports mixed regressions and limits debt", async () => {
+  const { compareCiFailures } = await loadSupervisor("driver-prompt");
+  const base = "a".repeat(40);
+  const candidate = "b".repeat(40);
+  const integrated = "c".repeat(40);
+  const failure = { id: "search", file: "tests/search.spec.js", line: 42, signature: "missing-title",
+    severity: "error", count: 1, paths: ["src/search"] };
+  const pass = { id: "cart", file: "tests/cart.spec.js", line: 5, count: 0 };
+  const run = (role, results) => ({ role, sha: { base, candidate, integrated }[role],
+    gate: "unit", matrix: "linux", inventory: "suite-v1", complete: true, stable: true, results });
+  const baseline = run("base", [failure, pass]);
+  const policy = { scope_paths: ["src/cart"], allowDebt: true };
+  const check = (results, options = {}, role = "candidate") => compareCiFailures({
+    base, candidate, integrated, baseline, head: run(role, results), ...policy, ...options });
+  const pending = check([pass, failure]);
+  assert.equal(pending.blocked, true);
+  assert.equal(pending.failures[0].reason, "disposition-required");
+  const disposition = { ...pending.failures[0].evidence, brief: "briefs/later/search.md" };
+  const recorded = { dispositions: [disposition] };
+  const debt = check([failure, pass], recorded);
+  assert.equal(debt.blocked, false);
+  assert.deepEqual(debt.baseFailures, ["search"]);
+  assert.deepEqual([debt.base, debt.head, debt.role], [base, candidate, "candidate"]);
+  assert.equal(debt.failures[0].reason, "base-debt");
+  assert.deepEqual(debt, check([pass, failure], recorded));
+  const added = { ...pass, id: "checkout", line: 12 };
+  assert.deepEqual(check([failure, pass, added], recorded), debt);
+  const addedFailure = check([failure, pass, { ...failure, ...added, count: 1 }], recorded);
+  assert.equal(addedFailure.blocked, true);
+  assert.deepEqual(addedFailure.failures.map(({ evidence, reason }) => [evidence.id, reason]),
+    [["checkout", "new"], ["search", "base-debt"]]);
+  assert.throws(() => check([failure], recorded), /Incomparable CI coverage/);
+  assert.throws(() => check([failure, added], recorded), /Incomparable CI coverage/);
+  assert.equal(check([failure, pass], recorded, "integrated").blocked, true);
+  const operator = { ...pending.failures[0].evidence, operatorDisposition: "decision-17" };
+  assert.equal(check([failure, pass], { dispositions: [operator] }).blocked, false);
+  assert.equal(check([failure, pass], { dispositions: [{ ...disposition, brief: "briefs/later/../fake.md" }] }).blocked, true);
+  assert.equal(check([failure, pass], { ...recorded, scope_paths: ["src/searching"] }).blocked, false);
+  for (const options of [{ allowDebt: false }, { scope_paths: ["src"] }, { scope_paths: ["tests/search.spec.js"] },
+    { dispositions: [{ ...disposition, base: candidate }] }]) {
+    assert.equal(check([failure, pass], { ...recorded, ...options }).blocked, true);
+  }
+  const regression = { ...failure, ...pass, count: 1 };
+  const mixed = check([failure, regression], recorded);
+  assert.ok(mixed.blocked);
+  assert.deepEqual(mixed.failures.map(item => item.reason), ["new", "base-debt"]);
+  for (const change of [{ count: 2 }, { severity: "critical" }, { signature: "timeout" }, { line: 43 }]) {
+    assert.equal(check([{ ...failure, ...change }, pass], recorded, "integrated").failures[0].reason, "regressed");
+  }
+  const fixed = { id: failure.id, file: failure.file, line: failure.line, count: 0 };
+  assert.deepEqual(check([fixed, pass]).resolved, ["search"]);
+  assert.equal(check([fixed, pass]).blocked, false);
+  assert.ok(check([fixed, regression]).blocked);
+  for (const bad of [{ complete: false }, { stable: false }, { sha: candidate }, { matrix: "mac" },
+    { inventory: "other-suite" }, { results: [failure, failure] }]) {
+    assert.throws(() => check([failure, pass], { ...recorded, baseline: { ...baseline, ...bad } }));
+  }
+  assert.throws(() => check([failure, pass], { scope_paths: ["../src"] }));
+  assert.throws(() => check([failure, pass], { head: run("integrated", [failure, pass]), integrated: candidate }));
+});
+
+
 fixtureTest("private Driver briefs preserve literal bytes, quote paths and bind retries", async t => {
-  const { prepareDriverPrompt } = await loadSupervisor("driver-prompt");
+  const { prepareDriverPrompt, formatVerificationManifest } = await loadSupervisor("driver-prompt");
   const root = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), "brief-$'")));
   privateFixtureDirectory(root);
   t.after(() => removeScratch(root));
@@ -1659,6 +1758,15 @@ fixtureTest("private Driver briefs preserve literal bytes, quote paths and bind 
   assert.throws(() => prepareDriverPrompt(long, { ...options, recordsRoot: nested,
     verifyWindows: () => { throw new Error("Overflow reached directory verification"); } }), /rendered pointer exceeds/);
   assert.equal(prepareDriverPrompt("literal $5", options), "literal $5");
+  const checks = formatVerificationManifest([
+    { id: "smoke", kind: "unit", listener: true, argv: ["npm", "run", "smoke"] }
+  ], { driver: [], host: ["smoke"] });
+  const transport = { ...options, request: "request-3" };
+  const trigger = prepareDriverPrompt(checks, transport);
+  assert.ok(trigger.length <= 500);
+  assert.doesNotMatch(trigger, /smoke/);
+  assert.equal(prepareDriverPrompt(checks, transport), trigger);
+  assert.throws(() => prepareDriverPrompt("é".repeat(32768) + checks, transport), /exceeds/);
 });
 
 fixtureTest("descriptor publication preserves destination and rejects hard-linked records", async t => {

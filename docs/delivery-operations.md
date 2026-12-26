@@ -162,8 +162,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.47.0, wiki sync
-  is 1.39.0, and Supervisor is 1.29.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.48.0, wiki sync
+  is 1.39.0, and Supervisor is 1.30.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -285,6 +285,16 @@ task completion in the corresponding OpenSpec `tasks.md`.
 Wave claims use atomic hard links on supported filesystems. Linux and macOS
 also sync the containing directory. Windows flushes the file before atomic
 publication and reports persistent rename or custody failures.
+
+## Pre-integration verification
+
+Use the [dispatch protocol](../skills/delivery-operations/release-train-supervisor/references/dispatch.md#verification-before-integration)
+to separate sandbox checks from host browser gates. The Supervisor runs declared
+Playwright, WCAG and preview checks on the clean Driver HEAD alongside review.
+Block push and merge until required checks and review pass on the same revision.
+Compare candidate and integrated CI failures separately with the pinned base.
+Recorded debt cannot waive green main CI for Refinery release or Wave-Train continuation.
+
 
 ## Run the Supervisor
 

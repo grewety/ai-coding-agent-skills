@@ -42,8 +42,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /OpenSpec 2\.4\.2 on Node 22\.20\.0\+/);
   assert.match(first, /\| capability-wireframes \| 1\.5\.2 \|/);
   assert.match(first, /\| openspec-next \| 0\.11\.6 \|/);
-  assert.match(first, /\| release-train-supervisor \| 1\.29\.0 \| 28 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.47\.0 \| 2 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.30\.0 \| 28 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.48\.0 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.39\.0 \| 46 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.29\.6 \| 47 \|/);
   assert.match(first, /\| openspec-development \| 1\.29\.6 \| 4 \|/);

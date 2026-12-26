@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.29.0
+version: 1.30.0
 ---
 
 # Supervise a release train
@@ -124,6 +124,10 @@ applicable phase grant before launch. The decision card, the digit and the
 wiki later observation track carry no dispatch or promotion authority.
 
 ## 3. Dispatch or relay once
+
+Assign [sandbox and host gates](references/dispatch.md#verification-before-integration)
+before implementation dispatch. Verify the exact candidate and compare CI
+failures against the pinned base before advancing.
 
 Use [Driver safeguards](references/driver-safeguards.md) and the
 [CLI efficiency playbooks](references/cli-efficiency.md) to bind the phase
