@@ -60,7 +60,7 @@ for project readiness, portfolio limits, dependency checks and overlap rules.
 Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified
 vault. Treat recommendations, prompts and handovers as advisory.
 
-Use the [wave evidence contract](references/wave-friction.md) to audit and,
+Use the [wave evidence contract](references/wave-friction.md#retained-wave-evidence) to audit and,
 with explicit write authority, record friction and Later brief candidates.
 Preview synthetic templates with `wave-recap --project example --scaffold-record`.
 Replace the new brief default `scope_specs: none` with comma-separated keys
