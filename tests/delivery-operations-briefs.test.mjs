@@ -1379,6 +1379,22 @@ async function shipmentBoundaryCases(t) {
   }
 
   const link = "[visible](../../PROJECT.md)";
+  for (const [open, inside, close] of [
+    ["- ```", "  ", "  ```\n"],
+    ["1. ```sh", "  ", "  ```\n"],
+    ["+ ~~~", "  ", ""],
+    ["* ```", "  ", "- "],
+    ["2) ```", "   ", "3) "],
+    ["> - ```", ">   ", ">   ```\n> "],
+    ["- > ```", "  > ", "  > ```\n"],
+    ["- ```", "  ", "\n  - still code\n  ```\n"],
+  ]) {
+    const prefix = open + "\n" + inside + link + "\n" + close;
+    const text = prefix + link;
+    const links = briefLinks(vault, from, text, to);
+    assert.deepEqual(links.map(l => l.severity), ["info"], text);
+    assert.equal(rebaseBriefLinks(text, links), prefix + "[visible](../../../PROJECT.md)");
+  }
   for (const boundary of ["- ", "1. ", "### ", "> ", "***\n", "---\n", "___\n"]) {
     const text = "unmatched `\n" + boundary + link + "\n" + boundary + "another `";
     const links = briefLinks(vault, from, text, to);
@@ -1388,6 +1404,10 @@ async function shipmentBoundaryCases(t) {
   for (const text of [
     "`one\n" + link + "\nend`",
     "> `one\n> " + link + "\n> end`",
+    "> `one\n" + link + "\nend`",
+    "> > `one\n> " + link + "\n> end`",
+    "- > `one\n  > " + link + "\n  > end`",
+    "> `one\n" + link + "\n> end`",
     "`a | b\n" + link + "\nend`",
     "> `a || b\n> " + link + "\n> end`",
     "> `a [[a|b]]\n> " + link + "\n> end`",
@@ -1399,6 +1419,7 @@ async function shipmentBoundaryCases(t) {
   }
   for (const text of [
     "> `a\n> b` " + link + " `c`",
+    "> `a\nb` " + link + " `c`",
     "`a || b\nc` " + link + " `d`",
     "[[a|b]] and `x\ny` " + link + " `z`",
     "`a | b\nc` " + link + " `d`",

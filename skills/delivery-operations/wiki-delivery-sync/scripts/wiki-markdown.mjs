@@ -268,8 +268,43 @@ function maskInline(lines, start, end) {
 }
 
 function blockLine(line) {
-  const prefix = /^(?:[ \t]*>)+/.exec(line)?.[0] ?? "";
-  return { depth: prefix.split(">").length - 1, content: line.slice(prefix.length).trim() };
+  const containers = [];
+  let depth = 0;
+  let offset = 0;
+  const marker = /([ \t]*)(?:(>)[ \t]?|(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$))/y;
+  while (offset < line.length) {
+    marker.lastIndex = offset;
+    const match = marker.exec(line);
+    if (!match) break;
+    if (match[2]) {
+      depth++;
+      containers.push("quote");
+    } else {
+      // Both ordered and bullet examples can continue with two spaces.
+      containers.push(match[1].length + 2);
+    }
+    offset = marker.lastIndex;
+  }
+  return { depth, list: containers.length > depth, containers, content: line.slice(offset).trim() };
+}
+
+// Only consume the containers that opened the fence. Markers in the code
+// itself are literal, including nested list markers followed by backticks.
+function fenceContent(line, containers) {
+  let rest = line;
+  for (const container of containers) {
+    if (container === "quote") {
+      const prefix = /^[ \t]*>[ \t]?/.exec(rest);
+      if (!prefix) return null;
+      rest = rest.slice(prefix[0].length);
+    } else {
+      if (!rest.trim()) return "";
+      const indent = /^[ \t]*/.exec(rest)[0];
+      if (indent.replaceAll("\t", "    ").length < container) return null;
+      rest = rest.slice(Math.min(container, indent.length));
+    }
+  }
+  return rest.trim();
 }
 
 function tableCells(content) {
@@ -308,41 +343,42 @@ export function markdownOutsideCode(text, { stripFrontmatter = false } = {}) {
   let quoteDepth = 0;
   let inTable = false;
   for (let i = start; i < lines.length; i++) {
-    // Classify the inner block, retaining quote markers in the original spans.
-    const { depth, content } = blockLine(lines[i]);
-    if (fence && depth > quoteDepth) {
-      lines[i] = "";
-      continue;
-    }
-    if (depth !== quoteDepth) {
-      if (!fence) maskInline(lines, start, i);
-      start = i;
-      fence = undefined;
-      inTable = false;
-      quoteDepth = depth;
-    }
-    const marker = /^(`{3,}|~{3,})(.*)$/.exec(content);
     if (fence) {
-      lines[i] = "";
-      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
-        fence = undefined;
-        start = i + 1;
+      const code = fenceContent(lines[i], fence.containers);
+      if (code !== null) {
+        lines[i] = "";
+        if (code.startsWith(fence.marker) && /^(?:`+|~+)$/.test(code)) {
+          fence = undefined;
+          start = i + 1;
+        }
+        continue;
       }
-    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+      // A sibling item or the end of the enclosing block also ends its fence.
+      fence = undefined;
+      start = i;
+    }
+    const { depth, list, containers, content } = blockLine(lines[i]);
+    const marker = /^(`{3,}|~{3,})(.*)$/.exec(content);
+    if (depth !== quoteDepth || list) inTable = false;
+    inTable = inTable ? tableCells(content).length > 0 : startsTable(content, lines[i + 1], depth);
+    const standalone = inTable || separateBlock(content);
+    // Fewer quote markers on plain paragraph lines are lazy continuations.
+    // Retain the paragraph depth so an explicit marker can resume the quote.
+    if (depth < quoteDepth && start < i && !list && !marker && !standalone) continue;
+    if (depth !== quoteDepth || list) {
+      maskInline(lines, start, i);
+      start = i;
+    }
+    quoteDepth = depth;
+    if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
       maskInline(lines, start, i);
       inTable = false;
-      fence = marker[1];
+      fence = { marker: marker[1], containers };
       lines[i] = "";
-    } else {
-      inTable = inTable ? tableCells(content).length > 0 : startsTable(content, lines[i + 1], depth);
-      if (inTable || separateBlock(content)) {
-        maskInline(lines, start, i);
-        maskInline(lines, i, i + 1);
-        start = i + 1;
-      } else if (/^(?:[-+*]|\d{1,9}[.)])(?:\s|$)/.test(content)) {
-        maskInline(lines, start, i);
-        start = i;
-      }
+    } else if (standalone) {
+      maskInline(lines, start, i);
+      maskInline(lines, i, i + 1);
+      start = i + 1;
     }
   }
   if (!fence) maskInline(lines, start, lines.length);
