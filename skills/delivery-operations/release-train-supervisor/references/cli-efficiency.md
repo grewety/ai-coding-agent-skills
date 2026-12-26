@@ -249,6 +249,10 @@ One authorized writer updates the selected [brief checkpoint](../templates/brief
 
 Use the [Driver handover contract](handover.md) for private schema and CLI details. A valid handover or decision is an observation. Verify the separately held approval or grant before using it.
 
+### Driver retirement
+
+Keep finished Driver sessions alive only while the change is active. Once the change is integrated on `main`, pushed and verified, and its worktree deleted, the Supervisor **MUST** immediately retire any remaining finished session following [Driver retirement](herdr.md#retire-finished-drivers).
+
 ## Closeout commands
 
 From the wiki vault with its installed runtime, preview shipment with the verified integration SHA and UTC closure date.
@@ -266,12 +270,6 @@ Use these optional helpers only where the adopting checkout provides them in its
 - Use `worktree-lifecycle.mjs retire --remove-copied-node-modules --force-branch` only when both conditions apply. Include `--remove-copied-node-modules` only for a verified untracked dependency copy. Include `--force-branch` only for a verified squash merge with explicit branch deletion authority. Omit each flag independently otherwise.
 
 For authorized runtime replacement, use `delivery-wiki upgrade --replace-runtime` with `--root <vault> --dry-run` and repeat `--replace-runtime` with `--root <vault> --preview-id <id> --confirm` for the same approved preview. In a workspace defining a `"deploy"` script, use `pnpm run deploy` only with separate deployment authority.
-
-### Driver retirement
-
-Keep a finished Driver session (hc, Herdr or Orca) alive only while its change is active in review, E2E or awaiting fixes that can reuse its history. Once the change is integrated on `main`, pushed and verified, and its worktree deleted, the Supervisor **MUST** immediately retire any remaining finished Driver session.
-
-Verify the separate retirement grant, ownership and exact terminal identity first. For a running Core process use `hc kill <t> && hc rm <t>`. For an exited process use `hc rm <t>`. Use the qualified Herdr or Orca equivalent where applicable. Orca stop may already have closed the terminal. Check for absence before acting again and verify removal afterward. Report missing authority, uncertain identity or failed cleanup immediately. Supervisor rotation is separate.
 
 ## Observe a fork submission
 

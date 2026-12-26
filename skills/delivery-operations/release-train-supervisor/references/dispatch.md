@@ -30,7 +30,7 @@ Arm a one-shot monitor on launch and unblock. On wake inspect the bound Driver, 
 
 Codex `workspace-write` can leave the parent repository's `.git/worktrees/<name>` read-only. If `git add` or `git commit` fails with an `index.lock` permission error, preserve verified edits and follow the [handoff checks](driver-safeguards.md#read-only-worktree-metadata). Never remove the lock or broaden access.
 
-Keep Git with an authorized Driver unless both conditions above hold. In that case the Supervisor may stage and commit the verified edits on the host or import the verified single-commit bundle. Match the base, paths and tree to the handoff. Stop on drift. Require both gate tiers, including E2E, and independent review on that exact clean HEAD before `finish-ready` or separately authorized integration.
+Keep Git with an authorized Driver unless both adopting-project policy and an explicit grant permit Supervisor staging or bundle import. In that case the Supervisor may stage and commit the verified edits on the host or import the verified single-commit bundle. Match the base, paths and tree to the handoff. Stop on drift. Require both gate tiers, including E2E, and independent review on that exact clean HEAD before `finish-ready` or separately authorized integration.
 
 ## Verification before integration
 
