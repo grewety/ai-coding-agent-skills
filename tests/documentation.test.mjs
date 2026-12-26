@@ -709,6 +709,14 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   const marketplace = JSON.parse(await readFile(new URL(".claude-plugin/marketplace.json", root), "utf8"));
   const bundleVersion = marketplace.plugins.find(({ name }) => name === "delivery-operations").version;
   const wikiSkill = await readFile(new URL("skills/delivery-operations/wiki-delivery-sync/SKILL.md", root), "utf8");
+  assert.match(wikiSkill, /^### Plan a Driver wave$/m);
+  assert.ok(wikiSkill.includes("(references/brief-custody.md)"));
+  assert.ok(wikiSkill.includes("(references/wave-friction.md#select-a-driver-wave)"));
+  const custody = await wiki("references/brief-custody.md");
+  for (const term of ["brief-review-hash", "brief-claim watch", "--expected-head", "--expected-upstream", "--expected-sha"]) {
+    assert.ok(custody.includes(term), term);
+  }
+  assert.match(await wiki("references/wave-friction.md"), /^## Select a Driver wave$/m);
   const wikiVersion = wikiSkill.match(/^version: ([\d.]+)$/m)[1];
   const supervisorSkill = await readFile(new URL("skills/delivery-operations/release-train-supervisor/SKILL.md", root), "utf8");
   const supervisorVersion = supervisorSkill.match(/^version: ([\d.]+)$/m)[1];
@@ -750,7 +758,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.49\.2/);
+      assert.match(source, /1\.49\.3/);
       assert.match(source, /Supervisor is 1\.31\.2/);
     }
   }

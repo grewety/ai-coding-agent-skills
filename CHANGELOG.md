@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Move brief custody and wave selection instructions into linked references and split wiki onboarding and Herdr supervision into dedicated specifications. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.4 in `delivery-operations` 1.49.3 (#1060).
+
 - Document sandboxed Git handoff, AgY stream input and results, closeout commands and finished Driver retirement. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.3 with `release-train-supervisor` 1.31.2 in `delivery-operations` 1.49.2 (#1057).
 
 - Diagnose wave evidence by field, preview matching record templates, default briefs to empty spec scope and check Wave-Train startup in one pass. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.2 with `release-train-supervisor` 1.31.1 in `delivery-operations` 1.49.1 (#1054).

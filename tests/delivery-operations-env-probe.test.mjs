@@ -5,12 +5,15 @@ import { chmod, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
-  boot, gitIn, loadWiki, privateNote, privateFixtureDirectory, repoPair, scratch, snapshotFiles, write,
+  boot, gitIn, loadWiki, privateNote, privateFixtureDirectory, repoPair, scratch, snapshotFiles, wiki, write,
 } from "./delivery-operations-fixture.mjs";
 
 fixtureTest("env-probe uses bounded direct commands and platform-specific defaults", async (t) => {
   const { validateMetadata } = await import("../scripts/validate-openspec-metadata.mjs");
   const { inspectPlanning } = await loadWiki("wiki-briefs");
+  const custody = await wiki("references/brief-custody.md");
+  assert.match(custody, /\]\(local-environment-onboarding\.md\)/);
+  assert.match(custody, /doctor --readiness-lint.*wave-plan --readiness-lint/);
   const root = await scratch(t);
   await mkdir(path.join(root, "openspec/specs/demo"), { recursive: true });
   await write(root, "openspec/specs/demo/spec.md",
