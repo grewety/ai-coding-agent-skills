@@ -267,10 +267,17 @@ function maskInline(lines, start, end) {
   }
 }
 
-export function markdownOutsideCode(text) {
+function separateBlock(line) {
+  const trimmed = line.trim();
+  return !trimmed || /^(?:#{1,6}(?:\s|$)|>)/.test(trimmed) ||
+    /^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/.test(trimmed) ||
+    /(?<!\\)\|/.test(trimmed);
+}
+
+export function markdownOutsideCode(text, { stripFrontmatter = false } = {}) {
   const lines = text.split("\n");
   let start = 0;
-  if (/^\uFEFF?---[ \t]*\r?$/.test(lines[0])) {
+  if (stripFrontmatter && /^\uFEFF?---[ \t]*\r?$/.test(lines[0])) {
     const close = lines.findIndex((line, i) => i && /^---[ \t]*\r?$/.test(line));
     if (close > 0) {
       start = close + 1;
@@ -290,20 +297,47 @@ export function markdownOutsideCode(text) {
       maskInline(lines, start, i);
       fence = marker[1];
       lines[i] = "";
-    } else if (!lines[i].trim()) {
+    } else if (separateBlock(lines[i])) {
       maskInline(lines, start, i);
+      maskInline(lines, i, i + 1);
       start = i + 1;
+    } else if (/^\s*(?:[-+*]|\d{1,9}[.)])(?:\s|$)/.test(lines[i])) {
+      maskInline(lines, start, i);
+      start = i;
     }
   }
   if (!fence) maskInline(lines, start, lines.length);
-  // Escaped brackets cannot open Markdown links.
-  return lines.map(line => line.replace(/\\+\[/g, run =>
+  // Escaped brackets cannot delimit Markdown labels.
+  return lines.map(line => line.replace(/\\+[\[\]]/g, run =>
     run.length % 2 === 0 ? " ".repeat(run.length) : run));
 }
 
 export const portabilityLanes = ["later", "next", "now", "parked"];
 const automaticNote = "Advisory: brief-ship will rebase automatically. Do not add ../ by hand.";
 const manualNote = "Cannot safely rebase this link. Use a repo-relative path in backticks or an intra-vault link through a common ancestor.";
+
+// Consume destinations in source order. Closing an image label leaves the
+// enclosing link label open, so both targets receive their own edit.
+function* destinations(line) {
+  let depth = 0;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "[") depth++;
+    if (line[i] !== "]" || !depth) continue;
+    depth--;
+    if (line[i + 1] !== "(") continue;
+    const end = line.indexOf(")", i + 2);
+    if (end < 0) break;
+    const spec = line.slice(i + 2, end);
+    const value = spec.trimStart();
+    const raw = value.split(/\s+["']/)[0].trimEnd();
+    if (raw) yield { column: end - value.length, raw };
+    i = end;
+  }
+}
+
+function normalizedTarget(directory, relative) {
+  return path.join(directory, relative).replace(/\/+$/, "");
+}
 
 // The resolver validates actual vault entries. Compare normalized paths before
 // touching a candidate so a decoy at shipped depth can never authorize a rewrite.
@@ -313,23 +347,21 @@ export function collectBriefLinks(text, file, destination, verify) {
   const links = [];
   const original = text.split("\n");
   let offset = 0;
-  markdownOutsideCode(text).forEach((line, index) => {
+  markdownOutsideCode(text, { stripFrontmatter: true }).forEach((line, index) => {
     const start = offset;
     offset += original[index].length + 1;
-    for (const match of line.matchAll(/!?\[[^\[\]]*\]\((\s*)([^)]+)\)/g)) {
-      const raw = match[2].split(/\s+["']/)[0].trimEnd();
-      if (/^(?:[a-z][a-z0-9+.-]*:|#)/i.test(raw)) continue;
-      const column = match.index + match[0].length - match[2].length - 1;
+    for (const { column, raw } of destinations(line)) {
+      if (/^(?:[a-z][a-z0-9+.-]+:|#)/i.test(raw)) continue;
       const entry = { line: index + 1, offset: start + column, raw };
       try {
         const decoded = decodeURIComponent(raw.split("#", 1)[0]);
         if (!decoded || /^(?:\/|[a-z]:)|[\\\x00-\x1f]/i.test(decoded) || /\p{Cc}/u.test(raw) ||
             original[index].slice(column, column + raw.length) !== raw) throw new Error("Unsafe Markdown link");
-        const target = path.join(from, decoded);
+        const target = normalizedTarget(from, decoded);
         verify(target);
-        if (target === file || path.join(to, "..", decoded) !== target) {
+        if (target === file || normalizedTarget(path.dirname(to), decoded) !== target) {
           links.push({ ...entry, severity: "warn", message: manualNote });
-        } else if (path.join(to, decoded) !== target) {
+        } else if (normalizedTarget(to, decoded) !== target) {
           links.push({ ...entry, severity: "info", message: automaticNote });
         }
       } catch {

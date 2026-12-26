@@ -155,12 +155,25 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
 
 export function briefLinks(root, file, text, destination) {
   return collectBriefLinks(text, file, destination, relative => {
-    const stat = lstatSync(safeVaultPath(root, relative));
+    const stat = lstatSync(relative === "." ? root : safeVaultPath(root, relative));
     if (!stat.isFile() && !stat.isDirectory()) throw new Error("Unsupported link target");
   });
 }
 
-function verifyPlainShipment(root, destination, written, source, original, values, fixture, checkRevision) {
+function stageShipment(root, from, to) {
+  const paths = [from, to].map(file => file.split(path.sep).join("/"));
+  const index = () => git(root, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...paths]).stdout;
+  const before = index();
+  if (before && (!/^100(?:644|755) [a-f0-9]+ 0\t/.test(before) || before.split("\t")[1] !== paths[0] + "\0")) {
+    throw new Error("Shipment index conflict");
+  }
+  return () => {
+    if (index() !== before) throw new Error("Shipment index changed");
+    if (before) git(root, ["--literal-pathspecs", "add", "--", ...paths]);
+  };
+}
+
+function verifyPlainShipment(root, destination, written, source, original, values, fixture, checkRevision, stage) {
   try {
     const file = path.relative(root, destination).split(path.sep).join("/");
     const issues = checkVault(root, {
@@ -172,6 +185,7 @@ function verifyPlainShipment(root, destination, written, source, original, value
     safeVaultPath(root, file);
     assertFileSnapshot(destination, written);
     if (lstatSync(source, { throwIfNoEntry: false })) throw new Error("Wiki source reappeared during shipment");
+    stage();
   } catch (error) {
     try {
       safeVaultPath(root, path.relative(root, source));
@@ -243,6 +257,7 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
     if (broken) throw new Error(broken.message);
   }
   const commit = !dryRun && prepareTransition(root, values, [source, destination], `wiki: ship ${changeId}`, original, fixture);
+  const stage = !dryRun && !commit && stageShipment(root, relFrom, relTo);
   const custody = verifyCustody(root, values, identity.owner, { dryRun, ship: true, checkLocal, fixture });
   if (dryRun) {
     const preview = links.map(({ line, raw }) => `line ${line}: ${raw} -> ../${raw}`);
@@ -265,7 +280,7 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
     plan();
     const written = updateAndMove(root, source, destination, original, text, checkRevision, true);
     if (commit) commit(written, checkRevision);
-    else verifyPlainShipment(root, destination, written, source, original, values, fixture, checkRevision);
+    else verifyPlainShipment(root, destination, written, source, original, values, fixture, checkRevision, stage);
   } catch (error) {
     if (!custody) throw error;
     throw new Error(`Shipment interrupted after retaining publication-pending custody at ${custody.head}. Reconcile before resuming the shipment. ${error.message}`, { cause: error });

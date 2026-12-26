@@ -456,9 +456,10 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
     }
     validateBrief(file, project, parts, data, today, staleDays, findings);
     if (parts.length === 2 && portabilityLanes.includes(parts[0])) {
-      for (const { line, message, severity } of briefLinks(root, file, text)) {
+      for (const { line, message, severity, raw } of briefLinks(root, file, text)) {
         if (severity === "info" && !options.includeAdvisories) continue;
-        if (severity === "fail" && findings.some(f => f.file === file && f.line === line && f.rule === "markdown-link")) continue;
+        if (severity === "fail" && findings.some(f => f.file === file && f.line === line &&
+            f.rule === "markdown-link" && f.message.includes(`Markdown link (${raw})`))) continue;
         findings.push({ file, line, severity, rule: "brief-portability", message });
       }
     }

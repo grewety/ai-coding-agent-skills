@@ -1353,6 +1353,67 @@ async function retainedProofCases(t) {
   }
 }
 
+async function shipmentBoundaryCases(t) {
+  const { vault } = await repoPair(t);
+  boot((await loadWiki("scaffold")).initVault, vault);
+  const { briefLinks, briefShip } = await loadWiki("wiki-briefs");
+  const { rebaseBriefLinks } = await loadWiki("wiki-markdown");
+  const { checkVault } = await loadWiki("wiki-check");
+  const project = "wiki";
+  const id = await seedExistingBrief(vault, project, "boundaries", "Boundaries");
+  const from = "projects/wiki/briefs/now/" + id + ".md";
+  const to = from.replace("/now/", "/shipped/2026-01/");
+  const original = await read(vault, from);
+  const ship = dryRun => briefShip(vault, { project, "change-id": id, date, summary: "Done", commit: "a".repeat(40) }, { dryRun });
+  const header = 'related: "[[missing-note]] [bad](missing.md)\\n[[projects/wiki/PROJECT]]"\n';
+  await write(vault, from, original.replace("---\n", "---\n" + header));
+  const findings = checkVault(vault, { removingBrief: "projects/wiki/PROJECT.md" }).filter(f => f.file === from);
+  for (const rule of ["wikilink", "markdown-link", "brief-reference"]) {
+    assert.ok(findings.some(f => f.rule === rule), rule);
+  }
+
+  for (const target of ["C:/fixture/secret.md", "D:\\fixture\\bar.md"]) {
+    await write(vault, from, original + "\n[drive](" + target + ")");
+    for (const dry of [true, false]) assert.throws(() => ship(dry), /unsafe vault/);
+    assert.ok(checkVault(vault).some(f => f.file === from && f.rule === "brief-portability" && f.severity === "fail"));
+  }
+
+  const link = "[visible](../../PROJECT.md)";
+  for (const boundary of ["- ", "1. ", "### ", "> ", "| cell | ", "cell | ", "***\n", "---\n", "___\n"]) {
+    const text = "unmatched `\n" + boundary + link + "\n" + boundary + "another `";
+    const links = briefLinks(vault, from, text, to);
+    assert.equal(links.length, 1, boundary);
+    assert.ok(rebaseBriefLinks(text, links).includes("[visible](../../../PROJECT.md)"));
+  }
+  assert.deepEqual(briefLinks(vault, from, "`one\n" + link + "\nend`", to), []);
+
+  const labels = [
+    "[root](../../../..)", "[directory](../../briefs/)", "[![img](../../icon.png)](../../PROJECT.md)",
+    "[a [b] c](../../PROJECT.md)", "[a \\] b](../../PROJECT.md)", "[not a link\\](missing.md)",
+  ].join("\n");
+  await write(vault, "projects/wiki/icon.png", "fixture");
+  const text = original.replace("---\n", '---\nrelated: "[header](../../)"\n') + "\n" + labels;
+  await write(vault, from, text);
+  gitIn(vault, "add", ".");
+  commitFixture(vault);
+  const preview = ship(true);
+  assert.equal(preview.split("\n").length, 7);
+  assert.doesNotMatch(preview, /: \.\.\/\.\.\/ -> /);
+  assert.equal(gitIn(vault, "status", "--porcelain"), "");
+  ship(false);
+  const shipped = await read(vault, to);
+  assert.ok(shipped.includes('related: "[header](../../)"'));
+  assert.ok(shipped.includes("[root](../../../../..)"));
+  assert.ok(shipped.includes("[directory](../../../briefs/)"));
+  assert.ok(shipped.includes("[![img](../../../icon.png)](../../../PROJECT.md)"));
+  assert.ok(shipped.includes("[a [b] c](../../../PROJECT.md)"));
+  assert.ok(shipped.includes("[a \\] b](../../../PROJECT.md)"));
+  assert.ok(shipped.includes("[not a link\\](missing.md)"));
+  assert.equal(gitIn(vault, "show", ":" + to), shipped.trim());
+  assert.equal(gitIn(vault, "ls-files", "--", from), "");
+  assert.equal(gitIn(vault, "diff", "--name-only"), "");
+}
+
 async function portableShipmentCases(t) {
   const { vault } = await repoPair(t);
   boot((await loadWiki("scaffold")).initVault, vault);
@@ -1371,7 +1432,7 @@ async function portableShipmentCases(t) {
     "[site](https://example.com) [other](http://example.org) [mail](mailto:a@example.com) [local](#details)",
   ].join("\n");
   const body = '\n## Details\n[project](../../PROJECT.md "Title") [train](../../TRAIN.md)\n' + protectedText;
-  await write(vault, file("later"), source.replace("---\n", '---\nsummary: "[header](missing.md)"\n') + body);
+  await write(vault, file("later"), source.replace("---\n", '---\nsummary: "[header](../../PROJECT.md)"\n') + body);
   gitIn(vault, "config", "user.name", "Test");
   gitIn(vault, "config", "user.email", "test@example.com");
   gitIn(vault, "add", ".");
@@ -1428,6 +1489,10 @@ async function portableShipmentCases(t) {
   const junction = path.join(vault, "outside");
   await symlink(outside, junction, "junction");
   try {
+    await write(vault, file("now"), original + "\n[broken](missing.md) [unsafe](../../../../outside/peer.txt)");
+    const sameLine = checkVault(vault).filter(f => f.file === file("now") && f.severity === "fail");
+    assert.deepEqual(sameLine.map(f => f.rule).sort(), ["brief-portability", "markdown-link"]);
+    assert.equal(sameLine[0].line, sameLine[1].line);
     await write(vault, file("now"), original + "\n[unsafe](../../../../outside/peer.txt)");
     for (const dry of [true, false]) assert.throws(() => ship({}, dry), /unsafe vault/);
   } finally {
@@ -1452,6 +1517,7 @@ async function portableShipmentCases(t) {
   for (const commitTransition of [false, true]) {
     assert.throws(() => ship({ commitTransition }), /change_id must/);
     assert.equal(await read(vault, file("now")), invalid);
+    assert.equal(gitIn(vault, "diff", "--cached", "--name-only"), "");
     assert.equal(await exists(path.join(vault, dest)), false);
   }
   await save(original);
@@ -1470,6 +1536,7 @@ async function portableShipmentCases(t) {
 }
 
 fixtureTest("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
+  await t.test("shipment boundaries preserve vault checks and stage tracked renames", shipmentBoundaryCases);
   await t.test("portable links survive committed moves, readiness and shipment", portableShipmentCases);
   await t.test("retained decision proof", retainedProofCases);
   await t.test("vault hooks check legacy associations without installed runtime or project digest checks", async t => {
