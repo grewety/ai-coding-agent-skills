@@ -25,7 +25,8 @@ One authorized change, one task group per worker; no GitHub writes.
 
 ## Portable core
 
-See [worker handoff](references/worker-handoff.md) for portable use and cross-family second opinions.
+Use the [portable core](references/worker-handoff.md) without Hermes or Herdr.
+The guide also covers optional cross-family second opinions.
 Charter-v1 readiness grants no freeze, approval, execution or remote writes.
 
 ## Optional runtime and review
