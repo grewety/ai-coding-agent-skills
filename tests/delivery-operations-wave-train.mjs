@@ -364,7 +364,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.39.4");
+    assert.equal(recorded?.skill_version, "1.39.5");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -775,6 +775,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       assert.equal(brief.data.track, "loop-improvement");
       assert.equal(brief.data.status, candidate.status);
       assert.equal(brief.data.gate, candidate.gate);
+      assert.equal(brief.data.scope_specs, "none");
       assert.ok(brief.body.includes(digest(log)));
     }
     recap("--write-recap");

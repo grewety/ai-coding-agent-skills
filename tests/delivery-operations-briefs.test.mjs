@@ -1167,7 +1167,11 @@ async function retainedProofCases(t) {
     "source-origin": "external-manual", "source-ref": "report", "evidence-file": path.join(recordsRoot, "input.json") }).created;
   const file = "projects/wiki/briefs/later/" + change_id + ".md";
   const outcome = { requirements: "Count", criteria: "Visible", exclusions: "Editing", effects: "none" };
-  const text = (await read(root, file)).replace("---\n", "---\nscope_paths: skills/sample\nreviewed_outcome: " +
+  const generated = await read(root, file);
+  assert.equal(parseFrontmatter(generated).data.scope_specs, "none");
+  // Model an existing signed brief from before intake declared spec scope.
+  const legacy = generated.replace(/^scope_specs: none\n/m, "");
+  const text = legacy.replace("---\n", "---\nscope_paths: skills/sample\nreviewed_outcome: " +
     JSON.stringify(outcome) + "\n");
   await write(root, file, text);
   const manualConfirmation = { source_ref: "report", evidence_sha256, body: "sample" };
@@ -1201,6 +1205,9 @@ async function retainedProofCases(t) {
   clean();
   await t.test("brief review and rubric re-review preserve signed intake admission", async t => {
     t.after(() => write(root, file, text));
+    await write(root, file, text.replace("---\n", "---\nscope_specs: none\n"));
+    assert.throws(() => inspect(), /Admission drift: review.scope_specs/);
+    await write(root, file, text);
     await reviewAdmittedBrief(root, file, inspect, clean);
   });
   await configure("ed25519");
@@ -1961,6 +1968,8 @@ async function manualSnapshotCases(t) {
     assert.throws(() => issueIntake(root, { ...manual, ...invalid, write: true }));
   }
   const created = issueIntake(root, { ...manual, write: true }).created[0];
+  const intake = await read(root, `projects/wiki/briefs/later/${created.change_id}.md`);
+  assert.equal(note(intake).data.scope_specs, "none");
   await writeFile(file, JSON.stringify({ ...input, body_sha256: digest("edited") }));
   assert.throws(() => issueIntake(root, { ...manual, write: true }), /changed/);
   await writeFile(file, JSON.stringify(input));

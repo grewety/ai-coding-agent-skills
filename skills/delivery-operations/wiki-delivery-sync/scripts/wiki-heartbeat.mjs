@@ -228,6 +228,7 @@ function laterText(item, date) {
   const fields = {
     title: `Improvement signal — ${item.kind}`, type: "brief", project: item.project, slug: item.slug,
     change_id: item.change_id, github_issue: "null", lane: "later", status: "brief", track: "loop-improvement",
+    scope_specs: "none",
     gate: item.gate, signal_key: item.signal_key, roi_metric: JSON.stringify(item.roi_metric), updated: date,
   };
   return ["---", ...Object.entries(fields).map(([key, value]) => `${key}: ${value}`), "---", "",

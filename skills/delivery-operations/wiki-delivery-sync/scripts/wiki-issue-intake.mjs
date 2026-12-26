@@ -334,7 +334,7 @@ function createBrief(root, project, url, row, status, owner, evidence, persist) 
     ...(kind === "issue" ? { github_issue: url, source_issue_sha256: row.source_issue_sha256 } :
       { intake_origin: kind === "pr" ? "github-pr" : "external-manual",
         ...(kind === "manual" && { source_ref: evidence.value.source_ref }) }),
-    lane, status, updated: todayUtc(),
+    lane, status, scope_specs: "none", updated: todayUtc(),
     ...(owner && { owner }),
     ...(status === "ready" && row.command?.track && { track: row.command.track }),
     ...(status === "ready" && row.command?.priority && { priority: row.command.priority }),
