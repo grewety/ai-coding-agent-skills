@@ -390,7 +390,10 @@ Preserve the same private directory across rotation. Keep the credential
 out of transcripts and handovers. After verifying signed settlement the
 CLI removes the private key. An interrupted or uncertain attempt requires
 owner reconciliation. Recovery accepts a private JSON file containing
-`signature` over the same outcome and recap digest with the prebound key.
+`signature` in canonical base64 over the same outcome and recap digest with
+the prebound key. This permits recovery when the claimant key and its
+anchor are lost, including older claims without a public key. An existing
+anchor must still match the original change and handover.
 
 For grant G and wave N, retain evidence under `DIR/G-wave-N/`. The launch
 JSON binds `project`, `grant_sha256`, `handover_sha256`, `wave`, `adapter`,

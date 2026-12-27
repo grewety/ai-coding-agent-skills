@@ -183,11 +183,14 @@ async function close(context, installedWiki) {
   const stem = wavePath(directory, grant, wave);
   const claim = verifiedClaim(stem + ".claim.json", grantDigest(grant), wave);
   need(claim.claim_id === values["claim-id"] && claim.handover_sha256 === context.handoverSha256);
-  const publicKey = Buffer.from(claim.settlement_public_key, "base64");
-  const file = keyFile(keys, publicKey);
-  const anchor = read(keys, file + ".json").value;
-  need(anchor.changeId === context.changeId && anchor.handoverSha256 === claim.handover_sha256);
-  if (anchor.receipt) effectiveBounds(directory, grant, claim.grant_sha256, anchor.receipt);
+  const recovery = values["recovery-signature"];
+  const publicKey = claim.settlement_public_key && Buffer.from(claim.settlement_public_key, "base64");
+  const file = publicKey && keyFile(keys, publicKey);
+  if (file && exists(file + ".json")) {
+    const anchor = read(keys, file + ".json").value;
+    need(anchor.changeId === context.changeId && anchor.handoverSha256 === claim.handover_sha256);
+    if (anchor.receipt) effectiveBounds(directory, grant, claim.grant_sha256, anchor.receipt);
+  } else need(recovery, "Missing claimant key anchor");
   verifyPrivateDirectory(stem);
   const proof = closeProof(context, claim, stem);
   const { settlement, recap } = proof;
@@ -198,18 +201,30 @@ async function close(context, installedWiki) {
     need(verifiedRecordedSettlement(prior, claim, grant) &&
       waveSettlementBytes(claim, prior).equals(waveSettlementBytes(claim, settlement)));
     verifyRecap(directory, grant, claim, prior);
-    if (exists(file)) {
-      openKey(file, publicKey);
+    if (!file) return result;
+    verifyPrivateDirectory(keys);
+    try {
+      const info = exists(file);
+      if (!info) return result;
+      if (prior.authority === "recovery") {
+        if (!info.isFile() || info.nlink !== 1 || realpathSync.native(file) !== file) return result;
+      } else openKey(file, publicKey);
       unlinkSync(file);
-      syncDirectory(keys);
+    } catch (error) {
+      // The verified operator settlement survives a key the OS cannot retire.
+      if (prior.authority === "recovery" && ["EACCES", "EPERM"].includes(error.code)) return result;
+      throw error;
     }
+    syncDirectory(keys);
     return result;
   }
   if (exists(settled)) return reconcile();
   let settlementKey, recoverySignature;
-  if (values["recovery-signature"]) {
-    recoverySignature = read(directory, values["recovery-signature"]).value.signature;
+  if (recovery) {
+    recoverySignature = read(directory, recovery).value.signature;
     need(grant.recovery_public_key && typeof recoverySignature === "string" &&
+      /^[A-Za-z0-9+/]{86}==$/.test(recoverySignature) &&
+      Buffer.from(recoverySignature, "base64").toString("base64") === recoverySignature &&
       verify(null, waveSettlementBytes(claim, settlement),
         { key: Buffer.from(grant.recovery_public_key, "base64"), type: "spki", format: "der" },
         Buffer.from(recoverySignature, "base64")), "Invalid operator recovery signature");

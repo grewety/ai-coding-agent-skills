@@ -387,7 +387,8 @@ function main([command, ...args]) {
         const auth = load("extension-authority.json");
         check(auth.friction_key === friction && auth.project === grant.project &&
           (auth.change_id === undefined || auth.change_id === changeId) &&
-          (auth.daily_hours ?? 12) <= 12 && (auth.daily_waves ?? 12) <= 12);
+          ["daily_hours", "daily_waves"].every(field => !Object.hasOwn(auth, field) ||
+            (Number.isSafeInteger(auth[field]) && auth[field] >= 1 && auth[field] <= 12)));
         return { ...auth, change_id: changeId };
       } });
   }

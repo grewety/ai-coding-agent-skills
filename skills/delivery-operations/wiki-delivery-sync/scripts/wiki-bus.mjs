@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { execFileSync } from "node:child_process";
-import { closeSync, constants, fsyncSync, lstatSync, openSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fsyncSync, lstatSync, openSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { publishBytes, readBytes, readPrivateJson, verifyPrivateDirectory } from "./record-io.mjs";
+import { parseRecordJson, publishBytes, readBytes, readPrivateJson, verifyPrivateDirectory } from "./record-io.mjs";
 import { privateFolder, requireClean, vaultState, withVaultLock } from "./wiki-vault-lock.mjs";
 import { briefNew, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
 import { generateChangeId, git, safeVaultPath, sha256Hex, validChangeId } from "./lib.mjs";
@@ -24,12 +25,12 @@ function shape(value, fields) {
 function safeText(value, limit) {
   check(typeof value === "string" && value.length <= limit && value.trim() === value &&
     /^[\p{L}\d][\p{L}\p{N} ,_-]*$/u.test(value) &&
-    !/(?:token|secret|password|credential|bearer|private[ _-]?key|gh[pousr]_|github_pat_|sk-|akia|[a-z0-9]{32})/i.test(value));
+    !/(?:token|secret|password|credential|bearer|private[ _-]?key|(?:^|[^a-z0-9])(?:gh[pousr]_|github_pat_|sk-|akia)|[a-z0-9]{32})/i.test(value));
   return value;
 }
 
 function normalize(value) {
-  return value.normalize("NFKC").toLowerCase().trim().replace(/[\s,_-]+/gu, "-");
+  return value.normalize("NFKC").toLowerCase().trim().replace(/[\s,._-]+/gu, "-");
 }
 
 function key(value) {
@@ -65,10 +66,10 @@ export function submit(incoming, input) {
   return { id, payload_sha256: envelope.payload_sha256 };
 }
 
-function verified(file) {
-  const item = load(file);
+function verified(snapshot, name) {
+  const item = parseRecordJson(snapshot);
   shape(item, "schema_version id payload payload_sha256");
-  check(item.schema_version === 1 && path.basename(file) === item.id + ".json" && typeof item.id === "string");
+  check(item.schema_version === 1 && name === item.id + ".json" && typeof item.id === "string");
   const data = payload(item.payload);
   check(data.friction_key === item.payload.friction_key && sha256Hex(JSON.stringify(data)) === item.payload_sha256);
   return item;
@@ -88,12 +89,19 @@ export function broadcast(directory, notice) {
   return notice;
 }
 
+function storedId(value) {
+  check(typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,127}$/i.test(value), "Invalid stored friction ID");
+  return normalize(value);
+}
+
 export function matchBriefs(briefs, data, retained) {
   const matches = [];
   for (const { data: brief, invalid } of briefs) {
     check(!invalid && validChangeId(brief.change_id), "Unreadable lane");
-    const keys = [brief.friction_key ?? brief.friction_id, ...retained(brief.change_id)]
-      .filter(value => value !== undefined).map(key);
+    const [intakeKey, journalKey, intakeId] = retained(brief.change_id);
+    const present = value => value !== undefined && value !== null;
+    const keys = [brief.friction_key, intakeKey, journalKey].filter(present).map(key);
+    keys.push(...[brief.friction_id, intakeId].filter(present).map(storedId));
     check(new Set(keys).size <= 1, "Conflicting friction identity");
     const aliases = [brief.slug, brief.title?.replace(/^Change Brief\s*—\s*/i, "")].filter(Boolean).map(normalize);
     check(keys.length || aliases.length, "Unidentifiable brief");
@@ -118,13 +126,24 @@ function inventory(root, project) {
     ...lane("parked"), ...lane("contributed")];
 }
 
+export function outsideVault(root, cli, paths = path) {
+  const relative = paths.relative(root, cli);
+  return relative.startsWith(".." + paths.sep) || paths.isAbsolute(relative);
+}
+
+export function extensionCredit(result) {
+  check(typeof result?.applied === "boolean" &&
+    (result.applied ? !result.capped && Boolean(result.receipt) : result.capped === true), "Invalid extension response");
+  return { status: result.applied ? "credited" : "capped", receipt: result.receipt };
+}
+
 function extension(options, changeId, friction) {
   const cli = options["feedback-cli"];
   if (!cli) return { status: "unauthorized" };
   const directory = options["records-root"];
   verifyPrivateDirectory(directory);
   check(path.isAbsolute(cli) && realpathSync.native(cli) === cli && path.basename(cli) === "feedback-loop.mjs" &&
-    path.relative(options.root, cli).startsWith(".." + path.sep), "Select trusted Supervisor CLI outside vault");
+    outsideVault(options.root, cli), "Select trusted Supervisor CLI outside vault");
   const auth = load(path.join(directory, "extension-authority.json"));
   if (!auth || auth.friction_key !== friction || auth.project !== options.project ||
       (auth.change_id !== undefined && auth.change_id !== changeId) || !auth.authorized || auth.revoked !== false ||
@@ -134,14 +153,11 @@ function extension(options, changeId, friction) {
   if (receipt) args.push("--expected-receipt", receipt);
   const result = JSON.parse(execFileSync(process.execPath, args, { timeout: 10000, encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"] }));
-  check(typeof result.applied === "boolean" && (result.capped || result.receipt), "Invalid extension response");
-  return { status: result.capped ? "capped" : "credited", receipt: result.receipt };
+  return extensionCredit(result);
 }
 
 function accept(options, item, journal) {
   const { root, project, owner } = options;
-  requireProject(root, project, "inbox-drain");
-  requireClean(root);
   const data = item.payload;
   const file = path.join(journal, sha256Hex(data.friction_key) + ".json");
   let entry = load(file);
@@ -166,11 +182,11 @@ function accept(options, item, journal) {
       verifyPrivateDirectory(records);
       const note = load(intake);
       check(note.project === project && note.change_id === id, "Retained intake mismatch");
-      stored = note.friction_key ?? note.friction_id;
+      stored = note;
     }
     const prior = load(byId(id));
     check(!prior || prior.change_id === id, "Bus journal identity mismatch");
-    return [stored, prior?.friction_key];
+    return [stored?.friction_key, prior?.friction_key, stored?.friction_id];
   });
   if (match && !entry) return { status: "duplicate", change_id: match.change_id };
   if (!entry) {
@@ -200,17 +216,46 @@ function accept(options, item, journal) {
   return { status: "committed", ...entry };
 }
 
-function finish(source, destination, result) {
-  const target = path.join(destination, path.basename(source));
+function finish(source, destination, name, result, snapshot) {
+  let target = path.join(destination, name);
+  if (result.status === "rejected" && (exists(target) || exists(target + ".receipt"))) {
+    target += "." + randomUUID();
+  }
   const receipt = target + ".receipt";
   if (!exists(receipt)) publishBytes(receipt, encode(result));
   check(readBytes(receipt, 32768).equals(encode(result)), "Conflicting bus receipt");
   syncDirectory(destination);
-  check(!exists(target), "Envelope already archived");
-  renameSync(source, target);
-  syncDirectory(destination);
+  if (snapshot) {
+    publishBytes(target, snapshot);
+    syncDirectory(destination);
+    check(snapshot.equals(readBytes(source, 32768)), "Envelope changed");
+    unlinkSync(source);
+  } else {
+    check(!exists(target));
+    renameSync(source, target);
+    syncDirectory(destination);
+  }
   syncDirectory(path.dirname(source));
-  return load(receipt);
+  return result;
+}
+
+// Remove sender access to the pathname before validation. Staged messages
+// survive interruption and never share a path with a later submission.
+function stage(incoming, pending) {
+  const files = readdirSync(pending).filter(file => filenamePattern.test(file.slice(37)));
+  for (const name of readdirSync(incoming).filter(name => filenamePattern.test(name))) {
+    const file = randomUUID() + "-" + name;
+    try { renameSync(path.join(incoming, name), path.join(pending, file)); }
+    catch (error) { if (error.code === "ENOENT") continue; throw error; }
+    files.push(file);
+  }
+  syncDirectory(pending);
+  syncDirectory(incoming);
+  return files.sort((a, b) => {
+    const left = a.slice(37);
+    const right = b.slice(37);
+    return left === right ? 0 : left < right ? -1 : 1;
+  });
 }
 
 export function drain(options) {
@@ -228,28 +273,48 @@ export function drain(options) {
   const processed = privateFolder(inbox, "processed");
   const rejected = privateFolder(inbox, "rejected");
   const journal = privateFolder(privateFolder(bus, "journal"), project);
+  const held = privateFolder(inbox, "held");
+  const pending = privateFolder(inbox, "pending");
   const results = [];
-  for (const name of readdirSync(incoming).sort().filter(name => filenamePattern.test(name))) {
-    const file = path.join(incoming, name);
-    if (!exists(file)) continue;
-    let item;
-    try {
-      check(!exists(path.join(processed, name)), "Replayed envelope id");
-      item = verified(file);
-    }
-    catch {
+  for (const staged of stage(incoming, pending)) {
+    const name = staged.slice(37);
+    const file = path.join(pending, staged);
+    const archived = path.join(processed, name);
+    const hold = () => {
+      const result = { status: "held", id: name.slice(0, -5), reason: "reconciliation-required" };
+      publishBytes(path.join(held, name + ".receipt"), encode(result), { replace: true });
+      syncDirectory(held);
+      return result;
+    };
+    const reject = () => {
       const info = lstatSync(file, { throwIfNoEntry: false });
-      if (info?.isFile() && info.nlink === 1) results.push(finish(file, rejected, { status: "rejected", reason: "invalid-envelope" }));
-      else results.push({ status: "held" });
+      if (!info) return;
+      if (!info.isFile() || info.nlink !== 1) return hold();
+      try { return finish(file, rejected, name, { status: "rejected", reason: "invalid-envelope" }); }
+      catch { if (exists(file)) return hold(); }
+    };
+    let snapshot;
+    try {
+      check(!exists(archived));
+      snapshot = readBytes(file, 32768);
+      verified(snapshot, name);
+    } catch {
+      const result = reject();
+      if (result) results.push(result);
       continue;
     }
     const result = withVaultLock(root, () => {
       if (!exists(file)) return;
-      const snapshot = readBytes(file, 32768);
-      check(encode(verified(file)).equals(encode(item)));
-      const receipt = accept(options, item, journal);
-      check(snapshot.equals(readBytes(file, 32768)), "Envelope changed");
-      return finish(file, processed, receipt);
+      if (exists(archived)) return reject();
+      requireClean(root);
+      try {
+        check(snapshot.equals(readBytes(file, 32768)), "Envelope changed");
+        const receipt = accept(options, verified(snapshot, name), journal);
+        return finish(file, processed, name, receipt, snapshot);
+      } catch {
+        requireClean(root);
+        return hold();
+      }
     });
     if (result) results.push(result);
   }

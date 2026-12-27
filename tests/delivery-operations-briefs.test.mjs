@@ -1943,7 +1943,19 @@ async function busFixture(t) {
   fs.mkdirSync(lock, { mode: 0o700 });
   fs.writeFileSync(path.join(lock, "owner.json"), JSON.stringify({ host: (await import("node:os")).hostname(),
     pid: 2147483647, created: Date.now() - 60000, started: 1, token: "a".repeat(36) }));
+  fs.mkdirSync(lock + ".recovery", { mode: 0o700 });
+  fs.copyFileSync(path.join(lock, "owner.json"), path.join(lock + ".recovery", "owner.json"));
   withVaultLock(vault, () => assert.equal(fs.existsSync(lock), true));
+  assert.equal(fs.existsSync(lock + ".recovery"), false);
+  const flush = fs.fsyncSync;
+  try {
+    fs.fsyncSync = () => { throw new Error("owner publication interrupted"); };
+    syncBuiltinESMExports();
+    assert.throws(() => withVaultLock(vault, () => assert.fail()), /owner publication interrupted/);
+  } finally {
+    fs.fsyncSync = flush;
+    syncBuiltinESMExports();
+  }
   assert.equal(fs.existsSync(lock), false);
   const invoke = (slug) => new Promise((resolve, reject) => {
     childProcess.execFile(process.execPath, [wikiCli, "brief-new", "--project", "wiki", "--root", vault,
@@ -1958,7 +1970,8 @@ async function busFixture(t) {
   await Promise.all([invoke("one"), invoke("two")]);
   assert.equal(gitIn(vault, "rev-list", "--count", first + "..HEAD"), "2");
   const initial = gitIn(vault, "rev-parse", "HEAD");
-  for (const bad of [{ ...payload, command: "ship" }, { ...payload, summary: "../etc" }, { ...payload, title: "ghp_example" }]) {
+  for (const bad of [{ ...payload, command: "ship" }, { ...payload, summary: "../etc" }, { ...payload, title: "ghp_example" },
+    { ...payload, title: "Example sk-placeholder" }]) {
     assert.throws(() => submitOne(bad), /Invalid bus data/);
   }
   fs.writeFileSync(path.join(incoming, "waiting.tmp"), "{");
@@ -1991,6 +2004,18 @@ async function busFixture(t) {
   const legacy = { change_id: exampleId, slug: "legacy", title: "Change Brief — Slow Checks" };
   const match = (data, ...retained) => matchBriefs([{ data }], normalized, () => retained);
   assert.equal(match(legacy), legacy);
+  assert.equal(match({ ...legacy, friction_id: null }).change_id, legacy.change_id);
+  const { outsideVault, extensionCredit } = await loadWiki("wiki-bus");
+  assert.ok(outsideVault("C:/fixture/vault", "D:/fixture/tools/feedback-loop.mjs", path.win32));
+  assert.ok(!outsideVault("C:/fixture/vault", "C:/fixture/vault/sub/feedback-loop.mjs", path.win32));
+  for (const result of [{ applied: false, receipt: {} }, { applied: true, capped: true, receipt: {} },
+    { applied: true }, { applied: false, capped: 1 }]) assert.throws(() => extensionCredit(result), /Invalid extension/);
+  assert.equal(match({ ...legacy, friction_id: "slow.checks" }).slug, legacy.slug);
+  assert.throws(() => match({ ...legacy, friction_id: "ci.timeout", friction_key: "other" }), /Conflicting/);
+  assert.throws(() => match({ ...legacy, friction_id: "../escape" }));
+  for (const id of ["42-slow-gate", "token-burn", "x".repeat(32)]) {
+    assert.equal(match({ ...legacy, friction_id: id }), undefined);
+  }
   assert.equal(match(legacy, "another"), undefined);
   assert.equal(match(legacy, undefined, "slow-checks"), legacy);
   assert.equal(match({ ...legacy, friction_key: "other" }), undefined);
@@ -2007,6 +2032,93 @@ async function busFixture(t) {
   save("grant.json", grant);
   options["feedback-cli"] = (await import("node:url")).fileURLToPath(new URL("feedback-loop.mjs", supervisor));
   options["records-root"] = records;
+  const intake = path.join(records, "intake/wiki");
+  fs.mkdirSync(intake, { recursive: true, mode: 0o700 });
+  const later = path.join(vault, "projects/wiki/briefs/later");
+  const ids = fs.readdirSync(later).filter(name => name.endsWith(".md")).map(name => name.slice(0, -3));
+  assert.equal(ids.length, 2);
+  const retain = (id, fields) => save("intake/wiki/" + id + ".json", { project: "wiki", change_id: id, ...fields });
+  for (const id of ids) retain(id, { friction_id: "slow.checks" });
+  const queue = (number, friction) => {
+    const name = "0".repeat(23) + String(number).padStart(3, "0");
+    const { id } = submitOne({ ...payload, friction_key: friction, title: friction });
+    const file = path.join(incoming, id + ".json");
+    const bytes = JSON.stringify({ ...JSON.parse(fs.readFileSync(file)), id: name });
+    fs.unlinkSync(file);
+    fs.writeFileSync(path.join(incoming, name + ".json"), bytes);
+    return { name: name + ".json", bytes };
+  };
+  const month = "projects/wiki/briefs/shipped/2026-01";
+  await mkdir(path.join(vault, month), { recursive: true });
+  for (const [index, friction_id] of ["ci.timeout", "42-slow-gate", "token-burn", null].entries()) {
+    const slug = "historical-" + index;
+    const change_id = exampleId.replace("pin-note", slug);
+    await write(vault, month + "/" + change_id + ".md", markdown({ body: "# Brief\n", data: {
+      type: "brief", project: "wiki", change_id, slug, friction_id, lane: "shipped", status: "shipped",
+      shipped_date: "2026-01-01", shipped_commit: initial, receipt_sha256: "none", summary: "Archived item" } }));
+  }
+  gitIn(vault, "add", month);
+  commitFixture(vault);
+  const ambiguous = queue(1, "slow-checks");
+  const accepted = queue(2, "task-runner");
+  const base = gitIn(vault, "rev-parse", "HEAD");
+  const rename = fs.renameSync;
+  const incomingFile = path.join(incoming, accepted.name);
+  try {
+    fs.renameSync = (src, dest) => {
+      rename(src, dest);
+      if (src === incomingFile) fs.writeFileSync(src, "replacement");
+    };
+    syncBuiltinESMExports();
+    assert.deepEqual(drain(options).map(row => row.status), ["held", "committed"]);
+    assert.equal(fs.readFileSync(incomingFile, "utf8"), "replacement");
+    fs.unlinkSync(incomingFile);
+  } finally {
+    fs.renameSync = rename;
+    syncBuiltinESMExports();
+  }
+  assert.equal(gitIn(vault, "rev-list", "--count", base + "..HEAD"), "1");
+  assert.ok(fs.existsSync(path.join(inbox, "held", ambiguous.name + ".receipt")));
+  assert.ok(!fs.existsSync(path.join(records, "wave-train-extensions.json")));
+  retain(ids[0], { friction_key: "slow-checks", friction_id: "different" });
+  retain(ids[1], { friction_id: null });
+  assert.equal(drainOne().status, "held");
+  retain(ids[0], { friction_id: "slow.checks" });
+  assert.equal(drainOne().status, "duplicate");
+  const rejected = "0".repeat(25) + "3.json";
+  let sequence = 4;
+  for (const [name, bytes] of [[rejected, "{"], [rejected, "bad"], [accepted.name, accepted.bytes], [accepted.name, accepted.bytes]]) {
+    retain(ids[1], { friction_id: ["42-slow-gate", "token-burn", null, "ci.timeout"][sequence - 4] });
+    fs.writeFileSync(path.join(incoming, name), bytes);
+    queue(sequence, "ask-first-" + sequence++);
+    assert.deepEqual(drain(options).map(row => row.status), ["rejected", "committed"]);
+    assert.equal(fs.existsSync(path.join(incoming, name)), false);
+  }
+  assert.equal(fs.readFileSync(path.join(inbox, "rejected", rejected), "utf8"), "{");
+  assert.equal(fs.readFileSync(path.join(inbox, "processed", accepted.name), "utf8"), accepted.bytes);
+  const competing = queue(8, "disk-space");
+  const processed = path.join(inbox, "processed", competing.name);
+  const makeDir = fs.mkdirSync;
+  const previous = gitIn(vault, "rev-parse", "HEAD");
+  try {
+    fs.mkdirSync = (dir, settings) => {
+      const result = makeDir(dir, settings);
+      if (dir === lock) fs.writeFileSync(processed, "earlier evidence");
+      return result;
+    };
+    syncBuiltinESMExports();
+    assert.equal(drainOne().status, "rejected");
+  } finally {
+    fs.mkdirSync = makeDir;
+    syncBuiltinESMExports();
+  }
+  assert.equal(fs.readFileSync(processed, "utf8"), "earlier evidence");
+  assert.equal(gitIn(vault, "rev-parse", "HEAD"), previous);
+  queue(9, "risk-check");
+  fs.writeFileSync(path.join(vault, "unrelated.txt"), "preserve");
+  assert.throws(() => drain(options), /dirty primary/);
+  fs.unlinkSync(path.join(vault, "unrelated.txt"));
+  assert.equal(drainOne().status, "committed");
   for (let i = 0; i < 5; i++) {
     const friction = "slow-checks-" + i;
     const data = { ...payload, title: "Slow checks " + i, friction_key: friction };

@@ -203,7 +203,10 @@ export function readBytes(target, limit, { missing = false, ownerOnly = false } 
 
 export function readPrivateJson(file, maximum) {
   const bytes = readBytes(file, maximum, { missing: true });
-  if (!bytes) return undefined;
+  return bytes ? parseRecordJson(bytes) : undefined;
+}
+
+export function parseRecordJson(bytes) {
   const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const value = JSON.parse(source);
   const stack = [];

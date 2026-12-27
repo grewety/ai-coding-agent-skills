@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, realpathSync, renameSync, rmdirSync, unlinkSync }
 import { hostname } from "node:os";
 import path from "node:path";
 import { git, nativePathKey, sha256Hex, withLock } from "./lib.mjs";
-import { privateRecordsRoot, publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
+import { privateRecordsRoot, publishBytes, readBytes, sameNode, verifyPrivateDirectory } from "./record-io.mjs";
 
 export function privateFolder(parent, name) {
   const dir = path.join(parent, name);
@@ -70,35 +70,76 @@ function removeOwned(dir, bytes) {
   rmdirSync(dir);
 }
 
-function recover(lock) {
-  const guard = lock + ".recovery";
-  try { mkdirSync(guard, { mode: 0o700 }); }
+function createOwner(dir) {
+  const bytes = Buffer.from(JSON.stringify({ pid: process.pid, token: randomUUID(), host: hostname(),
+    started: Math.floor(Date.now() - process.uptime() * 1000), created: Date.now() }));
+  try { mkdirSync(dir, { mode: 0o700 }); }
   catch (error) { if (error.code === "EEXIST") return; throw error; }
+  const created = lstatSync(dir, { bigint: true });
   try {
-    let bytes;
-    try { bytes = readOwner(lock); }
-    catch { return; } // Acquisition or release in progress, or unverifiable.
-    if (!abandoned(bytes) || !readOwner(lock).equals(bytes)) return;
+    verifyPrivateDirectory(dir);
+    publishBytes(ownerFile(dir), bytes);
+    return bytes;
+  } catch (error) {
+    const current = lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+    if (created.isDirectory() && current?.isDirectory() && sameNode(created, current)) {
+      const owner = readBytes(ownerFile(dir), 2048, { missing: true });
+      if (owner?.equals(bytes)) unlinkSync(ownerFile(dir));
+      if (!owner || owner.equals(bytes)) rmdirSync(dir);
+    }
+    throw error;
+  }
+}
+
+// Publish a populated guard in one rename. A crash before publication leaves
+// only a unique staging directory, never an ownerless shared guard.
+function recoveryGuard(guard) {
+  if (lstatSync(guard, { throwIfNoEntry: false })) return;
+  const staging = guard + "." + randomUUID();
+  const bytes = createOwner(staging);
+  if (!bytes) return;
+  try {
+    renameSync(staging, guard);
+    return bytes;
+  } catch (error) {
+    removeOwned(staging, bytes);
+    if (!["EEXIST", "ENOTEMPTY"].includes(error.code) && !lstatSync(guard, { throwIfNoEntry: false })) throw error;
+  }
+}
+
+function recover(lock, depth = 0) {
+  let bytes;
+  try { bytes = readOwner(lock); }
+  catch { return; }
+  if (!abandoned(bytes) || depth >= 8) return;
+  const guard = lock + ".recovery";
+  const token = recoveryGuard(guard);
+  if (!token) return recover(guard, depth + 1);
+  try {
+    let current;
+    try { current = readOwner(lock); }
+    catch { return; }
+    if (!current.equals(bytes) || !abandoned(current)) return;
     const quarantine = lock + "." + randomUUID();
     renameSync(lock, quarantine);
     removeOwned(quarantine, bytes);
-  } finally { rmdirSync(guard); }
+  } finally {
+    const retired = guard + "." + randomUUID();
+    if (!readOwner(guard).equals(token)) throw new Error("Recovery guard changed");
+    renameSync(guard, retired);
+    removeOwned(retired, token);
+  }
 }
 
 export function withVaultLock(root, operation) {
   const lock = path.join(vaultState(root), "vault-git.lock");
   const deadline = performance.now() + 10000;
-  for (;;) {
-    try { mkdirSync(lock, { mode: 0o700 }); break; }
-    catch (error) { if (error.code !== "EEXIST") throw error; }
+  let bytes;
+  while (!(bytes = createOwner(lock))) {
     if (performance.now() >= deadline) throw new Error("Vault Git lock busy or unverifiable");
     recover(lock);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 35 + Math.random() * 45);
   }
-  const bytes = Buffer.from(JSON.stringify({ pid: process.pid, token: randomUUID(), host: hostname(),
-    started: Math.floor(Date.now() - process.uptime() * 1000), created: Date.now() }));
-  verifyPrivateDirectory(lock);
-  publishBytes(ownerFile(lock), bytes);
   try { return withLock(root, operation); }
   finally { removeOwned(lock, bytes); }
 }

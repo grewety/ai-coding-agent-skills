@@ -992,8 +992,11 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const directory = privateFixtureDirectory(await scratch(t));
     const { vault } = await repoPair(t);
     const script = fileURLToPath(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
+    const operator = generateKeyPairSync("ed25519");
+    const { waveSettlementBytes } = await loadTrain();
     const grant = { schema_version: 1, grant_id: "rotate", project: "wiki", issued_at_ms: Date.now() - 1000,
-      expires_at_ms: Date.now() + 7200000, max_waves: 2, max_wall_hours: 1, pause_file: "wave-train.pause",
+      recovery_public_key: operator.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+      expires_at_ms: Date.now() + 7200000, max_waves: 3, max_wall_hours: 1, pause_file: "wave-train.pause",
       auto_promote_loop_improvements: false };
     const save = (name, value) => fs.writeFileSync(path.join(directory, name), JSON.stringify(value), { mode: 0o600 });
     save("grant.json", grant);
@@ -1101,18 +1104,50 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       shipment_count: 1, shipped_ids: [exampleId], shipment_receipts: [receipt],
       drift: { status: "complete", rationale: "No capability was changed.", evidence_sha256: digest(JSON.stringify(drift) + "\n") } };
     save("rotate-wave-2/proposed.json", proposed);
+    const recover = ["--recovery-signature", path.join(directory, "recovery.json")];
     const finish = () => launch("close-wave", ["--wave", "2", "--claim-id", second.claim_id, "--root", vault,
-      "--launch-evidence", path.join(home, "launch.json"), "--recap", path.join(home, "proposed.json")]);
+      "--launch-evidence", path.join(home, "launch.json"), "--recap", path.join(home, "proposed.json"), ...recover]);
+    const signRecovery = (claim, launch, recap) => sign(null, waveSettlementBytes(claim, { ...launch,
+      evidence_sha256: digest(JSON.stringify(launch)), recap_sha256: digest(JSON.stringify(recap)) }),
+    operator.privateKey).toString("base64");
+    const signature = signRecovery(next, native, proposed);
+    const lost = path.join(keys, (await readdir(keys)).find(name => name.endsWith(".pk8")));
+    await rm(lost);
+    await writeFile(lost + ".json", JSON.stringify({ changeId: "wrong" }));
+    await assert.rejects(finish(), /mismatch/);
+    await rm(lost + ".json");
     const before = gitIn(vault, "rev-parse", "HEAD");
     save("rotate-wave-2/" + exampleId + ".json", { ...review, review: { ...review.review, independent: false } });
     await assert.rejects(finish(), /Unverified/);
     assert.equal(gitIn(vault, "rev-parse", "HEAD"), before);
     save("rotate-wave-2/" + exampleId + ".json", review);
+    save("recovery.json", { signature: signature.slice(0, -2) });
+    await assert.rejects(finish(), /Invalid operator recovery signature/);
+    assert.equal(gitIn(vault, "rev-parse", "HEAD"), before);
+    save("recovery.json", { signature });
     await assert.rejects(finish(), /Incomplete wave audit/);
     assert.equal(await exists(home + ".settled.json"), false);
     save("rotate-wave-2/friction.json", friction);
     assert.equal((await finish()).status, "settled");
+    await writeFile(lost, "corrupt", { mode: 0o640 });
     assert.equal((await finish()).status, "settled");
+    assert.equal(await exists(lost), false);
+    save("handover.json", { grant_sha256: grantDigest(grant), planned: [exampleId], previous: 2 });
+    await launch("claim-wave");
+    const old = JSON.parse(await read(directory, "rotate-wave-3.claim.json"));
+    old.schema_version = 1;
+    delete old.settlement_public_key;
+    save("rotate-wave-3.claim.json", old);
+    const third = path.join(directory, "rotate-wave-3");
+    await mkdir(third, { mode: 0o700 });
+    const empty = { ...evidence, wave: 3, claim_id: old.claim_id, handover_sha256: old.handover_sha256 };
+    const summary = emptyRecap(old, { ...empty, evidence_sha256: digest(JSON.stringify(empty)) });
+    save("rotate-wave-3/launch.json", empty);
+    save("rotate-wave-3/proposed.json", summary);
+    save("recovery.json", { signature: signRecovery(old, empty, summary) });
+    assert.equal((await launch("close-wave", ["--wave", "3", "--claim-id", old.claim_id, "--root", vault,
+      "--launch-evidence", path.join(third, "launch.json"), "--recap", path.join(third, "proposed.json"),
+      ...recover])).status, "settled");
     assert.equal(gitIn(vault, "rev-list", "--count", before + "..HEAD"), "1");
     assert.equal(gitIn(vault, "status", "--short"), "");
     assert.deepEqual(JSON.parse(await read(folder, "recap.json")), recap);

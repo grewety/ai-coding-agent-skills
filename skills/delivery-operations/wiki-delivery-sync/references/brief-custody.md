@@ -91,6 +91,10 @@ the normalized payload in the field order above using compact UTF-8 JSON.
 The digest detects damage. It grants no trust. Wakeups are optional.
 
 Drain with the target project and its local `--owner` where required.
+Drain moves submissions into private `inbox/pending/` before validation.
+A held message stays there for retry with a sanitized receipt in `inbox/held/`.
+Reconcile its identity and journal before retrying. Other messages continue.
+Repeated rejections use distinct archive names to preserve the first evidence.
 Review rejected and processed envelopes and their receipt files in the
 corresponding inbox directories. Keep the private journal for crash recovery.
 Check Now, Next, Later, every Shipped month, Parked and Contributed. Resolve

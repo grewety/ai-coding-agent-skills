@@ -240,6 +240,15 @@ test("feedback extensions reject pauses, mismatched roots, invalid authority, al
   }
   assert.throws(() => extend({ ...input, recordsRoot: path.dirname(directory) }), /root mismatch/);
   const auth = input.readAuthority;
+  const changeId = exampleId.replace("pin-note", "feedback-slow");
+  const capped = (patch = {}) => extend({ ...input, changeId, inbox: true,
+    extendHours: patch.hours, extendWaves: patch.waves,
+    readAuthority: () => ({ ...auth(), change_id: changeId, friction_key: "slow", daily_hours: 2, ...patch }) });
+  assert.equal(capped().capped, true);
+  for (const patch of [{ reference: "" }, { friction_key: "bad!" }, { waves: 4 }, { hours: 4 },
+    { daily_waves: null }, { daily_hours: -1 }, { daily_waves: 13 }, { daily_hours: 1.5 }, { daily_waves: "2" }]) {
+    assert.throws(() => capped(patch));
+  }
   for (const patch of [{ revoked: true }, { authorized: false }, { daily_hours: 2 }, { daily_waves: 2 },
     { daily_hours: null }, { daily_waves: null }]) {
     assert.throws(() => extend({ ...input, readAuthority: () => ({ ...auth(), ...patch }) }));

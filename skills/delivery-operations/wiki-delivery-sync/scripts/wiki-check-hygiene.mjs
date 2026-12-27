@@ -12,7 +12,7 @@ const hygieneRules = [
   { rule: "appdata-path", re: /(?:^|[\\/])AppData[\\/](?:Local|LocalLow|Roaming)(?:[\\/]|$)/gim },
   { rule: "onedrive-path", re: /OneDrive[\\/]/g },
   { rule: "ipv4", re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g },
-  { rule: "secret", re: /(?:sk-|ghp_|github_pat_|AKIA|xox[baprs]-|AIza)[A-Za-z0-9_-]{8,}/g },
+  { rule: "secret", re: /(?:(?<![A-Za-z0-9])sk-|ghp_|github_pat_|AKIA|xox[baprs]-|AIza)[A-Za-z0-9_-]{8,}/g },
 ];
 const genericWindowsHome = /(?:^|[\s"'\x60(=])(?:%USERPROFILE%|\$env:USERPROFILE|\$\{(?:env:)?USERPROFILE\}|\$USERPROFILE|%HOMEDRIVE%%HOMEPATH%|[a-z]:[\\/]Users[\\/](?:%USERNAME%|\$env:USERNAME|\$\{env:USERNAME\}))$/i;
 
