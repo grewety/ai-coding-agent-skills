@@ -7,8 +7,8 @@ import { assertUnlinkedPath, atomicWrite, briefIdClaims, fileSnapshot, git, lane
 import { localWikiBindings, locateActiveBrief, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki.mjs";
 import { createOverlapCheck, lintNextBriefs } from "./wiki-overlap.mjs";
 import { ClaimRefusal, claimProjectConfigured, claimProjection, renewalDecision, runClaim } from "./wiki-claims.mjs";
-import { boundRepositoryState, readBindings } from "./scaffold.mjs";
-import { storeSettings } from "./scaffold-paths.mjs";
+import { boundRepositoryState, productStoreInventory, readBindings } from "./scaffold.mjs";
+import { readConfig, resolveStore } from "./scaffold-paths.mjs";
 import { checkoutInventory, readRuntime } from "./wiki-runtime.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
 import { portfolioBlockers, portfolioCheckouts, portfolioState, portfolioUrgency, recommendPortfolio } from "./wiki-portfolio.mjs";
@@ -247,7 +247,7 @@ function directoryPresent(root, relative) {
 }
 
 // The bound checkout establishes ownership. A Driver cannot change it by staging a stub.
-export function inspectStoreGuard(root, project, driverRoot) {
+export function inspectStoreGuard(root, project, driverRoot, listStores, head) {
   const file = safeVaultPath(root, `projects/${project}/PROJECT.md`);
   const profile = parseFrontmatter(fileSnapshot(file).bytes.toString("utf8")).data;
   const repository = projectRepository(profile, project);
@@ -261,29 +261,40 @@ export function inspectStoreGuard(root, project, driverRoot) {
     throw new Error("Unverified store guard binding");
   }
   const product = binding.repository_root;
-  const configured = storeSettings(profile, binding).externalStore;
+  const store = resolveStore(root, profile, binding, listStores);
+  const configured = store.externalStore;
   const shadow = directoryPresent(root, `projects/${project}/openspec/specs`);
+  // Planning directories can mask a pointer in normal store resolution.
+  if (!store.checkout && Object.hasOwn(readConfig(product), "store")) throw new Error("Unresolved product pointer");
   if (!configured && !shadow) return null;
-  const tracksSpecs = checkout => git(checkout, ["ls-files", "-z", "--", "openspec"]).stdout.length > 0;
-  const tracked = tracksSpecs(product);
-  if (!configured && tracked) return null;
+  const primary = productStoreInventory(product, store);
+  if (!configured && primary.conflict) return null;
   const mode = configured ? "external-store" : "shadow-store";
-  if (driverRoot && !sameNativePath(checkoutInventory(product).common, checkoutInventory(driverRoot).common)) {
-    throw new Error("Driver checkout belongs to another repository");
+  let inventory = primary;
+  if (driverRoot) {
+    if (!sameNativePath(checkoutInventory(product).common, checkoutInventory(driverRoot).common)) {
+      throw new Error("Driver checkout belongs to another repository");
+    }
+    if (head && git(driverRoot, ["rev-parse", "HEAD"]).stdout.trim() !== head) throw new Error("Driver HEAD changed");
+    const driver = resolveStore(root, profile, { ...binding, repository_root: driverRoot }, listStores);
+    if (driver.openspecStoreId !== store.openspecStoreId || driver.checkout !== store.checkout) {
+      throw new Error("Driver store pointer changed");
+    }
+    inventory = productStoreInventory(driverRoot, driver, head);
   }
-  const checkout = driverRoot ?? product;
-  const present = directoryPresent(checkout, "openspec");
-  const conflict = tracked || Boolean(driverRoot && tracksSpecs(checkout));
+  const present = inventory.stub;
+  const conflict = primary.conflict || inventory.conflict;
   const blocked = conflict || (configured && present);
   const message = conflict ? "Tracked product openspec/ conflicts with store custody." :
     present ? "Unexpected product openspec/ directory. Preserve files and verify the diff before copying." : null;
   return { project, mode, blocked, untracked: present && !conflict, message };
 }
 
-export function checkDriverStore(root, project, driverRoot, mode, head) {
+export function checkDriverStore(root, project, driverRoot, mode, head, listStores) {
   requireProject(root, project, "wave-plan");
   if (!driverRoot || !["shadow-store", "external-store"].includes(mode)) throw new Error("Missing Driver store context");
-  const guard = inspectStoreGuard(root, project, driverRoot);
+  if (typeof head !== "string" || !/^[0-9a-f]{40}$/.test(head)) throw new Error("Expected full Driver HEAD");
+  const guard = inspectStoreGuard(root, project, driverRoot, listStores, head);
   if (!guard || guard.mode !== mode || guard.blocked) throw new Error(guard?.message || "Store custody changed");
   if (git(driverRoot, ["rev-parse", "HEAD"]).stdout.trim() !== head) throw new Error("Driver HEAD changed");
   return guard;
@@ -322,11 +333,11 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
     let guard;
     if (readinessLint) {
       try {
-        guard = inspectStoreGuard(root, name);
+        guard = inspectStoreGuard(root, name, undefined, options.listStores ?? options.fixture?.listStores);
       } catch {
         guard = { project: name, mode: "unknown", blocked: true, message: "Cannot verify OpenSpec store or product directory." };
       }
-      if (guard) storeGuards.push(guard);
+      storeGuards.push(guard ?? { project: name, mode: "none", blocked: false });
       if (guard?.message) readiness.push({ project: name, type: "openspec_store", message: guard.message });
       try {
         readiness.push(...lintNextBriefs(root, name, options).map((message) => ({ project: name, message })));
@@ -517,7 +528,7 @@ function dispatchRequest(root, selection, option, options = {}) {
       return blocked("Now changed");
     }
     failure = "unverified OpenSpec store";
-    const guard = inspectStoreGuard(root, project);
+    const guard = inspectStoreGuard(root, project, undefined, options.listStores ?? options.fixture?.listStores);
     if (guard?.blocked) return blocked(guard.message);
     const mode = ids.length > 1 ? "parallel" : "sequential";
     const route = info ? " Read runbooks/supervisor-dispatch.md for local overrides." : "";

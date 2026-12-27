@@ -118,6 +118,54 @@ function fileDigest(root, name) {
   return hash(readFileSync(file));
 }
 
+// A verified pointer permits only its own config and dedicated checkout metadata.
+// Compare Git blobs with the resolved files so a replacement cannot mask a different pointer.
+export function productStoreInventory(root, store, head) {
+  const dir = safeTarget(root, "openspec");
+  const present = nodeInfo(dir);
+  if (present && !present.isDirectory()) throw new Error("Invalid product OpenSpec directory");
+  const allowed = new Map();
+  if (store.checkout) {
+    const config = nodeInfo(safeTarget(root, "openspec/config.yaml")) ? "config.yaml" : "config.yml";
+    const permit = name => {
+      const file = safeTarget(root, "openspec/" + name);
+      const info = nodeInfo(file);
+      if (!info?.isFile() || info.size > 1048576n) throw new Error("Invalid pointer metadata");
+      const source = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+      allowed.set("openspec/" + name, source);
+      return source;
+    };
+    permit(config);
+    if (store.checkout === "dedicated") {
+      permit(".local/store-checkout.yaml");
+      if (nodeInfo(safeTarget(root, "openspec/.gitignore")) && permit(".gitignore").trim() !== ".local/") {
+        throw new Error("Unexpected dedicated checkout ignore rules");
+      }
+    }
+  }
+  const unexpected = name => {
+    if (name === ".local" && store.checkout === "dedicated") {
+      return readdirSync(safeTarget(root, "openspec/.local")).some(entry => entry !== "store-checkout.yaml");
+    }
+    return !allowed.has("openspec/" + name);
+  };
+  const stub = Boolean(present && (!store.checkout || readdirSync(dir).some(unexpected)));
+  function conflict(args) {
+    const result = git(root, args);
+    if (result.status !== 0) throw new Error("Cannot verify product OpenSpec inventory");
+    return result.stdout.split("\0").filter(Boolean).some(entry => {
+      const match = /^100(?:644|755) (?:blob )?([0-9a-f]{40,64})(?: 0)?\t(.+)$/.exec(entry);
+      if (!match || !allowed.has(match[2])) return true;
+      const blob = git(root, ["cat-file", "blob", match[1]]);
+      return blob.status !== 0 || blob.stdout.replace(/\r\n/g, "\n") !== allowed.get(match[2]);
+    });
+  }
+  const indexed = conflict(["ls-files", "--stage", "-z", "--", "openspec"]);
+  if (head !== undefined && !/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid inventory revision");
+  const committed = head && conflict(["ls-tree", "-r", "-z", head, "--", "openspec"]);
+  return { stub, conflict: indexed || Boolean(committed) };
+}
+
 class BaselineConflict extends Error {}
 
 function verifyTrackedGenerations(root, files) {

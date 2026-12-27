@@ -60,9 +60,9 @@ in its own checkout before acting on any hook.
 
 ## External store dispatch
 
-For a shadow or external store, never create product `openspec/`. Keep specs in the wiki or verified external store. This restriction is subordinate to AGENTS.md and phase grants and grants no writes.
+For a shadow or external store, never create product `openspec/`. Keep specs in the wiki or verified external store. Preserve verified shared or dedicated config pointers and their checkout metadata. This restriction is subordinate to AGENTS.md and phase grants and grants no writes.
 
-Before integration, even with no Next briefs, repeat the wiki check on the verified Driver checkout at the reviewed HEAD. Call the trusted wiki runtime’s `checkDriverStore(vault, project, driverRoot, mode, reviewedHead)` export from `wiki-wave.mjs` with the dispatch mode and verified full SHA. Read any returned warning.
+Before integration, even with no Next briefs, repeat the wiki check on the verified Driver checkout at the reviewed HEAD. Call the trusted wiki runtime’s `checkDriverStore(vault, project, driverRoot, mode, reviewedHead)` export from `wiki-wave.mjs` with the dispatch mode and verified full SHA. Read any returned warning. The check compares the reviewed commit tree, index and filesystem. A staged removal cannot hide committed planning files.
 
 Hold on errors or conflict. Investigate any unexpected directory, including empty or ignored stubs. Never auto-delete product files or overwrite shadow specs without explicit diff verification and write authority.
 

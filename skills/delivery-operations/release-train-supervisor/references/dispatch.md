@@ -22,7 +22,7 @@ Use the verified selection from the card. The wiki planner can populate the requ
 
 ## Dispatch and monitor
 
-Match the fresh wave plan’s `storeGuards` entry to the selected project. Stop on a blocked or uncertain result. Pass it as `brief.storeGuard` with the project to `guardDriverPrompt` before approval, hashing or transport sizing, including for literal and private Core prompts. Keep the rendered bytes unchanged through dispatch. Follow [external store dispatch](driver-safeguards.md#external-store-dispatch) again before integration.
+Match the fresh wave plan’s `storeGuards` entry to the selected project. Require an explicit result, including `none` for an ordinary project. Stop on a missing, blocked or uncertain result. Pass it as `brief.storeGuard` with the project to `guardDriverPrompt` before approval, hashing or transport sizing, including for literal and private Core prompts. For an admitted contribution, guard the preflight projection before approving it. Transport verifies the exact guarded bytes and rejects a missing prefix. Follow [external store dispatch](driver-safeguards.md#external-store-dispatch) again before integration.
 
 
 Bind the approved change, phase, exact worktree, revision, session and request identity. Include the outcome, scope, exclusions, invariants, verification gates, evidence destination, time and spend limits and mandatory stops in the [private phase brief](cli-efficiency.md). Use only the selected qualified adapter. Read back the intended session, directory and delivered request. If delivery is uncertain, reconcile the original request before any retry.

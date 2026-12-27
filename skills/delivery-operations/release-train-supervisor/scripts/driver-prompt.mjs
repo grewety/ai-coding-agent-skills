@@ -199,9 +199,11 @@ export function reviewedPlanningPrompt(result) {
   const { requirements, criteria, exclusions, effects } = outcome;
   need(Array.isArray(scope) && scope.length && [requirements, criteria, exclusions, effects, ...scope]
     .every(value => typeof value === "string" && value.trim() && !control.test(value)), "Invalid reviewed fields");
-  return guardDriverPrompt("Prepare only the OpenSpec proposal for the reviewed outcome. No side effects are authorized.\n" +
+  const prompt = "Prepare only the OpenSpec proposal for the reviewed outcome. No side effects are authorized.\n" +
     JSON.stringify({ project, repository, change_id, requirements, criteria, exclusions, effects, scope,
-      evidence_sha256, reviewed_brief_sha256, admission_policy_sha256, decision_revision }), result);
+      evidence_sha256, reviewed_brief_sha256, admission_policy_sha256, decision_revision });
+  // Admission projects the reviewed outcome. Dispatch binds the verified store before approval.
+  return result.storeGuard || result.openspec_mode ? guardDriverPrompt(prompt, result) : prompt;
 }
 
 // Unknown-project discovery is advisory until a matching record is found.
@@ -328,19 +330,26 @@ export function verifyPlanningTransport(prompt, options = {}) {
   if (admission.hermesProfile !== undefined) args.push("--hermes-profile", admission.hermesProfile);
   const result = JSON.parse(execFileSync(process.execPath, args, { timeout: 90000, maxBuffer: recordLimit,
     windowsHide: true, input, stdio: [input ? "pipe" : "ignore", "pipe", "ignore"] }));
-  need(result.change === change && typeof result.prompt === "string" && Buffer.from(result.prompt).equals(Buffer.from(prompt)),
+  need(result.change === change && typeof result.prompt === "string" &&
+    Buffer.from(guardDriverPrompt(result.prompt, options)).equals(Buffer.from(prompt)),
     "Reviewed planning bytes differ");
 }
 
 const storeInvariant = "Subject to AGENTS.md and operator phase grants, never create an openspec/ directory inside the product repository. Keep all OpenSpec specs in the wiki or external store. This grants no writes.";
 
-function requiresStoreGuard({ project, brief, storeGuard = brief?.storeGuard, openspec_mode }) {
-  if (storeGuard) {
-    need(typeof project === "string" && storeGuard.project === project && storeGuard.blocked === false &&
-      ["shadow-store", "external-store"].includes(storeGuard.mode), "Unverified or blocked OpenSpec store guard");
+function requiresStoreGuard({ project, admission, brief, storeGuard, openspec_mode }) {
+  const selected = project ?? admission?.project;
+  const modes = [openspec_mode, brief?.openspec_mode].filter(mode => mode !== undefined);
+  for (const guard of [storeGuard, brief?.storeGuard]) {
+    if (guard === undefined) continue;
+    need(typeof selected === "string" && guard?.project === selected && guard.blocked === false,
+      "Unverified or blocked OpenSpec store guard");
+    modes.push(guard.mode);
   }
-  return Boolean(storeGuard) || [openspec_mode, brief?.openspec_mode].some(mode =>
-    mode === "external-store" || mode === "shadow-store");
+  need(selected === undefined || modes.length > 0, "Missing project OpenSpec store guard");
+  need(modes.every(mode => mode === modes[0] && ["none", "shadow-store", "external-store"].includes(mode)),
+    "Unknown or conflicting OpenSpec store guard");
+  return modes.length > 0 && modes[0] !== "none";
 }
 
 export function guardDriverPrompt(prompt, options = {}) {
@@ -350,7 +359,7 @@ export function guardDriverPrompt(prompt, options = {}) {
 }
 
 export function prepareDriverPrompt(prompt, options) {
-  prompt = guardDriverPrompt(prompt, options);
+  verifyPrompt(prompt);
   verifyPlanningTransport(prompt, options);
   if (prompt.length <= promptLimit && !/\p{Cc}/u.test(prompt)) return prompt;
   return storeDriverBrief(prompt, options).pointer;
