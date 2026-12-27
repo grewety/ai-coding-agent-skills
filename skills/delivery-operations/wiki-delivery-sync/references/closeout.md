@@ -13,17 +13,25 @@ receipt and archive checks agree.
    native dated archive. Check the adopting policy's candidate review, exact gates
    and any required lineage. Use the actual implementation integration SHA for
    `shipped_commit` and the verified UTC closure date for `shipped_date`.
-2. Compute SHA-256 of the raw bytes of the immutable receipt. Match that hash,
-   the archived receipt path and the accepted target through the project's
-   verifier. With `openspec-delivery`, use the read-only
+2. Read `merge_authority` in the project profile. For `external`, pass the
+   verified 64-character hexadecimal digest with `--receipt` and the full
+   40-character integration commit with `--shipped-commit`. An omitted receipt
+   or the value `none` fails this check. For `operator` or an omitted authority,
+   omit `--receipt` or pass `none` if project policy permits it. The shipped
+   brief then records `receipt_sha256: none`.
+   Compute SHA-256 of the raw bytes of each required or supplied immutable
+   receipt. Match that hash, the archived receipt path and the accepted target
+   through the project's verifier. With `openspec-delivery`, use the read-only
    [receipt guard](https://github.com/grewety/ai-coding-agent-skills/blob/main/skills/software-development/openspec-delivery/references/guard.md).
    Confirm change, issue, revisions and archive against the receipt. Verify
    required cleanup before recording terminal completion.
 3. Reconcile live Git and GitHub. Under the project, find the exact brief and
    target `briefs/shipped/YYYY-MM/<change_id>.md`. Verify filename and issue
    agreement, canonical confinement, no case aliases, and no competing copy
-   in any lane or month. Missing, stale or conflicting evidence stops the
-   write. Preserve unrelated briefs and history.
+   in any lane or month. Stop before writing if the integration commit is
+   missing, invalid or changed, the archive conflicts, or required receipt
+   evidence is missing. An empty, malformed or stale supplied digest also stops
+   shipment. Preserve the active brief, destination and existing history.
 
 ## Closeout commands
 
@@ -53,7 +61,7 @@ Preview with `brief-ship --dry-run`. If the shadow change directory is absent, s
    `receipt_sha256`, a short verified `summary`, and the observed stage,
    head, date and next action.
    Keep the verified evidence reference. Move to the verified month and read
-   back the exact committed target, receipt hash and all affected fields.
+   back the exact committed target, receipt value and all affected fields.
 2. On retry, verify the same immutable evidence and inspect both locations
    before writing. A matching shipped brief completes an exact replay. If an
    interruption leaves split placement or metadata, repair only the missing

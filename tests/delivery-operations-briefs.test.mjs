@@ -879,14 +879,25 @@ fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at
     assert.match(contributed.nextHint, /release-train-supervisor.*monitor upstream feedback/);
     assert.equal((await fields("contributed")).contributed_commit, "c".repeat(40));
     const ship = { ...args, date: "2026-02-01", summary: "Integrated", commit: "a".repeat(40) };
-    assert.throws(() => briefShip(vault, ship), /receipt/);
     const submitted = "projects/" + project + "/briefs/contributed/" + id + ".md";
-    await write(vault, submitted, await read(vault, submitted) + "\n[Project](../../PROJECT.md)\n");
+    const destination = submitted.replace("/contributed/", "/shipped/2026-02/");
+    const submittedText = await read(vault, submitted) + "\n[Project](../../PROJECT.md)\n";
+    await write(vault, submitted, submittedText);
     const verified = { ...ship, receipt: "d".repeat(64) };
+    for (const invalid of [
+      {}, { receipt: "none" }, { receipt: "" }, { receipt: "g".repeat(64) },
+      { commit: ship.commit.slice(0, 7), receipt: verified.receipt },
+    ]) {
+      assert.throws(() => briefShip(vault, { ...ship, ...invalid }),
+        /External shipment requires.*full integrated commit and verified receipt/);
+      assert.equal(await read(vault, submitted), submittedText);
+      assert.equal(await exists(path.join(vault, destination)), false);
+    }
     assert.match(briefShip(vault, verified, { dryRun: true }), /\.\.\/\.\.\/\.\.\/PROJECT\.md/);
     briefShip(vault, verified);
-    assert.ok((await read(vault, submitted.replace("/contributed/", "/shipped/2026-02/"))).includes("[Project](../../../PROJECT.md)"));
+    assert.ok((await read(vault, destination)).includes("[Project](../../../PROJECT.md)"));
     const shipped = await fields("shipped/2026-02");
+    assert.equal(shipped.receipt_sha256, verified.receipt);
     assert.equal(shipped.upstream_pr, url);
     assert.equal(shipped.contributed_date, undefined);
     const { publicationEvidence } = await loadWiki("wiki-publication-evidence");
@@ -1577,6 +1588,13 @@ async function portableShipmentCases(t) {
   assert.equal(await read(vault, file("now")), original);
   const dest = file("shipped/2026-01");
   assert.equal(await exists(path.join(vault, dest)), false);
+  for (const input of [{ receipt: "" }, { receipt: "g".repeat(64) }, { commit: "pending" }]) {
+    assert.throws(() => ship(input), /Invalid shipment commit or receipt/);
+    assert.equal(await read(vault, file("now")), original);
+    assert.equal(await exists(path.join(vault, dest)), false);
+  }
+  assert.throws(() => ship({ commit: undefined }), /brief-ship requires --commit/);
+  assert.match(ship({ receipt: "none" }, true), /\[dry-run\] brief-ship/);
   for (const link of ["missing.md", "../../../../../outside.md", "%2e%2e/../../../../outside.md"]) {
     const bad = original + "\n[bad](" + link + ")";
     await write(vault, file("now"), bad);
@@ -1629,6 +1647,7 @@ async function portableShipmentCases(t) {
   assert.ok(shipped.includes(protectedText));
   assert.ok(shipped.includes('summary: "Fix #42: [ready]"'));
   assert.equal(note(shipped).data.summary, values.summary);
+  assert.equal(note(shipped).data.receipt_sha256, "none");
   const { upsertField, parseFrontmatter } = await loadWiki("lib");
   const inserted = upsertField(source, "summary", "item#section");
   assert.ok(inserted.includes('summary: "item#section"'));

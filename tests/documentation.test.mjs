@@ -34,6 +34,9 @@ test("portable Driver guidance preserves custody, stream framing and safe closeo
   assert.ok(cli.includes("[Driver retirement](herdr.md#retire-finished-drivers)"));
 
   const wiki = await readFile(new URL("wiki-delivery-sync/references/closeout.md", base), "utf8");
+  assert.match(wiki, /For `external`, pass the\s+verified 64-character hexadecimal digest with `--receipt`/);
+  assert.match(wiki, /For `operator` or an omitted authority,\s+omit `--receipt` or pass `none` if project policy permits it/);
+  assert.match(wiki, /records `receipt_sha256: none`/);
   const closeout = source => {
     const section = source.split(/^## /m).find(text => /^Closeout commands\r?\n/.test(text));
     assert.ok(section, "Missing Closeout commands section");
@@ -760,7 +763,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.49\.8/);
+      assert.match(source, /1\.49\.9/);
       assert.match(source, /Supervisor is 1\.31\.5/);
     }
   }
