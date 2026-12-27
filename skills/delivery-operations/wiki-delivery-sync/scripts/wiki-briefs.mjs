@@ -78,6 +78,7 @@ export function briefNew(root, values, { fixture, mint = generateChangeId } = {}
   let text = briefTemplate(project, changeId, values.slug, title, lane, owner);
   if (lane === "contributed") {
     text = stampSubmission(text, values, contributionTarget(root, project));
+    text = upsertField(text, "next_action", "Monitor upstream PR feedback");
     text = upsertField(text, "depends_on", "none");
   }
   const commit = prepareTransition(root, values, [destination], `wiki: create ${changeId}`, null, fixture);

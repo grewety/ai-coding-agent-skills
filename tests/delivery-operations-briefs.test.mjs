@@ -701,6 +701,36 @@ fixtureTest("publication-pending custody survives transitive prerequisite regres
 
 fixtureTest("spec-only brief scopes remain comparable", t => testWaveScopes(t, openSpecReports, offlineOpenSpec));
 
+function assertFreshBrief(text, id, { project, title, slug, lane }, parseFrontmatter, started) {
+  const { data } = parseFrontmatter(text);
+  assert.deepEqual(note(text).data.prs, []);
+  const header = text.split(/^---\s*$/m)[1];
+  const contributed = lane === "contributed";
+  assert.ok([started, new Date().toISOString().slice(0, 10)].includes(data.updated));
+  const expected = {
+    type: "brief", title: "Change Brief — " + title, project, slug, change_id: id,
+    github_issue: null, scope_specs: "none", lane, status: contributed ? "contributed" : "brief",
+    stage: "brief", prs: "[]", worktree_head: null, updated: data.updated,
+    next_action: contributed ? "Monitor upstream PR feedback" : "Confirm planning authority",
+  };
+  for (const [key, value] of Object.entries(expected)) {
+    assert.equal(header.match(new RegExp("^" + key + ":", "gm"))?.length, 1, key);
+    assert.equal(data[key], value, key);
+  }
+  return data;
+}
+
+async function createCheckedBrief(vault, options) {
+  const { parseFrontmatter } = await loadWiki("lib");
+  const started = new Date().toISOString().slice(0, 10);
+  const id = run(process.execPath, [wikiCli, "brief-new", "--root", vault,
+    ...Object.entries(options).flatMap(([key, value]) => ["--" + key, value])]);
+  const text = await read(vault, `projects/${options.project}/briefs/${options.lane}/${id}.md`);
+  const data = assertFreshBrief(text, id, options, parseFrontmatter, started);
+  run(process.execPath, [path.join(path.dirname(wikiCli), "wiki-check.mjs"), "--root", vault, "--strict"]);
+  return data;
+}
+
 fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at pinned revisions", async (t) => {
   await t.test("external submissions retain identity, resume on red checks and ship only with custody", async t => {
     const { vault, root, repo } = await repoPair(t);
@@ -740,7 +770,12 @@ fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at
       { "upstream-pr": url.replace("maintainers", "team") }, { project: "wiki" }]) {
       assert.throws(() => briefNew(vault, { ...intake, ...bad }), /contributed|upstream_pr/);
     }
-    const id = briefNew(vault, intake);
+    const fresh = await createCheckedBrief(vault, intake);
+    assert.equal(fresh.upstream_pr, url);
+    assert.equal(fresh.contributed_commit, head);
+    assert.equal(fresh.contributed_date, submission["contributed-date"]);
+    assert.equal(fresh.depends_on, "none");
+    const id = fresh.change_id;
     const args = { project, "change-id": id };
     const file = lane => base + lane + "/" + id + ".md";
     const fields = async lane => parseFrontmatter(await read(vault, file(lane))).data;
@@ -2080,12 +2115,19 @@ fixtureTest("split overlap helpers retain conflict detection through the public 
   const { overlapCheck, pathsOverlap } = await loadWiki("wiki");
   boot(initVault, root);
   const ids = ["first-01arz3ndektsv4rrffq69g5fav", "second-01arz3ndektsv4rrffq69g5faw"];
+  for (const lane of ["later", "parked"]) {
+    await createCheckedBrief(root, { project: "wiki", slug: "check-" + lane, title: "Check " + lane, lane });
+  }
   for (const id of ids) await writeFile(path.join(root, "projects/wiki/briefs/now", `${id}.md`),
     `---\ntype: brief\nproject: wiki\nchange_id: ${id}\nlane: now\nscope_paths: src/shared\nscope_specs: none\n---\n\n# Brief\n`);
   assert.equal(pathsOverlap("src/shared", "src/shared/file.mjs"), true);
   assert.ok(overlapCheck(root, { project: "wiki", changeIds: ids }).conflicts.some((entry) => entry.type === "path_overlap"));
   const { briefTemplate } = await loadWiki("wiki-transition");
-  assert.match(briefTemplate("wiki", ids[0], "first", "First", "now"), /^scope_specs: none$/m);
+  const { parseFrontmatter } = await loadWiki("lib");
+  const started = new Date().toISOString().slice(0, 10);
+  const template = briefTemplate("wiki", ids[0], "first", "First", "now");
+  assertFreshBrief(template, ids[0], { project: "wiki", slug: "first", title: "First", lane: "now" }, parseFrontmatter, started);
+  assert.match(template, /^scope_specs: none$/m);
   for (const [scope, prose, conflict] of [["none", "none", false], ["none, shared", "none", true],
     ["none", "shared, none", true], ["none", "none,", false], ["none", "none by default", false],
     ["\n  - none\n  - shared", "none", true]]) {
@@ -2151,7 +2193,9 @@ async function manualSnapshotCases(t) {
   assert.deepEqual(fs.readFileSync(object), bytes);
   const relative = id => "projects/wiki/briefs/later/" + id + ".md";
   const original = await read(root, relative(second));
-  const { data } = note(original);
+  // Admission compares the wiki parser's scalar representation of the empty PR list.
+  const { parseFrontmatter } = await loadWiki("lib");
+  const { data } = parseFrontmatter(original);
   assert.equal(data.intake_origin, "external-manual");
   assert.equal(data.scope_specs, "none");
   assert.equal(data.evidence_sha256, pin);
