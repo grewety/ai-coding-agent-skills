@@ -66,7 +66,12 @@ $directory = [IO.DirectoryInfo]::new($env:SUPERVISOR_PRIVATE_DIRECTORY)
 for ($entry = $directory; $null -ne $entry; $entry = $entry.Parent) {
   if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected ancestor' }
 }
-$acl = $directory.GetAccessControl()
+$target = $directory
+if ($env:SUPERVISOR_PRIVATE_LEAF) {
+  $target = [IO.FileInfo]::new($env:SUPERVISOR_PRIVATE_LEAF)
+  if ($target.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected file' }
+}
+$acl = $target.GetAccessControl()
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $user = $identity.User.Value
 $owners = @($user, $identity.Owner.Value)
@@ -79,14 +84,15 @@ foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.Security
 }
 `;
 
-function verifyWindowsAcl(directory) {
+function verifyWindowsAcl(directory, file = "") {
   const system = process.env.SystemRoot;
   need(system && path.isAbsolute(system), "Windows system directory is unavailable");
   const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const modulePath = path.join(system, "System32", "WindowsPowerShell", "v1.0", "Modules");
   try {
     execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", windowsAcl], {
-      env: { ...process.env, PSModulePath: modulePath, SUPERVISOR_PRIVATE_DIRECTORY: directory },
+      env: { ...process.env, PSModulePath: modulePath, SUPERVISOR_PRIVATE_DIRECTORY: directory,
+        SUPERVISOR_PRIVATE_LEAF: file },
       timeout: 15000, stdio: "ignore", windowsHide: true,
     });
     return true;
@@ -160,7 +166,7 @@ function sameBytesState(a, b) {
   return sameNode(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
 
-export function readBytes(target, limit, { missing = false } = {}) {
+export function readBytes(target, limit, { missing = false, ownerOnly = false } = {}) {
   need(Number.isSafeInteger(limit) && limit >= 0, "Expected a non-negative safe integer read limit");
   const directory = recordDirectory(target);
   const file = assertContainedPath(directory, target);
@@ -168,6 +174,11 @@ export function readBytes(target, limit, { missing = false } = {}) {
   const initial = leaf(file);
   if (!initial && missing) return null;
   need(initial && initial.size <= BigInt(limit), "Missing or oversized record");
+  if (ownerOnly) {
+    const privateFile = process.platform === "win32" ? verifyWindowsAcl(directory, file) :
+      initial.uid === BigInt(process.getuid()) && (initial.mode & 0o777n) === 0o600n;
+    need(privateFile, "Unsafe claimant key permissions");
+  }
   const fd = openSync(file, constants.O_RDONLY | noFollow | nonblock);
   try {
     const opened = fstatSync(fd, statOptions);
@@ -192,7 +203,10 @@ export function readBytes(target, limit, { missing = false } = {}) {
 
 export function readPrivateJson(file, maximum) {
   const bytes = readBytes(file, maximum, { missing: true });
-  if (!bytes) return undefined;
+  return bytes ? parseRecordJson(bytes) : undefined;
+}
+
+export function parseRecordJson(bytes) {
   const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const value = JSON.parse(source);
   const stack = [];

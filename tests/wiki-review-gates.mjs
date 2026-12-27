@@ -497,6 +497,8 @@ fixtureTest("shipment refuses missing, linked, malformed or stale records and au
   gitIn(vault, "add", ".");
   commitFixture(vault);
   assert.equal(ship(...flags, "--commit"), "brief-ship ok");
+  const { vaultState } = await loadWiki("wiki-vault-lock");
+  assert.ok(!(await readdir(vaultState(vault))).includes("vault-git.lock"));
   assert.equal(gitIn(vault, "status", "--short"), "");
   assert.deepEqual(checkVault(vault), []);
   const strict = [path.join(vault, "scripts/wiki-check.mjs"), "--root", vault, "--strict"];

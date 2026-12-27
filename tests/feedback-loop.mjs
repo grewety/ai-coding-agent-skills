@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test } from "./test-shards.mjs";
 import { boot, commitFixture, digest, exampleId, gitIn, loadWiki, privateFixtureDirectory,
-  run, scratch, skills } from "./delivery-operations-fixture.mjs";
+  retainRecap, run, scratch, skills } from "./delivery-operations-fixture.mjs";
 const feedback = () => import(new URL("release-train-supervisor/scripts/feedback-loop.mjs", skills));
 const train = () => import(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
 
@@ -180,6 +180,7 @@ test("feedback CLI concurrent writers charge one authorized request once", async
   assert.equal(accepted.length, 1);
   const replay = JSON.parse((await launch()).stdout);
   assert.equal(replay.applied, false);
+  assert.equal(replay.replayed, true);
   assert.equal(replay.max_waves, 3);
   assert.equal(replay.deadline, grant.issued_at_ms + 2 * 3600000);
   const pin = path.join(directory, "retained.json");
@@ -240,6 +241,15 @@ test("feedback extensions reject pauses, mismatched roots, invalid authority, al
   }
   assert.throws(() => extend({ ...input, recordsRoot: path.dirname(directory) }), /root mismatch/);
   const auth = input.readAuthority;
+  const changeId = exampleId.replace("pin-note", "feedback-slow");
+  const capped = (patch = {}) => extend({ ...input, changeId, inbox: true,
+    extendHours: patch.hours, extendWaves: patch.waves,
+    readAuthority: () => ({ ...auth(), change_id: changeId, friction_key: "slow", daily_hours: 2, ...patch }) });
+  assert.equal(capped().capped, true);
+  for (const patch of [{ reference: "" }, { friction_key: "bad!" }, { waves: 4 }, { hours: 4 },
+    { daily_waves: null }, { daily_hours: -1 }, { daily_waves: 13 }, { daily_hours: 1.5 }, { daily_waves: "2" }]) {
+    assert.throws(() => capped(patch));
+  }
   for (const patch of [{ revoked: true }, { authorized: false }, { daily_hours: 2 }, { daily_waves: 2 },
     { daily_hours: null }, { daily_waves: null }]) {
     assert.throws(() => extend({ ...input, readAuthority: () => ({ ...auth(), ...patch }) }));
@@ -314,14 +324,23 @@ test("feedback extension keeps immutable claim identity across rotation and sign
         scope_drift: false, invariant_drift: false, security_finding: false, ci_failure: false };
       } });
     assert.equal(claim.grant_sha256, grantDigest(grant));
-    settleWave({ directory, grant, expectedReceipt, wave: n, settlementKey, settlement: { claim_id: claim.claim_id,
-      outcome: "never_launched", no_pending_launch_verified: true, evidence_sha256: digest("settlement") } });
+    const request = { directory, grant, expectedReceipt, wave: n, settlementKey, settlement: { claim_id: claim.claim_id,
+      outcome: "never_launched", no_pending_launch_verified: true, evidence_sha256: digest("settlement") } };
+    assert.throws(() => settleWave(request), /recap.json/);
+    settleWave({ ...request, settlement: retainRecap(request) });
   }
   wave(1);
   assert.throws(() => wave(2), /exhausted/);
   const { receipt } = extend(input);
   input.clock = () => start + 3600001;
   assert.throws(() => wave(2, { ...receipt, sha256: digest("wrong") }), /handover/);
+  const recap = path.join(directory, grant.grant_id + "-wave-1", "recap.json");
+  const prior = readFileSync(recap);
+  unlinkSync(recap);
+  assert.throws(() => wave(2, receipt), /recap.json/);
+  writeFileSync(recap, "{}");
+  assert.throws(() => wave(2, receipt), /recap.json/);
+  writeFileSync(recap, prior);
   wave(2, receipt);
   input.clock = () => start + 4 * 3600000;
   assert.throws(() => wave(3, receipt), /time bounds/);

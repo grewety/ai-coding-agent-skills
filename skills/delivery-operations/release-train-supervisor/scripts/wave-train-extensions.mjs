@@ -26,9 +26,20 @@ function receipt(directory, entries) {
   return { directory_sha256: hash(directory), count: entries.length, sha256: hash(encode(entries)) };
 }
 
+function validateCredit(entry) {
+  const id = entry.change_id;
+  requireValid(typeof entry.authority === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(entry.authority) &&
+    typeof id === "string" && fullId.test(id) &&
+    typeof entry.friction_key === "string" && /^[a-z][a-z0-9-]{0,119}$/.test(entry.friction_key) &&
+    id.slice(0, -27) === "feedback-" + entry.friction_key && entry.waves === 3 && entry.hours === 3 &&
+    [entry.daily_waves, entry.daily_hours].every(value => positive(value) && value <= 12),
+  "Invalid feedback credit");
+}
+
 function account(entries, grant, digest) {
   const ids = new Map();
   const totals = new Map();
+  const credited = new Set();
   let deadline = wallDeadline(grant);
   let waves = grant.max_waves;
   let previous = 0;
@@ -38,6 +49,11 @@ function account(entries, grant, digest) {
       Number.isSafeInteger(at) && at >= previous && [daily_waves, daily_hours, entry.waves, hours].every(positive) &&
       typeof project === "string" && typeof grant_id === "string" && /^[a-f0-9]{64}$/.test(grant_sha256) &&
       typeof authority === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(authority));
+    if (entry.friction_key !== undefined) {
+      validateCredit(entry);
+      requireValid(!credited.has(entry.friction_key), "Invalid feedback credit");
+      credited.add(entry.friction_key);
+    }
     previous = at;
     ids.set(id, entry);
     const date = day(at);
@@ -150,7 +166,7 @@ function checkPause(directory, grant) {
 }
 
 export function recordExtension({ directory, recordsRoot = directory, grant, changeId, readAuthority,
-  extendWaves = 3, extendHours = 3, clock = Date.now, expectedReceipt }, digest) {
+  extendWaves = 3, extendHours = 3, clock = Date.now, expectedReceipt, inbox = false }, digest) {
   requireValid(recordsRoot === directory && path.normalize(directory) === directory &&
     privateRecordsRoot(directory) === directory, "Extension root mismatch");
   const file = path.join(directory, ledger);
@@ -174,11 +190,25 @@ export function recordExtension({ directory, recordsRoot = directory, grant, cha
     const previous = state.ids.get(changeId);
     const entry = { change_id: changeId, at: previous?.at ?? now, project: grant.project,
       grant_id: grant.grant_id, grant_sha256: digest, authority: auth.reference,
+      ...(inbox && { friction_key: auth.friction_key }),
       waves: extendWaves, hours: extendHours, daily_waves: Object.hasOwn(auth, "daily_waves") ? auth.daily_waves : 12,
       daily_hours: Object.hasOwn(auth, "daily_hours") ? auth.daily_hours : 12 };
+    if (inbox) validateCredit(entry);
     if (previous) {
       requireValid(bytes(entry).equals(bytes(previous)), "Conflicting extension replay");
-      return { applied: false, receipt: receipt(directory, entries), max_waves: state.max_waves, deadline: state.deadline };
+      return { applied: false, replayed: true, receipt: receipt(directory, entries), max_waves: state.max_waves, deadline: state.deadline };
+    }
+    if (inbox) {
+      requireValid(typeof auth.friction_key === "string" && !entries.some(row => row.friction_key === auth.friction_key),
+        "Feedback key already credited");
+      requireValid(!entries.length || expectedReceipt, "Missing extension history pin");
+      const today = entries.filter(row => day(row.at) === day(now));
+      requireValid(today.every(row => row.daily_waves === entry.daily_waves && row.daily_hours === entry.daily_hours),
+        "Daily extension cap changed");
+      if (today.reduce((sum, row) => sum + row.waves, extendWaves) > entry.daily_waves ||
+          today.reduce((sum, row) => sum + row.hours, extendHours) > entry.daily_hours) {
+        return { applied: false, capped: true, receipt: before };
+      }
     }
     entries.push(entry);
     const { max_waves, deadline } = account(entries, grant, digest);

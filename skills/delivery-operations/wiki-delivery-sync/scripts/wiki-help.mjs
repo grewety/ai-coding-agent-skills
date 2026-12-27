@@ -128,6 +128,9 @@ Commands:
   adopt       Establish ownership of a forked runtime after preview
   upgrade     Preview runtime and baseline changes, or record verified provenance
   env-probe   Inspect the local host and print a Configuration Overview Report
+  inbox-submit  Publish one sanitized envelope to the target incoming directory
+  inbox-drain   Commit deduplicated Later briefs on the native target
+  broadcast-release  Publish an authorized release notice
   brief-new   Mint a new brief with a pre-allocated <slug>-<ulid> ID
   brief-claim Verify or update protected brief custody
   brief-review-hash    Print the current review digest without approving a brief
@@ -203,6 +206,12 @@ Preview initialization before writing. Existing conflicting files require reconc
 
 Preview offline. Use --replace-runtime on both steps to install verified runtime changes. Stop on conflicts and preview again after reconciliation.
 Establishing a legacy baseline requires its own preview and confirmation.`,
+  "inbox-submit": `Usage:
+  node scripts/wiki.mjs inbox-submit --incoming <absolute-dir> --input <payload.json>`,
+  "inbox-drain": `Usage:
+  node scripts/wiki.mjs inbox-drain --root <vault> --project <key> --commit [--owner <handle>] [--feedback-cli <absolute-file> --records-root <dir> --expected-receipt <file>]`,
+  "broadcast-release": `Usage:
+  node scripts/wiki.mjs broadcast-release --root <vault> --input <release.json> --commit`,
   "brief-new": `Usage:
   node scripts/wiki.mjs brief-new --project <name> --slug <slug> --title <title> --lane <later|parked|contributed> [--records-root <dir>] [--source-origin external-manual --source-ref <ref> (--evidence-file <path> | --evidence-sha256 <hex>)] [--upstream-pr URL --contributed-date YYYY-MM-DD --contributed-commit SHA] [--owner <handle>] [--commit [--message <text>]] [--root <dir>] [--json]
 
@@ -634,4 +643,23 @@ export function upsertField(text, key, value) {
   if (index < 0) lines.splice(end, 0, field);
   else lines[index] = field;
   return lines.join("\n");
+}
+
+export function memoryExample(role, url, headers) {
+  const codex = [
+    "[mcp_servers.hindsight]",
+    `url = "${url}"`,
+    'bearer_token_env_var = "HINDSIGHT_API_KEY"',
+  ];
+  if (role === "supervisor") codex.push('http_headers = { "X-Bank-Id" = "wiki-shared" }');
+  return {
+    memory_mode: "tools", auto_recall: false, auto_retain: false,
+    mcpServers: { hindsight: { url, headers } },
+    hosts: {
+      claudeCode: { mcpServers: { hindsight: { type: "http", url, headers } } },
+      antigravity: { mcpServers: { hindsight: { url, headers } } },
+      codex: codex.join("\n"),
+      hermes: { mcp_servers: { hindsight: { url, headers } } },
+    },
+  };
 }

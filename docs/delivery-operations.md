@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.16, wiki sync
-  is 1.39.13, and Supervisor is 1.31.10. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.17, wiki sync
+  is 1.39.14, and Supervisor is 1.31.11. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1207,6 +1207,20 @@ and three hours count against separate UTC limits of twelve each. Pause,
 revocation and absolute expiry still win. Use `propagate` with explicit roots
 and a trusted installed wiki CLI to preview upgrades. Dirty wikis are skipped.
 Messaging and installation each need their own authority.
+
+## Shared vault delivery
+
+Use the [target-hosted bus](../skills/delivery-operations/wiki-delivery-sync/references/brief-custody.md#target-hosted-bus-and-git-custody)
+for durable feedback. Select one private native state directory per vault.
+Senders submit sanitized JSON only. The receiver serializes Git transitions
+and checks all lanes before creating a Later brief. The extension ledger
+enforces separate authority and daily caps. Broadcasts never trigger installs.
+
+Use [native wave transactions](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#native-wave-transactions)
+to retain claimant custody across sessions. A live Supervisor verifies each
+challenge over descriptor 3. Close verifies launch and shipment evidence,
+retains the seven answers and audit, then signs the recap digest. Reconcile
+missing predecessor evidence before dispatching under the same grant.
 
 ## Wiki runtime responsibilities
 

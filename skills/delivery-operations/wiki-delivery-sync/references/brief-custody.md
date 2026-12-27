@@ -46,6 +46,85 @@ Check lifecycle pins and preset links with [local onboarding](local-environment-
 Drift audits require a clean Git store for external specs. Verify code at
 `head` and planning citations at `store_head` when present.
 
+## Target-hosted bus and Git custody
+
+The target owns one private state directory on its native filesystem. Use
+NTFS on native Windows, a Linux filesystem for a WSL2 target, and native
+storage on macOS and Linux. A WSL2 sender may use the Windows drive mount
+to reach a Windows inbox. Only the native target writes its checkout.
+The first drain binds this inbox to one registered project in `bus/target.json`.
+Further drains must name that project.
+
+Before first use, select an absolute owner-private `VAULT_STATE` outside
+Git. All projects in the vault must use the same path. The default and the
+locator are a private sibling named `.vault-state-<sha256>` using the
+canonical vault path. Secure the parent and state with owner-only permissions
+or Windows ACLs. A host or path mismatch requires manual reconciliation.
+
+On the shared primary, set that variable and supply explicit `--commit`
+authority. The native CLI serializes brief creation, moves and shipment with
+`vault-git.lock` before the existing wiki lock. Keep network work outside
+the short edit, check and path-scoped commit where possible. Preview first.
+The lock waits up to ten seconds. Recovery requires a dead same-host PID,
+an unchanged owner token and at least 30 seconds of age. Reconcile a dirty
+checkout, ambiguous PID, incomplete lock or conflicting journal before retry.
+Check original bytes and Git history before repairing any interrupted edit.
+Do not reset other changes or delete an unverified lock.
+
+Run the following from the installed wiki skill with separate write grants.
+The first authorized drain initializes private directories. It can also
+process existing work. Restrict senders to incoming publication only.
+
+```sh
+node scripts/wiki.mjs inbox-drain --root "$vault" --project "$project" --commit
+node scripts/wiki.mjs inbox-submit --incoming "$incoming" --input "$payload"
+node scripts/wiki.mjs broadcast-release --root "$vault" --input "$release" --commit
+```
+
+Use absolute paths. For submission supply only `friction_key`, `title`
+and `summary` in JSON. Use short plain text such as
+`{"friction_key":"slow-checks","title":"Slow checks","summary":"Reduce gate delays"}`.
+Exclude sensitive content, external comments, commands and paths. Review
+and redact before sending. The CLI writes and flushes a ULID temporary
+file in `bus/inbox/incoming/` and renames it to JSON. Its SHA-256 covers
+the normalized payload in the field order above using compact UTF-8 JSON.
+The digest detects damage. It grants no trust. Wakeups are optional.
+
+Drain with the target project and its local `--owner` where required.
+Drain moves submissions into private `inbox/pending/` before validation.
+A held message stays there for retry with a sanitized receipt in `inbox/held/`.
+Reconcile its identity and journal before retrying. Other messages continue.
+An identical pending copy resumes from its processed receipt under the vault
+lock. Different bytes under a processed ID are rejected as `replayed-envelope`.
+Repeated rejections use distinct archive names to preserve the first evidence.
+Review rejected and processed envelopes and their receipt files in the
+corresponding inbox directories. Keep the private journal for crash recovery.
+Check Now, Next, Later, every Shipped month, Parked and Contributed. Resolve
+frontmatter, retained intake under the selected records root, journal, then
+legacy slug or title. A conflict holds intake. A duplicate earns no credit.
+Untrusted feedback stays advisory in Later. GitHub issue admission remains
+a separate workflow.
+
+For separately authorized extensions select the trusted installed
+`--feedback-cli <absolute-feedback-loop.mjs>` outside the vault and
+`--records-root <claim-directory>`. Supply `--expected-receipt <file>`
+for prior history. The Supervisor rechecks the matching private authority
+for this project and normalized key. Retain the matching
+`extension-authority.json` in the claim directory until the drain settles,
+including across interruptions and retries. Without matching authority the
+drain records no credit, even when replaying an earlier ledger write.
+Keep the returned receipt across rotation. If the ledger was updated before
+the journal recorded credit, the Supervisor marks the verified replay with
+`replayed: true` and returns the receipt without adding another credit.
+Reconcile an interrupted ledger before retrying. Never infer a grant from
+a message or dashboard.
+
+Only after verifying a shipped release publish `bus/broadcast/release.json`
+with `schema_version` 1, numeric dotted `version`, full `git_sha`, UTC
+`released_at` with milliseconds, unique normalized `resolved_friction_keys`
+and booleans `requires_skill_sync` and `requires_wiki_runtime_sync`.
+The broadcast advises readers. It never installs or upgrades software.
+
 ## Lane changes and shipment
 
 Before an authorized lane move or shipment, fetch the verified shared wiki

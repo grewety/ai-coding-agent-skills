@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { mergeTarget, projectNames, lanes, parseFrontmatter, projectRepository, resumeLine, sameNativePath } from "./lib.mjs";
-import { starterDocuments, text } from "./wiki-help.mjs";
+import { starterDocuments, text, memoryExample } from "./wiki-help.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { boundRepository, git, mergeStoreOptions, resolveStore, nodeInfo, privateSafe, readBindingDocument, readBindings, safeTarget, sameNode, verifiedProjectBinding, verifyRoot } from "./scaffold-paths.mjs";
 
@@ -20,7 +20,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.39.13";
+const skillVersion = "1.39.14";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -69,22 +69,7 @@ export function hindsightSnippet(root, role, project) {
   for (const name of ["mcp_config.json", ".mcp.json", "config.toml", "config.yaml"]) {
     privateSafe(target, directory + "/" + name);
   }
-  const codex = [
-    "[mcp_servers.hindsight]",
-    `url = "${url}"`,
-    'bearer_token_env_var = "HINDSIGHT_API_KEY"',
-  ];
-  if (role === "supervisor") codex.push('http_headers = { "X-Bank-Id" = "wiki-shared" }');
-  return {
-    memory_mode: "tools", auto_recall: false, auto_retain: false,
-    mcpServers: { hindsight: { url, headers } },
-    hosts: {
-      claudeCode: { mcpServers: { hindsight: { type: "http", url, headers } } },
-      antigravity: { mcpServers: { hindsight: { url, headers } } },
-      codex: codex.join("\n"),
-      hermes: { mcp_servers: { hindsight: { url, headers } } },
-    },
-  };
+  return memoryExample(role, url, headers);
 }
 
 export function starterFiles() {

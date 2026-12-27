@@ -328,9 +328,10 @@ fixtureTest("grooming refuses owned briefs, contributed briefs and shared projec
 });
 
 fixtureTest("brief-reprioritize inserts missing fields before the closing header of a new brief", async t => {
-  const { vault, cli, save } = await setup(t);
+  const { vault, cli, save, git } = await setup(t);
   save();
-  const { change_id } = cli("brief-new", "--slug", "fresh", "--title", "Fresh", "--lane", "later");
+  const { change_id } = cli("brief-new", "--slug", "fresh", "--title", "Fresh", "--lane", "later", "--commit");
+  assert.equal(git("status", "--short"), "");
   const file = "projects/alpha/briefs/later/" + change_id + ".md";
   const original = await read(vault, file);
   assert.doesNotMatch(original, /^(priority|depends_on):/m);

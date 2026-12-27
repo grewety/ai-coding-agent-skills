@@ -233,6 +233,7 @@ fixtureTest("closeout walkthrough verifies receipt bytes and replays one shipped
   assert.match(closeout, /Conflicting copies or unexpected content stop/);
   const brief = note(await wiki("templates/change-brief.md"));
   brief.data.github_issue = issueUrl;
+  brief.data.friction_key = "pin-note";
   const active = "briefs/now/" + exampleId + ".md";
   const shipped = "briefs/shipped/2026-01/" + exampleId + ".md";
   await mkdir(path.dirname(path.join(project, shipped)), { recursive: true });
@@ -263,6 +264,7 @@ fixtureTest("closeout walkthrough verifies receipt bytes and replays one shipped
       assert.equal(current.data.lane, "shipped");
       assert.equal(current.data.status, "shipped");
       assert.equal(current.data.shipped_date, date);
+      assert.equal(current.data.friction_key, "pin-note");
       assert.equal(current.body, brief.body);
       return;
     }

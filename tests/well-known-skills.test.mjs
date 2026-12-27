@@ -79,8 +79,8 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.10");
-    assert.equal(supervisor.files.length, 31);
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.11");
+    assert.equal(supervisor.files.length, 35);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
       "references/cli-efficiency.md",
@@ -108,7 +108,8 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/orca-driver-adapter.mjs",
       "scripts/pr-watch-snapshot.mjs",
       "scripts/record-io.mjs",
-      "scripts/wave-train-extensions.mjs",
+      "scripts/wave-close.mjs", "scripts/wave-live.mjs", "scripts/wave-recap-proof.mjs",
+      "scripts/wave-train-extensions.mjs", "scripts/wave-train-lifecycle.mjs",
       "scripts/wave-train.mjs",
       "templates/brief-checkpoint.md",
       "templates/decision-card.md",
@@ -117,9 +118,9 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.39.13");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.39.14");
     assert.ok(Buffer.byteLength(wikiSkill) <= 18_500);
-    assert.ok(wiki.files.length <= 50);
+    assert.equal(wiki.files.length, 50);
     for (const reference of ["brief-custody.md", "wave-friction.md"]) {
       const file = path.join(wiki.name, "references", reference);
       assert.equal(await readFile(path.join(endpoint, file), "utf8"),
@@ -142,6 +143,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/scaffold.mjs", "scripts/session-rotation-adapters.mjs", "scripts/session-rotation.mjs",
       "scripts/wiki-brief-grooming.mjs",
       "scripts/wiki-briefs.mjs",
+      "scripts/wiki-bus.mjs",
       "scripts/wiki-check-hygiene.mjs",
       "scripts/wiki-check.mjs",
       "scripts/wiki-claims.mjs",
@@ -157,7 +159,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/wiki-portfolio.mjs",
       "scripts/wiki-publication-evidence.mjs",
       "scripts/wiki-review-gates.mjs", "scripts/wiki-runtime.mjs",
-      "scripts/wiki-transition.mjs",
+      "scripts/wiki-transition.mjs", "scripts/wiki-vault-lock.mjs",
       "scripts/wiki-wave-recap.mjs",
       "scripts/wiki-wave.mjs",
       "scripts/wiki.mjs",

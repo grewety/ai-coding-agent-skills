@@ -59,7 +59,7 @@ function assertUnique(root, project, id, source) {
   }
 }
 
-export function briefNew(root, values, { fixture, mint = generateChangeId } = {}) {
+export function briefNew(root, values, { fixture, feedback, mint = generateChangeId } = {}) {
   const project = requireProject(root, values.project, "brief-new");
   const lane = requireLane(values.lane, "brief-new");
   if (!["later", "parked", "contributed"].includes(lane)) throw new Error("New briefs must enter Later or Parked or Contributed");
@@ -75,7 +75,7 @@ export function briefNew(root, values, { fixture, mint = generateChangeId } = {}
   const destination = activeBriefPath(root, project, lane, changeId);
   if (existsSync(destination)) throw new Error(`Brief already exists: ${changeId}`);
   assertUnique(root, project, changeId);
-  let text = briefTemplate(project, changeId, values.slug, title, lane, owner);
+  let text = briefTemplate(project, changeId, values.slug, title, lane, owner, feedback);
   if (lane === "contributed") {
     text = stampSubmission(text, values, contributionTarget(root, project));
     text = upsertField(text, "next_action", "Monitor upstream PR feedback");
