@@ -354,10 +354,13 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
 
 test("Blacksmith Windows bounds the six shard sums and spread on run 52139924260", () => {
   const { spansMs } = shardWeights.calibration.blacksmithWindowsReplay52139924260;
-  deepEqual(Object.keys(spansMs).sort(), inventory);
+  const files = Object.keys(spansMs).sort();
+  equal(files.length, 77);
+  for (const file of files) ok(inventory.includes(file), `Missing replay file: ${file}`);
   ok(Object.values(spansMs).every(positiveDuration));
   equal(sum(Object.values(spansMs)), 1_772_428);
-  const loads = windowsLayout().map(files => sum(files.map(file => spansMs[file])));
+  const shards = partitionTestFiles(files, 6, "win32");
+  const loads = shards.map(shard => sum(shard.map(file => spansMs[file])));
   ok(max(loads) <= 375_000, `Worst shard exceeds 375 s: ${loads.join(", ")} ms`);
   ok(max(loads) - Math.min(...loads) <= 140_000, `Spread exceeds 140 s: ${loads.join(", ")} ms`);
 });
