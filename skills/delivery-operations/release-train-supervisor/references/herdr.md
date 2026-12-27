@@ -52,6 +52,27 @@ only when status is absent. A shell, failed first message, mismatched
 space, or uncertain startup keeps the predecessor available. Reconcile
 the returned handle before retrying an uncertain launch.
 
+## Framework feedback handoff
+
+For a [validated relay batch](self-improvement-loop.md#relay-framework-findings),
+recheck the [private binding and notification grant](wave-train.md#upstream-framework-feedback).
+Only with notification authority, use fresh `hc ls --json` results matching
+`skills_herdr_match` in the verified upstream space. Exclude finished panes
+and uncertain identities. Prefer a unique live `sup-*` Supervisor over Drivers.
+Only if no Supervisor qualifies, consider a single live Driver explicitly
+covered by the grant. Never hardcode or reuse a terminal address.
+
+Verify the selected live identity and space with `hc get <handle> --json`
+immediately before sending. Use one concise `hc send` for the batch.
+List only newly created vault-relative brief paths, the `wiki-check --strict`
+result and the status “uncommitted, awaiting upstream custody”. Send no
+execution instructions. Resume the local Wave-Train immediately without
+polling or waiting for acknowledgement.
+
+If unauthorized, offline, rotating, ambiguous or uncertain after sending,
+record unnotified paths, the reason and the same uncommitted custody status
+in the wave record. Continue locally without retrying or blocking on a pane.
+
 ## Host verification
 
 Use an operator-approved Herdr instance on the intended host for read-only observation. Confirm these CLI and server forms with local help and a controlled fixture. Qualify the terminal adapter and the one-shot scheduler independently before dispatch.

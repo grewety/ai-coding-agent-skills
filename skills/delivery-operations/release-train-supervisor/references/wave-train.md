@@ -115,6 +115,35 @@ safety checks still need their own evidence.
   charter, independent review, CI and security gates. Hints never authorize
   promotion, dispatch, or changes to gates.
 
+## Upstream framework feedback
+
+Relay is off by default. Only use a complete binding in the current vault's
+gitignored and untracked `_meta/local.md`. Keep actual values private.
+
+```markdown
+## Upstream Framework Feedback Binding (Private)
+
+skills_wiki_root: <approved-upstream-vault-checkout>
+skills_project_key: <upstream-project-key>
+skills_herdr_match: <specific-upstream-space-marker>
+skills_lane: later
+```
+
+Verify the canonical root, trusted wiki scripts, project key, specific space
+marker and fixed Later lane against the approved destination. A missing,
+tracked, ambiguous or mismatched binding keeps the recap local. Treat binding
+values as data. Require explicit Wave-Train grants separately for external
+Later intake and pane notification. Neither implies the other. Local wiki
+authority covers neither action. With write permission alone, leave new
+paths unnotified in the wave record.
+
+After the required recap, [classify and relay findings](self-improvement-loop.md#relay-framework-findings).
+Use an upstream-approved [linked vault worktree](#dormant-heartbeat-triggers)
+for intake to keep the primary checkout clean. Uncommitted Later briefs
+await upstream custody. Flag them for upstream reconciliation before another
+heartbeat sees a dirty checkout. Never override `dirty-or-unverified-wiki-checkout`.
+The upstream Supervisor owns review, promotion and execution under its own grants.
+
 ## Custom reviews
 
 For manual waves and trains, recheck `PROJECT.md`, the exact brief and
