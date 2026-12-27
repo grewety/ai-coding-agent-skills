@@ -438,21 +438,26 @@ export function localWikiBindings(root, inventory = checkoutInventory(root)) {
 
 export function wavePlan(root, options = {}) {
   const listStores = options.listStores ?? options.fixture?.listStores;
-  const prerequisites = assertWaveCheckouts(root, options.project, listStores, options);
-  return planWave(root, { ...options, listStores, prerequisites });
+  const warnings = [];
+  const prerequisites = assertWaveCheckouts(root, options.project, listStores, options, warnings);
+  const plan = planWave(root, { ...options, listStores, prerequisites });
+  if (warnings.length) plan.readiness = [...(plan.readiness ?? []), ...warnings];
+  return plan;
 }
 
-function assertWaveCheckouts(root, selectedProject, listStores, options) {
+function assertWaveCheckouts(root, selectedProject, listStores, options, warnings) {
   const prerequisites = new Map();
   const inventory = checkoutInventory(root);
-  const problems = primaryCheckoutProblems(inventory, "Wiki");
+  const target = selectedProject === undefined ? undefined : requireProject(root, selectedProject, "wave-plan");
+  const wave = target && !options.portfolio && !options.heartbeat ? { project: target, warnings } : undefined;
+  const problems = primaryCheckoutProblems(inventory, "Wiki", { wave });
   if (problems.length) throw new Error(problems.join("\n"));
   const local = localWikiBindings(root, inventory);
   const targets = projectNames(root).filter((project) =>
     existsSync(projectFile(root, project, "PROJECT.md")) &&
     projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project));
   const bindings = readBindings(local);
-  const selected = selectedProject ? [requireProject(root, selectedProject, "wave-plan")] : targets;
+  const selected = target ? [target] : targets;
   for (const project of selected) {
     const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
     const repo = projectRepository(profile, project);

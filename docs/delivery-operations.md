@@ -161,7 +161,7 @@ advisory evidence for the existing protected settlement procedure.
 
 ## Supervisor readiness
 
-Run `wave-plan --project <name> --readiness-lint --json` and match `storeGuards` by project. A vault `projects/<project>/openspec/specs/` directory and no tracked product `openspec/` indicate a shadow store. A registered external store or a validated product `store` pointer activates the guard independently. Shared and dedicated pointers may retain their matching `config.yaml` or `config.yml` and verified dedicated checkout metadata. Unsafe paths, unverifiable reads, conflicting ownership and configured external stubs block selection. Existing primary checkout cleanliness checks still apply.
+Run `wave-plan --project <name> --readiness-lint --json` and match `storeGuards` by project. A vault `projects/<project>/openspec/specs/` directory and no tracked product `openspec/` indicate a shadow store. A registered external store or a validated product `store` pointer activates the guard independently. Shared and dedicated pointers may retain their matching `config.yaml` or `config.yml` and verified dedicated checkout metadata. Unsafe paths, unverifiable reads, conflicting ownership and configured external stubs block selection. Both `doctor --readiness-lint` and `wave-plan --readiness-lint` check each declared `scope_specs` key against `openspec/specs/<key>/spec.md` in the verified external store, the guarded vault project or the standard product checkout. An empty capability directory or a copy in a different store cannot satisfy the declaration. Investigate uncertain ownership before selecting work.
 
 Pass the verified entry, including an explicit `none` for an ordinary project, as `brief.storeGuard` to `guardDriverPrompt` before approving and hashing the Driver prompt. Missing results stop project dispatch. Transport verifies the approved bytes without adding instructions. Keep all specs outside the product. Follow [the pre-integration check](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#external-store-dispatch) on the exact Driver checkout even with no Next briefs. Investigate inferred-store warnings, including ignored and empty directories. Preserve user files and verify the diff before any authorized copy.
 
@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.14, wiki sync
-  is 1.39.12, and Supervisor is 1.31.9. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.15, wiki sync
+  is 1.39.13, and Supervisor is 1.31.9. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -840,6 +840,14 @@ read the primary checkout's ignored bindings when the linked checkout has no
 local note. Verify the reciprocal product association for in-repo routing.
 `reconcile` and `wave-plan` report dirty primary checkouts and stale worktree
 registrations. Resolve these diagnostics before claiming or dispatching a wave.
+
+Read-only `wave-plan --project <name>` can show recommendations while another
+project has an unfinished brief move. Text and JSON report both paths relative
+to the vault in a `dirty_sibling` readiness warning, even without lint. Leave the
+sibling's edits untouched. Changes under the selected project, shared files,
+unknown owners and dirty product checkouts still block. Check both endpoints
+of a rename. Vault-wide planning and reconciliation keep full primary checks.
+These diagnostics leave `wiki-check` and transition safeguards unchanged.
 
 Use `--commit` with `brief-new`, `brief-move`, `brief-ship` or `log-new` for
 an authorized local transition. Add `--message "text"` to override the default

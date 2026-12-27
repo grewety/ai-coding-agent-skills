@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.39.12
+version: 1.39.13
 ---
 
 # Maintain a Markdown delivery wiki
@@ -53,14 +53,18 @@ online before publication. A lease never authorizes dispatch.
 
 ### Plan a Driver wave
 
-Use `doctor` and `wave-plan --readiness-lint` before claim or dispatch. Resolve [local OpenSpec prerequisites](references/local-environment-onboarding.md) first. Prompt and handover output exclude blocked projects.
+Before claim or dispatch, resolve [local prerequisites](references/local-environment-onboarding.md).
+Run `doctor` and `wave-plan` with `--readiness-lint`. Check `scope_specs` in the owning store.
+Prompts and handovers exclude blocked projects.
 
-Pass the project’s JSON `storeGuards` entry to the Driver brief. Keep shadow and external specs outside the product. Before integration run `checkDriverStore` from `scripts/wiki-wave.mjs` on the exact Driver checkout even without Next briefs. Hold on errors. Inspect warnings for empty or ignored stubs, preserve files and verify diffs before authorized copies.
+Give the Driver the project's `storeGuards` entry. Keep shadow and external specs outside the product.
+Before integration, run `checkDriverStore` from `scripts/wiki-wave.mjs` on the exact Driver checkout
+even without Next briefs. Hold on errors. Preserve empty or ignored stubs and verify diffs before authorized copies.
 
 Follow [wave selection and rotation](references/wave-friction.md#select-a-driver-wave)
-for project readiness, portfolio limits, dependency checks and overlap rules.
-Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified
-vault. Treat recommendations, prompts and handovers as advisory.
+for readiness, portfolio limits, dependencies and overlap.
+Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified vault.
+Plans, prompts and handovers are advisory.
 
 Use the [wave evidence contract](references/wave-friction.md#retained-wave-evidence) to audit and,
 with explicit write authority, record friction and Later brief candidates.
@@ -142,10 +146,9 @@ Use the [closeout procedure](references/closeout.md) only with verified integrat
 
 ## Keep checkout state available
 
-Keep the wiki primary checkout clean on `main` and select a linked checkout
-with `--root` for authorized writes. Before claiming or dispatching a wave,
-resolve dirty primary checkout or stale worktree diagnostics from `reconcile`
-and `wave-plan`.
+Keep the wiki primary clean on `main`. Use a linked `--root` for authorized writes.
+Only scoped `wave-plan` warns on sibling edits (`dirty_sibling`) and continues.
+Resolve dirty or stale checkouts reported by `reconcile` and `wave-plan` before claim or dispatch.
 
 Pass `--commit` for a local path-scoped commit with `brief-new`, `brief-move`,
 `brief-ship` or `log-new`. Provide `--shipped-commit <product-sha>` for shipping

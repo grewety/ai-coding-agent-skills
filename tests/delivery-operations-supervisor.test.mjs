@@ -2593,6 +2593,56 @@ fixtureTest("wiki log commits stay path-scoped and roll back strict validation f
   assert.equal(gitIn(primary, "status", "--porcelain"), "");
 });
 
+fixtureTest("scoped wave planning reports sibling moves and blocks shared or mixed edits", async t => {
+  const { primary, vault, repo, invoke, put, plan } = await waveFixture(t);
+  const id = await put("selected");
+  const source = "projects/wiki/briefs/later/sibling move.md";
+  const target = "projects/wiki/briefs/next/sibling move.md";
+  await write(primary, source, "pending");
+  gitIn(primary, "add", source);
+  commitFixture(primary);
+  await rename(path.join(primary, source), path.join(primary, target));
+  const scoped = () => plan("--project", "alpha");
+  const before = gitIn(primary, "status", "--porcelain");
+  const result = scoped();
+  assert.deepEqual(recommendedIds(result), [id]);
+  const warning = result.readiness.find(row => row.type === "dirty_sibling");
+  assert.deepEqual(warning.paths, [source, target]);
+  const { wavePlan } = await loadWiki("wiki");
+  const linted = wavePlan(vault, { project: "alpha", readinessLint: true, ...offlineOpenSpec(repo) });
+  assert.deepEqual(linted.readiness.find(row => row.type === "dirty_sibling"), warning);
+  assert.deepEqual(recommendedIds(linted), [id]);
+  const text = invoke("wave-plan", "--project", "alpha");
+  for (const file of warning.paths) assert.ok(text.includes(file));
+  assert.ok(!text.includes(primary));
+  assert.equal(gitIn(primary, "status", "--porcelain"), before);
+  assert.equal(await read(primary, target), "pending");
+  assert.throws(() => plan(), /Wiki primary checkout dirty.*sibling move/);
+  gitIn(primary, "add", "--all");
+  assert.deepEqual(scoped().readiness[0].paths, [source, target]);
+  const staged = gitIn(primary, "write-tree");
+  const { waveHandover } = await loadWiki("wiki-wave");
+  assert.deepEqual(waveHandover(scoped()).warnings, [warning]);
+  assert.throws(() => invoke("reconcile", "--change-id", id),
+    error => /Wiki primary checkout dirty.*sibling move/.test(error.stdout));
+  await mkdir(path.join(primary, "projects/alpha-other"));
+  await write(primary, "projects/alpha-other/unknown.md", "unknown");
+  assert.throws(scoped, /Wiki primary checkout dirty.*unknown.md/);
+  await rm(path.join(primary, "projects/alpha-other/unknown.md"));
+  await write(primary, "shared.md", "shared");
+  assert.throws(scoped, /Wiki primary checkout dirty.*shared.md/);
+  await rm(path.join(primary, "shared.md"));
+  assert.equal(gitIn(primary, "write-tree"), staged);
+  const cross = "projects/alpha/briefs/next/cross.md";
+  gitIn(primary, "mv", target, cross);
+  assert.throws(scoped, /Wiki primary checkout dirty.*projects\/alpha\/briefs\/next\/cross.md/);
+  commitFixture(primary);
+  gitIn(primary, "mv", cross, target);
+  assert.throws(scoped, /Wiki primary checkout dirty.*cross.md/);
+  await write(primary, "projects/alpha/changed.md", "target");
+  assert.throws(scoped, /Wiki primary checkout dirty.*changed.md/);
+});
+
 fixtureTest("linked wiki surfaces private runtime state and gates on both primary checkouts", async (t) => {
   const { root, vault, primary, repo, invoke, put, plan } = await waveFixture(t);
   gitIn(primary, "config", "extensions.worktreeConfig", "true");
@@ -2646,10 +2696,10 @@ fixtureTest("linked wiki surfaces private runtime state and gates on both primar
   assert.match(invoke("reconcile", "--change-id", id), /reconcile ok \(alpha trunk /);
   await write(primary, "dirty.md", "dirty wiki primary");
   assert.throws(() => plan("--project", "alpha"), /Wiki primary checkout dirty/);
-  assert.throws(() => invoke("reconcile", "--change-id", id), (error) => /Wiki primary checkout dirty/.test(error.stdout));
+  assert.throws(() => invoke("reconcile", "--change-id", id), (error) => /Wiki primary checkout dirty.*dirty.md/.test(error.stdout));
   await rm(path.join(primary, "dirty.md"));
   await write(repo, "dirty.md", "dirty product primary");
-  assert.throws(() => plan("--project", "alpha"), /alpha primary checkout dirty/);
+  assert.throws(() => plan("--project", "alpha"), /alpha primary checkout dirty.*dirty.md/);
   await rm(path.join(repo, "dirty.md"));
   await rename(linkedProduct, path.join(root, "unregistered-product"));
   assert.throws(() => plan("--project", "alpha"), /alpha stale or orphaned worktree registration/);

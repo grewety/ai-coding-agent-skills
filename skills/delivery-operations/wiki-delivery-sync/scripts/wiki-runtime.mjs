@@ -127,7 +127,44 @@ export function checkoutInventory(root, { verifySelected = true } = {}) {
   return { root, common, worktrees, ...(!verifySelected && { checkoutPaths: observed }) };
 }
 
-export function primaryCheckoutProblems({ root, common, worktrees, checkoutPaths }, label, { product = false } = {}) {
+// Porcelain v1 -z leaves names unquoted and puts the destination before the source.
+function dirtyPaths(root) {
+  const result = git(root, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status",
+    "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"]);
+  if (result.status !== 0 || result.stderr || result.stdout.includes("\uFFFD")) throw new Error("Uncertain status");
+  const entries = result.stdout.split("\0");
+  if (entries.pop() !== "") throw new Error("Truncated status");
+  const paths = new Set();
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!/^(?:[ MADRCTU]{2}|\?\?) ./s.test(entry)) throw new Error("Invalid status");
+    paths.add(entry.slice(3));
+    if (/[RC]/.test(entry.slice(0, 2))) paths.add(entries[++i]);
+  }
+  if (paths.has(undefined) || paths.has("")) throw new Error("Missing status path");
+  return [...paths].sort();
+}
+
+function siblingOnly(root, project, paths) {
+  const projects = new Set(projectNames(root));
+  if (!projects.has(project)) return false;
+  const siblings = new Set();
+  for (const file of paths) {
+    const [base, name, ...parts] = file.split("/");
+    if (base !== "projects" || !projects.has(name) || name.toLowerCase() === project.toLowerCase() ||
+        !parts.length || parts.some(part => !part || part === "." || part === ".." || part.includes("\\"))) return false;
+    siblings.add(name);
+  }
+  // An untracked directory under projects/ does not establish a sibling identity.
+  const profiles = [...siblings].map(name => `projects/${name}/PROJECT.md`);
+  const result = git(root, ["ls-tree", "-z", "HEAD", "--", ...profiles], { allowFailure: true });
+  if (result.status !== 0 || result.stderr) return false;
+  const tracked = result.stdout.split("\0");
+  return tracked.pop() === "" && tracked.length === profiles.length &&
+    tracked.every(row => /^100(644|755) blob /.test(row));
+}
+
+export function primaryCheckoutProblems({ root, common, worktrees, checkoutPaths }, label, { product = false, wave } = {}) {
   const problems = [];
   const primary = worktrees.find(({ isPrimary }) => isPrimary);
   let branch = "main";
@@ -157,12 +194,22 @@ export function primaryCheckoutProblems({ root, common, worktrees, checkoutPaths
     }
     if (worktree === primary) primaryDirty = observed?.dirty;
   }
-  if (primaryDirty) problems.push(`${label} primary checkout dirty: ${primary.path}; settle tracked and untracked changes`);
-  if (primary && !problems.length && primaryDirty === undefined) {
-    const result = git(primary.path, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status",
-      "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], { allowFailure: true });
-    if (result.status !== 0) problems.push(`${label} primary checkout status unavailable: ${primary.path}`);
-    else if (result.stdout) problems.push(`${label} primary checkout dirty: ${primary.path}; settle tracked and untracked changes`);
+  if (primary && !problems.length && primaryDirty !== false) {
+    try {
+      const paths = dirtyPaths(primary.path);
+      if (primaryDirty && !paths.length) throw new Error("Inconsistent status");
+      if (paths.length) {
+        const names = paths.map(file => JSON.stringify(file)).join(", ");
+        if (!product && wave?.project && siblingOnly(primary.path, wave.project, paths)) {
+          wave.warnings.push({ project: wave.project, type: "dirty_sibling", paths,
+            message: `Unrelated sibling edits in wiki primary checkout: ${names}` });
+        } else {
+          problems.push(`${label} primary checkout dirty: ${names}; settle tracked and untracked changes`);
+        }
+      }
+    } catch {
+      problems.push(`${label} primary checkout status unavailable`);
+    }
   }
   return problems;
 }

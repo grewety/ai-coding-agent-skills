@@ -356,7 +356,9 @@ Example:
   node scripts/wiki.mjs wave-plan --all-projects --portfolio [--max-drivers <n>] [--records-root <dir>] [--now <iso>] [--json] [--root <dir>]
 
 Plan JSON includes an advisory nextHint.
-Plan from open next briefs after verifying clean primary checkouts. The default driver limit is 3. Use --emit-prompt
+Plan from open next briefs. Vault-wide planning requires clean primary checkouts.
+With --project, read-only planning warns about unrelated sibling edits. Target,
+shared and product changes still block. The default driver limit is 3. Use --emit-prompt
 for an advisory Decision Card with verified parallel or sequential requests. Combine it with --json to include the card
 in the JSON result. Use --emit-handover for compact advisory JSON. Provide
 --project, --evidence-root and --wave-record to include audited friction hints.
