@@ -1,0 +1,299 @@
+import { spawn, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { parseRecordJson, readBytes } from "./record-io.mjs";
+import { requireValid as need } from "./pipeline-schema.mjs";
+import { hash } from "./wave-recap-proof.mjs";
+
+const windows = process.platform === "win32";
+const json = text => parseRecordJson(Buffer.from(text));
+const decoder = new TextDecoder("utf8", { fatal: true });
+
+const sensitive = /(?:password|passwd|token|secret|api[_-]?key|authorization|credential|private[_-]?key|cookie)/i;
+const assignment = /\b([\w-]+)(?:\\*["'])?[ \t]*[:=][ \t]*/g;
+const credentialKey = /(?:^|[_-])(?:password|passwd|token|secret|api[_-]?key|authorization|credentials?|private[_-]?key|cookie)$/i;
+const ordinaryValues = new Set(["omit", "include", "same-origin", "string", "number", "boolean",
+  "object", "undefined", "null", "symbol", "bigint", "function", "unknown", "any"]);
+
+function sensitiveKey(key) {
+  return credentialKey.test(key.replace(/([a-z0-9])([A-Z])/g, "$1_$2"));
+}
+
+function redactSecrets(text) {
+  const fields = /\b[\w-]*(?:password|passwd|token|secret|api[_-]?key|authorization|credentials?|private[_-]?key|cookie)(?:\\*["'])?\s*[:=]\s*[^\r\n]+/gi;
+  return text.replace(fields, "[redacted]")
+    .replace(/\b(?:bearer\s+|gh[pousr]_|github_pat_|sk-)[^\s"',}]+/gi, "[redacted]")
+    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, "[redacted]");
+}
+
+export class SecretInPatch extends Error {}
+
+function credentialLiteral(diff) {
+  for (const match of diff.matchAll(assignment)) {
+    if (!sensitiveKey(match[1])) continue;
+    const value = diff.slice(match.index + match[0].length);
+    const literal = /^\\*["'`]([^"'`\r\n]+)["'`]/.exec(value);
+    if (literal) {
+      const content = literal[1].replace(/\\+$/, "").replace(/^bearer[ \t]+/i, "");
+      if (content && !content.startsWith("${") && !ordinaryValues.has(content)) return true;
+    }
+    if (/^(?=[\w.+/=-]*\d)(?=[\w.+/=-]*[a-z])[\w.+/=-]{12,}(?=\s|$)/i.test(value)) return true;
+  }
+  for (const [, candidate] of diff.matchAll(/\bbearer[ \t]+([a-z0-9._~+/-]+)/gi)) {
+    const token = candidate.replace(/\.+$/, "");
+    if (token.length >= 20 || (token.length >= 8 && /\d/.test(token))) return true;
+  }
+  return /\bauthorization[ \t]*:[ \t]*bearer[ \t]+(?!token\b)[a-z0-9._~+/-]{8,}/i.test(diff) ||
+    /\b(?:gh[pousr]_|github_pat_|sk-)[a-z0-9._~+/-]+|-----BEGIN [^-]*PRIVATE KEY-----/i.test(diff);
+}
+
+export function checkDiff(diff) {
+  need(typeof diff === "string" && diff.length > 0, "Missing candidate diff");
+  if (credentialLiteral(diff)) throw new SecretInPatch("Sealed patch contains a suspected secret");
+  return diff;
+}
+
+export function scrub(value) {
+  if (Array.isArray(value)) return value.map(scrub);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+      [key, sensitive.test(key) ? "[redacted]" : scrub(item)]));
+  }
+  if (typeof value !== "string") return value;
+  const file = /file:\/\/[^\s"']+/gi;
+  const posix = /(?<![\w.\/-])(-[IL])?\/(?:[\w.-]+\/)*(?:home|Users|mnt|var|tmp)\/[^\s"']+/g;
+  const drive = /(?<![\w/])[a-z]:[\\/][^\s"']+/gi;
+  return redactSecrets(value).split(/(https?:\/\/[^\s"']+)/gi)
+    .map((part, index) => index % 2 ? part :
+      part.replace(file, "[path]").replace(posix, "$1[path]").replace(drive, "[path]")).join("");
+}
+
+const locations = /^(APPDATA|LOCALAPPDATA|XDG_CONFIG_HOME|OPENSPEC_DELIVERY_CONFIG_ROOT|GH_CONFIG_DIR)$/i;
+export function internalEnvironment(root) {
+  const values = Object.entries(process.env).filter(([key]) => locations.test(key));
+  return { ...Object.fromEntries(values), RECORDS_ROOT: root };
+}
+
+function terminate(child) {
+  if (!child.pid) return;
+  if (windows) {
+    execFileSync(path.join(process.env.SystemRoot, "System32", "taskkill.exe"),
+      ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, timeout: 5000, stdio: "ignore" });
+  } else {
+    try { process.kill(-child.pid, "SIGKILL"); }
+    catch (error) { if (error.code !== "ESRCH") throw error; }
+  }
+}
+
+// Only trusted bindings supply executable paths, fixed argv and extra environment.
+export async function execute(file, args, { cwd, input = "", signal, timeout, env = {}, respond } = {}) {
+  need(path.isAbsolute(file) && realpathSync.native(cwd) === cwd && args.every(x => typeof x === "string"),
+    "Unqualified command");
+  const bounded = AbortSignal.any([AbortSignal.timeout(timeout), ...(signal ? [signal] : [])]);
+  bounded.throwIfAborted();
+  const inherited = Object.entries(process.env).filter(([k]) => /^(PATH|HOME|USERPROFILE|SystemRoot|TEMP|TMP|LANG)$/i.test(k));
+  const hasInput = typeof input === "string" ? input.length > 0 : Boolean(input);
+  const child = spawn(file, args, { cwd, env: { ...Object.fromEntries(inherited), ...env },
+    windowsHide: true, detached: !windows,
+    stdio: [hasInput ? "pipe" : "ignore", "pipe", "pipe", ...(respond ? ["pipe"] : [])] });
+  let failure;
+  function stop(error) {
+    if (failure) return;
+    failure = error;
+    try { terminate(child); }
+    catch {
+      failure = new Error("Unconfirmed process tree cancellation");
+      child.kill();
+    }
+  }
+  const abort = () => stop(bounded.reason);
+  bounded.addEventListener("abort", abort, { once: true });
+  const stdout = [];
+  let size = 0;
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on("data", chunk => {
+      size += chunk.length;
+      if (size > 2097152) stop(new Error("Command output limit"));
+      else if (stream === child.stdout) stdout.push(chunk);
+    });
+    stream.on("error", stop);
+  }
+  if (respond) {
+    const pipe = child.stdio[3];
+    let frame = "", busy = false;
+    pipe.on("error", stop);
+    pipe.setEncoding("utf8").on("data", async part => {
+      try {
+        frame += part;
+        need(!busy && frame.length <= 16384, "Invalid live request");
+        if (!frame.includes("\n")) return;
+        need(frame.indexOf("\n") === frame.length - 1, "Extra live request");
+        busy = true;
+        const reply = await respond(json(frame));
+        frame = "";
+        busy = false;
+        pipe.write(JSON.stringify(reply) + "\n");
+      } catch (error) { stop(error); }
+    });
+  }
+  const closed = new Promise((resolve, reject) => child.once("error", reject).once("close", resolve));
+  if (hasInput) {
+    child.stdin.on("error", error => {
+      if (error?.code !== "EPIPE") stop(error);
+    });
+    child.stdin.end(input);
+  }
+  try {
+    const code = await closed;
+    if (failure) throw failure;
+    bounded.throwIfAborted();
+    if (code !== 0) throw Object.assign(new Error("Command failed or was interrupted"), { exitCode: code });
+    return decoder.decode(Buffer.concat(stdout));
+  } finally { bounded.removeEventListener("abort", abort); }
+}
+
+export function agyResult(raw, cwd, model) {
+  const events = raw.trimEnd().split("\n").map(json);
+  const first = events.shift(), last = events.pop();
+  const session = first.conversation_id;
+  need(session && first.event === "init" && first.init?.permission_mode === "strict" &&
+    first.init.cwd === cwd && first.init.model === model && last?.event === "result" &&
+    last.result?.conversation_id === session && last.result.status === "SUCCESS" && !last.result.error && last.result.num_turns === 1,
+  "Invalid AgY session");
+  let text = "";
+  for (const { event, step_update: step } of events) {
+    need(event === "step_update" && step?.conversation_id === session &&
+      ["agent_response", "user_input", "checkpoint"].includes(step.step_type) &&
+      ["ACTIVE", "DONE"].includes(step.state) &&
+      !["tool_name", "tool_info", "subagent_info"].some(k => k in step), "AgY tool or protocol violation");
+    if (step.step_type === "agent_response") text += step.text_delta ?? "";
+  }
+  need(text && text === last.result.response, "Incomplete AgY output");
+  return text;
+}
+
+async function boundedTurn(signal, turn) {
+  signal.throwIfAborted();
+  let abort;
+  const canceled = new Promise((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  try { return await Promise.race([turn(), canceled]); }
+  finally { signal.removeEventListener("abort", abort); }
+}
+
+async function interactive(binding, request, run) {
+  const launcher = fileURLToPath(new URL("./herdr-core-launch.mjs", import.meta.url));
+  const options = { ...request, env: binding.env };
+  const attempt = randomUUID();
+  let terminal;
+  const observe = async opts => {
+    const listing = json(await run(binding.file, ["ls", "--all", "--json"], opts));
+    const rows = Array.isArray(listing) ? listing : listing?.terminals;
+    need(Array.isArray(rows), "Invalid Core terminal listing");
+    const matches = rows.filter(row => row.labels?.attempt === attempt);
+    const row = matches[0];
+    need(matches.length === 1 && row.cwd === request.cwd && row.id && row.address &&
+      row.labels["herdr.space"] && (!terminal || (row.address === terminal.address &&
+        row.id === terminal.id && row.labels["herdr.space"] === terminal.space)), "Core ownership changed");
+    return row;
+  };
+  const cleanup = async () => {
+    const fresh = { ...options, timeout: 5000, signal: AbortSignal.timeout(5000) };
+    try {
+      const row = await observe(fresh);
+      terminal ??= { address: row.address, id: row.id, space: row.labels["herdr.space"] };
+      const current = await observe(fresh);
+      if (current.state === "live") await run(binding.file, ["kill", current.address], fresh);
+      for (;;) {
+        const final = await observe(fresh);
+        if (["finished", "exited", "failed", "killed"].includes(final.state)) return;
+        await wait(100, undefined, { signal: fresh.signal });
+      }
+    } catch (cause) {
+      throw new Error("Unconfirmed process tree cancellation", { cause });
+    }
+  };
+  const turn = fn => boundedTurn(request.signal, fn);
+  request.signal.throwIfAborted();
+  try {
+    terminal = json(await run(process.execPath, [launcher, "--runner-attempt", attempt, "--", "codex"], options));
+    need(terminal.attempt === attempt && terminal.id, "Unverified Core receipt");
+    const owner = await observe(options);
+    need(owner.state === "live" && await turn(() => binding.send(owner, request)) === true, "Core dispatch unverified");
+    for (;;) {
+      const row = await observe(options);
+      const result = await turn(() => binding.handover(row, request));
+      if (result) {
+        if (row.state === "live" && await turn(() => binding.mayRetire(row, request)) === true) await cleanup();
+        request.signal.throwIfAborted();
+        return JSON.stringify(result);
+      }
+      need(row.state === "live", "Missing Core handover");
+      await wait(500, undefined, { signal: request.signal });
+    }
+  } catch (error) {
+    if (error.message !== "Unconfirmed process tree cancellation") await cleanup();
+    throw error;
+  }
+}
+
+export function adapter(name, binding, run = execute) {
+  return {
+    async invoke(request) {
+      const signal = AbortSignal.any([...(request.signal ? [request.signal] : []), AbortSignal.timeout(request.timeout)]);
+      try { return await invokeQualified({ ...request, signal }); }
+      catch (error) {
+        if (error.message === "Unconfirmed process tree cancellation") throw error;
+        if (signal.aborted) throw signal.reason;
+        if (error.name === "TimeoutError") throw error;
+        return { ok: false, output: null, rawLog: hash(error.name), exitCode: 1 };
+      }
+    },
+  };
+
+  async function invokeQualified(request) {
+    const { cwd, promptFile, readOnly, model, effort, schema, timeout, signal } = request;
+    need(binding.qualified === true && binding.readOnly === readOnly &&
+      (!readOnly || binding.isolated === true), "Unqualified runtime or read-only isolation");
+    const env = Object.fromEntries(Object.entries(binding.env ?? {}).filter(([key]) => !locations.test(key)));
+    const options = { cwd, timeout, signal, env };
+    const prompt = promptFile ? json(decoder.decode(readBytes(promptFile, 1048576))).prompt : "";
+    let raw;
+    if (name === "shell") {
+      need(schema === "gate" && readOnly, "Invalid gate");
+      await run(binding.file, binding.argv, options);
+      raw = '{"passed":true}';
+    } else if (name === "codex") {
+      need(!readOnly, "Interactive Driver only");
+      raw = await interactive({ ...binding, env }, request, run);
+    } else if (name === "codex-app-server") {
+      const result = await boundedTurn(signal, () => binding.turn(request));
+      need(await boundedTurn(signal, () => binding.recordTelemetry(result.tokens, result.rateLimits)) === true, "Unverified telemetry");
+      raw = result.text;
+    } else if (name === "codex-direct") {
+      raw = await run(binding.file, ["exec", "--ephemeral", "--sandbox", readOnly ? "read-only" : "workspace-write",
+        "--model", model, "-c", "model_reasoning_effort=" + JSON.stringify(effort), "-"], { ...options, input: prompt });
+    } else if (name === "claude") {
+      need(readOnly, "Claude must be read-only");
+      raw = await run(binding.file, ["--print", "--model", model, "--effort", effort, "--tools", "",
+        "--setting-sources", "", "--disable-slash-commands", "--safe-mode", "--restricted",
+        "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence"],
+      { ...options, input: prompt });
+    } else {
+      need(name === "agy" && readOnly && binding.toolsDenied === true && binding.commandsDenied === true &&
+        binding.stdinVerified === true && hash(readBytes(binding.settings, 65536)) === binding.settingsDigest,
+      "Unverified AgY isolation");
+      const input = JSON.stringify({ event: "user", message: { content: prompt } }) + "\n";
+      raw = agyResult(await run(binding.file, ["--mode", "plan", "--disable-slash-commands", "--settings", binding.settings,
+        "--input-format", "stream-json", "--output-format", "stream-json", "--continue=false", "--conversation=",
+        "--model", model, "--effort", effort], { ...options, input }), cwd, model);
+    }
+    signal.throwIfAborted();
+    return { ok: true, output: raw, rawLog: hash(raw), exitCode: 0 };
+  }
+}

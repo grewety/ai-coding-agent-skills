@@ -106,7 +106,7 @@ function launchTerminal(call, placement, launch, callerId, attempt) {
 }
 
 // Use the approved working directory. Send the brief separately after startup checks.
-export function launchCoreDriver(args, { env = process.env, callerId = env.HC_TERMINAL_ID, call } = {}) {
+export function launchCoreDriver(args, { env = process.env, callerId = env.HC_TERMINAL_ID, runnerAttempt, call } = {}) {
   const override = args[0] === "--space";
   const offset = override ? 2 : 0;
   need(args.length === offset + 2 && args[offset] === "--",
@@ -127,13 +127,18 @@ export function launchCoreDriver(args, { env = process.env, callerId = env.HC_TE
     space: override ? args[1] : undefined }, get);
   // A caller lookup failure can be overridden, a lost or replaced attachment cannot.
   need(coreIdentity(call) === coreId, "Core attachment changed before launch");
-  const attempt = randomUUID();
+  const attempt = runnerAttempt ?? randomUUID();
+  need(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(attempt), "Invalid Core attempt");
   const address = launchTerminal(call, placement, launch, callerId, attempt);
   try {
     const observed = get(address);
     need(observed.first_message?.sent !== false, "Core initial message was not sent");
     verifyCoreSpace(observed, placement);
     need(observed.labels.attempt === attempt, "Core launch attempt differs");
+    if (runnerAttempt) {
+      need(observed.id, "Missing Core terminal id");
+      return { id: observed.id, address, attempt, space: placement.space };
+    }
   } catch (error) {
     throw new Error("Reconcile Core terminal " + address + " attempt=" + attempt + " before further input or retry: " + error.message);
   }
@@ -149,7 +154,9 @@ function isEntrypoint(file) {
 
 if (isEntrypoint(process.argv[1])) {
   try {
-    console.log(JSON.stringify(launchCoreDriver(process.argv.slice(2))));
+    const args = process.argv.slice(2);
+    const runnerAttempt = args[0] === "--runner-attempt" ? args.splice(0, 2)[1] : undefined;
+    console.log(JSON.stringify(launchCoreDriver(args, { runnerAttempt })));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
