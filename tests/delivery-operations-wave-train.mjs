@@ -985,6 +985,224 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
 
   const loadTrain = () => import(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
 
+  async function deterministicRunner(t) {
+    const load = name => import(new URL("release-train-supervisor/scripts/" + name + ".mjs", skills));
+    const { runTrain, observe, status } = await load("wave-train-runner");
+    const { compilePipeline } = await load("pipeline-schema");
+    const { grantDigest } = await loadTrain();
+    const { busCommand } = await loadWiki("wiki-bus");
+    const root = privateFixtureDirectory(await scratch(t));
+    const vault = await scratch(t);
+    const incoming = path.join(vault, "inbox", "incoming");
+    await mkdir(incoming, { recursive: true });
+    const grant = { schema_version: 1, project: "alpha", grant_id: "bounded", issued_at_ms: Date.now() - 1000,
+      expires_at_ms: Date.now() + 7200000, max_wall_hours: 1, max_waves: 3,
+      pause_file: "wave-train.pause", auto_promote_loop_improvements: false };
+    const step = (id, role, adapter, depends_on = []) => ({ id, role, adapter, depends_on, timeout: 5000,
+      readOnly: role !== "driver", ...(role === "gate" ? {} :
+        { model: "fixture", effort: "medium", prompt: "Review {{change}} with {{inputs}}" }) });
+    const primary = step("primary", "review", "claude");
+    const second = step("second", "review", "agy", ["primary"]);
+    const jobs = { preflight: [step("lint", "gate", "shell")], implement: [step("driver", "driver", "codex")],
+      verify_and_review: [{ parallel: [step("e2e", "gate", "shell"), primary, second] }],
+      fix: [step("correction", "driver", "codex")], integrate: [], recap: [step("retro", "recap", "claude")], relay: [] };
+    const pipeline = { schema_version: 1, project: grant.project, max_review_rounds: 2, cancel_gates_on_reject: true,
+      max_concurrent_by_stage: Object.fromEntries(Object.keys(jobs).map(key => [key, 3])),
+      stages: Object.entries(jobs).map(([name, steps]) => ({ name, steps })) };
+    assert.deepEqual(compilePipeline(pipeline), pipeline);
+    for (const edit of [{ readOnly: false }, { depends_on: ["second"] }, { prompt: "{{secret}}" },
+      { cwd: "../other" }, { timeout: 0 }, { id: "second" }]) {
+      const bad = structuredClone(pipeline);
+      Object.assign(bad.stages[2].steps[0].parallel[1], edit);
+      assert.throws(() => compilePipeline(bad));
+    }
+    assert.throws(() => compilePipeline(Buffer.from('{"schema_version":1,"schema_version":1}')), /Duplicate/);
+    const save = (file, value) => fs.writeFileSync(path.join(root, file), JSON.stringify(value), { mode: 0o600 });
+    save("grant.json", grant);
+    save("pipeline.json", pipeline);
+    const runner = fileURLToPath(new URL("release-train-supervisor/scripts/wave-train-runner.mjs", skills));
+    const preview = command => JSON.parse(run(process.execPath, [runner, command, "--records-root", root, "--json"]));
+    assert.equal(preview("dry-run").pipeline_sha256, digest(JSON.stringify(pipeline) + "\n"));
+    assert.equal(preview("status").stage, "idle");
+    assert.deepEqual((await readdir(root)).sort(), ["grant.json", "pipeline.json"]);
+    const { agyResult, adapter, scrub } = await load("agent-adapters");
+    const frame = { event: "init", conversation_id: "one", init: { cwd: vault, permission_mode: "strict", model: "fixture" } };
+    const delta = { event: "step_update", step_update: { conversation_id: "one", step_type: "agent_response",
+      state: "DONE", text_delta: "answer" } };
+    const last = { event: "result", result: { status: "SUCCESS", conversation_id: "one", num_turns: 1, response: "answer" } };
+    const parse = (...frames) => agyResult(frames.map(x => JSON.stringify(x)).join("\n"), vault, "fixture");
+    assert.equal(parse(frame, delta, last), "answer");
+    assert.throws(() => parse(frame, delta, delta, last));
+    assert.throws(() => parse(frame, { ...delta, step_update: { ...delta.step_update, tool_name: "write" } }, last));
+    assert.doesNotMatch(scrub("token=synthetic-value"), /synthetic-value/);
+    const gate = { qualified: true, readOnly: true, isolated: true, file: process.execPath, argv: ["--version"] };
+    const requestGate = { schema: "gate", readOnly: true, cwd: vault, timeout: 5000 };
+    assert.equal((await adapter("shell", gate).invoke(requestGate)).ok, true);
+    assert.equal((await adapter("shell", { ...gate, isolated: false }).invoke(requestGate)).ok, false);
+    const controller = new AbortController();
+    const slow = adapter("shell", { ...gate, argv: ["-e", "setTimeout(() => {}, 30000)"] });
+    const waiting = slow.invoke({ ...requestGate, signal: controller.signal });
+    controller.abort();
+    await assert.rejects(waiting, /abort/i);
+    let wave = 1, crash = true, pause = true, aborted = false, repairs = 0, submissions = 0, launches = 0;
+    const change = () => "wave-" + wave + "-" + exampleId;
+    const candidate = () => String(launches).repeat(40);
+    const answers = emptyRecap({}, {}).answers;
+    const live = request => ({ ...request, observed_at: Date.now(), run_state: "active", adapter: "herdr",
+      revoked: false, phase_authority: true, live_scope_verified: true, adapter_qualified: true,
+      goal_drift: false, scope_drift: false, invariant_drift: false, ci_failure: false, security_finding: false,
+      custody_verified: true, budget_available: true, native_operation_verified: true, evidence_verified: true,
+      wiki_write_authority: true, root: vault, independent: true, repair_authorized: true, incoming,
+      relay_authority: true, binding_verified: true, sanitized: true, duplicate: false });
+    const request = { operation: "claim-wave", nonce: "probe" };
+    for (const reply of [undefined, { ...live(request), observed_at: 1 }, { ...live(request), nonce: "stale" },
+      { ...live(request), security_finding: undefined }, { ...live(request), run_state: "parked" }]) {
+      await assert.rejects(observe({ root, grant, host: { observe: () => reply, adapter: "herdr" } }, request));
+    }
+    const host = { vault, incoming, project: grant.project, adapter: "herdr", observe: live,
+      grant: grantDigest(grant), pipelines: [digest(JSON.stringify(pipeline) + "\n")],
+      inspect: () => ({ intake: "local", merge_authority: "external", scope: digest("scope") }),
+      empty: () => wave === 3,
+      lane: (id, lane) => lane === "now" || { change_id: id, project: "alpha", lane, status: lane,
+        contributed_commit: candidate(), contributed_date: new Date().toISOString().slice(0, 10),
+        upstream_pr: "https://github.com/team/upstream/pull/42" },
+      command(file, args) {
+        if (file?.endsWith("pr-watch-snapshot.mjs")) return { head: candidate(), repository: "team/upstream", pr: 42,
+          state: "CLEAN", requiredChecks: [], observedAt: new Date().toISOString(), isCrossFork: true,
+          headRepository: "team/fork", baseRepository: "team/upstream", baseRefName: "main" };
+        switch (args[0]) {
+          case "doctor": return { ok: true };
+          case "wave-plan": return { project: "alpha", recommendation: wave === 3 ? { mode: "empty", briefs: [] } :
+            { mode: "sequential", briefs: [{ project: "alpha", changeId: change() }] },
+            evidence: { brief_lane: "next", briefs: [{ source: "projects/alpha/briefs/next/" + change() + ".md",
+              sha256: digest(change()) }] } };
+          case "brief-move": return {};
+          case "wave-recap": return { friction: { status: "measured" }, drift: { complete: true },
+            pitfalls_audit: { active_count: 2, needs_pruning: false }, candidates: [] };
+          case "inbox-submit":
+            submissions++;
+            return busCommand(args);
+          default: assert.fail("Unexpected command");
+        }
+      },
+      workspace: () => true, candidate: () => true, verifyCandidate: () => true, diff: () => "exact patch",
+      bind: x => x, reconcile: () => assert.fail("Unexpected replay"),
+      runtime(job, binding) {
+        return { async invoke({ signal, promptFile }) {
+          const success = output => ({ ok: true, output: JSON.stringify(output), exitCode: 0 });
+          if (job.role === "driver") {
+            if (job.id === "correction") assert.ok(aborted);
+            launches++;
+            return success({ head: candidate() });
+          }
+          if (job.id === "e2e" && launches === 1) {
+            await new Promise(resolve => {
+              if (signal.aborted) resolve();
+              else signal.addEventListener("abort", resolve, { once: true });
+            });
+            aborted = true;
+            throw signal.reason;
+          }
+          if (job.role === "gate") return success({ passed: true });
+          if (job.role === "review") {
+            if (job.id === "second") {
+              const prompt = JSON.parse(await readFile(promptFile, "utf8")).prompt;
+              assert.match(prompt, /exact patch/);
+              assert.match(prompt, /primary/);
+            }
+            if (launches === 1 && job.id === "primary") {
+              return success({ verdict: "REQUEST_CHANGES", blocking: ["Correct fixture"], minor: [] });
+            }
+            return success({ verdict: "APPROVE", blocking: [], minor: [] });
+          }
+          if (!binding.repair) return { ok: true, output: "{", exitCode: 0 };
+          repairs++;
+          return success({ seven_questions: answers, spec_drift: "No shipments for this wave.",
+            quirks: [{ classification: "framework", friction_key: "gate-" + wave, title: "Gate delay",
+              summary: "Reduce gate delays" }] });
+        } };
+      },
+      action({ name, folder }) {
+        if (name === "linked-worktree") return { linked: true, change: change(), path: vault };
+        if (name.endsWith("-driver-pr")) return { head: candidate(), submitted: true, repository: "team/upstream",
+          number: 42, project: { project_key: "alpha", merge_authority: "external", repo: "team/fork",
+            upstream_repository: "team/upstream", upstream_branch: "main" } };
+        if (name.endsWith("-launch-evidence")) {
+          save(path.basename(folder) + "/verification.json", { shipped_change_ids: [] });
+          return { outcome: "launched", prior_session: "previous", successor_session: "fresh",
+            native_session_verified: true, fresh_session_verified: true, shipments: [],
+            unshipped: { [change()]: "Waiting for upstream review." } };
+        }
+        if (name === "retrospective-evidence") return { verified: true, friction_miner: "Reduce gate latency.",
+          next: "Keep current priorities.", pitfall_changes: "No stale rules to remove.",
+          governance: { hard: false, auto_promote: false, disposition: "Keep evidence private." },
+          roi: { status: "not-applicable", rationale: "No integrated changes." } };
+        if (name.endsWith("-retire") || name.endsWith("-retire-timers")) return { verified: true };
+        assert.fail(name);
+      },
+      checkpoint(state) {
+        if (state.stage === "FINALIZE" && crash) {
+          crash = false;
+          throw new Error("Injected interruption");
+        }
+        if (state.stage === "LOOP") {
+          wave++;
+          if (pause) save(grant.pause_file, {});
+        }
+      },
+    };
+    const held = { ...host, observe: req => req.operation === "doctor" ? { ...live(req), run_state: "held" } : live(req) };
+    await assert.rejects(runTrain(root, held), /hold/);
+    assert.equal(launches, 0);
+    assert.equal(await exists(path.join(root, "bounded-wave-1.claim.json")), false);
+    await assert.rejects(runTrain(root, host), /Injected interruption/);
+    assert.equal(submissions, 1);
+    assert.equal(await exists(path.join(root, "bounded-wave-1/recap.json")), false);
+    const before = await read(root, "bounded-wave-1/state.json");
+    assert.equal(status(root).stage, "FINALIZE");
+    assert.equal(await read(root, "bounded-wave-1/state.json"), before);
+    save("grant.json", {});
+    await assert.rejects(runTrain(root, host), /grant/);
+    save("grant.json", grant);
+    save("pipeline.json", {});
+    await assert.rejects(runTrain(root, host), /paused/);
+    assert.equal(status(root).paused, true);
+    assert.equal(launches, 2);
+    assert.equal(submissions, 1);
+    assert.equal(await exists(path.join(root, "bounded-wave-2.claim.json")), false);
+    pause = false;
+    await rm(path.join(root, grant.pause_file));
+    assert.deepEqual(await runTrain(root, host), { reason: "empty" });
+    assert.equal(launches, 3);
+    assert.equal(repairs, 2);
+    assert.equal((await readdir(incoming)).length, 2);
+    for (const number of [1, 2]) {
+      const folder = "bounded-wave-" + number;
+      const recap = await read(root, folder + "/recap.json");
+      assert.equal(JSON.parse(recap).framework_relay_status, "relayed");
+      assert.equal(JSON.parse(await read(root, folder + ".settled.json")).recap_sha256, digest(recap));
+      assert.equal(JSON.parse(await read(root, folder + "/retrospective.json")).quirks.length, 1);
+    }
+    const continuous = privateFixtureDirectory(await scratch(t));
+    await write(continuous, "grant.json", JSON.stringify({ ...grant, grant_id: "continuous" }));
+    await write(continuous, "pipeline.json", JSON.stringify(pipeline));
+    wave = 1;
+    const uninterrupted = { ...host, grant: grantDigest({ ...grant, grant_id: "continuous" }),
+      incoming: undefined, action(request) {
+        if (request.name.endsWith("-launch-evidence")) {
+          fs.writeFileSync(path.join(request.folder, "verification.json"), '{"shipped_change_ids":[]}');
+          return { outcome: "launched", prior_session: "previous", successor_session: "fresh",
+            native_session_verified: true, fresh_session_verified: true, shipments: [],
+            unshipped: { [change()]: "Waiting for upstream review." } };
+        }
+        return host.action(request);
+      } };
+    assert.deepEqual(await runTrain(continuous, uninterrupted), { reason: "empty" });
+    assert.equal(launches, 5);
+    assert.equal(submissions, 2);
+    assert.equal(JSON.parse(await read(continuous, "continuous-wave-2/recap.json")).framework_relay_status, "held");
+  }
+
   async function lifecycleProcesses(t) {
     const { spawn } = await import("node:child_process");
     const { createInterface } = await import("node:readline");
@@ -1163,6 +1381,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
   }
 
   test("short Wave-Train requests require explicit entry and reject ambiguous bounds", async (t) => {
+    await t.test("deterministic runner cancels, resumes, relays and settles", deterministicRunner);
     await t.test("native claim, bounded live pipe and close across rotation", lifecycleProcesses);
     const { parseWaveTrainRequest, parseSupervisorRequest } = await loadTrain();
     for (const command of ["next", "revisit"]) await t.test(command + " validates the project without creating records or selecting a train", async t => {
