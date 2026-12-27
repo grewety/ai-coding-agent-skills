@@ -15,7 +15,27 @@ workspaces unread. Only the Supervisor may alert the operator when a numbered
 governance Decision Card needs input. Clear its workspace marker on resolution.
 Keep routine completions in private handovers and monitor readbacks.
 
-Use `hc run --bg --no-parent --no-notify` for Core on POSIX and Windows.
+From the approved Driver worktree on a verified Core attachment, use
+`node <supervisor-package>/scripts/herdr-core-launch.mjs -- codex` on POSIX or Windows.
+Select `claude` or `agy` for those qualified interactive routes. This starts one
+background Driver and prints its verified address and space. It requires dispatch
+authority. Send the private brief only after confirming agent startup and custody.
+
+The helper accepts only the bare names `codex`, `claude` and `agy`. It rejects
+`HERDR_ENV=1` and checks `hc server status --json` before caller lookup and
+again before dispatch, even with an override. On Windows it resolves `hc.exe`
+from PATH outside the current worktree. It reads `hc get "$HC_TERMINAL_ID" --json`
+and builds `hc run --bg --no-parent --no-notify --label "herdr.space=<space_id>"`.
+It adds `--label "ovis.workspace=<name>"` only for a matching verified caller
+space and always adds `--label "attempt=<uuid>"` before `--`. Supply an
+authorized `--space <id>` before `--` to override placement. Without a verified
+space or valid override, stop before launch.
+
+If the launch is uncertain, find the reported `attempt=<uuid>` in
+`hc ls --json` and reconcile before retrying. Use `hc get <handle> --json`
+to confirm the live address, attempt and `labels["herdr.space"]`. A mismatch
+or `first_message.sent: false` blocks further input and automatic retries.
+
 Use `herdr tab create --no-focus` with isolated Driver sound and toast settings
 for standalone Herdr on POSIX. Require `-c tui.notifications=false` for raw Codex Drivers across hosts.
 Follow the [Driver safeguards](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#operator-attention)
@@ -171,8 +191,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.10, wiki sync
-  is 1.39.10, and Supervisor is 1.31.5. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.11, wiki sync
+  is 1.39.10, and Supervisor is 1.31.6. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).

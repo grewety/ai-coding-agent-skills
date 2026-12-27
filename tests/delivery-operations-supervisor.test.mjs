@@ -2157,6 +2157,147 @@ fixtureTest("quiet Driver guidance reserves operator attention for Supervisor de
   }
 });
 
+fixtureTest("Core Driver placement verifies the caller, quiet argv and launched handle", async () => {
+  const { launchCoreDriver, windowsCoreExecutable } = await loadSupervisor("herdr-core-launch");
+  const caller = { address: "t1", state: "live", labels: {
+    "herdr.space": "alpha", "ovis.workspace": "Team One", "herdr.tab": "ignore", "herdr.seen": "1",
+  } };
+  const status = { version: "0.1.23", core: { id: "a".repeat(32) } };
+  const statusArgs = ["server", "status", "--json"];
+  const failedMessage = { first_message: { sent: false } };
+  function exercise({ source = caller, override, target = "alpha", workspace = false, observed = {},
+    agent = "codex", callerId = "t1", receipt = { address: "t2" }, uncertain = false } = {}) {
+    const calls = [];
+    const args = override === undefined ? [] : ["--space", override];
+    let attempt;
+    const launch = () => launchCoreDriver([...args, "--", agent], {
+      env: { HC_TERMINAL_ID: callerId },
+      call(argv) {
+        calls.push(argv);
+        if (argv[0] === "server") return JSON.stringify(status);
+        if (argv[1] === "t1") return JSON.stringify(source);
+        if (argv[0] === "run") {
+          attempt = argv.find(arg => arg.startsWith("attempt="))?.slice("attempt=".length);
+          if (receipt instanceof Error) throw receipt;
+          return typeof receipt === "string" ? receipt : JSON.stringify(receipt);
+        }
+        return JSON.stringify({ address: "t2", state: "live", labels: { "herdr.space": target, attempt }, ...observed });
+      },
+    });
+    if (target === null) {
+      assert.throws(launch, /space|caller/);
+      assert.ok(calls.every(argv => ["server", "get"].includes(argv[0])));
+      return;
+    }
+    const rejected = uncertain || receipt.first_message?.sent === false;
+    if (rejected) {
+      assert.throws(launch, error => error.message.includes("launch uncertain, reconcile before retrying") &&
+        error.message.includes("attempt=" + attempt));
+    } else if (Object.keys(observed).length) assert.throws(launch, /t2/);
+    else assert.deepEqual(launch(), { address: "t2", space: target });
+    assert.match(attempt, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(calls, [
+      statusArgs,
+      ...(callerId ? [["get", "t1", "--json"]] : []),
+      statusArgs,
+      ["run", "--bg", "--no-parent", "--no-notify", "--label", "herdr.space=" + target,
+        ...(workspace ? ["--label", "ovis.workspace=Team One"] : []),
+        "--label", "attempt=" + attempt, "--json", "--", agent,
+        ...(agent === "codex" ? ["--no-daemon", "-c", "tui.notifications=false"] : [])],
+      ...(rejected ? [] : [["get", "t2", "--json"]]),
+    ]);
+  }
+  for (const agent of ["sh", "./codex", "/tmp/claude", "dir\\agy", "codex.exe", "Codex", "agy\n", "\0codex"]) {
+    assert.throws(() => launchCoreDriver(["--", agent], { call: assert.fail }), /interactive/);
+  }
+  for (const args of [["--", "codex", "exec"], ["--space", "--", "codex"]]) {
+    assert.throws(() => launchCoreDriver(args, { call: assert.fail }), /Usage/);
+  }
+  const explicit = ["--space", "alpha", "--", "claude"];
+  assert.throws(() => launchCoreDriver(explicit, { env: { HERDR_ENV: "1" }, call: assert.fail }), /ambiguous/);
+  for (const unavailable of [new Error("offline"), {}, { ...status, version: "0.1.22" }, { ...status, error: {} }]) {
+    const calls = [];
+    assert.throws(() => launchCoreDriver(explicit, { env: {}, call(argv) {
+      calls.push(argv);
+      if (unavailable instanceof Error) throw unavailable;
+      return JSON.stringify(unavailable);
+    } }), /attachment/);
+    assert.deepEqual(calls, [statusArgs]);
+  }
+  const attachments = [status, { ...status, core: { id: "b".repeat(32) } }];
+  assert.throws(() => launchCoreDriver(explicit, { env: {}, call(argv) {
+    assert.deepEqual(argv, statusArgs);
+    return JSON.stringify(attachments.shift());
+  } }), /attachment changed/);
+  const resolve = file => windowsCoreExecutable({ PATH: "C:\\Tools" }, "C:\\work", (command, env, platform) => {
+    assert.equal(command, "hc.exe");
+    assert.equal(platform, "win32");
+    assert.equal(env.PATH, "C:\\Tools");
+    return file;
+  });
+  assert.equal(resolve("C:\\Tools\\hc.exe"), "C:\\Tools\\hc.exe");
+  for (const file of ["hc.exe", "C:\\Tools\\hc.cmd", "C:\\work\\hc.exe", "c:\\WORK\\bin\\hc.exe"]) {
+    assert.throws(() => resolve(file), /Windows Core/);
+  }
+  exercise({ workspace: true });
+  exercise({ override: "alpha", workspace: true });
+  exercise({ override: "beta", target: "beta" });
+  exercise({ source: null, override: "beta", target: "beta" });
+  exercise({ source: { ...caller, labels: { "herdr.space": "alpha" } } });
+  exercise({ callerId: null, target: null });
+  exercise({ callerId: null, override: "alpha", agent: "claude" });
+  exercise({ agent: "agy", workspace: true });
+  for (const override of ["", " ", " padded", "bad\nvalue", "x".repeat(257), "--"]) {
+    exercise({ override, target: null });
+  }
+  for (const source of [null, { ...caller, state: "finished" }, { ...caller, address: "t9" },
+    ...[{}, { "herdr.space": 42 }, { "herdr.space": " " }, { "herdr.space": "-bad" },
+      { ...caller.labels, "ovis.workspace": "" }].map(labels => ({ ...caller, labels }))]) {
+    exercise({ source, target: null });
+  }
+  for (const receipt of [new Error("timeout"), "{", {}, { address: "t1" }, { address: "t2", error: {} },
+    { address: "t2", ...failedMessage }]) exercise({ workspace: true, receipt, uncertain: true });
+  for (const observed of [{ labels: {} }, { labels: { "herdr.space": "beta" } },
+    { labels: { "herdr.space": "alpha", attempt: "foreign" } }, failedMessage,
+    { address: "t9" }, { state: "finished" }]) exercise({ workspace: true, observed });
+});
+
+fixtureTest("symlinked Core CLI runs its entrypoint and Windows keeps the proven binding after cleanup failure", async t => {
+  const root = await scratch(t);
+  const scripts = fileURLToPath(new URL("release-train-supervisor/scripts", skills));
+  const link = path.join(root, "linked-scripts");
+  await symlink(scripts, link, process.platform === "win32" ? "junction" : "dir");
+  const cli = childProcess.spawnSync(process.execPath, [path.join(link, "herdr-core-launch.mjs")], { encoding: "utf8" });
+  assert.equal(cli.status, 1);
+  assert.match(cli.stderr, /Usage: herdr-core-launch/);
+
+  const { runCoreLifecycle } = await loadSupervisor("herdr-windows-run");
+  const request = { name: "fixture", profile: "regular", direct: true, space: "alpha", attempt: "one",
+    coreId: "a".repeat(32), workspace: { path: root, id: "fixture" }, launch: ["agy"], timeoutSeconds: 10 };
+  let saved;
+  let launched = false;
+  const result = await runCoreLifecycle(request, {
+    persist(evidence) { saved = structuredClone(evidence); },
+    identify: () => request.workspace,
+    call([verb, , target]) {
+      if (verb === "server") return JSON.stringify({ version: "0.1.23", core: { id: request.coreId } });
+      if (verb === "run") {
+        launched = true;
+        return '{"address":"t2"}';
+      }
+      assert.equal(verb, "get");
+      if (!launched) throw Object.assign(new Error("absent"), { status: 3, stderr: '{"kind":"not_found"}' });
+      if (target === "t2") throw new Error("cleanup offline");
+      return JSON.stringify({ address: "t2", name: request.name, created_ms: 10, pid: 24, cwd: root,
+        labels: { attempt: request.attempt, "herdr.space": "stray" } });
+    },
+  });
+  assert.match(result.failure, /outside the resolved space/);
+  assert.equal(result.cleanupFailure, "cleanup offline");
+  assert.equal(saved.binding.address, "t2");
+  assert.equal(saved.binding.pid, 24);
+});
+
 fixtureTest("Core Driver launches silence the host and both Codex routes", async () => {
   const { runCoreLifecycle, invocation } = await loadSupervisor("herdr-windows-run");
   const request = { name: "driver", attempt: "one", coreId: "a".repeat(32), agent: "codex",

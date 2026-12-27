@@ -2,9 +2,30 @@
 
 ## Quiet Driver launches
 
-For authorized Herdr Core Driver launches on POSIX and Windows, use
-`hc run --bg` with `--no-parent --no-notify` and the interactive agent as
-the foreground process. Launch Codex with
+From the approved Driver worktree on a verified Core attachment, use
+`node <supervisor-package>/scripts/herdr-core-launch.mjs -- codex` on POSIX or Windows.
+Select `claude` or `agy` for those qualified interactive routes. This starts one
+background Driver and prints its verified address and space. It requires dispatch
+authority. Send the private brief only after confirming agent startup and custody.
+
+The helper accepts only the bare names `codex`, `claude` and `agy`. It rejects
+`HERDR_ENV=1` and checks `hc server status --json` before caller lookup and
+again before dispatch, even with an override. On Windows it resolves `hc.exe`
+from PATH outside the current worktree. It reads `hc get "$HC_TERMINAL_ID" --json`
+and builds `hc run --bg --no-parent --no-notify --label "herdr.space=<space_id>"`.
+It adds `--label "ovis.workspace=<name>"` only for a matching verified caller
+space and always adds `--label "attempt=<uuid>"` before `--`. Supply an
+authorized `--space <id>` before `--` to override placement. Without a verified
+space or valid override, stop before launch.
+
+If the launch is uncertain, find the reported `attempt=<uuid>` in
+`hc ls --json` and reconcile before retrying. Use `hc get <handle> --json`
+to confirm the live address, attempt and `labels["herdr.space"]`. A mismatch
+or `first_message.sent: false` blocks further input and automatic retries.
+
+The helper leaves the terminal running. The Windows lifecycle may remove a
+terminal only after proving ownership again and retaining its binding.
+Launch Codex with
 `codex --no-daemon -c tui.notifications=false`, Claude with `claude`, and
 Antigravity with `agy` on their qualified interactive routes. Keep the TUI
 in the Core PTY so it can be watched and steered from the agents sidebar.
@@ -32,8 +53,8 @@ verified caller using `hc get "$HC_TERMINAL_ID" --json`. On PowerShell use
 argv and `--label "ovis.workspace=<name>"` when the selected space matches
 the caller's space and its workspace label is present. Use `--space <id>`
 for a rotation override or the `space` field in a Windows regular request.
-Leave `herdr.tab` and `herdr.seen` on the caller. A verified caller without
-a space uses native placement unless an override is supplied. When a
+Leave `herdr.tab` and `herdr.seen` on the caller. Without a caller space or override,
+only rotation and non-direct runs such as plain read-only reviews retain native placement. When a
 present caller fails verification, stop unless an explicit space override
 and verified attachment permit launch with only the override label.
 

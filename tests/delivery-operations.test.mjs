@@ -48,8 +48,9 @@ async function testWindowsCoreDrivers(t) {
     { name: "inherits", expected: expectedSpace },
     { name: "override", space: "beta", expected: ["herdr.space=beta"] },
     { name: "same-override", space: "alpha", expected: expectedSpace },
-    { name: "outside-space", callerLabels: {}, expected: [] },
-    { name: "no-caller", callerId: null, expected: [] },
+    { name: "outside-space", callerLabels: {}, refusal: /space/ },
+    { name: "no-caller", callerId: null, refusal: /space/ },
+    { name: "plain-review", direct: false, route: "plain", readOnly: true, callerLabels: {}, expected: [] },
     { name: "failed-caller", missingCaller: true, refusal: /caller/ },
     { name: "explicit-space-without-caller-proof", space: "alpha", missingCaller: true, expected: ["herdr.space=alpha"] },
     { name: "test-isolation", profile: "test", route: "probe", direct: false, expected: [] },
@@ -123,6 +124,7 @@ async function testWindowsCoreDrivers(t) {
       assert.match(result.failure, example.failure);
       assert.equal(result.terminalRemoved, true);
       assert.equal(result.cleanupFailure, undefined);
+      if (example.wrongSpace) assert.equal(result.binding.address, "t2");
       assert.equal(output, null);
     } else {
       assert.equal(sent, request.prompt);
