@@ -20,15 +20,17 @@ test("portable Driver guidance preserves custody, stream framing and safe closeo
   const guide = name => readFile(new URL(`release-train-supervisor/references/${name}.md`, base), "utf8");
   const { parseWikiArgs } = await import("../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-help.mjs");
   const cli = await guide("cli-efficiency");
+  const dispatch = await guide("dispatch");
+  const skill = await readFile(new URL("release-train-supervisor/SKILL.md", base), "utf8");
   const envelope = cli.match(/^\{"event":"user".+$/m)?.[0];
   assert.deepEqual(JSON.parse(envelope), { event: "user", message: { content: "<prompt>" } });
   for (const token of ['"type":"user"', '"message":"<string>"', 'event === "result"', "result.error",
     "result.response", "print_timeout", "git diff --stat", "incomplete coverage"]) assert.ok(cli.includes(token), token);
-  for (const source of [await guide("driver-safeguards"), await guide("dispatch")]) {
+  for (const source of [await guide("driver-safeguards"), dispatch]) {
     assert.match(source, /index\.lock/);
     assert.match(source, /adopting-project policy.*explicit grant.*Supervisor Git writes/);
   }
-  for (const source of [cli, await guide("dispatch")]) {
+  for (const source of [cli, dispatch]) {
     const rule = source.split(/\r?\n\r?\n/).find(text => text.includes("REQUEST_CHANGES") && text.includes("host E2E"));
     assert.ok(rule, "Missing superseded host E2E rule");
     assert.match(rule, /review ID.*candidate SHA.*task ID.*owner/s);
@@ -43,7 +45,9 @@ test("portable Driver guidance preserves custody, stream framing and safe closeo
   assert.match(retirement, /already exited.*only `hc rm <addr>`/i);
   const warning = "`hc stop` does not exist";
   assert.ok(retirement.includes(warning));
-  assert.doesNotMatch(herdr.replace(warning, ""), /\bhc\s+stop\b/i);
+  for (const [name, source] of Object.entries({ herdr: herdr.replace(warning, ""), cli, dispatch, skill })) {
+    assert.doesNotMatch(source, /\bhc\s+stop\b/i, `Unsupported Core command in ${name}`);
+  }
   assert.ok(cli.includes("[Driver retirement](herdr.md#retire-finished-drivers)"));
 
   const wiki = await readFile(new URL("wiki-delivery-sync/references/closeout.md", base), "utf8");

@@ -11,4 +11,4 @@ change: herdr-core-kill-doc-and-superseded-e2e-cancel-01maw1e46be1ywq7pz6j6btkmf
 - [x] 1.3 Audit `skills/`, `docs/` and `tests/` for `hc stop`. Verify zero command suggestions and allow only the explicit warning that it does not exist and its regression coverage.
 - [x] 1.4 Synchronize version pins, changelog, guides and packaging tests. Update current pins at `tests/release-notes.test.mjs:45–46` while preserving the historical #1094 assertion at line 28. Run the documentation, release notes, Claude packaging and well-known skills suites and all remaining proposal gates.
 
-Implementation awaits Supervisor charter review and explicit bounded approval. Publication, integration and archive remain separate.
+Publication, integration and archive remain separate.
