@@ -13,10 +13,18 @@ const json = text => parseRecordJson(Buffer.from(text));
 const decoder = new TextDecoder("utf8", { fatal: true });
 
 const sensitive = /(?:password|passwd|token|secret|api[_-]?key|authorization|credential|private[_-]?key|cookie)/i;
-const assignment = /\b(?:[\w-]*[_-])?(?:password|passwd|token|secret|api[_-]?key|authorization|credentials?|private[_-]?key|cookie)(?:\\*["'])?\s*[:=]\s*[^\r\n]+/gi;
+const assignment = /\b([\w-]+)(?:\\*["'])?[ \t]*[:=][ \t]*/g;
+const credentialKey = /(?:^|[_-])(?:password|passwd|token|secret|api[_-]?key|authorization|credentials?|private[_-]?key|cookie)$/i;
+const ordinaryValues = new Set(["omit", "include", "same-origin", "string", "number", "boolean",
+  "object", "undefined", "null", "symbol", "bigint", "function", "unknown", "any"]);
+
+function sensitiveKey(key) {
+  return credentialKey.test(key.replace(/([a-z0-9])([A-Z])/g, "$1_$2"));
+}
 
 function redactSecrets(text) {
-  return text.replace(assignment, "[redacted]")
+  const fields = /\b[\w-]*(?:password|passwd|token|secret|api[_-]?key|authorization|credentials?|private[_-]?key|cookie)(?:\\*["'])?\s*[:=]\s*[^\r\n]+/gi;
+  return text.replace(fields, "[redacted]")
     .replace(/\b(?:bearer\s+|gh[pousr]_|github_pat_|sk-)[^\s"',}]+/gi, "[redacted]")
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, "[redacted]");
 }
@@ -24,13 +32,21 @@ function redactSecrets(text) {
 export class SecretInPatch extends Error {}
 
 function credentialLiteral(diff) {
-  const keys = /\b(?:[\w-]*[_-])?(?:password|passwd|token|secret|api[_-]?key|authorization|credentials?|private[_-]?key|cookie)(?:\\*["'])?[ \t]*[:=][ \t]*/gi;
-  for (const match of diff.matchAll(keys)) {
+  for (const match of diff.matchAll(assignment)) {
+    if (!sensitiveKey(match[1])) continue;
     const value = diff.slice(match.index + match[0].length);
-    if (/^\\*["'`](?![$][{])[^"'`\r\n]+["'`]/.test(value) ||
-        /^(?=[\w.+/=-]*\d)(?=[\w.+/=-]*[a-z])[\w.+/=-]{12,}(?=\s|$)/i.test(value)) return true;
+    const literal = /^\\*["'`]([^"'`\r\n]+)["'`]/.exec(value);
+    if (literal) {
+      const content = literal[1].replace(/\\+$/, "");
+      if (!content.startsWith("${") && !ordinaryValues.has(content)) return true;
+    }
+    if (/^(?=[\w.+/=-]*\d)(?=[\w.+/=-]*[a-z])[\w.+/=-]{12,}(?=\s|$)/i.test(value)) return true;
   }
-  return /\b(?:bearer\s+|gh[pousr]_|github_pat_|sk-)[a-z0-9._~+/-]+|-----BEGIN [^-]*PRIVATE KEY-----/i.test(diff);
+  for (const [, token] of diff.matchAll(/\bbearer[ \t]+([a-z0-9._~+/-]+)/gi)) {
+    if (token.length >= 20 || (token.length >= 8 && /[^a-z]/i.test(token))) return true;
+  }
+  return /\bauthorization[ \t]*:[ \t]*bearer[ \t]+(?!token\b)[a-z0-9._~+/-]{8,}/i.test(diff) ||
+    /\b(?:gh[pousr]_|github_pat_|sk-)[a-z0-9._~+/-]+|-----BEGIN [^-]*PRIVATE KEY-----/i.test(diff);
 }
 
 export function checkDiff(diff) {
@@ -47,8 +63,8 @@ export function scrub(value) {
   }
   if (typeof value !== "string") return value;
   const file = /file:\/\/[^\s"']+/gi;
-  const posix = /\/(?:home|Users|mnt|var|tmp)\/[^\s"']+/g;
-  const drive = /(?<![\w:/])[a-z]:[\\/][^\s"']+/gi;
+  const posix = /(?<![\w.\/-])\/(?:home|Users|mnt|var|tmp)\/[^\s"']+/g;
+  const drive = /(?<![\w/])[a-z]:[\\/][^\s"']+/gi;
   return redactSecrets(value).split(/(https?:\/\/[^\s"']+)/gi)
     .map((part, index) => index % 2 ? part :
       part.replace(file, "[path]").replace(posix, "[path]").replace(drive, "[path]")).join("");

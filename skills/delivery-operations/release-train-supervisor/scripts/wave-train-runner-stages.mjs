@@ -196,8 +196,17 @@ async function stage(ctx, name, inputs = {}) {
   const signal = AbortSignal.any([ctx.signal, controller.signal]);
   const gateSignal = AbortSignal.any([signal, gates.signal]);
   const outputs = { ...state.outputs };
-  for (const job of jobs) {
-    for (const step of job.parallel ?? [job]) delete outputs[step.id];
+  const terminalRecap = name === "recap" && state.terminalReason;
+  const clear = entries => {
+    for (const job of entries) {
+      for (const step of job.parallel ?? [job]) delete outputs[step.id];
+    }
+  };
+  clear(jobs);
+  // A correction consumes the rejection, but a failed correction cannot
+  // present that earlier review as evidence for the current candidate.
+  if (terminalRecap && state.reviewRound !== state.round) {
+    clear(pipeline.stages.find(stage => stage.name === "verify_and_review").steps);
   }
   const results = [];
   const active = new Map();
@@ -209,7 +218,6 @@ async function stage(ctx, name, inputs = {}) {
         signal.throwIfAborted();
         for (const step of pending) {
           if (active.size >= limit) break;
-          const terminalRecap = name === "recap" && state.terminalReason;
           if (!terminalRecap && !step.depends_on.every(id => Object.hasOwn(outputs, id))) continue;
           pending.delete(step);
           const dependencies = Object.fromEntries(step.depends_on.map(id => [id, outputs[id] ?? { missing: true }]));
@@ -237,7 +245,7 @@ async function stage(ctx, name, inputs = {}) {
     const uncertain = rest.find(item => item.reason?.message === "Unconfirmed process tree cancellation");
     if (uncertain) throw uncertain.reason;
   }
-  ctx.save({ outputs });
+  ctx.save({ outputs, ...(name === "verify_and_review" && { reviewRound: state.round }) });
   return { rejected, results };
 }
 
@@ -271,12 +279,17 @@ async function waitForCI(ctx, published) {
   }
   const deadline = state.integrationDeadline;
   need(Number.isSafeInteger(deadline) && deadline <= ceiling, "Invalid integration deadline");
+  if (state.webhookGrace?.round !== state.round) {
+    ctx.save({ webhookGrace: { round: state.round, until: Math.min(deadline, Date.now() + 90000) } });
+  }
+  const grace = state.webhookGrace.until;
+  need(Number.isSafeInteger(grace) && grace <= deadline, "Invalid webhook grace period");
   const remaining = () => {
     const ms = deadline - Date.now();
     if (ms <= 0) throw new TerminalFailure("Integration deadline expired");
     return ms;
   };
-  const pause = () => (host.wait ?? wait)(Math.min(3000, remaining()), undefined, { signal: ctx.signal });
+  const pause = (limit = 3000) => (host.wait ?? wait)(Math.min(3000, limit, remaining()), undefined, { signal: ctx.signal });
   for (;;) {
     await ctx.check("pr-watch");
     let observed;
@@ -291,6 +304,12 @@ async function waitForCI(ctx, published) {
     remaining();
     need(observed.head === state.head && observed.repository === published.repository &&
       observed.pr === published.number && typeof observed.state === "string", "PR head drift");
+    if (observed.state === "WEBHOOK_MISSING_REOPENABLE") {
+      const left = grace - Date.now();
+      need(left > 0, "Missing CI webhook after submission grace period");
+      await pause(left);
+      continue;
+    }
     if (observed.state !== "RUNNING" || observed.maintainerWait) return scrub(observed);
     await pause();
   }

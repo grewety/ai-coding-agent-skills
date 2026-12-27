@@ -1059,17 +1059,40 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       assert.doesNotMatch(scrub(secret), /synthetic/);
       assert.throws(() => checkDiff("+" + secret), /suspected secret/);
     }
+    assert.doesNotMatch(scrub("clientSecret:\n  synthetic"), /synthetic/);
     for (const prefix of ["ghp_", "github_pat_", "sk-"]) {
       assert.throws(() => checkDiff("+" + prefix + "synthetic"), /suspected secret/);
     }
     for (const code of ["const token = await next()", "token: string", "secret: ${{ secrets.NAME }}"]) {
       assert.equal(checkDiff(code), code);
     }
+    for (const value of ["omit", "include", "same-origin"]) {
+      const code = 'fetch(url, { credentials: "' + value + '" })';
+      assert.equal(checkDiff(code), code);
+    }
+    for (const type of ["string", "number", "boolean", "object", "undefined"]) {
+      const code = 'token: "' + type + '"';
+      assert.equal(checkDiff(code), code);
+    }
+    for (const key of ["clientSecret", "accessToken", "apiKey", "privateKey", "oauthClientSecret"]) {
+      const literal = key + ' = "synthetic"';
+      assert.throws(() => checkDiff(literal), /suspected secret/);
+      assert.doesNotMatch(scrub(literal), /synthetic/);
+      const reference = key + " = await readConfig()";
+      assert.equal(checkDiff(reference), reference);
+    }
+    for (const prose of ["Use a bearer token", "Bearer authentication is required"]) {
+      assert.equal(checkDiff(prose), prose);
+    }
+    assert.throws(() => checkDiff("Bearer demo_1234.example"), /suspected secret/);
     const posix = path.posix.join("/", "home", "fixture", "project");
     for (const location of ["file://" + posix, "file:///" + ["C:", "work", "project"].join("/")]) {
       assert.equal(scrub(location), "[path]");
     }
     assert.equal(scrub("cwd:" + posix), "cwd:[path]");
+    assert.equal(scrub(posix), "[path]");
+    assert.equal(scrub("src/home/index.ts:12"), "src/home/index.ts:12");
+    assert.equal(scrub("cwd:" + path.win32.join("C:", "Users", "fixture", "project")), "cwd:[path]");
     for (const url of ["https://example.test", "http://example.test"]) assert.equal(scrub(url + posix), url + posix);
     const leaves = scrub({ apiKey: "synthetic", nested: [{ authorization: "synthetic", token: 123 }],
       safe: "https://example.test/a\nelse:\n  x", path: path.win32.join("C:", "work", "sample") });
@@ -1510,6 +1533,38 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       });
     }
 
+    await t.test("terminal recap excludes the previous rejection when the correction gate fails", async () => {
+      const { site, runSite, readState } = await scenario("round-evidence");
+      const reviewing = Promise.withResolvers();
+      let round = 0;
+      const prompts = [];
+      site.runtime = (step, binding) => ({ async invoke(request) {
+        if (step.role === "driver") round++;
+        if (step.id === "primary") {
+          if (round === 1) return { ok: true, exitCode: 0, output: JSON.stringify({
+            verdict: "REQUEST_CHANGES", blocking: ["Previous rejection"], minor: [],
+          }) };
+          reviewing.resolve();
+          await new Promise(resolve => request.signal.addEventListener("abort", resolve, { once: true }));
+          throw request.signal.reason;
+        }
+        if (step.id === "e2e" && round === 2) {
+          await reviewing.promise;
+          return { ok: false, exitCode: 1 };
+        }
+        if (step.role === "recap") prompts.push(JSON.parse(await readFile(request.promptFile, "utf8")).prompt);
+        return host.runtime(step, binding).invoke(request);
+      } });
+      assert.equal((await runSite()).reason, "failed");
+      assert.equal(round, 2);
+      assert.equal((await readState()).terminalReason, "gate failed");
+      assert.ok(prompts.length);
+      for (const prompt of prompts) {
+        assert.match(prompt, /"primary":\{"missing":true\}/);
+        assert.doesNotMatch(prompt, /Previous rejection/);
+      }
+    });
+
     for (const mode of ["abort-error", "nonzero"]) {
       await t.test("required rejection drains " + mode + " gate and always runs after hook", async () => {
         const graph = structuredClone(pipeline);
@@ -1583,24 +1638,66 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       assert.equal(final.relay_evidence, digest(await read(folder, "relay.json")));
     });
 
+    await t.test("webhook grace is bounded by the CI deadline and stays expired on resume", async () => {
+      const { site, runSite, readState, folder } = await scenario("missing-webhook",
+        { ...pipeline, integration_timeout_ms: 60000 });
+      site.command = (file, args) => {
+        const value = host.command(file, args);
+        return file?.endsWith("pr-watch-snapshot.mjs") ? { ...value, state: "WEBHOOK_MISSING_REOPENABLE" } : value;
+      };
+      site.wait = async () => { throw new Error("Interrupted grace"); };
+      await assert.rejects(runSite(), /Interrupted grace/);
+      const state = await readState();
+      assert.equal(state.webhookGrace.until, state.integrationDeadline);
+      state.webhookGrace.until = Date.now() - 1;
+      fs.writeFileSync(path.join(folder, "state.json"), JSON.stringify(state) + "\n");
+      await assert.rejects(runSite(), /Missing CI webhook/);
+      assert.equal((await readState()).stage, "INTEGRATE");
+    });
+
     for (const rounds of [1, 2]) {
       await t.test("external correction with " + rounds + " allowed rounds", async () => {
         const { site, runSite } = await scenario("resume-" + rounds, { ...pipeline, max_review_rounds: rounds });
-        let first = true;
+        const { snapshot } = await load("pr-watch-snapshot");
+        const observations = [];
         const lanes = [];
+        let waits = 0;
+        site.wait = async ms => {
+          assert.ok(ms > 0 && ms <= 3000);
+          waits++;
+        };
         site.observe = req => {
           if (req.operation === "brief-move") lanes.push(req.lane);
           return live(req);
         };
-        site.command = (file, args) => {
+        site.command = async (file, args) => {
           const value = host.command(file, args);
-          if (file?.endsWith("pr-watch-snapshot.mjs") && first) {
-            first = false;
+          if (!file?.endsWith("pr-watch-snapshot.mjs")) return value;
+          if (!observations.length) {
+            observations.push("AIKIDO_THREAD");
             return { ...value, state: "AIKIDO_THREAD" };
           }
-          return value;
+          const old = new Date(Date.now() - 180000).toISOString();
+          const connection = nodes => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } });
+          const checks = waits ? [{ __typename: "CheckRun", isRequired: true, name: "test",
+            status: "COMPLETED", conclusion: "SUCCESS" }] : [];
+          const pr = { state: "OPEN", isDraft: false, headRefOid: value.head, createdAt: old,
+            mergeStateStatus: "CLEAN", reviewThreads: connection([]), reviewDecision: "APPROVED",
+            baseRefName: "main", baseRepository: { nameWithOwner: value.baseRepository },
+            headRepository: { nameWithOwner: value.headRepository },
+            commits: { nodes: [{ commit: { oid: value.head, committedDate: old,
+              statusCheckRollup: { contexts: connection(checks) } } }] } };
+          const result = await snapshot(args, {
+            gh: argv => argv[1] === "graphql" ? { data: { repository: { pullRequest: pr } } } :
+              { total_count: 0, workflow_runs: [] },
+            status: () => ({ components: [{ id: "br0l2tvcx85d", status: "operational" }] }),
+          });
+          observations.push(result.state);
+          return result;
         };
         assert.equal((await runSite()).reason, rounds === 1 ? "failed" : "exhausted");
+        assert.deepEqual(observations, rounds === 1 ? ["AIKIDO_THREAD"] :
+          ["AIKIDO_THREAD", "WEBHOOK_MISSING_REOPENABLE", "CLEAN"]);
         assert.deepEqual(lanes, rounds === 1 ? ["now"] : ["now", "now", "contributed"]);
       });
     }
