@@ -10,15 +10,6 @@ Markdown release lanes and verified shipping history for Obsidian or text editor
 
 ## Requirements
 
-### Requirement: Discover the linked wiki and repository
-Both roots SHALL use portable AGENTS.md; track only portable guidance/IDs; check ignored _meta/local.md reciprocity pre-intake
-#### Scenario: Start intake from either root
-- WHEN approved wiki/opted-in repo intake
-- THEN verify canonical peer root/registration/two-way links; same notes/lane/brief flow; reuse matches
-#### Scenario: Untrusted or conflicting discovery
-- WHEN absent/stale/tracked link or peer repo/project clash
-- THEN keep roots; check pre-write; links grant no authority/execution
-
 ### Requirement: Keep release lanes and stable brief identity
 One-page briefs SHALL keep lowercase ULIDs on move/propose/issue/ship
 #### Scenario: Create and move a brief
@@ -82,77 +73,6 @@ Wiki/repo contributor templates SHALL route commit-bound product docs/cross-proj
 - WHEN unclear/conflicting intent
 - THEN explain trade-off; get decision pre-cross-scope
 
-### Requirement: Preserve private bindings across platforms
-Wiki SHALL resolve private absolute roots without rewriting notes
-#### Scenario: Local paths and hygiene
-- WHEN reading
-- THEN prefer win32/linux/darwin repo and store roots over defaults, require repo, allow drive/UNC, bar unsafe/ambiguous/wrong bindings and tracked personal paths
-- WHEN writing
-- THEN verify _meta/local.md ignored/untracked
-#### Scenario: Transient rename failure
-- WHEN EPERM/EBUSY
-- THEN bound retries, report exhaustion
-
-### Requirement: Detect overlapping work against verified identity
-Overlap SHALL check ID/all proved matching proposals incl. canonical spec paths; opt-in online open PR/head branch scope
-#### Scenario: Project identity missing or inconsistent
-- WHEN PROJECT.md/repo absent or bindings clash
-- THEN reject; no vault-only fallback
-#### Scenario: Multiple matching worktrees
-- WHEN proved proposals differ by tree
-- THEN reject or need explicit authoritative pick; order grants no authority
-#### Scenario: Spec scope and path scope overlap
-- WHEN scope_specs meets `openspec/specs/<capability>/` edit
-- THEN flag overlap
-#### Scenario: Remote candidate conflicts
-- WHEN online: open PR in file/dir/skill/capability scope
-- THEN list PR/head branch/path; no Git/GitHub edits
-#### Scenario: Incomplete online overlap evidence
-- WHEN denied/partial query or PR head/paths unproved
-- THEN flag gap; no clean verdict
-#### Scenario: An independent remote claim is compared
-- WHEN online: own PR + other claimed branch's independent PR rename
-- THEN skip only proved own claims; check both rename paths
-
-### Requirement: Reconcile verified repository and checkout state
-Reconcile SHALL separate host queries/checkout access/primary HEAD existence; local active-brief drift default; protect primary under exact ID/public operator filters
-#### Scenario: Remote provider
-- WHEN proved supported GitHub host
-- THEN select issue/PR host
-#### Scenario: Unsupported remote provider
-- WHEN unsupported provider proved
-- THEN skip queries; remote proof pending
-#### Scenario: Unborn primary checkout
-- WHEN proved unborn primary + linked trees
-- THEN list trees; flag worktree_head mismatch
-#### Scenario: Independent operators share active briefs
-- WHEN filtered local + remote-only teammate work
-- THEN check local ID/selected tree custody (absent/orphan/divergent); remote-only teammate: view/recap/overlap, no drift
-#### Scenario: Local safety failure
-- WHEN dirty primary, link/junction traversal or active tree/HEAD absent/wrong
-- THEN flag drift even filtered
-#### Scenario: Relevant online references
-- WHEN online: active refs + unrelated issues/PRs
-- THEN check declared repo/refs/PR branch/relevant HEAD; flag claimed branches' unlinked open PRs; no global parity needed
-
-### Requirement: Report unsafe vault entries without losing findings
-Wiki SHALL check project keys and round-trip scalars
-#### Scenario: Invalid project directory name
-- WHEN bad key incl. POSIX backslash
-- THEN reject, no nesting
-#### Scenario: Tracked symlink
-- WHEN indexed link
-- THEN flag unsafe path, continue
-#### Scenario: Markdown frontmatter
-- WHEN log/claim/brief/Later text has YAML indicators, `: `, ` #`, quotes or backslashes
-- THEN quote losslessly. wiki-check rejects malformed/duplicate/unclosed/comment-truncated headers in all vault Markdown
-
-### Requirement: Keep hardening portable and verifiable
-CLI hardening SHALL keep platforms/security baseline
-#### Scenario: Verify hardened package
-- WHEN changed
-- THEN scripts <=55,000 B, focused deterministic tests, native Linux/macOS/Windows parity, 0 changed-code OpenGrep findings/0 new OpenGrep & skills-guard vs verified main; sync affected package/bundle pins/inventory checks
-
 ### Requirement: Read-only wave recommendations
 Deterministic wave-plan SHALL offer project/cap/JSON/prompt/help and rank open Next by stable priority for maximal capped disjoint waves per deps/pairwise overlap/parallel companions
 #### Scenario: Safe parallel wave
@@ -201,12 +121,6 @@ Runtime SHALL audit saved checks/friction for structured recaps/scoped fixes; ex
 - WHEN complete readable log: 0 retries
 - THEN measured 0 + source
 
-### Requirement: Explicit scope and path hygiene
-Valid scope_paths SHALL set scope; code concepts aren't path gaps. Distinguish Windows env/private AppData paths
-#### Scenario: Explicit scope and generic example
-- WHEN valid scope_paths + code concepts/generic Windows env docs
-- THEN skip those scope/AppData flags; bar unsafe explicit/private paths
-
 ### Requirement: Minimal train invocation guidance
 New trains SHALL link short Wave-Train call, keep manual resume/grants; edits need wiki authority
 #### Scenario: New project scaffold
@@ -215,51 +129,6 @@ New trains SHALL link short Wave-Train call, keep manual resume/grants; edits ne
 #### Scenario: Existing vault
 - WHEN no vault upgrade grant
 - THEN keep project trains
-
-### Requirement: Verify portable wiki checkout identity
-Wiki SHALL equate canonical Windows aliases, separate denial/mismatch, keep endpoints on bounded transient rename retries
-#### Scenario: Equivalent registered paths
-- WHEN Git/OS vary by drive case/separators/8.3 vs long
-- THEN accept canonical Git/binding aliases; bar links/junctions; check Git root/expected origin
-#### Scenario: Equivalent registered path during project registration
-- WHEN registering 8.3 vault/equivalent alias
-- THEN bar self-binding; accept match without changing private bytes
-#### Scenario: Denied access
-- WHEN FS/Git denies checkout access
-- THEN report denial, no mismatch
-#### Scenario: Transient or persistent rename failure
-- WHEN Windows untracked move: EPERM/EBUSY/EACCES
-- THEN bounded retries, collision checks/atomic replace; flag exhaustion, no success
-
-### Requirement: Diagnose pre-dispatch readiness offline
-Doctor SHALL flag absent Git author/deps, separate offline auth skip/online checks; opt-in lint: bad scope/unsequenced Next skill/capability overlap
-#### Scenario: Fresh host
-- WHEN effective Git name/email unset or deps lack node_modules
-- THEN flag gaps pre-dispatch
-#### Scenario: Conflicting next briefs
-- WHEN doctor/wave-plan lint: independent Next skill/capability clash
-- THEN warn pair/overlap; distinguish absent path vs new file declared under existing parent
-#### Scenario: Shared category file
-- WHEN disjoint Next share category file (e.g. `skills/<domain>/AGENTS.md`)
-- THEN file overlap only, no package clash
-#### Scenario: No online opt-in
-- WHEN reconcile/doctor/overlap-check default
-- THEN no network; doctor flags auth skip (no gh), suggests --online
-#### Scenario: Offline baseline object is missing
-- WHEN partial clone lacks tracked baseline blob
-- THEN offline doctor: unproved baseline; no Git transport
-#### Scenario: Requested GitHub authentication check
-- WHEN doctor --online
-- THEN gh auth status success/actionable error/startup warning
-#### Scenario: Online option discoverability
-- WHEN doctor/reconcile help
-- THEN list --online
-
-### Requirement: Distinguish machine paths from prose
-Hygiene SHALL flag local absolute paths, allow slash-separated prose
-#### Scenario: Prose and paths
-- WHEN client/home/settings prose + absolute user/home/mount path
-- THEN flag only absolute path
 
 ### Requirement: Coordinate parallel changes through Git
 Guide SHALL cover change trees/clean primary/Git-proved lane/companion rebases; issues/PRs observers, progress only in OpenSpec tasks
@@ -378,51 +247,6 @@ Wiki SHALL request canonical capabilities deterministically in shipped wave brie
 - WHEN all requests clean
 - THEN no drift briefs
 
-### Requirement: External OpenSpec evidence
-Wiki SHALL resolve store IDs by verified private root or unique local registration. Reject links and stores overlapping product or vault
-#### Scenario: Missing store metadata
-- WHEN .openspec-store/store.yaml is absent or lacks exactly one valid id matching any openspec_store
-- THEN reject pre-read
-#### Scenario: Fork work starts before planning
-- WHEN verified worktree lacks external change
-- THEN allow, reciprocity N/A, no product writes
-#### Scenario: Planning evidence exists
-- WHEN external store selected
-- THEN overlap/readiness use store proposals/specs, headroom store specs, product paths checkout
-#### Scenario: Ordinary repository
-- WHEN matching local worktree lacks in-repo change
-- THEN overlap reports missing directory
-
-### Requirement: Resolve and diagnose OpenSpec relationships offline
-Wiki SHALL verify identity offline, honor config-only pointers and keep local planning/vault-only bindings
-#### Scenario: Shared planning
-- WHEN no planning dirs, string/shared map pointer
-- THEN overlap/planner use matching private/registered store, reject ID clashes
-#### Scenario: Dedicated worktree
-- WHEN unsafe or missing canonical project/store binding
-- THEN fail without shared fallback
-#### Scenario: Relationship health
-- WHEN malformed or locally shadowed pointers or inert references/presets/lifecycle/context/rules/operations
-- THEN doctor/reconcile/env report locally, reject malformed config-only routes
-#### Scenario: Effective configuration
-- WHEN pointer sets skillsScope/githubCopilot
-- THEN keep local, doctor/env show scope/store operations, skip self references, flag invalid/unavailable governing references
-#### Scenario: CLI readiness
-- WHEN env finds OpenSpec
-- THEN show origin/store, shell-free doctor/context readiness only on 2.4.2+
-
-### Requirement: Offline OpenSpec 2.4 inspection
-Wiki SHALL keep nested capability IDs, check drift at governing revisions and inspect plans without preset fetch/action runs
-#### Scenario: Audit a shipped change
-- WHEN separate planning checkout
-- THEN bind archived/current spec requests to clean store SHA, code to product SHA. Missing specs need committed retirement/removal proof
-#### Scenario: Inspect planning scope
-- WHEN scaffold/custom schema lacks root proposal
-- THEN valid schema/preset metadata permits nested discovery. Flag bad metadata, skipped specs with deltas, invalid/unlinked presets and nested change namespaces in readiness
-#### Scenario: Review automation
-- WHEN lifecycle declared
-- THEN report deterministic digest offline for valid definitions, flag invalid config and readiness gaps for untrusted auto triggers
-
 ### Requirement: Operational vault runtime
 Preview-bound adoption/opt-in replacement SHALL keep unmanaged files, past inventories and default guards
 #### Scenario: Adopt a fork
@@ -508,25 +332,6 @@ The wiki SHALL restrict drop and reprioritization to unique backlog identities, 
 - **WHEN** the operator changes priority or prerequisites
 - **THEN** the wiki rejects invalid integers, unknown dependencies, self references, cycles and stale digests
 - **AND** a valid edit atomically updates the selected fields and UTC date, preserves unrelated bytes and previews the refreshed ranking
-
-### Requirement: Diagnose brief link portability
-
-For later, next, now and parked the wiki SHALL report depth-sensitive links by file and line, retaining strict broken-link and heading checks.
-
-#### Scenario: Automatic repair
-- **WHEN** prepending `../` on ship preserves the target of `../../PROJECT.md`
-- **THEN** wiki-check advises that brief-ship rebases automatically and warns against manually entering `../../../PROJECT.md` in the active lane
-- **AND** this info allows both `wiki-check --strict` and `brief-move --commit` to succeed
-
-#### Scenario: Manual repair
-- **WHEN** a valid sibling link like `peer.md` would break or change target even with the prefix
-- **THEN** wiki-check emits a warning recommending a repo-relative path in backticks or a common-ancestor intra-vault link
-- **AND** strict checks, committed moves and shipment reject the unresolved risk
-
-#### Scenario: Wave readiness
-- **WHEN** `wave-plan --readiness-lint` finds portability issues
-- **THEN** readiness retains them even with empty Next or alongside missing-repository diagnostics
-- **AND** an automatic repair alone is labeled advisory with the inspect-readiness `nextHint`, unchanged selection and no new blocker
 
 ### Requirement: Preserve verified destinations on shipment
 
@@ -615,33 +420,6 @@ The wiki SHALL print matching v1 templates without writes and default new briefs
 - WHEN verification, friction or shipped scope fails
 - THEN report bad fields, expected formats and fixes for missing `scope_specs` without values or private paths.
 
-### Requirement: Check active XDG storage before dispatch
-
-On POSIX, wiki readiness SHALL check existing active XDG state and cache base directories for mode 0700 without changing the filesystem or exposing private paths.
-
-#### Scenario: An active base permits group access
-
-- **WHEN** either XDG_STATE_HOME or XDG_CACHE_HOME selects a directory at 0775
-- **THEN** env-probe reports a pending action and doctor fails readiness before dispatch
-- **AND** each identifies the affected variable, observed mode and required 0700 mode
-
-#### Scenario: Permissions cannot be verified
-
-- **WHEN** an active base is a link, a non-directory or inaccessible
-- **THEN** readiness reports the variable as unverifiable and blocks dispatch without following the link or printing raw errors
-
-#### Scenario: Relative XDG value
-
-- **WHEN** either XDG_STATE_HOME or XDG_CACHE_HOME is set to `relative/dir` on POSIX
-- **THEN** readiness treats that value as inactive and retains the home fallback without inspecting the relative path
-- **AND** an unsafe active absolute base for the other variable still blocks dispatch
-
-#### Scenario: Existing private bases and inactive settings
-
-- **WHEN** existing active bases have mode 0700
-- **THEN** this check passes and all other readiness checks still apply
-- **AND** Windows, unset or empty variables, absent bases and variables superseded by explicit delivery roots introduce no new permission failure
-
 ### Requirement: Explain archive dependencies at closeout
 
 Wiki closeout guidance SHALL describe how to make the archive tool's YAML dependency available in a linked worktree.
@@ -701,52 +479,3 @@ Propagation SHALL restrict discovery to real `*-delivery-wiki` checkout roots un
 
 - **WHEN** roots overlap and contain a clean managed wiki, an untracked change, a failed Git status, a linked directory and an unmanaged runtime
 - **THEN** only the clean managed wiki receives a preview, exactly once, and no checkout is changed or used to execute discovered code
-
-### Requirement: Shadow store readiness
-Readiness lint SHALL report per-project store evidence and unexpected product OpenSpec directories without modifying either store.
-
-#### Scenario: Vault holds the specs
-- **WHEN** the project vault contains `openspec/specs/` and Git tracks no product `openspec/` tree
-- **THEN** lint identifies a shadow store and warns if a local directory exists, even when ignored
-
-#### Scenario: Explicit external store
-- **WHEN** external mode is configured and the product has no tracked specs
-- **THEN** lint identifies the guard even without a vault mirror
-
-#### Scenario: Product owns the specs
-- **WHEN** a normal in-repository project tracks its specs
-- **THEN** a vault mirror alone does not activate the guard
-
-#### Scenario: Inspection is uncertain
-- **WHEN** a link is unsafe or a required read fails
-- **THEN** block selection and report uncertainty without assuming absence
-
-#### Scenario: Conflicting ownership
-- **WHEN** explicit external mode conflicts with tracked product specs
-- **THEN** block selection and escalate the conflict
-
-### Requirement: Check declared capabilities in their owning store
-Readiness lint SHALL resolve `scope_specs` against the verified external store, guarded vault shadow or standard product as applicable. Unsafe, conflicting or unverifiable evidence SHALL block selection without fallback.
-
-#### Scenario: Capability lookup
-- **WHEN** a Next brief declares a capability
-- **THEN** only an absent `openspec/specs/<cap>/spec.md` in the owning store warrants a missing-spec warning, regardless of mirrors
-
-### Requirement: Isolate unrelated edits during project planning
-Read-only `wave-plan --project <name>` SHALL tolerate confirmed sibling-only vault dirt. Diagnostics SHALL use exact repository-relative paths.
-
-#### Scenario: Sibling move
-- **WHEN** only another project's brief moved in a shared vault
-- **THEN** scoped planning continues with both paths in text and structured warnings even without lint and leaves the edits untouched
-
-#### Scenario: Relevant changes
-- **WHEN** either move endpoint or any dirty path affects the target, shared files or product
-- **THEN** block and identify blocking paths. Uncertain classification also blocks
-
-#### Scenario: Strict callers
-- **WHEN** sibling edits exist during vault-wide `wave-plan` or `reconcile`
-- **THEN** retain full primary checkout checks and report exact relative dirty paths
-
-#### Scenario: Existing safeguards
-- **WHEN** running `wiki-check` or mutating transitions
-- **THEN** preserve existing checks, including touched-path protection for committed transitions
