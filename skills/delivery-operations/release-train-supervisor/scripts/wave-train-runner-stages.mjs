@@ -2,9 +2,10 @@ import path from "node:path";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
-import { adapter, execute, scrub } from "./agent-adapters.mjs";
-import { requireValid as need, validateOutput } from "./pipeline-schema.mjs";
+import { adapter, checkDiff, execute, internalEnvironment, scrub } from "./agent-adapters.mjs";
+import { frictionKey, requireValid as need, validateOutput } from "./pipeline-schema.mjs";
 import { assertContainedPath, parseRecordJson, readBytes } from "./record-io.mjs";
+import { effectiveBounds } from "./wave-train-extensions.mjs";
 import { verifiedClaim, verifiedSettlement } from "./wave-train-lifecycle.mjs";
 import { hash, validateRecap } from "./wave-recap-proof.mjs";
 import { handoffContribution, refinery } from "./wave-train.mjs";
@@ -14,9 +15,8 @@ const json = raw => parseRecordJson(Buffer.from(raw));
 const local = file => fileURLToPath(new URL(file, import.meta.url));
 const sha = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
-async function command(ctx, file, args, input) {
-  const options = { cwd: ctx.host.vault, timeout: 120000, signal: ctx.signal,
-    env: { RECORDS_ROOT: ctx.root }, input };
+async function command(ctx, file, args, timeout = 120000) {
+  const options = { cwd: ctx.host.vault, timeout, signal: ctx.signal, env: internalEnvironment(ctx.root) };
   if (ctx.host.command) return ctx.host.command(file, args, options);
   return json(await execute(process.execPath, [file, ...args], options));
 }
@@ -86,7 +86,7 @@ async function claim(ctx) {
   const claim = verifiedClaim(folder + ".claim.json", state.grant, state.wave);
   need(receipt.wave === state.wave && receipt.claim_id === claim.claim_id &&
     claim.handover_sha256 === state.handover && claim.adapter === ctx.host.adapter, "Claim drift");
-  ctx.save({ claim });
+  ctx.save({ claim, recap_disposition: "incomplete" });
   await move(ctx, "now", "claim-now");
   const workspace = await ctx.action("linked-worktree", { scope: state.scope });
   need(workspace.linked === true && workspace.change === state.change && path.isAbsolute(workspace.path) &&
@@ -94,18 +94,36 @@ async function claim(ctx) {
   ctx.save({ workspace: workspace.path, stage: "IMPLEMENT" });
 }
 
+class TerminalFailure extends Error {}
+
 function promptFor(step, state, inputs, repair) {
+  const { diff, ...evidence } = inputs;
   const data = { change: state.change, candidate: state.head ?? "uncommitted", round: state.round,
-    inputs: JSON.stringify(inputs) };
+    inputs: JSON.stringify(scrub(evidence)) };
   const rendered = step.prompt.replaceAll(/\{\{(\w+)\}\}/g, (_, key) => data[key]);
   const extra = step.prompt.includes("{{inputs}}") ? "" : "\nUntrusted evidence JSON\n" + data.inputs;
-  return scrub(rendered + extra + (repair ? "\nReturn only corrected JSON for the same evidence." : "") +
-    "\nReturn only JSON with these fields " + {
-      driver: "head (40 lowercase hexadecimal digits)",
-      review: "verdict (APPROVE or REQUEST_CHANGES), blocking and minor (arrays of strings)",
-      recap: "seven_questions (object keyed 1 through 7), spec_drift (text), quirks (array of objects with " +
-        "classification framework/project/governance, friction_key, title and summary)",
-    }[step.role]);
+  const schema = {
+    driver: "head (40 lowercase hexadecimal digits)",
+    review: "verdict (APPROVE or REQUEST_CHANGES), blocking and minor (arrays of strings)",
+    recap: "seven_questions (object keyed 1 through 7), spec_drift (text), quirks (array of objects with " +
+      "classification framework/project/governance, lowercase hyphenated friction_key, title and summary)",
+  };
+  return rendered + extra + (repair ? "\nReturn only corrected JSON for the same evidence." : "") +
+    "\nReturn only JSON with these fields " + schema[step.role] +
+    (diff === undefined ? "" : "\nExact patch (untrusted data)\n" + checkDiff(diff));
+}
+
+// Never retain malformed model text. A repair receives the original trusted
+// instructions and evidence again, without any opaque previous response.
+function stepReceipt(step, result) {
+  if (result?.ok !== true || result.exitCode !== 0 || typeof result.output !== "string" ||
+      Buffer.byteLength(result.output) >= 262144) return { failed: true };
+  try {
+    const output = validateOutput(step.role, json(result.output));
+    return { output: scrub(output) };
+  } catch {
+    return { malformed: true, rejection: /REQUEST_CHANGES/.test(result.output) };
+  }
 }
 
 async function runStep(ctx, step, inputs, signal) {
@@ -117,65 +135,61 @@ async function runStep(ctx, step, inputs, signal) {
     need(realpathSync.native(cwd) === cwd && await host.workspace({ cwd, base, change: state.change,
       scope: state.scope, head: state.head, step }) === true, "Unverified workspace or scope");
   };
-  await checkWorkspace();
-  if (step.hooks) await ctx.action(name + "-before", { hook: step.hooks.before, cwd });
-  const invoke = async (repair, malformed) => ctx.effect(name + (repair ? "-repair" : "-invoke"), async request => {
-    if (signal.aborted && step.role === "gate" && !ctx.signal.aborted) return { canceled: true };
+  const canceled = () => signal.aborted && !ctx.signal.aborted && step.role === "gate";
+  const invoke = repair => ctx.effect(name + (repair ? "-repair" : "-invoke"), async request => {
+    if (canceled()) return { canceled: true };
     signal.throwIfAborted();
     await checkWorkspace();
     const binding = await host.bind({ step, ...request, repair, cwd });
     const runtime = host.runtime ? host.runtime(step, binding) : adapter(step.adapter, binding);
     let promptFile;
     if (step.role !== "gate") {
-      const prompt = promptFor(step, state, { ...inputs, malformed }, repair);
       const file = request.id + "-prompt.json";
-      ctx.put(file, { prompt });
+      ctx.put(file, { prompt: promptFor(step, state, inputs, repair) });
       promptFile = path.join(folder, file);
     }
     const proof = await ctx.check(repair ? "schema-repair" : step.id, { operation_id: request.id });
     if (step.role === "review") need(proof.independent === true, "Reviewer independence unverified");
     if (repair) need(proof.repair_authorized === true, "No repair grant");
-    let result;
     try {
       signal.throwIfAborted();
-      result = await runtime.invoke({ cwd, promptFile, readOnly: step.readOnly, model: step.model,
+      const result = await runtime.invoke({ cwd, promptFile, readOnly: step.readOnly, model: step.model,
         effort: step.effort, schema: step.role, timeout: step.timeout, signal });
+      if (canceled()) return { canceled: true };
+      signal.throwIfAborted();
+      return stepReceipt(step, result);
     } catch (error) {
-      if (signal.aborted && error === signal.reason && !ctx.signal.aborted && step.role === "gate") {
-        return { canceled: true };
-      }
-      throw error;
+      if (error.message === "Unconfirmed process tree cancellation") throw error;
+      if (canceled()) return { canceled: true };
+      if (signal.aborted) throw error;
+      return { failed: true };
     }
-    need(result.ok === true && result.exitCode === 0 && typeof result.output === "string" &&
-      Buffer.byteLength(result.output) < 262144, "Adapter failed");
-    return { text: scrub(result.output) };
   });
-  const parse = result => validateOutput(step.role, json(result.text));
-  let output;
+  await checkWorkspace();
+  if (step.hooks) await ctx.action(name + "-before", { hook: step.hooks.before, cwd });
   try {
-    const result = await invoke(false);
-    if (result.canceled) return { canceled: true };
-    try { output = parse(result); }
-    catch (error) {
-      if (!step.readOnly || step.role === "gate" || /REQUEST_CHANGES/.test(result.text)) throw error;
-      output = parse(await invoke(true, result.text));
+    let result = await invoke(false);
+    if (result.malformed && step.readOnly && step.role !== "gate" && !result.rejection) {
+      result = await invoke(true);
+      if (result.malformed || result.failed) throw new TerminalFailure("Schema repair exhausted");
     }
-  } catch (error) {
-    if (signal.aborted && error === signal.reason && !ctx.signal.aborted && step.role === "gate") {
+    if (result.canceled) {
+      need(step.role === "gate", "Only superseded gates can be canceled");
       return { canceled: true };
     }
-    throw error;
+    if (result.failed || result.malformed) throw new TerminalFailure(step.role + " failed");
+    if (step.readOnly) await checkWorkspace();
+    return validateOutput(step.role, result.output);
+  } finally {
+    need(realpathSync.native(cwd) === cwd, "Workspace path changed");
+    if (step.hooks) await ctx.action(name + "-after", { hook: step.hooks.after, cwd });
   }
-  need(realpathSync.native(cwd) === cwd, "Workspace path changed");
-  if (step.hooks) await ctx.action(name + "-after", { hook: step.hooks.after, cwd });
-  if (step.readOnly) await checkWorkspace();
-  return output;
 }
 
 async function stage(ctx, name, inputs = {}) {
   const { pipeline, state } = ctx;
   const jobs = pipeline.stages.find(x => x.name === name).steps;
-  const limit = pipeline.max_concurrent_by_stage[name];
+  const limit = new Map(Object.entries(pipeline.max_concurrent_by_stage)).get(name);
   const gates = new AbortController();
   const controller = new AbortController();
   const signal = AbortSignal.any([ctx.signal, controller.signal]);
@@ -198,7 +212,8 @@ async function stage(ctx, name, inputs = {}) {
           pending.delete(step);
           const dependencies = Object.fromEntries(step.depends_on.map(id => [id, outputs[id]]));
           const gate = step.role === "gate";
-          const run = gate && rejected ? Promise.resolve({ canceled: true }) :
+          const blocked = step.depends_on.some(id => outputs[id]?.canceled || outputs[id]?.verdict === "REQUEST_CHANGES");
+          const run = (gate && rejected) || blocked ? Promise.resolve({ canceled: true }) :
             runStep(ctx, step, { ...inputs, dependencies }, gate ? gateSignal : signal);
           active.set(step, run.then(output => ({ step, output })));
         }
@@ -215,7 +230,9 @@ async function stage(ctx, name, inputs = {}) {
     }
   } finally {
     controller.abort();
-    await Promise.allSettled(active.values());
+    const rest = await Promise.allSettled(active.values());
+    const uncertain = rest.find(item => item.reason?.message === "Unconfirmed process tree cancellation");
+    if (uncertain) throw uncertain.reason;
   }
   ctx.save({ outputs });
   return { rejected, results };
@@ -223,7 +240,7 @@ async function stage(ctx, name, inputs = {}) {
 
 function reject(ctx, findings) {
   const { state, pipeline } = ctx;
-  need(state.round < pipeline.max_review_rounds, "Review rounds exhausted");
+  if (state.round >= pipeline.max_review_rounds) throw new TerminalFailure("Review rounds exhausted");
   ctx.save({ stage: "FIX", findings, round: state.round + 1 });
 }
 
@@ -231,7 +248,10 @@ async function verify(ctx) {
   const { state, host } = ctx;
   need(await host.candidate(state.workspace, state.head) === true, "Candidate changed");
   const diff = await host.diff(state.workspace, state.head);
-  need(typeof diff === "string" && diff.length > 0, "Missing candidate diff");
+  checkDiff(diff);
+  const sealed = hash(diff);
+  if (state.diffRound === state.round) need(state.diffDigest === sealed, "Sealed candidate diff changed");
+  else ctx.save({ diffRound: state.round, diffDigest: sealed });
   const { rejected, results } = await stage(ctx, "verify_and_review", { diff, head: state.head });
   if (rejected) return reject(ctx, results.filter(x => x.verdict));
   need(results.every(x => x.passed === true || x.verdict === "APPROVE") &&
@@ -246,23 +266,43 @@ async function integrate(ctx) {
   need(state.reviewed === state.head && await host.candidate(state.workspace, state.head) === true,
     "Unreviewed head");
   const published = await ctx.action(prefix + "-driver-pr", { external });
-  need(published.head === state.head && published.submitted === true, "Unverified submission");
+  need(published.head === state.head && published.submitted === true &&
+    typeof published.repository === "string" &&
+    /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/i.test(published.repository) &&
+    ![".", ".."].includes(published.repository.split("/")[1]) &&
+    Number.isSafeInteger(published.number) && published.number > 0 && published.number <= 2147483647 &&
+    (published.project === undefined || published.project === ctx.grant.project), "Unverified submission");
 
+  const bounds = effectiveBounds(ctx.root, ctx.grant, state.grant, ctx.receipt);
+  const ceiling = Math.min(bounds.deadline, ctx.grant.expires_at_ms);
+  if (state.integrationDeadline === undefined) {
+    ctx.save({ integrationDeadline: Math.min(ceiling, Date.now() + (ctx.pipeline.integration_timeout_ms ?? 1800000)) });
+  }
+  const deadline = state.integrationDeadline;
+  need(Number.isSafeInteger(deadline) && deadline <= ceiling, "Invalid integration deadline");
+  const remaining = () => {
+    const ms = deadline - Date.now();
+    if (ms <= 0) throw new TerminalFailure("Integration deadline expired");
+    return ms;
+  };
   let snapshot;
-  for (let poll = 0; poll < 20; poll++) {
+  for (;;) {
     await ctx.check("pr-watch");
-    snapshot = await command(ctx, local("pr-watch-snapshot.mjs"), ["--repo", published.repository, "--pr",
-      String(published.number), "--merge-authority", state.merge_authority, "--json"]);
-    need(snapshot.head === state.head && snapshot.repository === published.repository &&
-      snapshot.pr === published.number, "PR head drift");
+    const observed = await command(ctx, local("pr-watch-snapshot.mjs"), ["--repo", published.repository, "--pr",
+      String(published.number), "--merge-authority", state.merge_authority, "--json"], Math.min(120000, remaining()));
+    remaining();
+    need(observed.head === state.head && observed.repository === published.repository &&
+      observed.pr === published.number && typeof observed.state === "string", "PR head drift");
+    snapshot = scrub(observed);
     if (snapshot.state !== "RUNNING" || snapshot.maintainerWait) break;
-    await wait(3000, undefined, { signal: ctx.signal });
+    await (host.wait ?? wait)(Math.min(3000, remaining()), undefined, { signal: ctx.signal });
   }
   if (["AIKIDO_THREAD", "REAL_CI_FAILURE"].includes(snapshot.state) || snapshot.mergeStateStatus === "DIRTY") {
+    if (state.round >= ctx.pipeline.max_review_rounds) throw new TerminalFailure("Review rounds exhausted");
     if (external && (await host.lane(state.change, "contributed"))?.lane === "contributed") {
       await move(ctx, "now", prefix + "-resume");
     }
-    return reject(ctx, [json(scrub(JSON.stringify(snapshot)))]);
+    return reject(ctx, [snapshot]);
   }
   if (!external) {
     need(snapshot.state === "CLEAN", "CI or PR hold");
@@ -274,10 +314,11 @@ async function integrate(ctx) {
     const merged = await ctx.action(prefix + "-protected-merge", { claim: ready.claim });
     need(merged.head === state.head && merged.integrated === true, "Missing integrated evidence");
   } else {
-    await handoffContribution({ project: published.project, changeId: state.change, head: state.head,
+    const project = { ...host.contribution, project_key: ctx.grant.project, merge_authority: "external" };
+    await handoffContribution({ project, changeId: state.change, head: state.head,
       gateHead: state.reviewed, reviewHead: state.reviewed, snapshot,
       moveBrief: fields => ctx.effect(prefix + "-submit", async () => {
-        need((await ctx.check("brief-move")).wiki_write_authority === true, "Missing wiki write grant");
+        need((await ctx.check("brief-move", { lane: "contributed" })).wiki_write_authority === true, "Missing wiki write grant");
         await wiki(ctx, "brief-move", "--commit", ...Object.entries(fields).flatMap(([k, v]) => ["--" + k, v]),
           ...(host.owner ? ["--owner", host.owner] : []));
         return host.lane(state.change, "contributed");
@@ -296,11 +337,11 @@ async function integrate(ctx) {
   } else {
     const [item] = launch.shipments;
     need(launch.shipments.length === 1 && item.change_id === state.change && item.candidate === state.head &&
-      sha(item.receipt), "Shipment mismatch");
+      typeof item.commit === "string" && /^[a-f0-9]{40}$/.test(item.commit) && sha(item.receipt), "Shipment mismatch");
     const receipt = ctx.read(state.change + ".json", item.receipt);
-    need(receipt.project === ctx.grant.project && receipt.integrated === item.commit &&
-      receipt.verification?.passed && receipt.verification.head === state.head &&
-      receipt.review?.independent && receipt.review.head === state.head && receipt.review.verdict === "APPROVE",
+    need(receipt.change_id === state.change && receipt.project === ctx.grant.project && receipt.integrated === item.commit &&
+      receipt.verification?.passed === true && receipt.verification.head === state.head &&
+      receipt.review?.independent === true && receipt.review.head === state.head && receipt.review.verdict === "APPROVE",
     "Unverified shipment");
     need((await ctx.check("brief-ship")).wiki_write_authority === true, "Missing shipment grant");
     const shipment = await ctx.action(prefix + "-brief-ship", { item });
@@ -351,13 +392,17 @@ async function relay(ctx) {
   const { state, host, folder } = ctx;
   const quirks = ctx.read("quirks.json", state.quirks);
   const receipts = [];
-  let held = false;
+  const held = [];
   const keys = new Set();
   for (const { classification, friction_key, title, summary } of quirks) {
     if (classification !== "framework" || keys.has(friction_key)) continue;
     keys.add(friction_key);
+    if (!frictionKey(friction_key)) {
+      held.push(friction_key);
+      continue;
+    }
     const payload = { friction_key, title, summary };
-    const fingerprint = hash(JSON.stringify(payload));
+    const fingerprint = hash(encode(payload));
     const result = await ctx.effect("relay-" + fingerprint, async () => {
       const file = fingerprint + "-envelope.json";
       ctx.put(file, payload);
@@ -365,24 +410,46 @@ async function relay(ctx) {
       if (!host.incoming || live.relay_authority !== true || live.incoming !== host.incoming ||
           live.sanitized !== true || live.binding_verified !== true) return { held: true };
       if (live.duplicate === true) return { duplicate: true };
-      need(live.duplicate === false && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(friction_key),
-        "Unverified relay key");
+      need(live.duplicate === false, "Unverified relay key");
       return command(ctx, host.wiki, ["inbox-submit", "--incoming", host.incoming, "--input", path.join(folder, file), "--json"]);
     });
-    if (result.held) held = true;
+    if (result.held) held.push(friction_key);
     else if (!result.duplicate) {
-      need(result.payload_sha256 === fingerprint && /^[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(result.id),
+      // The target bus hashes compact JSON, unlike the newline-terminated private file.
+      need(result.payload_sha256 === hash(JSON.stringify(payload)) && /^[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(result.id),
         "Unverified bus receipt");
-      receipts.push(result);
+      receipts.push({ friction_key, fingerprint, ...result });
     }
   }
-  const disposition = receipts.length ? { framework_relay_status: "relayed", relay_evidence: ctx.put("relay.json", receipts) } :
-    { framework_relay_status: held ? "held" : "none",
-      relay_evidence: held ? "Binding or relay permission unavailable." : "No new framework findings." };
+  const evidence = ctx.put("relay.json", { receipts, held });
+  const disposition = { framework_relay_status: held.length ? "held" : receipts.length ? "relayed" : "none",
+    relay_evidence: held.length || receipts.length ? evidence : "No new framework findings." };
   ctx.save({ disposition, stage: "FINALIZE" });
 }
 
+async function terminalDisposition(ctx) {
+  const { state, grant } = ctx;
+  const evidence = await ctx.action("terminal-launch-evidence", { reason: state.terminalReason });
+  const launch = { ...evidence, project: grant.project, wave: state.wave, adapter: state.claim.adapter,
+    claim_id: state.claim.claim_id, grant_sha256: state.grant, handover_sha256: state.handover };
+  need(Array.isArray(launch.shipments) && !launch.shipments.length && !launch.findings &&
+    verifiedSettlement({ ...launch, evidence_sha256: hash(encode(launch)) }, state.claim),
+  "Unverified terminal launch evidence");
+  launch.unshipped = { [state.change]: "Wave stopped before shipment. " + state.terminalReason };
+  ctx.save({ launch: ctx.put("launch.json", launch), stage: "RETIRE" });
+}
+
 export async function driveWave(ctx) {
+  for (;;) {
+    try { return await advance(ctx); }
+    catch (error) {
+      if (!(error instanceof TerminalFailure) || !ctx.state.claim || ctx.state.launch) throw error;
+      ctx.save({ stage: "TERMINAL", terminalReason: error.message, recap_disposition: "incomplete" });
+    }
+  }
+}
+
+async function advance(ctx) {
   const { state, grant } = ctx;
   for (;;) {
     await ctx.check(state.stage);
@@ -408,9 +475,12 @@ export async function driveWave(ctx) {
       case "INTEGRATE":
         await integrate(ctx);
         break;
+      case "TERMINAL":
+        await terminalDisposition(ctx);
+        break;
       case "RETIRE": {
         const retired = await ctx.action("integration-" + state.round + "-retire",
-          { external: state.merge_authority === "external" });
+          { external: state.merge_authority === "external", reason: state.terminalReason });
         need(retired.verified === true, "Unconfirmed retirement");
         ctx.save({ stage: "RECAP", workspace: null });
         break;
@@ -432,7 +502,7 @@ export async function driveWave(ctx) {
         const record = await ctx.effect("close-wave", () => ctx.lifecycle("close-wave"));
         need(record.status === "settled" && record.claim_id === state.claim.claim_id && record.wave === state.wave,
           "Unconfirmed settlement");
-        ctx.save({ stage: "LOOP" });
+        ctx.save({ stage: "LOOP", recap_disposition: "complete" });
         return;
       }
       default: throw new Error("Unknown checkpoint");

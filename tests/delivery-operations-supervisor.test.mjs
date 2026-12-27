@@ -1437,8 +1437,70 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
   gitIn(repo, "fetch", "-q", "origin", "main");
   assert.equal(act("check-merge").merge_ready, true);
 
-  gitIn(upstream, "fetch", "-q", repo, "candidate");
-  gitIn(upstream, "merge", "--no-ff", "-qm", "protected merge fixture", "FETCH_HEAD");
+  await t.test("runner requires Refinery admission before the operator merge and verified shipment", async () => {
+    const { driveWave } = await loadSupervisor("wave-train-runner-stages");
+    const events = [];
+    const project = "alpha";
+    const grant = { project, issued_at_ms: Date.now(), expires_at_ms: Date.now() + 7200000,
+      max_wall_hours: 1, max_waves: 1 };
+    const state = { stage: "INTEGRATE", round: 1, change: exampleId, workspace: repo, merge_authority: "operator",
+      head, reviewed: head, wave: 1, grant: digest("grant"), claim: { adapter: "herdr", claim_id: "fixture",
+        handover_sha256: digest("handover") } };
+    let shipment, proof;
+    const context = { state, root: records, grant, pipeline: { max_review_rounds: 2 },
+      host: { vault: upstream, candidate: () => gitIn(repo, "rev-parse", "HEAD") === head,
+        command: () => ({ state: "CLEAN", head, repository: "team/alpha", pr: 1 }) },
+      save: fields => Object.assign(state, fields),
+      check(operation) {
+        if (operation === "RETIRE") throw new Error("Reached retirement");
+        return { wiki_write_authority: true };
+      },
+      effect(name, runEffect) {
+        events.push(name);
+        const admission = runEffect();
+        assert.equal(admission.merge_ready, true);
+        return admission;
+      },
+      action(name, data) {
+        events.push(name);
+        switch (name) {
+          case "integration-1-driver-pr":
+            return { head, submitted: true, repository: "team/alpha", number: 1, project };
+          case "integration-1-refinery": return { claim };
+          case "integration-1-protected-merge": {
+            assert.equal(data.claim, claim);
+            assert.equal(events.at(-2), "integration-1-merge-check");
+            gitIn(upstream, "fetch", "-q", repo, "candidate");
+            gitIn(upstream, "merge", "--no-ff", "-qm", "protected merge fixture", "FETCH_HEAD");
+            const commit = gitIn(upstream, "rev-parse", "HEAD");
+            proof = { project, change_id: exampleId, integrated: commit, verification: { passed: true, head },
+              review: { independent: true, head, verdict: "APPROVE" } };
+            shipment = { change_id: exampleId, candidate: head, commit, receipt: digest(JSON.stringify(proof)) };
+            return { head, integrated: true };
+          }
+          case "integration-1-launch-evidence":
+            return { outcome: "launched", prior_session: "a", successor_session: "b", native_session_verified: true,
+              fresh_session_verified: true, shipments: [shipment] };
+          case "integration-1-brief-ship":
+            assert.deepEqual(data.item, shipment);
+            return shipment;
+          default: assert.fail(name);
+        }
+      },
+      read(name, sha) {
+        assert.equal(name, exampleId + ".json");
+        assert.equal(sha, digest(JSON.stringify(proof)));
+        return proof;
+      },
+      put(name, value) {
+        assert.equal(name, "launch.json");
+        assert.deepEqual(value.shipments, [shipment]);
+        return digest(JSON.stringify(value));
+      },
+    };
+    await assert.rejects(driveWave(context), /Reached retirement/);
+    assert.equal(events.at(-1), "integration-1-brief-ship");
+  });
   const integrated = gitIn(upstream, "rev-parse", "HEAD");
   gitIn(repo, "fetch", "-q", "origin", "main");
   assert.throws(() => advance("merged", { head: base, candidate: head, reference: "wrong merge" }), /integrated head/);

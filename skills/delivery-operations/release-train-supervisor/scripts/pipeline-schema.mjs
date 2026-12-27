@@ -46,17 +46,22 @@ function validateStep(step, stage) {
 
 export function compilePipeline(input) {
   const value = Buffer.isBuffer(input) ? parseRecordJson(input) : structuredClone(input);
-  shape(value, "schema_version project stages max_review_rounds max_concurrent_by_stage cancel_gates_on_reject");
+  shape(value, "schema_version project stages max_review_rounds max_concurrent_by_stage cancel_gates_on_reject",
+    "integration_timeout_ms");
   requireValid(value.schema_version === 1 && label(value.project) && value.project !== "wiki" &&
     value.cancel_gates_on_reject === true && bound(value.max_review_rounds, 100) &&
     array(value.stages, stages.length) && value.stages.length === stages.length);
   shape(value.max_concurrent_by_stage, stages.join(" "));
+  if ("integration_timeout_ms" in value) {
+    requireValid(bound(value.integration_timeout_ms, 86400000), "Invalid integration deadline");
+  }
+  const limits = new Map(Object.entries(value.max_concurrent_by_stage));
   const seen = new Set();
   const conditional = new Set();
   for (const [index, stage] of value.stages.entries()) {
     shape(stage, "name steps");
     const name = stages[index];
-    requireValid(stage.name === name && bound(value.max_concurrent_by_stage[name], 32) && array(stage.steps));
+    requireValid(stage.name === name && bound(limits.get(name), 32) && array(stage.steps));
     const steps = [];
     for (const entry of stage.steps) {
       const group = Object.hasOwn(entry, "parallel");
@@ -82,6 +87,9 @@ export function compilePipeline(input) {
   return value;
 }
 
+export const frictionKey = value => typeof value === "string" && value.length <= 120 &&
+  /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value);
+
 const line = value => typeof value === "string" && value.trim().length > 0 && value.length <= 4096;
 export function validateOutput(role, output) {
   if (role === "review") {
@@ -96,7 +104,7 @@ export function validateOutput(role, output) {
     for (const quirk of output.quirks) {
       shape(quirk, "classification friction_key title summary");
       requireValid(["framework", "project", "governance"].includes(quirk.classification) &&
-        label(quirk.friction_key) && line(quirk.title) && line(quirk.summary));
+        frictionKey(quirk.friction_key) && line(quirk.title) && line(quirk.summary));
     }
   } else if (role === "driver") {
     shape(output, "head");

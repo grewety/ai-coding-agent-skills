@@ -6,7 +6,7 @@ import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { assertDecisionAllowsWave } from "./decision-gate-bridge.mjs";
-import { execute } from "./agent-adapters.mjs";
+import { execute, internalEnvironment } from "./agent-adapters.mjs";
 import { compilePipeline, requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, parseRecordJson,
   verifyPrivateDirectory, sameNode } from "./record-io.mjs";
@@ -45,6 +45,7 @@ function readPipeline(root, project, approved) {
   let value;
   try { value = compilePipeline(readBytes(file, 262144)); }
   catch {
+    need(exists(fallback), "Invalid pipeline without validated fallback");
     value = compilePipeline(readBytes(fallback, 262144));
   }
   need(value.project === project && approved.includes(digest(value)), "Unapproved pipeline");
@@ -81,11 +82,20 @@ export async function observe(context, request) {
 }
 
 export async function lifecycle(ctx, operation) {
-  const { root, grant, state, folder, host, receipt, signal } = ctx;
+  const { root, grant, state, folder, host, signal } = ctx;
+  // effectiveBounds authenticates the complete prefix identified by the last pin.
+  const prior = state.extension ?? ctx.receipt;
+  const { receipt } = effectiveBounds(root, grant, state.grant, prior);
+  need(!prior || receipt?.count >= prior.count, "Extension rollback");
+  if (receipt) {
+    ctx.put("receipt-" + receipt.count + ".json", receipt);
+    if (state.extension?.count !== receipt.count) ctx.save({ extension: receipt });
+  }
+  ctx.receipt = receipt;
   const handover = path.join(folder, "handover.json");
   const args = [train, operation, "--claim-dir", root, "--records-root", root, "--project", grant.project,
     "--change-id", state.change, "--handover", handover];
-  if (receipt) args.push("--expected-receipt", path.join(folder, "receipt.json"));
+  if (receipt) args.push("--expected-receipt", path.join(folder, "receipt-" + receipt.count + ".json"));
   const closing = operation === "close-wave";
   if (closing) args.push("--root", host.vault, "--wave", String(state.wave), "--claim-id", state.claim.claim_id,
     "--launch-evidence", path.join(folder, "launch.json"), "--recap", path.join(folder, "recap.json"));
@@ -112,7 +122,7 @@ export async function lifecycle(ctx, operation) {
       wiki_write_authority: reply.wiki_write_authority, root: reply.root };
   };
   return parseRecordJson(Buffer.from(await execute(process.execPath, args, {
-    cwd: root, env: { RECORDS_ROOT: root }, timeout: 120000, signal, respond,
+    cwd: root, env: internalEnvironment(root), timeout: 120000, signal, respond,
   })));
 }
 
@@ -172,7 +182,9 @@ function journal(ctx, lease) {
     }
     if (outcome === undefined) {
       await ctx.check(name, { operation_id: id });
+      host.faultPoint?.("before", name, id);
       outcome = await run(request);
+      host.faultPoint?.("after", name, id, structuredClone(outcome));
     }
     need(outcome !== undefined, "Missing effect receipt");
     const proof = ctx.put(receipt, outcome);
@@ -185,7 +197,7 @@ function journal(ctx, lease) {
 
 // The native ledger decides whether a wave is closed. No mutable cursor can
 // skip a prior claim or make a damaged signed receipt look complete.
-function locate(root, grant) {
+function locate(root, grant, lease) {
   const sha = grantDigest(grant);
   const bounds = effectiveBounds(root, grant, sha);
   for (let wave = 1; wave <= bounds.max_waves; wave++) {
@@ -202,6 +214,23 @@ function locate(root, grant) {
     const record = readPrivateJson(settled, 65536);
     need(verifiedRecordedSettlement(record, claim, grant), "Invalid settlement");
     verifyRecap(root, grant, claim, record);
+    const closed = readPrivateJson(path.join(folder, "state.json"), max);
+    if (lease && closed?.stage === "SETTLE") {
+      // Settlement may have committed just before losing the response. Recover
+      // the exact receipt from signed evidence without invoking close again.
+      need(closed.wave === wave && closed.grant === sha && closed.handover === claim.handover_sha256 &&
+        closed.claim?.claim_id === claim.claim_id && closed.launch === record.evidence_sha256 &&
+        closed.recap === record.recap_sha256, "Settlement checkpoint mismatch");
+      const id = digest([sha, closed.handover, wave, "close-wave"]);
+      need(closed.effects[id]?.name === "close-wave", "Missing close intent");
+      const ctx = { root, state: closed, folder, host: {} };
+      journal(ctx, lease);
+      const proof = ctx.put(id + ".json", { claim_id: claim.claim_id, wave, status: "settled" });
+      need(!closed.effects[id].digest || closed.effects[id].digest === proof, "Close receipt changed");
+      closed.effects[id].digest = proof;
+      ctx.save({ hold: null, stage: "LOOP", recap_disposition: "complete" });
+    }
+    if (closed?.terminalReason) return { stopped: true, wave, state: closed };
   }
   return { exhausted: true };
 }
@@ -209,10 +238,10 @@ function locate(root, grant) {
 export function status(directory) {
   const root = privateRecordsRoot(directory);
   const grant = loadGrant(root);
-  const { wave, state, exhausted } = locate(root, grant);
+  const { wave, state, exhausted, stopped } = locate(root, grant);
   const paused = [grant.pause_file, "wave-train.pause"].some(name => exists(path.join(root, name)));
   return { project: grant.project, wave, max_waves: effectiveBounds(root, grant, grantDigest(grant)).max_waves,
-    stage: exhausted ? "exhausted" : state?.stage ?? "idle", round: state?.round, paused,
+    stage: stopped ? "failed" : exhausted ? "exhausted" : state?.stage ?? "idle", round: state?.round, paused,
     hold: state?.hold, pending: Object.values(state?.effects ?? {}).filter(x => !x.digest).length };
 }
 
@@ -230,15 +259,17 @@ async function runOne(ctx, lease) {
     verifyPrivateDirectory(folder);
     put(path.join(root, "pipeline.validated.json"), pipeline, true);
     put(path.join(root, "grant.validated.json"), grant, true);
+    need(!exists(folder + ".claim.json") && !exists(path.join(folder, "state.json")), "Preclaim collision");
     const handover = put(path.join(folder, "handover.json"), { grant_sha256: sha, planned: [brief.change],
-      ...brief, wave });
-    if (receipt) put(path.join(folder, "receipt.json"), receipt);
+      ...brief, wave }, true);
     ctx.state = { schema_version: 1, generation: 0, grant: sha, wave, stage: "PREFLIGHT", round: 1,
-      pipeline: put(path.join(folder, "pipeline.json"), pipeline), effects: {}, handover, ...brief };
+      pipeline: put(path.join(folder, "pipeline.json"), pipeline, true), effects: {}, handover, extension: receipt, ...brief };
+    host.faultPoint?.("before", "initial-state");
   }
   const { state } = ctx;
   need(state.schema_version === 1 && state.grant === sha && state.wave === wave &&
     host.pipelines.includes(state.pipeline) && Number.isSafeInteger(state.generation), "Invalid or unapproved checkpoint");
+  if (state.extension) effectiveBounds(root, grant, sha, state.extension);
   journal(ctx, lease);
   ctx.pipeline = compilePipeline(ctx.read("pipeline.json", state.pipeline));
   const plan = ctx.read("handover.json", state.handover);
@@ -261,11 +292,14 @@ async function runOne(ctx, lease) {
     await driveWave(ctx);
     if (checking) await checking;
     ctx.signal.throwIfAborted();
-    return "settled";
+    return state.terminalReason ? "failed" : "settled";
   } catch (error) {
-    const hold = ctx.signal.aborted ? "CanceledByReconciliation" : "Evidence or authority required";
-    ctx.save({ hold });
-    throw ctx.signal.reason ?? error;
+    const uncertain = error.message === "Unconfirmed process tree cancellation";
+    const hold = uncertain ? error.message :
+      ctx.signal.aborted ? "CanceledByReconciliation" : "Evidence or authority required";
+    const incomplete = state.claim && !exists(folder + ".settled.json");
+    ctx.save({ hold, ...(incomplete && { recap_disposition: "incomplete" }) });
+    throw uncertain ? error : ctx.signal.reason ?? error;
   } finally { clearInterval(timer); }
 }
 
@@ -302,7 +336,8 @@ export async function runTrain(directory, host) {
     need(grant.project === host.project && grant.project !== "wiki" && host.grant === grantDigest(grant) &&
       realpathSync.native(host.vault) === host.vault, "Host binding mismatch");
     for (;;) {
-      const next = locate(root, grant);
+      const next = locate(root, grant, lease);
+      if (next.stopped) return { reason: "failed" };
       if (next.exhausted) return { reason: "exhausted" };
       const controller = new AbortController();
       const reason = await runOne({ ...next, root, grant, host, controller, signal: controller.signal }, lease);
@@ -330,7 +365,7 @@ async function main([command, ...args]) {
   const bytes = readBytes(path.join(root, "runner-host.mjs"), 262144, { ownerOnly: true });
   need(hash(bytes) === values["host-sha256"], "Unverified operator host");
   const { default: host } = await import("data:text/javascript;base64," + bytes.toString("base64"));
-  need(!host.command && !host.checkpoint && !host.runtime, "Test overrides are unavailable in the CLI");
+  need(!host.command && !host.checkpoint && !host.faultPoint && !host.runtime && !host.wait, "Test overrides are unavailable in the CLI");
   return runTrain(root, host);
 }
 

@@ -1,4 +1,5 @@
 import { spawn, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -11,10 +12,36 @@ const windows = process.platform === "win32";
 const json = text => parseRecordJson(Buffer.from(text));
 const decoder = new TextDecoder("utf8", { fatal: true });
 
-export function scrub(text) {
-  return text.replace(/(?:bearer\s+|(?:password|token|secret|api[_-]?key)\s*[:=]\s*|gh[pousr]_|github_pat_|sk-)[^\s"',}]+/gi, "[redacted]")
-    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, "[redacted]")
-    .replace(/(?:[a-z]:[\\/]|\/(?:home|Users|mnt|var|tmp)\/)[^\s"']+/gi, "[path]");
+const sensitive = /(?:password|passwd|token|secret|api[_-]?key|authorization|credential|private[_-]?key|cookie)/i;
+const assignment = /\b(?:[\w-]*[_-])?(?:password|passwd|token|secret|api[_-]?key|authorization|credentials?|private[_-]?key|cookie)(?:\\*["'])?\s*[:=]\s*[^\r\n]+/gi;
+
+function redactSecrets(text) {
+  return text.replace(assignment, "[redacted]")
+    .replace(/\b(?:bearer\s+|gh[pousr]_|github_pat_|sk-)[^\s"',}]+/gi, "[redacted]")
+    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, "[redacted]");
+}
+
+export function checkDiff(diff) {
+  need(typeof diff === "string" && diff.length > 0 && redactSecrets(diff) === diff,
+    "Missing candidate diff or suspected secret in sealed patch");
+  return diff;
+}
+
+export function scrub(value) {
+  if (Array.isArray(value)) return value.map(scrub);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+      [key, sensitive.test(key) ? "[redacted]" : scrub(item)]));
+  }
+  if (typeof value !== "string") return value;
+  return redactSecrets(value)
+    .replace(/(?<![\w:/])(?:[a-z]:[\\/]|\/(?:home|Users|mnt|var|tmp)\/)[^\s"']+/gi, "[path]");
+}
+
+const locations = /^(APPDATA|LOCALAPPDATA|XDG_CONFIG_HOME|OPENSPEC_DELIVERY_CONFIG_ROOT|GH_CONFIG_DIR)$/i;
+export function internalEnvironment(root) {
+  const values = Object.entries(process.env).filter(([key]) => locations.test(key));
+  return { ...Object.fromEntries(values), RECORDS_ROOT: root };
 }
 
 function terminate(child) {
@@ -109,43 +136,80 @@ export function agyResult(raw, cwd, model) {
   return text;
 }
 
-async function interactive(binding, request) {
+async function boundedTurn(signal, turn) {
+  signal.throwIfAborted();
+  let abort;
+  const canceled = new Promise((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  try { return await Promise.race([turn(), canceled]); }
+  finally { signal.removeEventListener("abort", abort); }
+}
+
+async function interactive(binding, request, run) {
   const launcher = fileURLToPath(new URL("./herdr-core-launch.mjs", import.meta.url));
   const options = { ...request, env: binding.env };
-  const terminal = json(await execute(process.execPath, [launcher, "--", "codex"], options));
-  const observe = async () => {
-    const rows = json(await execute(binding.file, ["ls", "--json"], options));
-    const matches = rows.filter(row => row.address === terminal.address && row.labels?.["herdr.space"] === terminal.space);
-    need(matches.length === 1 && matches[0].cwd === request.cwd && matches[0].labels.attempt,
-      "Unverified Core terminal");
-    return matches[0];
+  const attempt = randomUUID();
+  let terminal;
+  const observe = async opts => {
+    const rows = json(await run(binding.file, ["ls", "--json"], opts));
+    const matches = rows.filter(row => row.labels?.attempt === attempt);
+    const row = matches[0];
+    need(matches.length === 1 && row.cwd === request.cwd && row.id && row.address &&
+      row.labels["herdr.space"] && (!terminal || (row.address === terminal.address &&
+        row.id === terminal.id && row.labels["herdr.space"] === terminal.space)), "Core ownership changed");
+    return row;
   };
-  const owner = await observe();
-  need(owner.id && owner.state === "live" && await binding.send(owner, request) === true, "Core dispatch unverified");
-  for (;;) {
-    const row = await observe();
-    need(row.labels.attempt === owner.labels.attempt && row.id === owner.id, "Core ownership changed");
-    const result = await binding.handover(row, request);
-    if (result) {
-      if (row.state === "live" && await binding.mayRetire(row, request) === true) {
-        const current = await observe();
-        need(current.labels.attempt === owner.labels.attempt && current.id === owner.id, "Core identity changed");
-        await execute(binding.file, ["kill", terminal.address], options);
-        need((await observe()).state !== "live", "Core retirement unconfirmed");
+  const cleanup = async () => {
+    const fresh = { ...options, timeout: 5000, signal: AbortSignal.timeout(5000) };
+    try {
+      const row = await observe(fresh);
+      terminal ??= { address: row.address, id: row.id, space: row.labels["herdr.space"] };
+      const current = await observe(fresh);
+      if (current.state === "live") await run(binding.file, ["kill", current.address], fresh);
+      for (;;) {
+        const final = await observe(fresh);
+        if (["exited", "dead", "stopped"].includes(final.state)) return;
+        await wait(100, undefined, { signal: fresh.signal });
       }
-      return JSON.stringify(result);
+    } catch (cause) {
+      throw new Error("Unconfirmed process tree cancellation", { cause });
     }
-    need(row.state === "live", "Missing Core handover");
-    await wait(500, undefined, { signal: request.signal });
+  };
+  const turn = fn => boundedTurn(request.signal, fn);
+  request.signal.throwIfAborted();
+  try {
+    terminal = json(await run(process.execPath, [launcher, "--runner-attempt", attempt, "--", "codex"], options));
+    need(terminal.attempt === attempt && terminal.id, "Unverified Core receipt");
+    const owner = await observe(options);
+    need(owner.state === "live" && await turn(() => binding.send(owner, request)) === true, "Core dispatch unverified");
+    for (;;) {
+      const row = await observe(options);
+      const result = await turn(() => binding.handover(row, request));
+      if (result) {
+        if (row.state === "live" && await turn(() => binding.mayRetire(row, request)) === true) await cleanup();
+        request.signal.throwIfAborted();
+        return JSON.stringify(result);
+      }
+      need(row.state === "live", "Missing Core handover");
+      await wait(500, undefined, { signal: request.signal });
+    }
+  } catch (error) {
+    if (error.message !== "Unconfirmed process tree cancellation") await cleanup();
+    throw error;
   }
 }
 
-export function adapter(name, binding) {
+export function adapter(name, binding, run = execute) {
   return {
     async invoke(request) {
-      try { return await invokeQualified(request); }
+      const signal = AbortSignal.any([...(request.signal ? [request.signal] : []), AbortSignal.timeout(request.timeout)]);
+      try { return await invokeQualified({ ...request, signal }); }
       catch (error) {
-        if (request.signal?.aborted || error.message === "Unconfirmed process tree cancellation") throw error;
+        if (error.message === "Unconfirmed process tree cancellation") throw error;
+        if (signal.aborted) throw signal.reason;
+        if (error.name === "TimeoutError") throw error;
         return { ok: false, output: null, rawLog: hash(error.name), exitCode: 1 };
       }
     },
@@ -155,27 +219,28 @@ export function adapter(name, binding) {
     const { cwd, promptFile, readOnly, model, effort, schema, timeout, signal } = request;
     need(binding.qualified === true && binding.readOnly === readOnly &&
       (!readOnly || binding.isolated === true), "Unqualified runtime or read-only isolation");
-    const scoped = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(timeout)]);
-    const options = { cwd, timeout, signal: scoped, env: binding.env };
+    const env = Object.fromEntries(Object.entries(binding.env ?? {}).filter(([key]) => !locations.test(key)));
+    const options = { cwd, timeout, signal, env };
     const prompt = promptFile ? json(decoder.decode(readBytes(promptFile, 1048576))).prompt : "";
     let raw;
     if (name === "shell") {
       need(schema === "gate" && readOnly, "Invalid gate");
-      await execute(binding.file, binding.argv, options);
+      await run(binding.file, binding.argv, options);
       raw = '{"passed":true}';
     } else if (name === "codex") {
       need(!readOnly, "Interactive Driver only");
-      raw = await interactive(binding, { ...request, signal: scoped });
+      raw = await interactive({ ...binding, env }, request, run);
     } else if (name === "codex-app-server") {
-      const result = await binding.turn({ ...request, signal: scoped });
-      need(await binding.recordTelemetry(result.tokens, result.rateLimits) === true, "Unverified telemetry");
+      const result = await boundedTurn(signal, () => binding.turn(request));
+      need(await boundedTurn(signal, () => binding.recordTelemetry(result.tokens, result.rateLimits)) === true, "Unverified telemetry");
       raw = result.text;
     } else if (name === "codex-direct") {
-      raw = await execute(binding.file, ["exec", "--ephemeral", "--sandbox", readOnly ? "read-only" : "workspace-write",
+      raw = await run(binding.file, ["exec", "--ephemeral", "--sandbox", readOnly ? "read-only" : "workspace-write",
         "--model", model, "-c", "model_reasoning_effort=" + JSON.stringify(effort), "-"], { ...options, input: prompt });
     } else if (name === "claude") {
       need(readOnly, "Claude must be read-only");
-      raw = await execute(binding.file, ["--print", "--model", model, "--effort", effort, "--tools", "",
+      raw = await run(binding.file, ["--print", "--model", model, "--effort", effort, "--tools", "",
+        "--setting-sources", "", "--disable-slash-commands", "--safe-mode", "--restricted",
         "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence"],
       { ...options, input: prompt });
     } else {
@@ -183,11 +248,11 @@ export function adapter(name, binding) {
         binding.stdinVerified === true && hash(readBytes(binding.settings, 65536)) === binding.settingsDigest,
       "Unverified AgY isolation");
       const input = JSON.stringify({ event: "user", message: { content: prompt } }) + "\n";
-      raw = agyResult(await execute(binding.file, ["--mode", "plan", "--settings", binding.settings,
+      raw = agyResult(await run(binding.file, ["--mode", "plan", "--disable-slash-commands", "--settings", binding.settings,
         "--input-format", "stream-json", "--output-format", "stream-json", "--continue=false", "--conversation=",
         "--model", model, "--effort", effort], { ...options, input }), cwd, model);
     }
-    scoped.throwIfAborted();
-    return { ok: true, output: scrub(raw), rawLog: hash(raw), exitCode: 0 };
+    signal.throwIfAborted();
+    return { ok: true, output: raw, rawLog: hash(raw), exitCode: 0 };
   }
 }
