@@ -339,6 +339,7 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
   const finishNeighbors = [deliveryRuntime, taskGuided, "implementer-runtime.test.mjs", gates];
   const lowTouchNeighbors = [candidateReview, operations, "openspec-orchestration-core.test.mjs"];
   const shards = assertBlacksmithLayout(6, "win32", [
+    [briefs, supervisor],
     [protectedFinish, lowTouch, readOnly], // Wave 69
     [taskGuided, briefs, "worktree-lifecycle.test.mjs", "review-git-safety.test.mjs"], // Wave 71
     wave55Hotspots, wave48WindowsHotspots, directReview, lineage,
@@ -349,6 +350,27 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
   ], 1.03, 90_000);
   const work = shards.map(files => sum(files.map(file => blacksmithWindows.weightsMs[file])));
   ok(max(work) <= 176_800, `Median-weight summed work in ms: ${work.join(", ")}`);
+});
+
+test("Blacksmith Windows bounds the six shard sums and spread on run 52139924260", () => {
+  const { spansMs } = shardWeights.calibration.blacksmithWindowsReplay52139924260;
+  const files = Object.keys(spansMs).sort();
+  equal(files.length, 77);
+  for (const file of files) ok(inventory.includes(file), `Missing replay file: ${file}`);
+  ok(Object.values(spansMs).every(positiveDuration));
+  equal(sum(Object.values(spansMs)), 1_772_428);
+  const shards = partitionTestFiles(files, 6, "win32");
+  const loads = shards.map(shard => sum(shard.map(file => spansMs[file])));
+  ok(max(loads) <= 375_000, `Worst shard exceeds 375 s: ${loads.join(", ")} ms`);
+  ok(max(loads) - Math.min(...loads) <= 140_000, `Spread exceeds 140 s: ${loads.join(", ")} ms`);
+});
+
+test("Blacksmith Windows separates briefs and supervisor without the full seed inventory", () => {
+  const files = inventory.filter(file => file !== retention);
+  const shards = partitionTestFiles(files, 6, "win32");
+  assertSeparated(shards, [briefs, supervisor]);
+  deepEqual(shards.flat().sort(), files);
+  deepEqual(partitionTestFiles(files.toReversed(), 6, "win32"), shards);
 });
 
 test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6", () => {
@@ -403,6 +425,7 @@ test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights 
     const shards = windowsLayout(weights);
     const context = `Changing ${file} by ${delta} ms`;
     notDeepEqual(shards, baseline, `${context} should change the layout`);
+    assertSeparated(shards, [briefs, supervisor]);
     deepEqual(shards.flat().sort(), inventory, `${context} should preserve coverage`);
     ok(shards[4].includes(shardSuite), `${context} moved the scheduling suite`);
   }
@@ -412,7 +435,7 @@ test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights 
 
 // Fingerprints of the ordered assignments after the delivery operations split.
 for (const [platform, total, expected] of [
-  ["win32", 6, "f3b1f62764ce8e571e00bb8c3a8c50f6cce15a2d4da932127231fcb429d30dad"],
+  ["win32", 6, "76bfe42ff019b12a9f9fc12c92f79e63b3d8d8c6562b5715d36cfd598f0256b2"],
   ["win32", 8, "f4f79020d08bb283f16d58c3ca4f3850b637682645ab577c5ed702f276cef2e7"],
   ["darwin", 2, "6feb0b05aa1d077adbc268e1cfa7554b1b391bced594e5cdec78a6d1dd6fad02"],
   ["darwin", 4, "d222e922323b7297454f82a910649b7774116259ac5645423155c279269357e0"],

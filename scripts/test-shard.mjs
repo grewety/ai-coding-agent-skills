@@ -47,45 +47,46 @@ const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental
 // Both suites ran on the Wave 74 Blacksmith tail. Seed them on separate shards.
 const blacksmithWindowsAnchors = ["protected-finish.test.mjs", "delivery-runtime.test.mjs"];
 const blacksmithWindowsShardFiveAnchor = "test-shard.test.mjs";
-// Seed Direct-CLI review receipts with Evidence Retention on shard 1 to
-// relieve the Wave 81 tail on shard 6. The remaining seeds provide the starting
-// layout for replay refinement. scoreBlacksmith ranks the candidate layouts,
-// and improve can move seeded files while enforcing hotspot separations.
-// Regression tests verify the final placements.
-// Replay seeds apply only when every seeded file is selected (useReplaySeeds).
+// Calibrated against run 52139924260 and the hosted and Blacksmith replays.
+// Keep this assignment for the measured inventory and weights. Historical
+// refinement alone placed both long Delivery Operations suites on shard 4.
 const blacksmithWindowsSeedGroups = [
   [
-    "evidence-retention.test.mjs", reviewSuites[0], "record-io-containment.test.mjs",
-    "implementer-claims.test.mjs", "terminal-adapters.test.mjs", "pages-parity.test.mjs",
+    "agy-implementer.test.mjs", "change-guard.test.mjs", "evidence-retention.test.mjs",
+    "low-touch-review.test.mjs", "openspec-metadata.test.mjs", "openspec-references.test.mjs",
+    "openspec-routing.test.mjs", "openspec-workspace.test.mjs", "orca-environment-support.test.mjs",
+    "pages-parity.test.mjs", "protected-finish.test.mjs", "record-io-containment.test.mjs", reviewSuites[0],
+    "wiki-bootstrap-installers.test.mjs", "workflow-hardening.test.mjs", "worktree-lifecycle.test.mjs",
+    "xdg-records.test.mjs",
   ],
   [
-    "check-candidate.test.mjs", lineageSuites[1], "openspec-delivery.test.mjs",
-    "native-installation.test.mjs", "release-notes.test.mjs",
+    "check-candidate.test.mjs", "intent-driven-adr.test.mjs", lineageSuites[1], "openspec-delivery.test.mjs",
+    "openspec-integration.test.mjs", "review-candidate.test.mjs", "run-implementer.test.mjs",
   ],
   [
-    portfolioSuite,
-    "delivery-operations.test.mjs", "operator-workflow.test.mjs",
-    "planning-boundary.test.mjs", "implementer-sandbox.test.mjs",
-    "intent-driven-adr.test.mjs", "worker-handoff.test.mjs", "openspec-policy.test.mjs",
+    "agent-setup.test.mjs", "delivery-operations-supervisor.test.mjs", "delivery-preflight.test.mjs",
+    "delivery-status.test.mjs", "executable-specs-and-tdd.test.mjs", "gate-capture.test.mjs",
+    "generator-safety.test.mjs", "git-environment.test.mjs", "herdr-lifecycle-watch.test.mjs",
+    "implementer-claims.test.mjs", "implementer-runtime.test.mjs", "local-profile-installation.test.mjs",
+    "openspec-policy.test.mjs", "pr-watch.test.mjs", "review-git-safety.test.mjs", "skills.test.mjs",
+    "terminal-adapters.test.mjs", "well-known-skills.test.mjs",
   ],
   [
-    "documentation.test.mjs", "git-environment.test.mjs", "delivery-operations-briefs.test.mjs",
-    "external-verification.test.mjs", "openspec-worker-continuation.test.mjs",
-    "bounded-worker.test.mjs", "implementer-observations.test.mjs",
-    "orchestration-corrections.test.mjs",
-    "delivery-operations-supervisor.test.mjs",
-    "herdr-pane-state.test.mjs", "implementer-runtime.test.mjs", "native-test-scheduling.test.mjs",
-    "generator-safety.test.mjs", "openspec-workspace.test.mjs", "ci-supply-chain.test.mjs",
-    "openspec-naming.test.mjs", "well-known-skills.test.mjs", "run-implementer.test.mjs",
-    "openspec-orchestration-core.test.mjs", "publishing.test.mjs",
+    "claude-packaging.test.mjs", "delivery-operations-briefs.test.mjs", "documentation.test.mjs",
+    "herdr-selection.test.mjs", lowTouchSuite, "review-incremental.test.mjs", "worker-handoff.test.mjs",
   ],
   [
-    "delivery-runtime.test.mjs", blacksmithWindowsShardFiveAnchor,
-    "openspec-integration.test.mjs", reviewSuites[1], "review-incremental.test.mjs",
+    "approach-convergence.test.mjs", "ci-supply-chain.test.mjs", "delivery-operations-env-probe.test.mjs",
+    "delivery-operations.test.mjs", "herdr-pane-state.test.mjs", "implementer-observations.test.mjs",
+    lineageSuites[0], "item55-review-concurrency.test.mjs", "native-installation.test.mjs",
+    "native-test-scheduling.test.mjs", "openspec-naming.test.mjs", "operator-workflow.test.mjs",
+    "orchestration-corrections.test.mjs", "planning-boundary.test.mjs", blacksmithWindowsShardFiveAnchor,
   ],
   [
-    "openspec-routing.test.mjs", lineageSuites[0], "run-readonly-review.test.mjs",
-    "worktree-lifecycle.test.mjs",
+    "bounded-worker.test.mjs", portfolioSuite, "delivery-runtime.test.mjs", "external-verification.test.mjs",
+    "implementer-sandbox.test.mjs", "item55-finish-credits.test.mjs", "openspec-orchestration-core.test.mjs",
+    "openspec-worker-continuation.test.mjs", "pr-watch-snapshot.test.mjs", "publishing.test.mjs",
+    "release-notes.test.mjs", reviewSuites[1], readonlySuite,
   ],
 ];
 // Place the four mutually exclusive macOS anchors before other placements
@@ -115,6 +116,7 @@ const macosHotspots = [
 ];
 const hotspotGroups = new Map([
   ["win32/6", [
+    ["delivery-operations-briefs.test.mjs", "delivery-operations-supervisor.test.mjs"],
     // Wave 69's slowest Blacksmith job combined these three suites.
     ["protected-finish.test.mjs", lowTouchSuite, readonlySuite],
     // Both suites ran on the recurring Wave 70 Blacksmith tail.
@@ -310,6 +312,10 @@ function partitionWindowsJobs(jobs, total, separate, blacksmithWeights) {
   const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
   const seedNames = new Set(blacksmithWindowsSeedGroups.flat());
   const useReplaySeeds = total === 6 && [...seedNames].every(name => durations.has(name));
+  if (useReplaySeeds && jobs.length === seedNames.size &&
+      jobs.every(({ name }) => blacksmithWeights.get(name) === blacksmithWindowsFileDurations.get(name))) {
+    return blacksmithWindowsSeedGroups.map(group => group.toSorted());
+  }
   const seededShards = useReplaySeeds
     ? blacksmithWindowsSeedGroups.map(group => {
       const files = jobs.filter(job => group.includes(job.name)).map(job => job.name);
