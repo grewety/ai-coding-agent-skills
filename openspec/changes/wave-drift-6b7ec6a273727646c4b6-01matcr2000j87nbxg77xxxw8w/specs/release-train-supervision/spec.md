@@ -2,7 +2,7 @@
 
 ### Requirement: Live nonblocking Herdr notification
 
-For a successful batch with notification authority, the Supervisor SHALL use fresh `hc ls --json` matches for `skills_herdr_match`, exclude finished panes, prefer live `sup-*` Supervisors over Drivers and never hardcode terminal addresses. It SHALL send at most one concise `hc send` and resume local work without waiting for acknowledgement, subject to existing local gates. Handoffs and unnotified records MUST exclude machine-local paths and usernames.
+For a successful batch with notification authority, the Supervisor SHALL use fresh `hc ls --json` matches for `skills_herdr_match`, exclude finished panes, prefer live `sup-*` Supervisors over Drivers and never hardcode terminal addresses. It SHALL send at most one concise `hc send` with only the fields in the handoff scenario and resume local work without waiting for acknowledgement, subject to existing local gates. Handoffs and unnotified records MUST exclude machine-local paths and usernames.
 
 #### Scenario: Two new briefs and several roles
 - **WHEN** two new briefs pass strict validation and a live matching Supervisor, a live Driver and a finished Supervisor appear
