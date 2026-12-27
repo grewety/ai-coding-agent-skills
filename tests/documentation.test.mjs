@@ -28,9 +28,22 @@ test("portable Driver guidance preserves custody, stream framing and safe closeo
     assert.match(source, /index\.lock/);
     assert.match(source, /adopting-project policy.*explicit grant.*Supervisor Git writes/);
   }
+  for (const source of [cli, await guide("dispatch")]) {
+    const rule = source.split(/\r?\n\r?\n/).find(text => text.includes("REQUEST_CHANGES") && text.includes("host E2E"));
+    assert.ok(rule, "Missing superseded host E2E rule");
+    assert.match(rule, /review ID.*candidate SHA.*task ID.*owner/s);
+    assert.match(rule, /cancel only.*confirm termination before dispatching or awaiting the fix turn/is);
+    assert.match(rule, /hold.*uncertain/i);
+    assert.match(rule, /rerun E2E only on the updated candidate/i);
+  }
   const herdr = await guide("herdr");
   assert.match(herdr, /pushed and verified.*worktree deleted.*immediately retire/);
-  assert.ok(herdr.includes("hc kill <t> && hc rm <t>"));
+  const retirement = herdr.split(/^## /m).find(section => section.startsWith("Retire finished Drivers"));
+  assert.match(retirement, /hc kill <addr>.*confirm exit.*hc rm <addr>/i);
+  assert.match(retirement, /already exited.*only `hc rm <addr>`/i);
+  const warning = "`hc stop` does not exist";
+  assert.ok(retirement.includes(warning));
+  assert.doesNotMatch(herdr.replace(warning, ""), /\bhc\s+stop\b/i);
   assert.ok(cli.includes("[Driver retirement](herdr.md#retire-finished-drivers)"));
 
   const wiki = await readFile(new URL("wiki-delivery-sync/references/closeout.md", base), "utf8");
@@ -775,8 +788,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.49\.13/);
-      assert.match(source, /Supervisor is 1\.31\.8/);
+      assert.match(source, /1\.49\.14/);
+      assert.match(source, /Supervisor is 1\.31\.9/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

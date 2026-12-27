@@ -42,6 +42,8 @@ head. Keep complete stdout, stderr, exit status, and log paths in private
 evidence. Report a brief result and selected failure lines with the log location.
 Candidate readiness requires passing exact-head gates and independent review.
 
+When parallel independent review returns `REQUEST_CHANGES` during host E2E, verify the change, review ID and rejected candidate SHA. Confirm the running task ID and owner belong to that same candidate and check cancellation authority. Cancel only that task and confirm termination before dispatching or awaiting the fix turn. Hold and report if authority is missing, identity is uncertain or cancellation fails. Preserve the Driver and unrelated jobs. Record cancellation as superseded, retain completed diagnostics and rerun E2E only on the updated candidate under the required grant.
+
 Apply the adopting workflow's review-before-push checklist. Complete required
 edits while unpublished, hold a cosmetic follow-up that has no runtime or
 acceptance effect, and renew exact-head gates and independent review after a
