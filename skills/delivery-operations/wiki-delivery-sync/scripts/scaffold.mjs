@@ -1,4 +1,5 @@
 import { installRuntime } from "./wiki-runtime.mjs";
+import { readBytes } from "./record-io.mjs";
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -145,7 +146,17 @@ export function productStoreInventory(root, store, head) {
   }
   const unexpected = name => {
     if (name === ".local" && store.checkout === "dedicated") {
-      return readdirSync(safeTarget(root, "openspec/.local")).some(entry => entry !== "store-checkout.yaml");
+      const local = safeTarget(root, "openspec/.local");
+      return readdirSync(local).some(entry => {
+        if (entry === "store-checkout.yaml") return false;
+        if (entry !== ".gitignore") return true;
+        // Match the exact untracked marker written by worktree-lifecycle.
+        try {
+          return !readBytes(path.join(local, entry), 2).equals(Buffer.from("*\n"));
+        } catch {
+          return true;
+        }
+      });
     }
     return !allowed.has("openspec/" + name);
   };

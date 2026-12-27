@@ -293,9 +293,11 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
         const plan = () => planWave(vault, { project: "alpha", readinessLint: true, listStores }).storeGuards[0];
         const dedicated = checkout === "dedicated";
         const config = dedicated ? "openspec/config.yml" : "openspec/config.yaml";
+        const ignore = "openspec/.local/.gitignore";
         const bind = async project => {
           await mkdir(path.join(project, "openspec/.local"), { recursive: true });
-          await write(project, "openspec/.local/store-checkout.yaml", JSON.stringify({ project, path: store, store: "remote" }));
+          await write(project, ignore, "*\n");
+          await write(project, "openspec/.local/store-checkout.yaml", JSON.stringify({ version: 1, project, path: store, store: "remote" }));
         };
         await mkdir(path.join(repo, "openspec"));
         await write(repo, config, dedicated ? "store: { id: remote, checkout: dedicated }\n" : "store: remote\n");
@@ -316,6 +318,35 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
         const head = gitIn(driver, "rev-parse", "HEAD").trim();
         const check = sha => checkDriverStore(vault, "alpha", driver, "external-store", sha, listStores);
         assert.equal(check(head).blocked, false);
+        if (dedicated) {
+          await write(repo, ignore, "*\r\n");
+          assert.equal(plan().blocked, true);
+          await write(repo, ignore, "*\n");
+          for (const altered of ["*", "!\n", "*\nextra\n"]) {
+            await write(driver, ignore, altered);
+            assert.throws(() => check(head), /Unexpected product/);
+          }
+          await write(driver, ignore, "*\n");
+          const extra = "openspec/.local/unexpected";
+          await write(driver, extra, "stub");
+          assert.throws(() => check(head), /Unexpected product/);
+          await rm(path.join(driver, extra));
+          const file = path.join(driver, ignore);
+          await rm(file);
+          await mkdir(file);
+          assert.throws(() => check(head), /Unexpected product/);
+          await fs.promises.rmdir(file);
+          await fs.promises.link(path.join(repo, ignore), file);
+          assert.throws(() => check(head), /Unexpected product/);
+          await rm(file);
+          if (process.platform !== "win32") {
+            await symlink(path.join(repo, ignore), file);
+            assert.throws(() => check(head), /Unexpected product/);
+            await rm(file);
+          }
+          await write(driver, ignore, "*\n");
+          assert.equal(check(head).blocked, false);
+        }
         assert.throws(() => check("HEAD"), /full Driver HEAD/);
         await write(driver, "openspec/stub.md", "unexpected");
         assert.throws(() => check(head), /Unexpected product/);
