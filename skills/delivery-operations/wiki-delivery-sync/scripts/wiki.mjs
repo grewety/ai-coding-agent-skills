@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { runRetroNote } from "./session-rotation-adapters.mjs";
+export { appendRetroNotes } from "./session-rotation-adapters.mjs";
 import { inspectPlanning } from "./wiki-briefs.mjs";
 import { briefReviewHash } from "./wiki-review-gates.mjs";
 import { existsSync } from "node:fs";
@@ -239,6 +241,7 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
   };
 
   try {
+    if (command === "retro-note") return print(runRetroNote(values, optionNames, positionals, recordsRoot()));
     if (values["scaffold-record"]) {
       if (positionals.length !== 1) throw new Error("Unexpected --scaffold-record arguments");
       return print(scaffoldRecord(values.project));
@@ -461,7 +464,7 @@ function assertWaveCheckouts(root, selectedProject, listStores, options, warning
   const profileFor = project => parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
   // A self-hosted project uses the vault itself as its product checkout.
   const separateProduct = target && projectRepository(profileFor(target), target);
-  const wave = separateProduct && !options.portfolio && !options.heartbeat ? { project: target, warnings } : undefined;
+  const wave = separateProduct && !options["mid-wave"] && !options.portfolio && !options.heartbeat ? { project: target, warnings } : undefined;
   const problems = primaryCheckoutProblems(inventory, "Wiki", { wave });
   if (problems.length) throw new Error(problems.join("\n"));
   const local = localWikiBindings(root, inventory);
@@ -479,7 +482,16 @@ function assertWaveCheckouts(root, selectedProject, listStores, options, warning
     const host = binding?.repository_host;
     if (!bound || boundRepositoryState(bound, repo, host) !== "verified") throw new Error(`${project} primary checkout binding is missing or unverified`);
     const store = resolveStore(root, profile, binding, listStores);
-    const issues = primaryCheckoutProblems(checkoutInventory(bound), project, { product: true });
+    const inventory = checkoutInventory(bound);
+    const issues = primaryCheckoutProblems(inventory, project, { product: true });
+    if (options["emit-rotation"]) {
+      const active = options["mid-wave"] ? readLaneBriefs(root, project, "now") : [];
+      for (const wt of inventory.worktrees.filter(item => !item.isPrimary)) {
+        if (!active.some(({ data }) => worktreeMatchesBrief(wt, data.change_id))) {
+          throw new Error("Unexpected linked product worktree for " + project);
+        }
+      }
+    }
     if (issues.length) throw new Error(issues.join("\n"));
     if (options.readinessLint) prerequisites.set(project, supervisorReadiness(bound, options, store.openspecStoreRoot));
   }

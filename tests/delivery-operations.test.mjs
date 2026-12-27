@@ -226,7 +226,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.39.14");
+  assert.equal(upgraded.recorded.skill_version, "1.39.15");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -505,6 +505,144 @@ fixtureTest("project registration rejects nested verified roots and allows sibli
 
 fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindings", async (t) => {
   await testCoreRotation(t, loadWiki);
+  await t.test("carryover applies UTF-8 limits only to rotations with observations", async t => {
+    const { rotationDocuments, appendRetroNotes } = await loadWiki("session-rotation-adapters");
+    const { root: recordsRoot } = await repoPair(t);
+    const wave = "limits";
+    const options = { recordsRoot, wave };
+    const large = "測".repeat(9000);
+    const ordinary = rotationDocuments(options, { large }, large);
+    assert.ok(ordinary.document.length > 16384 && ordinary.prompt.length > 8192);
+    const entry = { change_id: "example", phase: "review", session_id: "first" };
+    const entries = Array.from({ length: 21 }, (_, i) =>
+      ({ ...entry, category: "Q" + (1 + i % 7), summary: i + "測".repeat(180) }));
+    appendRetroNotes(recordsRoot, wave, entries);
+    const render = (padding = "", prompt = "") => rotationDocuments(options, { padding }, prompt);
+    const initial = render();
+    const available = 8192 - initial.prompt.length;
+    const fill = size => "測".repeat(Math.floor(size / 3)) + "x".repeat(size % 3);
+    assert.equal(render("", fill(available)).prompt.length, 8192);
+    assert.throws(() => render("", fill(available + 1)), /8192/);
+    const digest = initial.digest;
+    assert.ok(Buffer.byteLength(JSON.stringify(digest, null, 2)) <= 4096);
+    assert.ok(digest.Q1.excerpts[0].length < 160);
+    const counts = render(fill(15000));
+    assert.equal(counts.digest.Q1.omitted, 3);
+    const capacity = 15000 + 16384 - counts.document.length;
+    assert.equal(render(fill(capacity)).document.length, 16384);
+    assert.throws(() => render(fill(capacity + 1)), /cannot fit/);
+  });
+  await t.test("private observations survive mid-wave rotation and recap", async t => {
+    const { vault, records, repositories, put } = await portfolioFixture(t);
+    const { executeRotation } = await loadWiki("session-rotation");
+    const { RETROSPECTIVE_KEYS, appendRetroNotes } = await loadWiki("wiki");
+    const wave = "wave-a";
+    const dir = path.join(records, "waves", wave);
+    const ledger = path.join(dir, "retrospective-notes.jsonl");
+    const cli = (...args) => run(process.execPath, [path.join(vault, "scripts/wiki.mjs"), ...args]);
+    const options = { wave, wikiRoot: vault, repoRoot: repositories.alpha, project: "alpha",
+      recordsRoot: records, midWave: true, adapter: "herdr", closeOldPanes: false,
+      deadline: new Date(Date.now() + 600000).toISOString(), wavesRemaining: 2, maxWallHours: 1, autoPromote: false };
+    const runner = (command, args, opts) => command === "herdr" ?
+      { status: 0, stdout: args[1] === "split" ? "fresh" : "Working" } :
+      childProcess.spawnSync(command, args, { ...opts, encoding: "utf8" });
+    const rotate = overrides => executeRotation({ ...options, ...overrides }, runner);
+    assert.equal(rotate().ok, false);
+    const id = await put("alpha", "carry", {}, "now");
+    assert.equal(rotate().ok, false);
+    gitIn(vault, "add", "--all");
+    commitFixture(vault);
+    assert.equal(rotate({ midWave: false }).ok, false);
+    const note = (session, category, summary) => cli("retro-note", "--records-root", records,
+      "--wave", wave, "--change-id", id, "--session-id", session, "--phase", "review",
+      "--category", category, "--summary", summary, "--metrics", '{"rounds":2}');
+    note("first", "Q1", "Slow tests");
+    const before = await readFile(ledger);
+    const { withPrivateRecordUpdate } = await loadWiki("record-io");
+    withPrivateRecordUpdate(ledger, () => {
+      assert.throws(() => note("competing", "Q2", "Concurrent writer"), /outstanding/);
+    });
+    const params = { sessionId: "first", changeId: id, phase: "review", retroNotes: ["Q2=Retry", "Q3=測定"] };
+    assert.equal(rotate({ ...params, dryRun: true }).ok, true);
+    assert.deepEqual(await readFile(ledger), before);
+    assert.equal(await exists(path.join(dir, "handover.md")), false);
+    gitIn(repositories.alpha, "worktree", "add", "-qb", "change/" + id, path.join(records, "driver"));
+    assert.equal(rotate({ midWave: false }).ok, false);
+    const dry = JSON.parse(run(process.execPath, [path.join(vault, "scripts/session-rotation.mjs"), "rotate",
+      "--mid-wave", "--adapter", "herdr", "--wave", wave, "--records-root", records, "--project", "alpha",
+      "--deadline", options.deadline, "--waves-remaining", "2", "--max-wall-hours", "1", "--auto-promote", "false",
+      "--change-id", id, "--session-id", "first", "--phase", "review", "--retro-note", "Q2=Retry",
+      "--retro-note", "Q3=測定", "--dry-run", "--json"]));
+    assert.equal(dry.carried_wave_observations.Q2.count, 1);
+    assert.equal(dry.carried_wave_observations.Q3.count, 1);
+    assert.deepEqual(await readFile(ledger), before);
+    assert.throws(() => rotate({ ...params, deadline: date }), /deadline/);
+    const pauseFile = path.join(records, "wave-train.pause");
+    await writeFile(pauseFile, "pause");
+    assert.equal(rotate(params).ok, false);
+    await rm(pauseFile);
+    await mkdir(ledger + ".update");
+    assert.throws(() => note("first", "Q1", "Blocked"), /outstanding/);
+    assert.throws(() => rotate(params));
+    assert.deepEqual(await readFile(ledger), before);
+    await fs.promises.rmdir(ledger + ".update");
+    const result = rotate(params);
+    assert.ok(result.ok, result.reason);
+    const handover = JSON.parse(await readFile(result.handoverFile));
+    assert.equal(handover.evidence.brief_lane, "now");
+    assert.equal(handover.carried_wave_observations.title, "Carried Wave Observations");
+    assert.deepEqual(handover.carried_wave_observations.Q3.excerpts, ["測定"]);
+    const prompt = await readFile(result.rotationFile, "utf8");
+    for (const phrase of ["Resume the same wave", "briefs/now", id, "linked Driver worktrees are expected",
+      "retrospective-notes.jsonl"]) assert.ok(prompt.includes(phrase), phrase);
+    assert.ok(!prompt.includes("Slow tests"));
+    note("second", "Q1", "Slow tests");
+    note("second", "Q7", "Add fixtures");
+    const record = { schema_version: 1, project: "alpha", wave_id: wave, date, state: "completed",
+      friction_log: { source: "log.json", sha256: "a".repeat(64) } };
+    await write(records, "record.json", JSON.stringify(record));
+    const answers = Object.fromEntries(RETROSPECTIVE_KEYS.map(key => [key, "Explicit answer"]));
+    await write(records, "answers.json", JSON.stringify(answers));
+    const recap = (...flags) => cli("wave-recap", "--project", "alpha", "--evidence-root", records,
+      "--wave-record", "record.json", ...flags);
+    const preview = JSON.parse(recap());
+    const { retrospectiveContext } = await loadWiki("session-rotation-adapters");
+    assert.equal(retrospectiveContext(wave, dir).retrospective_notes_count, 4);
+    assert.equal(retrospectiveContext(wave, path.dirname(dir), undefined, undefined, dir).retrospective_notes_count, 4);
+    const other = path.join(records, "retrospective-notes.jsonl");
+    await fs.promises.copyFile(ledger, other);
+    assert.throws(() => recap(), /Ambiguous/);
+    await rm(other);
+    assert.equal(preview.retrospective_notes_count, 4);
+    assert.equal(preview.retrospective, undefined);
+    assert.equal(preview.retrospective_notes.speed_critical_path[0].metrics.rounds, 2);
+    assert.deepEqual(JSON.parse(recap("--retro-notes", ledger, "--retrospective", "answers.json")).retrospective, answers);
+    assert.match(recap("--markdown"), /Add fixtures/);
+    assert.throws(() => recap("--retro-notes", "missing.jsonl"));
+    const entry = JSON.parse(before);
+    for (const summary of ["a\nb", "/home/example/run", "C:\\fixture\\data", "token=private", "x".repeat(4096)]) {
+      assert.throws(() => appendRetroNotes(records, wave, [{ ...entry, summary }]));
+    }
+    const original = await readFile(ledger);
+    for (const invalid of [{ ...entry, wave_id: "other" }, { ...entry, summary: "/tmp/example" }, { ...entry, summary: "secret=value" }]) {
+      await writeFile(ledger, JSON.stringify(invalid) + "\n");
+      assert.throws(() => recap("--write-recap"), /Invalid retrospective/);
+    }
+    await writeFile(ledger, original);
+    appendFileSync(ledger, "{");
+    assert.throws(() => recap("--write-recap"));
+    assert.throws(() => rotate(params));
+    assert.equal(await exists(path.join(vault, "logs/wave-recaps/alpha/wave-a.json")), false);
+    await rm(ledger);
+    await fs.promises.link(path.join(records, "record.json"), ledger);
+    assert.throws(() => recap(), /regular file/);
+    await rm(ledger);
+    await writeFile(ledger, original, { mode: 0o600 });
+    const stored = JSON.parse(recap("--retrospective", "answers.json", "--write-recap"));
+    const log = "logs/wave-recaps/alpha/wave-a";
+    assert.deepEqual(JSON.parse(await read(vault, log + ".json")), stored);
+    assert.match(await read(vault, log + ".md"), /Add fixtures[\s\S]*Explicit answer/);
+  });
   await t.test("Windows Core Drivers inherit only verified space labels and check the direct agent", testWindowsCoreDrivers);
   await t.test("private roots select platform overrides independently and reject ambiguous paths", async t => {
     const { readBindings } = await loadWiki("scaffold");

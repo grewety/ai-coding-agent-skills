@@ -6,12 +6,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
-import { assertUnlinkedPath, localGitEnv, projectNames, readText, safeVaultPath, vaultRoot } from "./lib.mjs";
+import { assertUnlinkedPath, fileSnapshot, localGitEnv, sameNativePath, projectNames, readText, safeVaultPath, vaultRoot } from "./lib.mjs";
+import { localWikiBindings } from "./wiki.mjs";
 import { privateSafe, readBindings } from "./scaffold.mjs";
 import {
   CORE_COMMAND_TIMEOUT_MS, VERIFIED_YOLO_SUPERVISOR_AGENTS, chooseAdapter, closeCorePredecessors,
   closeStaleSupervisorPanes, coreAttachment, coreLaunchConflict, openCoreSuccessor, orcaScreenText,
-  parseCommandJson, rotationFailure, validCoreLabel,
+  parseCommandJson, rotationDocuments, rotationFailure, validCoreLabel,
 } from "./session-rotation-adapters.mjs";
 
 export { VERIFIED_YOLO_SUPERVISOR_AGENTS, closeStaleSupervisorPanes };
@@ -58,7 +59,7 @@ const SUPPORTED_ROTATION_MODES = Object.freeze(["sequential", "parallel"]);
 
 const usage = `Usage:
   node scripts/session-rotation.mjs check [--transcript <path>] [--used-pct <n>] [--threshold-pct <n>] [--soft-bytes <n>] [--hard-bytes <n>] [--json]
-  node scripts/session-rotation.mjs rotate [--project <name|all>] --wave <id> --records-root <dir> --deadline <iso> --waves-remaining <n> --max-wall-hours <n> --auto-promote <true|false> [--adapter orca|herdr|herdr-core] [--space <id>] [--hold <text> ...] [--pause-file <path>] [--agent agy|codex|claude|grok|hermes] [--profile <hermes-profile>] [--zero-touch <true|false>] [--close-old-panes <true|false>] [--current-terminal <handle>] [--layout split|tab] [--repo-root <dir>] [--wiki-root <dir>] [--verify-timeout-ms <ms>] [--dry-run] [--json]
+  node scripts/session-rotation.mjs rotate [--mid-wave] [--change-id <id> --phase <phase> --session-id <id> --retro-note Q1=<text> ...] [--project <name|all>] --wave <id> --records-root <dir> --deadline <iso> --waves-remaining <n> --max-wall-hours <n> --auto-promote <true|false> [--adapter orca|herdr|herdr-core] [--space <id>] [--hold <text> ...] [--pause-file <path>] [--agent agy|codex|claude|grok|hermes] [--profile <hermes-profile>] [--zero-touch <true|false>] [--close-old-panes <true|false>] [--current-terminal <handle>] [--layout split|tab] [--repo-root <dir>] [--wiki-root <dir>] [--verify-timeout-ms <ms>] [--dry-run] [--json]
 `;
 
 function normalizeOutput(value) {
@@ -338,13 +339,13 @@ function checkCleanGitRepo(dir, label, runner, { checkWorktrees = false } = {}) 
   }
 }
 
-function checkBoundProductRepos(wikiRoot, runner) {
+function checkBoundProductRepos(wikiRoot, runner, midWave) {
   const localFile = safeVaultPath(wikiRoot, "_meta/local.md");
   if (!existsSync(localFile)) return;
   privateSafe(wikiRoot);
   for (const binding of readBindings(readText(localFile))) {
     if (binding.project_key === "wiki") continue;
-    const failure = checkCleanGitRepo(binding.repository_root, binding.project_key, runner, { checkWorktrees: true });
+    const failure = checkCleanGitRepo(binding.repository_root, binding.project_key, runner, { checkWorktrees: !midWave });
     if (failure) return failure;
   }
 }
@@ -417,10 +418,17 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     const wikiFailure = checkCleanGitRepo(wikiRoot, "wiki", runner);
     if (wikiFailure) return rotationFailure(wikiFailure);
     if (options.repoRoot) {
-      const productFailure = checkCleanGitRepo(path.resolve(options.repoRoot), "product", runner, { checkWorktrees: true });
+      if (options.midWave) {
+        const bindings = readBindings(localWikiBindings(wikiRoot));
+        if (!bindings.some(row => (project === "all" || row.project_key === project) &&
+            row.repository_root && sameNativePath(row.repository_root, path.resolve(options.repoRoot)))) {
+          return rotationFailure("Mid-wave repository does not match the selected binding");
+        }
+      }
+      const productFailure = checkCleanGitRepo(path.resolve(options.repoRoot), "product", runner, { checkWorktrees: !options.midWave });
       if (productFailure) return rotationFailure(productFailure);
     } else if (project === "all") {
-      const productFailure = checkBoundProductRepos(wikiRoot, runner);
+      const productFailure = checkBoundProductRepos(wikiRoot, runner, options.midWave);
       if (productFailure) return rotationFailure(productFailure);
     }
   }
@@ -450,6 +458,7 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     "wave-plan",
     "--project", project,
     "--emit-rotation", "--dry-run",
+    ...(options.midWave ? ["--mid-wave"] : []),
     "--handover-file", handoverFile,
     "--rotation-file", rotationFile,
     "--deadline", deadline,
@@ -482,7 +491,7 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     }
     return rotationFailure(diagnoseEmptyRotationPlan(wikiScript, project, planOptions, runner));
   }
-  if (!SUPPORTED_ROTATION_MODES.includes(recommendation.mode)) {
+  if (options.midWave ? recommendation.mode !== "resume" : !SUPPORTED_ROTATION_MODES.includes(recommendation.mode)) {
     return rotationFailure(`wave-plan --emit-rotation returned unsupported recommendation mode ${JSON.stringify(recommendation.mode)}.`);
   }
   if (recommendation.briefs.length === 0) {
@@ -496,13 +505,32 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   const pointer = normalizeOutput(ptrRes.stdout);
   if (!pointer) return rotationFailure("wave-plan --emit-rotation --pointer returned an empty pointer.");
   if (!mayProceed()) return rotationFailure("Rotation paused or expired");
+  if (options.midWave) {
+    const evidence = fullPayload.handover.evidence;
+    if (evidence?.brief_lane !== "now" || evidence.briefs?.length !== recommendation.briefs.length ||
+        recommendation.briefs.some(({ project, changeId }, index) => {
+          const item = evidence.briefs[index];
+          return item?.source !== "projects/" + project + "/briefs/now/" + changeId + ".md" ||
+            fileSnapshot(safeVaultPath(wikiRoot, item.source)).digest !== item.sha256;
+        })) return rotationFailure("Mid-wave Now evidence changed during rotation preflight");
+  }
   const launch = buildAgentLaunchCommand({ agent, zeroTouch, pointer, wikiRoot, profile: options.profile, core: Boolean(core) });
   const name = core && "supervisor-" + createHash("sha256").update(JSON.stringify([wikiRoot, wave])).digest("hex").slice(0, 20);
   const launchArgs = core && ["run", "--bg", "--name", name, "--cwd", wikiRoot, "--no-parent", "--no-notify",
     "--outlive-parent", "--label", "role=supervisor", ...core.labelArgs];
 
+  const handoverDoc = {
+    ...fullPayload.handover,
+    ...(currentTerminal ? { prior_supervisor_handle: currentTerminal, prior_supervisor_adapter: adapter } : {}),
+  };
+  const rotationPrompt = core
+    ? fullPayload.rotation_prompt.replace(/^5\. Default pane cleanup on startup:.*$/m,
+      "5. Use the Herdr Core adapter (hc) in this space. The verified predecessor retires itself after receiving the rotation result. Preserve unrelated terminals.")
+    : fullPayload.rotation_prompt;
   if (dryRun) {
+    const files = rotationDocuments(options, handoverDoc, rotationPrompt);
     return {
+      ...(files.digest && { carried_wave_observations: files.digest }),
       ok: true,
       dryRun: true,
       adapter,
@@ -524,16 +552,10 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   safeVaultPath(recordsRoot, "waves/" + wave);
   mkdirSync(waveDir, { recursive: true, mode: 0o700 });
   verifyPrivateDirectory(waveDir);
-  const handoverDoc = {
-    ...fullPayload.handover,
-    ...(currentTerminal ? { prior_supervisor_handle: currentTerminal, prior_supervisor_adapter: adapter } : {}),
-  };
-  publishBytes(handoverFile, Buffer.from(JSON.stringify(handoverDoc, null, 2) + "\n"), { replace: true });
-  const rotationPrompt = core
-    ? fullPayload.rotation_prompt.replace(/^5\. Default pane cleanup on startup:.*$/m,
-      "5. Use the Herdr Core adapter (hc) in this space. The verified predecessor retires itself after receiving the rotation result. Preserve unrelated terminals.")
-    : fullPayload.rotation_prompt;
-  publishBytes(rotationFile, Buffer.from(rotationPrompt + "\n"), { replace: true });
+  const files = rotationDocuments(options, handoverDoc, rotationPrompt);
+  if (!mayProceed()) return rotationFailure("Rotation paused or expired");
+  publishBytes(handoverFile, files.document, { replace: true });
+  publishBytes(rotationFile, files.prompt, { replace: true });
   if (!mayProceed()) return rotationFailure("Rotation paused or expired");
 
   if (core) {
@@ -691,6 +713,11 @@ function main() {
         "soft-bytes": { type: "string" },
         "hard-bytes": { type: "string" },
         project: { type: "string" },
+        "mid-wave": { type: "boolean" },
+        "retro-note": { type: "string", multiple: true },
+        "change-id": { type: "string" },
+        "session-id": { type: "string" },
+        phase: { type: "string" },
         wave: { type: "string" },
         "records-root": { type: "string" },
         deadline: { type: "string" },
@@ -752,6 +779,11 @@ function main() {
       const closeOldPanes = values["close-old-panes"] === undefined ? true : values["close-old-panes"] !== "false";
       const result = executeRotation({
         project: values.project,
+        midWave: values["mid-wave"],
+        retroNotes: values["retro-note"],
+        changeId: values["change-id"],
+        phase: values.phase,
+        sessionId: values["session-id"],
         wave: values.wave,
         recordsRoot: values["records-root"],
         deadline: values.deadline,

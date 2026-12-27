@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.39.14
+version: 1.39.15
 ---
 
 # Maintain a Markdown delivery wiki
@@ -65,6 +65,8 @@ Follow [wave selection and rotation](references/wave-friction.md#select-a-driver
 for readiness, portfolio limits, dependencies and overlap.
 Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified vault.
 Plans, prompts and handovers are advisory.
+Record private Q1–Q7 observations with `retro-note` throughout the wave.
+Use [mid-wave rotation](references/wave-friction.md#mid-wave-rotation) for active Drivers.
 
 Use the [wave evidence contract](references/wave-friction.md#retained-wave-evidence) to audit and,
 with explicit write authority, record friction and Later brief candidates.

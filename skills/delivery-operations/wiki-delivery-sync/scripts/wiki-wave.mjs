@@ -1,3 +1,4 @@
+import { rotationDeadline } from "./session-rotation-adapters.mjs";
 import { customReviewPolicy, resolveReviewGates } from "./wiki-review-gates.mjs";
 import { rotationOptions } from "./wiki-help.mjs";
 import { existsSync, lstatSync } from "node:fs";
@@ -247,6 +248,19 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
   if (portfolio && (project !== undefined || options.online)) throw new Error("Portfolio planning is local and covers all projects.");
   const projects = heartbeat?.projects ?? (project === undefined ? projectNames(root).filter((name) => !portfolio || name !== "wiki") :
     [requireProject(root, project, "wave-plan")]);
+  if (options["mid-wave"]) {
+    if (!options["emit-rotation"] || portfolio || heartbeat) throw new Error("Expected mid-wave rotation");
+    const briefs = projects.flatMap(name => {
+      const guard = inspectStoreGuard(root, name, undefined, options.listStores);
+      if (guard?.blocked) throw new Error(guard.message);
+      const probe = options.prerequisites?.get(name);
+      if (probe?.status === "fail") throw new Error(probe.message);
+      return Array.from(activeSources(root, name), ([changeId, sourceSha256]) => ({ project: name, changeId, sourceSha256 }));
+    });
+    if (!briefs.length) throw new Error("Mid-wave rotation requires verified active briefs/now work");
+    return { project: project ?? "all", maxDrivers: limit, decouplingHints: [],
+      recommendation: { mode: "resume", briefs, sharedCompanions: [] } };
+  }
   const state = portfolio && (heartbeat?.state ?? portfolioState(options.recordsRoot, projects, options.now));
   const failed = portfolio && (heartbeat ? new Map() : portfolioCheckouts(root, projects));
   // Count occupied slots even when a project's budget, circuit or binding blocks new dispatch.
@@ -359,6 +373,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
 
 export function waveHandover(result, recap) {
   const { recommendation, decouplingHints } = result;
+  const lane = recommendation.mode === "resume" ? "now" : "next";
   const warnings = result.readiness?.filter(item => item.type === "dirty_sibling");
   const blockers = result.readiness?.filter(item => item.type === "openspec_prerequisite" ||
     (item.type === "openspec_store" && result.storeGuards?.some(guard => guard.project === item.project && guard.blocked)));
@@ -389,10 +404,10 @@ export function waveHandover(result, recap) {
       sharedCompanions: recommendation.sharedCompanions,
     },
     evidence: {
-      brief_lane: "next",
+      brief_lane: lane,
       max_drivers: result.maxDrivers,
       briefs: recommendation.briefs.map(({ project, changeId, sourceSha256 }) => ({
-        source: `projects/${project}/briefs/next/${changeId}.md`, sha256: sourceSha256,
+        source: `projects/${project}/briefs/${lane}/${changeId}.md`, sha256: sourceSha256,
       })),
       ...(recap && { recap: { wave_id: recap.wave_id, ...recap.evidence, friction: {
         ...recap.friction.evidence, status: recap.friction.status, reason: recap.friction.reason ?? null,
@@ -409,13 +424,13 @@ class ActiveBriefError extends Error {}
 
 function activeSources(root, project) {
   const sources = new Map();
-  for (const item of readLaneBriefs(root, project, "now", { includeInvalid: true })) {
+  for (const item of readLaneBriefs(root, project, "now", { includeInvalid: true, snapshot: true })) {
     const id = item.data.change_id;
     if (item.invalid || !matchesBriefIdentity(item, project, "now") || !validChangeId(id) || sources.has(id)) {
       const filenameId = path.basename(item.file, ".md");
       throw new ActiveBriefError(validChangeId(filenameId) ? "Invalid active brief " + filenameId : "Invalid active brief identity");
     }
-    sources.set(id, fileSnapshot(item.file).digest);
+    sources.set(id, item.source.digest);
   }
   return sources;
 }
@@ -721,11 +736,14 @@ export function renderRotationPrompt(handover, options = {}) {
   }
   const mode = handover.recommendation?.mode ?? "empty";
   const briefs = (handover.recommendation?.briefs ?? []).map((b) => `${b.project}/${b.changeId}`);
+  const resume = mode === "resume";
   const lines = [
     `Act as Zero-Touch Wave-Train Supervisor for ${project} per AGENTS.md (fresh 0%-context successor session).`,
     "1. Verify the existing grant and phase authority before any action. Perform fresh-session startup per AGENTS.md (hot.md, _meta/voice.md, _meta/local.md, PROJECT.md/TRAIN.md, runbooks/supervisor-dispatch.md, matching runbooks/adapters/, and `node scripts/wiki.mjs reconcile --online`).",
+    resume ? `2. Read ${rotationFile} and ${handoverFile}. Verify clean primary checkouts. Bound linked Driver worktrees are expected. Stop on any stray worktree.` :
     `2. Read the complete rotation prompt at ${rotationFile} and advisory wave handover at ${handoverFile}; re-verify clean primary checkouts plus zero stray worktrees before claiming.`,
     `3. Carried bounds (monotonic — NEVER reset): deadline ${deadline}; waves_remaining ${wavesRemaining}; max_wall_hours ${maxWallHours}; auto_promote ${autoPromote}; holds: ${holds.length ? holds.join(" | ") : "none"}. Check kill-switch pause file ${pauseFile} before every claim/dispatch (halt cleanly if present).`,
+    resume ? `4. Resume the same wave with verified active briefs/now work: ${briefs.join(", ")}. Reconcile each Driver before continuing. Do not claim or dispatch a new wave.` :
     `4. Advisory wave recommendation (${mode}): ${briefs.length ? briefs.join(", ") : "none (inspect next/ and observations)"}. Run overlap-check${allProjects ? " within each selected project" : ""} and reconcile before launch.`,
     "5. Default pane cleanup on startup: inspect open Orca/Herdr panes in this wiki workspace and close any retired/idle predecessor Supervisor panes (including any prior_supervisor_handle in handover.md) while keeping active Driver panes and unrelated operator shells untouched.",
     "6. At the next clean wave boundary, rotate to a fresh 0%-context successor session per runbooks/supervisor-dispatch.md (closing stale Supervisor panes by default after successor startup is verified; never self-inject /compact or retire before verification).",
@@ -757,43 +775,8 @@ export function emitWave(handover, values) {
   if (values["waves-remaining"] !== undefined && (!/^[1-9]\d*$/.test(values["waves-remaining"]) || !Number.isSafeInteger(Number(values["waves-remaining"])))) {
     throw new Error("Expected --waves-remaining to be a positive integer (>= 1); halt wave train when waves_remaining reaches 0.");
   }
-  let normalizedDeadline;
-  if (rawDeadline !== undefined) {
-    const isoPattern = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|([+-])(\d{2}):?(\d{2}))$/;
-    const match = rawDeadline.match(isoPattern);
-    if (!match || !validCalendarDate(match[1])) {
-      throw new Error("Expected --deadline to be a valid ISO-8601 timestamp with timezone offset or Z.");
-    }
-    const hour = Number(match[2]);
-    const minute = Number(match[3]);
-    const second = match[4] ? Number(match[4]) : 0;
-    const tzHour = match[6] ? Number(match[6]) : 0;
-    const tzMinute = match[7] ? Number(match[7]) : 0;
-    if (hour > 23 || minute > 59 || second > 59 || tzHour > 23 || tzMinute > 59) {
-      throw new Error("Expected --deadline to have valid ISO-8601 time components.");
-    }
-    const deadlineMs = Date.parse(rawDeadline);
-    if (!Number.isFinite(deadlineMs)) {
-      throw new Error("Expected --deadline to be a valid ISO-8601 timestamp.");
-    }
-    if (deadlineMs <= Date.now()) {
-      throw new Error("Expected --deadline to be in the future; deadline already expired (halt wave train).");
-    }
-    normalizedDeadline = new Date(deadlineMs).toISOString();
-  }
-  if (
-    cleanMaxWallHours !== undefined
-    && (!/^(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)$/.test(cleanMaxWallHours) || !Number.isFinite(Number(cleanMaxWallHours)) || Number(cleanMaxWallHours) <= 0)
-  ) {
-    throw new Error("Expected --max-wall-hours to be a positive number.");
-  }
-  if (cleanAutoPromote !== undefined && !["true", "false"].includes(cleanAutoPromote)) {
-    throw new Error('Expected --auto-promote to be "true" or "false".');
-  }
-  if (values.pointer && (!cleanRotationFile || !cleanHandoverFile || !cleanPauseFile)) {
-    throw new Error("Expected --pointer to be paired with --rotation-file, --handover-file, and --pause-file.");
-  }
-
+  const normalizedDeadline = rotationDeadline(rawDeadline, cleanMaxWallHours, cleanAutoPromote,
+    values.pointer, cleanRotationFile, cleanHandoverFile, cleanPauseFile);
   const options = {
     project: cleanProject, handoverFile: cleanHandoverFile, rotationFile: cleanRotationFile,
     deadline: normalizedDeadline, wavesRemaining: values["waves-remaining"], maxWallHours: cleanMaxWallHours,
