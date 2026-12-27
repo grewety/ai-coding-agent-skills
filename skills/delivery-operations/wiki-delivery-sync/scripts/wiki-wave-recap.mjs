@@ -1,4 +1,4 @@
-import { RETROSPECTIVE_KEYS, retrospectiveContext } from "./session-rotation-adapters.mjs";
+import { RETROSPECTIVE_KEYS, discoveryRecordsRoot, retrospectiveContext } from "./session-rotation-adapters.mjs";
 export { RETROSPECTIVE_KEYS };
 import { readGateRecords } from "./wiki-review-gates.mjs";
 import { validSpecKey } from "./wiki-briefs.mjs";
@@ -491,6 +491,7 @@ export function runWaveRecap(root, values, positionals, optionNames, recordsRoot
   }
   const prune = values["prune-pitfalls"] && preparePitfallsPrune(root);
   const recap = auditWave(root, {
+    discoveryRoot: discoveryRecordsRoot(values["records-root"], recordsRoot),
     recordsRoot, retroNotes: values["retro-notes"], retrospective: values.retrospective, pitfallsContent: prune?.content,
     allSpecs: values["all-specs"], findings: values.findings,
     project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
@@ -499,7 +500,8 @@ export function runWaveRecap(root, values, positionals, optionNames, recordsRoot
   return recap;
 }
 
-export function auditWave(root, { project, recordsRoot, evidenceRoot, waveRecord, allSpecs = false, findings, retrospective, retroNotes, pitfallsContent }) {
+export function auditWave(root, { project, recordsRoot, discoveryRoot = recordsRoot, evidenceRoot, waveRecord,
+  allSpecs = false, findings, retrospective, retroNotes, pitfallsContent }) {
   requireProject(root, project, "wave-recap");
   if (!path.isAbsolute(evidenceRoot ?? "")) throw new Error("An absolute --evidence-root is required");
   const { bytes, record } = readVerificationRecord(evidenceRoot, waveRecord);
@@ -525,7 +527,7 @@ export function auditWave(root, { project, recordsRoot, evidenceRoot, waveRecord
     .map(({ change_id, kind, count, evidence }) => ({ change_id, kind, count, evidence }));
   const recap = { schema_version: 1, project, wave_id: record.wave_id, date: record.date, state: record.state,
     authority: "none", evidence, friction, candidates, provisional_hints, pitfalls_audit: auditPitfalls(root, pitfallsContent) };
-  Object.assign(recap, retrospectiveContext(record.wave_id, evidenceRoot, recordsRoot, retroNotes));
+  Object.assign(recap, retrospectiveContext(record.wave_id, evidenceRoot, discoveryRoot, retroNotes));
   if (record.retrospective !== undefined) recap.retrospective = validateRetrospective(record.retrospective);
   if (retrospective !== undefined) {
     const input = typeof retrospective === "string" ?

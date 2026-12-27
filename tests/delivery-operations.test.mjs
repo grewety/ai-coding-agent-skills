@@ -531,6 +531,27 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
     const capacity = 15000 + 16384 - counts.document.length;
     assert.equal(render(fill(capacity)).document.length, 16384);
     assert.throws(() => render(fill(capacity + 1)), /cannot fit/);
+    await t.test("oversized live handover never flushes pending notes", async () => {
+      const file = path.join(recordsRoot, "waves", wave, "retrospective-notes.jsonl");
+      const before = await readFile(file);
+      const live = { ...options, changeId: entry.change_id, sessionId: entry.session_id,
+        phase: entry.phase, retroNotes: ["Q2=Final retry"] };
+      assert.throws(() => rotationDocuments(live, { padding: fill(capacity + 1) }, ""), /cannot fit/);
+      assert.deepEqual(await readFile(file), before);
+      assert.throws(() => rotationDocuments(live, {}, large), /8192/);
+      assert.deepEqual(await readFile(file), before);
+    });
+    await t.test("compound credential assignments are refused before append", () => {
+      for (const summary of ["AWS_SECRET_ACCESS_KEY=value", "private_key: value", "credential=value",
+        "credentials_json=value", "ACCESS-KEY=value", "cookieJar: value", "authorization_header=value"]) {
+        assert.throws(() => appendRetroNotes(recordsRoot, wave, [{ ...entry, category: "Q1", summary }]), /unsafe/);
+      }
+    });
+    await t.test("compiler flags cannot hide host paths and source paths remain usable", () => {
+      const append = summary => appendRetroNotes(recordsRoot, wave, [{ ...entry, category: "Q1", summary }]);
+      assert.throws(() => append("-I/home/example/include"), /unsafe/);
+      assert.doesNotThrow(() => append("Check src/feature/index.mjs"));
+    });
   });
   await t.test("private observations survive mid-wave rotation and recap", async t => {
     const { vault, records, repositories, put } = await portfolioFixture(t);
@@ -607,6 +628,38 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
       "--wave-record", "record.json", ...flags);
     const preview = JSON.parse(recap());
     const { retrospectiveContext } = await loadWiki("session-rotation-adapters");
+    await t.test("legacy recap ignores invalid ambient roots but rejects explicit ones", async () => {
+      const evidence = path.join(records, "legacy");
+      await mkdir(evidence, { mode: 0o700 });
+      await write(evidence, "record.json", JSON.stringify(record));
+      for (const root of ["relative", records + path.sep + ".." + path.sep + "other"]) {
+        const env = { ...process.env, RECORDS_ROOT: root };
+        delete env.WAVE_DIR;
+        const invoke = (...flags) => run(process.execPath, [path.join(vault, "scripts/wiki.mjs"), "wave-recap",
+          "--project", "alpha", "--evidence-root", evidence, "--wave-record", "record.json", ...flags], { env });
+        assert.equal(JSON.parse(invoke()).retrospective_notes_count, undefined);
+        assert.throws(() => invoke("--records-root", root), /absolute RECORDS_ROOT/);
+      }
+    });
+    await t.test("explicit ledger cannot name the parent of an admitted root", () => {
+      assert.throws(() => retrospectiveContext(wave, dir, undefined, path.dirname(dir), null), /unsafe/);
+    });
+    await t.test("aliases of one ledger do not create an ambiguous recap", () => {
+      const alias = path.join(records, "waves", wave.toUpperCase());
+      const alternate = path.join(alias, path.basename(ledger));
+      const originalStat = fs.lstatSync;
+      // Simulate a case-insensitive lookup on case-sensitive fixture volumes.
+      if (!fs.existsSync(alternate)) {
+        fs.lstatSync = (name, ...args) => originalStat(name === alternate ? ledger : name, ...args);
+        syncBuiltinESMExports();
+      }
+      try {
+        assert.equal(retrospectiveContext(wave, records, records, undefined, alias).retrospective_notes_count, 4);
+      } finally {
+        fs.lstatSync = originalStat;
+        syncBuiltinESMExports();
+      }
+    });
     assert.equal(retrospectiveContext(wave, dir).retrospective_notes_count, 4);
     assert.equal(retrospectiveContext(wave, path.dirname(dir), undefined, undefined, dir).retrospective_notes_count, 4);
     const other = path.join(records, "retrospective-notes.jsonl");
