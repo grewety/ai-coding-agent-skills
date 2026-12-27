@@ -1899,6 +1899,10 @@ fixtureTest("wiki readiness lint checks scope and reports missing dependencies o
   assert.ok(checks.every(({ message }) => !message.includes("missing scope skills/category/demo/new.mjs")));
   assert.ok(!doctor(vault).checks.some(({ name }) => name.startsWith("readiness:")));
   assert.ok(planWave(vault, { project: "alpha", readinessLint: true }).readiness.some(({ message }) => message.includes("unsequenced scope overlap")));
+  const missingSpec = "missing scope openspec/specs/sample/spec.md";
+  assert.ok(lintNextBriefs(vault, "alpha").some(message => message.includes(missingSpec)));
+  await write(repo, "openspec/specs/sample/spec.md", "# Sample");
+  assert.ok(!lintNextBriefs(vault, "alpha").some(message => message.includes(missingSpec)));
   await mkdir(path.join(repo,"openspec","specs","second"),{recursive:true});
   const directoryA="scope-a-01arz3ndektsv4rrffq69g5faw",directoryB="scope-b-01arz3ndektsv4rrffq69g5faw";
   await next(directoryA,{scope_paths:"openspec/specs/second/"});

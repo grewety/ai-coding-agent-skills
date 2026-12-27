@@ -424,6 +424,11 @@ export async function testWaveScopes(t, openSpecReports, offlineOpenSpec) {
     commitFixture(vault);
     assert.match(invoke("reconcile", "--json"), /"pending": false/);
     const plan = () => invoke("wave-plan", "--project", "alpha", "--max-drivers", "2", "--readiness-lint", "--json");
+    const missingSpec = "missing scope openspec/specs/planned/spec.md";
+    assert.ok(JSON.parse(plan()).readiness.some(row => row.message.includes(missingSpec)));
+    assert.ok(JSON.parse(invoke("doctor", "--readiness-lint", "--json")).checks.some(row => row.message.includes(missingSpec)));
+    await mkdir(path.join(store, "openspec/specs/planned"));
+    await write(store, "openspec/specs/planned/spec.md", "# Planned");
     const before = JSON.parse(plan());
     assert.equal(before.topSingle?.changeId, id);
     assert.deepEqual(before.readiness, []);
@@ -538,6 +543,13 @@ export async function testWaveScopes(t, openSpecReports, offlineOpenSpec) {
     await configure(pointer + "presets: []\nlifecycle: {}\nreferences: [ignored]\ncontext: text\nrules: {}\noperations: {}\n");
     verify(/inertPointerDeclarations: references, presets, lifecycle, context, rules, operations/);
     await configure(pointer);
+    // Shared pointers must not retain dedicated checkout metadata.
+    assert.throws(() => lintNextBriefs(vault, "alpha", { listStores }), /Cannot verify OpenSpec store/);
+    await rm(path.join(repo, checkout));
+    await fs.promises.rmdir(path.join(repo, "openspec/.local"));
+    gitIn(repo, "rm", "openspec/.gitignore");
+    gitIn(repo, "add", "openspec/config.yaml");
+    commitFixture(repo);
     assert.doesNotMatch(reconcile(vault, { listStores }).messages.join(), /inertPointerDeclarations/);
     await write(store, "openspec/config.yml", "references: [fork-one, { id: missing, remote: https://example.invalid }]");
     verify(/Unavailable OpenSpec reference: missing/);

@@ -7,9 +7,10 @@ import {
   briefLinks, changeMetadata, inspectPlanning, extractBriefDependencies, readGoalContract, extractMarkdownSection, extractBacktickSpans, resolveScopeToken,
   normalizeScopePath, validSpecKey, extractSpecNamesFromText, collapseRedundantPaths, pathsOverlap,
 } from "./wiki-briefs.mjs";
-import { mergeTarget, validateContribution, briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
-import { resolveStore, storeSettings } from "./scaffold-paths.mjs";
-import { boundRepositoryState, readBindings } from "./scaffold.mjs";
+import { mergeTarget, validateContribution, briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sameNativePath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
+import { checkoutInventory } from "./wiki-runtime.mjs";
+import { readConfig, resolveStore, storeSettings } from "./scaffold-paths.mjs";
+import { boundRepositoryState, productStoreInventory, readBindings } from "./scaffold.mjs";
 import { claimProjectConfigured, claimProjection, validShippedBrief } from "./wiki-claims.mjs";
 import { declaredPulls, githubRepo, matchesHead, pullIdentity, readClaim, sameBranchClaim, sameRemote } from "./wiki-publication-evidence.mjs";
 import { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree, worktreeMatchesBrief, readLaneBriefs, readShippedBriefs, locateActiveBrief, localWikiBindings, projectFile, requireProject } from "./wiki.mjs";
@@ -476,6 +477,91 @@ function loadProjectRepoContext(root, project, listStores, wave = false, skipUnb
   };
 }
 
+function directoryPresent(root, relative) {
+  const entry = lstatSync(safeVaultPath(root, relative), { throwIfNoEntry: false });
+  if (entry && !entry.isDirectory()) throw new Error("Expected an OpenSpec directory");
+  return Boolean(entry);
+}
+
+function storeOwnership(root, project, product, store) {
+  const configured = store.externalStore;
+  const shadow = directoryPresent(root, `projects/${project}/openspec/specs`);
+  // Planning directories can mask a pointer in normal store resolution.
+  if (!store.checkout && Object.hasOwn(readConfig(product), "store")) throw new Error("Unresolved product pointer");
+  if (!configured && !shadow) return null;
+  const primary = productStoreInventory(product, store);
+  if (!configured && primary.conflict) return null;
+  const mode = configured ? "external-store" : "shadow-store";
+  return { mode, primary };
+}
+
+// The bound checkout establishes ownership. A Driver cannot change it by staging a stub.
+export function inspectStoreGuard(root, project, driverRoot, listStores, head) {
+  const file = safeVaultPath(root, `projects/${project}/PROJECT.md`);
+  const profile = parseFrontmatter(fileSnapshot(file).bytes.toString("utf8")).data;
+  const repository = projectRepository(profile, project);
+  if (!repository) {
+    if (driverRoot) throw new Error("Missing product repository");
+    return null;
+  }
+  const binding = readBindings(localWikiBindings(root)).find(entry => entry.project_key === project);
+  if (!binding || binding.repository !== repository ||
+      boundRepositoryState(binding.repository_root, repository, binding.repository_host) !== "verified") {
+    throw new Error("Unverified store guard binding");
+  }
+  const product = binding.repository_root;
+  const store = resolveStore(root, profile, binding, listStores);
+  const owner = storeOwnership(root, project, product, store);
+  if (!owner) return null;
+  const { mode, primary } = owner;
+  let inventory = primary;
+  if (driverRoot) {
+    if (!sameNativePath(checkoutInventory(product).common, checkoutInventory(driverRoot).common)) {
+      throw new Error("Driver checkout belongs to another repository");
+    }
+    if (head && git(driverRoot, ["rev-parse", "HEAD"]).stdout.trim() !== head) throw new Error("Driver HEAD changed");
+    const driver = resolveStore(root, profile, { ...binding, repository_root: driverRoot }, listStores);
+    if (driver.openspecStoreId !== store.openspecStoreId || driver.checkout !== store.checkout) {
+      throw new Error("Driver store pointer changed");
+    }
+    inventory = productStoreInventory(driverRoot, driver, head);
+  }
+  const present = inventory.stub;
+  const conflict = primary.conflict || inventory.conflict;
+  const blocked = conflict || (store.externalStore && present);
+  const message = conflict ? "Tracked product openspec/ conflicts with store custody." :
+    present ? "Unexpected product openspec/ directory. Preserve files and verify the diff before copying." : null;
+  return { project, mode, blocked, untracked: present && !conflict, message };
+}
+
+export function checkDriverStore(root, project, driverRoot, mode, head, listStores) {
+  requireProject(root, project, "wave-plan");
+  if (!driverRoot || !["shadow-store", "external-store"].includes(mode)) throw new Error("Missing Driver store context");
+  if (typeof head !== "string" || !/^[0-9a-f]{40}$/.test(head)) throw new Error("Expected full Driver HEAD");
+  const guard = inspectStoreGuard(root, project, driverRoot, listStores, head);
+  if (!guard || guard.mode !== mode || guard.blocked) throw new Error(guard?.message || "Store custody changed");
+  if (git(driverRoot, ["rev-parse", "HEAD"]).stdout.trim() !== head) throw new Error("Driver HEAD changed");
+  return guard;
+}
+
+function capabilityRoot(root, repo) {
+  if (!repo.repository) return repo.repoRoot;
+  const owner = storeOwnership(root, repo.project, repo.repoRoot, repo);
+  if (!owner) return repo.repoRoot;
+  if (owner.mode === "shadow-store") return safeVaultPath(root, `projects/${repo.project}`);
+  if (owner.primary.conflict || owner.primary.stub) throw new Error("External store conflict");
+  return repo.openspecStoreRoot;
+}
+
+function checkDeclaredSpecs(base, scope, id, findings) {
+  for (const key of scope.declaredSpecs) {
+    const name = `openspec/specs/${key}/spec.md`;
+    const file = safeVaultPath(base, name);
+    if (!lstatSync(file, { throwIfNoEntry: false })) findings.push(`${id} has missing scope ${name}`);
+    else fileSnapshot(file);
+  }
+}
+
 export function lintNextBriefs(root, project, options = {}) {
   const messages = [];
   let next;
@@ -492,16 +578,22 @@ export function lintNextBriefs(root, project, options = {}) {
       }
     }
   }
+  const storeProblems = new Set();
   try {
-    return messages.concat(lintNextScope(root, project, options, next));
+    messages.push(...lintNextScope(root, project, options, next, storeProblems));
   } catch (error) {
-    if (!messages.length) throw error;
-    const reason = error.code ? "Readiness check failed. Inspect the vault and repository." : error.message.split("\n", 1)[0];
-    return [...messages, reason];
+    if (!messages.length && !storeProblems.size) throw error;
+    messages.push(error.code ? "Readiness check failed. Inspect the vault and repository." : error.message.split("\n", 1)[0]);
   }
+  if (storeProblems.size) {
+    // Doctor displays the complete error. Wave planning also needs the blocking reasons separately.
+    throw Object.assign(new Error([...messages, ...storeProblems].join("\n")),
+      { code: "WIKI_SCOPE_STORE", findings: messages, storeProblems: [...storeProblems] });
+  }
+  return messages;
 }
 
-function lintNextScope(root, project, options, next) {
+function lintNextScope(root, project, options, next, storeProblems) {
   const repo = loadProjectRepoContext(root, project, options.listStores ?? options.fixture?.listStores, false, !next.length);
   if (!repo?.repoRoot) {
     if (!next.length) return [];
@@ -509,6 +601,7 @@ function lintNextScope(root, project, options, next) {
   }
   const { findings } = inspectPlanning(repo.openspecStoreRoot ?? repo.repoRoot, repo.projData, repo.binding);
   const scopes = [];
+  let specRoot;
   for (const item of next) {
     if (!matchesBriefIdentity(item, project, "next")) {
       findings.push(`${path.basename(item.file)} has invalid next brief identity`);
@@ -523,13 +616,30 @@ function lintNextScope(root, project, options, next) {
       continue;
     }
     for (const token of scope.unresolvedScope) findings.push(`${id} has unusable scope ${token}`);
+    const storeProblem = "Cannot verify OpenSpec store or declared specs for " + id + ".";
+    if (scope.declaredSpecs.size) {
+      try {
+        specRoot ??= capabilityRoot(root, repo);
+        checkDeclaredSpecs(specRoot, scope, id, findings);
+      } catch {
+        storeProblems.add(storeProblem);
+      }
+    }
     const observedDirectories = new Set();
     const plannedDirectories = new Set();
     for (const name of new Set([...scope.paths,...scope.declaredPaths.keys()])) {
       if (name === ".") continue;
+      // Declared capabilities were checked independently of collapsed overlap paths.
+      const key = name.startsWith("openspec/specs/") ? name.slice("openspec/specs/".length) : "";
+      const specPath = name === "openspec/specs" || key.length > 0;
+      if (scope.declaredSpecs.has(key)) continue;
+      const declaredSpecFile = key.endsWith("/spec.md") && scope.declaredSpecs.has(path.posix.dirname(key));
+      if (declaredSpecFile && scope.declaredPaths.get(name) !== "directory") continue;
       try {
         const external = repo.externalStore && (name === "openspec" || name.startsWith("openspec/"));
-        const base = external ? scope.planningRoot : repo.repoRoot;
+        const planningRoot = external ? scope.planningRoot : repo.repoRoot;
+        if (specPath) specRoot ??= capabilityRoot(root, repo);
+        const base = specPath ? specRoot : planningRoot;
         const absolute = safeVaultPath(base, name);
         const existing = lstatSync(absolute, { throwIfNoEntry: false });
         const declared = scope.declaredPaths.get(name);
@@ -540,14 +650,16 @@ function lintNextScope(root, project, options, next) {
           }
           continue;
         }
-        if (external && name.startsWith("openspec/specs/") && scope.specs.includes(name.slice("openspec/specs/".length)) &&
+        // Inferred change deltas may introduce new capabilities.
+        if (external && key && scope.specs.includes(key) &&
             lstatSync(safeVaultPath(base, "openspec/specs"), { throwIfNoEntry: false })?.isDirectory()) continue;
         if (declared === "directory" && !repo.repoFiles.has(name)) plannedDirectories.add(name);
         const parent = path.posix.dirname(name);
         if (declared === "file" &&
             lstatSync(parent === "." ? base : safeVaultPath(base, parent), { throwIfNoEntry: false })?.isDirectory()) continue;
       } catch (error) {
-        findings.push(`${id} has unsafe or inaccessible scope ${name} (${error.code ?? error.message})`);
+        if (specPath) storeProblems.add(storeProblem);
+        else findings.push(`${id} has unsafe or inaccessible scope ${name} (${error.code ?? error.message})`);
         continue;
       }
       findings.push(`${id} has missing scope ${name}`);
@@ -598,6 +710,7 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
     if (declaration) addDeclaredSpecs(declaration[1]);
   }
 
+  const declaredSpecs = new Set(specSet);
   const { paths, specs, planningRoot } = readOpenSpecChangeScope(changeId, repoContext);
   for (const file of paths) pathSet.add(file);
   for (const spec of specs) specSet.add(spec);
@@ -647,6 +760,7 @@ function extractBriefScope(changeId, data, body, repoContext, wave, online = fal
   const dependencies = extractBriefDependencies(data, body, repoContext.project, wave);
   return {
     planningRoot,
+    declaredSpecs,
     paths: collapseRedundantPaths([...pathSet]),
     specs: [...specSet].sort(),
     dependencies,
