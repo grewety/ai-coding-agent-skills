@@ -1168,8 +1168,10 @@ runs automatically for reusable findings under a verified private binding and
 separate Wave-Train grants for upstream Later intake and Herdr notification.
 Sanitize and deduplicate across all four lanes and the batch before minting.
 Require `wiki-check.mjs --strict` on the bound hub before sending one pointer
-for new validated paths to the verified live Supervisor. Leave uncommitted
-briefs for upstream custody. Record any hold locally and continue only when
+for new validated paths to the unique verified live Supervisor. Only if no
+Supervisor qualifies may the sender use a single live Driver explicitly
+covered by the notification grant. Follow the [Herdr handoff](../skills/delivery-operations/release-train-supervisor/references/herdr.md#framework-feedback-handoff)
+and leave uncommitted briefs for upstream custody. Record any hold locally and continue only when
 local gates pass. Refresh the plan and recheck authority before the next
 exclusive claim and again before dispatch. Stop on an empty or blocked queue,
 pause, revocation, expired or exhausted limits, or a governance stop.

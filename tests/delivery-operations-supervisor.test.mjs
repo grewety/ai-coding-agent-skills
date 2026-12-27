@@ -1172,6 +1172,8 @@ fixtureTest("Supervisor heartbeat wiring preserves authority and requires compar
   assert.match(report, /continuous: off \(empty queue.*auto_recap: on.*upstream_feedback_relay: on.*1 duplicate.*1 pointer sent/);
   assert.match(report, /missing `skills_project_key`.*missing Later intake grant.*ambiguous hub Supervisor/);
   const closeout = section(train, "Wave closeout gate");
+  assert.match(closeout, /Reaching `max_waves` blocks only the successor claim\. Complete the closing wave's mandatory `wave-recap` and any eligible relay/);
+  assert.match(closeout, /active pause, revocation, expiry or governance stop halts further external actions/);
   assert.match(closeout, /every wave.*final wave.*wave-recap.*shipped_change_ids.*seven answers.*drift status/);
   assert.match(closeout, /incomplete.*halt.*relay disposition.*wave-plan.*empty.*claim.*dispatch/);
   assert.match(closeout, /without another invocation.*fresh Supervisor/);

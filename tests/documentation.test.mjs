@@ -770,6 +770,10 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   assert.match(guide, /^You cannot combine them with Contributed or any outbound submission field\s+\(`--upstream-pr`, `--contributed-date` or `--contributed-commit`\)\./m);
   assert.match(wikiSkill, /^4\. Create a new brief in Later, Parked or Contributed as `briefs\/<lane>\/<change_id>\.md`/m);
   const waveTrain = await readFile(new URL("skills/delivery-operations/release-train-supervisor/references/wave-train.md", root), "utf8");
+  assert.match(guide.replace(/\s+/g, " "), /unique verified live Supervisor\. Only if no Supervisor qualifies.*single live Driver explicitly covered by the notification grant/);
+  const held = ["upstream_feedback_relay", "intake", "notification"]
+    .map(field => `${field}: held (missing private binding)`);
+  assert.ok(supervisorSkill.replaceAll("\r\n", "\n").includes(["continuous: on", "auto_recap: on", ...held].join("\n")));
   for (const source of [guide, waveTrain, supervisorSkill]) {
     const text = source.replace(/\s+/g, " ");
     assert.match(text, /startup and (?:at )?clean halt.*continuous: (?:on|off).*auto_recap: on.*upstream_feedback_relay: held/i);

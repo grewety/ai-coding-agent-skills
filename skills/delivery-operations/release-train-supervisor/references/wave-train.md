@@ -200,9 +200,11 @@ allowed under remaining authority and record any blocked step.
    Retain the seven answers, evidence and drift status together in approved
    private records. Wiki writes require separate authority and explicit flags.
    If required coverage or retention is incomplete, record the gap and halt.
-2. Record a relay disposition for the wave. Check pause, revocation, expiry,
-   budgets and governance before each external action. On a stop, retain
-   the hold reason and halt. Otherwise apply the [binding and grants](#upstream-framework-feedback)
+2. Record a relay disposition for the wave. Reaching `max_waves` blocks only
+   the successor claim. Complete the closing wave's mandatory `wave-recap`
+   and any eligible relay. Recheck authority and budgets before each external
+   action. An active pause, revocation, expiry or governance stop halts further
+   external actions. Retain the hold reason. Otherwise apply the [binding and grants](#upstream-framework-feedback)
    automatically to eligible findings. A missing relay permission alone
    leaves local continuation available.
 3. Recheck [stop conditions](#grant-and-stop-conditions) and pending Decision
@@ -232,7 +234,7 @@ independently. Removing a pause file still requires fresh readback of authority.
 
 Require the [wave closeout gate](#wave-closeout-gate) before any successor.
 No reviewer budget for required drift checks means incomplete coverage.
-Record the reason and halt on an absent, invalid, revoked, expired, exhausted or
+Record the reason and halt continuation on an absent, invalid, revoked, expired, exhausted or
 paused grant, goal/scope/invariant drift, CI failure, or a security finding.
 Halt on missing or contradictory evidence required for safe continuation.
 An unavailable friction log is evidence of missing measurement. Required live

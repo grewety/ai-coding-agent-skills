@@ -87,6 +87,8 @@ For example, startup without a private binding looks like this.
 continuous: on
 auto_recap: on
 upstream_feedback_relay: held (missing private binding)
+intake: held (missing private binding)
+notification: held (missing private binding)
 ```
 
 Run [pr-watch-snapshot.mjs](scripts/pr-watch-snapshot.mjs) with Node 22+,
