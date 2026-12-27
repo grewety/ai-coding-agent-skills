@@ -1081,10 +1081,13 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       const reference = key + " = await readConfig()";
       assert.equal(checkDiff(reference), reference);
     }
-    for (const prose of ["Use a bearer token", "Bearer authentication is required"]) {
+    for (const prose of ["Use a bearer token", "Bearer authentication is required",
+      "Uses bearer authentication.", "bearer token-based auth", "bearer abcdefghijklmnopqrs.",
+      'Authorization: "Bearer ${HINDSIGHT_API_KEY}"', 'Authorization: "bEaReR ${NAME}"', 'Authorization: "Bearer "']) {
       assert.equal(checkDiff(prose), prose);
     }
     assert.throws(() => checkDiff("Bearer demo_1234.example"), /suspected secret/);
+    assert.throws(() => checkDiff('Authorization: "Bearer synthetic"'), /suspected secret/);
     const posix = path.posix.join("/", "home", "fixture", "project");
     for (const location of ["file://" + posix, "file:///" + ["C:", "work", "project"].join("/")]) {
       assert.equal(scrub(location), "[path]");
@@ -1092,6 +1095,11 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.equal(scrub("cwd:" + posix), "cwd:[path]");
     assert.equal(scrub(posix), "[path]");
     assert.equal(scrub("src/home/index.ts:12"), "src/home/index.ts:12");
+    assert.equal(scrub(path.posix.join("/", "private", "var", "folders", "fixture")), "[path]");
+    assert.equal(scrub(path.posix.join("/", "export", "home", "alice", "project")), "[path]");
+    for (const flag of ["-I", "-L"]) {
+      assert.equal(scrub(flag + path.posix.join("/", "home", "alice", "include")), flag + "[path]");
+    }
     assert.equal(scrub("cwd:" + path.win32.join("C:", "Users", "fixture", "project")), "cwd:[path]");
     for (const url of ["https://example.test", "http://example.test"]) assert.equal(scrub(url + posix), url + posix);
     const leaves = scrub({ apiKey: "synthetic", nested: [{ authorization: "synthetic", token: 123 }],
@@ -1636,6 +1644,26 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       const final = JSON.parse(await read(folder, "recap.json"));
       assert.equal(final.framework_relay_status, "held");
       assert.equal(final.relay_evidence, digest(await read(folder, "relay.json")));
+    });
+
+    await t.test("a dirty PR enters FIX immediately even with a missing webhook", async () => {
+      const { site, runSite } = await scenario("dirty-webhook");
+      let polls = 0;
+      const fixes = new Set();
+      site.checkpoint = state => {
+        if (state.stage === "FIX") fixes.add(state.round);
+      };
+      site.wait = async () => assert.fail("Conflicts must bypass webhook grace");
+      site.command = (file, args) => {
+        const value = host.command(file, args);
+        if (file?.endsWith("pr-watch-snapshot.mjs") && ++polls === 1) {
+          return { ...value, state: "WEBHOOK_MISSING_REOPENABLE", mergeStateStatus: "DIRTY" };
+        }
+        return value;
+      };
+      assert.equal((await runSite()).reason, "exhausted");
+      assert.deepEqual([...fixes], [2]);
+      assert.equal(polls, 2);
     });
 
     await t.test("webhook grace is bounded by the CI deadline and stays expired on resume", async () => {

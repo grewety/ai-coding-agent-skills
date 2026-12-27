@@ -304,7 +304,7 @@ async function waitForCI(ctx, published) {
     remaining();
     need(observed.head === state.head && observed.repository === published.repository &&
       observed.pr === published.number && typeof observed.state === "string", "PR head drift");
-    if (observed.state === "WEBHOOK_MISSING_REOPENABLE") {
+    if (observed.state === "WEBHOOK_MISSING_REOPENABLE" && observed.mergeStateStatus !== "DIRTY") {
       const left = grace - Date.now();
       need(left > 0, "Missing CI webhook after submission grace period");
       await pause(left);

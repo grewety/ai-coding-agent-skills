@@ -37,13 +37,14 @@ function credentialLiteral(diff) {
     const value = diff.slice(match.index + match[0].length);
     const literal = /^\\*["'`]([^"'`\r\n]+)["'`]/.exec(value);
     if (literal) {
-      const content = literal[1].replace(/\\+$/, "");
-      if (!content.startsWith("${") && !ordinaryValues.has(content)) return true;
+      const content = literal[1].replace(/\\+$/, "").replace(/^bearer[ \t]+/i, "");
+      if (content && !content.startsWith("${") && !ordinaryValues.has(content)) return true;
     }
     if (/^(?=[\w.+/=-]*\d)(?=[\w.+/=-]*[a-z])[\w.+/=-]{12,}(?=\s|$)/i.test(value)) return true;
   }
-  for (const [, token] of diff.matchAll(/\bbearer[ \t]+([a-z0-9._~+/-]+)/gi)) {
-    if (token.length >= 20 || (token.length >= 8 && /[^a-z]/i.test(token))) return true;
+  for (const [, candidate] of diff.matchAll(/\bbearer[ \t]+([a-z0-9._~+/-]+)/gi)) {
+    const token = candidate.replace(/\.+$/, "");
+    if (token.length >= 20 || (token.length >= 8 && /\d/.test(token))) return true;
   }
   return /\bauthorization[ \t]*:[ \t]*bearer[ \t]+(?!token\b)[a-z0-9._~+/-]{8,}/i.test(diff) ||
     /\b(?:gh[pousr]_|github_pat_|sk-)[a-z0-9._~+/-]+|-----BEGIN [^-]*PRIVATE KEY-----/i.test(diff);
@@ -63,11 +64,11 @@ export function scrub(value) {
   }
   if (typeof value !== "string") return value;
   const file = /file:\/\/[^\s"']+/gi;
-  const posix = /(?<![\w.\/-])\/(?:home|Users|mnt|var|tmp)\/[^\s"']+/g;
+  const posix = /(?<![\w.\/-])(-[IL])?\/(?:[\w.-]+\/)*(?:home|Users|mnt|var|tmp)\/[^\s"']+/g;
   const drive = /(?<![\w/])[a-z]:[\\/][^\s"']+/gi;
   return redactSecrets(value).split(/(https?:\/\/[^\s"']+)/gi)
     .map((part, index) => index % 2 ? part :
-      part.replace(file, "[path]").replace(posix, "[path]").replace(drive, "[path]")).join("");
+      part.replace(file, "[path]").replace(posix, "$1[path]").replace(drive, "[path]")).join("");
 }
 
 const locations = /^(APPDATA|LOCALAPPDATA|XDG_CONFIG_HOME|OPENSPEC_DELIVERY_CONFIG_ROOT|GH_CONFIG_DIR)$/i;
