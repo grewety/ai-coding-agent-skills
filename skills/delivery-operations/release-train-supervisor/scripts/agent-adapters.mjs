@@ -95,8 +95,10 @@ export async function execute(file, args, { cwd, input = "", signal, timeout, en
   const bounded = AbortSignal.any([AbortSignal.timeout(timeout), ...(signal ? [signal] : [])]);
   bounded.throwIfAborted();
   const inherited = Object.entries(process.env).filter(([k]) => /^(PATH|HOME|USERPROFILE|SystemRoot|TEMP|TMP|LANG)$/i.test(k));
+  const hasInput = typeof input === "string" ? input.length > 0 : Boolean(input);
   const child = spawn(file, args, { cwd, env: { ...Object.fromEntries(inherited), ...env },
-    windowsHide: true, detached: !windows, stdio: respond ? ["pipe", "pipe", "pipe", "pipe"] : "pipe" });
+    windowsHide: true, detached: !windows,
+    stdio: [hasInput ? "pipe" : "ignore", "pipe", "pipe", ...(respond ? ["pipe"] : [])] });
   let failure;
   function stop(error) {
     if (failure) return;
@@ -137,9 +139,13 @@ export async function execute(file, args, { cwd, input = "", signal, timeout, en
       } catch (error) { stop(error); }
     });
   }
-  child.stdin.on("error", stop);
   const closed = new Promise((resolve, reject) => child.once("error", reject).once("close", resolve));
-  child.stdin.end(input);
+  if (hasInput) {
+    child.stdin.on("error", error => {
+      if (error?.code !== "EPIPE") stop(error);
+    });
+    child.stdin.end(input);
+  }
   try {
     const code = await closed;
     if (failure) throw failure;

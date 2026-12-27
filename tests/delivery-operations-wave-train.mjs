@@ -1040,7 +1040,18 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.equal(preview("dry-run").pipeline_sha256, digest(JSON.stringify(pipeline) + "\n"));
     assert.equal(preview("status").stage, "idle");
     assert.deepEqual((await readdir(root)).sort(), ["grant.json", "pipeline.json"]);
-    const { agyResult, adapter, scrub, checkDiff } = await load("agent-adapters");
+    const { agyResult, adapter, scrub, checkDiff, execute } = await load("agent-adapters");
+    await t.test("fast exits report child status even with unread stdin", async () => {
+      const run = (input, code) => execute(process.execPath, ["-e", "process.exit(" + code + ")"],
+        { cwd: vault, input, timeout: 5000 });
+      const inputs = ["", "x".repeat(65536)];
+      // Exceed the Linux pipe buffer so a write can still be pending at exit.
+      if (process.platform === "linux") inputs.push("x".repeat(1048576));
+      for (const input of inputs) {
+        assert.equal(await run(input, 0), "");
+        await assert.rejects(run(input, 7), { exitCode: 7 });
+      }
+    });
     const frame = { event: "init", conversation_id: "one", init: { cwd: vault, permission_mode: "strict", model: "fixture" } };
     const delta = { event: "step_update", step_update: { conversation_id: "one", step_type: "agent_response",
       state: "DONE", text_delta: "answer" } };
@@ -1374,7 +1385,6 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
 
     await t.test("trusted admission receives only the approved config locations and denies missing evidence", async () => {
       const { directory, folder, site, runSite } = await scenario("admission");
-      const { execute } = await load("agent-adapters");
       const keys = ["APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "OPENSPEC_DELIVERY_CONFIG_ROOT", "GH_CONFIG_DIR"];
       const original = new Map(keys.map(key => [key, process.env[key]]));
       const home = path.join(directory, "config");
