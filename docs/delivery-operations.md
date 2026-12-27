@@ -101,6 +101,8 @@ See [external scheduling](../docs-lab/multi-repo/delivery-wiki-and-skills.md#sch
 
 Use the Supervisor's [Driver safeguards](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md) for private dispatch, worktree retirement, check settlement and planning scope review.
 
+When independent review rejects a candidate, follow [host verification](../skills/delivery-operations/release-train-supervisor/references/dispatch.md#verification-before-integration) to identify and cancel its running E2E before the fix turn. Require fresh results on the updated revision.
+
 From this repository’s root, run `node scripts/check-candidate.mjs --json` for JSON without an npm banner. If Git cannot lock the worktree index, preserve verified edits under the project's Git ownership rules. Follow [closeout commands](../skills/delivery-operations/wiki-delivery-sync/references/closeout.md#closeout-commands) for shipment and [retire finished Drivers](../skills/delivery-operations/release-train-supervisor/references/herdr.md#retire-finished-drivers) immediately after verified push of the integration and worktree removal.
 
 Treat OpenSpec 2.4 `lifecycle:` output from repository configuration and
@@ -206,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.13, wiki sync
-  is 1.39.12, and Supervisor is 1.31.8. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.14, wiki sync
+  is 1.39.12, and Supervisor is 1.31.9. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).

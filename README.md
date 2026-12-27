@@ -84,7 +84,7 @@ For [private evidence snapshots](docs/delivery-operations.md#external-contributi
 
 Returning to a vault? Use `release-train-supervisor next [<project>]` for a read-only summary or consult the [stage-to-skill guide](docs/getting-started.md#stage-to-skill).
 
-The `delivery-operations` bundle is 1.49.13, wiki sync is 1.39.12, and Supervisor is 1.31.8. Herdr Core Driver launch and rotation use the caller's verified space. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+The `delivery-operations` bundle is 1.49.14, wiki sync is 1.39.12, and Supervisor is 1.31.9. Herdr Core Driver launch and rotation use the caller's verified space. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
 [Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) requires a separately signed single-use grant and a qualified Linux host. Ordinary intake never runs contributed code.
 
