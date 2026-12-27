@@ -5,6 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { adapter, checkDiff, execute, internalEnvironment, scrub } from "./agent-adapters.mjs";
 import { frictionKey, requireValid as need, validateOutput } from "./pipeline-schema.mjs";
 import { assertContainedPath, parseRecordJson, readBytes } from "./record-io.mjs";
+import { pendingChecksExit } from "./pr-watch-snapshot.mjs";
 import { effectiveBounds } from "./wave-train-extensions.mjs";
 import { verifiedClaim, verifiedSettlement } from "./wave-train-lifecycle.mjs";
 import { hash, validateRecap } from "./wave-recap-proof.mjs";
@@ -208,11 +209,13 @@ async function stage(ctx, name, inputs = {}) {
         signal.throwIfAborted();
         for (const step of pending) {
           if (active.size >= limit) break;
-          if (!step.depends_on.every(id => Object.hasOwn(outputs, id))) continue;
+          const terminalRecap = name === "recap" && state.terminalReason;
+          if (!terminalRecap && !step.depends_on.every(id => Object.hasOwn(outputs, id))) continue;
           pending.delete(step);
-          const dependencies = Object.fromEntries(step.depends_on.map(id => [id, outputs[id]]));
+          const dependencies = Object.fromEntries(step.depends_on.map(id => [id, outputs[id] ?? { missing: true }]));
           const gate = step.role === "gate";
-          const blocked = step.depends_on.some(id => outputs[id]?.canceled || outputs[id]?.verdict === "REQUEST_CHANGES");
+          const blocked = name === "verify_and_review" &&
+            step.depends_on.some(id => outputs[id]?.canceled || outputs[id]?.verdict === "REQUEST_CHANGES");
           const run = (gate && rejected) || blocked ? Promise.resolve({ canceled: true }) :
             runStep(ctx, step, { ...inputs, dependencies }, gate ? gateSignal : signal);
           active.set(step, run.then(output => ({ step, output })));
@@ -222,7 +225,7 @@ async function stage(ctx, name, inputs = {}) {
         active.delete(step);
         outputs[step.id] = output;
         results.push(output);
-        if (output.verdict === "REQUEST_CHANGES") {
+        if (name === "verify_and_review" && output.verdict === "REQUEST_CHANGES") {
           rejected = true;
           gates.abort(new Error("Superseded gate"));
         }
@@ -259,20 +262,8 @@ async function verify(ctx) {
   ctx.save({ stage: "INTEGRATE", reviewed: state.head });
 }
 
-async function integrate(ctx) {
+async function waitForCI(ctx, published) {
   const { state, host } = ctx;
-  const external = state.merge_authority === "external";
-  const prefix = "integration-" + state.round;
-  need(state.reviewed === state.head && await host.candidate(state.workspace, state.head) === true,
-    "Unreviewed head");
-  const published = await ctx.action(prefix + "-driver-pr", { external });
-  need(published.head === state.head && published.submitted === true &&
-    typeof published.repository === "string" &&
-    /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/i.test(published.repository) &&
-    ![".", ".."].includes(published.repository.split("/")[1]) &&
-    Number.isSafeInteger(published.number) && published.number > 0 && published.number <= 2147483647 &&
-    (published.project === undefined || published.project === ctx.grant.project), "Unverified submission");
-
   const bounds = effectiveBounds(ctx.root, ctx.grant, state.grant, ctx.receipt);
   const ceiling = Math.min(bounds.deadline, ctx.grant.expires_at_ms);
   if (state.integrationDeadline === undefined) {
@@ -285,18 +276,52 @@ async function integrate(ctx) {
     if (ms <= 0) throw new TerminalFailure("Integration deadline expired");
     return ms;
   };
-  let snapshot;
+  const pause = () => (host.wait ?? wait)(Math.min(3000, remaining()), undefined, { signal: ctx.signal });
   for (;;) {
     await ctx.check("pr-watch");
-    const observed = await command(ctx, local("pr-watch-snapshot.mjs"), ["--repo", published.repository, "--pr",
-      String(published.number), "--merge-authority", state.merge_authority, "--json"], Math.min(120000, remaining()));
+    let observed;
+    try {
+      observed = await command(ctx, local("pr-watch-snapshot.mjs"), ["--repo", published.repository, "--pr",
+        String(published.number), "--merge-authority", state.merge_authority, "--json"], Math.min(120000, remaining()));
+    } catch (error) {
+      if (error.exitCode !== pendingChecksExit) throw error;
+      await pause();
+      continue;
+    }
     remaining();
     need(observed.head === state.head && observed.repository === published.repository &&
       observed.pr === published.number && typeof observed.state === "string", "PR head drift");
-    snapshot = scrub(observed);
-    if (snapshot.state !== "RUNNING" || snapshot.maintainerWait) break;
-    await (host.wait ?? wait)(Math.min(3000, remaining()), undefined, { signal: ctx.signal });
+    if (observed.state !== "RUNNING" || observed.maintainerWait) return scrub(observed);
+    await pause();
   }
+}
+
+async function integrate(ctx) {
+  const { state, host } = ctx;
+  const external = state.merge_authority === "external";
+  const prefix = "integration-" + state.round;
+  const checkpoint = state.integration;
+  if (checkpoint) {
+    need(!external && checkpoint.round === state.round && ["accepted", "merged"].includes(checkpoint.phase) &&
+      checkpoint.published && checkpoint.snapshot?.state === "CLEAN" && checkpoint.snapshot.mergeStateStatus !== "DIRTY",
+      "Unexpected integration checkpoint");
+  } else {
+    need(!Object.values(state.effects ?? {}).some(effect => effect.name === prefix + "-protected-merge"),
+      "Merge intent requires reconciliation before CI observation");
+    need(await host.candidate(state.workspace, state.head) === true, "Unreviewed head");
+  }
+  need(state.reviewed === state.head, "Unreviewed head");
+  const published = checkpoint ? checkpoint.published : await ctx.action(prefix + "-driver-pr", { external });
+  need(published.head === state.head && published.submitted === true &&
+    typeof published.repository === "string" &&
+    /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/i.test(published.repository) &&
+    ![".", ".."].includes(published.repository.split("/")[1]) &&
+    Number.isSafeInteger(published.number) && published.number > 0 && published.number <= 2147483647 &&
+    (published.project === undefined || published.project === ctx.grant.project), "Unverified submission");
+
+  const snapshot = checkpoint ? checkpoint.snapshot : await waitForCI(ctx, published);
+  need(snapshot.head === state.head && snapshot.repository === published.repository &&
+    snapshot.pr === published.number, "Integration checkpoint drift");
   if (["AIKIDO_THREAD", "REAL_CI_FAILURE"].includes(snapshot.state) || snapshot.mergeStateStatus === "DIRTY") {
     if (state.round >= ctx.pipeline.max_review_rounds) throw new TerminalFailure("Review rounds exhausted");
     if (external && (await host.lane(state.change, "contributed"))?.lane === "contributed") {
@@ -306,13 +331,22 @@ async function integrate(ctx) {
   }
   if (!external) {
     need(snapshot.state === "CLEAN", "CI or PR hold");
-    const ready = await ctx.action(prefix + "-refinery", { snapshot });
-    const admission = await ctx.effect(prefix + "-merge-check", () => refinery({ action: "check-merge",
-      repo: state.workspace, recordsRoot: ctx.root, claim: ready.claim }));
-    need(admission.merge_ready === true && admission.record.checklist[0].proof.head === state.head,
-      "Refinery head differs");
-    const merged = await ctx.action(prefix + "-protected-merge", { claim: ready.claim });
-    need(merged.head === state.head && merged.integrated === true, "Missing integrated evidence");
+    if (!checkpoint) {
+      ctx.save({ integration: { phase: "accepted", round: state.round, published, snapshot } });
+    }
+    let merged = state.integration.merged;
+    if (state.integration.phase === "accepted") {
+      const ready = await ctx.action(prefix + "-refinery", { snapshot });
+      const admission = await ctx.effect(prefix + "-merge-check", () => refinery({ action: "check-merge",
+        repo: state.workspace, recordsRoot: ctx.root, claim: ready.claim }));
+      need(admission.merge_ready === true && admission.record.checklist[0].proof.head === state.head,
+        "Refinery head differs");
+      merged = await ctx.action(prefix + "-protected-merge", { claim: ready.claim });
+    }
+    need(merged?.head === state.head && merged.integrated === true, "Missing integrated evidence");
+    if (state.integration.phase !== "merged") {
+      ctx.save({ integration: { ...state.integration, phase: "merged", merged } });
+    }
   } else {
     const project = { ...host.contribution, project_key: ctx.grant.project, merge_authority: "external" };
     await handoffContribution({ project, changeId: state.change, head: state.head,

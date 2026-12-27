@@ -21,9 +21,21 @@ function redactSecrets(text) {
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, "[redacted]");
 }
 
+export class SecretInPatch extends Error {}
+
+function credentialLiteral(diff) {
+  const keys = /\b(?:[\w-]*[_-])?(?:password|passwd|token|secret|api[_-]?key|authorization|credentials?|private[_-]?key|cookie)(?:\\*["'])?[ \t]*[:=][ \t]*/gi;
+  for (const match of diff.matchAll(keys)) {
+    const value = diff.slice(match.index + match[0].length);
+    if (/^\\*["'`](?![$][{])[^"'`\r\n]+["'`]/.test(value) ||
+        /^(?=[\w.+/=-]*\d)(?=[\w.+/=-]*[a-z])[\w.+/=-]{12,}(?=\s|$)/i.test(value)) return true;
+  }
+  return /\b(?:bearer\s+|gh[pousr]_|github_pat_|sk-)[a-z0-9._~+/-]+|-----BEGIN [^-]*PRIVATE KEY-----/i.test(diff);
+}
+
 export function checkDiff(diff) {
-  need(typeof diff === "string" && diff.length > 0 && redactSecrets(diff) === diff,
-    "Missing candidate diff or suspected secret in sealed patch");
+  need(typeof diff === "string" && diff.length > 0, "Missing candidate diff");
+  if (credentialLiteral(diff)) throw new SecretInPatch("Sealed patch contains a suspected secret");
   return diff;
 }
 
@@ -34,8 +46,12 @@ export function scrub(value) {
       [key, sensitive.test(key) ? "[redacted]" : scrub(item)]));
   }
   if (typeof value !== "string") return value;
-  return redactSecrets(value)
-    .replace(/(?<![\w:/])(?:[a-z]:[\\/]|\/(?:home|Users|mnt|var|tmp)\/)[^\s"']+/gi, "[path]");
+  const file = /file:\/\/[^\s"']+/gi;
+  const posix = /\/(?:home|Users|mnt|var|tmp)\/[^\s"']+/g;
+  const drive = /(?<![\w:/])[a-z]:[\\/][^\s"']+/gi;
+  return redactSecrets(value).split(/(https?:\/\/[^\s"']+)/gi)
+    .map((part, index) => index % 2 ? part :
+      part.replace(file, "[path]").replace(posix, "[path]").replace(drive, "[path]")).join("");
 }
 
 const locations = /^(APPDATA|LOCALAPPDATA|XDG_CONFIG_HOME|OPENSPEC_DELIVERY_CONFIG_ROOT|GH_CONFIG_DIR)$/i;
@@ -111,7 +127,7 @@ export async function execute(file, args, { cwd, input = "", signal, timeout, en
     const code = await closed;
     if (failure) throw failure;
     bounded.throwIfAborted();
-    need(code === 0, "Command failed or was interrupted");
+    if (code !== 0) throw Object.assign(new Error("Command failed or was interrupted"), { exitCode: code });
     return decoder.decode(Buffer.concat(stdout));
   } finally { bounded.removeEventListener("abort", abort); }
 }
@@ -153,7 +169,9 @@ async function interactive(binding, request, run) {
   const attempt = randomUUID();
   let terminal;
   const observe = async opts => {
-    const rows = json(await run(binding.file, ["ls", "--json"], opts));
+    const listing = json(await run(binding.file, ["ls", "--all", "--json"], opts));
+    const rows = Array.isArray(listing) ? listing : listing?.terminals;
+    need(Array.isArray(rows), "Invalid Core terminal listing");
     const matches = rows.filter(row => row.labels?.attempt === attempt);
     const row = matches[0];
     need(matches.length === 1 && row.cwd === request.cwd && row.id && row.address &&
@@ -170,7 +188,7 @@ async function interactive(binding, request, run) {
       if (current.state === "live") await run(binding.file, ["kill", current.address], fresh);
       for (;;) {
         const final = await observe(fresh);
-        if (["exited", "dead", "stopped"].includes(final.state)) return;
+        if (["finished", "exited", "failed", "killed"].includes(final.state)) return;
         await wait(100, undefined, { signal: fresh.signal });
       }
     } catch (cause) {

@@ -541,6 +541,12 @@ test("incomplete evidence and transport errors do not trigger a retry", async ()
   assert.equal(queries, 1);
 });
 
+test("CLI distinguishes a PR still waiting for its first checks", async () => {
+  const mock = fixture({ pr: { createdAt: new Date().toISOString() } });
+  const sink = { write() {} };
+  assert.equal(await main(argv, mock.transport, { stdout: sink, stderr: sink, waitForRetry: async () => {} }), 75);
+});
+
 test("CLI emits one compact state on success and fails closed on incomplete or changed evidence", async () => {
   const success = fixture({ checks: [check("SUCCESS")], pr: { mergeStateStatus: "CLEAN" } });
   for (const [mock, expected, retryCount = 0] of [

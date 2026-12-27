@@ -140,7 +140,11 @@ A synthetic pipeline follows. Pin models, required roles, independent families, 
 
 Integration and relay are fixed runner operations. Optional `cwd` is a contained relative subdirectory. Optional `hooks` names both `before` and `after` workspace operations. The four placeholders above are exhaustive. Missing roles, unknown fields, cycles and attempts to turn off cancellation fail validation. A valid approved edit takes effect on the next wave. At each new wave a malformed pipeline can use the previously validated private copy only while its digest remains approved. Without a trusted copy preflight stops. A changed or unreadable grant stops dispatch even when a retained snapshot exists.
 
-The optional `integration_timeout_ms` is a positive integer up to 86,400,000, defaulting to 1,800,000. The first PR observation pins an absolute deadline within the grant. Restarts and corrections share it. The runner rechecks authority on each poll. A valid forward extension updates the count-specific receipt before native claim or close and cannot reset this deadline.
+A rejected review cancels dependent work within `verify_and_review`. A fix or recap that depends on the reviewer receives its verdict and findings. A terminal recap receives `{"missing":true}` for unavailable dependencies. A suspected credential literal holds the wave before reviewers receive the sealed patch.
+
+The optional `integration_timeout_ms` is a positive integer up to 86,400,000, defaulting to 1,800,000. The first PR observation pins an absolute deadline within the grant. Restarts and corrections share it. The runner rechecks authority on each poll. Exit code 75 from `pr-watch-snapshot.mjs` means initial checks are pending. The runner polls again within that deadline. Other nonzero exits stop observation. A valid forward extension updates the count-specific receipt before native claim or close and cannot reset this deadline.
+
+The operator route records the accepted snapshot before Refinery and the verified protected merge before launch evidence. Resume reconciles interrupted effects using their original operation IDs. After merge, launch evidence and shipment still require live authority but no open PR or remaining CI wait time.
 
 ### Operator binding
 

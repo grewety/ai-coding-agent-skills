@@ -6,7 +6,7 @@ import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { assertDecisionAllowsWave } from "./decision-gate-bridge.mjs";
-import { execute, internalEnvironment } from "./agent-adapters.mjs";
+import { execute, internalEnvironment, SecretInPatch } from "./agent-adapters.mjs";
 import { compilePipeline, requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, parseRecordJson,
   verifyPrivateDirectory, sameNode } from "./record-io.mjs";
@@ -295,7 +295,7 @@ async function runOne(ctx, lease) {
     return state.terminalReason ? "failed" : "settled";
   } catch (error) {
     const uncertain = error.message === "Unconfirmed process tree cancellation";
-    const hold = uncertain ? error.message :
+    const hold = uncertain || error instanceof SecretInPatch ? error.message :
       ctx.signal.aborted ? "CanceledByReconciliation" : "Evidence or authority required";
     const incomplete = state.claim && !exists(folder + ".settled.json");
     ctx.save({ hold, ...(incomplete && { recap_disposition: "incomplete" }) });

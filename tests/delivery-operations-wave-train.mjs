@@ -1005,7 +1005,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const second = step("second", "review", "agy", ["primary"]);
     const jobs = { preflight: [step("lint", "gate", "shell")], implement: [step("driver", "driver", "codex")],
       verify_and_review: [{ parallel: [step("e2e", "gate", "shell"), primary, second] }],
-      fix: [step("correction", "driver", "codex")], integrate: [], recap: [step("retro", "recap", "claude")], relay: [] };
+      fix: [step("correction", "driver", "codex", ["primary"])], integrate: [], recap: [step("retro", "recap", "claude", ["primary"])], relay: [] };
     const pipeline = { schema_version: 1, project: grant.project, max_review_rounds: 2, cancel_gates_on_reject: true,
       max_concurrent_by_stage: Object.fromEntries(Object.keys(jobs).map(key => [key, 3])),
       stages: Object.entries(jobs).map(([name, steps]) => ({ name, steps })) };
@@ -1055,10 +1055,22 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.equal((await adapter("shell", gate).invoke(requestGate)).ok, true);
     assert.equal((await adapter("shell", { ...gate, isolated: false }).invoke(requestGate)).ok, false);
     for (const secret of ['"password":"synthetic"', "token = 'synthetic'", 'api_key="synthetic"',
-      '\\"secret\\":\\"synthetic\\"', "authorization: Bearer synthetic", "secret: 'synthetic text'"]) {
+      '\\"secret\\":\\"synthetic\\"', "authorization: Bearer synthetic", "secret: 'synthetic text'", "token = `synthetic`"]) {
       assert.doesNotMatch(scrub(secret), /synthetic/);
       assert.throws(() => checkDiff("+" + secret), /suspected secret/);
     }
+    for (const prefix of ["ghp_", "github_pat_", "sk-"]) {
+      assert.throws(() => checkDiff("+" + prefix + "synthetic"), /suspected secret/);
+    }
+    for (const code of ["const token = await next()", "token: string", "secret: ${{ secrets.NAME }}"]) {
+      assert.equal(checkDiff(code), code);
+    }
+    const posix = path.posix.join("/", "home", "fixture", "project");
+    for (const location of ["file://" + posix, "file:///" + ["C:", "work", "project"].join("/")]) {
+      assert.equal(scrub(location), "[path]");
+    }
+    assert.equal(scrub("cwd:" + posix), "cwd:[path]");
+    for (const url of ["https://example.test", "http://example.test"]) assert.equal(scrub(url + posix), url + posix);
     const leaves = scrub({ apiKey: "synthetic", nested: [{ authorization: "synthetic", token: 123 }],
       safe: "https://example.test/a\nelse:\n  x", path: path.win32.join("C:", "work", "sample") });
     assert.deepEqual(leaves, { apiKey: "[redacted]", nested: [{ authorization: "[redacted]", token: "[redacted]" }],
@@ -1081,11 +1093,16 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.deepEqual(argsSeen.agy, ["--mode", "plan", "--disable-slash-commands", "--settings", settings,
       "--input-format", "stream-json", "--output-format", "stream-json", "--continue=false", "--conversation=",
       "--model", "fixture", "--effort", "high"]);
-    for (const mode of ["pause", "timeout", "replacement", "error"]) {
+    for (const mode of ["pause", "timeout", "replacement", "error", "retire", "finished", "invalid"]) {
       const pause = new AbortController();
       let terminal, killed = 0, cleanupReads = 0;
-      const agent = adapter("codex", { ...gate, readOnly: false, send: () => true,
+      const agent = adapter("codex", { ...gate, readOnly: false, send() {
+          if (mode === "finished") terminal.state = "finished";
+          return true;
+        },
+        mayRetire: () => mode === "retire",
         handover() {
+          if (mode === "retire" || mode === "finished") return { head: "a".repeat(40) };
           if (mode === "error") throw new Error("Handover failure");
           if (mode === "replacement") terminal.id = "other";
           if (mode !== "timeout") pause.abort();
@@ -1100,18 +1117,23 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
         if (args[0] === "kill") {
           assert.deepEqual(args, ["kill", "t2"]);
           killed++;
-          terminal.state = "exited";
+          terminal.state = "killed";
           return "";
         }
-        if (killed) cleanupReads++;
-        return JSON.stringify([terminal]);
+        if (killed) {
+          assert.deepEqual(args, ["ls", "--all", "--json"]);
+          cleanupReads++;
+        }
+        if (mode === "invalid") return JSON.stringify({ terminals: terminal });
+        return JSON.stringify(mode === "pause" ? [terminal] : { terminals: [terminal] });
       });
       const result = agent.invoke({ cwd: vault, timeout: mode === "timeout" ? 40 : 5000,
         readOnly: false, schema: "driver", signal: pause.signal });
-      if (mode === "error") assert.equal((await result).ok, false);
-      else await assert.rejects(result, mode === "replacement" ? /Unconfirmed process tree cancellation/ :
+      if (["retire", "finished"].includes(mode)) assert.equal((await result).ok, true);
+      else if (mode === "error") assert.equal((await result).ok, false);
+      else await assert.rejects(result, ["replacement", "invalid"].includes(mode) ? /Unconfirmed process tree cancellation/ :
         mode === "timeout" ? /timeout/i : /abort/i);
-      assert.equal(killed, mode === "replacement" ? 0 : 1);
+      assert.equal(killed, ["replacement", "finished", "invalid"].includes(mode) ? 0 : 1);
       assert.equal(cleanupReads, killed);
     }
     const controller = new AbortController();
@@ -1184,7 +1206,10 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
         return { async invoke({ signal, promptFile }) {
           const success = output => ({ ok: true, output: JSON.stringify(output), exitCode: 0 });
           if (job.role === "driver") {
-            if (job.id === "correction" && launches === 1) assert.ok(aborted);
+            if (job.id === "correction" && launches === 1) {
+              assert.ok(aborted);
+              assert.match(JSON.parse(await readFile(promptFile, "utf8")).prompt, /"dependencies":\{"primary":\{"verdict":"REQUEST_CHANGES"/);
+            }
             launches++;
             return success({ head: candidate() });
           }
@@ -1392,6 +1417,13 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       assert.equal(await exists(linked.folder + ".claim.json"), false);
     });
 
+    await t.test("credential literals hold the sealed patch before dispatch", async () => {
+      const { site, runSite, readState } = await scenario("credential");
+      site.diff = () => '+const password = "synthetic"';
+      await assert.rejects(runSite(), /suspected secret/);
+      assert.match((await readState()).hold, /suspected secret/);
+    });
+
     for (const mode of ["exhaustion", "gate", "driver", "repair", "lost", "uncertain"]) {
       await t.test("terminal evidence for " + mode, async () => {
         const { runSite, site, folder, readState } = await scenario("terminal-" + mode,
@@ -1400,6 +1432,10 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
         let attempts = 0;
         site.checkpoint = state => visited.add(state.stage);
         site.runtime = (step, binding) => ({ async invoke(request) {
+          if (step.role === "recap" && ["driver", "exhaustion"].includes(mode)) {
+            const prompt = JSON.parse(await readFile(request.promptFile, "utf8")).prompt;
+            assert.match(prompt, mode === "driver" ? /"primary":\{"missing":true/ : /"primary":\{"verdict":"REQUEST_CHANGES"/);
+          }
           if (step.role === "driver" && mode === "uncertain") throw new Error("Unconfirmed process tree cancellation");
           if (step.role === "driver" && mode === "driver") return { ok: false, exitCode: 1 };
           if (step.id === "primary" && mode === "exhaustion") return { ok: true, exitCode: 0,
@@ -1522,7 +1558,8 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       site.command = (file, args) => {
         const snapshot = host.command(file, args);
         if (!file?.endsWith("pr-watch-snapshot.mjs")) return snapshot;
-        if (++polls === 10) throw new Error("Monitor interrupted");
+        if (++polls === 1) throw Object.assign(new Error("Pending checks"), { exitCode: 75 });
+        if (polls === 10) throw new Error("Monitor interrupted");
         return { ...snapshot, state: polls > 23 ? "CLEAN" : "RUNNING", authorization: "synthetic" };
       };
       site.runtime = (step, binding) => {

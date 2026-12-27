@@ -1446,10 +1446,13 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
     const state = { stage: "INTEGRATE", round: 1, change: exampleId, workspace: repo, merge_authority: "operator",
       head, reviewed: head, wave: 1, grant: digest("grant"), claim: { adapter: "herdr", claim_id: "fixture",
         handover_sha256: digest("handover") } };
-    let shipment, proof;
+    let shipment, proof, observations = 0;
     const context = { state, root: records, grant, pipeline: { max_review_rounds: 2 },
       host: { vault: upstream, candidate: () => gitIn(repo, "rev-parse", "HEAD") === head,
-        command: () => ({ state: "CLEAN", head, repository: "team/alpha", pr: 1 }) },
+        command() {
+          assert.equal(++observations, 1, "must not re-poll a merged PR");
+          return { state: "CLEAN", head, repository: "team/alpha", pr: 1 };
+        } },
       save: fields => Object.assign(state, fields),
       check(operation) {
         if (operation === "RETIRE") throw new Error("Reached retirement");
@@ -1498,7 +1501,41 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
         return digest(JSON.stringify(value));
       },
     };
+    // Interrupt each operation first before dispatch, then after dispatch but
+    // before journaling the result. Reconcile from the simulated remote ledger.
+    const ledger = new Map();
+    const crashes = ["protected-merge", "launch-evidence", "brief-ship"]
+      .flatMap(name => ["before", "after"].map(point => point + ":integration-1-" + name));
+    const interrupt = key => {
+      if (crashes[0] !== key) return;
+      crashes.shift();
+      throw new Error("Interrupted " + key);
+    };
+    for (const method of ["action", "effect"]) {
+      const run = context[method];
+      context[method] = async (name, data) => {
+        if (ledger.has(name)) return structuredClone(ledger.get(name));
+        interrupt("before:" + name);
+        const result = await run(name, data);
+        ledger.set(name, result);
+        interrupt("after:" + name);
+        return result;
+      };
+    }
+    while (crashes.length) {
+      const expected = crashes[0];
+      await assert.rejects(driveWave(context), new RegExp("Interrupted " + expected));
+      assert.equal(state.integration.snapshot.state, "CLEAN");
+      if (ledger.has("integration-1-protected-merge")) state.integrationDeadline = Date.now() - 1000;
+      if (!expected.endsWith("protected-merge")) assert.equal(state.integration.merged.integrated, true);
+      context.state = structuredClone(state);
+      context.save = fields => {
+        Object.assign(state, fields);
+        Object.assign(context.state, fields);
+      };
+    }
     await assert.rejects(driveWave(context), /Reached retirement/);
+    assert.equal(new Set(events).size, events.length);
     assert.equal(events.at(-1), "integration-1-brief-ship");
   });
   const integrated = gitIn(upstream, "rev-parse", "HEAD");

@@ -58,6 +58,8 @@ const RUNNER_ERROR = /^The job was not acquired by Runner of type (?:hosted|self
 
 class ObservationError extends Error {}
 class RetryableObservationError extends ObservationError {}
+class PendingChecks extends RetryableObservationError {}
+export const pendingChecksExit = 75;
 
 function requireEvidence(condition, message) {
   if (!condition) throw new ObservationError(message);
@@ -404,6 +406,7 @@ async function classify({ pr, commit, external }, checks, threads, runs, api, pr
       if (now - lastHeadActivity > 90_000) {
         return { state: "WEBHOOK_MISSING_REOPENABLE", actionsStatus, ...(external && { adviceWithheld: true }) };
       }
+      if (!checks.length) throw new PendingChecks("Evidence does not support a PR snapshot state");
     }
   }
   throw new RetryableObservationError("Evidence does not support a PR snapshot state");
@@ -481,7 +484,7 @@ export async function main(args, transport, { stdout, stderr, waitForRetry } = p
   } catch (error) {
     const message = error instanceof ObservationError ? error.message : "PR snapshot transport or response failed";
     stderr.write(JSON.stringify({ error: message }) + "\n");
-    return 1;
+    return error instanceof PendingChecks ? pendingChecksExit : 1;
   }
 }
 
