@@ -79,8 +79,8 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.5");
-    assert.equal(supervisor.files.length, 28);
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.6");
+    assert.equal(supervisor.files.length, 29);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
       "references/cli-efficiency.md",
@@ -102,6 +102,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/driver-retirement.mjs",
       "scripts/evaluate-contribution.mjs",
       "scripts/handover-write.mjs",
+      "scripts/herdr-core-launch.mjs",
       "scripts/herdr-windows-run.mjs",
       "scripts/orca-driver-adapter.mjs",
       "scripts/pr-watch-snapshot.mjs",

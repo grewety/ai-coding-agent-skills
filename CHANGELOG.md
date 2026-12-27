@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require verified space placement for interactive Herdr Core Drivers on POSIX and Windows. This ships in `release-train-supervisor` 1.31.6 in `delivery-operations` 1.49.11 (#1088).
+
 - Clarify which lanes accept new briefs and when Contributed requires upstream submission evidence. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.10 in `delivery-operations` 1.49.10 (#1085).
 
 - Clarify when operator-owned wiki shipments can record `receipt_sha256: none` and require verified receipt digests for external-authority shipments. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.9 in `delivery-operations` 1.49.9 (#1081).

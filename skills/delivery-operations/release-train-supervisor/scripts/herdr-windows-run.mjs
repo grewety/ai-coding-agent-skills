@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
+import { coreRunArgs, regularSpace, verifyCoreSpace } from "./herdr-core-launch.mjs";
 import { randomUUID } from "node:crypto";
 import {
   lstatSync, mkdirSync, realpathSync, rmSync,
@@ -110,38 +111,6 @@ function terminalBinding(observed, request, identify) {
     coreId: request.coreId, directoryId: request.workspace.id };
 }
 
-function validSpaceLabel(value) {
-  return typeof value === "string" && value.trim() === value && value.length > 0 &&
-    value.length <= 256 && !/[\p{Cc}\u2028\u2029]/u.test(value);
-}
-
-function regularSpace({ profile, callerId, space }, lookup) {
-  if (profile !== "regular") return { space: undefined, labelArgs: [] };
-  need(space === undefined || validSpaceLabel(space), "Invalid Herdr Core space override");
-  let labels;
-  if (callerId) {
-    try {
-      need(terminalAddress.test(callerId), "Invalid caller terminal address");
-      const caller = lookup(callerId);
-      need(caller.address === callerId && caller.state === "live" && caller.labels &&
-        typeof caller.labels === "object" && !Array.isArray(caller.labels), "Herdr caller identity differs");
-      for (const key of ["herdr.space", "ovis.workspace"]) {
-        need(!Object.hasOwn(caller.labels, key) || validSpaceLabel(caller.labels[key]), "Invalid caller labels");
-      }
-      labels = caller.labels;
-    } catch {
-      need(space !== undefined, "Cannot verify the Core caller terminal or its space");
-    }
-  }
-  const inherited = labels?.["herdr.space"];
-  const target = space ?? inherited;
-  const labelArgs = target === undefined ? [] : ["--label", "herdr.space=" + target];
-  if (target !== undefined && target === inherited && labels["ovis.workspace"] !== undefined) {
-    labelArgs.push("--label", "ovis.workspace=" + labels["ovis.workspace"]);
-  }
-  return { space: target, labelArgs };
-}
-
 function coreExecutable(value) {
   const executable = typeof value === "string" ? path.win32.basename(value).toLowerCase().replace(/\.exe$/, "") : "";
   const aliases = { "claude-code": "claude", "grok-build": "grok", antigravity: "agy" };
@@ -187,8 +156,7 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
     const current = terminalBinding(observed, request, identify);
     need(!binding || Object.keys(current).every(key => current[key] === binding[key]), "Owned Herdr terminal was replaced");
     binding ??= current;
-    need(!checkSpace || placement.space === undefined || observed.labels["herdr.space"] === placement.space,
-      "Owned Herdr terminal is outside the resolved space");
+    if (checkSpace) verifyCoreSpace(observed, placement);
     return observed;
   }
   function verifyAbsent(target) {
@@ -218,8 +186,8 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
     verifyAbsent(request.name);
     launchAttempted = true;
     try {
-      const launchReceipt = query(["run", "--bg", "--name", request.name, "--cwd", request.workspace.path,
-        "--no-parent", "--no-notify", "--label", "attempt=" + request.attempt, ...placement.labelArgs, "--", ...request.launch]);
+      const launchReceipt = query(coreRunArgs(placement, request.launch, request));
+      evidence.handle = launchReceipt.address ?? launchReceipt.terminal?.address ?? request.name;
       need(launchReceipt?.first_message?.sent !== false, "Herdr Core initial message was not sent");
     } catch (error) {
       launchRejected = Number.isInteger(error.status) && error.status > 0;

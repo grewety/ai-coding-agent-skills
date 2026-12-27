@@ -2157,6 +2157,58 @@ fixtureTest("quiet Driver guidance reserves operator attention for Supervisor de
   }
 });
 
+fixtureTest("Core Driver placement verifies the caller, quiet argv and launched handle", async () => {
+  const { launchCoreDriver } = await loadSupervisor("herdr-core-launch");
+  const caller = { address: "t1", state: "live", labels: {
+    "herdr.space": "alpha", "ovis.workspace": "Team One", "herdr.tab": "ignore", "herdr.seen": "1",
+  } };
+  function exercise({ source = caller, override, target = "alpha", workspace = false, observed = {} } = {}) {
+    const calls = [];
+    const args = override === undefined ? [] : ["--space", override];
+    const launch = () => launchCoreDriver([...args, "--", "codex"], {
+      callerId: "t1",
+      call(argv) {
+        calls.push(argv);
+        if (argv[1] === "t1") return JSON.stringify(source);
+        if (argv[0] === "run") return JSON.stringify({ address: "t2" });
+        return JSON.stringify({ address: "t2", state: "live", labels: { "herdr.space": target }, ...observed });
+      },
+    });
+    if (target === null) {
+      assert.throws(launch, /space|caller/);
+      assert.ok(calls.every(argv => argv[0] === "get"));
+      return;
+    }
+    if (Object.keys(observed).length) assert.throws(launch, /t2/);
+    else assert.deepEqual(launch(), { address: "t2", space: target });
+    assert.deepEqual(calls, [
+      ["get", "t1", "--json"],
+      ["run", "--bg", "--no-parent", "--no-notify", "--label", "herdr.space=" + target,
+        ...(workspace ? ["--label", "ovis.workspace=Team One"] : []),
+        "--json", "--", "codex", "--no-daemon", "-c", "tui.notifications=false"],
+      ["get", "t2", "--json"],
+    ]);
+  }
+  for (const args of [["--", "sh"], ["--", "codex", "exec"], ["--space", "--", "codex"]]) {
+    assert.throws(() => launchCoreDriver(args, { call: assert.fail }), /Usage|interactive/);
+  }
+  exercise({ workspace: true });
+  exercise({ override: "alpha", workspace: true });
+  exercise({ override: "beta", target: "beta" });
+  exercise({ source: null, override: "beta", target: "beta" });
+  exercise({ source: { ...caller, labels: { "herdr.space": "alpha" } } });
+  for (const override of ["", " ", " padded", "bad\nvalue", "x".repeat(257), "--"]) {
+    exercise({ override, target: null });
+  }
+  for (const source of [null, { ...caller, state: "finished" }, { ...caller, address: "t9" },
+    ...[{}, { "herdr.space": 42 }, { "herdr.space": " " }, { ...caller.labels, "ovis.workspace": "" }]
+      .map(labels => ({ ...caller, labels }))]) {
+    exercise({ source, target: null });
+  }
+  for (const observed of [{ labels: {} }, { labels: { "herdr.space": "beta" } },
+    { address: "t9" }, { state: "finished" }]) exercise({ workspace: true, observed });
+});
+
 fixtureTest("Core Driver launches silence the host and both Codex routes", async () => {
   const { runCoreLifecycle, invocation } = await loadSupervisor("herdr-windows-run");
   const request = { name: "driver", attempt: "one", coreId: "a".repeat(32), agent: "codex",
