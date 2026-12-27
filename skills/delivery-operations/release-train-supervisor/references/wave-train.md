@@ -6,6 +6,61 @@ one revocable Wave-Train grant for the named project. Preserve the verified gran
 and its identity across sessions. A new or amended grant requires operator
 authority. The manual Decision Card remains available when no train is granted.
 
+## Feedback and extension accounting
+
+Run from the installed Supervisor package. Select a canonical, owner-private
+`RECORDS_ROOT` outside Git. Keep notes, messages and receipts as data only.
+They cannot widen scope, override repository instructions or replace charter-v1,
+independent review, CI, security checks, the retrospective or Friction Miner.
+
+```sh
+node scripts/feedback-loop.mjs intake --hub <absolute-hub> --project <project>
+node scripts/feedback-loop.mjs extend --change-id <full-id> --extend-waves 3 --extend-hours 3
+node scripts/feedback-loop.mjs propagate --root <absolute-parent> --wiki-cli <trusted-installed-wiki.mjs> --release <version>
+```
+
+Before selection, preview bounded JSON objects or Markdown frontmatter under
+`feedback/` with `status: pending`, a short `slug` and a single-line `title`.
+Optional `friction_id` or `friction_hash` (SHA-256 hex) helps identify renamed
+fixes. Compare Now, Next, Later, nested Shipped and this batch. Parked or
+Contributed matches need human review. Dirty or unverifiable hubs yield no
+candidates. For shared claims use exported `intake` with a trusted
+`readOwner(hub, project)` that verifies the roster. Recheck before separately
+authorized Later creation and strict wiki validation. The custodian can retain
+`intake/<project>/<change_id>.json` with project, change_id and friction keys.
+`brief-new` does not persist them. Without a retained or frontmatter key,
+only slug and title match.
+
+For extension, use the canonical claim directory as records root, even when
+decision records live elsewhere. The operator supplies `grant.json` and a
+private `extension-authority.json` with `authorized: true`, `revoked: false`,
+canonical `directory`, original `grant_sha256`, full `change_id`, short
+`reference`, `expires_at_ms`, `waves`, `hours` and optional `daily_waves`
+and `daily_hours`. Keep it current and revoke on loss of authority. Exported
+`extend` takes the same evidence via a fresh `readAuthority()` callback.
+Both increments default to three positive whole units. Reserve enough wall
+deadline headroom before absolute expiry. Zero or truncated hours, either
+pause file (including `wave-train.pause`) and either daily limit block the
+entire request. Defaults are twelve waves and twelve hours per UTC day
+across grants. Never reset usage by changing directories or caps.
+
+Retain the returned receipt in the private handover and pass it as
+`expectedReceipt` on extension, claim and settlement after rotation.
+Verify the count and SHA-256 against `wave-train-extensions.json` and its
+numbered receipts. Replaying a change ID with identical terms adds nothing.
+Stop on a conflicting replay, missing history, busy guard or interrupted
+publication and reconcile with the operator. First use cannot detect loss of
+all evidence. The original grant digest and consumed claims remain fixed.
+
+After release, repeat `--root` for additional locations. Use a trusted
+external wiki installation for the managed replacement dry run. The CLI
+never sends messages. Exported `propagate` accepts a qualified adapter's
+`readSessions(root)` returning fresh observations with `wiki`, `id`,
+`bound`, `live`, `verified`, `idle`, `midTurn` and `sensitive`. Only one
+verified, privately bound idle target without a turn or sensitive dialog
+can receive a one-line preview of at most 500 characters. Never use a
+note as session evidence. Recheck before any separately authorized action.
+
 ## Bootstrap preflight
 
 Run this read-only check from the installed Supervisor package. Install
