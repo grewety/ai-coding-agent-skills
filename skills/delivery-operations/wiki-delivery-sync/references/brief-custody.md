@@ -109,7 +109,10 @@ For separately authorized extensions select the trusted installed
 `--feedback-cli <absolute-feedback-loop.mjs>` outside the vault and
 `--records-root <claim-directory>`. Supply `--expected-receipt <file>`
 for prior history. The Supervisor rechecks the matching private authority
-for this project and normalized key. Missing authority records no credit.
+for this project and normalized key. Retain the matching
+`extension-authority.json` in the claim directory until the drain settles,
+including across interruptions and retries. Without matching authority the
+drain records no credit, even when replaying an earlier ledger write.
 Keep the returned receipt across rotation. If the ledger was updated before
 the journal recorded credit, the Supervisor marks the verified replay with
 `replayed: true` and returns the receipt without adding another credit.

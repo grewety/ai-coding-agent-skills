@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { execFileSync } from "node:child_process";
 import { closeSync, constants, fsyncSync, lstatSync, openSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { parseRecordJson, publishBytes, readBytes, readPrivateJson, verifyPrivateDirectory } from "./record-io.mjs";
+import { parseRecordJson, publishBytes, readBytes, readPrivateJson, recoverPublishedStage, verifyPrivateDirectory } from "./record-io.mjs";
 import { privateFolder, requireClean, vaultState, withVaultLock } from "./wiki-vault-lock.mjs";
 import { briefNew, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
 import { generateChangeId, git, safeVaultPath, sha256Hex, validChangeId } from "./lib.mjs";
@@ -315,6 +315,10 @@ export function drain(options) {
       try {
         check(snapshot.equals(readBytes(file, 32768)), "Envelope changed");
         const item = verified(snapshot, name);
+        // The receipt is published first, so it may be the only surviving record.
+        for (const target of [archived + ".receipt", archived]) {
+          if (recoverPublishedStage(target)) syncDirectory(processed);
+        }
         if (exists(archived)) {
           if (!snapshot.equals(readBytes(archived, 32768))) return reject("replayed-envelope");
           const stored = load(archived + ".receipt");

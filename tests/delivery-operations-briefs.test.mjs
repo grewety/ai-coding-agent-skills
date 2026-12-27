@@ -2115,6 +2115,19 @@ async function busFixture(t) {
   fs.renameSync(archived + ".saved", archived + ".receipt");
   assert.deepEqual(drainOne(), stored);
   assert.equal(fs.existsSync(pendingFile(accepted.name)), false);
+  // Interrupt publishBytes after linking the final name but before removing its stage.
+  const stage = path.join(inbox, "processed", ".00000000-0000-4000-8000-000000000001.pending");
+  for (const target of [archived, archived + ".receipt"]) {
+    fs.copyFileSync(archived, pendingFile(accepted.name));
+    if (target !== archived) fs.unlinkSync(archived);
+    fs.linkSync(target, stage);
+    assert.equal(fs.lstatSync(target).nlink, 2);
+    assert.deepEqual(drainOne(), stored);
+    assert.equal(fs.lstatSync(target).nlink, 1);
+    assert.equal(fs.existsSync(stage), false);
+    assert.equal(fs.existsSync(pendingFile(accepted.name)), false);
+    assert.equal(fs.readFileSync(archived, "utf8"), accepted.bytes);
+  }
   assert.deepEqual(drain(options), []);
   assert.equal(gitIn(vault, "rev-parse", "HEAD"), archivedHead);
   const competing = queue(8, "disk-space");
