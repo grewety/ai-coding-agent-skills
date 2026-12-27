@@ -155,15 +155,18 @@ export function fixtureTest(...args) {
   pendingFixtures.push(args);
 }
 
+export function estimateFixtureDuration(name, fallback = 100) {
+  return (process.platform === "win32" ? windowsSetupDurations.get(name) : undefined) ??
+    durations[name] ?? (name.startsWith("explicit receipt-only proof ") ? 3000 :
+    name.startsWith("approach replay ") || name.startsWith("strict proof ") ? 2000 : fallback);
+}
+
 export function registerFixtureShard() {
   const shard = globalThis[shardKey];
   if (!shard) return;
   const bins = Array.from({ length: shard.count }, () => ({ duration: 0, fixtures: [] }));
-  const estimate = (name) => (process.platform === "win32" ? windowsSetupDurations.get(name) : undefined) ??
-    durations[name] ?? (name.startsWith("explicit receipt-only proof ") ? 3000 :
-    name.startsWith("approach replay ") || name.startsWith("strict proof ") ? 2000 : 100);
   const jobs = pendingFixtures.map((args, order) => ({
-    args, order, duration: args[1]?.skip ? 0 : estimate(args[0]),
+    args, order, duration: args[1]?.skip ? 0 : estimateFixtureDuration(args[0]),
   }));
   jobs.sort((a, b) => b.duration - a.duration || a.order - b.order);
   for (const job of jobs) {

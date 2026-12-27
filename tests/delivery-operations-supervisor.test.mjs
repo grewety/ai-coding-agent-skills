@@ -1,5 +1,8 @@
 import "./feedback-loop.mjs";
-import { fixtureTest } from "./test-shards.mjs";
+import { estimateFixtureDuration, fixtureTest } from "./test-shards.mjs";
+import fixtureDurations from "./fixture-durations.json" with { type: "json" };
+import fixtureShards from "./fixture-shards.json" with { type: "json" };
+import shardWeights from "../scripts/shard-weights.json" with { type: "json" };
 import { inspectPlanning } from "../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-briefs.mjs";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
@@ -495,6 +498,84 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
   assert.match(paragraph, /mode: auto.*independently reviewed .trusted_lifecycle_sha256.*operator Decision Card.*Never self-pin/);
   assert.match(paragraph, /mode: suggest.*frozen Goal Contract and active phase grant/);
   assert.match(paragraph, /cannot widen scope, change charter boundaries, weaken invariants, skip reviews or gates, exceed spend caps or initiate remote Git\/GitHub writes/);
+});
+
+fixtureTest("Supervisor worker loads cover every runner case without fallback estimates", () => {
+  // Import in a fresh registry, even when this test runs inside one worker.
+  const source = `
+    globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };
+    await import(${JSON.stringify(import.meta.url)});
+    const { fixtureNames } = await import(${JSON.stringify(new URL("./test-shards.mjs", import.meta.url).href)});
+    console.log(JSON.stringify(fixtureNames()));
+  `;
+  const names = JSON.parse(childProcess.execFileSync(process.execPath, ["--input-type=module", "-e", source],
+    { encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined } }));
+  const expected = [
+    "runner: fast exits report child status even with unread stdin",
+    "deterministic runner cancels, resumes, relays and settles",
+    "runner: trusted admission receives only the approved config locations and denies missing evidence",
+    "runner: preclaim recovery, lease, writer and challenge identity",
+    "runner: credential literals hold the sealed patch before dispatch",
+    "runner: terminal evidence for exhaustion",
+    "runner: terminal evidence for gate",
+    "runner: terminal evidence for driver",
+    "runner: terminal evidence for repair",
+    "runner: terminal evidence for lost",
+    "runner: terminal evidence for uncertain",
+    "runner: extension between claim and close, prior pin false",
+    "runner: extension between claim and close, prior pin true",
+    "runner: terminal recap waits for parallel peers and marks only absent external inputs",
+    "runner: terminal recap excludes the previous rejection when the correction gate fails",
+    "runner: required rejection drains abort-error gate and always runs after hook",
+    "runner: required rejection drains nonzero gate and always runs after hook",
+    "runner: CI outlasts twenty polls, resumes its original deadline and records partial relay",
+    "runner: a dirty PR enters FIX immediately even with a missing webhook",
+    "runner: webhook grace is bounded by the CI deadline and stays expired on resume",
+    "runner: external correction with 1 allowed rounds",
+    "runner: external correction with 2 allowed rounds",
+    "runner: every effect reconciles pre-call, lost acknowledgement and unknown outcomes exactly once",
+  ];
+  assert.deepEqual(names.filter(name => name.startsWith("runner: ") || name.startsWith("deterministic runner")).sort(),
+    expected.sort());
+  for (const name of expected) {
+    assert.ok(Object.hasOwn(fixtureDurations, name) && Number.isSafeInteger(fixtureDurations[name]) &&
+      fixtureDurations[name] > 0, "Missing positive runner duration: " + name);
+  }
+  const weights = names.map(name => estimateFixtureDuration(name, NaN));
+  assert.deepEqual(names.filter((_, i) => !Number.isSafeInteger(weights[i]) || weights[i] <= 0), [],
+    "Supervisor titles with invalid durations or the 100 ms fallback");
+
+  // Replay the complete inventory before platform-specific skips. Stable
+  // sorting and indexOf preserve registration and first-worker tie breaks.
+  const totals = [0, 0, 0, 0];
+  for (const weight of weights.sort((a, b) => b - a)) totals[totals.indexOf(Math.min(...totals))] += weight;
+  assert.deepEqual(fixtureShards["delivery-operations-supervisor.test.mjs"], totals);
+  assert.ok(Math.max(...totals) <= 1.05 * Math.min(...totals), "Unbalanced Supervisor workers: " + totals);
+
+  // Replay PR #1115 with the same outer assignment and job overhead.
+  // This projection assumes the four workers can run concurrently.
+  const replay = shardWeights.calibration.blacksmithWindowsReplay52177722626;
+  assert.equal(createHash("sha256").update(JSON.stringify(replay.spansMs)).digest("hex"), replay.sha256);
+  const baseline = replay.jobDurationsMs;
+  assert.equal(baseline.length, 6);
+  const projected = [...baseline];
+  projected[2] += Math.max(...totals) - replay.spansMs["delivery-operations-supervisor.test.mjs"];
+  const spread = times => Math.max(...times) - Math.min(...times);
+  assert.ok(Math.max(...projected) < Math.max(...baseline) && spread(projected) < spread(baseline),
+    "Expected a lower Windows peak and spread: " + projected);
+});
+
+fixtureTest("Supervisor audits hosted CI and settles verified review threads within grants", async () => {
+  const guide = async name => (await readFile(new URL("release-train-supervisor/references/" + name + ".md", skills),
+    "utf8")).replace(/\s+/g, " ");
+  const q1 = (await guide("self-improvement-loop")).split("**Speed & Critical Path**")[1].split("2. **")[0];
+  assert.match(q1, /gh run view <run-id> --json jobs.*gh api repos\/<owner>\/<repo>\/actions\/jobs\/<id>/);
+  assert.match(q1, /shard.*step.*cache.*redundant.*recurring.*CI-speedup brief/);
+  const review = (await guide("wave-train")).split("## PR review threads ")[1].split("## ")[0];
+  assert.match(review, /active .*finish.*bounded .*wave-train.*reply.*resolve.*without extra confirmation/);
+  assert.match(review, /verified fix.*unchanged baseline.*style-only.*out-of-scope.*archived artifact/);
+  assert.match(review, /unfixed blocker.*drift.*security.*numbered Decision Card/);
+  assert.match(review, /unresolvedThreads: 0.*mergeStateStatus: CLEAN/);
 });
 
 fixtureTest("wave audits bind evidence to each root and require complete retirement", async () => {

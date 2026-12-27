@@ -24,6 +24,18 @@ Run all seven checks automatically after every wave, including manual waves.
 Use the wave's gate results, timeline, spend ledger and handovers.
 
 1. **Speed & Critical Path** — Which waits or dependencies determined the end time, and which change would shorten that path?
+   Inspect hosted GitHub Actions with `gh run view <run-id> --json jobs` and
+   `gh api repos/<owner>/<repo>/actions/jobs/<id>` under existing read authority.
+   Record the SHA, attempt, OS, runner and each shard's start and finish.
+   Separate queue delay from job duration. Compare step times across peers
+   and earlier comparable runs. Follow the last dependency to finish without
+   adding parallel waits together. Check slow OS shards, setup and cache
+   misses, and redundant test invocations. Record unavailable evidence and
+   investigate outliers. For a recurring delay, draft a CI-speedup brief
+   with run links, measured impact, suspected cause, affected paths, an
+   experiment and a timing target on equivalent runners. Preserve assertions,
+   security checks and aggregate coverage. Deduplicate against existing work
+   and verify write and promotion authority before changing the queue.
 2. **Preventable Roundtrips & Rework** — Which repeated reviews, checks or fixes could earlier evidence or a guard have prevented?
 3. **Token, Context & Session-Rotation Efficiency** — Where did repeated context, long inputs or session rotations cost time or tokens?
 4. **Unexpected Behaviors & Footguns** — Which surprises should become regression tests, safer defaults or clearer tool feedback?
