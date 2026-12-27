@@ -171,8 +171,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.9, wiki sync
-  is 1.39.9, and Supervisor is 1.31.5. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.10, wiki sync
+  is 1.39.10, and Supervisor is 1.31.5. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -853,7 +853,9 @@ verify the operator's handle.
 `wiki-check` compares the working and staged values with the last shared
 observation. It requires fresh custody evidence for ownership and lane
 changes or owned intake. Unrelated commits can proceed with a stale mirror.
-`brief-new` requires a roster owner and admits only Later or Parked.
+For shared projects, `brief-new` requires a roster owner and admits only Later, Parked or Contributed.
+Contributed requires external merge authority, a reviewed PR matching the upstream repository,
+a valid submission date and the full commit SHA.
 
 Prepare the first roster for a registered project with `brief-claim card
 --project <project> --operation roster --owners <comma-separated-handles>
@@ -941,7 +943,10 @@ After capture, an operator can request [isolated requirements analysis](../skill
    adopting vault's stable `TRAIN.md` resume line when its checker requires one.
    New project guidance points to the explicit train entrypoint. Installing
    the skill update leaves existing vault notes in place.
-2. Select Now, Next, Later, Parked or Contributed and find or create the Change Brief. New brief
+2. Look for an existing Change Brief in Now, Next, Later, Parked or Contributed.
+   Create a brief only in Later, Parked or Contributed. Use `brief-move` to change lanes.
+   Promotion to Now or Next requires review. Move into Contributed only from Now
+   with submission evidence. From Contributed, return to Now or Parked. New brief
    minting uses Node 22+ and the adopting project's trusted `openspec-delivery`
    naming helper. Proposal and issue steps require the relevant policy and grant.
    Reuse the same full name through lane moves, native proposal, issue readback
@@ -1064,7 +1069,11 @@ Even after the replacement brief ships, a stale entry for the old vault in `inta
 
 `node scripts/wiki.mjs issue-intake --project <name> --online --json` reads public issues only. Add `--pr 42` for one PR or `--include-prs` for both. Repeat `--comment 42:issue:17` or `--comment 42:review:23` to select discussion by target, kind and ID. Approval still examines all issue commands and holds. PR evidence includes base, head, merge base and a digest of the effective file changes. Links and images yield only type and target digest. Incomplete pages, uncertain identities, changed pins, more than 300 files, unproven completeness at 300 or more than 256 KiB of canonical evidence block capture. No checkout, attachment fetch, installation or execution is authorized.
 
-For a manual preview use `node scripts/wiki.mjs issue-intake --project <name> --manual --source-origin external-manual --source-ref report-42 --evidence-file <snapshot.json>`. Supply a JSON object with `schema_version` 1, `kind` equal to `manual`, matching `source_ref` and the lowercase SHA-256 of the transferred body in `body_sha256`. Use a short opaque reference without secrets. For local title and body verification, include the title digest in `title_sha256`. At admission, independently recheck the original body bytes against the snapshot using the [manual confirmation procedure](../skills/delivery-operations/release-train-supervisor/references/contribution-analyst.md#reviewed-admission). Replace the file option with `--evidence-sha256 <hex>` to reuse verified private evidence. Manual intake excludes online and replay modes. Only authorized `--write` creates intake briefs. PRs and manual transfers enter Later for review. The same origin, reference and evidence options on `brief-new` immediately create a Later or Parked brief. Ordinary briefs require no evidence. Inbound evidence grants no outbound PR authority.
+For a manual preview use `node scripts/wiki.mjs issue-intake --project <name> --manual --source-origin external-manual --source-ref report-42 --evidence-file <snapshot.json>`. Supply a JSON object with `schema_version` 1, `kind` equal to `manual`, matching `source_ref` and the lowercase SHA-256 of the transferred body in `body_sha256`. Use a short opaque reference without secrets. For local title and body verification, include the title digest in `title_sha256`. At admission, independently recheck the original body bytes against the snapshot using the [manual confirmation procedure](../skills/delivery-operations/release-train-supervisor/references/contribution-analyst.md#reviewed-admission). Replace the file option with `--evidence-sha256 <hex>` to reuse verified private evidence. Manual intake excludes online and replay modes. Only authorized `--write` creates intake briefs. With `issue-intake`, PRs and manual transfers enter Later for review.
+
+On `brief-new`, the manual origin, reference and snapshot document how the report arrived.
+They are optional for ordinary briefs and independent of the submission evidence required
+for Contributed. Inbound evidence alone never authorizes Contributed or an outbound PR.
 
 ### Review before promotion
 

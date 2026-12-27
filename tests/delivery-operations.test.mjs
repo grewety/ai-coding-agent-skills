@@ -224,7 +224,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.39.9");
+  assert.equal(upgraded.recorded.skill_version, "1.39.10");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -611,7 +611,10 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
   await mkdir(beta); run("git", ["init", "-qb", "main", beta]);
   commitFixture(beta);
   gitIn(beta, "remote", "add", "origin", "https://github.com/team/beta.git");
-  await registerProject(root, vault, () => addProject(vault, { project: "beta", repository: "team/beta", repositoryRoot: beta, confirm: true }));
+  await registerProject(root, vault, () => addProject(vault, {
+    project: "beta", repository: "team/beta", repositoryRoot: beta, confirm: true,
+    mergeAuthority: "external", upstreamRepository: "maintainers/beta",
+  }));
   assert.equal(readBindings(await read(vault, "_meta/local.md")).find((item) => item.project_key === "beta").repository_root, beta);
   const [declared] = JSON.parse((await read(vault, privateNote)).split("\n")[1].slice("projects: ".length));
   assert.equal(declared["repository_root_" + foreign], otherRoot);
@@ -652,7 +655,24 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
       await write(vault, privateNote, original);
     }
   });
-  assert.throws(() => invoke("brief-new", "--project", "alpha", "--slug", "one", "--title", "One", "--lane", "now"), /Later or Parked/);
+  const intake = (lane, ...evidence) => invoke("brief-new", "--project", "beta",
+    "--slug", "submission", "--title", "Submission", "--lane", lane, ...evidence);
+  const briefsDir = path.join(vault, "projects/beta/briefs");
+  const originalBriefs = await snapshotFiles(briefsDir);
+  for (const lane of ["now", "next"]) {
+    assert.throws(() => intake(lane), /Later or Parked or Contributed/);
+    assert.deepEqual(await snapshotFiles(briefsDir), originalBriefs);
+  }
+  const submission = ["--upstream-pr", "https://github.com/maintainers/beta/pull/42",
+    "--contributed-date", "2026-01-30", "--contributed-commit"];
+  assert.throws(() => intake("contributed"), /upstream_pr/);
+  assert.throws(() => intake("contributed", ...submission, "abc"), /contributed_commit/);
+  assert.deepEqual(await snapshotFiles(briefsDir), originalBriefs);
+  const submittedId = intake("contributed", ...submission, "b".repeat(40));
+  const { parseFrontmatter } = await loadWiki("lib");
+  const submitted = parseFrontmatter(await read(vault, `projects/beta/briefs/contributed/${submittedId}.md`)).data;
+  assert.equal(submitted.lane, "contributed");
+  assert.equal(submitted.status, "contributed");
   const id = await seedExistingBrief(vault, "alpha", "one", "One");
   const other = await seedExistingBrief(vault, "alpha", "two", "Two");
   const { reconcile } = await loadWiki("wiki");

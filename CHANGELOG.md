@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Clarify which lanes accept new briefs and when Contributed requires upstream submission evidence. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.10 in `delivery-operations` 1.49.10 (#1085).
+
 - Clarify when operator-owned wiki shipments can record `receipt_sha256: none` and require verified receipt digests for external-authority shipments. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.9 in `delivery-operations` 1.49.9 (#1081).
 
 - Relay sanitized framework findings to an authorized upstream Later backlog and notify a live Herdr pane without delaying local waves. This ships in `release-train-supervisor` 1.31.5 in `delivery-operations` 1.49.8 (#1076).
