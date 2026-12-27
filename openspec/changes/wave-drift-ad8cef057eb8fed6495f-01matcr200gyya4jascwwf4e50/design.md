@@ -16,9 +16,9 @@ Make the same lane choices visible in the capability, operator guide and package
 
 ### Separate intake from promotion
 
-Replace only the creation and movement scenario in the full modified requirement. Preserve the requirement text and both sibling scenarios verbatim. Now and Next require promotion review. A move into Contributed starts in Now, and a move out returns to Now or Parked. A new Contributed brief needs external authority, a matching upstream PR, a valid date and a full commit SHA.
+Replace only the creation and movement scenario in the full modified requirement. Preserve the requirement text and both sibling scenarios verbatim. Promotion to Now or Next enforces configured project review gates and intake admission checks. A move into Contributed starts in Now, and a move out returns to Now or Parked. A new Contributed brief needs external authority, a matching upstream PR, a valid date and a full commit SHA.
 
-In `docs/delivery-operations.md`, reconcile the shared roster instructions with the initial actions and distinguish finding an existing brief in any lane from creating one. Keep the owner requirement specific to shared projects. Clarify manual intake guidance near line 1067. The writer handles manual origin and snapshot evidence independently of submission evidence. Preserve Later routing for `issue-intake` PRs and manual transfers. Inbound evidence alone cannot authorize Contributed. Align step 4 of `wiki-delivery-sync/SKILL.md` with these rules.
+In `docs/delivery-operations.md`, reconcile the shared roster instructions with the initial actions and distinguish finding an existing brief in any lane from creating one. Keep the owner requirement specific to shared projects. Clarify manual intake guidance near line 1067. On `brief-new`, the writer accepts manual origin, reference and snapshot evidence only for Later or Parked. These options are mutually exclusive with Contributed and with any outbound submission field. Preserve Later routing for `issue-intake` PRs and manual transfers. Inbound evidence alone cannot authorize Contributed. Align step 4 of `wiki-delivery-sync/SKILL.md` with these rules.
 
 ### Test the command and its instructions together
 
