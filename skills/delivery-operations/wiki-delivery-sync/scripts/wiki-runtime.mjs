@@ -146,8 +146,8 @@ function dirtyPaths(root) {
 }
 
 function quoteDirtyPath(file) {
-  // JSON already escapes C0. Terminals also interpret C1 and directional controls.
-  return JSON.stringify(file).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu,
+  // JSON escapes C0 but leaves other controls and Unicode line breaks intact.
+  return JSON.stringify(file).replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu,
     character => "\\u" + character.codePointAt(0).toString(16).padStart(4, "0"));
 }
 

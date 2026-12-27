@@ -2607,8 +2607,8 @@ fixtureTest("wiki primary status requires complete records and quotes unsafe ter
     return primaryCheckoutProblems(checkout, "Wiki", { wave });
   };
   const sibling = "projects/wiki/source.md";
-  const controls = "\n\u001b\u007f\u0080\u009b\u009f\u202a\u202e\u2066\u2069";
-  const escaped = "\\n\\u001b\\u007f\\u0080\\u009b\\u009f\\u202a\\u202e\\u2066\\u2069";
+  const controls = "\n\u001b\u007f\u0080\u009b\u009f\u2028\u2029\u202a\u202e\u2066\u2069";
+  const escaped = "\\n\\u001b\\u007f\\u0080\\u009b\\u009f\\u2028\\u2029\\u202a\\u202e\\u2066\\u2069";
   const dest = "projects/wiki/" + controls + ".md";
   await write(primary, "tracked-status-probe.md", "dirty");
   try {
