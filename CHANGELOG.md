@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Include stage, PRs, next action and worktree head in new wiki briefs. Contributed briefs prompt operators to monitor upstream PR feedback. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.8 in `delivery-operations` 1.49.7 (#1075).
+
 - Check configured POSIX state and cache permissions before dispatch, document linked archive dependencies and allow 60 seconds by default for candidate metadata validation. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.7 with `release-train-supervisor` 1.31.4 in `delivery-operations` 1.49.6 (#1072).
 
 - Inline Stage 2 AgY review evidence and resolve verified shadow archive links before shipping briefs. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.6 with `release-train-supervisor` 1.31.3 in `delivery-operations` 1.49.5 (#1069).

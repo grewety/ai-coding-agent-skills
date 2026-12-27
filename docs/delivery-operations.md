@@ -171,8 +171,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.6, wiki sync
-  is 1.39.7, and Supervisor is 1.31.4. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.7, wiki sync
+  is 1.39.8, and Supervisor is 1.31.4. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -309,6 +309,10 @@ Recorded debt cannot waive green main CI for Refinery release or Wave-Train cont
 ## Run the Supervisor
 
 For read-only orientation use `/release-train-supervisor next [<project>]` or `$release-train-supervisor next [<project>]`. The Supervisor checks live lanes, reconciliation and readiness, reports blockers or up to two next steps, then stops without writes, claims or dispatch. Omit the project to inspect all projects. A plain invocation remains manual.
+
+`brief-new` sets `stage: brief`, `prs: []` and `worktree_head: null`. The
+initial `next_action` is to confirm planning authority for Later and Parked
+briefs or monitor upstream PR feedback for Contributed briefs.
 
 The wiki CLI provides an advisory `nextHint` with `--json` on `brief-new`, `brief-move`, `brief-ship` and `wave-plan`. Successful brief transitions include `project`, `change_id` and `lane`. Previews and no-ops return a message and a null hint. Successful live brief output remains one line. The planner retains `sequential` for one selected brief. Inspect blockers before acting. No hint grants authority.
 
