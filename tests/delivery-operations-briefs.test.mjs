@@ -883,12 +883,16 @@ fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at
     const destination = submitted.replace("/contributed/", "/shipped/2026-02/");
     const submittedText = await read(vault, submitted) + "\n[Project](../../PROJECT.md)\n";
     await write(vault, submitted, submittedText);
-    for (const receiptOptions of [{}, { receipt: "none" }, { receipt: "" }, { receipt: "g".repeat(64) }]) {
-      assert.throws(() => briefShip(vault, { ...ship, ...receiptOptions }), /External shipment requires.*verified receipt/);
+    const verified = { ...ship, receipt: "d".repeat(64) };
+    for (const invalid of [
+      {}, { receipt: "none" }, { receipt: "" }, { receipt: "g".repeat(64) },
+      { commit: ship.commit.slice(0, 7), receipt: verified.receipt },
+    ]) {
+      assert.throws(() => briefShip(vault, { ...ship, ...invalid }),
+        /External shipment requires.*full integrated commit and verified receipt/);
       assert.equal(await read(vault, submitted), submittedText);
       assert.equal(await exists(path.join(vault, destination)), false);
     }
-    const verified = { ...ship, receipt: "d".repeat(64) };
     assert.match(briefShip(vault, verified, { dryRun: true }), /\.\.\/\.\.\/\.\.\/PROJECT\.md/);
     briefShip(vault, verified);
     assert.ok((await read(vault, destination)).includes("[Project](../../../PROJECT.md)"));
