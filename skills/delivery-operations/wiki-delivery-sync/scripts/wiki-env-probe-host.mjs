@@ -266,11 +266,12 @@ function storageIssues(context) {
       // Remove trailing slashes so lstat cannot dereference a final directory link.
       const info = privateLeaf(base.replace(/\/+$/, "") || "/", context);
       if (!info) continue;
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        issues.push(name + " cannot be verified");
+        continue;
+      }
       const mode = info.mode & 0o7777;
-      const directory = info.isDirectory() && !info.isSymbolicLink();
-      if (directory && mode === 0o700) continue;
-      issues.push(name + (directory ? "" : " requires a directory without links") +
-        " (mode 0" + mode.toString(8).padStart(3, "0") + ")");
+      if (mode !== 0o700) issues.push(name + " (mode 0" + mode.toString(8).padStart(3, "0") + ")");
     } catch (error) {
       if (error.code !== "ENOENT") issues.push(name + " cannot be verified");
     }

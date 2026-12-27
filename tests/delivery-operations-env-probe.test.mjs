@@ -66,15 +66,15 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
   const active = { XDG_STATE_HOME: state, XDG_CACHE_HOME: cache };
   const both = inspect(active);
   assert.equal(both.status, "fail");
-  assert.match(both.message, /XDG_STATE_HOME.*0775.*XDG_CACHE_HOME.*0755.*0700/);
+  assert.match(both.message, /XDG_STATE_HOME \(mode 0775\).*XDG_CACHE_HOME \(mode 0755\).*0700/);
   assert.doesNotMatch(both.message, /private-/);
   for (const [key, other] of [["XDG_STATE_HOME", "XDG_CACHE_HOME"], ["XDG_CACHE_HOME", "XDG_STATE_HOME"]]) {
     for (const base of ["/denied", "/link/", "/link/child", "/file"]) {
       const failure = inspect({ [key]: base });
       assert.equal(failure.status, "fail");
-      assert.ok(failure.message.includes(key));
+      assert.ok(failure.message.includes(key + " cannot be verified"), failure.message);
       assert.match(failure.message, /0700/);
-      assert.ok(!failure.message.includes(base) && !failure.message.includes("sensitive exception"));
+      assert.doesNotMatch(failure.message, /\(mode 0|\/denied|\/link|\/file|sensitive exception/);
     }
     visited.length = 0;
     const relative = inspect({ [key]: "relative/dir", [other]: state });
