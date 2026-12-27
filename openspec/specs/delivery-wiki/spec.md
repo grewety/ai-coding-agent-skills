@@ -22,8 +22,10 @@ Both roots SHALL use portable AGENTS.md; track only portable guidance/IDs; check
 ### Requirement: Keep release lanes and stable brief identity
 One-page briefs SHALL keep lowercase ULIDs on move/propose/issue/ship
 #### Scenario: Create and move a brief
-- WHEN given a slug
-- THEN run trusted OpenSpec namer once, exclusively create briefs/{now,next,later,parked,contributed}/<change_id>.md with status/stage/null github_issue/prs/next_action/worktree_head/updated, align ID/lane across moves/retries
+- WHEN brief-new gets a slug
+- THEN reject now and next
+- AND if valid run trusted OpenSpec namer once, exclusively create briefs/{later,parked,contributed}/<change_id>.md with status/stage/null github_issue/prs/next_action/worktree_head/updated
+- AND brief-move targets now, next, later, parked or contributed as permitted, keeping ID/lane aligned across moves/retries
 #### Scenario: Propose from a brief
 - WHEN pre-minted ID approved
 - THEN verify filename/header/ULID, reject active/archive/issue clashes, reuse ID with verified issue or pending null
