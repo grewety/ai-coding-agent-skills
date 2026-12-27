@@ -822,7 +822,7 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
     const env = process.env;
     try {
       process.env = { ...env, XDG_STATE_HOME: home, XDG_CONFIG_HOME: home };
-      const dispatch = project => verifyPlanningTransport("ordinary", { change: exampleId, project });
+      const dispatch = project => verifyPlanningTransport("ordinary", { change: exampleId, project, openspec_mode: "none" });
       dispatch("wiki");
       dispatch();
       assert.throws(() => dispatch("other"));
@@ -996,9 +996,16 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
     assert.match(projected.prompt, /Show count/);
     assert.ok(projected.prompt.includes(record.evidence_sha256));
     assert.doesNotMatch(projected.prompt, /raw directive|Review the bound evidence/);
-    const { verifyPlanningTransport } = await import(pathToFileURL(path.join(s, "driver-prompt.mjs")));
-    const transport = { change, recordsRoot: records, admission: { change, configRoot: config, project: "wiki", vault: root, manualConfirmation } };
+    const { verifyPlanningTransport, guardDriverPrompt } = await import(pathToFileURL(path.join(s, "driver-prompt.mjs")));
+    const transport = { change, recordsRoot: records, openspec_mode: "none", admission: { change, configRoot: config, project: "wiki", vault: root, manualConfirmation } };
     verifyPlanningTransport(Buffer.from(projected.prompt), transport);
+    const guarded = { ...transport, openspec_mode: undefined,
+      storeGuard: { project: "wiki", mode: "external-store", blocked: false } };
+    const approved = guardDriverPrompt(projected.prompt, guarded);
+    assert.match(approved, /never create an openspec/);
+    verifyPlanningTransport(Buffer.from(approved), guarded);
+    assert.throws(() => verifyPlanningTransport(projected.prompt, guarded), /Missing OpenSpec store invariant/);
+    assert.throws(() => verifyPlanningTransport(approved + " altered", guarded), /bytes differ/);
     assert.throws(() => verifyPlanningTransport(projected.prompt, { ...transport, admission: { ...transport.admission,
       manualConfirmation: copiedHashes } }));
     verifyPlanningTransport(projected.prompt, { ...transport, admission: { ...transport.admission,
@@ -1794,6 +1801,30 @@ fixtureTest("private Driver briefs preserve literal bytes, quote paths and bind 
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const options = { recordsRoot: root, change: exampleId, request: "request-1",
     quoting: "powershell", verifyWindows: candidate => candidate === directory };
+  await t.test("guarded Driver prompts preserve approval boundaries and retry bytes", async () => {
+    const storeGuard = { project: "alpha", mode: "shadow-store", blocked: false, message: "untrusted text" };
+    const guarded = { ...options, project: "alpha", brief: { storeGuard }, request: "guarded" };
+    const { verifyPlanningTransport, guardDriverPrompt } = await loadSupervisor("driver-prompt");
+    assert.throws(() => prepareDriverPrompt("Inspect changes", guarded), /Missing OpenSpec store invariant/);
+    assert.throws(() => prepareDriverPrompt("Inspect changes", { ...options, project: "alpha" }), /Missing project/);
+    assert.throws(() => prepareDriverPrompt("Inspect changes", { ...guarded, openspec_mode: "none" }), /conflicting/);
+    assert.throws(() => prepareDriverPrompt("Inspect changes", { ...options, openspec_mode: "unknown" }), /Unknown/);
+    const ordinary = { ...options, project: "alpha", storeGuard: { project: "alpha", mode: "none", blocked: false } };
+    assert.equal(prepareDriverPrompt("Inspect changes", ordinary), "Inspect changes");
+    const literal = guardDriverPrompt("Inspect changes", guarded);
+    verifyPlanningTransport(Buffer.from(literal), guarded);
+    assert.match(literal, /AGENTS.md and operator phase grants.*never create an openspec\//);
+    assert.doesNotMatch(literal, /untrusted text/);
+    assert.equal(prepareDriverPrompt(literal, guarded), literal);
+    assert.equal(guardDriverPrompt("Inspect changes", { ...options, brief: { openspec_mode: "external-store" } }), literal);
+    assert.throws(() => prepareDriverPrompt("Inspect changes", { ...guarded, project: "other" }), /blocked/);
+    assert.throws(() => prepareDriverPrompt("Inspect changes", { ...guarded, storeGuard: { ...storeGuard, blocked: true } }), /blocked/);
+    const long = "x".repeat(450);
+    assert.match(prepareDriverPrompt(guardDriverPrompt(long, guarded), guarded), /^Read and follow/);
+    const file = path.join(directory, "brief-" + digest("guarded") + ".txt");
+    assert.match(await readFile(file, "utf8"), /Keep all OpenSpec specs in the wiki or external store/);
+    await rm(file);
+  });
   const payload = "Price is $5. 'Retain it.'\r\nNext line.";
   const pointer = prepareDriverPrompt(payload, options);
   assert.match(pointer, /brief-\$''/);
@@ -1897,6 +1928,8 @@ fixtureTest("Orca orchestration reuses an exactly settled terminal and routes li
   assert.deepEqual(codexStartup, { nativeArgumentsSupported: false,
     configurationRoutes: ["host Codex configuration", "qualified argv-capable launcher"] });
   assert.ok(!argv.includes("-c"));
+  const guardedBinding = { ...binding, project: "alpha", brief: { openspec_mode: "external-store" } };
+  assert.throws(() => commandFor({ ...input, binding: guardedBinding }), /Missing OpenSpec store invariant/);
   const ordinaryLaunch = commandFor(input);
   assert.equal(ordinaryLaunch.allowed, true);
   assert.deepEqual(ordinaryLaunch.codexStartup, codexStartup);

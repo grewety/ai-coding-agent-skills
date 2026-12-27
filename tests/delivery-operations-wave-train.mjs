@@ -282,6 +282,136 @@ export async function testCoreRotation(t, loadWiki) {
 
 export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommendedIds, blockersFor }) {
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
+    for (const checkout of ["shared", "dedicated"]) {
+      await t.test(checkout + " pointer permits only verified store metadata", async child => {
+        const { root, repo, vault } = await waveFixture(child);
+        const { planWave, checkDriverStore } = await loadWiki("wiki-wave");
+        const store = path.join(root, "store");
+        await mkdir(path.join(store, ".openspec-store"), { recursive: true });
+        await write(store, ".openspec-store/store.yaml", "id: remote\n");
+        const listStores = () => ({ status: 0, stdout: JSON.stringify({ stores: [{ id: "remote", root: store }] }) });
+        const plan = () => planWave(vault, { project: "alpha", readinessLint: true, listStores }).storeGuards[0];
+        const dedicated = checkout === "dedicated";
+        const config = dedicated ? "openspec/config.yml" : "openspec/config.yaml";
+        const ignore = "openspec/.local/.gitignore";
+        const bind = async project => {
+          await mkdir(path.join(project, "openspec/.local"), { recursive: true });
+          await write(project, ignore, "*\n");
+          await write(project, "openspec/.local/store-checkout.yaml", JSON.stringify({ version: 1, project, path: store, store: "remote" }));
+        };
+        await mkdir(path.join(repo, "openspec"));
+        await write(repo, config, dedicated ? "store: { id: remote, checkout: dedicated }\n" : "store: remote\n");
+        if (dedicated) {
+          await bind(repo);
+          await write(repo, "openspec/.gitignore", ".local/\n");
+        }
+        gitIn(repo, "add", "openspec");
+        commitFixture(repo);
+        assert.equal(plan().mode, "external-store");
+        assert.equal(plan().blocked, false);
+        await mkdir(path.join(vault, "projects/alpha/openspec/specs"), { recursive: true });
+        assert.equal(plan().mode, "external-store");
+        assert.equal(plan().untracked, false);
+        const driver = path.join(root, "driver");
+        gitIn(repo, "worktree", "add", "-qb", "driver", driver);
+        if (dedicated) await bind(driver);
+        const head = gitIn(driver, "rev-parse", "HEAD").trim();
+        const check = sha => checkDriverStore(vault, "alpha", driver, "external-store", sha, listStores);
+        assert.equal(check(head).blocked, false);
+        if (dedicated) {
+          await write(repo, ignore, "*\r\n");
+          assert.equal(plan().blocked, true);
+          await write(repo, ignore, "*\n");
+          for (const altered of ["*", "!\n", "*\nextra\n"]) {
+            await write(driver, ignore, altered);
+            assert.throws(() => check(head), /Unexpected product/);
+          }
+          await write(driver, ignore, "*\n");
+          const extra = "openspec/.local/unexpected";
+          await write(driver, extra, "stub");
+          assert.throws(() => check(head), /Unexpected product/);
+          await rm(path.join(driver, extra));
+          const file = path.join(driver, ignore);
+          await rm(file);
+          await mkdir(file);
+          assert.throws(() => check(head), /Unexpected product/);
+          await fs.promises.rmdir(file);
+          await fs.promises.link(path.join(repo, ignore), file);
+          assert.throws(() => check(head), /Unexpected product/);
+          await rm(file);
+          if (process.platform !== "win32") {
+            await symlink(path.join(repo, ignore), file);
+            assert.throws(() => check(head), /Unexpected product/);
+            await rm(file);
+          }
+          await write(driver, ignore, "*\n");
+          assert.equal(check(head).blocked, false);
+        }
+        assert.throws(() => check("HEAD"), /full Driver HEAD/);
+        await write(driver, "openspec/stub.md", "unexpected");
+        assert.throws(() => check(head), /Unexpected product/);
+        gitIn(driver, "add", "openspec/stub.md");
+        commitFixture(driver);
+        const bad = gitIn(driver, "rev-parse", "HEAD").trim();
+        gitIn(driver, "rm", "-r", "--cached", "--", "openspec/stub.md");
+        await rm(path.join(driver, "openspec/stub.md"));
+        assert.throws(() => check(bad), /conflicts/);
+        await write(repo, config, "store: [");
+        assert.equal(plan().mode, "unknown");
+        assert.equal(plan().blocked, true);
+      });
+    }
+    await t.test("shadow store readiness and exact Driver inspection preserve stubs", async child => {
+      const { root, repo, vault, put } = await waveFixture(child);
+      const { planWave, inspectStoreGuard, checkDriverStore, waveHandover, renderWavePlan } = await loadWiki("wiki-wave");
+      const project = "alpha";
+      const store = path.join(root, "store");
+      await mkdir(path.join(store, ".openspec-store"), { recursive: true });
+      await write(store, ".openspec-store/store.yaml", "id: remote\n");
+      const listStores = () => ({ status: 0, stdout: JSON.stringify({ stores: [{ id: "remote", root: store }] }) });
+      const plan = () => planWave(vault, { project, readinessLint: true, listStores });
+      const specs = "projects/alpha/openspec/specs";
+      await mkdir(path.join(vault, specs), { recursive: true });
+      await write(vault, specs + "/original.md", "rich spec");
+      const driver = path.join(root, "driver");
+      gitIn(repo, "worktree", "add", "-qb", "driver", driver);
+      const check = () => inspectStoreGuard(vault, project, driver, listStores);
+      const head = gitIn(driver, "rev-parse", "HEAD").trim();
+      const integrate = mode => checkDriverStore(vault, project, driver, mode, head, listStores);
+      assert.equal(integrate("shadow-store").mode, "shadow-store");
+      assert.throws(() => checkDriverStore(vault, project, driver, "shadow-store", "0".repeat(40)), /HEAD changed/);
+      await mkdir(path.join(driver, "openspec"));
+      assert.equal(check().untracked, true);
+      await write(driver, "openspec/stub.md", "stub");
+      assert.match(integrate("shadow-store").message, /verify the diff/);
+      assert.throws(() => inspectStoreGuard(vault, project, vault), /another repository/);
+      const id = await put("guarded");
+      assert.match(renderWavePlan(plan(), { prompt: true, root: vault }), /Never create product openspec/);
+      await write(repo, ".git/info/exclude", "openspec/\n");
+      await mkdir(path.join(repo, "openspec"));
+      assert.equal(plan().storeGuards[0].untracked, true);
+      const profile = "projects/alpha/PROJECT.md";
+      const original = await read(vault, profile);
+      await write(vault, profile, original.replace("---\n", "---\nopenspec_mode: external-store\nopenspec_store: remote\n"));
+      await fs.promises.rename(path.join(vault, specs), path.join(vault, "saved"));
+      assert.equal(check().blocked, true);
+      assert.throws(() => integrate("external-store"), /Unexpected product/);
+      assert.equal(waveHandover(plan()).blockers[0].type, "openspec_store");
+      assert.equal(blockersFor(plan(), id)[0].type, "openspec_store");
+      await write(repo, "openspec/local.md", "tracked");
+      gitIn(repo, "add", "-f", "openspec/local.md");
+      commitFixture(repo);
+      assert.match(plan().readiness[0].message, /conflicts/);
+      await write(vault, profile, original);
+      await fs.promises.rename(path.join(vault, "saved"), path.join(vault, specs));
+      assert.equal(plan().storeGuards[0].mode, "none");
+      assert.equal(await read(driver, "openspec/stub.md"), "stub");
+      assert.equal(await read(vault, specs + "/original.md"), "rich spec");
+      await fs.promises.rename(path.join(vault, specs), path.join(vault, "saved"));
+      await symlink(path.join(vault, "saved"), path.join(vault, specs), "junction");
+      assert.equal(plan().storeGuards[0].mode, "unknown");
+      assert.deepEqual(recommendedIds(plan()), []);
+    });
     await t.test("wave refuses cleared provenance on declared manual intake", async child => {
       const { vault, put, plan } = await waveFixture(child);
       const change = await put("manual-gap", { intake_origin: "external-manual" });
@@ -364,7 +494,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.39.11");
+    assert.equal(recorded?.skill_version, "1.39.12");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");

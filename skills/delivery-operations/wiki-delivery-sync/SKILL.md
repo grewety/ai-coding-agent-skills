@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.39.11
+version: 1.39.12
 ---
 
 # Maintain a Markdown delivery wiki
@@ -54,6 +54,8 @@ online before publication. A lease never authorizes dispatch.
 ### Plan a Driver wave
 
 Use `doctor` and `wave-plan --readiness-lint` before claim or dispatch. Resolve [local OpenSpec prerequisites](references/local-environment-onboarding.md) first. Prompt and handover output exclude blocked projects.
+
+Pass the project’s JSON `storeGuards` entry to the Driver brief. Keep shadow and external specs outside the product. Before integration run `checkDriverStore` from `scripts/wiki-wave.mjs` on the exact Driver checkout even without Next briefs. Hold on errors. Inspect warnings for empty or ignored stubs, preserve files and verify diffs before authorized copies.
 
 Follow [wave selection and rotation](references/wave-friction.md#select-a-driver-wave)
 for project readiness, portfolio limits, dependency checks and overlap rules.

@@ -1,4 +1,5 @@
 import { installRuntime } from "./wiki-runtime.mjs";
+import { readBytes } from "./record-io.mjs";
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +20,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.39.11";
+const skillVersion = "1.39.12";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -116,6 +117,64 @@ function fileDigest(root, name) {
   if (!info) return null;
   if (!info.isFile()) throw new Error(`Not a regular file: ${name}`);
   return hash(readFileSync(file));
+}
+
+// A verified pointer permits only its own config and dedicated checkout metadata.
+// Compare Git blobs with the resolved files so a replacement cannot mask a different pointer.
+export function productStoreInventory(root, store, head) {
+  const dir = safeTarget(root, "openspec");
+  const present = nodeInfo(dir);
+  if (present && !present.isDirectory()) throw new Error("Invalid product OpenSpec directory");
+  const allowed = new Map();
+  if (store.checkout) {
+    const config = nodeInfo(safeTarget(root, "openspec/config.yaml")) ? "config.yaml" : "config.yml";
+    const permit = name => {
+      const file = safeTarget(root, "openspec/" + name);
+      const info = nodeInfo(file);
+      if (!info?.isFile() || info.size > 1048576n) throw new Error("Invalid pointer metadata");
+      const source = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+      allowed.set("openspec/" + name, source);
+      return source;
+    };
+    permit(config);
+    if (store.checkout === "dedicated") {
+      permit(".local/store-checkout.yaml");
+      if (nodeInfo(safeTarget(root, "openspec/.gitignore")) && permit(".gitignore").trim() !== ".local/") {
+        throw new Error("Unexpected dedicated checkout ignore rules");
+      }
+    }
+  }
+  const unexpected = name => {
+    if (name === ".local" && store.checkout === "dedicated") {
+      const local = safeTarget(root, "openspec/.local");
+      return readdirSync(local).some(entry => {
+        if (entry === "store-checkout.yaml") return false;
+        if (entry !== ".gitignore") return true;
+        // Match the exact untracked marker written by worktree-lifecycle.
+        try {
+          return !readBytes(path.join(local, entry), 2).equals(Buffer.from("*\n"));
+        } catch {
+          return true;
+        }
+      });
+    }
+    return !allowed.has("openspec/" + name);
+  };
+  const stub = Boolean(present && (!store.checkout || readdirSync(dir).some(unexpected)));
+  function conflict(args) {
+    const result = git(root, args);
+    if (result.status !== 0) throw new Error("Cannot verify product OpenSpec inventory");
+    return result.stdout.split("\0").filter(Boolean).some(entry => {
+      const match = /^100(?:644|755) (?:blob )?([0-9a-f]{40,64})(?: 0)?\t(.+)$/.exec(entry);
+      if (!match || !allowed.has(match[2])) return true;
+      const blob = git(root, ["cat-file", "blob", match[1]]);
+      return blob.status !== 0 || blob.stdout.replace(/\r\n/g, "\n") !== allowed.get(match[2]);
+    });
+  }
+  const indexed = conflict(["ls-files", "--stage", "-z", "--", "openspec"]);
+  if (head !== undefined && !/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid inventory revision");
+  const committed = head && conflict(["ls-tree", "-r", "-z", head, "--", "openspec"]);
+  return { stub, conflict: indexed || Boolean(committed) };
 }
 
 class BaselineConflict extends Error {}

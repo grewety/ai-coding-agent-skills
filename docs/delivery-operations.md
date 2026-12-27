@@ -159,6 +159,21 @@ advisory evidence for the existing protected settlement procedure.
 
 ## Supervisor readiness
 
+Run `wave-plan --project <name> --readiness-lint --json` and match `storeGuards` by project. A vault `projects/<project>/openspec/specs/` directory and no tracked product `openspec/` indicate a shadow store. A registered external store or a validated product `store` pointer activates the guard independently. Shared and dedicated pointers may retain their matching `config.yaml` or `config.yml` and verified dedicated checkout metadata. Unsafe paths, unverifiable reads, conflicting ownership and configured external stubs block selection. Existing primary checkout cleanliness checks still apply.
+
+Pass the verified entry, including an explicit `none` for an ordinary project, as `brief.storeGuard` to `guardDriverPrompt` before approving and hashing the Driver prompt. Missing results stop project dispatch. Transport verifies the approved bytes without adding instructions. Keep all specs outside the product. Follow [the pre-integration check](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#external-store-dispatch) on the exact Driver checkout even with no Next briefs. Investigate inferred-store warnings, including ignored and empty directories. Preserve user files and verify the diff before any authorized copy.
+
+From the trusted wiki runtime use the following read-only check with the verified vault, project, Driver root, dispatch mode and reviewed commit as arguments.
+
+```sh
+node --input-type=module -e '
+  import { checkDriverStore } from "./scripts/wiki-wave.mjs"
+  const guard = checkDriverStore(...process.argv.slice(1))
+  if (guard.message) console.warn(guard.message)
+' "$vault" "$project" "$driver_root" "$mode" "$reviewed_head"
+```
+
+
 On POSIX, `env-probe` and `doctor` check existing directories selected by
 absolute `XDG_STATE_HOME` and `XDG_CACHE_HOME` values before dispatch. Verify
 ownership and set each private base to mode 0700. Links and unverifiable
@@ -191,8 +206,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.12, wiki sync
-  is 1.39.11, and Supervisor is 1.31.7. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.13, wiki sync
+  is 1.39.12, and Supervisor is 1.31.8. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
