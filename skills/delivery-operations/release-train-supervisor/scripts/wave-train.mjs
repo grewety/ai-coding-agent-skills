@@ -10,6 +10,7 @@ import {
 } from "./decision-gate-bridge.mjs";
 import { assertContainedPath, privateRecordsRoot, publishBytes, readBytes, readPrivateJson, recoverPublishedStage,
   verifyPrivateDirectory, withPrivateRecordUpdate } from "./record-io.mjs";
+import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
 
 export { parseSupervisorRequest, parseWaveTrainRequest };
 
@@ -106,23 +107,14 @@ function publishOnce(directory, name, value) {
   syncDirectory(directory);
 }
 
-function verifyTimeAndPause(directory, grant, clock) {
-  const now = clock();
-  if (!Number.isSafeInteger(now) || now < grant.issued_at_ms ||
-      now >= Math.min(grant.expires_at_ms, wallDeadline(grant))) {
-    throw new Error("Wave-Train grant is outside its time bounds");
-  }
-  if (nodeInfo(path.join(directory, grant.pause_file))) throw new Error("Wave-Train paused");
-}
-
-function verifySafety(directory, grant, grantSha, handoverSha256, clock, readLive) {
-  verifyTimeAndPause(directory, grant, clock);
+function verifySafety(directory, grant, grantSha, handoverSha256, clock, readLive, expected) {
+  verifyTimeAndPause(directory, grant, grantSha, clock, expected);
   const value = readLive();
   if (value?.grant_sha256 !== grantSha || value.revoked !== false || value.phase_authority !== true ||
       value.live_scope_verified !== true || value.handover_sha256 !== handoverSha256 ||
       !adapters.has(value.adapter) || value.adapter_qualified !== true ||
       blockers.some((key) => value[key] !== false)) throw new Error("Wave-Train live authority or safety checks failed");
-  verifyTimeAndPause(directory, grant, clock);
+  verifyTimeAndPause(directory, grant, grantSha, clock, expected);
   return value.adapter;
 }
 
@@ -219,7 +211,7 @@ function decisionDirectory(directory, verified, env, decisionRecordsRoot, record
 }
 
 export function claimWave({
-  directory, grant, handoverSha256, readLive, settlementKey, clock = Date.now,
+  directory, grant, handoverSha256, readLive, settlementKey, expectedReceipt, clock = Date.now,
   decisionRecordsRoot, recordsRoot, changeId, requirePinnedDecisionRoot = false, requireChangeId = false, env = process.env,
 }) {
   const verified = validatedGrant(grant);
@@ -234,9 +226,11 @@ export function claimWave({
     requireChangeId: verified.requirePinnedDecisionRoot || requireChangeId,
   });
   checkGate();
-  const adapter = verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive);
+  const bounds = effectiveBounds(directory, verified, grantSha, expectedReceipt);
+  const checkSafety = () => verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive, bounds.receipt);
+  const adapter = checkSafety();
   const prefix = `${verified.grant_id}-wave-`;
-  const { claims, settlements } = waveInventory(directory, verified);
+  const { claims, settlements } = waveInventory(directory, { ...verified, max_waves: bounds.max_waves });
   for (const [wave, file] of claims) {
     const claim = verifiedClaim(file, grantSha, wave);
     const settlementFile = settlements.get(wave);
@@ -245,8 +239,8 @@ export function claimWave({
     }
     if (claim.handover_sha256 === handoverSha256) throw new Error("Wave handover already claimed");
   }
-  if (claims.size === verified.max_waves) throw new Error("Wave-Train grant exhausted");
-  if (verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive) !== adapter) {
+  if (claims.size === bounds.max_waves) throw new Error("Wave-Train grant exhausted");
+  if (checkSafety() !== adapter) {
     throw new Error("Wave-Train adapter changed during claim");
   }
   const wave = claims.size + 1;
@@ -263,7 +257,7 @@ export function claimWave({
   publishOnce(directory, `${prefix}${wave}.claim.json`, claim);
   syncDirectory(directory);
   // A pause, expiry or revocation at the claim boundary leaves an unresolved claim.
-  if (verifySafety(directory, verified, grantSha, handoverSha256, clock, readLive) !== adapter) {
+  if (checkSafety() !== adapter) {
     throw new Error("Wave-Train adapter changed after claim");
   }
   checkGate();
@@ -271,10 +265,11 @@ export function claimWave({
   return Object.defineProperty(claim, "settlementKey", { value: claimant });
 }
 
-export function settleWave({ directory, grant, wave, settlement, settlementKey, recoverySignature }) {
+export function settleWave({ directory, grant, wave, settlement, settlementKey, recoverySignature, expectedReceipt }) {
   privateDirectory(directory);
   const verified = validatedGrant(grant);
-  if (!Number.isSafeInteger(wave) || wave < 1 || wave > verified.max_waves) throw new Error("Invalid wave number");
+  const bounds = effectiveBounds(directory, verified, grantDigest(verified), expectedReceipt);
+  if (!Number.isSafeInteger(wave) || wave < 1 || wave > bounds.max_waves) throw new Error("Invalid wave number");
   const stem = `${verified.grant_id}-wave-${wave}`;
   const claim = verifiedClaim(path.join(directory, `${stem}.claim.json`), grantDigest(verified), wave);
   if (!verifiedSettlement(settlement, claim)) throw new Error("Wave settlement lacks verified launch evidence");
@@ -727,8 +722,11 @@ function checkBootstrapGrant(directory, project, recordsRoot, ambient) {
       "Match the claim directory or pin a private decisionRecordsRoot (POSIX 0700) and omit conflicting overrides.");
   }
   try {
-    verifyTimeAndPause(directory, grant, Date.now);
-  } catch {
+    verifyTimeAndPause(directory, grant, grantDigest(grant), Date.now);
+  } catch (error) {
+    if (error.code === "EXTENSION_LEDGER") {
+      return failure("Extension ledger reconciliation required", "Verify the ledger, receipts and outstanding writer with the operator.");
+    }
     return failure("Grant outside its time bounds or paused", "Check the clock and pause file with the operator.");
   }
   return { id: "grant", status: "pass", reason: "Valid grant file only" };

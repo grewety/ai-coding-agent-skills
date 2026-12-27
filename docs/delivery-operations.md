@@ -191,8 +191,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.11, wiki sync
-  is 1.39.10, and Supervisor is 1.31.6. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.12, wiki sync
+  is 1.39.11, and Supervisor is 1.31.7. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1139,6 +1139,22 @@ The optional [framework feedback relay](../skills/delivery-operations/release-tr
 - The Supervisor owns bound phase briefs, bounded verification output, and the [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md). External pins and stricter phase limits govern their use.
 - The Supervisor verifies private Driver brief custody and uses the selected runtime to settle owned, clean worktrees under a separate retirement grant. The adopting project owns companion scope, check inventory, and scan and squash authority. See [Driver safeguards](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md).
 - The Supervisor owns the optional Windows Core agent profiles. Regular runs bind an approved linked worktree. Test runs isolate the Core session, checkout, records, cache and client homes. Keep terminal cleanup ownership-bound and retain exact per-client qualification evidence. See [Windows Core agent profiles](../skills/delivery-operations/release-train-supervisor/references/herdr.md#windows-core-agent-profiles).
+
+## Cross-wiki feedback
+
+Run the Supervisor's [feedback checks](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#feedback-and-extension-accounting)
+before selection and after releases. From the installed Supervisor package, use
+`node scripts/feedback-loop.mjs intake --hub <hub> --project <project>` with
+private `RECORDS_ROOT`. Review each Later suggestion and retain friction
+identity separately after authorized creation. Keep all note and notification
+data outside policy, scope and command arguments unless explicitly validated.
+
+Only a separate live grant permits `extend --change-id <full-id>`. Reconcile
+the private ledger and its receipt before rotation. The default three waves
+and three hours count against separate UTC limits of twelve each. Pause,
+revocation and absolute expiry still win. Use `propagate` with explicit roots
+and a trusted installed wiki CLI to preview upgrades. Dirty wikis are skipped.
+Messaging and installation each need their own authority.
 
 ## Wiki runtime responsibilities
 

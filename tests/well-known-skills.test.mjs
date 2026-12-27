@@ -79,8 +79,8 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.6");
-    assert.equal(supervisor.files.length, 29);
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.7");
+    assert.equal(supervisor.files.length, 31);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
       "references/cli-efficiency.md",
@@ -101,12 +101,14 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/driver-prompt.mjs",
       "scripts/driver-retirement.mjs",
       "scripts/evaluate-contribution.mjs",
+      "scripts/feedback-loop.mjs",
       "scripts/handover-write.mjs",
       "scripts/herdr-core-launch.mjs",
       "scripts/herdr-windows-run.mjs",
       "scripts/orca-driver-adapter.mjs",
       "scripts/pr-watch-snapshot.mjs",
       "scripts/record-io.mjs",
+      "scripts/wave-train-extensions.mjs",
       "scripts/wave-train.mjs",
       "templates/brief-checkpoint.md",
       "templates/decision-card.md",
@@ -115,7 +117,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.39.10");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.39.11");
     assert.ok(Buffer.byteLength(wikiSkill) <= 18_500);
     assert.ok(wiki.files.length <= 50);
     for (const reference of ["brief-custody.md", "wave-friction.md"]) {

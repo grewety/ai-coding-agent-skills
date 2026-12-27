@@ -1,3 +1,4 @@
+import "./feedback-loop.mjs";
 import { fixtureTest } from "./test-shards.mjs";
 import { inspectPlanning } from "../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-briefs.mjs";
 import childProcess from "node:child_process";
