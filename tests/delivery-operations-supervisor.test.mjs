@@ -1794,6 +1794,25 @@ fixtureTest("private Driver briefs preserve literal bytes, quote paths and bind 
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const options = { recordsRoot: root, change: exampleId, request: "request-1",
     quoting: "powershell", verifyWindows: candidate => candidate === directory };
+  await t.test("guarded Driver prompts preserve approval boundaries and retry bytes", async () => {
+    const storeGuard = { project: "alpha", mode: "shadow-store", blocked: false, message: "untrusted text" };
+    const guarded = { ...options, project: "alpha", brief: { storeGuard }, request: "guarded" };
+    const { verifyPlanningTransport } = await loadSupervisor("driver-prompt");
+    assert.throws(() => verifyPlanningTransport("Inspect changes", guarded), /Missing OpenSpec store invariant/);
+    const literal = prepareDriverPrompt("Inspect changes", guarded);
+    verifyPlanningTransport(Buffer.from(literal), guarded);
+    assert.match(literal, /AGENTS.md and operator phase grants.*never create an openspec\//);
+    assert.doesNotMatch(literal, /untrusted text/);
+    assert.equal(prepareDriverPrompt(literal, guarded), literal);
+    assert.equal(prepareDriverPrompt("Inspect changes", { ...options, brief: { openspec_mode: "external-store" } }), literal);
+    assert.throws(() => prepareDriverPrompt("Inspect changes", { ...guarded, project: "other" }), /blocked/);
+    assert.throws(() => prepareDriverPrompt("Inspect changes", { ...guarded, storeGuard: { ...storeGuard, blocked: true } }), /blocked/);
+    const long = "x".repeat(450);
+    assert.match(prepareDriverPrompt(long, guarded), /^Read and follow/);
+    const file = path.join(directory, "brief-" + digest("guarded") + ".txt");
+    assert.match(await readFile(file, "utf8"), /Keep all OpenSpec specs in the wiki or external store/);
+    await rm(file);
+  });
   const payload = "Price is $5. 'Retain it.'\r\nNext line.";
   const pointer = prepareDriverPrompt(payload, options);
   assert.match(pointer, /brief-\$''/);

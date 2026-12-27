@@ -199,9 +199,9 @@ export function reviewedPlanningPrompt(result) {
   const { requirements, criteria, exclusions, effects } = outcome;
   need(Array.isArray(scope) && scope.length && [requirements, criteria, exclusions, effects, ...scope]
     .every(value => typeof value === "string" && value.trim() && !control.test(value)), "Invalid reviewed fields");
-  return "Prepare only the OpenSpec proposal for the reviewed outcome. No side effects are authorized.\n" +
+  return guardDriverPrompt("Prepare only the OpenSpec proposal for the reviewed outcome. No side effects are authorized.\n" +
     JSON.stringify({ project, repository, change_id, requirements, criteria, exclusions, effects, scope,
-      evidence_sha256, reviewed_brief_sha256, admission_policy_sha256, decision_revision });
+      evidence_sha256, reviewed_brief_sha256, admission_policy_sha256, decision_revision }), result);
 }
 
 // Unknown-project discovery is advisory until a matching record is found.
@@ -299,6 +299,10 @@ function associatedRoots(options) {
 }
 
 export function verifyPlanningTransport(prompt, options = {}) {
+  if (requiresStoreGuard(options)) {
+    need(Buffer.from(prompt).subarray(0, storeInvariant.length + 1).equals(Buffer.from(storeInvariant + " ")),
+      "Missing OpenSpec store invariant in approved Driver prompt");
+  }
   const { change, admission, agent } = options;
   const required = admission !== undefined || intakeMarkers(options.brief) ||
     /^(?:github-(?:issue|pr)-\d+-|external-manual-|intake-)/.test(change);
@@ -328,8 +332,25 @@ export function verifyPlanningTransport(prompt, options = {}) {
     "Reviewed planning bytes differ");
 }
 
-export function prepareDriverPrompt(prompt, options) {
+const storeInvariant = "Subject to AGENTS.md and operator phase grants, never create an openspec/ directory inside the product repository. Keep all OpenSpec specs in the wiki or external store. This grants no writes.";
+
+function requiresStoreGuard({ project, brief, storeGuard = brief?.storeGuard, openspec_mode }) {
+  if (storeGuard) {
+    need(typeof project === "string" && storeGuard.project === project && storeGuard.blocked === false &&
+      ["shadow-store", "external-store"].includes(storeGuard.mode), "Unverified or blocked OpenSpec store guard");
+  }
+  return Boolean(storeGuard) || [openspec_mode, brief?.openspec_mode].some(mode =>
+    mode === "external-store" || mode === "shadow-store");
+}
+
+export function guardDriverPrompt(prompt, options = {}) {
   verifyPrompt(prompt);
+  if (!requiresStoreGuard(options)) return prompt;
+  return prompt.startsWith(storeInvariant + " ") ? prompt : storeInvariant + " " + prompt;
+}
+
+export function prepareDriverPrompt(prompt, options) {
+  prompt = guardDriverPrompt(prompt, options);
   verifyPlanningTransport(prompt, options);
   if (prompt.length <= promptLimit && !/\p{Cc}/u.test(prompt)) return prompt;
   return storeDriverBrief(prompt, options).pointer;

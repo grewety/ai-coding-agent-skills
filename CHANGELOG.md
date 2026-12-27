@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Guard shadow specs during wave planning, Driver dispatch and integration. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.12 with `release-train-supervisor` 1.31.8 in `delivery-operations` 1.49.13 (#1094).
+
 - Preview cross-wiki feedback and managed runtime upgrades and audit bounded Wave-Train extensions. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.11 with `release-train-supervisor` 1.31.7 in `delivery-operations` 1.49.12 (#1091).
 
 - Require verified space placement for interactive Herdr Core Drivers on POSIX and Windows. This ships in `release-train-supervisor` 1.31.6 in `delivery-operations` 1.49.11 (#1088).

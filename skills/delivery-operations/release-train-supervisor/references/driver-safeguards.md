@@ -60,6 +60,13 @@ in its own checkout before acting on any hook.
 
 ## External store dispatch
 
+For a shadow or external store, never create product `openspec/`. Keep specs in the wiki or verified external store. This restriction is subordinate to AGENTS.md and phase grants and grants no writes.
+
+Before integration, even with no Next briefs, repeat the wiki check on the verified Driver checkout at the reviewed HEAD. Call the trusted wiki runtime’s `checkDriverStore(vault, project, driverRoot, mode, reviewedHead)` export from `wiki-wave.mjs` with the dispatch mode and verified full SHA. Read any returned warning.
+
+Hold on errors or conflict. Investigate any unexpected directory, including empty or ignored stubs. Never auto-delete product files or overwrite shadow specs without explicit diff verification and write authority.
+
+
 Root the Supervisor in the wiki. With separate setup authority, use
 `openspec store setup` outside the checkouts. Never use `openspec store bind`
 on a zero-footprint fork. Check the vault registration against the Git remote,

@@ -282,6 +282,53 @@ export async function testCoreRotation(t, loadWiki) {
 
 export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommendedIds, blockersFor }) {
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
+    await t.test("shadow store readiness and exact Driver inspection preserve stubs", async child => {
+      const { root, repo, vault, put } = await waveFixture(child);
+      const { planWave, inspectStoreGuard, checkDriverStore, waveHandover, renderWavePlan } = await loadWiki("wiki-wave");
+      const project = "alpha";
+      const plan = () => planWave(vault, { project, readinessLint: true });
+      const specs = "projects/alpha/openspec/specs";
+      await mkdir(path.join(vault, specs), { recursive: true });
+      await write(vault, specs + "/original.md", "rich spec");
+      const driver = path.join(root, "driver");
+      gitIn(repo, "worktree", "add", "-qb", "driver", driver);
+      const check = () => inspectStoreGuard(vault, project, driver);
+      const head = gitIn(driver, "rev-parse", "HEAD").trim();
+      const integrate = mode => checkDriverStore(vault, project, driver, mode, head);
+      assert.equal(integrate("shadow-store").mode, "shadow-store");
+      assert.throws(() => checkDriverStore(vault, project, driver, "shadow-store", "0".repeat(40)), /HEAD changed/);
+      await mkdir(path.join(driver, "openspec"));
+      assert.equal(check().untracked, true);
+      await write(driver, "openspec/stub.md", "stub");
+      assert.match(integrate("shadow-store").message, /verify the diff/);
+      assert.throws(() => inspectStoreGuard(vault, project, vault), /another repository/);
+      const id = await put("guarded");
+      assert.match(renderWavePlan(plan(), { prompt: true, root: vault }), /Never create product openspec/);
+      await write(repo, ".git/info/exclude", "openspec/\n");
+      await mkdir(path.join(repo, "openspec"));
+      assert.equal(plan().storeGuards[0].untracked, true);
+      const profile = "projects/alpha/PROJECT.md";
+      const original = await read(vault, profile);
+      await write(vault, profile, original.replace("---\n", "---\nopenspec_mode: external-store\n"));
+      await fs.promises.rename(path.join(vault, specs), path.join(vault, "saved"));
+      assert.equal(check().blocked, true);
+      assert.throws(() => integrate("external-store"), /Unexpected product/);
+      assert.equal(waveHandover(plan()).blockers[0].type, "openspec_store");
+      assert.equal(blockersFor(plan(), id)[0].type, "openspec_store");
+      await write(repo, "openspec/local.md", "tracked");
+      gitIn(repo, "add", "-f", "openspec/local.md");
+      commitFixture(repo);
+      assert.match(plan().readiness[0].message, /conflicts/);
+      await write(vault, profile, original);
+      await fs.promises.rename(path.join(vault, "saved"), path.join(vault, specs));
+      assert.equal(plan().storeGuards, undefined);
+      assert.equal(await read(driver, "openspec/stub.md"), "stub");
+      assert.equal(await read(vault, specs + "/original.md"), "rich spec");
+      await fs.promises.rename(path.join(vault, specs), path.join(vault, "saved"));
+      await symlink(path.join(vault, "saved"), path.join(vault, specs), "junction");
+      assert.equal(plan().storeGuards[0].mode, "unknown");
+      assert.deepEqual(recommendedIds(plan()), []);
+    });
     await t.test("wave refuses cleared provenance on declared manual intake", async child => {
       const { vault, put, plan } = await waveFixture(child);
       const change = await put("manual-gap", { intake_origin: "external-manual" });
@@ -364,7 +411,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.39.11");
+    assert.equal(recorded?.skill_version, "1.39.12");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
