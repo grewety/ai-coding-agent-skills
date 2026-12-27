@@ -500,7 +500,7 @@ export async function checkCandidate({
     });
     await check("openspec_metadata", () => {
       if (skipOpenspec) return skip("--skip-openspec");
-      run(process.execPath, ["scripts/validate-openspec-metadata.mjs", "--require-issue"], { cwd: repo, timeout: timeoutMs });
+      run(process.execPath, ["scripts/validate-openspec-metadata.mjs", "--require-issue"], { cwd: repo, timeout: timeoutMs ?? 60_000 });
     });
     const hermesReason = skipHermes ? "--skip-hermes" : !process.env.HERMES_SOURCE ? "HERMES_SOURCE is unset" : null;
     let scratch;

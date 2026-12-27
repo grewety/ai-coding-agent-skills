@@ -41,8 +41,10 @@ test("portable Driver guidance preserves custody, stream framing and safe closeo
   };
   const commands = closeout(cli);
   assert.equal(commands, closeout(wiki));
+  assert.doesNotMatch(commands, /--no-link-node-modules/);
+  assert.match(commands, /automatically links.*node_modules/);
   for (const token of [
-    "worktree-lifecycle.mjs create --no-link-node-modules", "archive-change.mjs",
+    "worktree-lifecycle.mjs create --link-node-modules", "archive-change.mjs",
     "worktree-lifecycle.mjs retire --remove-copied-node-modules --force-branch",
     'check-candidate.mjs" --json', "verify-pages-parity.mjs <dir> <url> [retries] [delayMs]",
     "delivery-wiki upgrade --replace-runtime", "--preview-id <id> --confirm", "pnpm run deploy",
@@ -758,8 +760,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.49\.5/);
-      assert.match(source, /Supervisor is 1\.31\.3/);
+      assert.match(source, /1\.49\.6/);
+      assert.match(source, /Supervisor is 1\.31\.4/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

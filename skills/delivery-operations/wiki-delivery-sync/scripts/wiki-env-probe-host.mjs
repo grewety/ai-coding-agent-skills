@@ -253,6 +253,31 @@ function onlyRoutes(root, context) {
   return true;
 }
 
+function storageIssues(context) {
+  const issues = [];
+  if (context.windows) return issues;
+  for (const [name, override] of [
+    ["XDG_STATE_HOME", "OPENSPEC_DELIVERY_RECORDS_ROOT"],
+    ["XDG_CACHE_HOME", "OPENSPEC_DELIVERY_CACHE_ROOT"],
+  ]) {
+    const base = context.get(name);
+    if (context.get(override) || !context.absolute(base)) continue;
+    try {
+      // Remove trailing slashes so lstat cannot dereference a final directory link.
+      const info = privateLeaf(base.replace(/\/+$/, "") || "/", context);
+      if (!info) continue;
+      const mode = info.mode & 0o7777;
+      const directory = info.isDirectory() && !info.isSymbolicLink();
+      if (directory && mode === 0o700) continue;
+      issues.push(name + (directory ? "" : " requires a directory without links") +
+        " (mode 0" + mode.toString(8).padStart(3, "0") + ")");
+    } catch (error) {
+      if (error.code !== "ENOENT") issues.push(name + " cannot be verified");
+    }
+  }
+  return issues;
+}
+
 export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
   const fail = reason => ({ status: "fail", message: "OpenSpec: " + reason });
   const context = probeContext(hooks);
@@ -289,6 +314,8 @@ export function supervisorReadiness(root, hooks = {}, storeRoot = root) {
   } catch {
     return fail("cannot verify project policy");
   }
+  const issues = storageIssues(context);
+  if (issues.length) return fail(issues.join(", ") + ". Verify ownership and set private directory permissions to 0700.");
   const file = executable("openspec", context);
   const command = openSpecCommand(file, context);
   const { origin, version, ready } = openSpecRecord(file, command);
