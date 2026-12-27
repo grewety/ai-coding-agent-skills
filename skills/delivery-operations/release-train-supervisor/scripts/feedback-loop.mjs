@@ -348,7 +348,8 @@ export function propagate({ roots, wikiCli, release, readSessions }) {
 }
 
 function main([command, ...args]) {
-  const names = { intake: ["records-root", "hub", "project"], extend: ["records-root", "change-id",
+  const names = { "extend-inbox": ["records-root", "change-id", "friction-key", "project", "expected-receipt"],
+    intake: ["records-root", "hub", "project"], extend: ["records-root", "change-id",
     "extend-waves", "extend-hours", "expected-receipt"], propagate: ["root", "wiki-cli", "release"] };
   check(Object.hasOwn(names, command));
   const options = Object.fromEntries(names[command].map(key => [key, { type: "string", multiple: key === "root" }]));
@@ -374,6 +375,21 @@ function main([command, ...args]) {
     const file = values["expected-receipt"];
     verifyPrivateDirectory(directory(path.dirname(file)));
     expectedReceipt = validateReceipt(readPrivateJson(file, 1024));
+  }
+  if (command === "extend-inbox") {
+    const friction = values["friction-key"];
+    const changeId = values["change-id"];
+    check(grant.project === values.project && slug.test(friction) && friction.length <= 120 &&
+      changeId?.replace(suffix, "") === "feedback-" + friction);
+    return extend({ directory: root, grant, expectedReceipt, changeId, inbox: true,
+      readAuthority() {
+        check(grantDigest(load("grant.json")) === grantDigest(grant));
+        const auth = load("extension-authority.json");
+        check(auth.friction_key === friction && auth.project === grant.project &&
+          (auth.change_id === undefined || auth.change_id === changeId) &&
+          (auth.daily_hours ?? 12) <= 12 && (auth.daily_waves ?? 12) <= 12);
+        return { ...auth, change_id: changeId };
+      } });
   }
   return extend({ directory: root, grant, expectedReceipt, changeId: values["change-id"],
     extendWaves: count("extend-waves"), extendHours: count("extend-hours"),

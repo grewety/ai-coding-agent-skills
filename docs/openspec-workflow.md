@@ -689,6 +689,9 @@ two files is not combined-system evidence.
 
 ### Review before push and close an adopted wave
 
+For a shared train follow [native claim and closeout](delivery-operations.md#shared-vault-delivery).
+Retain signed settlement and validated recap evidence before claiming another wave.
+
 Before the first `git push` or `gh pr create`, the Driver finishes local
 code, spec and guide corrections, runs the approved gates, and obtains fresh
 independent read-only review of the exact committed candidate. Use the
@@ -963,8 +966,8 @@ quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 
 Current source versions are delivery 1.30.0 and `openspec-next` 0.11.6 in
 `openspec-development` 1.30.0, and core skill 0.39.0 in
-`autonomous-orchestration` 1.29.0. The `delivery-operations` bundle is 1.49.16,
-Supervisor is 1.31.10, and wiki sync is 1.39.13. Herdr Core Drivers and rotated
+`autonomous-orchestration` 1.29.0. The `delivery-operations` bundle is 1.49.17,
+Supervisor is 1.31.11, and wiki sync is 1.39.14. Herdr Core Drivers and rotated
 Supervisors use a directly rendered interactive agent and verified space
 routing on supported hosts. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)

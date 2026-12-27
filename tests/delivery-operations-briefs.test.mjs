@@ -1916,7 +1916,128 @@ fixtureTest("wiki readiness lint checks scope and reports missing dependencies o
   assert.ok(future.some(({ message }) => message.includes("missing scope skills/category/future")));
 });
 
+async function busFixture(t) {
+  const { root, vault } = await repoPair(t);
+  privateFixtureDirectory(root);
+  boot((await loadWiki("scaffold")).initVault, vault);
+  gitIn(vault, "config", "user.name", "Wiki test");
+  gitIn(vault, "config", "user.email", "wiki@example.com");
+  gitIn(vault, "add", ".");
+  commitFixture(vault);
+  const { drain, submit, broadcast, matchBriefs } = await loadWiki("wiki-bus");
+  const { vaultState, withVaultLock } = await loadWiki("wiki-vault-lock");
+  const state = vaultState(vault);
+  const options = { root: vault, project: "wiki", commit: true };
+  const drainOne = () => {
+    const results = drain(options);
+    assert.equal(results.length, 1);
+    return results[0];
+  };
+  assert.throws(() => drain({ ...options, project: "absent" }), /Unknown project/);
+  assert.deepEqual(drain(options), []);
+  const inbox = path.join(state, "bus/inbox");
+  const incoming = path.join(inbox, "incoming");
+  const payload = { friction_key: "Slow Checks", title: "Slow checks", summary: "Reduce gate delays" };
+  const submitOne = (data = payload) => submit(incoming, data);
+  const lock = path.join(state, "vault-git.lock");
+  fs.mkdirSync(lock, { mode: 0o700 });
+  fs.writeFileSync(path.join(lock, "owner.json"), JSON.stringify({ host: (await import("node:os")).hostname(),
+    pid: 2147483647, created: Date.now() - 60000, started: 1, token: "a".repeat(36) }));
+  withVaultLock(vault, () => assert.equal(fs.existsSync(lock), true));
+  assert.equal(fs.existsSync(lock), false);
+  const invoke = (slug) => new Promise((resolve, reject) => {
+    childProcess.execFile(process.execPath, [wikiCli, "brief-new", "--project", "wiki", "--root", vault,
+      "--title", slug, "--slug", slug, "--lane", "later", "--commit"], (error, stdout) =>
+      error ? reject(error) : resolve(stdout.trim()));
+  });
+  const first = gitIn(vault, "rev-parse", "HEAD");
+  const denied = childProcess.spawnSync(process.execPath, [wikiCli, "brief-new", "--project", "wiki",
+    "--root", vault, "--title", "Denied", "--slug", "denied", "--lane", "later"],
+  { env: { ...process.env, VAULT_STATE: state }, encoding: "utf8" });
+  assert.match(denied.stderr, /require explicit --commit/);
+  await Promise.all([invoke("one"), invoke("two")]);
+  assert.equal(gitIn(vault, "rev-list", "--count", first + "..HEAD"), "2");
+  const initial = gitIn(vault, "rev-parse", "HEAD");
+  for (const bad of [{ ...payload, command: "ship" }, { ...payload, summary: "../etc" }, { ...payload, title: "ghp_example" }]) {
+    assert.throws(() => submitOne(bad), /Invalid bus data/);
+  }
+  fs.writeFileSync(path.join(incoming, "waiting.tmp"), "{");
+  assert.deepEqual(drain(options), []);
+  for (const corrupt of [() => "{", item => JSON.stringify({ ...item, payload_sha256: digest("broken") }),
+    item => JSON.stringify({ ...item, unknown: true }), item => '{"id":"duplicate",' + JSON.stringify(item).slice(1)]) {
+    const { id } = submitOne();
+    const file = path.join(incoming, id + ".json");
+    assert.equal(fs.existsSync(path.join(incoming, id + ".tmp")), false);
+    fs.writeFileSync(file, corrupt(JSON.parse(fs.readFileSync(file))));
+    assert.equal(drainOne().status, "rejected");
+    assert.ok(fs.existsSync(path.join(inbox, "rejected", id + ".json.receipt")));
+  }
+  for (const lane of ["now", "next", "later", "shipped/2026-01", "parked", "contributed"]) {
+    const folder = path.join(vault, "projects/wiki/briefs", lane);
+    fs.mkdirSync(folder, { recursive: true });
+    const relative = path.relative(vault, path.join(folder, exampleId + ".md"));
+    const legacy = { change_id: exampleId, slug: "slow-checks", title: "Legacy brief" };
+    await write(vault, relative, markdown({ data: legacy, body: "Old" }));
+    gitIn(vault, "add", relative);
+    commitFixture(vault);
+    const before = gitIn(vault, "rev-parse", "HEAD");
+    submitOne();
+    assert.equal(drainOne().status, "duplicate");
+    assert.equal(gitIn(vault, "rev-parse", "HEAD"), before);
+    gitIn(vault, "rm", "-q", relative);
+    commitFixture(vault);
+  }
+  const normalized = { ...payload, friction_key: "slow-checks" };
+  const legacy = { change_id: exampleId, slug: "legacy", title: "Change Brief — Slow Checks" };
+  const match = (data, ...retained) => matchBriefs([{ data }], normalized, () => retained);
+  assert.equal(match(legacy), legacy);
+  assert.equal(match(legacy, "another"), undefined);
+  assert.equal(match(legacy, undefined, "slow-checks"), legacy);
+  assert.equal(match({ ...legacy, friction_key: "other" }), undefined);
+  assert.throws(() => match(legacy, "slow-checks", "other"), /Conflicting/);
+  assert.throws(() => matchBriefs([{ data: legacy }, { data: legacy }], normalized, () => []), /Ambiguous/);
+  await mkdir(path.join(root, "records"), { mode: 0o700 });
+  const records = privateFixtureDirectory(path.join(root, "records"));
+  const supervisor = new URL("../skills/delivery-operations/release-train-supervisor/scripts/", import.meta.url);
+  const { grantDigest } = await import(new URL("wave-train.mjs", supervisor));
+  const grant = { schema_version: 1, grant_id: "bus", project: "wiki", issued_at_ms: Date.now() - 1000,
+    expires_at_ms: Date.now() + 86400000, max_waves: 2, max_wall_hours: 1, pause_file: "wave-train.pause",
+    auto_promote_loop_improvements: false };
+  const save = (name, value) => fs.writeFileSync(path.join(records, name), JSON.stringify(value), { mode: 0o600 });
+  save("grant.json", grant);
+  options["feedback-cli"] = (await import("node:url")).fileURLToPath(new URL("feedback-loop.mjs", supervisor));
+  options["records-root"] = records;
+  for (let i = 0; i < 5; i++) {
+    const friction = "slow-checks-" + i;
+    const data = { ...payload, title: "Slow checks " + i, friction_key: friction };
+    save("extension-authority.json", { grant_sha256: grantDigest(grant), directory: records, project: grant.project,
+      authorized: true, revoked: false, expires_at_ms: grant.expires_at_ms, friction_key: friction,
+      reference: "approval", waves: 3, hours: 3 });
+    const id = submitOne(data).id;
+    const receipt = drainOne();
+    assert.equal(receipt.credit.status, i === 4 ? "capped" : "credited");
+    save("expected.json", receipt.credit.receipt);
+    options["expected-receipt"] = path.join(records, "expected.json");
+    const bytes = await read(vault, "projects/wiki/briefs/later/" + receipt.change_id + ".md");
+    assert.equal(note(bytes).data.friction_key, friction);
+    assert.ok(fs.existsSync(path.join(inbox, "processed", id + ".json.receipt")));
+    submitOne(data);
+    assert.equal(drainOne().status, "duplicate");
+  }
+  assert.equal(JSON.parse(await read(records, "wave-train-extensions.json")).entries.length, 4);
+  assert.notEqual(gitIn(vault, "rev-parse", "HEAD"), initial);
+  const release = { schema_version: 1, version: "1.2.3", git_sha: initial, released_at: new Date().toISOString(),
+    resolved_friction_keys: ["slow-checks"], requires_skill_sync: true, requires_wiki_runtime_sync: false };
+  const target = path.join(state, "bus/broadcast");
+  fs.mkdirSync(target, { mode: 0o700 });
+  broadcast(target, release);
+  assert.throws(() => broadcast(target, { ...release, version: "bad" }));
+  assert.deepEqual(JSON.parse(await read(target, "release.json")), release);
+  assert.equal(gitIn(vault, "status", "--short"), "");
+}
+
 fixtureTest("parallel wiki lane commits rebase disjoint moves and shipments with stale brief detection", async (t) => {
+  await t.test("serialized native writes, inbox replay, all lanes and release broadcast", busFixture);
   await t.test("doctor retains staged and HEAD rosters after project removal", async t => {
     const { vault, root } = await repoPair(t);
     const { doctor } = await loadWiki("wiki-check");
@@ -2172,7 +2293,8 @@ async function manualSnapshotCases(t) {
   const stateHome = process.env.XDG_STATE_HOME;
   delete process.env.XDG_STATE_HOME;
   if (stateHome !== undefined) t.after(() => { process.env.XDG_STATE_HOME = stateHome; });
-  const root = await scratch(t);
+  const root = path.join(privateFixtureDirectory(await scratch(t)), "vault");
+  await mkdir(root);
   const xdg = privateFixtureDirectory(await scratch(t));
   const records = path.join(xdg, "openspec-delivery", "wiki");
   await mkdir(records, { recursive: true, mode: 0o700 });

@@ -36,7 +36,7 @@ export {
 } from "./wiki-publication-evidence.mjs";
 
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked", contributed: "Contributed" };
-export const wikiSubcommands = ["init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim",
+export const wikiSubcommands = ["inbox-submit", "inbox-drain", "broadcast-release", "init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim",
   "brief-review-hash", "brief-audit", "brief-drop", "brief-reprioritize", "brief-move", "brief-ship", "issue-intake", "log-new", "runtime-state", "view", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "wave-recap", "heartbeat", "portfolio-digest", "doctor"];
 export const issueBodyHashPattern = /^[a-f0-9]{64}$/;
 

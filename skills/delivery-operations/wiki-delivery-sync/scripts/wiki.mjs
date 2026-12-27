@@ -24,6 +24,8 @@ import {
 } from "./lib.mjs";
 import { doctor as localDoctor } from "./wiki-check.mjs";
 import { renderGrooming, runGrooming } from "./wiki-brief-grooming.mjs";
+import { withBriefLock } from "./wiki-vault-lock.mjs";
+import { busCommand } from "./wiki-bus.mjs";
 import { logNew } from "./wiki-transition.mjs";
 import { mainHealthChecks as localHealthChecks, canonicalCheckoutRoot, checkoutInventory, primaryCheckoutProblems, readRuntime, storeRuntime } from "./wiki-runtime.mjs";
 import { claimProjectConfigured, claimProjection, runClaim } from "./wiki-claims.mjs";
@@ -163,6 +165,8 @@ export function doctor(root, options = {}) {
 }
 import { overlapCheck, renderOverlapCheck, verifyProjectClaims, requestGitHub } from "./wiki-overlap.mjs";
 import { planWave, renderRecap, renderView, renderWavePlan, runWaveCommand, watchClaim } from "./wiki-wave.mjs";
+export { withVaultLock, requireClean } from "./wiki-vault-lock.mjs";
+export { auditWave, RETROSPECTIVE_KEYS } from "./wiki-wave-recap.mjs";
 export { DEFAULT_RECAP_MAX_CHARS, renderRecap } from "./wiki-wave.mjs";
 import { auditWave, renderWaveRecap, portfolioDigest, renderPortfolioDigest, runWaveRecap, scaffoldRecord } from "./wiki-wave-recap.mjs";
 import { heartbeat, observationArgs, validateObservationArgs } from "./wiki-heartbeat.mjs";
@@ -200,6 +204,11 @@ function checkClaimReadiness(root, project, probe) {
 }
 
 export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
+  if (["inbox-submit", "inbox-drain", "broadcast-release"].includes(argv[0]) && !argv.includes("--help")) {
+    try { console.log(JSON.stringify(busCommand(argv))); }
+    catch (error) { console.error(error.message); process.exitCode = 1; }
+    return;
+  }
   let parsed;
   try {
     parsed = parseWikiArgs(argv, portfolioArgs, observationArgs);
@@ -343,7 +352,7 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
       return;
     }
     if (command === "brief-new") {
-      return print(withLock(root, () => briefNew(root, values)), id => id);
+      return print(withBriefLock(root, values, () => briefNew(root, values)), id => id);
     }
     if (command === "brief-claim") {
       if (positionals.length !== 2) throw new Error("Select one brief-claim action");
@@ -364,7 +373,7 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     if (command === "brief-move" || command === "brief-ship") {
       const transition = command === "brief-move" ? briefMove : briefShip;
       const preview = values["dry-run"];
-      const result = preview ? transition(root, values, { dryRun: true }) : withLock(root, () => transition(root, values));
+      const result = preview ? transition(root, values, { dryRun: true }) : withBriefLock(root, values, () => transition(root, values));
       if (!values.json) return console.log(preview ? result : `${command} ok`);
       // Previews and same-lane moves have no completed transition.
       return print(typeof result === "string" ? { message: result, nextHint: null } : result);

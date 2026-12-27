@@ -5,6 +5,7 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import fs from "node:fs";
+import { retainRecap } from "./delivery-operations-fixture.mjs";
 import assert from "node:assert/strict";
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { release as osRelease, tmpdir, userInfo } from "node:os";
@@ -759,9 +760,10 @@ fixtureTest("Wave-Train claims enforce the pinned root, authenticated cancellati
   };
   const claim = claimWave(strictClaim("a".repeat(64)));
   assert.equal(claim.grant_sha256, grantDigest(strictGrant));
-  settleWave({ directory, grant: strictGrant, wave: 1, settlementKey,
+  const disposition = { directory, grant: strictGrant, wave: 1, settlementKey,
     settlement: { claim_id: claim.claim_id, outcome: "never_launched", evidence_sha256: "c".repeat(64),
-      no_pending_launch_verified: true } });
+      no_pending_launch_verified: true } };
+  settleWave({ ...disposition, settlement: retainRecap(disposition) });
   const second = createDecisionCard(context, decisionInput("E"));
   assert.throws(() => claimWave(proposal("b".repeat(64))), /pending-decision-card/);
   await writeFile(path.join(recordsRoot, second.stateFile), "{");
@@ -1908,6 +1910,7 @@ fixtureTest("Wave-Train recovers its interrupted claim and settlement staging li
   const disposition = { directory, grant, wave: 1, settlementKey,
     settlement: { claim_id: claim.claim_id, outcome: "never_launched", evidence_sha256: "c".repeat(64),
       no_pending_launch_verified: true } };
+  disposition.settlement = retainRecap(disposition);
   settleWave(disposition);
   assert.equal((await lstat(claimFile)).nlink, 1);
   fs.linkSync(settledFile, orphan);

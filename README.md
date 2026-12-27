@@ -84,7 +84,7 @@ For [private evidence snapshots](docs/delivery-operations.md#external-contributi
 
 Returning to a vault? Use `release-train-supervisor next [<project>]` for a read-only summary or consult the [stage-to-skill guide](docs/getting-started.md#stage-to-skill).
 
-The `delivery-operations` bundle is 1.49.16, wiki sync is 1.39.13, and Supervisor is 1.31.10. Herdr Core Driver launch and rotation use the caller's verified space. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+The `delivery-operations` bundle is 1.49.17, wiki sync is 1.39.14, and Supervisor is 1.31.11. Herdr Core Driver launch and rotation use the caller's verified space. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
 One authorized `wave-train` request continues through eligible waves within its limits. The Supervisor retains every recap and automatically relays reusable findings only under a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
 
@@ -147,6 +147,8 @@ test -n "$wiki_tmp" && sh "$wiki_tmp/install.sh"
 ```powershell
 if ($installer) { & $installer }
 ```
+
+See [shared vault delivery](docs/delivery-operations.md#shared-vault-delivery) for native inbox writes and signed wave closeout.
 
 Use `project-add` to register a checkout, `doctor` to check the vault and `reconcile` to check local delivery state. Follow the [bootstrap runbook](skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md) for flags, pinned releases, package verification and upgrades.
 

@@ -358,6 +358,87 @@ and hold closeout on missing or stale proof. Advisory failures feed the recap.
    signature as `recoverySignature`. Recovery authorizes only the signed
    settlement. Keep the operator private key outside the shared records.
 
+## Native wave transactions
+
+Run the following through the qualified Supervisor parent only. Supply
+absolute paths. DIR is the private claim directory containing `grant.json`.
+ROOT is the pinned decision records root or DIR by default. Keep the
+original handover file in DIR with `grant_sha256`, unique full change IDs in
+`planned` including ID, and the extension `receipt` if present. Pass the
+latest retained receipt separately on both commands when history exists.
+
+```text
+node scripts/wave-train.mjs claim-wave --claim-dir DIR --records-root ROOT --project PROJECT --change-id ID --handover FILE [--expected-receipt FILE]
+node scripts/wave-train.mjs close-wave --claim-dir DIR --records-root ROOT --project PROJECT --change-id ID --handover FILE --wave N --claim-id UUID --launch-evidence FILE --recap FILE --root VAULT [--expected-receipt FILE] [--recovery-signature FILE]
+```
+
+Supply an inherited duplex pipe on descriptor 3. For each newline-delimited
+JSON challenge independently verify the operation, project, change, grant,
+handover and receipt hashes and any wave, claim, evidence and recap bindings.
+Echo every field including the nonce with the live observations listed
+above within five seconds. At close include the canonical `root` and
+affirm `native_operation_verified` and `evidence_verified` only after
+reconciling the exact retained evidence against the original native
+operation, live session and local review records. Separately verify
+`wiki_write_authority` for shipment. Never replay a previous clearance.
+A missing or partial response stops the command. Do not retry dispatch
+until any already published claim has been reconciled.
+
+Keep DIR and its `keys/` subtree owner-private outside Git. Each CLI
+contender retains a fresh Ed25519 credential before publishing its claim.
+Preserve the same private directory across rotation. Keep the credential
+out of transcripts and handovers. After verifying signed settlement the
+CLI removes the private key. An interrupted or uncertain attempt requires
+owner reconciliation. Recovery accepts a private JSON file containing
+`signature` over the same outcome and recap digest with the prebound key.
+
+For grant G and wave N, retain evidence under `DIR/G-wave-N/`. The launch
+JSON binds `project`, `grant_sha256`, `handover_sha256`, `wave`, `adapter`,
+`claim_id`, outcome and the corresponding native fields above. Include
+`unshipped` keyed by remaining planned IDs with disposition reasons and
+`shipments` in planned closeout order. Each shipment gives `change_id`,
+`candidate`, integrated `commit`, `summary`, optional `owner` and the
+`receipt` SHA-256 of `<change_id>.json`. Bind project, change_id and
+integrated revision there. Require passing `verification.passed` and
+`review.independent` with verdict APPROVE, both with the exact candidate
+as `head`. Supply `verification.json` for the wiki audit and optional
+relative `findings` in the launch record. Keep the two packages as
+verified siblings. The native writer journals each shipment, then previews
+the audit without write flags. Supply missing findings or authorized
+pitfall pruning before resuming the same close.
+
+The proposed JSON recap uses schema_version 1 and the same grant, wave,
+claim, handover and outcome fields, plus the raw launch `evidence_sha256`.
+Supply `shipment_count`, `shipped_ids` and `shipment_receipts` in order.
+Require `answers` keyed 1 through 7 in retrospective order, `friction_miner`,
+`pitfalls` with active_count at most 15 and changes, `next` priorities,
+`governance` with hard, auto_promote and disposition, `framework_relay_status`
+(relayed, none or held) and `relay_evidence` (receipt hash or rationale).
+Hard governance always requires a human. Record any separately authorized
+changes to Next and the measured keep-or-revert decision before settlement.
+
+Use `drift` with status complete, rationale and evidence_sha256 of compact
+JSON for the wiki drift result followed by a newline. Require `roi` with
+metric, unit, conditions, baseline, target, observed, direction (lower or
+higher), gates_passed, evidence_sha256 and status keep or revert. A justified
+not-applicable result carries rationale and the launch evidence hash.
+For never_launched or a launched wave without shipments keep both arrays
+empty and the count zero. Require explicit no-scope drift and not-applicable
+ROI with separate rationales bound to that same evidence. Retain all seven
+answers. Missing evidence holds the wave.
+
+Publish `recap.json` before the signed settlement. Programmatic callers
+must supply `settlement.recap_sha256` for the exact retained bytes.
+A missing or changed recap blocks the next claim under that grant,
+including historical settlements without a bound recap. Keep those claims
+on hold for operator reconciliation.
+
+For a target-hosted inbox extension, the operator must separately bind
+`project` and `friction_key` in the extension authority with three waves
+and three hours. The installed feedback CLI checks these bindings against
+the minted change. The daily limits cannot exceed twelve of either unit.
+Retain capped and unauthorized dispositions without automatic carryover.
+
 ## Serialized repository integration
 
 Use the Refinery when the adopter has granted protected integration for the

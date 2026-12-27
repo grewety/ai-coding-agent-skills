@@ -62,6 +62,12 @@ export function prepareTransition(root, values, files, defaultMessage, source, c
       intent = true;
       const env = values.owner === undefined ? undefined : { WIKI_OPERATOR: values.owner };
       gitScoped(root, ["commit", "--only", "-m", message, "--", ...paths], { env });
+      const committed = gitScoped(root, ["diff", "--name-only", "--no-renames", "-z", head, "HEAD"]).stdout
+        .split("\0").filter(Boolean);
+      if (committed.length !== paths.length || committed.some(name => !paths.includes(name)) ||
+          gitScoped(root, ["status", "--porcelain", "--", ...paths]).stdout) {
+        throw new Error("Verify unexpected wiki commit paths or checkout changes");
+      }
     } catch (error) {
       try {
         if (revision(root) !== head) throw new Error("Wiki HEAD changed");
@@ -81,13 +87,17 @@ export function prepareTransition(root, values, files, defaultMessage, source, c
   };
 }
 
-export function briefTemplate(project, changeId, slug, title, lane, owner) {
+export function briefTemplate(project, changeId, slug, title, lane, owner, feedback) {
   return [
     "---",
     `title: ${formatYamlScalar("Change Brief — " + title)}`,
     "type: brief",
     `project: ${formatYamlScalar(project)}`,
     `slug: ${formatYamlScalar(slug)}`,
+    ...(feedback ? [
+      `friction_key: ${formatYamlScalar(feedback.friction_key)}`,
+      `feedback_summary: ${formatYamlScalar(feedback.summary)}`,
+    ] : []),
     `change_id: ${formatYamlScalar(changeId)}`,
     "github_issue: null",
     "scope_specs: none",

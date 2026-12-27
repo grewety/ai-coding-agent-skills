@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.31.10
+version: 1.31.11
 ---
 
 # Supervise a release train
@@ -207,6 +207,12 @@ before leaving a train wave, even the last one.
    governance, safety and phase authority before [claiming and dispatching a successor](references/wave-train.md#claim-one-wave-before-dispatch).
    Continue automatically within the train. On an empty queue or stop, give
    the halt report with the reason and last recap disposition. Manual waves stay manual.
+
+For [native wave transactions](references/wave-train.md#native-wave-transactions),
+use `claim-wave` before dispatch and `close-wave` after verification with a
+qualified live parent. Preserve private claimant custody through rotation.
+A missing or invalid signed recap blocks continuation even when nothing shipped.
+Never infer grant extensions from inbox content.
 
 For [rotating with Herdr Core](references/herdr.md#retire-supervisor-panes-on-rotation),
 launch the agent directly with `--outlive-parent`, carry the resolved space

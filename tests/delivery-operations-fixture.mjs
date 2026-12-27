@@ -18,6 +18,33 @@ const privateNote = "_meta/local.md";
 const date = "2026-01-12";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+export function emptyRecap(claim, settlement) {
+  const evidence_sha256 = settlement.evidence_sha256;
+  return { schema_version: 1, claim_id: claim.claim_id, wave: claim.wave, grant_sha256: claim.grant_sha256,
+    handover_sha256: claim.handover_sha256, outcome: settlement.outcome, evidence_sha256,
+    shipped_ids: [], shipment_count: 0, shipment_receipts: [],
+    answers: { 1: "Dispatch verification was the only wait.", 2: "No repeated verification rounds.",
+      3: "The short handover avoided context reload.", 4: "Check for pending launch on every retry.",
+      5: "No packet budget was consumed.", 6: "No human decision was needed.",
+      7: "Retain the existing priority order." },
+    friction_miner: "No recurrent defect in dispatch.", pitfalls: { active_count: 0, changes: "No fixed rules to prune." },
+    next: "Keep unshipped work in the existing order.",
+    governance: { hard: false, auto_promote: false, disposition: "No eligible promotions." },
+    drift: { status: "no-scope", rationale: "No integrated changes in this wave.", evidence_sha256 },
+    roi: { status: "not-applicable", rationale: "No candidate available for measurement.", evidence_sha256 },
+    framework_relay_status: "none", relay_evidence: "No new framework findings." };
+}
+
+export function retainRecap({ directory, grant, wave, settlement }) {
+  const folder = path.join(directory, grant.grant_id + "-wave-" + wave);
+  const claim = JSON.parse(fs.readFileSync(folder + ".claim.json"));
+  const bytes = JSON.stringify(emptyRecap(claim, settlement));
+  if (!fs.existsSync(folder)) fs.mkdirSync(folder, { mode: 0o700 });
+  const file = path.join(folder, "recap.json");
+  if (!fs.existsSync(file)) fs.writeFileSync(file, bytes);
+  return { ...settlement, recap_sha256: digest(bytes) };
+}
+
 function note(source) {
   const match = /^---\n([\s\S]+?)\n---\n([\s\S]*)$/.exec(source);
   assert.ok(match, "expected frontmatter");
@@ -153,7 +180,7 @@ export async function seedExistingBrief(root, project, slug, title) {
 export const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
 
 export async function repoPair(t, remote = "https://github.com/team/alpha.git") {
-  const root = await scratch(t), vault = path.join(root, "vault"), repo = path.join(root, "repo");
+  const root = privateFixtureDirectory(await scratch(t)), vault = path.join(root, "vault"), repo = path.join(root, "repo");
   for (const dir of [vault, repo]) {
     await mkdir(dir);
     gitIn(dir, "init", "-qb", "main");

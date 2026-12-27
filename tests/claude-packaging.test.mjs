@@ -33,7 +33,8 @@ const operationsFiles = {
     "scripts/companion-preflight.mjs", "scripts/contribution-admission.mjs", "scripts/contribution-analyst.mjs", "scripts/decision-gate-bridge.mjs", "scripts/driver-closeout.mjs", "scripts/driver-prompt.mjs",
     "scripts/driver-retirement.mjs", "scripts/evaluate-contribution.mjs", "scripts/feedback-loop.mjs", "scripts/handover-write.mjs", "scripts/herdr-core-launch.mjs",
     "scripts/herdr-windows-run.mjs",
-    "scripts/orca-driver-adapter.mjs", "scripts/pr-watch-snapshot.mjs", "scripts/record-io.mjs", "scripts/wave-train-extensions.mjs", "scripts/wave-train.mjs", "templates/brief-checkpoint.md",
+    "scripts/orca-driver-adapter.mjs", "scripts/pr-watch-snapshot.mjs", "scripts/record-io.mjs", "scripts/wave-close.mjs", "scripts/wave-live.mjs", "scripts/wave-recap-proof.mjs",
+      "scripts/wave-train-extensions.mjs", "scripts/wave-train-lifecycle.mjs", "scripts/wave-train.mjs", "templates/brief-checkpoint.md",
     "templates/decision-card.md", "templates/hot.md",
   ],
   "wiki-delivery-sync": [
@@ -43,7 +44,7 @@ const operationsFiles = {
     "scripts/bootstrap.mjs", "scripts/lib.mjs", "scripts/record-io.mjs", "scripts/scaffold-paths.mjs", "scripts/scaffold.mjs", "scripts/session-rotation-adapters.mjs", "scripts/session-rotation.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-check.mjs", "scripts/wiki-claims.mjs", "scripts/wiki-env-probe.mjs", "scripts/wiki-help.mjs", "scripts/wiki-overlap.mjs",
     "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
     "scripts/wiki-brief-grooming.mjs", "scripts/wiki-markdown.mjs",
-    "scripts/wiki-publication-evidence.mjs", "scripts/wiki-review-gates.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs",
+    "scripts/wiki-publication-evidence.mjs", "scripts/wiki-review-gates.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-transition.mjs", "scripts/wiki-vault-lock.mjs", "scripts/wiki-bus.mjs",
     "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/wiki-contribution-intake.mjs", "scripts/wiki-portfolio.mjs", "scripts/wiki-wave-recap.mjs", "scripts/wiki-wave.mjs", "scripts/wiki.mjs", "templates/change-brief.md", "templates/decisions.md",
     "templates/hot.md", "templates/log.md", "templates/project-index.md", "templates/release-train.md",
     "templates/repository-agents.md", "templates/repository-local.md",
@@ -55,7 +56,7 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.49.16");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.49.17");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));

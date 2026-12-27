@@ -20,6 +20,8 @@ covers preparing complete individual upstream ZIPs and the unverified metadata/
 GUI acceptance boundary; its [Code section](openspec-installation.md#claude-code-including-desktops-code-tab)
 covers user-global installation. Our ready-made downloads remain companion-only.
 
+Keep both delivery operations packages together for [verified native wave closeout](delivery-operations.md#shared-vault-delivery). Installation grants no vault writes.
+
 ## Choose one installation route
 
 ### Recommended: add the repository in Claude
@@ -201,8 +203,8 @@ capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
 `autonomous-orchestration` is 1.29.0 (core skill 0.39.0) and `openspec-next` is
-0.11.6. The current source version of `delivery-operations` is 1.49.16, wiki sync is
-1.39.13, and Supervisor is 1.31.10. Check the public marketplace and downloads for published versions.
+0.11.6. The current source version of `delivery-operations` is 1.49.17, wiki sync is
+1.39.14, and Supervisor is 1.31.11. Check the public marketplace and downloads for published versions.
 
 Installing the bundle leaves [exceptional evaluation](delivery-operations.md#exceptional-evaluation) disabled until an independent operator provisions and qualifies the host and signs a single-use grant.
 The wiki skill's [workspace setup playbook](delivery-operations.md#bootstrap-a-new-delivery-wiki)

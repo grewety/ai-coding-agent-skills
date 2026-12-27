@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Serialize native vault writes, deliver target-hosted feedback and release notices, and require signed wave recaps before continuation. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.14 with `release-train-supervisor` 1.31.11 in `delivery-operations` 1.49.17 (#1111).
+
 - Continue authorized Wave-Trains through eligible waves, retain every recap and report which upstream feedback actions are enabled or held. This ships in `release-train-supervisor` 1.31.10 in `delivery-operations` 1.49.16 (#1103).
 
 - Check declared capabilities in the project's verified store and report unrelated sibling edits without blocking read-only project wave plans. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.13 in `delivery-operations` 1.49.15 (#1097).

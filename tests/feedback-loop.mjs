@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test } from "./test-shards.mjs";
 import { boot, commitFixture, digest, exampleId, gitIn, loadWiki, privateFixtureDirectory,
-  run, scratch, skills } from "./delivery-operations-fixture.mjs";
+  retainRecap, run, scratch, skills } from "./delivery-operations-fixture.mjs";
 const feedback = () => import(new URL("release-train-supervisor/scripts/feedback-loop.mjs", skills));
 const train = () => import(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
 
@@ -314,14 +314,23 @@ test("feedback extension keeps immutable claim identity across rotation and sign
         scope_drift: false, invariant_drift: false, security_finding: false, ci_failure: false };
       } });
     assert.equal(claim.grant_sha256, grantDigest(grant));
-    settleWave({ directory, grant, expectedReceipt, wave: n, settlementKey, settlement: { claim_id: claim.claim_id,
-      outcome: "never_launched", no_pending_launch_verified: true, evidence_sha256: digest("settlement") } });
+    const request = { directory, grant, expectedReceipt, wave: n, settlementKey, settlement: { claim_id: claim.claim_id,
+      outcome: "never_launched", no_pending_launch_verified: true, evidence_sha256: digest("settlement") } };
+    assert.throws(() => settleWave(request), /recap.json/);
+    settleWave({ ...request, settlement: retainRecap(request) });
   }
   wave(1);
   assert.throws(() => wave(2), /exhausted/);
   const { receipt } = extend(input);
   input.clock = () => start + 3600001;
   assert.throws(() => wave(2, { ...receipt, sha256: digest("wrong") }), /handover/);
+  const recap = path.join(directory, grant.grant_id + "-wave-1", "recap.json");
+  const prior = readFileSync(recap);
+  unlinkSync(recap);
+  assert.throws(() => wave(2, receipt), /recap.json/);
+  writeFileSync(recap, "{}");
+  assert.throws(() => wave(2, receipt), /recap.json/);
+  writeFileSync(recap, prior);
   wave(2, receipt);
   input.clock = () => start + 4 * 3600000;
   assert.throws(() => wave(3, receipt), /time bounds/);

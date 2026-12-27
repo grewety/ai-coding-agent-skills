@@ -77,7 +77,8 @@ function provider(rows, { beforeRevision = {}, afterRevision = {}, restIssue = {
 
 async function vault(t, approvers = "trusted_approvers: maintainer:574518,second:42\n",
   repository = "repo: fixture/wiki\nrepo_visibility: public\n") {
-  const root = await scratch(t);
+  const root = path.join(privateFixtureDirectory(await scratch(t)), "vault");
+  await mkdir(root);
   const records = privateFixtureDirectory(await scratch(t));
   const previous = process.env.RECORDS_ROOT;
   const stateHome = process.env.XDG_STATE_HOME;
@@ -834,7 +835,8 @@ async function githubAdmissionCases(t) {
     assert.throws(() => inspect(), /held/);
     source.state = "closed";
     source.merged = pr;
-    assert.equal(briefShip(root, { project: "wiki", "change-id": row.change_id, summary: "Integrated",
-      commit: "a".repeat(40), receipt: "b".repeat(64) }, { fixture: { issueGh: gh } }), "brief-ship ok");
+    const { withVaultLock } = await loadWiki("wiki-vault-lock");
+    assert.equal(withVaultLock(root, () => briefShip(root, { project: "wiki", "change-id": row.change_id,
+      summary: "Integrated", commit: "a".repeat(40), receipt: "b".repeat(64) }, { fixture: { issueGh: gh } })), "brief-ship ok");
   }
 }

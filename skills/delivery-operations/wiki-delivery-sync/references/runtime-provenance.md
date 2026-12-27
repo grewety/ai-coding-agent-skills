@@ -1,5 +1,8 @@
 # Runtime provenance
 
+Version 1.39.14 adds `scripts/wiki-vault-lock.mjs` and `scripts/wiki-bus.mjs`.
+Preview both additions from the complete 1.39.13 inventory before upgrading.
+
 The initial `scripts/lib.mjs`, `scripts/wiki.mjs`, `scripts/wiki-check.mjs`, and
 `assets/pre-commit` were adapted from the delivery wiki at commit
 `aba94e008199ab0171499e43327088a865b9d7da`. They are maintained in this
