@@ -1008,13 +1008,21 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
         stdio: ["ignore", "pipe", "pipe", "pipe"], timeout: 25000, env: { ...process.env, RECORDS_ROOT: directory },
       });
       const pipe = child.stdio[3];
+      // A refused or timed-out probe may close before the parent finishes writing.
+      pipe.on("error", () => {});
       let stdout = "", stderr = "";
       child.stdout.on("data", data => stdout += data);
       child.stderr.on("data", data => stderr += data);
-      createInterface({ input: pipe }).on("line", line => {
+      const requests = createInterface({ input: pipe });
+      requests.on("error", () => requests.close());
+      requests.on("line", line => {
         if (mode === "silent") return;
         if (mode === "closed") return pipe.end();
         if (mode === "partial") return pipe.write("{");
+        if (mode === "empty") return pipe.write("\n");
+        if (mode === "trailing") return pipe.write("{}\nextra");
+        if (mode === "overflow") return pipe.write("x".repeat(16384) + "\n");
+        if (mode === "invalid-utf8") return pipe.write(Buffer.from([0xff, 10]));
         const response = { ...JSON.parse(line), adapter: "herdr", revoked: false, phase_authority: true,
           live_scope_verified: true, adapter_qualified: true, goal_drift: false, scope_drift: false,
           invariant_drift: false, ci_failure: false, security_finding: false, native_operation_verified: true,
@@ -1028,11 +1036,12 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       if (code !== 0) throw new Error(stderr);
       return JSON.parse(stdout);
     }
-    await Promise.all(["silent", "partial", "closed", "stale"].map(async mode => {
+    await Promise.all(["silent", "partial", "closed", "stale", "empty", "trailing", "overflow"].map(async mode => {
       const start = Date.now();
       await assert.rejects(launch("claim-wave", [], mode), /Live authority/);
       if (["silent", "partial"].includes(mode)) assert.ok(Date.now() - start >= 4900);
     }));
+    await assert.rejects(launch("claim-wave", [], "invalid-utf8"), /Invalid live authority response/);
     assert.equal(await exists(path.join(directory, "rotate-wave-1.claim.json")), false);
     const claimed = await launch("claim-wave");
     const claim = JSON.parse(await read(directory, "rotate-wave-1.claim.json"));
