@@ -65,7 +65,7 @@ all evidence. The original grant digest and consumed claims remain fixed.
 After release, repeat `--root` for additional locations. Use a trusted
 external wiki installation outside all supplied roots for the managed
 replacement dry run. Select its installed skill version with `--release`.
-Skip repositories with configured Git clean or process filters. A current
+Skip repositories with local or worktree Git clean or process filters. A current
 baseline with no runtime changes needs no notification. Unavailable session
 evidence leaves the upgrade preview intact. The CLI
 never sends messages. Exported `propagate` accepts a qualified adapter's

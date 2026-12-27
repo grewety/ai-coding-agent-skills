@@ -48,8 +48,11 @@ function git(root, args) {
 function clean(root) {
   const top = git(root, ["rev-parse", "--show-toplevel"]);
   if (top.error || top.status !== 0 || !samePath(realpathSync.native(path.resolve(top.stdout.trimEnd())), root)) return false;
-  const filters = git(root, ["config", "--get-regexp", "^filter\\..*\\.(clean|process)$"]);
-  if (filters.error || filters.status !== 1 || filters.stderr) return false;
+  const filters = git(root, ["config", "--show-scope", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$"]);
+  if (filters.error || ![0, 1].includes(filters.status) || filters.stderr) return false;
+  // With --null and --name-only Git emits alternating scope and key fields.
+  const fields = filters.stdout.split("\0");
+  if (fields.some((field, i) => i % 2 === 0 && (field === "local" || field === "worktree"))) return false;
   const status = git(root, ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"]);
   return !status.error && status.status === 0 && !status.stdout && !status.stderr;
 }
@@ -146,6 +149,9 @@ function indexBriefs(root, project, recordsRoot) {
       }
       check(name.endsWith(".md"), "Unexpected lane entry");
       const data = header(file);
+      for (const key of ["title", "friction_id", "friction_hash"]) {
+        if (data[key] === null) delete data[key];
+      }
       const id = name.slice(0, -3);
       check(data.change_id === id && data.project === project && data.lane === lane &&
         suffix.test(id) && id.replace(suffix, "") === data.slug && !ids.has(id), "Invalid brief identity");
@@ -312,10 +318,15 @@ export function propagate({ roots, wikiCli, release, readSessions }) {
       }
     }
   }
-  for (const root of [...targets].sort()) {
+  const seen = new Set();
+  for (const target of [...targets].sort()) {
+    let root;
     let reason = "unsafe_path";
     try {
-      directory(root);
+      root = realpathSync.native(directory(target));
+      const key = process.platform === "win32" ? root.toLowerCase() : root;
+      if (seen.has(key)) continue;
+      seen.add(key);
       reason = "checkout_unverified";
       check(clean(root));
       const head = revision(root);

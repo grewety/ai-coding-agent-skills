@@ -15,6 +15,12 @@ const train = () => import(new URL("release-train-supervisor/scripts/wave-train.
 const cli = fileURLToPath(new URL("release-train-supervisor/scripts/feedback-loop.mjs", skills));
 const wikiCli = fileURLToPath(new URL("wiki-delivery-sync/scripts/wiki.mjs", skills));
 const json = (file, value) => writeFileSync(file, JSON.stringify(value));
+function withGlobalLfs(home, args) {
+  writeFileSync(path.join(home, ".gitconfig"), '[filter "lfs"]\n  clean = git-lfs clean -- %f\n  process = git-lfs filter-process\n');
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: home };
+  return JSON.parse(run(process.execPath, [cli, ...args], { env }));
+}
+
 function save(root) {
   gitIn(root, "add", ".");
   commitFixture(root);
@@ -128,7 +134,14 @@ test("feedback accepts packaged briefs, indexes every lane and distinguishes cla
   assert.deepEqual(report.candidates, [{ project, lane: "later", slug: "another", title: "Pin note" }]);
   assert.deepEqual(report.reports.map(item => item.lane ?? item.status), ["candidate", "invalid", "later", "now", "invalid"]);
   assert.ok(report.reports.every(item => item.reason && /^[a-f0-9]{64}$/.test(item.note_sha256)));
+  const args = ["intake", "--records-root", recordsRoot, "--project", project, "--hub", hub];
+  assert.deepEqual(withGlobalLfs(recordsRoot, args), report);
+  const indexed = path.join(base, "briefs", "now", exampleId + ".md");
+  writeFileSync(indexed, decorate(template.replace("type: brief", "type: brief\ntitle: null\nfriction_id: null\nfriction_hash: null")));
+  save(hub);
+  assert.deepEqual(intake(input), report);
   gitIn(hub, "config", "filter.fixture.clean", "false");
+  assert.equal(withGlobalLfs(recordsRoot, args).reason, "checkout_unverified");
   assert.equal(intake(input).reason, "checkout_unverified");
   gitIn(hub, "config", "--unset", "filter.fixture.clean");
   writeFileSync(profile, "---\nproject: sample-widget\nowners:\n- maintainer\n---\n");
@@ -330,12 +343,18 @@ test("feedback propagation previews only clean managed wikis and withholds unsaf
   const baseline = path.join(hub, "_meta", "baseline", "1.json");
   const original = JSON.parse(readFileSync(baseline, "utf8"));
   const input = { roots: [root, hub], wikiCli, release: "v" + original.skill_version, readSessions: () => [session] };
+  if (process.platform === "win32") input.roots.push(root.toUpperCase());
   const previews = () => propagate(input).filter(result => result.status === "preview");
   symlinkSync(hub, path.join(root, "link-delivery-wiki"), "junction");
   if (process.platform !== "win32") mkdirSync(path.join(root, "invalid:entry-delivery-wiki"));
   const current = previews();
   assert.equal(current.length, 1);
   assert.equal(current[0].notification, undefined);
+  const args = ["propagate", "--root", hub, "--wiki-cli", wikiCli, "--release", input.release];
+  assert.equal(withGlobalLfs(root, args)[0].status, "preview");
+  gitIn(hub, "config", "--local", "filter.lfs.process", "false");
+  assert.equal(withGlobalLfs(root, args)[0].reason, "checkout_unverified");
+  gitIn(hub, "config", "--unset", "filter.lfs.process");
   assert.ok(propagate(input).some(item => item.reason === "unsafe_path" && !item.root));
   assert.ok(propagate({ ...input, release: "0.0.0" }).every(item => item.status === "skipped"));
   assert.throws(() => propagate({ ...input, wikiCli: path.join(hub, "scripts", "wiki.mjs") }));
