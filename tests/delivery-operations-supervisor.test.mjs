@@ -1188,7 +1188,7 @@ fixtureTest("Supervisor heartbeat wiring preserves authority and requires compar
   assert.match(handoff, /linked vault worktree, the handoff and the unnotified record may include a non-private worktree label or branch name/);
   assert.match(handoff, /Never include machine-local absolute paths or usernames/);
   assert.match(handoff, /hc get <handle> --json.*one concise `hc send`.*newly created vault-relative brief paths.*wiki-check --strict.*uncommitted, awaiting upstream custody/);
-  assert.match(handoff, /without polling.*unauthorized, offline, rotating, ambiguous or uncertain.*record unnotified paths, the reason.*wave record.*Continue locally without retrying/);
+  assert.match(handoff, /without polling.*unauthorized, offline, rotating, ambiguous or uncertain.*record unnotified paths, the reason and the same uncommitted custody status in the wave record.*Continue locally without retrying/);
 
   assert.match(loop, /\(baseline - target\) \/ baseline/);
   assert.match(loop, /meets the declared target and introduces no regressions/);
