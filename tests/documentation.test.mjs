@@ -740,6 +740,12 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     }
   }
   const guide = await readFile(new URL("docs/delivery-operations.md", root), "utf8");
+  assert.match(guide, /^For shared projects, `brief-new` requires a roster owner and admits only Later, Parked or Contributed\./m);
+  assert.match(guide, /^   Create a brief only in Later, Parked or Contributed\./m);
+  assert.match(guide, /^   Promotion to Now or Next enforces configured project review gates and intake admission checks\./m);
+  assert.match(guide, /^On `brief-new`, the manual origin, reference and evidence options apply only to Later or Parked\.$/m);
+  assert.match(guide, /^You cannot combine them with Contributed or any outbound submission field\s+\(`--upstream-pr`, `--contributed-date` or `--contributed-commit`\)\./m);
+  assert.match(wikiSkill, /^4\. Create a new brief in Later, Parked or Contributed as `briefs\/<lane>\/<change_id>\.md`/m);
   const waveTrain = await readFile(new URL("skills/delivery-operations/release-train-supervisor/references/wave-train.md", root), "utf8");
   for (const source of [guide, waveTrain]) {
     assert.match(source, /dirty-or-unverified-wiki-checkout/);
@@ -763,7 +769,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.49\.9/);
+      assert.match(source, /1\.49\.10/);
       assert.match(source, /Supervisor is 1\.31\.5/);
     }
   }

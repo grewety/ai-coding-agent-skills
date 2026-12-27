@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.39.9
+version: 1.39.10
 ---
 
 # Maintain a Markdown delivery wiki
@@ -110,9 +110,10 @@ For `merge_authority: external`, verify `upstream_repository` and the target bra
    ```
 
    Require success and JSON `ok: true`. Validate the slug and full returned name, and check the returned path and branch against the same full name. A new full name has a lowercase kebab-case slug starting with a letter, excluding `archive`, up to 173 characters, followed by `-[0-7][0-9a-hjkmnp-tv-z]{25}` in lowercase Crockford base32. Retain that result in the authorized local operation record before any mutation. Hold the writer through collision checks and writes. If the result or write is uncertain, inspect the intended path, native inventory and retained operation before retrying; never mint again to repair an interrupted intake. Escalate if that identity cannot be established.
-4. Create a new brief in Later or Parked as `briefs/<lane>/<change_id>.md` exclusively from the
-   [Change Brief](templates/change-brief.md). Set the exact `slug`, `change_id`,
-   selected `lane`, rostered `owner:`, `status`, `stage`, `github_issue: null`, `prs: []`,
+4. Create a new brief in Later, Parked or Contributed as `briefs/<lane>/<change_id>.md` exclusively from the
+   [Change Brief](templates/change-brief.md). Contributed requires [submission evidence](references/closeout.md#external-contributions)
+   under external merge authority. For shared projects, set a rostered `owner:`.
+   Set the exact `slug`, `change_id`, selected `lane`, `status`, `stage`, `github_issue: null`, `prs: []`,
    `next_action`, `worktree_head` and `updated` UTC date. Record the requested
    outcome, acceptance, exclusions and dependencies in the brief body. Read
    back filename, metadata and placement after creation and after any move.
