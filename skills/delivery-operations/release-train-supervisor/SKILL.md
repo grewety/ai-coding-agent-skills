@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.31.12
+version: 1.31.13
 ---
 
 # Supervise a release train
@@ -171,6 +171,7 @@ Apply the [zero-confirmation default](references/self-improvement-loop.md#zero-c
 within existing grants. Use the [stop and handover procedure](references/cli-efficiency.md#stop-and-record)
 and [Decision Card](templates/decision-card.md) at governance boundaries.
 Retain pending phases and verify terminal completion before retiring timers.
+Within an applicable `finish` or bounded `wave-train` grant, [reply to and resolve verified PR review threads](references/wave-train.md#pr-review-threads) without extra confirmation.
 
 ## 6. Close and continue a wave
 

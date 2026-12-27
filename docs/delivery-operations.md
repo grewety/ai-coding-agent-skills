@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.18, wiki sync
-  is 1.39.14, and Supervisor is 1.31.12. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.19, wiki sync
+  is 1.39.14, and Supervisor is 1.31.13. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1157,6 +1157,12 @@ Only with separate pruning authority run `node scripts/wiki.mjs issue-intake --p
 - Wiki doctor keeps Git and GitHub checks local by default, including baseline inspection in partial clones. Bound checkout verification compares native canonical roots after refusing links in both the supplied and Git-reported paths.
 
 ## Wave authorization and retrospective
+
+Within an applicable finish or bounded Wave-Train grant, follow the
+[PR review thread procedure](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#pr-review-threads)
+for evidence-backed replies, resolution and Decision Card stops. At closeout,
+compare hosted job, shard and step durations in Q1 and turn recurring delays
+into CI-speedup briefs with measurable targets and coverage safeguards.
 
 Follow the [wave closeout gate](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate)
 on every train wave, including the final one. Retain all seven answers,

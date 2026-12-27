@@ -492,6 +492,26 @@ same checkout and records options. The operator ID is caller-asserted audit
 attribution. The CLI performs no cryptographic authentication of that identity.
 The operator must hold separate recovery authority.
 
+## PR review threads
+
+An active `finish` grant or bounded `wave-train` grant covering the PR and
+phase authorizes the Driver to reply to review comments and resolve verified
+threads without extra confirmation. Respect narrower restrictions. Verify
+repository, PR, current head, thread and remaining grant before each write.
+
+Post a disposition citing the verified fix and passing regression check,
+unchanged baseline with matching base evidence, documented style-only or
+out-of-scope nit, or archived artifact with its immutable history and current
+source. Confirm the reply before resolving that thread. After an uncertain
+write, read back replies and resolution state before any authorized retry.
+
+Leave contested threads open. Escalate a genuine unfixed blocker, goal,
+scope or invariant drift, or an ambiguous security or CI false-positive
+judgment via a numbered Decision Card. Hold on missing proof, changed head,
+expired grants or uncertain custody. Recheck the live head and require
+`unresolvedThreads: 0` and `mergeStateStatus: CLEAN` before advancing.
+Preserve required checks, independent review and protected merge authority.
+
 ## Ordered publication and batched closure
 
 For adopters using portfolio integration, apply the
