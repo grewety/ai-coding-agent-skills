@@ -196,7 +196,7 @@ export function recordExtension({ directory, recordsRoot = directory, grant, cha
     if (inbox) validateCredit(entry);
     if (previous) {
       requireValid(bytes(entry).equals(bytes(previous)), "Conflicting extension replay");
-      return { applied: false, receipt: receipt(directory, entries), max_waves: state.max_waves, deadline: state.deadline };
+      return { applied: false, replayed: true, receipt: receipt(directory, entries), max_waves: state.max_waves, deadline: state.deadline };
     }
     if (inbox) {
       requireValid(typeof auth.friction_key === "string" && !entries.some(row => row.friction_key === auth.friction_key),

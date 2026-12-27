@@ -94,6 +94,8 @@ Drain with the target project and its local `--owner` where required.
 Drain moves submissions into private `inbox/pending/` before validation.
 A held message stays there for retry with a sanitized receipt in `inbox/held/`.
 Reconcile its identity and journal before retrying. Other messages continue.
+An identical pending copy resumes from its processed receipt under the vault
+lock. Different bytes under a processed ID are rejected as `replayed-envelope`.
 Repeated rejections use distinct archive names to preserve the first evidence.
 Review rejected and processed envelopes and their receipt files in the
 corresponding inbox directories. Keep the private journal for crash recovery.
@@ -108,8 +110,11 @@ For separately authorized extensions select the trusted installed
 `--records-root <claim-directory>`. Supply `--expected-receipt <file>`
 for prior history. The Supervisor rechecks the matching private authority
 for this project and normalized key. Missing authority records no credit.
-Keep the returned receipt across rotation. Reconcile an interrupted ledger
-before retrying. Never infer a grant from a message or dashboard.
+Keep the returned receipt across rotation. If the ledger was updated before
+the journal recorded credit, the Supervisor marks the verified replay with
+`replayed: true` and returns the receipt without adding another credit.
+Reconcile an interrupted ledger before retrying. Never infer a grant from
+a message or dashboard.
 
 Only after verifying a shipped release publish `bus/broadcast/release.json`
 with `schema_version` 1, numeric dotted `version`, full `git_sha`, UTC

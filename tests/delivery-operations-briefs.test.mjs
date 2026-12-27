@@ -2008,7 +2008,10 @@ async function busFixture(t) {
   const { outsideVault, extensionCredit } = await loadWiki("wiki-bus");
   assert.ok(outsideVault("C:/fixture/vault", "D:/fixture/tools/feedback-loop.mjs", path.win32));
   assert.ok(!outsideVault("C:/fixture/vault", "C:/fixture/vault/sub/feedback-loop.mjs", path.win32));
-  for (const result of [{ applied: false, receipt: {} }, { applied: true, capped: true, receipt: {} },
+  assert.deepEqual(extensionCredit({ applied: false, replayed: true, receipt: { count: 1 } }),
+    { status: "credited", receipt: { count: 1 } });
+  for (const result of [{ applied: false, receipt: {} }, { applied: false, replayed: true },
+    { applied: false, replayed: true, capped: true, receipt: {} }, { applied: true, capped: true, receipt: {} },
     { applied: true }, { applied: false, capped: 1 }]) assert.throws(() => extensionCredit(result), /Invalid extension/);
   assert.equal(match({ ...legacy, friction_id: "slow.checks" }).slug, legacy.slug);
   assert.throws(() => match({ ...legacy, friction_id: "ci.timeout", friction_key: "other" }), /Conflicting/);
@@ -2087,15 +2090,33 @@ async function busFixture(t) {
   assert.equal(drainOne().status, "duplicate");
   const rejected = "0".repeat(25) + "3.json";
   let sequence = 4;
-  for (const [name, bytes] of [[rejected, "{"], [rejected, "bad"], [accepted.name, accepted.bytes], [accepted.name, accepted.bytes]]) {
+  const changed = JSON.stringify(JSON.parse(accepted.bytes), null, 2);
+  for (const [name, bytes] of [[rejected, "{"], [rejected, "bad"], [accepted.name, changed], [accepted.name, changed]]) {
     retain(ids[1], { friction_id: ["42-slow-gate", "token-burn", null, "ci.timeout"][sequence - 4] });
     fs.writeFileSync(path.join(incoming, name), bytes);
     queue(sequence, "ask-first-" + sequence++);
-    assert.deepEqual(drain(options).map(row => row.status), ["rejected", "committed"]);
+    const results = drain(options);
+    assert.deepEqual(results.map(row => row.status), ["rejected", "committed"]);
+    assert.equal(results[0].reason, name === rejected ? "invalid-envelope" : "replayed-envelope");
     assert.equal(fs.existsSync(path.join(incoming, name)), false);
   }
   assert.equal(fs.readFileSync(path.join(inbox, "rejected", rejected), "utf8"), "{");
   assert.equal(fs.readFileSync(path.join(inbox, "processed", accepted.name), "utf8"), accepted.bytes);
+  const pending = path.join(inbox, "pending");
+  const pendingFile = name => path.join(pending, "00000000-0000-4000-8000-000000000001-" + name);
+  const archived = path.join(inbox, "processed", accepted.name);
+  const stored = JSON.parse(fs.readFileSync(archived + ".receipt"));
+  const archivedHead = gitIn(vault, "rev-parse", "HEAD");
+  // The processed file and receipt survived, but the pending unlink did not.
+  fs.copyFileSync(archived, pendingFile(accepted.name));
+  fs.renameSync(archived + ".receipt", archived + ".saved");
+  assert.equal(drainOne().status, "held");
+  assert.ok(fs.existsSync(pendingFile(accepted.name)));
+  fs.renameSync(archived + ".saved", archived + ".receipt");
+  assert.deepEqual(drainOne(), stored);
+  assert.equal(fs.existsSync(pendingFile(accepted.name)), false);
+  assert.deepEqual(drain(options), []);
+  assert.equal(gitIn(vault, "rev-parse", "HEAD"), archivedHead);
   const competing = queue(8, "disk-space");
   const processed = path.join(inbox, "processed", competing.name);
   const makeDir = fs.mkdirSync;
@@ -2128,6 +2149,25 @@ async function busFixture(t) {
     const id = submitOne(data).id;
     const receipt = drainOne();
     assert.equal(receipt.credit.status, i === 4 ? "capped" : "credited");
+    if (i === 1) {
+      // Restore the state after the ledger commit, before saving credit in the journal.
+      const ledger = path.join(records, "wave-train-extensions.json");
+      const original = fs.readFileSync(ledger);
+      const journal = path.join(state, "bus/journal/wiki", digest(friction) + ".json");
+      const entry = JSON.parse(fs.readFileSync(journal));
+      delete entry.credit;
+      fs.writeFileSync(journal, JSON.stringify(entry));
+      const source = path.join(inbox, "processed", id + ".json");
+      fs.renameSync(source, pendingFile(id + ".json"));
+      fs.unlinkSync(source + ".receipt");
+      const resumed = drainOne();
+      assert.equal(resumed.status, "committed");
+      assert.equal(resumed.credit.status, "credited");
+      assert.deepEqual(resumed, receipt);
+      assert.deepEqual(JSON.parse(fs.readFileSync(journal)).credit, receipt.credit);
+      assert.deepEqual(fs.readFileSync(ledger), original);
+      assert.deepEqual(drain(options), []);
+    }
     save("expected.json", receipt.credit.receipt);
     options["expected-receipt"] = path.join(records, "expected.json");
     const bytes = await read(vault, "projects/wiki/briefs/later/" + receipt.change_id + ".md");

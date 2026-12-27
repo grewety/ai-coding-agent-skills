@@ -180,6 +180,7 @@ test("feedback CLI concurrent writers charge one authorized request once", async
   assert.equal(accepted.length, 1);
   const replay = JSON.parse((await launch()).stdout);
   assert.equal(replay.applied, false);
+  assert.equal(replay.replayed, true);
   assert.equal(replay.max_waves, 3);
   assert.equal(replay.deadline, grant.issued_at_ms + 2 * 3600000);
   const pin = path.join(directory, "retained.json");

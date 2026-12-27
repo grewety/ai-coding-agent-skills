@@ -132,9 +132,11 @@ export function outsideVault(root, cli, paths = path) {
 }
 
 export function extensionCredit(result) {
-  check(typeof result?.applied === "boolean" &&
-    (result.applied ? !result.capped && Boolean(result.receipt) : result.capped === true), "Invalid extension response");
-  return { status: result.applied ? "credited" : "capped", receipt: result.receipt };
+  const applied = result?.applied === true && !result.replayed;
+  const replayed = result?.applied === false && result.replayed === true;
+  const capped = result?.applied === false && result.capped === true && !result.replayed;
+  check(capped || ((applied || replayed) && !result.capped && Boolean(result.receipt)), "Invalid extension response");
+  return { status: capped ? "capped" : "credited", receipt: result.receipt };
 }
 
 function extension(options, changeId, friction) {
@@ -216,6 +218,13 @@ function accept(options, item, journal) {
   return { status: "committed", ...entry };
 }
 
+function retirePending(source, destination, snapshot) {
+  syncDirectory(destination);
+  check(snapshot.equals(readBytes(source, 32768)), "Envelope changed");
+  unlinkSync(source);
+  syncDirectory(path.dirname(source));
+}
+
 function finish(source, destination, name, result, snapshot) {
   let target = path.join(destination, name);
   if (result.status === "rejected" && (exists(target) || exists(target + ".receipt"))) {
@@ -227,15 +236,13 @@ function finish(source, destination, name, result, snapshot) {
   syncDirectory(destination);
   if (snapshot) {
     publishBytes(target, snapshot);
-    syncDirectory(destination);
-    check(snapshot.equals(readBytes(source, 32768)), "Envelope changed");
-    unlinkSync(source);
+    retirePending(source, destination, snapshot);
   } else {
     check(!exists(target));
     renameSync(source, target);
     syncDirectory(destination);
+    syncDirectory(path.dirname(source));
   }
-  syncDirectory(path.dirname(source));
   return result;
 }
 
@@ -286,16 +293,15 @@ export function drain(options) {
       syncDirectory(held);
       return result;
     };
-    const reject = () => {
+    const reject = (reason = "invalid-envelope") => {
       const info = lstatSync(file, { throwIfNoEntry: false });
       if (!info) return;
       if (!info.isFile() || info.nlink !== 1) return hold();
-      try { return finish(file, rejected, name, { status: "rejected", reason: "invalid-envelope" }); }
+      try { return finish(file, rejected, name, { status: "rejected", reason }); }
       catch { if (exists(file)) return hold(); }
     };
     let snapshot;
     try {
-      check(!exists(archived));
       snapshot = readBytes(file, 32768);
       verified(snapshot, name);
     } catch {
@@ -305,11 +311,20 @@ export function drain(options) {
     }
     const result = withVaultLock(root, () => {
       if (!exists(file)) return;
-      if (exists(archived)) return reject();
       requireClean(root);
       try {
         check(snapshot.equals(readBytes(file, 32768)), "Envelope changed");
-        const receipt = accept(options, verified(snapshot, name), journal);
+        const item = verified(snapshot, name);
+        if (exists(archived)) {
+          if (!snapshot.equals(readBytes(archived, 32768))) return reject("replayed-envelope");
+          const stored = load(archived + ".receipt");
+          check(stored && validChangeId(stored.change_id) && (stored.status === "duplicate" ||
+            (stored.status === "committed" && stored.id === item.id && stored.payload_sha256 === item.payload_sha256)),
+          "Missing or conflicting processed receipt");
+          retirePending(file, processed, snapshot);
+          return stored;
+        }
+        const receipt = accept(options, item, journal);
         return finish(file, processed, name, receipt, snapshot);
       } catch {
         requireClean(root);
