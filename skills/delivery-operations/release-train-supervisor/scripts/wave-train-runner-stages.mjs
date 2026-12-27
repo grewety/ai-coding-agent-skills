@@ -213,12 +213,15 @@ async function stage(ctx, name, inputs = {}) {
   let rejected = false;
   try {
     for (const job of jobs) {
-      const pending = new Set(job.parallel ?? [job]);
+      const members = job.parallel ?? [job];
+      const jobIds = new Set(members.map(step => step.id));
+      const pending = new Set(members);
       while (pending.size || active.size) {
         signal.throwIfAborted();
         for (const step of pending) {
           if (active.size >= limit) break;
-          if (!terminalRecap && !step.depends_on.every(id => Object.hasOwn(outputs, id))) continue;
+          if (!step.depends_on.every(id => Object.hasOwn(outputs, id) ||
+            (terminalRecap && !jobIds.has(id)))) continue;
           pending.delete(step);
           const dependencies = Object.fromEntries(step.depends_on.map(id => [id, outputs[id] ?? { missing: true }]));
           const gate = step.role === "gate";

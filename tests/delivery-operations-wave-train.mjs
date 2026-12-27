@@ -1541,6 +1541,42 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       });
     }
 
+    await t.test("terminal recap waits for parallel peers and marks only absent external inputs", async () => {
+      // The public schema allows one recap step. Exercise scheduling directly with a synthetic group.
+      const { driveWave } = await load("wave-train-runner-stages");
+      const graph = structuredClone(pipeline);
+      const first = step("first", "recap", "claude");
+      const dependent = step("dependent", "recap", "claude", ["first", "primary"]);
+      dependent.prompt = "{{inputs}}";
+      graph.stages.find(stage => stage.name === "recap").steps = [{ parallel: [dependent, first] }];
+      const folder = privateFixtureDirectory(await scratch(t));
+      await write(folder, "verification.json", '{"shipped_change_ids":[]}');
+      const prompts = new Map();
+      const order = [];
+      const state = { stage: "RECAP", round: 1, change: change(), terminalReason: "driver failed" };
+      const output = { seven_questions: answers, spec_drift: "No shipments.", quirks: [] };
+      const context = {
+        state, folder, root, grant, pipeline: graph, signal: new AbortController().signal,
+        read: () => ({ shipments: [] }), check: () => ({}), save: fields => Object.assign(state, fields),
+        put: (name, value) => prompts.set(name, value.prompt),
+        effect: (name, run) => run({ id: name }),
+        action() { throw new Error("Reached retrospective evidence"); },
+        host: { ...host, runtime: job => ({ invoke() {
+          order.push(job.id);
+          return { ok: true, exitCode: 0, output: JSON.stringify(output) };
+        } }) },
+      };
+      await assert.rejects(driveWave(context), /Reached retrospective evidence/);
+      assert.deepEqual(order, ["first", "dependent"]);
+      const prompt = prompts.get("round-1-dependent-invoke-prompt.json");
+      const inputs = JSON.parse(prompt.split("\n")[0]);
+      assert.deepEqual(inputs.dependencies, { first: output, primary: { missing: true } });
+
+      first.depends_on = ["dependent"];
+      await assert.rejects(driveWave(context), /Unresolved stage dependency/);
+      assert.deepEqual(order, ["first", "dependent"]);
+    });
+
     await t.test("terminal recap excludes the previous rejection when the correction gate fails", async () => {
       const { site, runSite, readState } = await scenario("round-evidence");
       const reviewing = Promise.withResolvers();
