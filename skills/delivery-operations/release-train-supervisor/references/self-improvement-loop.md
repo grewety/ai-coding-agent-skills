@@ -48,6 +48,13 @@ briefs or rules, and retain governance items for a human decision.
 
 ## Relay framework findings
 
+For every train recap, automatically record the disposition in the
+[wave closeout gate](wave-train.md#wave-closeout-gate). Distinguish no eligible
+findings, duplicates, held actions with reasons, validated intake and
+notification outcome. Count each finding once across resumed closeout.
+Reconcile retained intake and send evidence before acting again. Never
+resend an uncertain notification.
+
 After the mandatory retrospective and retained Wave-Train recap, classify
 each finding independently. Keep project-local settings and uncertain cases
 local. A generic framework defect that reproduces across projects may qualify

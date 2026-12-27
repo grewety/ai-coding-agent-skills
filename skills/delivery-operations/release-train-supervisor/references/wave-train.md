@@ -145,8 +145,77 @@ pause, time, signature, receipt and claim conditions at startup.
    and retain the structured advisory result. Verify its project, recommendation
    and live inputs before binding it to the private train handover. Recheck grant,
    pause, safety and separate phase authority before the exclusive claim and
-   again before dispatch. Follow the claim, recap and rotation steps below for
-   the initial wave and any successors. A plain Supervisor resume stays manual.
+   again before dispatch. Give the [capability report](#capability-report) and
+   follow the [wave closeout gate](#wave-closeout-gate) on every iteration.
+   A plain Supervisor resume stays manual.
+
+## Capability report
+
+At startup and clean halt report the effective settings from live checks.
+The short CLI validates request bounds. Preflight grants no authority.
+Neither establishes relay permission. For example, a train with intake
+permission alone can start with this report.
+
+```text
+continuous: on
+auto_recap: on
+upstream_feedback_relay: held (missing notification grant)
+intake: on
+notification: held (missing notification grant)
+```
+
+Show `continuous: off` when continuation stops and name the reason. Keep
+`auto_recap: on` for the final wave and report retained, incomplete with the
+evidence gap, or no wave started. Include remaining bounds and the last
+wave's private recap reference and relay outcome when available.
+
+For example, a clean stop after two waves could read as follows.
+
+```text
+continuous: off (empty queue, 1 wave and 2 hours remaining)
+auto_recap: on (wave 2 retained, drift coverage complete)
+upstream_feedback_relay: on
+intake: on (1 duplicate, 1 new Later brief validated)
+notification: on (1 pointer sent)
+```
+
+Show `upstream_feedback_relay: on` only with a verified binding, both grants
+and a unique verified live destination. Otherwise name each hold, such as
+missing `skills_project_key`, missing Later intake grant or ambiguous hub
+Supervisor. Report intake and notification independently. Do not probe a
+destination without authority or print private values. Recheck before each
+action. Auto-promotion controls local improvements only.
+
+## Wave closeout gate
+
+Run this checklist automatically after every wave, including the final wave,
+even on pause or exhaustion. Respect stops immediately. Preserve only evidence
+allowed under remaining authority and record any blocked step.
+
+1. Reconcile settlement and closed verification evidence. Run the Friction
+   Miner with a read-only `wave-recap` preview and the linked friction log.
+   Supply verified `shipped_change_ids` (empty array for no shipments).
+   Follow the [spec drift audit](self-improvement-loop.md#spec-drift-audit)
+   through findings readback against shipped scope and integrated revisions.
+   Retain the seven answers, evidence and drift status together in approved
+   private records. Wiki writes require separate authority and explicit flags.
+   If required coverage or retention is incomplete, record the gap and halt.
+2. Record a relay disposition for the wave. Reaching `max_waves` blocks only
+   the successor claim. Complete the closing wave's mandatory `wave-recap`
+   and any eligible relay. Recheck authority and budgets before each external
+   action. An active pause, revocation, expiry or governance stop halts further
+   external actions. Retain the hold reason. Otherwise apply the [binding and grants](#upstream-framework-feedback)
+   automatically to eligible findings. A missing relay permission alone
+   leaves local continuation available.
+3. Recheck [stop conditions](#grant-and-stop-conditions) and pending Decision
+   Cards. When clear, refresh `wave-plan --project <name> --emit-handover`.
+   Halt on an empty queue, blocked recommendation or uncertain custody.
+   Never infer eligibility from queue length. Report the reason and do not
+   claim another wave on any stop.
+4. For eligible work, [claim once and dispatch](#claim-one-wave-before-dispatch)
+   without another invocation. Rotate to a qualified fresh Supervisor,
+   prove startup and carry forward the same grant, counts and deadline.
+   Repeat from live reconciliation. Never repeat an uncertain launch.
 
 ## Grant and stop conditions
 
@@ -163,13 +232,9 @@ the exact path in existing grants. The pause entry's presence, including
 an unexpected file type, pauses continuation. Check operator revocation
 independently. Removing a pause file still requires fresh readback of authority.
 
-At wave exit run the Friction Miner with `wave-recap` over the retained closed
-wave verification record and linked friction log. Complete the
-[spec drift audit](self-improvement-loop.md#spec-drift-audit) before retaining
-the recap or claiming a successor. Check coverage against shipped IDs and the
-integrated head. No reviewer budget means incomplete coverage. Keep the recap in approved
-records, or use explicit wiki write authority for the recap and Later briefs.
-Record the reason and halt on an absent, invalid, revoked, expired, exhausted or
+Require the [wave closeout gate](#wave-closeout-gate) before any successor.
+No reviewer budget for required drift checks means incomplete coverage.
+Record the reason and halt continuation on an absent, invalid, revoked, expired, exhausted or
 paused grant, goal/scope/invariant drift, CI failure, or a security finding.
 Halt on missing or contradictory evidence required for safe continuation.
 An unavailable friction log is evidence of missing measurement. Required live
@@ -189,7 +254,8 @@ safety checks still need their own evidence.
 
 ## Upstream framework feedback
 
-Relay is off by default. Only use a complete binding in the current vault's
+At closeout automatically relay eligible framework findings under verified
+opt-in. Without it, hold the external actions. Only use a complete binding in the current vault's
 gitignored and untracked `_meta/local.md`. Keep actual values private.
 
 ```markdown
