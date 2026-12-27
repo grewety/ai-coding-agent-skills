@@ -302,7 +302,7 @@ function checkNote(condition) {
 
 function safeValue(value) {
   checkNote(typeof value === "string" && value.trim() && value.isWellFormed());
-  const localPath = /\\|(?:^|[^\w.-])\/|(?:^|\s)\.{1,2}\/|\b[a-z]:\/|\$HOME|%USERPROFILE%|\/(?:home|Users|root|mnt|tmp)\//i;
+  const localPath = /\\|(?:^|[^\w.-])\/|(?:^|\s)-[a-z]+\/|(?:^|\s)\.{1,2}\/|\b[a-z]:\/|\$HOME|%USERPROFILE%|\/(?:home|Users|root|mnt|tmp|var|opt|usr|etc|private|Volumes|srv)\//i;
   const credential = /(?:(?<![a-z0-9])sk-|gh[pousr]_|github_pat_|AKIA|xox[baprs]-|AIza)[\w-]{8,}/i;
   const assignment = /bearer\s+|PRIVATE KEY|(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|cookie|authorization)[\w-]*["']?\s*[:=]/i;
   checkNote(!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value) &&

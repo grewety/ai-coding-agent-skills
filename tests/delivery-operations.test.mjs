@@ -549,7 +549,9 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
     });
     await t.test("compiler flags cannot hide host paths and source paths remain usable", () => {
       const append = summary => appendRetroNotes(recordsRoot, wave, [{ ...entry, category: "Q1", summary }]);
-      assert.throws(() => append("-I/home/example/include"), /unsafe/);
+      for (const value of ["-I/home/example/include", "-I/var/folders/ab/include", "-L/opt/example/lib", "-I/private/var/example"]) {
+        assert.throws(() => append(value), /unsafe/, value);
+      }
       assert.doesNotThrow(() => append("Check src/feature/index.mjs"));
     });
   });

@@ -25,7 +25,7 @@ async function releaseSource(directory, source = root) {
   if (sections.some((section) => section.split("\n", 1)[0] === tag)) return directory;
   const unreleased = sections.find((section) => section.startsWith("Unreleased\n"));
   const entry = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1117)"));
-  assert.match(entry ?? "", /1\.39\.15[\s\S]*1\.49\.19/u);
+  assert.match(entry ?? "", /1\.39\.15[\s\S]*1\.49\.20/u);
   // Exercise the future tagged release without changing the source changelog.
   await appendFile(file, `\n## ${tag}\n\n### Features\n\n### Fixes\n\n${entry}\n\n### Documentation\n\n### Operations and governance\n`);
   return directory;
