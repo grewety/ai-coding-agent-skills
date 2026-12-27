@@ -1148,6 +1148,48 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
 fixtureTest("Supervisor heartbeat wiring preserves authority and requires comparable ROI evidence", async () => {
   const reference = (name) => readFile(new URL(`release-train-supervisor/references/${name}.md`, skills), "utf8");
   const [loop, train] = await Promise.all([reference("self-improvement-loop"), reference("wave-train")]);
+  const section = (source, heading) => {
+    const body = source.split(`## ${heading}\n`)[1];
+    assert.ok(body, heading);
+    return body.split(/\n## (?!Upstream Framework Feedback Binding)/)[0].replace(/\s+/g, " ");
+  };
+  const skill = await readFile(new URL("release-train-supervisor/SKILL.md", skills), "utf8");
+  for (const route of ["wave-train.md#upstream-framework-feedback",
+    "self-improvement-loop.md#relay-framework-findings", "herdr.md#framework-feedback-handoff"]) {
+    assert.ok(skill.includes(`](references/${route})`), route);
+  }
+  const binding = section(train, "Upstream framework feedback");
+  for (const rule of ["off by default", "gitignored and untracked `_meta/local.md`",
+    "## Upstream Framework Feedback Binding (Private)", "skills_wiki_root:", "skills_project_key:",
+    "skills_herdr_match:", "skills_lane: later", "linked vault worktree"]) {
+    assert.ok(binding.includes(rule), rule);
+  }
+  assert.match(binding, /explicit Wave-Train grants separately for external Later intake and pane notification/);
+  assert.match(binding, /missing, incomplete, tracked, ambiguous or mismatched binding keeps the recap local/);
+  assert.match(binding, /Local wiki authority covers neither action/);
+  assert.match(binding, /set `skills_wiki_root` to an upstream-approved \[linked vault worktree\]/);
+  assert.match(binding, /Never override `dirty-or-unverified-wiki-checkout`/);
+  assert.match(binding, /write permission alone, leave new paths unnotified/);
+  assert.match(binding, /upstream Supervisor owns review, promotion and execution under its own grants/);
+
+  const relay = section(loop, "Relay framework findings");
+  assert.match(relay, /Keep project-local .*local\. A generic framework defect .*mixed recap/);
+  assert.match(relay, /Strip machine-local paths, usernames, secrets and private identifiers/);
+  assert.ok(relay.includes("briefs/{now,next,later,shipped}/` recursively and the current batch before each mint"));
+  assert.match(relay, /Compare slugs .*normalized friction IDs or hashes .*Skip on any matching key/);
+  assert.ok(relay.includes("wiki.mjs brief-new --project <skills_project_key> --lane later --root <skills_wiki_root>"));
+  assert.match(relay, /Never commit or push the external vault or edit upstream product code/);
+  assert.ok(relay.includes("node <skills_wiki_root>/scripts/wiki-check.mjs --strict --root <skills_wiki_root>"));
+  assert.match(relay, /intake or strict-check failure, withhold the handoff\. Record the failure.*unnotified .*local wave record.*Continue the local Wave-Train subject to existing local gates/);
+
+  const handoff = section(await reference("herdr"), "Framework feedback handoff");
+  assert.match(handoff, /hc ls --json.*skills_herdr_match.*Exclude finished panes.*unique live `sup-\*` Supervisor over Drivers/);
+  assert.match(handoff, /single live Driver explicitly covered by the grant.*Never hardcode/);
+  assert.match(handoff, /linked vault worktree, the handoff and the unnotified record may include a non-private worktree label or branch name/);
+  assert.match(handoff, /Never include machine-local absolute paths or usernames/);
+  assert.match(handoff, /hc get <handle> --json.*one concise `hc send`.*newly created vault-relative brief paths.*wiki-check --strict.*uncommitted, awaiting upstream custody/);
+  assert.match(handoff, /without polling.*unauthorized, offline, rotating, ambiguous or uncertain.*record unnotified paths, the reason.*wave record.*Continue locally without retrying/);
+
   assert.match(loop, /\(baseline - target\) \/ baseline/);
   assert.match(loop, /meets the declared target and introduces no regressions/);
   assert.match(loop, /revert or close the candidate under\s+applicable authority/);

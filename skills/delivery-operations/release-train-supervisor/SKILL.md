@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.31.4
+version: 1.31.5
 ---
 
 # Supervise a release train
@@ -175,6 +175,10 @@ under separate phase authority. Run the [mandatory seven-question retrospective]
 Run the [spec drift audit](references/self-improvement-loop.md#spec-drift-audit) on shipped capabilities.
 For a bounded train, retain the Friction Miner recap and recheck the grant,
 pause file and safety before [claiming and dispatching a successor](references/wave-train.md#claim-one-wave-before-dispatch).
+
+For optional upstream framework feedback, verify the [private binding and grants](references/wave-train.md#upstream-framework-feedback)
+before [relaying findings](references/self-improvement-loop.md#relay-framework-findings) or sending a
+[dynamic Herdr handoff](references/herdr.md#framework-feedback-handoff).
 
 For [rotating with Herdr Core](references/herdr.md#retire-supervisor-panes-on-rotation),
 launch the agent directly with `--outlive-parent`, carry the resolved space

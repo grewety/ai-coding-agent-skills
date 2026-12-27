@@ -171,8 +171,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.7, wiki sync
-  is 1.39.8, and Supervisor is 1.31.4. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.8, wiki sync
+  is 1.39.8, and Supervisor is 1.31.5. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1088,6 +1088,8 @@ Only with separate pruning authority run `node scripts/wiki.mjs issue-intake --p
 - Wiki doctor keeps Git and GitHub checks local by default, including baseline inspection in partial clones. Bound checkout verification compares native canonical roots after refusing links in both the supplied and Git-reported paths.
 
 ## Wave authorization and retrospective
+
+The optional [framework feedback relay](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#upstream-framework-feedback) requires a private binding and separate Wave-Train grants for upstream Later intake and Herdr notification. The upstream Supervisor reconciles uncommitted briefs. Optional relay failures leave local gates unchanged.
 
 - The optional read-only wiki wave planner recommends from next briefs and reports wiki later observations separately. Supervisor wave selection requires fresh evidence, explicit confirmation and each applicable phase grant before dispatch.
 - Portfolio planning uses private rolling budgets and failure records while preserving each repository's overlap checks. The optional Refinery serializes protected integration per Git origin and retains custody through exact integrated main CI verification.

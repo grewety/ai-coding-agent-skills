@@ -46,6 +46,44 @@ verified code fix handles it. Record the priorities and rule changes in the wave
 recap. Apply the existing wiki write and promotion authority when changing
 briefs or rules, and retain governance items for a human decision.
 
+## Relay framework findings
+
+After the mandatory retrospective and retained Wave-Train recap, classify
+each finding independently. Keep project-local settings and uncertain cases
+local. A generic framework defect that reproduces across projects may qualify
+even in a mixed recap. Verify the [private binding and intake grant](wave-train.md#upstream-framework-feedback)
+before accessing the destination. Strip machine-local paths, usernames,
+secrets and private identifiers before deriving a title, slug or evidence.
+Use a synthetic reproduction. Keep raw logs and private values out of
+tracked records, briefs and messages. Skip findings that cannot be sanitized.
+
+Under existing writer custody, check the bound project's
+`briefs/{now,next,later,shipped}/` recursively and the current batch before
+each mint. Compare slugs without their allocated ULID suffix and compare
+normalized friction IDs or hashes (trim, lowercase and collapse whitespace).
+Skip on any matching key, even after a move or rename. Defer on incomplete
+inventory. Pass each argument separately to the verified target CLI.
+
+```text
+node <skills_wiki_root>/scripts/wiki.mjs brief-new --project <skills_project_key> --lane later --root <skills_wiki_root> --slug <safe-slug> --title <safe-title>
+```
+
+Preserve the allocated identity. Include a safe stable friction key, impact,
+reproduction, acceptance and applicable scope in each new brief. Never commit
+or push the external vault or edit upstream product code. After any creation,
+including a partial batch, run the following check once.
+
+```text
+node <skills_wiki_root>/scripts/wiki-check.mjs --strict --root <skills_wiki_root>
+```
+
+On intake or strict-check failure, withhold the handoff. Record the failure,
+check result if available and any unnotified vault-relative paths as
+uncommitted and awaiting upstream custody in the local wave record.
+Reconcile uncertain writes before any later attempt. Continue the local
+Wave-Train subject to existing local gates. Only a successful nonempty batch
+qualifies for the [Herdr handoff](herdr.md#framework-feedback-handoff).
+
 ## Spec drift audit
 
 At wiki-backed closeout, including manual waves, put the verified full IDs

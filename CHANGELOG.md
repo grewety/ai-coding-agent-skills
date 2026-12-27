@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Relay sanitized framework findings to an authorized upstream Later backlog and notify a live Herdr pane without delaying local waves. This ships in `release-train-supervisor` 1.31.5 in `delivery-operations` 1.49.8 (#1076).
+
 - Include stage, PRs, next action and worktree head in new wiki briefs. Contributed briefs prompt operators to monitor upstream PR feedback. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.8 in `delivery-operations` 1.49.7 (#1075).
 
 - Check configured POSIX state and cache permissions before dispatch, document linked archive dependencies and allow 60 seconds by default for candidate metadata validation. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.7 with `release-train-supervisor` 1.31.4 in `delivery-operations` 1.49.6 (#1072).
