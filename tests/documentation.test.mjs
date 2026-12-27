@@ -71,7 +71,8 @@ test("Herdr Core operator guidance binds interactive launches and retirement to 
   for (const guide of [herdr, operations]) {
     const quiet = guide.split("## Quiet Driver launches")[1].split("\n## ")[0];
     for (const phrase of ["herdr-core-launch.mjs", 'hc run --bg --no-parent --no-notify --label "herdr.space=<space_id>"',
-      '--label "ovis.workspace=<name>"', 'labels["herdr.space"]']) assert.ok(quiet.includes(phrase), phrase);
+      '--label "ovis.workspace=<name>"', '--label "attempt=<uuid>"', "hc ls --json", "hc server status --json",
+      'labels["herdr.space"]']) assert.ok(quiet.includes(phrase), phrase);
   }
   for (const phrase of ["--adapter herdr-core", "--outlive-parent", "herdr.space", "ovis.workspace",
     "herdr.tab", "herdr.seen", "first_message.sent", "codex --no-daemon -c tui.notifications=false", "readOnly: true"]) {

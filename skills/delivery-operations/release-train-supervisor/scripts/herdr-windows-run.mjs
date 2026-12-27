@@ -156,6 +156,7 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
     const current = terminalBinding(observed, request, identify);
     need(!binding || Object.keys(current).every(key => current[key] === binding[key]), "Owned Herdr terminal was replaced");
     binding ??= current;
+    evidence.binding ??= binding;
     if (checkSpace) verifyCoreSpace(observed, placement);
     return observed;
   }
@@ -194,7 +195,6 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
       throw error;
     }
     inspect(request.name);
-    evidence.binding = binding;
     persist(evidence);
     await until(() => {
       const observed = inspect(binding.address);
@@ -222,7 +222,6 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
         try { observed = inspect(binding?.address ?? request.name, { checkSpace: false }); }
         catch (error) { if (!absent(error) || !binding && !launchRejected) throw error; }
         if (observed) {
-          evidence.binding = binding;
           let captureError;
           try { read(observed); persist(evidence); } catch (error) { captureError = error; }
           if (observed.state === "live") {

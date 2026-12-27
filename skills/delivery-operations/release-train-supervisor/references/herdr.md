@@ -8,13 +8,20 @@ Select `claude` or `agy` for those qualified interactive routes. This starts one
 background Driver and prints its verified address and space. It requires dispatch
 authority. Send the private brief only after confirming agent startup and custody.
 
-The helper reads `hc get "$HC_TERMINAL_ID" --json` and builds
-`hc run --bg --no-parent --no-notify --label "herdr.space=<space_id>"`.
-It adds `--label "ovis.workspace=<name>"` before `--` only for a matching verified
-caller space. Supply an authorized `--space <id>` before `--` to override placement.
-Without a verified space or valid override, stop before launch. Check
-`labels["herdr.space"]` with `hc get <handle> --json`. On mismatch, reconcile
-the handle without retrying or sending input.
+The helper accepts only the bare names `codex`, `claude` and `agy`. It rejects
+`HERDR_ENV=1` and checks `hc server status --json` before caller lookup and
+again before dispatch, even with an override. On Windows it resolves `hc.exe`
+from PATH outside the current worktree. It reads `hc get "$HC_TERMINAL_ID" --json`
+and builds `hc run --bg --no-parent --no-notify --label "herdr.space=<space_id>"`.
+It adds `--label "ovis.workspace=<name>"` only for a matching verified caller
+space and always adds `--label "attempt=<uuid>"` before `--`. Supply an
+authorized `--space <id>` before `--` to override placement. Without a verified
+space or valid override, stop before launch.
+
+If the launch is uncertain, find the reported `attempt=<uuid>` in
+`hc ls --json` and reconcile before retrying. Use `hc get <handle> --json`
+to confirm the live address, attempt and `labels["herdr.space"]`. A mismatch
+or `first_message.sent: false` blocks further input and automatic retries.
 
 The helper leaves the terminal running. The Windows lifecycle may remove a
 terminal only after proving ownership again and retaining its binding.

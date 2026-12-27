@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { lookupExecutable } from "./orca-driver-adapter.mjs";
 
 const terminalAddress = /^t[0-9a-z]+$/;
 
@@ -48,31 +51,72 @@ export function verifyCoreSpace(observed, placement) {
     "Owned Herdr terminal is outside the resolved space");
 }
 
-export function coreRunArgs(placement, launch, lifecycle) {
-  const identity = lifecycle ? ["--name", lifecycle.name, "--cwd", lifecycle.workspace.path] : [];
+export function coreRunArgs(placement, launch, { name, workspace, attempt }) {
   // The Windows lifecycle adds --json to every query before invoking Core.
-  const options = lifecycle ? ["--label", "attempt=" + lifecycle.attempt] : ["--json"];
+  const identity = workspace ? ["--name", name, "--cwd", workspace.path] : [];
   return ["run", "--bg", ...identity, "--no-parent", "--no-notify",
-    ...placement.labelArgs, ...options, "--", ...launch];
+    ...placement.labelArgs, "--label", "attempt=" + attempt, ...(workspace ? [] : ["--json"]), "--", ...launch];
 }
 
-function callCore(argv) {
-  return execFileSync(process.platform === "win32" ? "hc.exe" : "hc", argv, {
-    encoding: "utf8", timeout: 10000, maxBuffer: 1024 * 1024, windowsHide: true,
+export function windowsCoreExecutable(env, cwd, lookup = lookupExecutable) {
+  const resolved = lookup("hc.exe", env, "win32");
+  const relative = path.win32.relative(cwd, resolved);
+  need(path.win32.isAbsolute(resolved) && /\.exe$/i.test(resolved) &&
+    (path.win32.isAbsolute(relative) || relative.startsWith("..\\")),
+    "Expected an absolute native Windows Core executable outside the Driver worktree");
+  return resolved;
+}
+
+function coreClient(env) {
+  const executable = process.platform === "win32"
+    ? windowsCoreExecutable(env, realpathSync.native(process.cwd())) : "hc";
+  return argv => execFileSync(executable, argv, {
+    env, encoding: "utf8", timeout: 10000, maxBuffer: 1024 * 1024, windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
 }
 
+function coreIdentity(call) {
+  let status;
+  try {
+    status = JSON.parse(call(["server", "status", "--json"]));
+  } catch {
+    throw new Error("Cannot verify Core attachment");
+  }
+  const id = status?.core?.id;
+  const version = /^(\d+)\.(\d+)\.(\d+)$/.exec(status?.version);
+  need(!status?.error && typeof id === "string" && /^[0-9a-f]{32}$/i.test(id) && version &&
+    (+version[1] > 0 || +version[2] > 1 || (+version[2] === 1 && +version[3] >= 23)),
+    "Invalid or unsupported Core attachment");
+  return id;
+}
+
+function launchTerminal(call, placement, launch, callerId, attempt) {
+  let address;
+  try {
+    const receipt = JSON.parse(call(coreRunArgs(placement, launch, { attempt })));
+    address = typeof receipt === "string" ? receipt : receipt?.address ?? receipt?.terminal?.address;
+    need(typeof address === "string" && terminalAddress.test(address) && address !== callerId &&
+      !receipt.error && receipt.first_message?.sent !== false, "Invalid launch receipt");
+    return address;
+  } catch {
+    const handle = typeof address === "string" && terminalAddress.test(address) ? " " + address : "";
+    throw new Error("Core launch uncertain, reconcile before retrying. Check hc ls --json for attempt=" + attempt + handle);
+  }
+}
+
 // Use the approved working directory. Send the brief separately after startup checks.
-export function launchCoreDriver(args, { callerId = process.env.HC_TERMINAL_ID, call = callCore } = {}) {
+export function launchCoreDriver(args, { env = process.env, callerId = env.HC_TERMINAL_ID, call } = {}) {
   const override = args[0] === "--space";
   const offset = override ? 2 : 0;
   need(args.length === offset + 2 && args[offset] === "--",
     "Usage: herdr-core-launch.mjs [--space <id>] -- <codex|claude|agy>");
   const executable = args[offset + 1];
-  const agent = path.win32.basename(executable).toLowerCase().replace(/\.exe$/, "");
-  need(["codex", "claude", "agy"].includes(agent), "Expected a qualified interactive Driver");
-  const launch = agent === "codex" ? [executable, "--no-daemon", "-c", "tui.notifications=false"] : [executable];
+  need(["codex", "claude", "agy"].includes(executable), "Expected a qualified interactive Driver");
+  const launch = executable === "codex" ? [executable, "--no-daemon", "-c", "tui.notifications=false"] : [executable];
+  need(env.HERDR_ENV !== "1", "Herdr attachment is ambiguous");
+  call ??= coreClient(env);
+  const coreId = coreIdentity(call);
   const get = address => {
     const result = JSON.parse(call(["get", address, "--json"]));
     need(result && !result.error && result.address === address && result.state === "live",
@@ -81,20 +125,29 @@ export function launchCoreDriver(args, { callerId = process.env.HC_TERMINAL_ID, 
   };
   const placement = regularSpace({ profile: "regular", direct: true, callerId,
     space: override ? args[1] : undefined }, get);
-  const receipt = JSON.parse(call(coreRunArgs(placement, launch)));
-  const address = typeof receipt === "string" ? receipt : receipt?.address ?? receipt?.terminal?.address;
-  need(typeof address === "string" && terminalAddress.test(address) && address !== callerId,
-    "Unverified Core launch handle. Reconcile before retrying");
+  // A caller lookup failure can be overridden, a lost or replaced attachment cannot.
+  need(coreIdentity(call) === coreId, "Core attachment changed before launch");
+  const attempt = randomUUID();
+  const address = launchTerminal(call, placement, launch, callerId, attempt);
   try {
-    need(!receipt.error && receipt.first_message?.sent !== false, "Invalid launch receipt");
-    verifyCoreSpace(get(address), placement);
+    const observed = get(address);
+    need(observed.first_message?.sent !== false, "Core initial message was not sent");
+    verifyCoreSpace(observed, placement);
+    need(observed.labels.attempt === attempt, "Core launch attempt differs");
   } catch (error) {
-    throw new Error(`Reconcile Core terminal ${address} before further input or retry: ${error.message}`);
+    throw new Error("Reconcile Core terminal " + address + " attempt=" + attempt + " before further input or retry: " + error.message);
   }
   return { address, space: placement.space };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+function isEntrypoint(file) {
+  if (!file || !path.isAbsolute(file)) return false;
+  const entry = realpathSync.native(file);
+  const script = realpathSync.native(fileURLToPath(import.meta.url));
+  return process.platform === "win32" ? path.win32.relative(entry, script) === "" : entry === script;
+}
+
+if (isEntrypoint(process.argv[1])) {
   try {
     console.log(JSON.stringify(launchCoreDriver(process.argv.slice(2))));
   } catch (error) {
