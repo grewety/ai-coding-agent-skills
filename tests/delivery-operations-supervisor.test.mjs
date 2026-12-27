@@ -1153,6 +1153,11 @@ fixtureTest("Supervisor heartbeat wiring preserves authority and requires compar
     assert.ok(body, heading);
     return body.split(/\n## (?!Upstream Framework Feedback Binding)/)[0].replace(/\s+/g, " ");
   };
+  const skill = await readFile(new URL("release-train-supervisor/SKILL.md", skills), "utf8");
+  for (const route of ["wave-train.md#upstream-framework-feedback",
+    "self-improvement-loop.md#relay-framework-findings", "herdr.md#framework-feedback-handoff"]) {
+    assert.ok(skill.includes(`](references/${route})`), route);
+  }
   const binding = section(train, "Upstream framework feedback");
   for (const rule of ["off by default", "gitignored and untracked `_meta/local.md`",
     "## Upstream Framework Feedback Binding (Private)", "skills_wiki_root:", "skills_project_key:",
@@ -1160,6 +1165,10 @@ fixtureTest("Supervisor heartbeat wiring preserves authority and requires compar
     assert.ok(binding.includes(rule), rule);
   }
   assert.match(binding, /explicit Wave-Train grants separately for external Later intake and pane notification/);
+  assert.match(binding, /missing, incomplete, tracked, ambiguous or mismatched binding keeps the recap local/);
+  assert.match(binding, /Local wiki authority covers neither action/);
+  assert.match(binding, /set `skills_wiki_root` to an upstream-approved \[linked vault worktree\]/);
+  assert.match(binding, /Never override `dirty-or-unverified-wiki-checkout`/);
   assert.match(binding, /write permission alone, leave new paths unnotified/);
   assert.match(binding, /upstream Supervisor owns review, promotion and execution under its own grants/);
 
@@ -1176,6 +1185,8 @@ fixtureTest("Supervisor heartbeat wiring preserves authority and requires compar
   const handoff = section(await reference("herdr"), "Framework feedback handoff");
   assert.match(handoff, /hc ls --json.*skills_herdr_match.*Exclude finished panes.*unique live `sup-\*` Supervisor over Drivers/);
   assert.match(handoff, /single live Driver explicitly covered by the grant.*Never hardcode/);
+  assert.match(handoff, /linked vault worktree, the handoff and the unnotified record may include a non-private worktree label or branch name/);
+  assert.match(handoff, /Never include machine-local absolute paths or usernames/);
   assert.match(handoff, /hc get <handle> --json.*one concise `hc send`.*newly created vault-relative brief paths.*wiki-check --strict.*uncommitted, awaiting upstream custody/);
   assert.match(handoff, /without polling.*unauthorized, offline, rotating, ambiguous or uncertain.*record unnotified paths, the reason.*wave record.*Continue locally without retrying/);
 

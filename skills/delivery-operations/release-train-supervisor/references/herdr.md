@@ -64,7 +64,7 @@ covered by the grant. Never hardcode or reuse a terminal address.
 
 Verify the selected live identity and space with `hc get <handle> --json`
 immediately before sending. Use one concise `hc send` for the batch.
-List only newly created vault-relative brief paths, the `wiki-check --strict`
+List only newly created vault-relative brief paths. Include the `wiki-check --strict`
 result and the status “uncommitted, awaiting upstream custody”. Send no
 execution instructions. Resume the local Wave-Train immediately without
 polling or waiting for acknowledgement.
@@ -72,6 +72,11 @@ polling or waiting for acknowledgement.
 If unauthorized, offline, rotating, ambiguous or uncertain after sending,
 record unnotified paths, the reason and the same uncommitted custody status
 in the wave record. Continue locally without retrying or blocking on a pane.
+
+For intake in a linked vault worktree, the handoff and the unnotified record
+may include a non-private worktree label or branch name alongside the relative
+paths. This helps the upstream Supervisor locate uncommitted briefs from the
+primary checkout. Never include machine-local absolute paths or usernames.
 
 ## Host verification
 
