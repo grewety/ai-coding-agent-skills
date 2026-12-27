@@ -770,6 +770,12 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   assert.match(guide, /^You cannot combine them with Contributed or any outbound submission field\s+\(`--upstream-pr`, `--contributed-date` or `--contributed-commit`\)\./m);
   assert.match(wikiSkill, /^4\. Create a new brief in Later, Parked or Contributed as `briefs\/<lane>\/<change_id>\.md`/m);
   const waveTrain = await readFile(new URL("skills/delivery-operations/release-train-supervisor/references/wave-train.md", root), "utf8");
+  for (const source of [guide, waveTrain, supervisorSkill]) {
+    const text = source.replace(/\s+/g, " ");
+    assert.match(text, /startup and (?:at )?clean halt.*continuous: (?:on|off).*auto_recap: on.*upstream_feedback_relay: held/i);
+    assert.ok(text.includes("wave-train.md#wave-closeout-gate") || source === waveTrain);
+    assert.doesNotMatch(text, /Relay is off by default|optional upstream framework feedback/i);
+  }
   for (const source of [guide, waveTrain]) {
     assert.match(source, /dirty-or-unverified-wiki-checkout/);
     assert.match(source, /linked vault\s+worktree/);
@@ -792,8 +798,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.49\.15/);
-      assert.match(source, /Supervisor is 1\.31\.9/);
+      assert.match(source, /1\.49\.16/);
+      assert.match(source, /Supervisor is 1\.31\.10/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

@@ -1037,6 +1037,24 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     for (const args of rejected) assert.throws(() => parseWaveTrainRequest(["wave-train", ...args]), /Wave-Train|Invalid/);
   });
 
+  test("Wave-Train request bounds cannot assert live capability status or confer relay authority", async (t) => {
+    const cwd = await scratch(t);
+    const cli = fileURLToPath(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
+    const request = (...args) => run(process.execPath, [cli, "wave-train", "alpha", ...args],
+      { cwd, env: { ...process.env, RECORDS_ROOT: cwd } });
+    const before = await snapshotFiles(cwd);
+    for (const waves of [1, 2]) {
+      assert.deepEqual(JSON.parse(request(`max-waves=${waves}`, "auto-promote=false")), {
+        project: "alpha", max_waves: waves, max_wall_hours: 6, pause_file: "wave-train.pause",
+        auto_promote_loop_improvements: false,
+      });
+    }
+    for (const override of ["continuous=on", "auto_recap=off", "upstream_feedback_relay=on"]) {
+      assert.throws(() => request(override), error => error.status === 1 && error.stdout === "");
+    }
+    assert.deepEqual(await snapshotFiles(cwd), before);
+  });
+
   test("short Wave-Train CLI runs through a symlinked package directory", async (t) => {
     const root = await scratch(t);
     const installed = path.join(root, "release-train-supervisor");

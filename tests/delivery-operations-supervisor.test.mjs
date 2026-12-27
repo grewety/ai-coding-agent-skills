@@ -1167,8 +1167,19 @@ fixtureTest("Supervisor heartbeat wiring preserves authority and requires compar
     "self-improvement-loop.md#relay-framework-findings", "herdr.md#framework-feedback-handoff"]) {
     assert.ok(skill.includes(`](references/${route})`), route);
   }
+  const report = section(train, "Capability report");
+  assert.match(report, /continuous: on.*held \(missing notification grant\).*intake: on.*notification: held/);
+  assert.match(report, /continuous: off \(empty queue.*auto_recap: on.*upstream_feedback_relay: on.*1 duplicate.*1 pointer sent/);
+  assert.match(report, /missing `skills_project_key`.*missing Later intake grant.*ambiguous hub Supervisor/);
+  const closeout = section(train, "Wave closeout gate");
+  assert.match(closeout, /every wave.*final wave.*wave-recap.*shipped_change_ids.*seven answers.*drift status/);
+  assert.match(closeout, /incomplete.*halt.*relay disposition.*wave-plan.*empty.*claim.*dispatch/);
+  assert.match(closeout, /without another invocation.*fresh Supervisor/);
+  const step = section(skill, "6. Close and continue a wave");
+  assert.match(step, /wave-train.md#wave-closeout-gate.*wave-recap.*spec drift audit.*relaying findings.*wave-plan.*claiming and dispatching a successor/);
+  assert.match(step, /empty queue.*halt report/);
   const binding = section(train, "Upstream framework feedback");
-  for (const rule of ["off by default", "gitignored and untracked `_meta/local.md`",
+  for (const rule of ["automatically relay", "gitignored and untracked `_meta/local.md`",
     "## Upstream Framework Feedback Binding (Private)", "skills_wiki_root:", "skills_project_key:",
     "skills_herdr_match:", "skills_lane: later", "linked vault worktree"]) {
     assert.ok(binding.includes(rule), rule);
@@ -1182,6 +1193,7 @@ fixtureTest("Supervisor heartbeat wiring preserves authority and requires compar
   assert.match(binding, /upstream Supervisor owns review, promotion and execution under its own grants/);
 
   const relay = section(loop, "Relay framework findings");
+  assert.match(relay, /every train recap.*no eligible findings.*duplicates.*held/);
   assert.match(relay, /Keep project-local .*local\. A generic framework defect .*mixed recap/);
   assert.match(relay, /Strip machine-local paths, usernames, secrets and private identifiers/);
   assert.ok(relay.includes("briefs/{now,next,later,shipped}/` recursively and the current batch before each mint"));

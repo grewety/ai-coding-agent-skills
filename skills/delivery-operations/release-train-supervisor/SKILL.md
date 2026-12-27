@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.31.9
+version: 1.31.10
 ---
 
 # Supervise a release train
@@ -78,6 +78,16 @@ Validate literal arguments with `node scripts/wave-train.mjs wave-train` from th
 package. Stop on invalid input. For valid bounds, follow
 [short-entry startup](references/wave-train.md#short-entry-startup). Preserve
 separately authorized long-form grants.
+
+One authorized request runs eligible waves continuously within the grant.
+At startup and clean halt show the [live capability report](references/wave-train.md#capability-report).
+For example, startup without a private binding looks like this.
+
+```text
+continuous: on
+auto_recap: on
+upstream_feedback_relay: held (missing private binding)
+```
 
 Run [pr-watch-snapshot.mjs](scripts/pr-watch-snapshot.mjs) with Node 22+,
 authenticated GitHub CLI read access and `--repo OWNER/REPO --pr NUMBER [--json]`
@@ -177,14 +187,24 @@ For an irrecoverable candidate, use the authorized `refinery abandon` action
 to release the active claim with a recorded reason.
 
 Apply [ordered publication and batched closure](references/wave-train.md#ordered-publication-and-batched-closure)
-under separate phase authority. Run the [mandatory seven-question retrospective](references/self-improvement-loop.md#mandatory-end-of-wave-retrospective).
-Run the [spec drift audit](references/self-improvement-loop.md#spec-drift-audit) on shipped capabilities.
-For a bounded train, retain the Friction Miner recap and recheck the grant,
-pause file and safety before [claiming and dispatching a successor](references/wave-train.md#claim-one-wave-before-dispatch).
+under separate phase authority. Run the [mandatory seven-question retrospective](references/self-improvement-loop.md#mandatory-end-of-wave-retrospective)
+after every wave, including manual waves. Apply the [wave closeout gate](references/wave-train.md#wave-closeout-gate)
+before leaving a train wave, even the last one.
 
-For optional upstream framework feedback, verify the [private binding and grants](references/wave-train.md#upstream-framework-feedback)
-before [relaying findings](references/self-improvement-loop.md#relay-framework-findings) or sending a
-[dynamic Herdr handoff](references/herdr.md#framework-feedback-handoff).
+1. Preview `wave-recap` without write flags at wiki-backed closeout. Complete the
+   [spec drift audit](references/self-improvement-loop.md#spec-drift-audit).
+   For trains, retain the Friction Miner recap, seven answers and drift status.
+   Halt on missing required evidence.
+2. Record the train's feedback disposition. Hold external actions on a pause,
+   governance stop or lapsed authority. Automatically check the
+   [private binding and grants](references/wave-train.md#upstream-framework-feedback)
+   before [relaying findings](references/self-improvement-loop.md#relay-framework-findings).
+   Deduplicate, mint Later and require strict validation before a separately
+   authorized [dynamic Herdr handoff](references/herdr.md#framework-feedback-handoff).
+3. If clear to continue, refresh `wave-plan`. Recheck limits, grant, pause file,
+   governance, safety and phase authority before [claiming and dispatching a successor](references/wave-train.md#claim-one-wave-before-dispatch).
+   Continue automatically within the train. On an empty queue or stop, give
+   the halt report with the reason and last recap disposition. Manual waves stay manual.
 
 For [rotating with Herdr Core](references/herdr.md#retire-supervisor-panes-on-rotation),
 launch the agent directly with `--outlive-parent`, carry the resolved space
@@ -200,4 +220,4 @@ Drivers, operator shells and terminals with uncertain custody.
 
 Only at a completed milestone, offer one advisory line with 1–2 skill names and why each fits. Skip Q&A, code reading and debugging.
 Never auto-invoke a skill or infer Git, GitHub, spend or dispatch authority from a hint.
-- At a clean halt or empty queue, suggest `wiki-delivery-sync` to draft with `brief-new` or promote from Later, or `release-train-supervisor` to review the read-only `wave-recap` preview.
+- After clean halt, suggest `wiki-delivery-sync` to draft with `brief-new` or promote from Later under separate authority, or `release-train-supervisor` to inspect the retained `wave-recap` evidence.

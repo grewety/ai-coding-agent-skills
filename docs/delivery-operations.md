@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.15, wiki sync
-  is 1.39.13, and Supervisor is 1.31.9. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.16, wiki sync
+  is 1.39.13, and Supervisor is 1.31.10. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -694,14 +694,23 @@ with `--store <id>`. Follow [Driver safeguards](../skills/delivery-operations/re
 for exact product review using `review-direct-worktree.mjs` and a diff free
 of delivery records.
 
+### Wave-Train startup and closeout
+
 Use the Supervisor's [bootstrap preflight](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#bootstrap-preflight)
 to check authority, private storage, grant and binding together. Preview
 [synthetic wave evidence](../skills/delivery-operations/wiki-delivery-sync/references/wave-friction.md)
 with `wave-recap --project example --scaffold-record`. Replace the new brief
 default `scope_specs: none` with the affected capability keys before shipping.
 
-An adopting project uses a separate revocable grant for automatic successor
-waves. The grant binds `max_waves`, `max_wall_hours`, expiry, a pause file and
+One authorized `wave-train` request runs eligible waves continuously under
+a separate revocable grant. A plain resume stays manual.
+At startup and clean halt show the [capability report](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#capability-report).
+For example, startup without a private binding shows `continuous: on`,
+`auto_recap: on` and `upstream_feedback_relay: held (missing private binding)`.
+Report intake and notification separately. At halt show `continuous: off`,
+the exact reason, remaining limits and recap and relay outcomes.
+
+The grant binds `max_waves`, `max_wall_hours`, expiry, a pause file and
 `auto_promote_loop_improvements`. At wave close the Supervisor runs
 `wave-recap` on retained verification and friction evidence. The audit is
 read-only by default. Separate write flags record the recap and Later briefs.
@@ -712,7 +721,8 @@ promoted when the flag and all delivery gates permit it.
 At wiki-backed wave closeout, include the exact full change IDs in
 `shipped_change_ids` on the closed verification record. Including this field
 automatically enables the drift audit without a flag, even for an empty array.
-Omit it and all drift options for a friction-only recap. The following preview reads
+Only for a standalone friction-only preview, omit it and all drift options.
+The following preview reads
 the bound product's committed HEAD offline and writes nothing.
 
 ```sh
@@ -1148,7 +1158,21 @@ Only with separate pruning authority run `node scripts/wiki.mjs issue-intake --p
 
 ## Wave authorization and retrospective
 
-The optional [framework feedback relay](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#upstream-framework-feedback) requires a private binding and separate Wave-Train grants for upstream Later intake and Herdr notification. The upstream Supervisor reconciles uncommitted briefs. Optional relay failures leave local gates unchanged.
+Follow the [wave closeout gate](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate)
+on every train wave, including the final one. Retain all seven answers,
+Friction Miner evidence and integrated drift status before evaluating feedback.
+Missing required evidence blocks continuation.
+
+The [framework feedback relay](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#upstream-framework-feedback)
+runs automatically for reusable findings under a verified private binding and
+separate Wave-Train grants for upstream Later intake and Herdr notification.
+Sanitize and deduplicate across all four lanes and the batch before minting.
+Require `wiki-check.mjs --strict` on the bound hub before sending one pointer
+for new validated paths to the verified live Supervisor. Leave uncommitted
+briefs for upstream custody. Record any hold locally and continue only when
+local gates pass. Refresh the plan and recheck authority before the next
+exclusive claim and again before dispatch. Stop on an empty or blocked queue,
+pause, revocation, expired or exhausted limits, or a governance stop.
 
 - The optional read-only wiki wave planner recommends from next briefs and reports wiki later observations separately. Supervisor wave selection requires fresh evidence, explicit confirmation and each applicable phase grant before dispatch.
 - Portfolio planning uses private rolling budgets and failure records while preserving each repository's overlap checks. The optional Refinery serializes protected integration per Git origin and retains custody through exact integrated main CI verification.

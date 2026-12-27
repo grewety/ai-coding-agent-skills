@@ -84,7 +84,9 @@ For [private evidence snapshots](docs/delivery-operations.md#external-contributi
 
 Returning to a vault? Use `release-train-supervisor next [<project>]` for a read-only summary or consult the [stage-to-skill guide](docs/getting-started.md#stage-to-skill).
 
-The `delivery-operations` bundle is 1.49.15, wiki sync is 1.39.13, and Supervisor is 1.31.9. Herdr Core Driver launch and rotation use the caller's verified space. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+The `delivery-operations` bundle is 1.49.16, wiki sync is 1.39.13, and Supervisor is 1.31.10. Herdr Core Driver launch and rotation use the caller's verified space. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+
+One authorized `wave-train` request continues through eligible waves within its limits. The Supervisor retains every recap and automatically relays reusable findings only under a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
 
 [Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) requires a separately signed single-use grant and a qualified Linux host. Ordinary intake never runs contributed code.
 
