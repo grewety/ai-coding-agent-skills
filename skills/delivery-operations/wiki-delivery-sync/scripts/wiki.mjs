@@ -449,17 +449,20 @@ function assertWaveCheckouts(root, selectedProject, listStores, options, warning
   const prerequisites = new Map();
   const inventory = checkoutInventory(root);
   const target = selectedProject === undefined ? undefined : requireProject(root, selectedProject, "wave-plan");
-  const wave = target && !options.portfolio && !options.heartbeat ? { project: target, warnings } : undefined;
+  const profileFor = project => parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
+  // A self-hosted project uses the vault itself as its product checkout.
+  const separateProduct = target && projectRepository(profileFor(target), target);
+  const wave = separateProduct && !options.portfolio && !options.heartbeat ? { project: target, warnings } : undefined;
   const problems = primaryCheckoutProblems(inventory, "Wiki", { wave });
   if (problems.length) throw new Error(problems.join("\n"));
   const local = localWikiBindings(root, inventory);
   const targets = projectNames(root).filter((project) =>
     existsSync(projectFile(root, project, "PROJECT.md")) &&
-    projectRepository(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data, project));
+    projectRepository(profileFor(project), project));
   const bindings = readBindings(local);
   const selected = target ? [target] : targets;
   for (const project of selected) {
-    const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
+    const profile = profileFor(project);
     const repo = projectRepository(profile, project);
     if (!repo) continue;
     const bound = findLocalBinding(local, "Target Repository", project, targets.length === 1 ? "$REPO_ROOT" : null, repo);

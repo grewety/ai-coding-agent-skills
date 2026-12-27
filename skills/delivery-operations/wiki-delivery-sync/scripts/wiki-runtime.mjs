@@ -137,12 +137,18 @@ function dirtyPaths(root) {
   const paths = new Set();
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
-    if (!/^(?:[ MADRCTU]{2}|\?\?) ./s.test(entry)) throw new Error("Invalid status");
+    if (!/^(?!  )(?:[ MADRCTU]{2}|\?\?) ./s.test(entry)) throw new Error("Invalid status");
     paths.add(entry.slice(3));
     if (/[RC]/.test(entry.slice(0, 2))) paths.add(entries[++i]);
   }
   if (paths.has(undefined) || paths.has("")) throw new Error("Missing status path");
   return [...paths].sort();
+}
+
+function quoteDirtyPath(file) {
+  // JSON already escapes C0. Terminals also interpret C1 and directional controls.
+  return JSON.stringify(file).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu,
+    character => "\\u" + character.codePointAt(0).toString(16).padStart(4, "0"));
 }
 
 function siblingOnly(root, project, paths) {
@@ -199,7 +205,7 @@ export function primaryCheckoutProblems({ root, common, worktrees, checkoutPaths
       const paths = dirtyPaths(primary.path);
       if (primaryDirty && !paths.length) throw new Error("Inconsistent status");
       if (paths.length) {
-        const names = paths.map(file => JSON.stringify(file)).join(", ");
+        const names = paths.map(quoteDirtyPath).join(", ");
         if (!product && wave?.project && siblingOnly(primary.path, wave.project, paths)) {
           wave.warnings.push({ project: wave.project, type: "dirty_sibling", paths,
             message: `Unrelated sibling edits in wiki primary checkout: ${names}` });

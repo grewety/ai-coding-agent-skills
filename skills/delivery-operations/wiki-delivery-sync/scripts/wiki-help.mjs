@@ -357,8 +357,9 @@ Example:
 
 Plan JSON includes an advisory nextHint.
 Plan from open next briefs. Vault-wide planning requires clean primary checkouts.
-With --project, read-only planning warns about unrelated sibling edits. Target,
-shared and product changes still block. The default driver limit is 3. Use --emit-prompt
+With --project and a separate product repository, read-only planning warns about
+unrelated sibling edits. Self-hosted vaults require a clean primary. Target, shared
+and product changes still block. The default driver limit is 3. Use --emit-prompt
 for an advisory Decision Card with verified parallel or sequential requests. Combine it with --json to include the card
 in the JSON result. Use --emit-handover for compact advisory JSON. Provide
 --project, --evidence-root and --wave-record to include audited friction hints.

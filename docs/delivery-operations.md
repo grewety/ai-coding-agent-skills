@@ -161,7 +161,7 @@ advisory evidence for the existing protected settlement procedure.
 
 ## Supervisor readiness
 
-Run `wave-plan --project <name> --readiness-lint --json` and match `storeGuards` by project. A vault `projects/<project>/openspec/specs/` directory and no tracked product `openspec/` indicate a shadow store. A registered external store or a validated product `store` pointer activates the guard independently. Shared and dedicated pointers may retain their matching `config.yaml` or `config.yml` and verified dedicated checkout metadata. Unsafe paths, unverifiable reads, conflicting ownership and configured external stubs block selection. Both `doctor --readiness-lint` and `wave-plan --readiness-lint` check each declared `scope_specs` key against `openspec/specs/<key>/spec.md` in the verified external store, the guarded vault project or the standard product checkout. An empty capability directory or a copy in a different store cannot satisfy the declaration. Investigate uncertain ownership before selecting work.
+Run `wave-plan --project <name> --readiness-lint --json` and match `storeGuards` by project. A vault `projects/<project>/openspec/specs/` directory and no tracked product `openspec/` indicate a shadow store. A registered external store or a validated product `store` pointer activates the guard independently. Shared and dedicated pointers may retain their matching `config.yaml` or `config.yml` and verified dedicated checkout metadata. Unsafe paths, unverifiable reads, conflicting ownership and configured external stubs block selection. Both `doctor --readiness-lint` and `wave-plan --readiness-lint` check each declared `scope_specs` key against `openspec/specs/<key>/spec.md` in the verified external store, the guarded vault project or the standard product checkout. Spec paths from `scope_paths`, Scope prose and inferred change deltas use the same store. An empty capability directory or a copy in a different store cannot satisfy the declaration. Investigate uncertain ownership before selecting work.
 
 Pass the verified entry, including an explicit `none` for an ordinary project, as `brief.storeGuard` to `guardDriverPrompt` before approving and hashing the Driver prompt. Missing results stop project dispatch. Transport verifies the approved bytes without adding instructions. Keep all specs outside the product. Follow [the pre-integration check](../skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#external-store-dispatch) on the exact Driver checkout even with no Next briefs. Investigate inferred-store warnings, including ignored and empty directories. Preserve user files and verify the diff before any authorized copy.
 
@@ -841,8 +841,9 @@ local note. Verify the reciprocal product association for in-repo routing.
 `reconcile` and `wave-plan` report dirty primary checkouts and stale worktree
 registrations. Resolve these diagnostics before claiming or dispatching a wave.
 
-Read-only `wave-plan --project <name>` can show recommendations while another
-project has an unfinished brief move. Text and JSON report both paths relative
+For a separate product repository, read-only `wave-plan --project <name>` can
+show recommendations while another project has an unfinished brief move.
+A self-hosted wiki uses the vault as its product and requires a clean primary. Text and JSON report both paths relative
 to the vault in a `dirty_sibling` readiness warning, even without lint. Leave the
 sibling's edits untouched. Changes under the selected project, shared files,
 unknown owners and dirty product checkouts still block. Check both endpoints

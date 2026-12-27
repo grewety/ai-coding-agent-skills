@@ -147,7 +147,7 @@ Use the [closeout procedure](references/closeout.md) only with verified integrat
 ## Keep checkout state available
 
 Keep the wiki primary clean on `main`. Use a linked `--root` for authorized writes.
-Only scoped `wave-plan` warns on sibling edits (`dirty_sibling`) and continues.
+Only `wave-plan --project` with a separate product warns on sibling edits (`dirty_sibling`) and continues.
 Resolve dirty or stale checkouts reported by `reconcile` and `wave-plan` before claim or dispatch.
 
 Pass `--commit` for a local path-scoped commit with `brief-new`, `brief-move`,

@@ -397,14 +397,38 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       await mkdir(path.join(vault, specs, "auth/session"), { recursive: true });
       await write(vault, specs + "/auth/session/spec.md", "# Session");
       checkScope(false);
+      await put("guarded", { scope_paths: "openspec/specs/auth/session/spec.md" });
+      checkScope(false);
+      await put("guarded", { scope_paths: "none" }, { body: "## Scope\nSee openspec/specs/auth/session/spec.md\n" });
+      checkScope(false);
+      const broken = { body: "# Brief\n[broken](absent.md)\n" };
+      await write(repo, ".git/info/exclude", "openspec/\n");
+      await mkdir(path.join(repo, "openspec"));
+      const change = "openspec/changes/" + id;
+      await mkdir(path.join(repo, change, "specs/auth/session"), { recursive: true });
+      await write(repo, change + "/proposal.md", "# Proposal");
+      await write(repo, change + "/specs/auth/session/spec.md", "# Session delta");
+      await put("guarded", { scope_paths: "none" });
+      checkScope(false);
+      await fs.promises.rename(path.join(repo, "openspec/changes"), path.join(root, "saved-changes"));
+      await put("guarded", { scope_specs: "auth/session", scope_paths: "unknown/file.md" }, broken);
+      const diagnostics = () => {
+        const result = plan();
+        assert.deepEqual(recommendedIds(result), []);
+        const checks = doctor(vault, { readinessLint: true, listStores }).checks;
+        for (const message of ["Broken Markdown link", "missing scope unknown/file.md", "Cannot verify OpenSpec store"]) {
+          assert.ok(result.readiness.some(row => row.message.includes(message)), message);
+          assert.ok(checks.some(row => row.message.includes(message)), message);
+        }
+        assert.ok(result.readiness.some(row => row.message.includes("Unexpected product openspec/")));
+        assert.equal(result.storeGuards[0].untracked, true);
+      };
       await fs.promises.rename(path.join(vault, specs, "auth/session"), path.join(vault, "session"));
       await symlink(path.join(vault, "session"), path.join(vault, specs, "auth/session"), "junction");
-      assert.deepEqual(recommendedIds(plan()), []);
+      diagnostics();
       await fs.promises.unlink(path.join(vault, specs, "auth/session"));
       await fs.promises.rename(path.join(vault, "session"), path.join(vault, specs, "auth/session"));
       assert.match(renderWavePlan(plan(), { prompt: true, root: vault }), /Never create product openspec/);
-      await write(repo, ".git/info/exclude", "openspec/\n");
-      await mkdir(path.join(repo, "openspec"));
       assert.equal(plan().storeGuards[0].untracked, true);
       const profile = "projects/alpha/PROJECT.md";
       const original = await read(vault, profile);
@@ -412,6 +436,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       await fs.promises.rename(path.join(vault, specs), path.join(vault, "saved"));
       assert.equal(check().blocked, true);
       assert.throws(() => integrate("external-store"), /Unexpected product/);
+      diagnostics();
       assert.equal(waveHandover(plan()).blockers[0].type, "openspec_store");
       assert.equal(blockersFor(plan(), id)[0].type, "openspec_store");
       await write(repo, "openspec/local.md", "tracked");

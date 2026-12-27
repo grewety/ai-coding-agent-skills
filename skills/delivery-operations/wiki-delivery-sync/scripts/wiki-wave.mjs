@@ -276,19 +276,20 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
       } catch {
         guard = { project: name, mode: "unknown", blocked: true, message: "Cannot verify OpenSpec store or product directory." };
       }
-      if (!guard?.blocked) {
-        try {
-          readiness.push(...lintNextBriefs(root, name, options).map(message => ({ project: name, message })));
-        } catch (error) {
-          if (error.code === "WIKI_SCOPE_STORE") {
-            guard = { project: name, mode: guard?.mode ?? "unknown", blocked: true, message: error.message };
-          } else {
-            readiness.push({ project: name, message: diagnostic(error) });
-          }
+      if (guard?.message) readiness.push({ project: name, type: "openspec_store", message: guard.message });
+      try {
+        readiness.push(...lintNextBriefs(root, name, options).map(message => ({ project: name, message })));
+      } catch (error) {
+        if (error.code === "WIKI_SCOPE_STORE") {
+          for (const message of error.findings) readiness.push({ project: name, message });
+          for (const message of error.storeProblems) readiness.push({ project: name, type: "openspec_store", message });
+          guard = { project: name, mode: "unknown", ...guard, blocked: true,
+            message: [guard?.message, ...error.storeProblems].filter(Boolean).join(" ") };
+        } else {
+          readiness.push({ project: name, message: diagnostic(error) });
         }
       }
       storeGuards.push(guard ?? { project: name, mode: "none", blocked: false });
-      if (guard?.message) readiness.push({ project: name, type: "openspec_store", message: guard.message });
     }
     let next;
     try {

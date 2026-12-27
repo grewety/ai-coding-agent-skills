@@ -578,16 +578,22 @@ export function lintNextBriefs(root, project, options = {}) {
       }
     }
   }
+  const storeProblems = new Set();
   try {
-    return messages.concat(lintNextScope(root, project, options, next));
+    messages.push(...lintNextScope(root, project, options, next, storeProblems));
   } catch (error) {
-    if (!messages.length || error.code === "WIKI_SCOPE_STORE") throw error;
-    const reason = error.code ? "Readiness check failed. Inspect the vault and repository." : error.message.split("\n", 1)[0];
-    return [...messages, reason];
+    if (!messages.length && !storeProblems.size) throw error;
+    messages.push(error.code ? "Readiness check failed. Inspect the vault and repository." : error.message.split("\n", 1)[0]);
   }
+  if (storeProblems.size) {
+    // Doctor displays the complete error. Wave planning also needs the blocking reasons separately.
+    throw Object.assign(new Error([...messages, ...storeProblems].join("\n")),
+      { code: "WIKI_SCOPE_STORE", findings: messages, storeProblems: [...storeProblems] });
+  }
+  return messages;
 }
 
-function lintNextScope(root, project, options, next) {
+function lintNextScope(root, project, options, next, storeProblems) {
   const repo = loadProjectRepoContext(root, project, options.listStores ?? options.fixture?.listStores, false, !next.length);
   if (!repo?.repoRoot) {
     if (!next.length) return [];
@@ -610,13 +616,13 @@ function lintNextScope(root, project, options, next) {
       continue;
     }
     for (const token of scope.unresolvedScope) findings.push(`${id} has unusable scope ${token}`);
+    const storeProblem = "Cannot verify OpenSpec store or declared specs for " + id + ".";
     if (scope.declaredSpecs.size) {
       try {
         specRoot ??= capabilityRoot(root, repo);
         checkDeclaredSpecs(specRoot, scope, id, findings);
       } catch {
-        throw Object.assign(new Error(`Cannot verify OpenSpec store or declared specs for ${id}.`),
-          { code: "WIKI_SCOPE_STORE" });
+        storeProblems.add(storeProblem);
       }
     }
     const observedDirectories = new Set();
@@ -625,13 +631,15 @@ function lintNextScope(root, project, options, next) {
       if (name === ".") continue;
       // Declared capabilities were checked independently of collapsed overlap paths.
       const key = name.startsWith("openspec/specs/") ? name.slice("openspec/specs/".length) : "";
+      const specPath = name === "openspec/specs" || key.length > 0;
       if (scope.declaredSpecs.has(key)) continue;
       const declaredSpecFile = key.endsWith("/spec.md") && scope.declaredSpecs.has(path.posix.dirname(key));
       if (declaredSpecFile && scope.declaredPaths.get(name) !== "directory") continue;
       try {
         const external = repo.externalStore && (name === "openspec" || name.startsWith("openspec/"));
         const planningRoot = external ? scope.planningRoot : repo.repoRoot;
-        const base = declaredSpecFile ? specRoot : planningRoot;
+        if (specPath) specRoot ??= capabilityRoot(root, repo);
+        const base = specPath ? specRoot : planningRoot;
         const absolute = safeVaultPath(base, name);
         const existing = lstatSync(absolute, { throwIfNoEntry: false });
         const declared = scope.declaredPaths.get(name);
@@ -650,7 +658,8 @@ function lintNextScope(root, project, options, next) {
         if (declared === "file" &&
             lstatSync(parent === "." ? base : safeVaultPath(base, parent), { throwIfNoEntry: false })?.isDirectory()) continue;
       } catch (error) {
-        findings.push(`${id} has unsafe or inaccessible scope ${name} (${error.code ?? error.message})`);
+        if (specPath) storeProblems.add(storeProblem);
+        else findings.push(`${id} has unsafe or inaccessible scope ${name} (${error.code ?? error.message})`);
         continue;
       }
       findings.push(`${id} has missing scope ${name}`);
