@@ -719,6 +719,42 @@ test("candidate CLI honors an explicit checkout over its script checkout", async
   assert.ifError(output.error);
   assert.deepEqual(JSON.parse(output.stdout).checks[0], { name: "repository", status: "passed", base });
 
+  // Observe the actual CLI subprocess options without depending on installed tools or slow sleeps.
+  await put("observe.cjs", `
+    const child = require("node:child_process");
+    const spawn = child.spawnSync;
+    child.spawnSync = (command, args, options) => {
+      if (command === "git" && args.includes("--show-toplevel")) console.error("git", options.timeout);
+      if (args.includes("validate") && args.includes("--strict")) return { status: 0 };
+      if (args[0] !== "scripts/validate-openspec-metadata.mjs") return spawn(command, args, options);
+      console.error("metadata", options.timeout, args.slice(1).join(" "));
+      if (process.env.METADATA_RESULT === "timeout") return { error: { code: "ETIMEDOUT" } };
+      if (process.env.METADATA_RESULT === "invalid") {
+        return { status: 1, stderr: Buffer.from("github_issue is required before approval") };
+      }
+      return { status: 0 };
+    };
+    require("node:module").syncBuiltinESMExports();
+  `);
+  for (const [args, outcome, deadline] of [
+    [[], "passed", 60000], [["--timeout-ms", "12000"], "timeout", 12000],
+    [["--timeout-ms", "90000"], "invalid", 90000], [["--skip-openspec"], "skipped"],
+  ]) {
+    const result = spawnSync(process.execPath, ["--require", path.join(repo, "observe.cjs"), cli,
+      "--repo", repo, "--base", "HEAD", "--json", "--skip-build", "--skip-hermes", ...args],
+    { cwd: root, encoding: "utf8", env: { ...process.env, METADATA_RESULT: outcome } });
+    assert.ifError(result.error);
+    const { checks, failures } = JSON.parse(result.stdout);
+    const status = checks.find(row => row.name === "openspec_metadata").status;
+    assert.equal(status, ["timeout", "invalid"].includes(outcome) ? "failed" : outcome);
+    assert.ok(result.stderr.includes("git " + (args.includes("--timeout-ms") ? deadline : 20000)));
+    if (outcome === "skipped") assert.doesNotMatch(result.stderr, /metadata /);
+    else assert.ok(result.stderr.includes("metadata " + deadline + " --require-issue"), result.stderr);
+    const failure = failures.find(row => row.check === "openspec_metadata");
+    if (outcome === "timeout") assert.match(failure.message, /timed out after 12000 ms/);
+    if (outcome === "invalid") assert.match(failure.message, /github_issue is required/);
+  }
+
   await put("nested/file.txt", "fixture");
   const nested = spawnSync(process.execPath, [cli, "--json", "--repo", path.join(repo, "nested")],
     { cwd: root, encoding: "utf8" });

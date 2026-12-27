@@ -1,7 +1,7 @@
 import { fixtureTest } from "./test-shards.mjs";
 import childProcess from "node:child_process";
 import assert from "node:assert/strict";
-import { chmod, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
@@ -45,7 +45,52 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     assert.equal(runtime.noteOwnership(note).get("alpha"), "external-adr005");
     assert.equal(runtime.noteOwnership(note + "\n- alpha: orca-managed").get("alpha"), null);
   });
-  const { envProbe, renderOverview } = await loadWiki("wiki-env-probe");
+  const { envProbe, renderOverview, supervisorReadiness } = await loadWiki("wiki-env-probe");
+  const state = "/private-state";
+  const cache = "/private-cache";
+  const visited = [];
+  const inspect = (env, platform = "linux") => supervisorReadiness(root, {
+    platform, env, filesystem: {
+      lstatSync(file) {
+        visited.push(file);
+        if (file === "/denied") throw new Error("sensitive exception");
+        if (file === "/fresh") throw Object.assign(new Error(file), { code: "ENOENT" });
+        return {
+          mode: file === state ? 0o775 : file === cache ? 0o755 : 0o700,
+          isDirectory: () => !["/link", "/file"].includes(file),
+          isSymbolicLink: () => file === "/link",
+        };
+      },
+    },
+  });
+  const active = { XDG_STATE_HOME: state, XDG_CACHE_HOME: cache };
+  const both = inspect(active);
+  assert.equal(both.status, "fail");
+  assert.match(both.message, /XDG_STATE_HOME \(mode 0775\).*XDG_CACHE_HOME \(mode 0755\).*0700/);
+  assert.doesNotMatch(both.message, /private-/);
+  for (const [key, other] of [["XDG_STATE_HOME", "XDG_CACHE_HOME"], ["XDG_CACHE_HOME", "XDG_STATE_HOME"]]) {
+    for (const base of ["/denied", "/link/", "/link/child", "/file"]) {
+      const failure = inspect({ [key]: base });
+      assert.equal(failure.status, "fail");
+      assert.ok(failure.message.includes(key + " cannot be verified"), failure.message);
+      assert.match(failure.message, /0700/);
+      assert.doesNotMatch(failure.message, /\(mode 0|\/denied|\/link|\/file|sensitive exception/);
+    }
+    visited.length = 0;
+    const relative = inspect({ [key]: "relative/dir", [other]: state });
+    assert.ok(relative.message.includes(other) && !relative.message.includes(key));
+    assert.deepEqual(visited, ["/", state]);
+  }
+  const baseline = inspect({});
+  assert.match(baseline.message, /missing/);
+  assert.deepEqual(inspect({ XDG_STATE_HOME: "/secure", XDG_CACHE_HOME: "/fresh" }), baseline);
+  visited.length = 0;
+  assert.deepEqual(inspect({ XDG_STATE_HOME: "", XDG_CACHE_HOME: "" }), baseline);
+  assert.deepEqual(inspect({ ...active, OPENSPEC_DELIVERY_RECORDS_ROOT: "/records",
+    OPENSPEC_DELIVERY_CACHE_ROOT: "/cache" }), baseline);
+  const windowsRoot = path.win32.join("C:", path.win32.sep, "fixture");
+  inspect({ XDG_STATE_HOME: windowsRoot, XDG_CACHE_HOME: windowsRoot }, "win32");
+  assert.deepEqual(visited, []);
   for (const [platform, binary, version, ready] of [["linux", "openspec", "2.3.9", false],
     ["linux", "openspec", "2.4.0", false], ["linux", "openspec", "2.5.0", true],
     ["linux", "openspec", "2.4.1", false], ["linux", "openspec", "2.4.2", true],
@@ -684,10 +729,28 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   await writeFile(host, JSON.stringify(configuration));
   const env = { ...process.env, XDG_CONFIG_HOME: config, OPENSPEC_DELIVERY_CONFIG_ROOT: "",
     OPENSPEC_DELIVERY_RECORDS_ROOT: path.join(root, "records"), OPENSPEC_DELIVERY_CACHE_ROOT: path.join(root, "cache") };
-  const probe = () => envProbe(vault, { env, command: (file, args, options) =>
-    args.includes("-C") ? childProcess.spawnSync(file, args, options) : {} });
+  const command = (file, args, options) =>
+    args.includes("-C") ? childProcess.spawnSync(file, args, options) : {};
+  const probe = () => envProbe(vault, { env, command });
+  await mkdir(path.join(vault, "projects/app"), { recursive: true });
+  await write(vault, "projects/app/PROJECT.md", "---\nproject_key: app\nrepository: example/app\n---\n");
   const before = await snapshotFiles(vault);
   const report = probe();
+  if (process.platform !== "win32") {
+    const { doctor } = await loadWiki("wiki-check");
+    const base = path.join(root, "insecure-base");
+    await mkdir(base);
+    await chmod(base, 0o775);
+    await mkdir(path.join(repo, "openspec"), { recursive: true });
+    await write(repo, "openspec/config.yaml", "schema: spec-driven\n");
+    const options = { command, env: { ...env, OPENSPEC_DELIVERY_RECORDS_ROOT: "", XDG_STATE_HOME: base } };
+    const check = doctor(vault, options).checks.find(row => row.name === "local:app:openspec");
+    assert.equal(check.status, "fail");
+    assert.match(check.message, /XDG_STATE_HOME.*0775.*0700/);
+    assert.ok(!check.message.includes(base));
+    assert.ok(envProbe(vault, options).verification.pendingActions.some(action => action.includes(check.message)));
+    assert.equal((await lstat(base)).mode & 0o7777, 0o775);
+  }
   assert.deepEqual(report.localConfig, { present: true, safe: true, gitignored: true, untracked: true,
     frontmatterFormat: "block-yaml", bodyState: "populated", projectCount: 1 });
   const hostConfig = report.projects[1].hostConfig;

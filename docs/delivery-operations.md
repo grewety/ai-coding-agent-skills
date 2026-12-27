@@ -139,6 +139,13 @@ advisory evidence for the existing protected settlement procedure.
 
 ## Supervisor readiness
 
+On POSIX, `env-probe` and `doctor` check existing directories selected by
+absolute `XDG_STATE_HOME` and `XDG_CACHE_HOME` values before dispatch. Verify
+ownership and set each private base to mode 0700. Links and unverifiable
+directories block readiness. The probe leaves permissions unchanged.
+An explicit delivery records or cache root supersedes its corresponding
+XDG base. Unset, empty and relative values retain the home fallback.
+
 Doctor, env-probe and wave-plan readiness lint allow 15 seconds each for offline
 OpenSpec version, configuration, workset and update preview JSON checks.
 Lightweight discovery, the legacy `--version` fallback and explicit online
@@ -164,8 +171,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.5, wiki sync
-  is 1.39.6, and Supervisor is 1.31.3. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.6, wiki sync
+  is 1.39.7, and Supervisor is 1.31.4. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).

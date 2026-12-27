@@ -79,7 +79,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.3");
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.4");
     assert.equal(supervisor.files.length, 28);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
@@ -114,7 +114,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.39.6");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.39.7");
     assert.ok(Buffer.byteLength(wikiSkill) <= 18_500);
     assert.ok(wiki.files.length <= 50);
     for (const reference of ["brief-custody.md", "wave-friction.md"]) {

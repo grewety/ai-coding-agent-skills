@@ -37,7 +37,7 @@ For enforced `pre_plan` or `pre_finish` review gates, also pass `--records-root 
 
 Use these optional helpers only where the adopting checkout provides them in its root `scripts/` directory. They are outside the packaged skill. Supply the project's required arguments and verify authority for each operation.
 
-- Use `worktree-lifecycle.mjs create --no-link-node-modules` before `archive-change.mjs` to prevent an untracked `node_modules` link from failing the scope check.
+- For `archive-change.mjs`, `worktree-lifecycle.mjs create` automatically links `node_modules` when primary dependencies are available. Use `worktree-lifecycle.mjs create --link-node-modules` to require the link. Verify `yaml` is available and keep the archive scope check intact.
 - From the checkout root, set `CHECKOUT` to its absolute path and run `node "$CHECKOUT/scripts/check-candidate.mjs" --json` for JSON without an npm banner. For Pages parity use positional arguments in `verify-pages-parity.mjs <dir> <url> [retries] [delayMs]`.
 - Use `worktree-lifecycle.mjs retire --remove-copied-node-modules --force-branch` only when both conditions apply. Include `--remove-copied-node-modules` only for a verified untracked dependency copy. Include `--force-branch` only for a verified squash merge with explicit branch deletion authority. Omit each flag independently otherwise.
 
