@@ -12,7 +12,10 @@ const bytes = value => Buffer.from(JSON.stringify(value) + "\n");
 const encode = entries => bytes({ schema_version: 1, entries });
 const exists = file => Boolean(lstatSync(file, { throwIfNoEntry: false }));
 const positive = value => Number.isSafeInteger(value) && value > 0;
-const day = time => new Date(time).toISOString().slice(0, 10);
+function day(time) {
+  requireValid(Number.isSafeInteger(time) && time >= 0 && time <= 8.64e15, "Invalid extension timestamp");
+  return new Date(time).toISOString().split("T")[0];
+}
 const fullId = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 
 function requireValid(value, message = "Invalid extension history") {
@@ -42,6 +45,7 @@ function account(entries, grant, digest) {
     total.waves += entry.waves;
     total.hours += hours;
     requireValid(daily_waves === total.daily_waves && daily_hours === total.daily_hours &&
+      Number.isSafeInteger(total.waves) && Number.isSafeInteger(total.hours) &&
       total.waves <= daily_waves && total.hours <= daily_hours, "Daily extension cap exceeded or changed");
     totals.set(date, total);
     if (grant_id !== grant.grant_id) continue;
@@ -61,39 +65,74 @@ function syncDirectory(directory) {
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
+export function validateReceipt(value) {
+  requireValid(value && Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).sort().join(",") === "count,directory_sha256,sha256" && positive(value.count) &&
+    [value.directory_sha256, value.sha256].every(item => typeof item === "string" && /^[a-f0-9]{64}$/.test(item)),
+  "Invalid extension handover receipt");
+  return value;
+}
+
 function history(directory, expected) {
-  const file = path.join(directory, ledger);
-  const raw = readBytes(file, limit, { missing: true });
-  const receipts = readdirSync(directory).filter(name => name.startsWith(prefix));
-  if (!raw && !receipts.length && !expected) return [];
+  if (expected !== undefined) validateReceipt(expected);
+  const raw = readBytes(path.join(directory, ledger), limit, { missing: true });
+  const names = new Set(readdirSync(directory).filter(name => name.startsWith(prefix)));
+  if (!raw && !names.size && expected === undefined) return { entries: [], raw, receipts: [] };
   requireValid(raw, "Missing extension ledger");
   const { entries } = JSON.parse(raw.toString("utf8"));
   requireValid(Array.isArray(entries) && entries.length && raw.equals(encode(entries)) &&
-    receipts.length === entries.length && receipts.every(name => {
-      const count = Number(name.slice(prefix.length, -5));
-      return positive(count) && count <= entries.length && name === prefix + count + ".json";
-    }), "Extension ledger rollback or invalid count");
-  const latest = path.join(directory, prefix + entries.length + ".json");
-  requireValid(readBytes(latest, 1024).equals(bytes(receipt(directory, entries))), "Extension receipt mismatch");
-  if (expected) {
-    requireValid(positive(expected.count) && expected.count <= entries.length &&
-      bytes(expected).equals(bytes(receipt(directory, entries.slice(0, expected.count)))), "Extension handover mismatch");
-  }
-  return entries;
+    names.size === entries.length, "Extension ledger rollback or invalid count");
+
+  // Hash each canonical prefix without serializing the entire history for every receipt.
+  const running = createHash("sha256").update('{"schema_version":1,"entries":[');
+  const directoryHash = hash(directory);
+  const receipts = entries.map((entry, index) => {
+    const count = index + 1;
+    const name = prefix + count + ".json";
+    requireValid(names.has(name), "Missing extension receipt");
+    if (index) running.update(",");
+    running.update(JSON.stringify(entry));
+    const sha256 = running.copy().update("]}\n").digest("hex");
+    const actual = readBytes(path.join(directory, name), 1024);
+    requireValid(actual.equals(bytes({ directory_sha256: directoryHash, count, sha256 })), "Extension receipt mismatch");
+    if (expected?.count === count) {
+      requireValid(expected.directory_sha256 === directoryHash && expected.sha256 === sha256, "Extension handover mismatch");
+    }
+    return actual;
+  });
+  requireValid(!expected || expected.count <= entries.length, "Extension handover mismatch");
+  return { entries, raw, receipts };
 }
 
-// Callers keep the digest of the immutable grant for claims and signatures.
-export function effectiveBounds(directory, grant, digest, expected) {
-  const file = path.join(directory, ledger);
-  if (!expected && !exists(file) && !exists(file + ".update") &&
-      !readdirSync(directory).some(name => name.startsWith(prefix))) {
-    return { max_waves: grant.max_waves, deadline: wallDeadline(grant) };
+function stableHistory(directory, expected) {
+  const guard = path.join(directory, ledger + ".update");
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      requireValid(!exists(guard), "Extension writer busy");
+      const first = history(directory, expected);
+      const second = history(directory, expected);
+      requireValid(!exists(guard) && (first.raw === null ? second.raw === null : second.raw && first.raw.equals(second.raw)) &&
+        first.receipts.length === second.receipts.length &&
+        first.receipts.every((raw, index) => raw.equals(second.receipts[index])), "Extension history changed");
+      return second.entries;
+    } catch (error) {
+      if (attempt === 8) throw error;
+      Atomics.wait(wait, 0, 0, Math.min(5 * 2 ** attempt, 50));
+    }
   }
-  return withPrivateRecordUpdate(file, () => {
-    const entries = history(directory, expected);
+}
+
+// Readers never acquire the writer guard, including the first publication.
+export function effectiveBounds(directory, grant, digest, expected) {
+  try {
+    const entries = stableHistory(directory, expected);
     const { deadline, max_waves } = account(entries, grant, digest);
-    return { deadline, max_waves, receipt: receipt(directory, entries) };
-  });
+    return { deadline, max_waves, receipt: entries.length ? receipt(directory, entries) : undefined };
+  } catch (cause) {
+    throw Object.assign(new Error("Extension ledger reconciliation required: " + cause.message, { cause }),
+      { code: "EXTENSION_LEDGER" });
+  }
 }
 
 export function verifyTimeAndPause(directory, grant, digest, clock, expected) {
@@ -116,7 +155,7 @@ export function recordExtension({ directory, recordsRoot = directory, grant, cha
     privateRecordsRoot(directory) === directory, "Extension root mismatch");
   const file = path.join(directory, ledger);
   return withPrivateRecordUpdate(file, () => {
-    const entries = history(directory, expectedReceipt);
+    const { entries } = history(directory, expectedReceipt);
     const before = entries.length ? receipt(directory, entries) : undefined;
     const state = account(entries, grant, digest);
     const check = () => {
@@ -135,10 +174,11 @@ export function recordExtension({ directory, recordsRoot = directory, grant, cha
     const previous = state.ids.get(changeId);
     const entry = { change_id: changeId, at: previous?.at ?? now, project: grant.project,
       grant_id: grant.grant_id, grant_sha256: digest, authority: auth.reference,
-      waves: extendWaves, hours: extendHours, daily_waves: auth.daily_waves ?? 12, daily_hours: auth.daily_hours ?? 12 };
+      waves: extendWaves, hours: extendHours, daily_waves: Object.hasOwn(auth, "daily_waves") ? auth.daily_waves : 12,
+      daily_hours: Object.hasOwn(auth, "daily_hours") ? auth.daily_hours : 12 };
     if (previous) {
       requireValid(bytes(entry).equals(bytes(previous)), "Conflicting extension replay");
-      return { applied: false, receipt: receipt(directory, entries) };
+      return { applied: false, receipt: receipt(directory, entries), max_waves: state.max_waves, deadline: state.deadline };
     }
     entries.push(entry);
     const { max_waves, deadline } = account(entries, grant, digest);
@@ -146,7 +186,7 @@ export function recordExtension({ directory, recordsRoot = directory, grant, cha
     requireValid(raw.length <= limit, "Extension history requires reconciliation");
     const anchor = receipt(directory, entries);
     const original = bytes(auth);
-    requireValid(history(directory, before).length === entries.length - 1, "Extension history changed");
+    requireValid(history(directory, before).entries.length === entries.length - 1, "Extension history changed");
     publishBytes(file, raw, { replace: true, beforePublish() {
       const fresh = check();
       requireValid(fresh.now >= now && day(fresh.now) === day(now) && bytes(fresh.auth).equals(original),

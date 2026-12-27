@@ -20,10 +20,15 @@ node scripts/feedback-loop.mjs propagate --root <absolute-parent> --wiki-cli <tr
 ```
 
 Before selection, preview bounded JSON objects or Markdown frontmatter under
-`feedback/` with `status: pending`, a short `slug` and a single-line `title`.
+`feedback/` with `status: pending`, a short `slug` and a single-line `title` up to 160 UTF-16 code units.
+Start with a Unicode letter or number. Allow letters, numbers, ordinary spaces,
+periods, commas, apostrophes, parentheses, underscores and hyphens. Reject
+outer whitespace, controls, reserved lane slugs and already minted IDs.
 Optional `friction_id` or `friction_hash` (SHA-256 hex) helps identify renamed
 fixes. Compare Now, Next, Later, nested Shipped and this batch. Parked or
-Contributed matches need human review. Dirty or unverifiable hubs yield no
+Contributed matches need human review unless an active, shipped or batch
+match already suppresses the note. Reports identify the filename by its
+`note_sha256` digest and give fixed reason codes. Dirty or unverifiable hubs yield no
 candidates. For shared claims use exported `intake` with a trusted
 `readOwner(hub, project)` that verifies the roster. Recheck before separately
 authorized Later creation and strict wiki validation. The custodian can retain
@@ -45,7 +50,12 @@ entire request. Defaults are twelve waves and twelve hours per UTC day
 across grants. Never reset usage by changing directories or caps.
 
 Retain the returned receipt in the private handover and pass it as
-`expectedReceipt` on extension, claim and settlement after rotation.
+`expectedReceipt` on extension, claim and settlement after rotation. For CLI
+extensions supply `--expected-receipt <private-file>` with the absolute path
+to the retained receipt object alone (`directory_sha256`, `count`, `sha256`).
+A missing or invalid pin stops extension. Readers compare two snapshots and
+verify every numbered receipt without taking the writer guard. A brief
+writer overlap retries within a bounded interval.
 Verify the count and SHA-256 against `wave-train-extensions.json` and its
 numbered receipts. Replaying a change ID with identical terms adds nothing.
 Stop on a conflicting replay, missing history, busy guard or interrupted
@@ -53,7 +63,11 @@ publication and reconcile with the operator. First use cannot detect loss of
 all evidence. The original grant digest and consumed claims remain fixed.
 
 After release, repeat `--root` for additional locations. Use a trusted
-external wiki installation for the managed replacement dry run. The CLI
+external wiki installation outside all supplied roots for the managed
+replacement dry run. Select its installed skill version with `--release`.
+Skip repositories with configured Git clean or process filters. A current
+baseline with no runtime changes needs no notification. Unavailable session
+evidence leaves the upgrade preview intact. The CLI
 never sends messages. Exported `propagate` accepts a qualified adapter's
 `readSessions(root)` returning fresh observations with `wiki`, `id`,
 `bound`, `live`, `verified`, `idle`, `midTurn` and `sensitive`. Only one
@@ -82,8 +96,10 @@ pause, time, signature, receipt and claim conditions at startup.
    `RECORDS_ROOT`. Use an absolute, unlinked directory outside Git with
    owner-only access. On POSIX, create a fresh one with
    `mkdir -m 700 "$RECORDS_ROOT"`. Verify owner and location before fixing permissions.
-3. Preflight reads only `<claimDir>/grant.json`. Have the operator provide
-   the authorized grant there. Never overwrite an existing grant. Without
+3. Preflight reads `<claimDir>/grant.json`, pause state and any extension
+   ledger and receipts without writing. For an extension reconciliation
+   error, inspect the outstanding writer and verify the full receipt history
+   before retrying. Have the operator provide the authorized grant there. Never overwrite an existing grant. Without
    a pin, the environment and explicit option must agree. For a separate
    decision ledger, set `RECORDS_ROOT` to the claim directory, omit the
    option and pin the private ledger in `grant.decisionRecordsRoot`.
@@ -138,8 +154,9 @@ The version 1 grant binds `grant_id`, `project`, `issued_at_ms`, `expires_at_ms`
 `max_waves`, `max_wall_hours`, `pause_file` and
 `auto_promote_loop_improvements`. The two timestamps are UTC epoch milliseconds.
 Use a positive integer wave limit and positive finite hours with millisecond
-precision. Apply the earlier of explicit expiry and issue time plus the wall-time
-cap. Count the initial wave and every later claim, even when reconciliation
+precision. Add verified increments for this grant to its original wave and
+wall limits. Apply the earlier of explicit expiry and issue time plus the
+effective wall cap. Without extensions the original limits still apply. Count the initial wave and every later claim, even when reconciliation
 proves that a claimed launch never occurred. Keep the pause file under the
 private directory with the basename `wave-train.pause` or `pause-<id>`. Preserve
 the exact path in existing grants. The pause entry's presence, including
@@ -231,7 +248,7 @@ and hold closeout on missing or stale proof. Advisory failures feed the recap.
 2. Obtain an exclusive, durable claim for the next wave before any dispatch.
    All contenders for the same grant use the same private directory, including
    across Supervisor rotation. The packaged `scripts/wave-train.mjs` exposes
-   `claimWave({ directory, grant, handoverSha256, readLive, settlementKey })`.
+   `claimWave({ directory, grant, handoverSha256, readLive, settlementKey, expectedReceipt })`.
    Generate and retain a distinct Ed25519 private KeyObject before calling
    so an interrupted publication can be reconciled using the original key.
    The helper can generate a key when the grant already pins operator recovery.
@@ -256,7 +273,7 @@ and hold closeout on missing or stale proof. Advisory failures feed the recap.
    includes the recommendation, dependencies, other Drivers, and the previous
    wave's settlement and recap for successors. The helper trusts the adopter's
    verification of these observations. It performs local claim custody.
-4. Record the outcome with `settleWave({ directory, grant, wave, settlement, settlementKey })`.
+4. Record the outcome with `settleWave({ directory, grant, wave, settlement, settlementKey, expectedReceipt })`.
    Supply the exact `claim_id`, an `evidence_sha256` pin, and outcome
    `launched` with `native_session_verified: true` and
    `fresh_session_verified: true`, distinct `prior_session` and

@@ -1,11 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { privateRecordsRoot, readBytes, readPrivateJson } from "./record-io.mjs";
+import { privateRecordsRoot, readBytes, readPrivateJson, verifyPrivateDirectory } from "./record-io.mjs";
 import { grantDigest } from "./wave-train.mjs";
-import { recordExtension } from "./wave-train-extensions.mjs";
+import { recordExtension, validateReceipt } from "./wave-train-extensions.mjs";
 
 const lanes = ["now", "next", "later", "shipped", "parked", "contributed"];
 const size = 128 * 1024;
@@ -25,9 +26,13 @@ function safePart(name) {
   return name;
 }
 
+function samePath(a, b) {
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 function directory(root) {
   check(typeof root === "string" && path.isAbsolute(root) && path.resolve(root) === root &&
-    !root.startsWith("\\\\") && realpathSync.native(root) === root, "Expected canonical directory");
+    !root.startsWith("\\\\") && samePath(realpathSync.native(root), root), "Expected canonical directory");
   for (let current = root; current !== path.dirname(current); current = path.dirname(current)) {
     safePart(path.basename(current));
     check(lstatSync(current).isDirectory(), "Linked directory");
@@ -36,13 +41,15 @@ function directory(root) {
 }
 
 function git(root, args) {
-  return spawnSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root, ...args],
-    { encoding: "utf8", env: gitEnv, timeout: 15000, windowsHide: true });
+  return spawnSync("git", ["--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root, ...args],
+    { encoding: "utf8", env: { ...gitEnv, LC_ALL: "C" }, timeout: 15000, windowsHide: true });
 }
 
 function clean(root) {
   const top = git(root, ["rev-parse", "--show-toplevel"]);
-  if (top.error || top.status !== 0 || path.resolve(top.stdout.trimEnd()) !== root) return false;
+  if (top.error || top.status !== 0 || !samePath(realpathSync.native(path.resolve(top.stdout.trimEnd())), root)) return false;
+  const filters = git(root, ["config", "--get-regexp", "^filter\\..*\\.(clean|process)$"]);
+  if (filters.error || filters.status !== 1 || filters.stderr) return false;
   const status = git(root, ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"]);
   return !status.error && status.status === 0 && !status.stdout && !status.stderr;
 }
@@ -56,19 +63,41 @@ function revision(root) {
 function header(file, strict = false) {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(readBytes(file, size));
   const lines = text.split(/\r?\n/);
-  const end = lines.indexOf("---", 1);
-  check(lines[0] === "---" && end > 1);
+  const delimiter = strict ? /^---$/ : /^---[ \t]*$/;
+  const end = lines.findIndex((line, i) => i > 0 && delimiter.test(line));
+  check(delimiter.test(lines[0]) && end > 1);
   const fields = Object.create(null);
+  let listKey;
+  let indent;
   for (const line of lines.slice(1, end)) {
-    const pair = /^([a-z][a-z0-9_]*): *(.*)$/.exec(line);
-    if (!pair && !strict && /^\s/.test(line)) continue;
-    check(pair && !Object.hasOwn(fields, pair[1]));
-    const value = pair[2];
-    if (value.startsWith("'")) {
+    if (!strict) {
+      check(!/(?!\t)[\p{Cc}\p{Zl}\p{Zp}]/u.test(line));
+      if (!line.trim() || /^ *#/.test(line)) continue;
+      const item = /^( *)-[ \t]+(.*)$/.exec(line);
+      if (item && listKey) {
+        indent ??= item[1];
+        check(indent === item[1]);
+        fields[listKey] ??= [];
+        fields[listKey].push(item[2]);
+        continue;
+      }
+      if (listKey === "custom_review_gates" && line.startsWith(" ") && fields[listKey]?.length) continue;
+    }
+    const pair = strict ? /^([a-z][a-z0-9_]*): *(.*)$/.exec(line) :
+      /^([\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?:[ \t]+(.*))?$/u.exec(line);
+    check(pair);
+    const key = pair[1].trimEnd();
+    check(!Object.hasOwn(fields, key));
+    const value = strict ? pair[2] : pair[2]?.trim();
+    listKey = value ? undefined : key;
+    indent = undefined;
+    if (!strict && (!value || value === "null" || value === "~")) {
+      fields[key] = null;
+    } else if (value.startsWith("'")) {
       check(/^'(?:[^']|'')*'$/.test(value));
-      fields[pair[1]] = value.slice(1, -1).replaceAll("''", "'");
+      fields[key] = value.slice(1, -1).replaceAll("''", "'");
     } else {
-      fields[pair[1]] = value.startsWith('"') ? JSON.parse(value) : value;
+      fields[key] = value.startsWith('"') ? JSON.parse(value) : value;
     }
   }
   return fields;
@@ -85,12 +114,23 @@ function friction(data) {
 }
 
 function keys(data, brief = false) {
-  check(typeof data.slug === "string" && slug.test(data.slug) && typeof data.title === "string");
-  const title = brief ? data.title.replace(/^Change Brief — /, "") : data.title;
-  const normalized = title.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
-  check(normalized.length > 0);
-  return ["slug:" + data.slug, "title:" + normalized,
-    ...Object.entries(friction(data)).map(([key, value]) => key + ":" + value)];
+  check(typeof data.slug === "string" && slug.test(data.slug));
+  const result = ["slug:" + data.slug];
+  if (!brief || Object.hasOwn(data, "title")) {
+    check(typeof data.title === "string");
+    const title = brief ? data.title.replace(/^Change Brief — /, "") : data.title;
+    const normalized = title.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+    check(normalized.length > 0);
+    result.push("title:" + normalized);
+  }
+  return result.concat(Object.entries(friction(data)).map(([key, value]) => key + ":" + value));
+}
+
+function remember(index, identity, lane) {
+  for (const key of identity) {
+    if (!index.has(key)) index.set(key, new Set());
+    index.get(key).add(lane);
+  }
 }
 
 function indexBriefs(root, project, recordsRoot) {
@@ -113,7 +153,9 @@ function indexBriefs(root, project, recordsRoot) {
       const retained = path.join(recordsRoot, "intake", project, name.slice(0, -3) + ".json");
       if (lstatSync(retained, { throwIfNoEntry: false })) {
         const evidence = readPrivateJson(retained, size);
-        check(evidence.project === project && evidence.change_id === id);
+        check(evidence && Object.getPrototypeOf(evidence) === Object.prototype &&
+          Object.keys(evidence).every(key => ["project", "change_id", "friction_id", "friction_hash"].includes(key)) &&
+          evidence.project === project && evidence.change_id === id);
         const stored = friction(evidence);
         check(Object.keys(stored).length);
         for (const [key, value] of Object.entries(stored)) {
@@ -121,7 +163,7 @@ function indexBriefs(root, project, recordsRoot) {
           data[key] = value;
         }
       }
-      for (const key of keys(data, true)) index.set(key, lane);
+      remember(index, keys(data, true), lane);
     }
   }
   for (const lane of lanes) {
@@ -130,13 +172,30 @@ function indexBriefs(root, project, recordsRoot) {
   return index;
 }
 
+function scaffoldOnly(hub, ref) {
+  if (!["refs/heads/claims", "refs/remotes/origin/claims"].includes(ref)) return false;
+  const tree = git(hub, ["ls-tree", "-rtz", "--full-tree", ref]);
+  if (tree.error || tree.status !== 0 || tree.stderr || !tree.stdout.endsWith("\0")) return false;
+  let scaffold = false;
+  for (const entry of tree.stdout.slice(0, -1).split("\0")) {
+    const file = entry.slice(entry.indexOf("\t") + 1);
+    if (entry.startsWith("040000 tree ") &&
+        (file === "claims" || file === "claims/_probe" || file.startsWith("claims/_probe/"))) continue;
+    if (!/^100(?:644|755) blob /.test(entry) ||
+        (file !== "claims/README.md" && !file.startsWith("claims/_probe/"))) return false;
+    scaffold = true;
+  }
+  return scaffold;
+}
+
 function intakeOwner(hub, project, readOwner) {
   const profile = header(path.join(hub, "projects", project, "PROJECT.md"));
   const remote = git(hub, ["config", "--get", "wiki.claimRemote"]);
   const refs = git(hub, ["for-each-ref", "--format=%(refname)", "refs/wiki-claims/", "refs/heads/claims",
     "refs/remotes/origin/claims"]);
-  check(!remote.error && [0, 1].includes(remote.status) && !refs.error && refs.status === 0);
-  if (!Object.hasOwn(profile, "owners") && remote.status === 1 && !refs.stdout) return {};
+  check(!remote.error && [0, 1].includes(remote.status) && !refs.error && !refs.stderr && refs.status === 0);
+  if (!Object.hasOwn(profile, "owners") && remote.status === 1 &&
+      refs.stdout.split("\n").filter(Boolean).every(ref => scaffoldOnly(hub, ref))) return {};
   const owner = readOwner?.(hub, project);
   check(typeof owner === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(owner), "Verified roster owner required");
   return { owner };
@@ -145,15 +204,25 @@ function intakeOwner(hub, project, readOwner) {
 export function intake({ recordsRoot, hub, project, readOwner }) {
   check(typeof project === "string" && project.length <= 100 && slug.test(safePart(project)));
   const queue = directory(path.join(privateRecordsRoot(directory(recordsRoot)), "feedback"));
-  const skip = { status: "unavailable", candidates: [] };
-  if (!clean(directory(hub))) return skip;
-  const head = revision(hub);
-  const owner = intakeOwner(hub, project, readOwner);
-  const index = indexBriefs(hub, project, recordsRoot);
+  const unavailable = reason => ({ status: "unavailable", reason, candidates: [] });
+  try {
+    if (!clean(directory(hub))) return unavailable("checkout_unverified");
+    const head = revision(hub);
+    const owner = intakeOwner(hub, project, readOwner);
+    const index = indexBriefs(hub, project, recordsRoot);
+    const result = readQueue(queue, project, owner, index);
+    return clean(hub) && revision(hub) === head ? result : unavailable("checkout_changed");
+  } catch {
+    return unavailable("inventory_unverified");
+  }
+}
+
+function readQueue(queue, project, owner, index) {
   const candidates = [];
   const reports = [];
   for (const name of readdirSync(queue).sort()) {
     if (!/\.(json|md)$/.test(name)) continue;
+    const note_sha256 = createHash("sha256").update(name).digest("hex");
     try {
       const file = path.join(queue, safePart(name));
       const note = name.endsWith(".json") ? readPrivateJson(file, size) : header(file, true);
@@ -163,43 +232,58 @@ export function intake({ recordsRoot, hub, project, readOwner }) {
       check(note.status === "pending" && typeof note.title === "string" && note.title.length <= 160 &&
         note.title === note.title.trim() && !controls.test(note.title) &&
         /^[\p{L}\p{N}][\p{L}\p{N} .,'()_-]*$/u.test(note.title) &&
-        safePart(note.slug).length <= 173 && !suffix.test(note.slug) && note.slug !== "archive");
+        safePart(note.slug).length <= 173 && !suffix.test(note.slug) && note.slug !== "archive" && !lanes.includes(note.slug));
       const identity = keys(note);
-      const matches = identity.map(key => index.get(key)).filter(Boolean);
-      if (matches.length) {
-        const review = matches.find(lane => ["parked", "contributed"].includes(lane));
-        reports.push({ status: review ? "review" : "duplicate", lane: review ?? matches[0] });
+      const matches = new Set(identity.flatMap(key => [...(index.get(key) ?? [])]));
+      if (matches.size) {
+        const duplicate = ["now", "next", "later", "shipped", "batch"].find(lane => matches.has(lane));
+        const lane = duplicate ?? (matches.has("parked") ? "parked" : "contributed");
+        reports.push({ note_sha256, status: duplicate ? "duplicate" : "review", lane,
+          reason: duplicate ? "already_indexed" : "manual_review" });
         continue;
       }
-      check(!lanes.includes(note.slug));
       candidates.push({ project, lane: "later", slug: note.slug, title: note.title, ...owner });
-      for (const key of identity) index.set(key, "batch");
-      reports.push({ status: "candidate" });
+      remember(index, identity, "batch");
+      reports.push({ note_sha256, status: "candidate", reason: "unique" });
     } catch {
-      reports.push({ status: "invalid" });
+      reports.push({ note_sha256, status: "invalid", reason: "invalid_note" });
     }
   }
-  return clean(hub) && revision(hub) === head ? { status: "preview", candidates, reports } : skip;
+  return { status: "preview", candidates, reports };
 }
 
 export function extend(options) {
   return recordExtension(options, grantDigest(options.grant));
 }
 
-function previewUpgrade(root, cli) {
-  check(path.isAbsolute(cli) && realpathSync.native(cli) === cli && path.basename(cli) === "wiki.mjs" &&
-    !cli.startsWith(root + path.sep) && lstatSync(cli).isFile(), "Select a trusted external wiki CLI");
+function verifyWikiCli(cli, roots) {
+  check(typeof cli === "string" && path.isAbsolute(cli) && path.resolve(cli) === cli &&
+    path.basename(cli) === "wiki.mjs" && lstatSync(cli).isFile() && samePath(realpathSync.native(cli), cli),
+  "Select a canonical wiki CLI");
+  directory(path.dirname(cli));
+  for (const root of roots) {
+    const relative = path.relative(root, cli);
+    check(path.isAbsolute(relative) || relative.startsWith(".." + path.sep),
+      "Select a trusted wiki CLI outside discovery roots");
+  }
+}
+
+function previewUpgrade(root, cli, release) {
   const result = JSON.parse(execFileSync(process.execPath,
     [cli, "upgrade", "--root", root, "--replace-runtime", "--dry-run", "--json"],
     { encoding: "utf8", timeout: 30000, env: gitEnv, stdio: ["ignore", "pipe", "pipe"] }));
   check(result.dryRun === true && !result.conflicts.length && result.baseline.recorded &&
     hash.test(result.previewId) && Array.isArray(result.changes));
-  return { previewId: result.previewId, changes: result.changes.length };
+  check(release.replace(/^v/, "") === result.baseline?.installed?.skill_version);
+  return { previewId: result.previewId, changes: result.changes.length,
+    baselineAction: result.baselineAction ?? null };
 }
 
 function notice(root, release, readSessions) {
   if (!readSessions) return;
-  const matches = readSessions(root).filter(session => session.wiki === root && session.bound === true);
+  const sessions = readSessions(root);
+  if (!Array.isArray(sessions) || !sessions.every(item => item && typeof item === "object" && !Array.isArray(item))) return;
+  const matches = sessions.filter(session => session.wiki === root && session.bound === true);
   if (matches.length !== 1) return;
   const [session] = matches;
   if (session.live !== true || session.verified !== true || session.idle !== true ||
@@ -213,27 +297,40 @@ function notice(root, release, readSessions) {
 export function propagate({ roots, wikiCli, release, readSessions }) {
   check(Array.isArray(roots) && roots.length && typeof release === "string" &&
     /^v?\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(release));
+  verifyWikiCli(wikiCli, roots);
   const targets = new Set();
+  const results = [];
   for (const root of roots) {
     directory(root);
     if (path.basename(root).endsWith("-delivery-wiki")) targets.add(root);
-    for (const name of readdirSync(root)) {
-      if (name.endsWith("-delivery-wiki")) targets.add(path.join(root, safePart(name)));
+    for (const name of readdirSync(root).sort()) {
+      if (!name.endsWith("-delivery-wiki")) continue;
+      try {
+        targets.add(path.join(root, safePart(name)));
+      } catch {
+        results.push({ status: "skipped", reason: "unsafe_path" });
+      }
     }
   }
-  check(typeof wikiCli === "string" && ![...targets].some(root => wikiCli.startsWith(root + path.sep)),
-    "Select the wiki CLI outside discovered checkouts");
-  const results = [];
   for (const root of [...targets].sort()) {
+    let reason = "unsafe_path";
     try {
-      check(clean(directory(root)));
+      directory(root);
+      reason = "checkout_unverified";
+      check(clean(root));
       const head = revision(root);
-      const preview = previewUpgrade(root, wikiCli);
-      const notification = notice(root, release, readSessions);
+      reason = "upgrade_unverified";
+      const preview = previewUpgrade(root, wikiCli, release);
+      let notification;
+      if (preview.changes || preview.baselineAction) {
+        try { notification = notice(root, release, readSessions); }
+        catch { /* Missing live evidence withholds only the notice. */ }
+      }
+      reason = "checkout_changed";
       check(clean(root) && revision(root) === head);
       results.push({ root, status: "preview", ...preview, ...(notification && { notification }) });
     } catch {
-      results.push({ root, status: "skipped" });
+      results.push({ ...(reason !== "unsafe_path" && { root }), status: "skipped", reason });
     }
   }
   return results;
@@ -241,7 +338,7 @@ export function propagate({ roots, wikiCli, release, readSessions }) {
 
 function main([command, ...args]) {
   const names = { intake: ["records-root", "hub", "project"], extend: ["records-root", "change-id",
-    "extend-waves", "extend-hours"], propagate: ["root", "wiki-cli", "release"] };
+    "extend-waves", "extend-hours", "expected-receipt"], propagate: ["root", "wiki-cli", "release"] };
   check(Object.hasOwn(names, command));
   const options = Object.fromEntries(names[command].map(key => [key, { type: "string", multiple: key === "root" }]));
   const { values, tokens } = parseArgs({ args, options, tokens: true });
@@ -261,7 +358,13 @@ function main([command, ...args]) {
     return Number(value);
   };
   const grant = load("grant.json");
-  return extend({ directory: root, grant, changeId: values["change-id"],
+  let expectedReceipt;
+  if (values["expected-receipt"] !== undefined) {
+    const file = values["expected-receipt"];
+    verifyPrivateDirectory(directory(path.dirname(file)));
+    expectedReceipt = validateReceipt(readPrivateJson(file, 1024));
+  }
+  return extend({ directory: root, grant, expectedReceipt, changeId: values["change-id"],
     extendWaves: count("extend-waves"), extendHours: count("extend-hours"),
     readAuthority() {
       check(grantDigest(load("grant.json")) === grantDigest(grant));

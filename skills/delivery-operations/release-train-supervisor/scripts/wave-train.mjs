@@ -723,7 +723,10 @@ function checkBootstrapGrant(directory, project, recordsRoot, ambient) {
   }
   try {
     verifyTimeAndPause(directory, grant, grantDigest(grant), Date.now);
-  } catch {
+  } catch (error) {
+    if (error.code === "EXTENSION_LEDGER") {
+      return failure("Extension ledger reconciliation required", "Verify the ledger, receipts and outstanding writer with the operator.");
+    }
     return failure("Grant outside its time bounds or paused", "Check the clock and pause file with the operator.");
   }
   return { id: "grant", status: "pass", reason: "Valid grant file only" };

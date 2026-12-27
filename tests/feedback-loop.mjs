@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Worker } from "node:worker_threads";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { generateKeyPairSync } from "node:crypto";
@@ -38,14 +39,16 @@ test("feedback intake handles generated titles, nested shipment, retained identi
   const pending = { status: "pending", title: "PIN  note", slug: "different" };
   const first = path.join(queue, "01.json");
   json(first, pending);
-  assert.deepEqual(intake(input).reports, [{ status: "duplicate", lane: "later" }]);
+  assert.deepEqual(intake(input).reports, [{ status: "duplicate", lane: "later",
+    note_sha256: digest("01.json"), reason: "already_indexed" }]);
   const shipped = path.join(briefs, "shipped", "2026", "01", exampleId + ".md");
   renameSync(file, shipped);
   writeFileSync(shipped, briefTemplate("alpha", exampleId, "pin-note", "Revised title", "shipped"));
   for (const lane of ["parked", "contributed", "now", "next"]) {
-    const id = exampleId.replace("pin-note", lane);
-    writeFileSync(path.join(briefs, lane, id + ".md"), briefTemplate("alpha", id, lane, lane, lane));
-    json(path.join(queue, lane + ".json"), { ...pending, slug: lane });
+    const slug = lane + "-item";
+    const id = exampleId.replace("pin-note", slug);
+    writeFileSync(path.join(briefs, lane, id + ".md"), briefTemplate("alpha", id, slug, lane, lane));
+    json(path.join(queue, lane + ".json"), { ...pending, slug });
   }
   save(hub);
   json(first, { ...pending, title: "New title", friction_id: "Issue-2" });
@@ -73,10 +76,69 @@ test("feedback intake handles generated titles, nested shipment, retained identi
     symlinkSync(first, path.join(queue, "linked.json"));
     assert.equal(intake(input).reports.filter(x => x.status === "invalid").length, 9);
   }
+  const record = path.join(retained, exampleId + ".json");
+  for (const extra of [{ friction_hash: digest("wrong") }, { extra: true }, { change_id: "other" }]) {
+    json(record, { project: "alpha", change_id: exampleId, friction_id: "issue-2", ...extra });
+    assert.deepEqual(intake(input), { status: "unavailable", reason: "inventory_unverified", candidates: [] });
+  }
+  unlinkSync(record);
   writeFileSync(path.join(hub, "dirty"), "keep");
-  assert.deepEqual(intake(input).candidates, []);
+  assert.deepEqual(intake(input), { status: "unavailable", reason: "checkout_unverified", candidates: [] });
   assert.equal(readFileSync(path.join(hub, "dirty"), "utf8"), "keep");
   assert.throws(() => intake({ ...input, project: "..\\outside" }));
+});
+
+test("feedback accepts packaged briefs, indexes every lane and distinguishes claims scaffolding", async t => {
+  const { intake } = await feedback();
+  const recordsRoot = privateFixtureDirectory(await scratch(t));
+  const hub = path.join(recordsRoot, "hub");
+  const project = "sample-widget";
+  const base = path.join(hub, "projects", project);
+  const queue = path.join(recordsRoot, "feedback");
+  mkdirSync(queue);
+  mkdirSync(path.join(hub, "claims"), { recursive: true });
+  gitIn(hub, "init", "-qb", "main");
+  writeFileSync(path.join(hub, "claims", "README.md"), "Scaffold");
+  save(hub);
+  gitIn(hub, "branch", "claims");
+  for (const lane of ["now", "later", "next", "parked", "contributed", "shipped"]) {
+    mkdirSync(path.join(base, "briefs", lane), { recursive: true });
+  }
+  const profile = path.join(base, "PROJECT.md");
+  const decorate = text => "\uFEFF" + text.replace("---\n", "---  \n# comment\n\nÀ propos.1-x:\n- sample\n")
+    .replace("\n---\n", "\n--- \t\n");
+  writeFileSync(profile, decorate("---\nproject: sample-widget\n---\n"));
+  const template = readFileSync(new URL("wiki-delivery-sync/templates/change-brief.md", skills), "utf8");
+  writeFileSync(path.join(base, "briefs", "now", exampleId + ".md"), decorate(template));
+  const { briefTemplate } = await loadWiki("wiki-transition");
+  for (const lane of ["later", "parked"]) {
+    const slug = lane + "-item";
+    const id = exampleId.replace("pin-note", slug);
+    writeFileSync(path.join(base, "briefs", lane, id + ".md"), briefTemplate(project, id, slug, "Overlap", lane));
+  }
+  save(hub);
+  const input = { hub, recordsRoot, project };
+  const submit = (slug, title) => json(path.join(queue, slug + ".json"), { status: "pending", slug, title });
+  submit("another", "Pin note");
+  submit("later", "Overlap");
+  submit("parked-item", "Overlap");
+  submit("pin-note", "Match by slug");
+  writeFileSync(path.join(queue, "strict.md"), "---\n# comment\nslug: x\ntitle: X\nstatus: pending\n---\n");
+  const report = intake(input);
+  assert.deepEqual(report.candidates, [{ project, lane: "later", slug: "another", title: "Pin note" }]);
+  assert.deepEqual(report.reports.map(item => item.lane ?? item.status), ["candidate", "invalid", "later", "now", "invalid"]);
+  assert.ok(report.reports.every(item => item.reason && /^[a-f0-9]{64}$/.test(item.note_sha256)));
+  gitIn(hub, "config", "filter.fixture.clean", "false");
+  assert.equal(intake(input).reason, "checkout_unverified");
+  gitIn(hub, "config", "--unset", "filter.fixture.clean");
+  writeFileSync(profile, "---\nproject: sample-widget\nowners:\n- maintainer\n---\n");
+  save(hub);
+  assert.equal(intake(input).status, "unavailable");
+  assert.equal(intake({ ...input, readOwner: () => "maintainer" }).candidates[0].owner, "maintainer");
+  assert.equal(intake({ ...input, readOwner() {
+    writeFileSync(path.join(hub, "untracked"), "changed");
+    return "maintainer";
+  } }).reason, "checkout_changed");
 });
 
 async function extensionFixture(t) {
@@ -103,8 +165,26 @@ test("feedback CLI concurrent writers charge one authorized request once", async
   const outcomes = await Promise.allSettled([launch(), launch()]);
   const accepted = outcomes.filter(item => item.status === "fulfilled" && JSON.parse(item.value.stdout).applied);
   assert.equal(accepted.length, 1);
-  assert.equal(JSON.parse((await launch()).stdout).applied, false);
+  const replay = JSON.parse((await launch()).stdout);
+  assert.equal(replay.applied, false);
+  assert.equal(replay.max_waves, 3);
+  assert.equal(replay.deadline, grant.issued_at_ms + 2 * 3600000);
+  const pin = path.join(directory, "retained.json");
+  const checked = () => run(process.execPath, [...args, "--expected-receipt", pin]);
+  assert.throws(checked);
+  const { count, sha256, directory_sha256 } = replay.receipt;
+  for (const invalid of [null, [], { count }, { ...replay.receipt, extra: true }]) {
+    json(pin, invalid);
+    assert.throws(checked);
+  }
+  json(pin, { sha256, count, directory_sha256 });
+  assert.equal(JSON.parse(checked()).applied, false);
+  assert.throws(() => run(process.execPath, [...args.slice(0, -1), "0"]));
   assert.equal(JSON.parse(readFileSync(ledger)).entries.length, 1);
+  unlinkSync(ledger);
+  unlinkSync(path.join(directory, "wave-train-extension-receipt-1.json"));
+  assert.throws(checked);
+  assert.throws(() => readFileSync(ledger), { code: "ENOENT" });
 });
 
 test("feedback extensions serialize writers, enforce UTC caps and detect deletion and rollback", async t => {
@@ -147,7 +227,8 @@ test("feedback extensions reject pauses, mismatched roots, invalid authority, al
   }
   assert.throws(() => extend({ ...input, recordsRoot: path.dirname(directory) }), /root mismatch/);
   const auth = input.readAuthority;
-  for (const patch of [{ revoked: true }, { authorized: false }, { daily_hours: 2 }, { daily_waves: 2 }]) {
+  for (const patch of [{ revoked: true }, { authorized: false }, { daily_hours: 2 }, { daily_waves: 2 },
+    { daily_hours: null }, { daily_waves: null }]) {
     assert.throws(() => extend({ ...input, readAuthority: () => ({ ...auth(), ...patch }) }));
   }
   assert.throws(() => extend({ ...input, extendHours: 0, readAuthority: () => ({ ...auth(), hours: 0 }) }));
@@ -166,17 +247,59 @@ test("feedback extensions reject pauses, mismatched roots, invalid authority, al
   assert.equal(extend(input).deadline, grant.expires_at_ms);
 });
 
+test("feedback preflight distinguishes missing and tampered intermediate receipts", async t => {
+  const { input, directory, grant, ledger } = await extensionFixture(t);
+  const { extend } = await feedback();
+  const { trainPreflight } = await train();
+  grant.issued_at_ms = Date.now() - 1000;
+  grant.expires_at_ms = Date.now() + 86400000;
+  input.clock = Date.now;
+  json(path.join(directory, "grant.json"), grant);
+  const preflight = async () => (await trainPreflight({ project: grant.project, recordsRoot: directory })).checks[2];
+  extend(input);
+  input.changeId = exampleId.replace("pin-note", "second");
+  extend(input);
+  const before = readFileSync(ledger);
+  assert.equal((await preflight()).status, "pass");
+  const first = path.join(directory, "wave-train-extension-receipt-1.json");
+  const original = readFileSync(first);
+  json(first, {});
+  assert.throws(() => extend(input), /receipt mismatch/);
+  assert.match((await preflight()).reason, /ledger reconciliation/);
+  writeFileSync(first, original);
+  unlinkSync(path.join(directory, "wave-train-extension-receipt-2.json"));
+  assert.match((await preflight()).reason, /ledger reconciliation/);
+  assert.throws(() => extend(input), /rollback/);
+  assert.deepEqual(readFileSync(ledger), before);
+});
+
 test("feedback extension keeps immutable claim identity across rotation and signed settlement", async t => {
   const { extend } = await feedback();
   const { input, directory, grant, start } = await extensionFixture(t);
   const { claimWave, settleWave, grantDigest } = await train();
+  const guard = path.join(directory, "wave-train-extensions.json.update");
+  const writer = new Worker(new URL("data:text/javascript," + encodeURIComponent(`
+    import { parentPort, workerData } from "node:worker_threads";
+    import { rmdirSync } from "node:fs";
+    parentPort.once("message", () => setTimeout(() => rmdirSync(workerData), 40));
+    parentPort.postMessage("ready");
+  `)), { workerData: guard });
+  t.after(() => writer.terminate());
+  await new Promise((resolve, reject) => writer.once("message", resolve).once("error", reject));
   function wave(n, expectedReceipt) {
+    let calls = 0;
     const handoverSha256 = digest("handover" + n);
     const settlementKey = generateKeyPairSync("ed25519").privateKey;
     const claim = claimWave({ directory, grant, expectedReceipt, handoverSha256, settlementKey, clock: input.clock,
-      readLive: () => ({ grant_sha256: grantDigest(grant), handover_sha256: handoverSha256, adapter: "herdr",
+      readLive() {
+        if (n === 1 && ++calls === 3) {
+          mkdirSync(guard);
+          writer.postMessage("release");
+        }
+        return { grant_sha256: grantDigest(grant), handover_sha256: handoverSha256, adapter: "herdr",
         live_scope_verified: true, phase_authority: true, revoked: false, adapter_qualified: true, goal_drift: false,
-        scope_drift: false, invariant_drift: false, security_finding: false, ci_failure: false }) });
+        scope_drift: false, invariant_drift: false, security_finding: false, ci_failure: false };
+      } });
     assert.equal(claim.grant_sha256, grantDigest(grant));
     settleWave({ directory, grant, expectedReceipt, wave: n, settlementKey, settlement: { claim_id: claim.claim_id,
       outcome: "never_launched", no_pending_launch_verified: true, evidence_sha256: digest("settlement") } });
@@ -204,9 +327,21 @@ test("feedback propagation previews only clean managed wikis and withholds unsaf
   save(hub);
   const session = { id: "fixture", wiki: hub, bound: true, live: true, verified: true, idle: true,
     midTurn: false, sensitive: false };
-  const input = { roots: [root, hub], wikiCli, release: "1.2.3", readSessions: () => [session] };
+  const baseline = path.join(hub, "_meta", "baseline", "1.json");
+  const original = JSON.parse(readFileSync(baseline, "utf8"));
+  const input = { roots: [root, hub], wikiCli, release: "v" + original.skill_version, readSessions: () => [session] };
   const previews = () => propagate(input).filter(result => result.status === "preview");
-  if (process.platform !== "win32") symlinkSync(hub, path.join(root, "link-delivery-wiki"));
+  symlinkSync(hub, path.join(root, "link-delivery-wiki"), "junction");
+  if (process.platform !== "win32") mkdirSync(path.join(root, "invalid:entry-delivery-wiki"));
+  const current = previews();
+  assert.equal(current.length, 1);
+  assert.equal(current[0].notification, undefined);
+  assert.ok(propagate(input).some(item => item.reason === "unsafe_path" && !item.root));
+  assert.ok(propagate({ ...input, release: "0.0.0" }).every(item => item.status === "skipped"));
+  assert.throws(() => propagate({ ...input, wikiCli: path.join(hub, "scripts", "wiki.mjs") }));
+  assert.throws(() => propagate({ ...input, wikiCli: path.join(other, "missing.mjs") }));
+  writeFileSync(baseline, JSON.stringify({ ...original, skill_version: "1.39.9" }, null, 2) + "\n");
+  save(hub);
   const result = previews();
   const reports = JSON.parse(run(process.execPath, [cli, "propagate", "--root", root,
     "--wiki-cli", wikiCli, "--release", input.release]));
@@ -217,6 +352,10 @@ test("feedback propagation previews only clean managed wikis and withholds unsaf
   assert.ok(result[0].notification.message.length <= 500 && !/[\r\n]/.test(result[0].notification.message));
   for (const patch of [{ sensitive: true }, { live: false }, { midTurn: true }, { wiki: other }, { idle: false }]) {
     input.readSessions = () => [{ ...session, ...patch }];
+    assert.equal(previews()[0].notification, undefined);
+  }
+  for (const readSessions of [() => { throw new Error("offline"); }, () => null, () => [null, session]]) {
+    input.readSessions = readSessions;
     assert.equal(previews()[0].notification, undefined);
   }
   assert.throws(() => propagate({ ...input, release: "1.2.3\nrun" }));
