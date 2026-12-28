@@ -209,23 +209,28 @@ function intakeOwner(hub, project, readOwner) {
 
 export function intake({ recordsRoot, hub, project, readOwner }) {
   check(typeof project === "string" && project.length <= 100 && slug.test(safePart(project)));
-  const queue = directory(path.join(privateRecordsRoot(directory(recordsRoot)), "feedback"));
+  const root = privateRecordsRoot(directory(recordsRoot));
+  const queues = [];
+  for (const name of ["inbox", "feedback"]) {
+    const candidate = path.join(root, name);
+    if (lstatSync(candidate, { throwIfNoEntry: false })) queues.push(directory(candidate));
+  }
+  check(queues.length > 0, "Missing intake directory");
   const unavailable = reason => ({ status: "unavailable", reason, candidates: [] });
   try {
     if (!clean(directory(hub))) return unavailable("checkout_unverified");
     const head = revision(hub);
     const owner = intakeOwner(hub, project, readOwner);
-    const index = indexBriefs(hub, project, recordsRoot);
-    const result = readQueue(queue, project, owner, index);
+    const index = indexBriefs(hub, project, root);
+    const result = { status: "preview", candidates: [], reports: [] };
+    for (const queue of queues) readQueue(queue, project, owner, index, result);
     return clean(hub) && revision(hub) === head ? result : unavailable("checkout_changed");
   } catch {
     return unavailable("inventory_unverified");
   }
 }
 
-function readQueue(queue, project, owner, index) {
-  const candidates = [];
-  const reports = [];
+function readQueue(queue, project, owner, index, { candidates, reports }) {
   for (const name of readdirSync(queue).sort()) {
     if (!/\.(json|md)$/.test(name)) continue;
     const note_sha256 = createHash("sha256").update(name).digest("hex");
@@ -255,7 +260,6 @@ function readQueue(queue, project, owner, index) {
       reports.push({ note_sha256, status: "invalid", reason: "invalid_note" });
     }
   }
-  return { status: "preview", candidates, reports };
 }
 
 export function extend(options) {

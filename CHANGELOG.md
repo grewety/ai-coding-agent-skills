@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preview private `inbox/` notes before legacy `feedback/` and suppress duplicates across both directories. This ships in `release-train-supervisor` 1.31.15 in `delivery-operations` 1.49.22 (#1134).
+
 - Bound Wave-Train recovery, record model effort and verify optional framework updates before claim with rollback on failure. This ships in `release-train-supervisor` 1.31.14 in `delivery-operations` 1.49.21 (#1122).
 
 - Carry private retrospective observations across mid-wave rotations and merge them into the final recap. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.15 in `delivery-operations` 1.49.20 (#1117).

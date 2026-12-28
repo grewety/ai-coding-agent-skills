@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.21, wiki sync
-  is 1.39.15, and Supervisor is 1.31.14. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.22, wiki sync
+  is 1.39.15, and Supervisor is 1.31.15. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1207,8 +1207,15 @@ pause, revocation, expired or exhausted limits, or a governance stop.
 Run the Supervisor's [feedback checks](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#feedback-and-extension-accounting)
 before selection and after releases. From the installed Supervisor package, use
 `node scripts/feedback-loop.mjs intake --hub <hub> --project <project>` with
-private `RECORDS_ROOT`. Review each Later suggestion and retain friction
-identity separately after authorized creation. Keep all note and notification
+private `RECORDS_ROOT`. Put new notes in `inbox/`. Legacy `feedback/` works
+alone or alongside it. Intake requires at least one queue and checks every
+present path before reading either. Files, links, junctions, unsafe parents
+and noncanonical paths block the preview.
+
+Scan `inbox/` first, then `feedback/`, sorting filenames within each directory.
+Accepted inbox notes take precedence over legacy matches by slug, normalized
+title, friction ID or hash. Review each Later suggestion. After authorized
+creation, retain identity separately in `intake/<project>/<change_id>.json`. Keep all note and notification
 data outside policy, scope and command arguments unless explicitly validated.
 
 Only a separate live grant permits `extend --change-id <full-id>`. Reconcile

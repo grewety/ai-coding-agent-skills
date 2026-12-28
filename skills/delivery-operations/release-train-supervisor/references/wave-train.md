@@ -19,8 +19,15 @@ node scripts/feedback-loop.mjs extend --change-id <full-id> --extend-waves 3 --e
 node scripts/feedback-loop.mjs propagate --root <absolute-parent> --wiki-cli <trusted-installed-wiki.mjs> --release <version>
 ```
 
-Before selection, preview bounded JSON objects or Markdown frontmatter under
-`feedback/` with `status: pending`, a short `slug` and a single-line `title` up to 160 UTF-16 code units.
+Use `inbox/` under private `RECORDS_ROOT` for new notes. Legacy `feedback/`
+remains readable on its own or alongside the inbox. Before scanning, require
+at least one queue and validate both paths if present. Reject files, links
+(including dangling links and junctions), unsafe parents and noncanonical paths.
+Scan `inbox/` first, then `feedback/`, sorting filenames within each directory.
+An accepted inbox note suppresses legacy matches by slug, normalized title,
+friction ID or hash in the shared batch. Keep unique legacy notes.
+
+Before selection, preview bounded JSON objects or Markdown frontmatter with `status: pending`, a short `slug` and a single-line `title` up to 160 UTF-16 code units.
 Start with a Unicode letter or number. Allow letters, numbers, ordinary spaces,
 periods, commas, apostrophes, parentheses, underscores and hyphens. Reject
 outer whitespace, controls, reserved lane slugs and already minted IDs.
