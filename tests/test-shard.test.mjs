@@ -356,14 +356,43 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
     [...splitFiles, goalFirst, lowTouch, integration], lineage, directReview, wave55Hotspots, wave48WindowsHotspots,
     [lowTouch, workflow], [protectedFinish, deliveryRuntime, lowTouch, readOnly],
   ]);
-  const runnerShard = shards[shardIndex(shards, supervisorRunner)];
-  equal(runnerShard.length, 2);
+  const evaluation = testFile("delivery-operations-supervisor-evaluation");
+  const preclaim = testFile("delivery-operations-supervisor-runner-preclaim");
+  assertCohortsSeparated(shards, [
+    [supervisorRunner, candidateReview], [evaluation, deliveryRuntime],
+    [briefsFiles[1], protectedFinish], [preclaim, directRuntime],
+  ]);
+  for (const [file, index] of [[candidateReview, 1], [protectedFinish, 1], [deliveryRuntime, 2], [directRuntime, 3]]) {
+    equal(shardIndex(shards, file), index, file);
+  }
   equal(max(fixtureShards[supervisorRunner]), 148_514);
   const previous = calibration.blacksmithWindowsReplay52139924260.spansMs;
-  const loads = shards.map(files => sum(files.map(file => Math.max(
+  // Reproduce run 52264121143 companion weights independently of the scheduler.
+  const live = new Map([
+    [candidateReview, 37_800], [deliveryRuntime, 107_600], [protectedFinish, 74_600],
+    [directRuntime, 124_600], [workflow, 50_200], [taskGuided, 90_800], [readOnly, 92_000],
+    [portfolio, 53_100], [documentation, 26_400], [lowTouch, 81_100],
+    [briefs, 150_850], [briefsFiles[1], 150_850],
+  ]);
+  const estimate = file => live.get(file) ?? Math.max(
     blacksmithWindows.weightsMs[file], ...blacksmithWindows.spansMs[file], ...(fixtureShards[file] ?? []),
     splitFiles.includes(file) ? 0 : previous[file] ?? 0,
-  ))));
+  );
+  // A suite that consumed more than a full shared slot under contention
+  // reserves that slot. Charge its companion separately, even on reserved shards.
+  const reserved = new Map([[supervisorRunner, 243_300], [evaluation, 233_300]]);
+  const shared = shards.filter(files => !files.some(file => reserved.has(file)));
+  equal(shared.length, 10);
+  const slot = Math.ceil(sum(shared.flat().map(estimate)) / shared.length);
+  for (const [anchor, index] of [[supervisorRunner, 0], [evaluation, 7]]) {
+    const files = shards[index];
+    equal(files.length, 2);
+    ok(files.includes(anchor));
+    ok(reserved.get(anchor) > slot);
+    ok(estimate(files.find(file => file !== anchor)) < 2_000);
+  }
+  const loads = shards.map(files => sum(files.map(file =>
+    reserved.has(file) ? Math.max(slot, estimate(file)) : estimate(file))));
   ok(loads.every(ms => ms >= 180_000 && ms <= 240_000), loads.join(", "));
   ok(max(loads) <= 1.05 * Math.min(...loads), loads.join(", "));
 });
@@ -490,16 +519,16 @@ test("win32/6 uses split weights and replay spans for the live inventory", () =>
   deepEqual(shards.flat().sort(), inventory);
   // Reference layout with both historical span overlays removed and live weights supplied.
   equal(createHash("sha256").update(JSON.stringify(shards)).digest("hex"),
-    "2ae800ce3a0338eb3e03adcdbdaeaf50f4570220d7315f6c9363cdb5e361553b");
+    "6a748fb72817ebcac06d8f20a61825ce4443c58795520a12258afd4315d604bb");
 });
 
 // Fingerprints of the ordered assignments after the delivery operations split.
 for (const [platform, total, expected] of [
   ["win32", 6, "ae1d374b4f106674adca00fedbf39e6b0f77183edc2ebc915f58b7c13f2ad13f"],
-  ["win32", 12, "5779164b1db64bad55b1d77cc0e1f35c5411f917ae68f3ac9f511411b51060f7"],
-  ["win32", 8, "6323ee868c4ba3ae0efbb5edeb97726041c5979a985262576f8db5ae800eb035"],
-  ["darwin", 2, "88c0f071c67691eb98342a6b5366400b9fd6b208937d1ed2e40dd219e9235af0"],
-  ["darwin", 4, "61fa496bad4ad41f745742f82ca90c0406d078487fd123241400c52d05e8e292"],
+  ["win32", 12, "f6803eb7a7e64e4ee1bc3367fb418ba363d156e1bdbf1ab3533c041050694414"],
+  ["win32", 8, "cc996396801802017b77f0588a2b42e1f71795fa1b71c39a3d3f5dcf4326d3a8"],
+  ["darwin", 2, "cfb2bf86ea560a46df09e8758171b67797770afd64bc606e051185205d85206e"],
+  ["darwin", 4, "f3a1b32103c0e1fbf02eda52c148ae5fc21815eded0933ca963568ef27d35fba"],
 ]) {
   test(`${platform}/${total} preserves its ordered shard assignments`, () => {
     const shards = shardsFor(total, platform);
@@ -786,11 +815,11 @@ test("both Blacksmith macOS shards stay within the median and five historical re
   // Each pair records summed work and two-lane peak in milliseconds.
   const expected = [
     [[246_600, 123_300], [246_500, 123_300]],
-    [[256_186, 128_107], [266_226, 133_115]],
-    [[223_949, 111_976], [227_924, 113_974]],
-    [[237_532, 118_777], [237_089, 118_547]],
-    [[241_610, 120_820], [229_127, 114_574]],
-    [[277_238, 138_621], [277_237, 138_632]],
+    [[259_697, 129_850], [262_715, 131_361]],
+    [[223_048, 111_526], [228_825, 114_420]],
+    [[237_982, 118_992], [236_639, 118_323]],
+    [[239_346, 119_685], [231_391, 115_697]],
+    [[277_238, 138_622], [277_237, 138_628]],
   ];
   // Run 48723594760 totals 554,475 ms, so one shard needs at least 277,238 ms.
   const ceilings = [[255_000, 125_000], ...Array(4).fill([270_000, 135_000]), [277_300, 139_000]];
@@ -887,17 +916,26 @@ for (const file of calibratedSuites) {
   });
 }
 
-test("the seven Supervisor suites register all 149 titles exactly once", () => {
-  equal(supervisorFiles.length, 7);
-  const urls = supervisorFiles.map(file => testUrl(file).href);
+function assertFixtureInventory(files, count, digest) {
+  const urls = files.map(file => testUrl(file).href);
   const stdout = runFixtureCode(`
     globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };
     for (const url of ${JSON.stringify(urls)}) await import(url);
     console.log(JSON.stringify(runner.fixtureNames()));`);
   const names = JSON.parse(stdout);
-  equal(names.length, 149);
+  equal(names.length, count);
   equal(new Set(names).size, names.length);
-  equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"),
+  equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"), digest);
+}
+
+test("the two Briefs suites register all 49 titles exactly once", () => {
+  assertFixtureInventory(briefsFiles, 49,
+    "962be6494cbe333293cc2553a31f812e69f81591af1b4cd3c66564b9a3426602");
+});
+
+test("the seven Supervisor suites register all 149 titles exactly once", () => {
+  equal(supervisorFiles.length, 7);
+  assertFixtureInventory(supervisorFiles, 149,
     "f57d60a43c75d75e6e1d23aaddc3e41fdac10f64cd794fa8e6432d817c952012");
 });
 
@@ -915,10 +953,10 @@ for (const file of [workflow, incremental, ...balancedFixtureSuites]) {
     const names = JSON.parse(frames[0].slice(marker.length));
     equal(new Set(names).size, names.length, `${file} has duplicate fixture registrations`);
     if (briefsFiles.includes(file)) {
-      equal(names.length, file === briefs ? 8 : 41);
+      equal(names.length, file === briefs ? 25 : 24);
       equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"), file === briefs
-        ? "d776784b0edc1c43eb8574106030649ba8a10b0444ad6c7a492488334955a84f"
-        : "a91335920af26a2890724c39b20142efa2146b0b20af806c5ede6c46e708f1f8");
+        ? "02033a7028e4685d7f99a233b54dfe1f805fcfec1f16551495c490b7bbd32f54"
+        : "c7a50d95327bfdfa9f55cad6cc4c95a6a69d8ea9434261ceb7b403680abb4cb9");
     }
     if (lineage.includes(file)) equal(names.length, 7);
     if (file === readOnly) equal(names.length, 23);

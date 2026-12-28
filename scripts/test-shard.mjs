@@ -146,7 +146,37 @@ const splitReplay = {
   windows: blacksmithWindows.spansMs,
   durations: blacksmithWindowsFileDurations,
 };
-const windowsAnchors = [...splitSuites, lineageSuites[0], lowTouchSuite, "openspec-integration.test.mjs"];
+// Preserve shard numbers from run 52264121143 when placement weights change.
+const windowsEvaluation = "delivery-operations-supervisor-evaluation.test.mjs";
+const windowsAnchors = [
+  supervisorSuites[1], "openspec-integration.test.mjs", lineageSuites[0], supervisorSuites[0],
+  "delivery-operations-supervisor-runner-recovery.test.mjs",
+  "delivery-operations-supervisor-runner-preclaim.test.mjs",
+  "delivery-operations-supervisor-runner-boundary.test.mjs",
+  windowsEvaluation, "delivery-operations-supervisor-lifecycle.test.mjs",
+  lowTouchSuite, ...Object.keys(briefsSplit.fixtureTotalsMs),
+];
+// Run 52264121143 measured these companions on the split Windows matrix.
+// Use their current spans for placement without changing historical replays.
+const liveWindowsSpans = new Map([
+  ["review-candidate.test.mjs", 37_800],
+  ["delivery-runtime.test.mjs", 107_600],
+  ["protected-finish.test.mjs", 74_600],
+  ["review-direct-runtime.test.mjs", 124_600],
+  ["operator-workflow.test.mjs", 50_200],
+  ["item55-pr-fix-lineage-task-guided.test.mjs", 90_800],
+  ["run-readonly-review.test.mjs", 92_000],
+  ["delivery-operations-portfolio.test.mjs", 53_100],
+  ["documentation.test.mjs", 26_400],
+  [lowTouchSuite, 81_100],
+  // Share the two original Briefs spans (28.9s and 272.8s) across the new split.
+  ...Object.keys(briefsSplit.fixtureTotalsMs).map(name => [name, (28_900 + 272_800) / 2]),
+]);
+const windowsGroups = [
+  ["openspec-integration.test.mjs", "protected-finish.test.mjs", "review-candidate.test.mjs"],
+  [lineageSuites[0], "delivery-runtime.test.mjs"],
+  [supervisorSuites[0], "review-direct-runtime.test.mjs"],
+];
 const hotspotGroups = new Map([
   ["win32/12", [windowsAnchors, wave55Hotspots, wave48WindowsHotspots, lineageSuites, reviewSuites,
     [lowTouchSuite, "operator-workflow.test.mjs"],
@@ -504,6 +534,7 @@ function partitionWindowsJobs(jobs, total, separate, blacksmithWeights, replay) 
 function placementDuration(name, platform, total, hostedSpans, nativeWeight) {
   if (platform !== "win32") return nativeWeight;
   if (total === 12) {
+    if (liveWindowsSpans.has(name)) return liveWindowsSpans.get(name);
     // Budget the slowest fixture worker or observed Blacksmith span, whichever
     // is larger. The unsplit replay only describes files outside the split.
     const previous = splitSuites.has(name) ? 0 : blacksmithWindowsReplay52139924260.spansMs[name] ?? 0;
@@ -583,15 +614,20 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   }
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const together = colocatedGroups.get(layout) ?? [];
-  if (layout === "win32/12" && jobs.length > total && filenames.includes(supervisorSuites[1])) {
-    // Limit the longest indivisible fixture to one companion near the mean load.
-    const critical = jobs.find(job => job.name === supervisorSuites[1]);
-    const target = jobs.reduce((sum, job) => sum + job.duration, 0) / total - critical.duration;
-    const companions = jobs.filter(job => !windowsAnchors.includes(job.name));
-    const companion = companions.sort((a, b) => Math.abs(a.duration - target) - Math.abs(b.duration - target))[0];
-    const remaining = jobs.filter(job => job !== critical && job !== companion);
-    bins[0].files.push(critical.name, companion.name);
-    placeJobs(remaining, bins.slice(1), separate, together, layout);
+  if (layout === "win32/12" && windowsAnchors.every(name => filenames.includes(name))) {
+    // Runner and Evaluation took 243.3s and 233.3s under contention. Reserve
+    // their shards after placing the anchors, allowing only tiny companions.
+    const anchors = windowsAnchors.map(name => jobs.find(job => job.name === name));
+    const remaining = jobs.filter(job => !windowsAnchors.includes(job.name));
+    placeJobs(anchors, bins, separate, [], layout);
+    const reserved = [supervisorSuites[1], windowsEvaluation];
+    const shared = bins.filter(bin => !reserved.includes(bin.files[0]));
+    for (const name of reserved) {
+      const bin = bins[windowsAnchors.indexOf(name)];
+      const tiny = remaining.findIndex(job => job.duration < 2_000 && canShareShard(job.name, bin.files, separate));
+      if (tiny >= 0) bin.files.push(remaining.splice(tiny, 1)[0].name);
+    }
+    placeJobs(remaining, shared, separate, windowsGroups, layout);
   } else {
     placeJobs(jobs, bins, separate, together, layout);
   }
