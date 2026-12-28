@@ -25,7 +25,10 @@ export function checkReadinessAdmission(root, project, brief, options, readiness
     if (!brief.github_issue || readiness?.issue !== brief.github_issue) return "issue-mismatch";
     const result = evaluateReadiness(readiness, readiness.config);
     if (result.action !== "check_admission") return result.reason ?? "spec_only";
-    if (!Object.hasOwn(brief, "source_issue_sha256")) return "issue-approval-missing-pin";
+    const pin = brief.source_issue_sha256;
+    if (!Object.hasOwn(brief, "source_issue_sha256") || typeof pin !== "string" || !pin.trim()) {
+      return "issue-approval-missing-pin";
+    }
   }
   return checkIssueIntakeAdmission(root, project, brief, options);
 }

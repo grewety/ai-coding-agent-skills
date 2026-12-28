@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { rm } from "node:fs/promises";
+import { rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { boot, digest, gitIn, loadWiki, read, scratch, write } from "./delivery-operations-fixture.mjs";
@@ -46,6 +46,13 @@ async function readiness(t, { evaluateReadiness, checkReadinessAdmission }) {
   }
   assert.throws(() => evaluateReadiness(history(spec), { trustedApprovers: config.trustedLifecycleActors }));
   const current = history(implement);
+  for (const [label, reason] of [[reserved, "reserved_internal"], [mocks, "needs_mocks"]]) {
+    const mixed = history(implement, label);
+    mixed.events[0].actor = other;
+    assert.equal(evaluateReadiness(mixed, config).reason, reason);
+    mixed.events.pop();
+    assert.equal(evaluateReadiness(mixed, config).reason, "invalid_label_history");
+  }
   const added = current.events[0];
   const removed = { ...added, id: 2, type: "unlabeled" };
   const again = { ...added, id: 3 };
@@ -65,6 +72,10 @@ async function readiness(t, { evaluateReadiness, checkReadinessAdmission }) {
   assert.equal(checkReadinessAdmission(...args, history(spec)), "spec_only");
   assert.equal(checkReadinessAdmission(...args, current), "issue-approval-missing-pin");
   assert.equal(checkReadinessAdmission(...args, { ...current, issue: "other" }), "issue-mismatch");
+  for (const pin of [undefined, null, "", "   ", 42]) {
+    brief.source_issue_sha256 = pin;
+    assert.equal(checkReadinessAdmission(...args, current), "issue-approval-missing-pin");
+  }
   brief.source_issue_sha256 = "a".repeat(64);
   assert.ok(checkIssueIntakeAdmission(...args));
   assert.equal(checkReadinessAdmission(...args, current), checkIssueIntakeAdmission(...args));
@@ -81,6 +92,11 @@ function triggers({ evaluateReReview, evaluateStalePr, parseTrustedActors }) {
   }
   assert.equal(check(events, { reReviewCap: 5 }).action, "check_authority");
   for (const reReviewCap of [0, -1, 1.5, "3", null]) assert.throws(() => check([], { reReviewCap }));
+  for (const override of [{ pr: "" }, { external: false }, { reviewState: "APPROVED" }]) {
+    assert.throws(() => evaluateStalePr({ ...snapshot, ...override, config: {} }), /Missing actor pins/);
+    assert.throws(() => evaluateStalePr({ ...snapshot, ...override, config: { trustedLifecycleActors: "x:0" } }),
+      /Expected unique/);
+  }
   const actors = { trustedTriggerActors: config.trustedLifecycleActors };
   const result = check([trigger(1, bot), trigger(1, bot), trigger(2, { ...bot, id: 5 }), trigger(3, other)], actors);
   assert.equal(result.count, 1);
@@ -127,6 +143,12 @@ function lifecycle({ evaluateStalePr }) {
   assert.equal(plan(18, [warned, event(4, author, 11, "updated")]).action, "day-7");
   assert.equal(plan(14, [warned, { ...push, id: 4, pushedAt: at(11), authorDate: at(0),
     committerDate: at(100) }]).action, "none");
+  const reply = { ...review(4, 11, "COMMENTED"), actor: author };
+  assert.equal(plan(14, [warned, reply]).reason, "recent_activity");
+  assert.equal(plan(18, [warned, reply]).action, "day-7");
+  for (const state of ["CHANGES_REQUESTED", "CLEARED"]) {
+    assert.equal(plan(14, [warned, { ...reply, state }]).reason, "invalid_history");
+  }
   for (const pushedAt of [undefined, "2026-02-30T00:00:00Z", "bad", at(15)]) {
     const bad = { ...push, id: 4, pushedAt, authorDate: at(0), committerDate: at(100) };
     assert.equal(plan(14, [warned, bad]).reason, "invalid_history");
@@ -149,6 +171,18 @@ async function cli(t) {
   assert.equal(JSON.parse(run("--mode", "reminder-only").stdout).action, "none");
   assert.notEqual(run("--mode", "other").status, 0);
   assert.equal(await read(root, "pr.json"), input);
+  await t.test("symlinked CLI", async t => {
+    const link = path.join(root, "lifecycle.mjs");
+    try {
+      await symlink(script, link);
+    } catch (error) {
+      if (error.code === "EPERM") return t.skip("Symlink creation denied");
+      throw error;
+    }
+    const result = spawnSync(process.execPath, [link, "--json"], { input, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { mode: "dry-run", action: "none", reason: "warning_sent" });
+  });
 }
 
 async function runtime(t) {

@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { readFileSync, realpathSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parseTrustedApprovers } from "./wiki-help.mjs";
 
@@ -77,16 +78,18 @@ export function evaluateReadiness(input, config) {
       active.set(name, event.actor);
     }
   }
-  const states = new Set();
-  for (const [name, state] of policy) {
+  for (const name of policy.keys()) {
     if (current.has(name) !== active.has(name)) return invalid;
-    if (active.has(name)) {
-      if (!matches(pins, active.get(name))) return hold("untrusted_label");
-      states.add(state);
-    }
+  }
+  const states = new Set();
+  let untrusted = false;
+  for (const [name, actor] of active) {
+    if (matches(pins, actor)) states.add(policy.get(name));
+    else untrusted = true;
   }
   if (states.has("reservedInternal")) return hold("reserved_internal");
   if (states.has("needsMocks")) return hold("needs_mocks");
+  if (untrusted) return hold("untrusted_label");
   if (states.size > 1) return hold("conflicting_readiness");
   if (states.has("specOnly")) return { action: "shape" };
   if (states.has("implement")) return { action: "check_admission" };
@@ -153,7 +156,11 @@ function replay(input, pins, now) {
     if (author !== (event.actor.login.toLowerCase() === input.author.login.toLowerCase())) return;
     switch (event.type) {
       case "review":
-        if (author) return;
+        if (author) {
+          if (event.state !== "COMMENTED") return;
+          activity = at;
+          break;
+        }
         if (event.state === "CHANGES_REQUESTED") episode ??= at;
         else if (event.state === "CLEARED") episode = undefined;
         else if (event.state !== "COMMENTED") return;
@@ -179,11 +186,11 @@ function replay(input, pins, now) {
 
 export function evaluateStalePr(input, mode = "dry-run") {
   if (!["dry-run", "reminder-only", "full"].includes(mode)) throw new Error("Unknown lifecycle mode");
+  const pins = parseTrustedActors(input?.config?.trustedLifecycleActors);
   const noop = reason => ({ mode, action: "none", reason });
   if (!validPr(input?.pr) || typeof input.external !== "boolean") return noop("invalid_pr");
   if (!input.external) return noop("internal_pr");
   if (input.reviewState !== "CHANGES_REQUESTED") return noop("no_active_request");
-  const pins = parseTrustedActors(input.config?.trustedLifecycleActors);
   const now = timestamp(input.now);
   const history = input.complete === true && identity(input.author) && Array.isArray(input.events) &&
     Number.isFinite(now) && replay(input, pins, now);
@@ -202,7 +209,17 @@ export function evaluateStalePr(input, mode = "dry-run") {
   return noop("recent_activity");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function canonicalPath(file) {
+  let resolved;
+  try {
+    resolved = realpathSync.native(file);
+  } catch {
+    resolved = path.resolve(file);
+  }
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+if (process.argv[1] && canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url))) {
   try {
     const { values } = parseArgs({ options: {
       input: { type: "string" }, mode: { type: "string" }, json: { type: "boolean" },
