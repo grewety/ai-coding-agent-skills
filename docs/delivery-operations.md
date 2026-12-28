@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.20, wiki sync
-  is 1.39.15, and Supervisor is 1.31.13. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.21, wiki sync
+  is 1.39.15, and Supervisor is 1.31.14. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1249,6 +1249,8 @@ missing predecessor evidence before dispatching under the same grant.
 ## Bounded project pipelines
 
 The optional [Wave-Train runner](../skills/delivery-operations/release-train-supervisor/references/handover.md#project-pipeline-runner) uses one private project pipeline and a separately qualified host. Start with read-only dry-run and status. Reconcile any pending effect before resuming. A pipeline cannot supply grants, waive required gates or select a global template. Signed settlement follows the retrospective and relay disposition. Only an eligible fresh recommendation can start another wave.
+
+Qualified hosts can recover failed steps up to `max_triage_attempts` (default 5), preserving attempt receipts and sanitized framework findings. A never-started stall has a separate backoff. Effort rises to high at most. Keep `update_policy` manual unless the operator authorizes a verified pre-claim update under exclusive vault custody. Failed verification requires proven rollback before dispatch. See the [host and recovery contract](../skills/delivery-operations/release-train-supervisor/references/handover.md#effort-and-recovery).
 
 ## Supervisor snapshot classification
 

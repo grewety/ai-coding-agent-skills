@@ -13,6 +13,7 @@ import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, parseReco
 import { grantDigest, syncDirectory, validatedGrant, verifiedClaim, verifiedRecordedSettlement } from "./wave-train-lifecycle.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { hash, wavePath, verifyRecap } from "./wave-recap-proof.mjs";
+import { syncFriction } from "./triage-recovery.mjs";
 import { driveWave, selectBrief } from "./wave-train-runner-stages.mjs";
 
 const script = fileURLToPath(import.meta.url);
@@ -44,7 +45,8 @@ function readPipeline(root, project, approved) {
   const fallback = path.join(root, "pipeline.validated.json");
   let value;
   try { value = compilePipeline(readBytes(file, 262144)); }
-  catch {
+  catch (error) {
+    if (/^Unsupported (client|effort)/.test(error.message)) throw error;
     need(exists(fallback), "Invalid pipeline without validated fallback");
     value = compilePipeline(readBytes(fallback, 262144));
   }
@@ -281,6 +283,7 @@ async function runOne(ctx, lease) {
     const native = verifiedClaim(folder + ".claim.json", sha, wave);
     need(digest(native) === digest(state.claim) && native.handover_sha256 === state.handover, "Claim drift");
   } else need(["PREFLIGHT", "CLAIM"].includes(state.stage), "Missing claim");
+  syncFriction(ctx);
   ctx.save({ hold: null });
   let checking;
   const timer = setInterval(() => {

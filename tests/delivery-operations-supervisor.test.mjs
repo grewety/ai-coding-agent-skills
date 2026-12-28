@@ -500,7 +500,70 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
   assert.match(paragraph, /cannot widen scope, change charter boundaries, weaken invariants, skip reviews or gates, exceed spend caps or initiate remote Git\/GitHub writes/);
 });
 
-fixtureTest("Supervisor worker loads cover every runner case without fallback estimates", () => {
+fixtureTest("Supervisor worker loads cover every runner case without fallback estimates", async t => {
+  await t.test("qualified effort profiles and bounded retry signals", async () => {
+    const { selectEffort, effortProfile } = await loadSupervisor("effort-profiles");
+    for (const [client, model] of Object.entries({ codex: "gpt-6.3-astra", claude: "claude-opus-5-6",
+      agy: "gemini-4-neon", grok: "grok-build", mcode: "minimax/MiniMax-M4" })) {
+      const pair = { client, model };
+      const profile = effortProfile(client, model);
+      const initial = selectEffort(pair);
+      const high = selectEffort({ ...pair, retry: 1 });
+      assert.equal(initial.model, model);
+      assert.equal(initial.effort, "medium");
+      assert.equal(high.effort, "high");
+      assert.equal(high.escalated_from, "medium");
+      assert.equal(high.timeoutMs, profile.timeoutMsByEffort.high);
+      assert.ok(high.timeoutMs > initial.timeoutMs);
+      assert.equal(selectEffort({ ...pair, retry: 2 }).secondOpinion, true);
+      assert.equal(selectEffort({ ...pair, retry: 20 }).effort, "high");
+      if (client === "grok") assert.ok(high.maxPacketTokens < 200000);
+      if (client === "mcode") assert.ok(high.reserveThinkingTokens > 0);
+      if (profile.supportedEfforts.includes("low")) {
+        assert.equal(selectEffort({ ...pair, task: "docs", retry: 1 }).effort, "medium");
+      }
+      for (const effort of ["low", "max", "xhigh", "unknown"]) {
+        assert.throws(() => selectEffort({ ...pair, effort }), /Unsupported effort/);
+      }
+      assert.throws(() => selectEffort({ client, model: "unknown" }), /client\/model/);
+    }
+    assert.throws(() => effortProfile("unknown", "grok-build"), /client\/model/);
+  });
+  await t.test("strict triage JSON and policy inputs", async () => {
+    const { parseTriage } = await loadSupervisor("triage-recovery");
+    const { runnerOptions } = await loadSupervisor("pipeline-schema");
+    const quirk = { friction_key: "cache", root_cause: "Stale", reproduction: "Retry", prevention_proposal: "Reset" };
+    const valid = { diagnosis: "Stale", recovery_action: "reset-sandbox", retry_stage: true, classification: "framework", quirk };
+    assert.equal(parseTriage(JSON.stringify(valid)).quirk.title, "Stale");
+    for (const change of [{ diagnosis: " " }, { diagnosis: null }, { recovery_action: "" }, { recovery_action: [] },
+      { retry_stage: "false" }, { classification: "unknown" }, { extra: true }, { quirk: { ...quirk, extra: true } },
+      { quirk: { ...quirk, root_cause: 42 } }, { quirk: { ...quirk, reproduction: undefined } }]) {
+      assert.throws(() => parseTriage(JSON.stringify({ ...valid, ...change })));
+    }
+    for (const field of Object.keys(valid).filter(key => key !== "quirk")) {
+      assert.throws(() => parseTriage(JSON.stringify({ ...valid, [field]: undefined })));
+    }
+    assert.equal(runnerOptions({}).max_triage_attempts, 5);
+    assert.equal(runnerOptions({}).update_policy, "manual");
+    for (const value of [0, -1, 0.5, 7200001, null, "1"]) {
+      assert.throws(() => runnerOptions({ max_triage_attempts: value }));
+      assert.throws(() => runnerOptions({ stall_timeout_ms: value }));
+    }
+    assert.throws(() => runnerOptions({ max_triage_attempts: 21 }));
+    assert.throws(() => runnerOptions({ update_policy: "always" }));
+    const { shouldUpdateBetweenWaves } = await loadSupervisor("between-wave-update");
+    const notice = { schema_version: 1, version: "2.0.0", git_sha: "a".repeat(40),
+      released_at: new Date().toISOString(), requires_skill_sync: true, requires_wiki_runtime_sync: false,
+      resolved_friction_keys: ["cache"] };
+    const facts = { version: "1.0.0", git_sha: "b".repeat(40), verified: true, authorized: true, clean: true,
+      siblingLock: false, waveMutation: false, hitKeys: ["cache"] };
+    assert.equal(shouldUpdateBetweenWaves("relevant-only", notice, facts), true);
+    assert.equal(shouldUpdateBetweenWaves("relevant-only", notice, { ...facts, hitKeys: [] }), false);
+    assert.equal(shouldUpdateBetweenWaves("manual", notice, facts), false);
+    for (const patch of [{ verified: false }, { authorized: false }, { version: "bad" }, { version: "3.0.0" }]) {
+      assert.equal(shouldUpdateBetweenWaves("auto", notice, { ...facts, ...patch }), false);
+    }
+  });
   // Import in a fresh registry, even when this test runs inside one worker.
   const source = `
     globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };

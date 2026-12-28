@@ -1000,7 +1000,8 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       pause_file: "wave-train.pause", auto_promote_loop_improvements: false };
     const step = (id, role, adapter, depends_on = []) => ({ id, role, adapter, depends_on, timeout: 5000,
       readOnly: role !== "driver", ...(role === "gate" ? {} :
-        { model: "fixture", effort: "medium", prompt: "Review {{change}} with {{inputs}}" }) });
+        { model: { codex: "gpt-6.3-astra", claude: "claude-opus-5-6", agy: "gemini-4-neon" }[adapter],
+          effort: "medium", prompt: "Review {{change}} with {{inputs}}" }) });
     const primary = step("primary", "review", "claude");
     const second = step("second", "review", "agy", ["primary"]);
     const jobs = { preflight: [step("lint", "gate", "shell")], implement: [step("driver", "driver", "codex")],
@@ -1152,7 +1153,18 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
   }
 
   test("runner: fast exits report child status even with unread stdin", async t => {
-    const { execute } = await load("agent-adapters");
+    const { execute, adapter, SecretInPatch, authorityFailure } = await load("agent-adapters");
+    await t.test("only an unstarted readiness timeout is a stall", async () => {
+      for (const reason of ["CanceledByReconciliation", "Unconfirmed process tree cancellation", "Grant changed",
+        "Paused", "Custody lost", "Revoked", "Review rounds exhausted"]) {
+        assert.equal(authorityFailure(new Error(reason)), true);
+      }
+      assert.equal(authorityFailure(new SecretInPatch("sealed")), true);
+      const shell = adapter("shell", { qualified: true, readOnly: true, isolated: true,
+        ready: () => new Promise(resolve => setTimeout(resolve, 50)) }, () => assert.fail("Started before readiness"));
+      const result = await shell.invoke({ readOnly: true, schema: "gate", timeout: 5000, stallTimeoutMs: 5 });
+      assert.deepEqual(result, { stalled: true, neverStarted: true });
+    });
     const vault = await scratch(t);
     const run = (input, code) => execute(process.execPath, ["-e", "process.exit(" + code + ")"],
       { cwd: vault, input, timeout: 5000 });
@@ -1201,11 +1213,11 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.equal(preview("status").stage, "idle");
     assert.deepEqual((await readdir(root)).sort(), ["grant.json", "pipeline.json"]);
     const { agyResult, adapter, scrub, checkDiff } = await load("agent-adapters");
-    const frame = { event: "init", conversation_id: "one", init: { cwd: vault, permission_mode: "strict", model: "fixture" } };
+    const frame = { event: "init", conversation_id: "one", init: { cwd: vault, permission_mode: "strict", model: "gemini-4-neon" } };
     const delta = { event: "step_update", step_update: { conversation_id: "one", step_type: "agent_response",
       state: "DONE", text_delta: "answer" } };
     const last = { event: "result", result: { status: "SUCCESS", conversation_id: "one", num_turns: 1, response: "answer" } };
-    const parse = (...frames) => agyResult(frames.map(x => JSON.stringify(x)).join("\n"), vault, "fixture");
+    const parse = (...frames) => agyResult(frames.map(x => JSON.stringify(x)).join("\n"), vault, "gemini-4-neon");
     assert.equal(parse(frame, delta, last), "answer");
     assert.throws(() => parse(frame, delta, delta, last));
     assert.throws(() => parse(frame, { ...delta, step_update: { ...delta.step_update, tool_name: "write" } }, last));
@@ -1276,14 +1288,15 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
         argsSeen[name] = args;
         return name === "claude" ? "answer" : [frame, delta, last].map(item => JSON.stringify(item)).join("\n");
       });
-      assert.equal((await runtime.invoke({ ...requestGate, schema: "review", model: "fixture", effort: "high" })).output, "answer");
+      const model = name === "claude" ? "claude-opus-5-6" : "gemini-4-neon";
+      assert.equal((await runtime.invoke({ ...requestGate, schema: "review", model, effort: "high" })).output, "answer");
     }
-    assert.deepEqual(argsSeen.claude, ["--print", "--model", "fixture", "--effort", "high", "--tools", "",
+    assert.deepEqual(argsSeen.claude, ["--print", "--model", "claude-opus-5-6", "--effort", "high", "--tools", "",
       "--setting-sources", "", "--disable-slash-commands", "--safe-mode", "--restricted", "--strict-mcp-config",
       "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence"]);
     assert.deepEqual(argsSeen.agy, ["--mode", "plan", "--disable-slash-commands", "--settings", settings,
       "--input-format", "stream-json", "--output-format", "stream-json", "--continue=false", "--conversation=",
-      "--model", "fixture", "--effort", "high"]);
+      "--model", "gemini-4-neon", "--effort", "high"]);
     for (const mode of ["pause", "timeout", "replacement", "error", "retire", "finished", "invalid"]) {
       const pause = new AbortController();
       let terminal, killed = 0, cleanupReads = 0;
@@ -1438,6 +1451,74 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
   });
 
   test("runner: preclaim recovery, lease, writer and challenge identity", async t => {
+    for (const mode of ["apply", "rollback", "unknown", "offline", "dirty", "locked", "malformed", "race"]) {
+      await t.test("before claim " + mode, async t => {
+        const { scenario, pipeline, live, incoming, vault } = await runnerFixture(t);
+        const { site, runSite, readState, folder } = await scenario("update-" + mode, { ...pipeline, update_policy: "auto" });
+        site.hubBus = vault;
+        site.incoming = incoming;
+        const notice = { schema_version: 1, version: "2.0.0", git_sha: "a".repeat(40),
+          released_at: new Date().toISOString(), requires_skill_sync: true, requires_wiki_runtime_sync: true,
+          resolved_friction_keys: ["cache-failure"] };
+        const acks = path.join(vault, "inbox", "acks");
+        await mkdir(acks, { mode: 0o700 });
+        privateFixtureDirectory(acks);
+        await mkdir(path.join(vault, "broadcast"), { mode: 0o700 });
+        if (mode !== "offline") await write(vault, "broadcast/release.json",
+          JSON.stringify(mode === "malformed" ? { ...notice, command: "untrusted" } : notice));
+        site.observe = req => ({ ...live(req), hubBus: vault, update_authorized: true });
+        let locked = false, checks = 0, cards = 0;
+        const events = [];
+        site.faultPoint = (when, name) => { if (when === "before" && name === "claim-wave") events.push("claim"); };
+        site.withClaimLock = async (root, run) => {
+          assert.equal(root, vault);
+          locked = true;
+          try { await run("exclusive"); }
+          finally { locked = false; }
+        };
+        const action = site.action;
+        site.action = req => {
+          if (req.name === "decision-card") {
+            cards++;
+            return { emitted: true, number: 1 };
+          }
+          return action(req);
+        };
+        site.update = {
+          inspect() {
+            checks++;
+            return { authorized: true, verified: true, clean: mode !== "dirty", siblingLock: mode === "locked",
+              waveMutation: mode === "race" && checks === 2, exclusive: locked, version: "1.9.9", git_sha: "b".repeat(40) };
+          },
+          snapshot: () => digest("baseline"),
+          apply() { events.push("apply"); return locked; },
+          doctor() { events.push("doctor"); return true; },
+          strictCheck() { events.push("strict"); return mode === "apply"; },
+          verify: () => true,
+          rollback({ baseline }) { events.push("rollback"); return baseline === digest("baseline"); },
+          verifyBaseline() { events.push("verify"); return mode !== "unknown"; },
+        };
+        if (mode === "unknown") {
+          await assert.rejects(runSite(), /Unverified framework baseline/);
+          await assert.rejects(runSite(), /Unverified framework baseline/);
+          assert.equal(cards, 1);
+          assert.equal(events.includes("claim"), false);
+          return;
+        }
+        assert.equal((await runSite()).reason, "exhausted");
+        const state = await readState();
+        assert.equal(state.updateStatus, { apply: "updated", rollback: "restored", offline: "warning", dirty: "skipped",
+          locked: "skipped", malformed: "held", race: "held" }[mode]);
+        if (mode === "apply") {
+          assert.deepEqual(events, ["apply", "doctor", "strict", "claim"]);
+          assert.equal(state.updateAck, "acknowledged");
+          assert.equal((await readdir(acks)).length, 1);
+        } else if (mode === "rollback") {
+          assert.deepEqual(events, ["apply", "doctor", "strict", "rollback", "verify", "claim"]);
+          assert.match(await read(folder, "relay.json"), /framework-update-failed/);
+        } else assert.deepEqual(events, ["claim"]);
+      });
+    }
     const { scenario, progress, host, live, pipeline, vault } = await runnerFixture(t);
     const { directory, folder, site, runSite } = await scenario("preclaim");
     site.faultPoint = (_, name) => { if (name === "initial-state") throw new Error("Initial crash"); };
@@ -1479,8 +1560,98 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
   });
 
   test("runner: credential literals hold the sealed patch before dispatch", async t => {
+    for (const mode of ["recover", "exhaust", "stop", "forbidden", "repeat", "stall"]) {
+      await t.test("bounded recovery " + mode, async t => {
+        const { scenario, pipeline, host, live, incoming } = await runnerFixture(t);
+        const driver = pipeline.stages[1].steps[0];
+        driver.timeout = 1500000;
+        driver.hooks = { before: "prepare", after: "finish" };
+        const { site, runSite, folder, readState } = await scenario("bounded-" + mode,
+          { ...pipeline, stall_timeout_ms: 20 });
+        if (mode !== "stop") site.incoming = incoming;
+        site.observe = req => ({ ...live(req), triage_authorized: true, recovery_authorized: true });
+        let calls = 0, cards = 0, repairs = 0;
+        const hooks = [];
+        const action = site.action;
+        site.action = request => {
+          if (request.name === "decision-card") {
+            cards++;
+            return { number: request.data.number, emitted: true };
+          }
+          if (/driver(?:@triage-\d+)?-(?:before|after)$/.test(request.name)) {
+            hooks.push(request.id);
+            return { verified: true };
+          }
+          return action(request);
+        };
+        const levels = [];
+        site.runtime = (step, binding) => ({ async invoke(request) {
+          if (step.id === "driver") {
+            levels.push([request.effort, request.timeout]);
+            calls++;
+            if (mode === "stall" && calls === 1) return { stalled: true, neverStarted: true };
+            if (mode !== "stall" && (mode !== "recover" || calls <= 2)) {
+              return { ok: false, exitCode: 17, stderr: "token=synthetic-value", stdout: "see " + path.posix.join("/", "home", "alice", "private") };
+            }
+          }
+          return host.runtime(step, binding).invoke(request);
+        } });
+        site.gitStatus = () => "M " + path.posix.join("/", "private", "alice", "file");
+        site.triage = ({ diagnostic, actions, fresh, readOnly }) => {
+          assert.ok(fresh && readOnly);
+          assert.equal(diagnostic.exitCode, 17);
+          assert.doesNotMatch(JSON.stringify(diagnostic), /alice|synthetic-value/);
+          return JSON.stringify({ diagnosis: "Stale cache", classification: "framework",
+            recovery_action: mode === "forbidden" ? "git push --force" : actions[mode === "repeat" ? 0 : repairs],
+            retry_stage: mode !== "stop", quirk: { friction_key: "cache-failure", root_cause: "Stale " + path.posix.join("/", "home", "alice", "cache"),
+              reproduction: "Retry as @alice", prevention_proposal: "Refresh cache token=synthetic-value" } });
+        };
+        site.recover = ({ scope }) => {
+          repairs++;
+          return { scope, gates_unchanged: true, tests_unchanged: true, isolated: true, recovered: true };
+        };
+        if (mode === "recover") {
+          let interrupted = false;
+          site.checkpoint = state => {
+            if (!interrupted && state.stage === "TRIAGE_RECOVER" && state.triageAttempts === 1) {
+              interrupted = true;
+              throw new Error("Restart triage");
+            }
+          };
+          await assert.rejects(runSite(), /Restart triage/);
+          assert.equal((await readState()).triageAttempts, 1);
+        }
+        const success = ["recover", "stall"].includes(mode);
+        assert.equal((await runSite()).reason, success ? "exhausted" : "failed");
+        const state = await readState();
+        assert.equal(cards, success ? 0 : 1);
+        assert.equal(repairs, { recover: 2, exhaust: 5, repeat: 1, stop: 0, forbidden: 0, stall: 0 }[mode]);
+        if (mode === "stall") {
+          assert.equal(calls, 2);
+          assert.equal(state.triageAttempts, undefined);
+          return;
+        }
+        assert.equal(calls, repairs + 1);
+        assert.equal(new Set(hooks).size, calls * 2);
+        assert.equal(state.triageAttempts, mode === "repeat" ? 2 : repairs || 1);
+        const log = await read(folder, "friction-log.json");
+        assert.deepEqual(JSON.parse(log), state.friction);
+        assert.equal(state.friction.filter(entry => entry.result).length, state.triageAttempts);
+        assert.doesNotMatch(log, /synthetic-value|alice|--force/);
+        if (process.platform !== "win32") assert.equal(fs.statSync(path.join(folder, "friction-log.json")).mode & 0o777, 0o600);
+        const relay = JSON.parse(await read(folder, "relay.json"));
+        if (mode === "stop") assert.ok(relay.held.includes("cache-failure"));
+        else assert.equal(relay.receipts.filter(item => item.friction_key === "cache-failure").length, 1);
+        if (mode === "recover") {
+          assert.deepEqual(levels, [["medium", 600000], ["high", 1200000], ["high", 1200000]]);
+          assert.equal(state.efforts["round-1-driver@triage-1"].escalated_from, "medium");
+          assert.ok(state.friction.some(entry => entry.outcome === "recovered"));
+        }
+      });
+    }
     const { scenario } = await runnerFixture(t);
     const { site, runSite, readState } = await scenario("credential");
+    site.triage = () => assert.fail("Secret in patch reached triage");
     site.diff = () => '+const password = "synthetic"';
     await assert.rejects(runSite(), /suspected secret/);
     assert.match((await readState()).hold, /suspected secret/);
@@ -1491,6 +1662,7 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       const { scenario, host, uninterrupted, live, pipeline } = await runnerFixture(t);
       const { runSite, site, folder, readState } = await scenario("terminal-" + mode,
         { ...pipeline, max_review_rounds: 1 });
+      if (["exhaustion", "uncertain"].includes(mode)) site.triage = () => assert.fail("Ineligible triage");
       const visited = new Set();
       let attempts = 0;
       site.checkpoint = state => visited.add(state.stage);

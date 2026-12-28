@@ -1,8 +1,11 @@
+import { coordinatedClaim } from "./between-wave-update.mjs";
 import path from "node:path";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
-import { adapter, checkDiff, execute, internalEnvironment, scrub } from "./agent-adapters.mjs";
+import { decisionCard, enterTriage, failureDetails, logEvent, recover } from "./triage-recovery.mjs";
+import { stepEffort } from "./effort-profiles.mjs";
+import { adapter, authorityFailure, checkDiff, execute, internalEnvironment, scrub } from "./agent-adapters.mjs";
 import { frictionKey, requireValid as need, validateOutput } from "./pipeline-schema.mjs";
 import { assertContainedPath, parseRecordJson, readBytes } from "./record-io.mjs";
 import { pendingChecksExit } from "./pr-watch-snapshot.mjs";
@@ -118,7 +121,7 @@ function promptFor(step, state, inputs, repair) {
 // instructions and evidence again, without any opaque previous response.
 function stepReceipt(step, result) {
   if (result?.ok !== true || result.exitCode !== 0 || typeof result.output !== "string" ||
-      Buffer.byteLength(result.output) >= 262144) return { failed: true };
+      Buffer.byteLength(result.output) >= 262144) return { failed: true, details: failureDetails(result) };
   try {
     const output = validateOutput(step.role, json(result.output));
     return { output: scrub(output) };
@@ -127,9 +130,20 @@ function stepReceipt(step, result) {
   }
 }
 
-async function runStep(ctx, step, inputs, signal) {
+async function runStep(ctx, original, inputs, signal) {
   const { host, state, folder } = ctx;
-  const name = "round-" + state.round + "-" + step.id;
+  const key = state.round + "-" + original.id;
+  const retry = state.retries?.[key];
+  const name = "round-" + key + (retry ? "@triage-" + retry.attempt : "");
+  const correction = ["FIX", "VERIFY_AND_REVIEW"].includes(state.stage) ? state.round - 1 : 0;
+  const profile = original.role === "gate" ? null : stepEffort(original, correction + (retry?.count ?? 0));
+  if (profile) profile.timeoutMs = Math.min(original.timeout, profile.timeoutMs);
+  const step = profile ? { ...original, effort: profile.effort, timeout: profile.timeoutMs } : original;
+  if (profile && !state.efforts?.[name]) {
+    const efforts = { ...state.efforts, [name]: profile };
+    if (profile.reason === "initial") ctx.save({ efforts });
+    else logEvent(ctx, { step: name, ...profile }, { efforts });
+  }
   const base = state.workspace ?? host.vault;
   const cwd = step.cwd ? assertContainedPath(base, step.cwd) : base;
   const checkWorkspace = async () => {
@@ -137,11 +151,12 @@ async function runStep(ctx, step, inputs, signal) {
       scope: state.scope, head: state.head, step }) === true, "Unverified workspace or scope");
   };
   const canceled = () => signal.aborted && !ctx.signal.aborted && step.role === "gate";
-  const invoke = repair => ctx.effect(name + (repair ? "-repair" : "-invoke"), async request => {
+  const invoke = (repair, stall = false) => ctx.effect(name + (repair ? "-repair" : "-invoke") +
+    (stall ? "-backoff" : ""), async request => {
     if (canceled()) return { canceled: true };
     signal.throwIfAborted();
     await checkWorkspace();
-    const binding = await host.bind({ step, ...request, repair, cwd });
+    const binding = await host.bind({ step, ...request, repair, cwd, profile });
     const runtime = host.runtime ? host.runtime(step, binding) : adapter(step.adapter, binding);
     let promptFile;
     if (step.role !== "gate") {
@@ -149,38 +164,59 @@ async function runStep(ctx, step, inputs, signal) {
       ctx.put(file, { prompt: promptFor(step, state, inputs, repair) });
       promptFile = path.join(folder, file);
     }
-    const proof = await ctx.check(repair ? "schema-repair" : step.id, { operation_id: request.id });
+    const proof = await ctx.check(repair ? "schema-repair" : step.id, { operation_id: request.id,
+      ...(profile && { model: step.model, effort: step.effort, secondOpinion: profile.secondOpinion }) });
     if (step.role === "review") need(proof.independent === true, "Reviewer independence unverified");
     if (repair) need(proof.repair_authorized === true, "No repair grant");
     try {
       signal.throwIfAborted();
       const result = await runtime.invoke({ cwd, promptFile, readOnly: step.readOnly, model: step.model,
-        effort: step.effort, schema: step.role, timeout: step.timeout, signal });
+        effort: step.effort, schema: step.role, timeout: step.timeout,
+        stallTimeoutMs: ctx.pipeline.stall_timeout_ms, signal });
       if (canceled()) return { canceled: true };
       signal.throwIfAborted();
+      need(!result?.hold, "Unqualified runtime");
+      if (result?.ok !== true && authorityFailure(result)) throw new Error("Live authority hold");
+      if (ctx.pipeline.stall_timeout_ms && result?.stalled === true && result.neverStarted === true) {
+        return { stalled: true };
+      }
       return stepReceipt(step, result);
     } catch (error) {
-      if (error.message === "Unconfirmed process tree cancellation") throw error;
+      if (authorityFailure(error)) throw error;
       if (canceled()) return { canceled: true };
       if (signal.aborted) throw error;
-      return { failed: true };
+      return { failed: true, details: failureDetails(error) };
     }
   });
   await checkWorkspace();
   if (step.hooks) await ctx.action(name + "-before", { hook: step.hooks.before, cwd });
   try {
     let result = await invoke(false);
+    if (result.stalled) {
+      await (host.wait ?? wait)(Math.min(3000, ctx.pipeline.stall_timeout_ms), undefined, { signal });
+      result = await invoke(false, true);
+      need(!result.stalled, "Stall backoff exhausted");
+    }
     if (result.malformed && step.readOnly && step.role !== "gate" && !result.rejection) {
       result = await invoke(true);
-      if (result.malformed || result.failed) throw new TerminalFailure("Schema repair exhausted");
+      if (result.malformed || result.failed) {
+        throw Object.assign(new TerminalFailure("Schema repair exhausted"), { step, details: result.details });
+      }
     }
     if (result.canceled) {
       need(step.role === "gate", "Only superseded gates can be canceled");
       return { canceled: true };
     }
-    if (result.failed || result.malformed) throw new TerminalFailure(step.role + " failed");
+    if (result.failed || result.malformed) {
+      throw Object.assign(new TerminalFailure(step.role + " failed"), { step, details: result.details });
+    }
     if (step.readOnly) await checkWorkspace();
-    return validateOutput(step.role, result.output);
+    const output = validateOutput(step.role, result.output);
+    if (retry && !state.recovered?.[name]) {
+      logEvent(ctx, { attempt: retry.attempt, step: name, outcome: "recovered" },
+        { recovered: { ...state.recovered, [name]: true } });
+    }
+    return output;
   } finally {
     need(realpathSync.native(cwd) === cwd, "Workspace path changed");
     if (step.hooks) await ctx.action(name + "-after", { hook: step.hooks.after, cwd });
@@ -242,6 +278,15 @@ async function stage(ctx, name, inputs = {}) {
         }
       }
     }
+  } catch (error) {
+    // Let already dispatched peers finish recording their receipts before
+    // triage. An interrupted or unverified peer must block that retry.
+    if (error instanceof TerminalFailure && ctx.host.triage) {
+      const peers = await Promise.allSettled(active.values());
+      const hold = peers.find(item => item.status === "rejected" && !(item.reason instanceof TerminalFailure));
+      if (hold) throw hold.reason;
+    }
+    throw error;
   } finally {
     controller.abort();
     const rest = await Promise.allSettled(active.values());
@@ -417,8 +462,9 @@ async function recap(ctx) {
   const preview = await wiki(ctx, "wave-recap", ...args);
   need(preview.friction.status === "measured" && preview.drift?.complete, "Incomplete Friction Miner or drift");
   const { results: [typed] } = await stage(ctx, "recap", { preview, shipped });
+  typed.quirks = [...(state.triageQuirks ?? []), ...typed.quirks];
   ctx.put("retrospective.json", typed);
-  const assessment = await ctx.action("retrospective-evidence", { preview, typed });
+  const assessment = await ctx.action("retrospective-evidence", { preview, typed, efforts: state.efforts });
   const audit = await wiki(ctx, "wave-recap", ...args);
   need(assessment.verified === true && !audit.pitfalls_audit.needs_pruning &&
     audit.friction.status === "measured" && audit.drift?.complete &&
@@ -500,7 +546,12 @@ export async function driveWave(ctx) {
     try { return await advance(ctx); }
     catch (error) {
       if (!(error instanceof TerminalFailure) || !ctx.state.claim || ctx.state.launch) throw error;
-      ctx.save({ stage: "TERMINAL", terminalReason: error.message, recap_disposition: "incomplete" });
+      if (error.step && ctx.host.triage) {
+        need(Object.values(ctx.state.effects).every(effect => effect.digest), "Reconcile pending effects before triage");
+        await enterTriage(ctx, error);
+      } else {
+        ctx.save({ stage: "TERMINAL", terminalReason: error.message, recap_disposition: "incomplete" });
+      }
     }
   }
 }
@@ -515,7 +566,7 @@ async function advance(ctx) {
         ctx.save({ stage: "CLAIM" });
         break;
       case "CLAIM":
-        await claim(ctx);
+        await coordinatedClaim(ctx, claim);
         break;
       case "IMPLEMENT":
       case "FIX": {
@@ -531,7 +582,11 @@ async function advance(ctx) {
       case "INTEGRATE":
         await integrate(ctx);
         break;
+      case "TRIAGE_RECOVER":
+        await recover(ctx);
+        break;
       case "TERMINAL":
+        if (state.triageHalt) await decisionCard(ctx, state.terminalReason);
         await terminalDisposition(ctx);
         break;
       case "RETIRE": {
