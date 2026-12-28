@@ -607,7 +607,9 @@ function claimContext(ctx) {
       const limit = new AbortController();
       const signal = AbortSignal.any([ctx.signal, limit.signal]);
       const entered = Promise.withResolvers();
-      const timer = setTimeout(() => limit.abort(new DOMException("Claim lock timed out", "TimeoutError")), timeout);
+      const completed = Promise.withResolvers();
+      const expire = () => limit.abort(new DOMException("Claim lock timed out", "TimeoutError"));
+      const timer = setTimeout(expire, timeout);
       const acquisition = withProgress(ctx, "host:withClaimLock", timeout,
         () => boundedTurn(signal, () => entered.promise));
       const held = Promise.resolve().then(() => {
@@ -615,17 +617,26 @@ function claimContext(ctx) {
         return host.withClaimLock(vault, async lock => {
           signal.throwIfAborted();
           clearTimeout(timer);
-          entered.resolve();
+          entered.resolve(true);
           // End acquisition progress before the first nested turn starts.
           await acquisition;
-          return run(lock);
+          try { return await run(lock); }
+          finally { completed.resolve(); }
         }, signal);
       });
       // A host may fail or return without ever invoking the callback.
-      held.then(entered.resolve, entered.reject);
-      try { await acquisition; }
+      held.then(() => entered.resolve(false), entered.reject);
+      try {
+        if (!(await acquisition)) return held;
+      }
       finally { clearTimeout(timer); }
-      return held;
+      // Updates and rollback have their own limits. Only time the host's release.
+      await completed.promise;
+      const releaseTimer = setTimeout(expire, timeout);
+      try {
+        return await withProgress(ctx, "host:withClaimLock", timeout,
+          () => boundedTurn(signal, () => held));
+      } finally { clearTimeout(releaseTimer); }
     };
   }
   if (host.update) {

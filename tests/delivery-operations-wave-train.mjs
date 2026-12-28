@@ -1972,6 +1972,7 @@ export function testBeforeClaim(groups) {
   runnerCases("before claim", groups, async function runCase(t, mode) {
     if (mode === "rollback") {
       await t.test("lock acquisition times out before updates", child => runCase(child, "unavailable"));
+      await t.test("stalled lock release stops the wave after claim", { timeout: 10000 }, child => runCase(child, "release"));
       await t.test("apply timeout restores the baseline under the lock", child => runCase(child, "timeout"));
       await t.test("individually bounded steps can exceed one lock timeout", child => runCase(child, "cumulative"));
     }
@@ -2018,6 +2019,10 @@ export function testBeforeClaim(groups) {
       locked = true;
       try { await run("exclusive"); }
       finally { locked = false; }
+      if (mode === "release") {
+        events.push("release");
+        return new Promise(() => {});
+      }
     };
     const action = site.action;
     site.action = req => {
@@ -2052,7 +2057,7 @@ export function testBeforeClaim(groups) {
         if (mode === "cumulative") await delay(120, undefined, { signal });
         return true;
       },
-      strictCheck() { events.push("strict"); return mode === "apply" || mode === "cumulative"; },
+      strictCheck() { events.push("strict"); return ["apply", "cumulative", "release"].includes(mode); },
       verify: () => true,
       rollback({ baseline, signal }) {
         events.push("rollback");
@@ -2065,6 +2070,14 @@ export function testBeforeClaim(groups) {
         return mode !== "unknown";
       },
     };
+    if (mode === "release") {
+      site.claimLockTimeoutMs = 50;
+      await assert.rejects(runSite(), { name: "TimeoutError" });
+      assert.equal(lockSignal.reason.name, "TimeoutError");
+      assert.deepEqual(events, ["apply", "doctor", "strict", "claim", "release"]);
+      assert.equal((await readState()).stage, "IMPLEMENT");
+      return;
+    }
     if (mode === "unavailable") {
       site.claimLockTimeoutMs = 50;
       await assert.rejects(runSite(), { name: "TimeoutError" });
