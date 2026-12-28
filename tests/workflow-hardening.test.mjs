@@ -264,9 +264,15 @@ test("the native workflow schedules the full test inventory on each OS", async (
     "${{ (matrix.os == 'macos-latest' || matrix.os == 'blacksmith-6vcpu-macos-latest') && '1' || '' }}");
   const files = discoverTestFiles();
   assert.deepEqual(files.filter(name => /^delivery-operations.*\.test\.mjs$/.test(name)), [
+    "delivery-operations-briefs-intake.test.mjs",
     "delivery-operations-briefs.test.mjs",
     "delivery-operations-env-probe.test.mjs",
     "delivery-operations-portfolio.test.mjs",
+    "delivery-operations-supervisor-evaluation.test.mjs",
+    "delivery-operations-supervisor-lifecycle.test.mjs",
+    "delivery-operations-supervisor-runner-boundary.test.mjs",
+    "delivery-operations-supervisor-runner-preclaim.test.mjs",
+    "delivery-operations-supervisor-runner-recovery.test.mjs",
     "delivery-operations-supervisor-runner.test.mjs",
     "delivery-operations-supervisor.test.mjs",
     "delivery-operations.test.mjs",
@@ -274,7 +280,7 @@ test("the native workflow schedules the full test inventory on each OS", async (
   const fallback = parse(GITHUB_HOSTED_MATRIX);
   const managed = parse(BLACKSMITH_MATRIX);
   assert.equal(fallback.length, 10);
-  assert.equal(managed.length, 9);
+  assert.equal(managed.length, 15);
   function checkCoverage(table, os, platform, count) {
     const entries = table.filter(entry => entry.os === os);
     assert.equal(entries.length, count, os);
@@ -291,7 +297,7 @@ test("the native workflow schedules the full test inventory on each OS", async (
   for (const [os, platform, count] of [
     ["blacksmith-4vcpu-ubuntu-2404", "linux", 1],
     ["blacksmith-6vcpu-macos-latest", "darwin", 2],
-    ["blacksmith-4vcpu-windows-2025", "win32", 6],
+    ["blacksmith-4vcpu-windows-2025", "win32", 12],
   ]) {
     checkCoverage(managed, os, platform, count);
   }

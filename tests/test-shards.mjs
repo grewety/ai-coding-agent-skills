@@ -29,9 +29,15 @@ export function nativeFixtureConcurrencyFromEnv(options = {}, env = process.env)
 }
 
 const deliveryOperationsSuites = [
+  "delivery-operations-briefs-intake.test.mjs",
   "delivery-operations-briefs.test.mjs",
   "delivery-operations-env-probe.test.mjs",
   "delivery-operations-portfolio.test.mjs",
+  "delivery-operations-supervisor-evaluation.test.mjs",
+  "delivery-operations-supervisor-lifecycle.test.mjs",
+  "delivery-operations-supervisor-runner-boundary.test.mjs",
+  "delivery-operations-supervisor-runner-preclaim.test.mjs",
+  "delivery-operations-supervisor-runner-recovery.test.mjs",
   "delivery-operations-supervisor-runner.test.mjs",
   "delivery-operations-supervisor.test.mjs",
   "delivery-operations.test.mjs",
@@ -62,9 +68,15 @@ const PORTABLE_TEST_FILES = [
 ];
 const shardKey = Symbol.for("ai-coding-agent-skills fixture shard");
 const shardCounts = new Map([
+  ["delivery-operations-briefs-intake.test.mjs", 4],
   ["delivery-operations-briefs.test.mjs", 4],
   ["delivery-operations-env-probe.test.mjs", 4],
   ["delivery-operations-portfolio.test.mjs", 4],
+  ["delivery-operations-supervisor-evaluation.test.mjs", 4],
+  ["delivery-operations-supervisor-lifecycle.test.mjs", 4],
+  ["delivery-operations-supervisor-runner-boundary.test.mjs", 4],
+  ["delivery-operations-supervisor-runner-preclaim.test.mjs", 4],
+  ["delivery-operations-supervisor-runner-recovery.test.mjs", 4],
   ["delivery-operations-supervisor-runner.test.mjs", 4],
   ["delivery-operations-supervisor.test.mjs", 4],
   ["delivery-operations.test.mjs", 4],
@@ -83,9 +95,15 @@ const shardCounts = new Map([
 ]);
 
 const lowCpuLinuxSuites = new Set([
+  "delivery-operations-briefs-intake.test.mjs",
   "delivery-operations-briefs.test.mjs",
   "delivery-operations-env-probe.test.mjs",
   "delivery-operations-portfolio.test.mjs",
+  "delivery-operations-supervisor-evaluation.test.mjs",
+  "delivery-operations-supervisor-lifecycle.test.mjs",
+  "delivery-operations-supervisor-runner-boundary.test.mjs",
+  "delivery-operations-supervisor-runner-preclaim.test.mjs",
+  "delivery-operations-supervisor-runner-recovery.test.mjs",
   "delivery-operations-supervisor-runner.test.mjs",
   "delivery-operations-supervisor.test.mjs",
   "delivery-operations.test.mjs",

@@ -89,7 +89,7 @@ test("the release workflow preserves least privilege across verification and pub
     ["blacksmith-4vcpu-ubuntu-2404", 1, 1],
     ["blacksmith-6vcpu-macos-latest", 1, 2],
     ["blacksmith-6vcpu-macos-latest", 2, 2],
-    ...Array.from({ length: 6 }, (_, index) => ["blacksmith-4vcpu-windows-2025", index + 1, 6]),
+    ...Array.from({ length: 12 }, (_, index) => ["blacksmith-4vcpu-windows-2025", index + 1, 12]),
   ]);
   assert.equal(native.strategy.matrix, "${{ fromJSON(needs.classify.outputs.matrix) }}");
   assert.equal(native["runs-on"], "${{ matrix.os }}");
