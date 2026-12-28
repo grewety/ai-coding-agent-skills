@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify grant-bound vault shadow stores at the canonical project root during Wave-Train preflight in `release-train-supervisor` 1.31.18 (`delivery-operations` 1.50.1) (#1167).
+
 - Add optional bounded cross-critique for independent sealed reviews in `autonomous-implementation-review` 0.41.0 (`autonomous-orchestration` 1.31.0) (#1160).
 - Add offline skill grading and private observation drafts to `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.40.0 in `delivery-operations` 1.50.0 (#1159).
 

@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.50.0, wiki sync
-  is 1.40.0, and Supervisor is 1.31.17. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.50.1, wiki sync
+  is 1.40.0, and Supervisor is 1.31.18. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -701,8 +701,10 @@ of delivery records.
 ### Wave-Train startup and closeout
 
 Use the Supervisor's [bootstrap preflight](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#bootstrap-preflight)
-to check authority, private storage, grant and binding together. For bound
-stores, verify registry and directory access or the vault shadow directory.
+to check authority, private storage, grant and binding together. Verify registry and
+directory access for external stores. Unbound shadows need only a usable
+vault shadow directory. A grant-bound shadow also requires registration at
+the canonical vault project root.
 Resolve failures before dispatch and repeat all startup checks. Preview
 [synthetic wave evidence](../skills/delivery-operations/wiki-delivery-sync/references/wave-friction.md)
 with `wave-recap --project example --scaffold-record`. Replace the new brief
