@@ -1459,8 +1459,9 @@ test("CLI pins the committed worktree hook bytes across processes", t => {
   const { repo, worktree } = fixture(t);
   const file = "hooks.json";
   const marker = path.join(path.dirname(repo), "executed");
+  const nodeCommand = /\s/.test(process.execPath) ? "node" : process.execPath;
   const config = script => {
-    const entry = { command: "node", args: ["-e", script] };
+    const entry = { command: nodeCommand, args: ["-e", script] };
     return JSON.stringify(vendorConfig("cursor", "stop", [entry, { ...entry, stage: "before_remove" }]));
   };
   const raw = config('console.log("control")') + "  ";
