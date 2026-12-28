@@ -54,13 +54,19 @@ export function anonymousProposals(reviews, {
 } = {}) {
   const entries = catalog(reviews);
   const distinctive = ["openai", "anthropic", "google", "xai", "claude", "codex", "gpt", "gemini",
-    "grok", "minimax", "antigravity", "opencode", "sonnet", "opus", "haiku", ...models];
-  const known = alternatives([...distinctive, "agy", "pi", "kilo", ...clients, ...providers]);
+    "grok", "minimax", "antigravity", "opencode", "sonnet", "opus", "haiku"];
+  const known = alternatives([...distinctive, ...models, "agy", "pi", "kilo", ...clients, ...providers]);
   const attribution = new RegExp(String.raw`\b(?:vendor|provider|reviewer|reviewed by|model|client|configuration)\s*[:=]\s*["'\x60]?(@[\w-]+|(?:${known})(?!\w))`, "i");
-  const email = /(?<![\/\w@.%+-])[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?!\w|\.\w)/i;
-  const embedded = alternatives([...distinctive, ...sessions.filter(uuid), ...digests]);
-  const tokens = alternatives(["agy", ...clients, ...providers, ...efforts, ...basenames, ...sessions.filter(id => !uuid(id))]);
-  const pattern = new RegExp(String.raw`${embedded}|(?<![\w./\\-])(?:${tokens})(?![\w/\\-]|\.\w)`, "ig");
+  const email = /(?<![\/\w@.%+-])[a-z0-9._%+-]+@(?!v?\d+\.\d+)(?:[a-z0-9-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)(?![\w-]|\.\w)/i;
+  const shortModel = name => text(name) && name.normalize("NFKC").length < 4;
+  const embedded = alternatives([...distinctive, ...models.filter(name => !shortModel(name)), ...sessions.filter(uuid), ...digests]);
+  const names = alternatives(["agy", ...models.filter(shortModel), ...clients, ...providers]);
+  const tokens = alternatives([...efforts, ...basenames, ...sessions.filter(id => !uuid(id))]);
+  const pattern = new RegExp([
+    embedded,
+    String.raw`(?<![a-z0-9])(?:${names})(?![a-z0-9])`,
+    tokens && String.raw`(?<![\w./\\-])(?:${tokens})(?![\w/\\-]|\.\w)`,
+  ].filter(Boolean).join("|"), "ig");
   function clean(value) {
     need(text(value) && !/[\p{Cf}\p{Cc}]/u.test(value.replace(/[\n\r\t]/g, "")), "Unsafe proposal text");
     const normalized = value.normalize("NFKC");

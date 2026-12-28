@@ -375,9 +375,33 @@ test("projection preserves anchors and technical text while removing whole ident
     { basenames: ["host", "new", "old", "review"], efforts: ["low", "medium", "high"], sessions: [id] });
   assert.equal(clean.findings[0].trigger, trigger);
   assert.equal(clean.findings[0].impact, impact.replace(id, "[redacted]"));
-  for (const impact of ["Reviewer: @someone", "vendor=openai", "model: gpt-5", "user@example.org"]) {
+  for (const impact of ["Reviewer: @someone", "vendor=openai", "model: gpt-5"]) {
     assert.throws(() => anonymousProposals([{ findings: [{ ...finding, impact }] }]), /identity/);
   }
+});
+
+test("projection preserves package pins and rejects email addresses", () => {
+  const impact = "lodash@4.17.21 npm@12.2.0 next@15.0.0-canary.1 pkg@v1.2.beta";
+  const [clean] = anonymousProposals([{ findings: [{ ...finding, impact }] }]);
+  assert.equal(clean.findings[0].impact, impact);
+  for (const impact of ["user@example.org", "user@example.xn--p1ai"]) {
+    assert.throws(() => anonymousProposals([{ findings: [{ ...finding, impact }] }]), /identity/);
+  }
+});
+
+test("projection matches short model IDs only at alphanumeric boundaries", () => {
+  const path = "src/repo3.ts";
+  const trigger = "proto3 o3";
+  const [clean] = anonymousProposals([{ findings: [{ ...finding, path, trigger }] }], { models: ["o3"] });
+  assert.equal(clean.findings[0].path, path);
+  assert.equal(clean.findings[0].trigger, "proto3 [redacted]");
+});
+
+test("projection redacts clients and providers beside hyphens and slashes", () => {
+  const trigger = "kilo-generated openrouter/foo kilobytes pipeline";
+  const [clean] = anonymousProposals([{ findings: [{ ...finding, trigger }] }],
+    { clients: ["kilo", "pi"], providers: ["openrouter"] });
+  assert.equal(clean.findings[0].trigger, "[redacted]-generated [redacted]/foo kilobytes pipeline");
 });
 
 test("projection preserves technical terms, paths, package references and code assignments", () => {
