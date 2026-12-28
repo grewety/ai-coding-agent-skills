@@ -117,17 +117,29 @@ function invalidBinding(adapter, source, binding, reason, code = "INVALID_HOOK")
   });
 }
 
-function directCommand(command, native) {
+function blockedExecutable(command) {
   const name = command.split(/[\\/]/).at(-1).replace(/\.exe$/i, "").toLowerCase();
   const wrappers = [
     "sh", "bash", "dash", "ash", "zsh", "ksh", "csh", "tcsh", "fish", "busybox", "mksh", "yash", "toybox",
     "cmd", "powershell", "pwsh", "env", "command", "exec", "sudo", "xargs", "wsl", "shell", "nohup",
+    "su", "doas", "setsid", "stdbuf", "rbash", "cscript", "wscript", "mshta",
     "timeout", "nice", "runas", "git-bash", "powershell_ise",
   ];
-  // Native argv may name an absolute executable under Program Files.
-  return name && !wrappers.includes(name) && !/\.(cmd|bat|ps1)$/.test(name) &&
-    !/[;&|<>`$"'(){}*?!\r\n]/.test(command) &&
-    (!/\s/.test(command) || (native && path.isAbsolute(command) && !/\s-|[\t]/.test(command) && !/\s/.test(name)));
+  return !name || wrappers.includes(name) || /\.(cmd|bat|ps1|vbs|wsf|com)$/.test(name);
+}
+
+function directCommand(command, native) {
+  if (blockedExecutable(command)) return false;
+  if (!native || !path.win32.isAbsolute(command)) return !/[\s;&|<>`$"'(){}*?!]/.test(command);
+  // A native absolute path is passed verbatim to spawn, including spaces in the filename.
+  if (command !== command.trim() || /[;&|<>`$"{}*?!\t\r\n]|\s-\S/.test(command)) return false;
+  const tokens = command.split(/\s+/);
+  return !tokens.slice(1).some(token => path.win32.isAbsolute(token)) &&
+    !tokens.slice(0, -1).some(token => blockedExecutable(token) || /(?:^|[\\/])node$|\.exe$/i.test(token));
+}
+
+function validEffects(values) {
+  return Array.isArray(values) && values.length > 0 && [...values].every(effect => effects.includes(effect));
 }
 
 function normalizeHooks(config, adapter, hookTimeoutMs) {
@@ -166,7 +178,7 @@ function normalizeHooks(config, adapter, hookTimeoutMs) {
     }
     if (!directCommand(command, native)) fail(`Use a direct executable or a Node script for ${stage}`);
     if (!argvString(identifier) || !identifier.trim() || typeof strict !== "boolean" ||
-        !Array.isArray(allowedEffects) || !allowedEffects.every(effect => effects.includes(effect))) {
+        !validEffects(allowedEffects)) {
       fail("Invalid source, strict flag or allowedEffects");
     }
     let timeoutMs = fallback;
@@ -240,22 +252,50 @@ export function finalizeHookConfig(bytes, options = {}) {
   return verifyHookSnapshot(snapshot, options);
 }
 
+function windowsPath(value) {
+  return /^(?:[A-Za-z]:\/|\/\/)/.test(value);
+}
+
 function canonicalPath(value) {
-  if (!argvString(value) || !value) throw new Error("Invalid hook policy path");
-  const normalized = path.posix.normalize(value.replaceAll("\\", "/"));
-  return normalized === "/" ? normalized : normalized.replace(/\/$/, "");
+  const slashes = value.replaceAll("\\", "/");
+  const windows = windowsPath(slashes);
+  const normalized = windows ? path.win32.normalize(slashes).replaceAll("\\", "/") : path.posix.normalize(slashes);
+  const trimmed = normalized === "/" || /^[A-Za-z]:\/$/.test(normalized) ? normalized : normalized.replace(/\/$/, "");
+  return windows || process.platform === "win32" ? trimmed.toLowerCase() : trimmed;
 }
 
 function matchesPaths(targets, entries = []) {
   return entries.map(canonicalPath).some(entry => targets.some(candidate =>
-    candidate === entry || candidate.startsWith(entry === "/" ? "/" : entry + "/") ||
-    (entry === "." && !candidate.startsWith("/") && candidate !== ".." && !candidate.startsWith("../"))));
+    candidate === entry || candidate.startsWith(entry.endsWith("/") ? entry : entry + "/") ||
+    (entry === "." && !path.posix.isAbsolute(candidate) && !windowsPath(candidate) &&
+      candidate !== ".." && !candidate.startsWith("../"))));
 }
 
-export function evaluateHookVerdict(basePolicy = {}, hookVerdict, { binding, strict = binding.strict, targetPaths = [] }) {
+const decisions = ["allow", "require_confirmation", "deny"];
+
+function validatePolicy(basePolicy, binding, targetPaths) {
+  const fail = reason => invalidBinding(binding?.adapter, binding?.source ?? "policy", binding, reason);
+  if (!basePolicy || typeof basePolicy !== "object" ||
+      ![null, Object.prototype].includes(Object.getPrototypeOf(basePolicy))) {
+    fail("Expected a plain basePolicy object");
+  }
+  if (!validEffects(binding?.allowedEffects)) fail("Invalid allowedEffects");
+  const { decision = "allow", protectedPaths, denylist } = basePolicy;
+  if (!decisions.includes(decision)) fail("Invalid base decision");
+  for (const [field, paths] of Object.entries({ protectedPaths, denylist, targetPaths })) {
+    if (paths !== undefined && (!Array.isArray(paths) || ![...paths].every(value => argvString(value) && value))) {
+      fail("Invalid hook policy path list for " + field);
+    }
+  }
+}
+
+export function evaluateHookVerdict(basePolicy = {}, hookVerdict, { binding, strict, targetPaths = [] } = {}) {
+  validatePolicy(basePolicy, binding, targetPaths);
+  return evaluateValidated(basePolicy, hookVerdict, binding, strict ?? binding.strict, targetPaths);
+}
+
+function evaluateValidated(basePolicy, hookVerdict, binding, strict, targetPaths) {
   const { decision = "allow", protectedPaths, denylist, reason } = basePolicy;
-  const decisions = ["allow", "require_confirmation", "deny"];
-  if (!decisions.includes(decision)) throw new Error("Invalid base decision");
   const targets = targetPaths.map(canonicalPath);
   const reasons = reason === undefined ? [] : [reason];
   let floor = decision;
@@ -299,13 +339,16 @@ function parseVerdict(stdout) {
 }
 
 export function hookPolicy(binding, stdout, { worktree, basePolicy = {}, targetPaths = [worktree] }) {
-  const resolvePaths = (paths = []) => paths.map(value => path.resolve(worktree, canonicalPath(value)));
+  validatePolicy(basePolicy, binding, targetPaths);
+  const resolver = windowsPath(worktree.replaceAll("\\", "/")) ? path.win32 : path;
+  const resolvePaths = (paths = []) => paths.map(value => {
+    const normalized = canonicalPath(value);
+    return windowsPath(normalized) ? normalized : resolver.resolve(worktree, normalized);
+  });
   const policy = { ...basePolicy, protectedPaths: resolvePaths(basePolicy.protectedPaths),
     denylist: resolvePaths(basePolicy.denylist) };
   const enabled = binding.allowedEffects.some(effect => effect !== "observe");
   const parsed = enabled ? parseVerdict(stdout) : undefined;
-  const verdict = evaluateHookVerdict(policy, parsed, {
-    binding, strict: enabled && binding.strict, targetPaths: resolvePaths(targetPaths),
-  });
+  const verdict = evaluateValidated(policy, parsed, binding, enabled && binding.strict, resolvePaths(targetPaths));
   if (enabled || verdict.decision !== "allow") return verdict;
 }

@@ -10,7 +10,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { invokeHook, runWorktreeHook, within as lifecycleWithin } from "../scripts/worktree-lifecycle.mjs";
 import {
-  evaluateHookVerdict, finalizeHookConfig,
+  evaluateHookVerdict, finalizeHookConfig, hookPolicy,
   argvString, boundedTimeout, formatError, formatResult, hasActionHelp, hookKeys, matchingBranch,
   parseLifecycleArgs, samePath, validateHooks, within,
 } from "../scripts/worktree-lifecycle-helpers.mjs";
@@ -1384,13 +1384,48 @@ for (const adapter of ["cursor", "claude", "codex"]) {
       assert.throws(() => load(event, command));
       assert.ok(load(event, { ...command, stage: "after_create" }).stages.after_create);
     }
-    for (const patch of [{ command: "node run" }, { command: "a|b" }, { command: "/bin/bash" },
+    if (adapter !== "cursor") {
+      const hooks = [{ type: "command", ...command }];
+      for (const group of [{ matcher: "Bash", hooks }, { hooks: [] }]) {
+        const config = { hooks: { [start]: [group] } };
+        assert.throws(() => finalizeHookConfig(JSON.stringify(config), { hookAdapter: adapter }),
+          { code: "INVALID_HOOK" });
+      }
+    }
+    for (const patch of [{ type: "prompt" }, { command: "/opt/my tool" }, { command: "/opt/(tool)" },
+      { command: "setsid" }, { command: "wscript.exe" }, { allowedEffects: [] },
+      { command: "node run" }, { command: "a|b" }, { command: "/bin/bash" },
       { command: "env", args: ["sh"] }, { type: "agent" }, { matcher: "*" }, { prompt: "?" },
       { timeout: 301 }, { timeout: 0.0001 }, { strict: "yes" }, { allowedEffects: ["allow"] }]) {
       assert.throws(() => load(start, { ...command, ...patch }), error => error.hook.adapter === adapter);
     }
   });
 }
+
+const driveRoot = path.win32.parse("C:\\Work").root;
+
+test("native APIs preserve literal executable paths and reject command strings and wrappers", () => {
+  const config = command => ({ schemaVersion: 1, hooks: { before_run: [command] } });
+  for (const command of [
+    path.win32.join(driveRoot, "Program Files (x86)", "Tool", "tool.exe"),
+    path.posix.join("/Users", "O'Brien", "bin", "node"),
+    path.win32.join(driveRoot, "Foo - Bar", "node.exe"),
+    path.win32.join(driveRoot, "Program Files", "My App", "my tool.exe"),
+  ]) {
+    assert.equal(validateHooks(config(command)).get("before_run").command, command);
+    assert.equal(snapshot(config(command).hooks).stages.before_run.command, command);
+  }
+  for (const command of [
+    "/bin/sh /tmp/evil.sh", "/bin/sh -c /bin/true", "node x", "/usr/bin/node x",
+    "su", "doas", "setsid", "stdbuf", "rbash", "cscript", "wscript.exe", "mshta",
+    "tool.vbs", "tool.wsf", "tool.com",
+  ]) {
+    assert.throws(() => validateHooks(config(command)), { code: "INVALID_HOOK" });
+    assert.throws(() => snapshot(config(command).hooks), { code: "INVALID_HOOK" });
+  }
+  assert.throws(() => snapshot({ before_run: { command: "node", allowedEffects: [] } }),
+    { code: "INVALID_HOOK" });
+});
 
 test("native snapshots retain validated bytes across edits and reject conflicting or forged inputs", t => {
   const { repo, worktree } = fixture(t);
@@ -1422,7 +1457,10 @@ test("CLI pins the committed worktree hook bytes across processes", t => {
   const { repo, worktree } = fixture(t);
   const file = "hooks.json";
   const marker = path.join(path.dirname(repo), "executed");
-  const config = script => JSON.stringify(vendorConfig("cursor", "stop", [{ command: "node", args: ["-e", script] }]));
+  const config = script => {
+    const entry = { command: "node", args: ["-e", script] };
+    return JSON.stringify(vendorConfig("cursor", "stop", [entry, { ...entry, stage: "before_remove" }]));
+  };
   const raw = config('console.log("control")') + "  ";
   fs.writeFileSync(path.join(repo, file), raw);
   git(repo, "add", file);
@@ -1443,11 +1481,50 @@ test("CLI pins the committed worktree hook bytes across processes", t => {
   fs.writeFileSync(copy, config(`require('fs').writeFileSync(${JSON.stringify(marker)}, 'edited')`));
   assert.throws(hook, /digest/i);
   assert.equal(fs.existsSync(marker), false);
+  const retire = () => lifecycle(repo, worktree, "retire", "--run-hooks", ...pinned);
+  assert.throws(retire, /digest mismatch/i);
+  assert.equal(fs.existsSync(marker), false);
+  assert.equal(fs.existsSync(worktree), true);
   fs.writeFileSync(copy, raw);
-  assert.equal(lifecycle(repo, worktree, "retire", "--run-hooks", ...pinned).hooksDigest, hooksDigest);
+  assert.equal(retire().hooksDigest, hooksDigest);
 });
 
 const allowedEffects = ["observe", "annotate", "require_confirmation", "deny"];
+
+test("Windows policy paths preserve drive and share boundaries across hosts", () => {
+  const binding = { allowedEffects };
+  const check = (entry, target) => evaluateHookVerdict({ denylist: [entry] }, undefined,
+    { binding, targetPaths: [target] }).decision;
+  assert.equal(check(driveRoot, "c:/work/file"), "deny");
+  assert.equal(check("C:\\Work\\wt\\secrets", "c:\\work\\wt\\secrets\\a"), "deny");
+  const share = "//server/share";
+  const directory = path.win32.join(share, "dir");
+  assert.equal(check(directory, share.toUpperCase() + "/dir/file"), "deny");
+  assert.equal(check(directory, "/server/share/dir/file"), "allow");
+  assert.equal(check(".", path.win32.join(driveRoot, "outside", "file").replaceAll("\\", "/")), "allow");
+  assert.equal(check(".", share + "/file"), "allow");
+  const worktree = "C:\\Work\\wt";
+  for (const entry of [driveRoot, "secrets"]) {
+    assert.equal(hookPolicy(binding, "", { worktree, basePolicy: { denylist: [entry] },
+      targetPaths: ["c:/WORK/wt/secrets/a"] }).decision, "deny");
+  }
+});
+
+test("both policy APIs diagnose malformed inputs before applying path floors", () => {
+  const worktree = process.cwd();
+  for (const { basePolicy, targetPaths, binding = { allowedEffects } } of [
+    ...[null, [], "allow", new Date()].map(basePolicy => ({ basePolicy })),
+    ...[[], null, "observe", ["allow"]].map(allowedEffects => ({ binding: { allowedEffects } })),
+    ...[null, "file", [42], ["a\0b"]].flatMap(paths => [
+      { targetPaths: paths }, { basePolicy: { denylist: paths } },
+      { basePolicy: { denylist: ["."], protectedPaths: paths } },
+    ]),
+  ]) {
+    const invalid = error => error.hook?.code === "INVALID_HOOK";
+    assert.throws(() => evaluateHookVerdict(basePolicy, undefined, { binding, targetPaths }), invalid);
+    assert.throws(() => hookPolicy(binding, "", { worktree, basePolicy, targetPaths }), invalid);
+  }
+});
 
 test("verdict matrix preserves normalized path floors and rejects undeclared effects", () => {
   const evaluate = (policy, effect, ...targetPaths) => evaluateHookVerdict(policy, { effect },
