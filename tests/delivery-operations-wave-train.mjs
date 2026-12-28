@@ -983,6 +983,10 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.ok(rules().includes("win-users-path"));
   });
 
+  testWaveTrainLifecycle(test, loadWiki);
+}
+
+function runnerTools(loadWiki) {
   const loadTrain = () => import(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
 
   const load = name => import(new URL("release-train-supervisor/scripts/" + name + ".mjs", skills));
@@ -1152,6 +1156,11 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
       change, step, root, grant, save, reviews };
   }
 
+  return { loadTrain, load, runnerFixture };
+}
+
+export function testRunnerAdmissionAndRecovery(test) {
+  const { load, runnerFixture } = runnerTools(loadWiki);
   test("runner: fast exits report child status even with unread stdin", async t => {
     const { execute, adapter, SecretInPatch, authorityFailure } = await load("agent-adapters");
     await t.test("only an unstarted readiness timeout is a stall", async () => {
@@ -1837,7 +1846,10 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     await assert.rejects(runSite(), /suspected secret/);
     assert.match((await readState()).hold, /suspected secret/);
   });
+}
 
+function testWaveTrainLifecycle(test, loadWiki) {
+  const { loadTrain, load, runnerFixture } = runnerTools(loadWiki);
   for (const mode of ["exhaustion", "gate", "driver", "repair", "lost", "uncertain"]) {
     test("runner: terminal evidence for " + mode, async t => {
       const { scenario, host, uninterrupted, live, pipeline } = await runnerFixture(t);

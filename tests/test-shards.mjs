@@ -32,6 +32,7 @@ const deliveryOperationsSuites = [
   "delivery-operations-briefs.test.mjs",
   "delivery-operations-env-probe.test.mjs",
   "delivery-operations-portfolio.test.mjs",
+  "delivery-operations-supervisor-runner.test.mjs",
   "delivery-operations-supervisor.test.mjs",
   "delivery-operations.test.mjs",
 ];
@@ -64,6 +65,7 @@ const shardCounts = new Map([
   ["delivery-operations-briefs.test.mjs", 4],
   ["delivery-operations-env-probe.test.mjs", 4],
   ["delivery-operations-portfolio.test.mjs", 4],
+  ["delivery-operations-supervisor-runner.test.mjs", 4],
   ["delivery-operations-supervisor.test.mjs", 4],
   ["delivery-operations.test.mjs", 4],
   ["review-incremental.test.mjs", 3],
@@ -84,6 +86,7 @@ const lowCpuLinuxSuites = new Set([
   "delivery-operations-briefs.test.mjs",
   "delivery-operations-env-probe.test.mjs",
   "delivery-operations-portfolio.test.mjs",
+  "delivery-operations-supervisor-runner.test.mjs",
   "delivery-operations-supervisor.test.mjs",
   "delivery-operations.test.mjs",
   "item55-pr-fix-lineage-goal-first.test.mjs",

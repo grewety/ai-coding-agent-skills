@@ -94,7 +94,7 @@ function windowsLayout(weights) {
 function assertBlacksmithLayout(total, platform, cohorts, maxLoadRatio, wallLimit) {
   const shards = shardsFor(total, platform);
   equal(shards.length, total);
-  equal(shards.flat().length, 77);
+  equal(shards.flat().length, 78);
   assertInventory(shards, total, platform);
   assertCohortsSeparated(shards, cohorts);
   assertShardBalance(shards, platform, maxLoadRatio, wallLimit, 0);
@@ -207,6 +207,7 @@ const [directReceipts, directRuntime] = directReview;
 const [operations, briefs, supervisor] = testFiles(
   "delivery-operations", "delivery-operations-briefs", "delivery-operations-supervisor",
 );
+const supervisorRunner = testFile("delivery-operations-supervisor-runner");
 const [lowTouch, protectedFinish, deliveryRuntime] = testFiles("low-touch-delivery", "protected-finish", "delivery-runtime");
 const [readOnly, incremental] = testFiles("run-readonly-review", "review-incremental");
 const [workflow, integration] = testFiles("operator-workflow", "openspec-integration");
@@ -221,7 +222,7 @@ const [finishCredits, retention, openspecDelivery] = testFiles(
   "item55-finish-credits", "evidence-retention", "openspec-delivery",
 );
 const [envProbe, portfolio] = testFiles("delivery-operations-env-probe", "delivery-operations-portfolio");
-const calibratedSuites = [operations, envProbe, portfolio, protectedFinish, ...lineage, readOnly];
+const calibratedSuites = [supervisorRunner, operations, envProbe, portfolio, protectedFinish, ...lineage, readOnly];
 const wave55Hotspots = [operations, supervisor, candidateReview, readOnly];
 const wave48WindowsHotspots = [workflow, incremental, readOnly, taskGuided];
 const hotspotNeighbors = {
@@ -352,6 +353,21 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
   ok(max(work) <= 176_800, `Median-weight summed work in ms: ${work.join(", ")}`);
 });
 
+for (const [platform, total] of [["win32", 6], ["win32", 8], ["darwin", 2], ["darwin", 4]]) {
+  test(`${platform}/${total} separates Supervisor suites in full and partial inventories`, () => {
+    for (const files of [inventory, inventory.filter(file => file !== retention)]) {
+      const shards = partitionTestFiles(files, total, platform);
+      assertSeparated(shards, [supervisor, supervisorRunner]);
+      deepEqual(shards.flat().sort(), files);
+      if (files === inventory && platform === "win32" && total === 6) {
+        // The Supervisor job-overhead replays use these zero-based positions.
+        equal(shardIndex(shards, supervisor), 2);
+        equal(shardIndex(shards, supervisorRunner), 4);
+      }
+    }
+  });
+}
+
 test("Blacksmith Windows bounds the six shard sums and spread on run 52139924260", () => {
   const { spansMs } = shardWeights.calibration.blacksmithWindowsReplay52139924260;
   const files = Object.keys(spansMs).sort();
@@ -435,10 +451,10 @@ test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights 
 
 // Fingerprints of the ordered assignments after the delivery operations split.
 for (const [platform, total, expected] of [
-  ["win32", 6, "76bfe42ff019b12a9f9fc12c92f79e63b3d8d8c6562b5715d36cfd598f0256b2"],
-  ["win32", 8, "f4f79020d08bb283f16d58c3ca4f3850b637682645ab577c5ed702f276cef2e7"],
-  ["darwin", 2, "6feb0b05aa1d077adbc268e1cfa7554b1b391bced594e5cdec78a6d1dd6fad02"],
-  ["darwin", 4, "d222e922323b7297454f82a910649b7774116259ac5645423155c279269357e0"],
+  ["win32", 6, "ae1d374b4f106674adca00fedbf39e6b0f77183edc2ebc915f58b7c13f2ad13f"],
+  ["win32", 8, "9cab670673cccdc042f90a02c8894acfe4d5876a87d9975051ddd54307e056e0"],
+  ["darwin", 2, "da734e4c9cfd2c8b2a62cdc274ab3b288434a1b873edf5b7622853daeb19fd85"],
+  ["darwin", 4, "07dd10a6456b6787e3b38de07ac3ad1b4800964c493176095a61c07f216f37d5"],
 ]) {
   test(`${platform}/${total} preserves its ordered shard assignments`, () => {
     const shards = shardsFor(total, platform);
@@ -543,6 +559,25 @@ test("split delivery suites preserve each original native replay span", () => {
       for (const file of [envProbe, portfolio]) {
         equal(spans[file][index], Math.round(duration * fixtureTotalsMs[file] / sum(Object.values(fixtureTotalsMs))));
       }
+    }
+  }
+});
+
+test("Supervisor estimates apportion each unsplit span without changing replay totals", () => {
+  const { fixtureTotalsMs, originalSpansMs } = calibration.supervisorSplit;
+  for (const file of [supervisor, supervisorRunner]) equal(fixtureTotalsMs[file], sum(fixtureShards[file]));
+  const total = sum(Object.values(fixtureTotalsMs));
+  equal(total, 2_730_057);
+  for (const [key, spans, original] of [
+    ["windowsSpansMs", hosted.win32, [136766, 169244, 149045]],
+    ["macosSpansMs", hosted.darwin, [30644, 54286, 23565]],
+    ["blacksmithWindows", blacksmithWindows.spansMs, [77315, 70069, 74153]],
+    ["blacksmithMacos", blacksmithMacos.spansMs, [11074, 10144, 10403, 12594, 12516]],
+  ]) {
+    deepEqual(originalSpansMs[key], original);
+    for (const [index, duration] of original.entries()) {
+      equal(spans[supervisor][index] + spans[supervisorRunner][index], duration);
+      equal(spans[supervisorRunner][index], Math.round(duration * fixtureTotalsMs[supervisorRunner] / total));
     }
   }
 });
@@ -688,12 +723,12 @@ test("both Blacksmith macOS shards stay within the median and five historical re
   const shards = shardsFor(2, "darwin");
   // Each pair records summed work and two-lane peak in milliseconds.
   const expected = [
-    [[246_400, 123_200], [246_400, 123_200]],
-    [[261_663, 130_833], [260_749, 130_387]],
-    [[228_529, 114_273], [223_344, 111_685]],
-    [[239_999, 120_012], [234_622, 117_320]],
-    [[231_633, 115_830], [239_104, 119_553]],
-    [[277_240, 138_634], [277_235, 138_619]],
+    [[246_500, 123_300], [246_400, 123_200]],
+    [[258_517, 129_265], [263_895, 131_950]],
+    [[225_047, 112_536], [226_826, 113_425]],
+    [[239_061, 119_531], [235_560, 117_783]],
+    [[238_424, 119_213], [232_313, 116_157]],
+    [[277_224, 138_613], [277_251, 138_638]],
   ];
   // Run 48723594760 totals 554,475 ms, so one shard needs at least 277,238 ms.
   const ceilings = [[255_000, 125_000], ...Array(4).fill([270_000, 135_000]), [277_300, 139_000]];
@@ -1131,7 +1166,7 @@ test("suite hints accept complete dynamic template specifiers and ignore interpo
 
 test("targeting helpers rejects them and identifies registered importing suites", () => {
   assertRejectedCli(["--files", "tests/delivery-operations-wave-train.mjs"],
-    /Unknown test filename: .*--files tests\/delivery-operations-portfolio\.test\.mjs,tests\/delivery-operations-supervisor\.test\.mjs/);
+    /Unknown test filename: .*--files tests\/delivery-operations-portfolio\.test\.mjs,tests\/delivery-operations-supervisor-runner\.test\.mjs,tests\/delivery-operations-supervisor\.test\.mjs,tests\/delivery-operations\.test\.mjs/);
   assertRejectedCli(["--files", "tests/wiki-issue-intake.mjs"],
     /Unknown test filename: .*--files tests\/delivery-operations-briefs\.test\.mjs/);
 });

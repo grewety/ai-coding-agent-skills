@@ -13,6 +13,7 @@ const expectedWorkerCounts = new Map([
   ["delivery-operations-briefs.test.mjs", 4],
   ["delivery-operations-env-probe.test.mjs", 4],
   ["delivery-operations-portfolio.test.mjs", 4],
+  ["delivery-operations-supervisor-runner.test.mjs", 4],
   ["delivery-operations.test.mjs", 4],
   ["protected-finish.test.mjs", 4],
   ["item55-pr-fix-lineage-goal-first.test.mjs", 4],

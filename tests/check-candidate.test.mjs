@@ -430,6 +430,7 @@ test("candidate checks calibrated fixture registrations without executing test b
     "delivery-operations-env-probe.test.mjs",
     "delivery-operations-portfolio.test.mjs",
     "delivery-operations.test.mjs",
+    "delivery-operations-supervisor-runner.test.mjs",
     "protected-finish.test.mjs",
     "item55-pr-fix-lineage-goal-first.test.mjs",
     "item55-pr-fix-lineage-task-guided.test.mjs",

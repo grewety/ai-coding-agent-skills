@@ -267,6 +267,7 @@ test("the native workflow schedules the full test inventory on each OS", async (
     "delivery-operations-briefs.test.mjs",
     "delivery-operations-env-probe.test.mjs",
     "delivery-operations-portfolio.test.mjs",
+    "delivery-operations-supervisor-runner.test.mjs",
     "delivery-operations-supervisor.test.mjs",
     "delivery-operations.test.mjs",
   ]);

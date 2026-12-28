@@ -663,14 +663,24 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     }
   });
   // Import in a fresh registry, even when this test runs inside one worker.
-  const source = `
-    globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };
-    await import(${JSON.stringify(import.meta.url)});
-    const { fixtureNames } = await import(${JSON.stringify(new URL("./test-shards.mjs", import.meta.url).href)});
-    console.log(JSON.stringify(fixtureNames()));
-  `;
-  const names = JSON.parse(childProcess.execFileSync(process.execPath, ["--input-type=module", "-e", source],
-    { encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined } }));
+  const supervisor = "delivery-operations-supervisor.test.mjs";
+  const runner = "delivery-operations-supervisor-runner.test.mjs";
+  function registrations(suite) {
+    const source = `
+      globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };
+      await import(${JSON.stringify(new URL(suite, import.meta.url).href)});
+      const { fixtureNames } = await import(${JSON.stringify(new URL("./test-shards.mjs", import.meta.url).href)});
+      console.log(JSON.stringify(fixtureNames()));
+    `;
+    return JSON.parse(childProcess.execFileSync(process.execPath, ["--input-type=module", "-e", source],
+      { encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined } }));
+  }
+  const suites = new Map([supervisor, runner].map(file => [file, registrations(file)]));
+  const names = [...suites.values()].flat();
+  assert.equal(new Set(names).size, names.length, "Duplicate Supervisor registration");
+  // SHA-256 of the sorted pre-split title inventory, including feedback fixtures.
+  assert.equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"),
+    "e06231d9e54ce7ac56d878406cecc7f9a0abb762fce386e27e23d8ab42220e39");
   const preclaim = [
     "runner: before claim apply, rollback",
     "runner: before claim unknown, offline",
@@ -690,12 +700,15 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     "runner: bounded recovery repeat, stall",
     "runner: credential literals hold the sealed patch before dispatch",
   ];
-  const expected = [
+  const admissionAndRecovery = [
     "runner: fast exits report child status even with unread stdin",
     "deterministic runner cancels, resumes, relays and settles",
     "runner: trusted admission receives only the approved config locations and denies missing evidence",
     ...preclaim,
     ...credential,
+  ];
+  const expected = [
+    ...admissionAndRecovery,
     "runner: terminal evidence for exhaustion",
     "runner: terminal evidence for gate",
     "runner: terminal evidence for driver",
@@ -715,22 +728,27 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     "runner: external correction with 2 allowed rounds",
     "runner: every effect reconciles pre-call, lost acknowledgement and unknown outcomes exactly once",
   ];
+  assert.deepEqual(suites.get(runner), admissionAndRecovery);
   assert.deepEqual(names.filter(name => name.startsWith("runner: ") || name.startsWith("deterministic runner")).sort(),
     expected.sort());
   for (const name of names) {
     assert.ok(Object.hasOwn(fixtureDurations, name) && Number.isSafeInteger(fixtureDurations[name]) &&
       fixtureDurations[name] > 0, "Missing positive Supervisor duration: " + name);
   }
-  const weights = names.map(name => estimateFixtureDuration(name, NaN));
-  assert.deepEqual(names.filter((_, i) => !Number.isSafeInteger(weights[i]) || weights[i] <= 0), [],
-    "Supervisor titles with invalid durations or the 100 ms fallback");
+  const peaks = new Map();
+  for (const [suite, names] of suites) {
+    const weights = names.map(name => estimateFixtureDuration(name, NaN));
+    assert.deepEqual(names.filter((_, i) => !Number.isSafeInteger(weights[i]) || weights[i] <= 0), [],
+      "Supervisor titles with invalid durations or the 100 ms fallback");
 
-  // Replay the complete inventory before platform-specific skips. Stable
-  // sorting and indexOf preserve registration and first-worker tie breaks.
-  const totals = [0, 0, 0, 0];
-  for (const weight of weights.sort((a, b) => b - a)) totals[totals.indexOf(Math.min(...totals))] += weight;
-  assert.deepEqual(fixtureShards["delivery-operations-supervisor.test.mjs"], totals);
-  assert.ok(Math.max(...totals) <= 1.05 * Math.min(...totals), "Unbalanced Supervisor workers: " + totals);
+    // Replay the complete inventory before platform-specific skips. Stable
+    // sorting and indexOf preserve registration and first-worker tie breaks.
+    const totals = [0, 0, 0, 0];
+    for (const weight of weights.sort((a, b) => b - a)) totals[totals.indexOf(Math.min(...totals))] += weight;
+    assert.deepEqual(fixtureShards[suite], totals);
+    assert.ok(Math.max(...totals) <= 1.05 * Math.min(...totals), "Unbalanced Supervisor workers: " + totals);
+    peaks.set(suite, Math.max(...totals));
+  }
 
   // The two original titles retain the residual time after subtracting their
   // nested cases. Preserve the full measured workload across the split.
@@ -743,15 +761,17 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
   assert.equal(duration([...preclaim, ...credential]),
     latest.preclaimRunnerMs + latest.credentialRunnerMs);
 
-  // Replay both runs with the same outer assignment and job overhead,
-  // assuming the four workers can run concurrently.
+  // Coarse regression bound: keep each replay's recorded per-shard job duration
+  // (ignoring companion-suite reshuffles across win32/6 seeds) and apply only
+  // the split Supervisor/runner worker-peak deltas, assuming four concurrent workers.
   // Replay 52177722626 is an upper-bound regression check against the earlier unsplit baseline.
   for (const replay of [shardWeights.calibration.blacksmithWindowsReplay52177722626, latest]) {
     assert.equal(createHash("sha256").update(JSON.stringify(replay.spansMs)).digest("hex"), replay.sha256);
     const baseline = replay.jobDurationsMs;
     assert.equal(baseline.length, 6);
     const projected = [...baseline];
-    projected[2] += Math.max(...totals) - replay.spansMs["delivery-operations-supervisor.test.mjs"];
+    projected[2] += peaks.get(supervisor) - replay.spansMs[supervisor];
+    projected[4] += peaks.get(runner);
     const spread = times => Math.max(...times) - Math.min(...times);
     assert.ok(Math.max(...projected) < Math.max(...baseline) && spread(projected) < spread(baseline),
       "Expected a lower Windows peak and spread: " + projected);
