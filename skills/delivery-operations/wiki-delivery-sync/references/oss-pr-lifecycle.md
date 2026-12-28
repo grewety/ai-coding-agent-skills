@@ -39,7 +39,8 @@ case-insensitive login must be unique. Both must match the event actor.
   and `unlabeled`. Overrides replace individual defaults above. Names must be
   distinct and nonempty after trimming and lowercasing. Verify the last active
   application for each policy label. Missing or inconsistent evidence holds.
-  Reserved internal takes precedence over needs mocks, then conflicts hold.
+  Reserved internal takes precedence over needs mocks, then untrusted labels
+  hold, then conflicts hold.
   Spec readiness permits shaping only. Implementation readiness returns
   `check_admission`. For implementation call
   `checkReadinessAdmission(root, project, brief, options, { issue, config, complete, labels, events })`
@@ -75,9 +76,11 @@ Use UTC server times with seconds or milliseconds. Include author activity
 and the entire active episode. Normalize effective aggregate review transitions
 to `CHANGES_REQUESTED`, `COMMENTED` or `CLEARED` (all requests resolved).
 Repeat requests preserve the episode start. Only external PRs with active
-requests qualify. Count from the later of episode start and the last author
-push or comment. Git dates never count. Comments use `type: "comment"`,
-`body` and `createdAt`. Other actors cannot reset activity.
+requests qualify. Count from the later of episode start and the last author push, comment, or
+`COMMENTED` review (at server `createdAt`); author `CHANGES_REQUESTED` or
+`CLEARED` reviews fail closed as `invalid_history`. Git dates never count.
+Comments use `type: "comment"`, `body` and `createdAt`. Other actors cannot
+reset activity.
 
 Use exact comment markers from pinned non-author accounts strictly after the
 anchor. After seven days plan `<!-- delivery-wiki:stale-pr:day-7 -->` once.
