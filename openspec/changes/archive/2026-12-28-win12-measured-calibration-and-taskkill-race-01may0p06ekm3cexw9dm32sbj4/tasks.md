@@ -19,4 +19,4 @@ change: win12-measured-calibration-and-taskkill-race-01may0p06ekm3cexw9dm32sbj4
 ## 3. Verification
 
 - [x] 3.1 Run affected suites, build, strict OpenSpec, issue metadata and candidate gates; verify fixture duration parity, no new headroom alerts and unchanged behavioral/security/aggregate coverage evidence.
-- [ ] 3.2 Retain comparable native baseline and candidate evidence before crediting performance; obtain separately required review and authority for later phases.
+- [x] 3.2 Retain comparable native baseline and candidate evidence before crediting performance; obtain separately required review and authority for later phases.

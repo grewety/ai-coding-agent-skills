@@ -98,12 +98,12 @@ Pull request verification SHALL remain enabled, group by workflow and Git ref, a
 
 ### Requirement: Independently scheduled delivery-operations suites
 
-Three independently scheduled delivery-operations files SHALL retain all tests and platform eligibility. Direct Node runs register all tests with existing guards. Effective fixture concurrency caps native workers.
+Twelve independently scheduled delivery-operations files SHALL retain all tests and platform eligibility. Direct Node runs register all tests with existing guards. Effective fixture concurrency caps native workers.
 
 #### Scenario: Discover delivery-operations coverage
 
 - **WHEN** CI inventories native tests
-- **THEN** include all three files and register each test once with platform and opt-in guards
+- **THEN** include all twelve files and register each test once with platform and opt-in guards
 
 #### Scenario: Split the Briefs and Supervisor fixtures
 
@@ -138,7 +138,7 @@ Three independently scheduled delivery-operations files SHALL retain all tests a
 
 #### Scenario: Weight delivery-operations fixtures
 
-- **WHEN** scheduling any of the three suites
+- **WHEN** scheduling any of the twelve suites
 - **THEN** weight fixtures by measured durations
 
 #### Scenario: Exercise forged events after expiry and ledger history
@@ -211,7 +211,7 @@ The CLI SHALL first assign whole files to the lightest eligible shard and infer 
 
 #### Scenario: Balance six Blacksmith Windows shards
 
-- **WHEN** partitioning the 75-file Blacksmith Windows inventory
+- **WHEN** partitioning the 78-file Blacksmith Windows inventory
 - **THEN** retain all separations
 - **AND** Protected Finish runs apart from Delivery Runtime, Task-Guided, Implementer Runtime and Gate Capture
 - **AND** Low-Touch Delivery runs apart from Delivery Operations and Orchestration Core
@@ -519,7 +519,8 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 #### Scenario: Calibrate Blacksmith shard estimates
 
 - **WHEN** splitting two macOS or twelve Windows Blacksmith jobs
-- **THEN** round same-OS Blacksmith median file spans up to 100 ms multiples
+- **THEN** round same-OS Blacksmith median file spans up to 100 ms multiples for macOS and Windows
+- **AND** add Windows 12-shard placement observations from runs `52266799586` and `52274185213`, distinguishing shard spans from file estimates
 - **AND** keep Wave 57–59 hosted smoothing for four-shard macOS replay and eight-shard Windows
 
 #### Scenario: Current shard calibration coverage
@@ -582,6 +583,12 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 - **WHEN** replaying four macOS shards with hosted spans from `48479797995`, `48490642657`, and `48494840076`
 - **THEN** cap two-lane peak/shard sum respectively at 145/280, 160/315 and 150/290 s
 
+#### Scenario: Place measured Windows shards
+
+- **WHEN** splitting twelve Windows Blacksmith jobs
+- **THEN** use measured observations and documented estimates for reserved slots and Briefs placement
+- **AND** rebalance eligible companions without weakening separations or historical replay ceilings
+
 ### Requirement: Blacksmith Windows replay seed validation
 
 `partitionTestFiles` SHALL take `blacksmithWindowsHotspots` as an array of string arrays or throw a descriptive `TypeError`. Groups extend built-ins only on `win32/6`, which SHALL validate seeds before placement and preserve both rule sets during refinement.
@@ -613,3 +620,22 @@ The shard launcher and direct synchronous fixtures SHALL share a Windows PATH fa
 #### Scenario: No fallback needed or available
 - **WHEN** a shell already resolves, no eligible Git shell exists, or the platform is outside Windows
 - **THEN** shell discovery leaves the child environment unchanged
+
+### Requirement: Windows cancellation race handling
+
+Only the Windows `taskkill` cancellation path SHALL treat `ESRCH` from `process.kill(child.pid, 0)` as confirmed exit after failed termination. Probe success, `EPERM` or another error SHALL fail closed with `Unconfirmed process tree cancellation` and attempt `child.kill()`; POSIX process-group handling remains unchanged.
+
+#### Scenario: Windows taskkill races child exit
+
+- **WHEN** Windows taskkill fails and `process.kill(child.pid, 0)` throws `ESRCH`
+- **THEN** retain the original failure
+
+#### Scenario: Windows taskkill probe finds a live child
+
+- **WHEN** Windows taskkill fails and the liveness probe succeeds
+- **THEN** report `Unconfirmed process tree cancellation` and attempt to kill the child
+
+#### Scenario: Windows taskkill probe is inconclusive
+
+- **WHEN** Windows taskkill fails and the liveness probe throws `EPERM` or another error
+- **THEN** report `Unconfirmed process tree cancellation` and attempt to kill the child
