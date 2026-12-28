@@ -7,7 +7,7 @@ Supervisor and wiki run independently in `delivery-operations`. The adopter cont
 
 ## Wiki custody and planning
 
-`wiki-delivery-sync` owns the portable vault runtime, scaffold, Dataview lanes, reciprocal private pointers, stable Change Briefs, evidence-bound closeout and field diagnostics. Keep dashboards static and templates synthetic, with only placeholders for local configuration.
+`wiki-delivery-sync` owns the portable vault runtime, scaffold, Dataview lanes, reciprocal private pointers, stable Change Briefs, evidence-bound closeout and offline field diagnostics including advisory skill grading. Keep dashboards static and templates synthetic, with only placeholders for local configuration.
 
 - Follow wiki [brief custody, publication, vault locks and inbox](wiki-delivery-sync/references/brief-custody.md). One authorized writer updates and reads back the selected brief. Commit authorized transitions by path.
 - Wiki owns roster-backed brief leases on the canonical protected GitHub claim ledger, local owner and change scope, readiness lint and opt-in immutable GitHub overlap evidence. Ownerless transitions require no shared claim configuration or rosters across worktree, index and HEAD. Supervisor renews for the holder. Drivers receive no lease or roster authority.

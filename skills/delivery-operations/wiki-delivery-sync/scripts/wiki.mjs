@@ -24,6 +24,7 @@ import {
   wikiSubcommands,
   withLock,
 } from "./lib.mjs";
+import { runSkillDoctor } from "./wiki-skill-doctor.mjs";
 import { doctor as localDoctor } from "./wiki-check.mjs";
 import { renderGrooming, runGrooming } from "./wiki-brief-grooming.mjs";
 import { withBriefLock } from "./wiki-vault-lock.mjs";
@@ -206,6 +207,7 @@ function checkClaimReadiness(root, project, probe) {
 }
 
 export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
+  if (argv[0] === "skill-doctor") return runSkillDoctor(argv.slice(1), subcommandHelp["skill-doctor"]);
   if (["inbox-submit", "inbox-drain", "broadcast-release"].includes(argv[0]) && !argv.includes("--help")) {
     try { console.log(JSON.stringify(busCommand(argv))); }
     catch (error) { console.error(error.message); process.exitCode = 1; }
