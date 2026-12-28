@@ -78,11 +78,11 @@ test("well-known build publishes every skill and all advertised files", async ()
     assert.ok(index.skills.every(({ name }) => name !== "openspec"), "The upstream router stays outside the companion catalog");
 
     const marketplace = JSON.parse(await readFile(path.join(root, ".claude-plugin/marketplace.json"), "utf8"));
-    assert.equal(marketplace.plugins.find(plugin => plugin.name === "delivery-operations").version, "1.52.0");
+    assert.equal(marketplace.plugins.find(plugin => plugin.name === "delivery-operations").version, "1.53.0");
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.18");
-    assert.equal(supervisor.files.length, 42);
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.19");
+    assert.equal(supervisor.files.length, 43);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
       "references/cli-efficiency.md",
@@ -108,6 +108,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/evaluate-contribution.mjs",
       "scripts/feedback-loop.mjs",
       "scripts/handover-write.mjs",
+      "scripts/harness-usage.mjs",
       "scripts/herdr-core-launch.mjs",
       "scripts/herdr-windows-run.mjs",
       "scripts/orca-driver-adapter.mjs",

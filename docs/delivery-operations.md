@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.52.0, wiki sync
-  is 1.42.0, and Supervisor is 1.31.18. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.53.0, wiki sync
+  is 1.42.0, and Supervisor is 1.31.19. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1314,6 +1314,10 @@ The optional [Wave-Train runner](../skills/delivery-operations/release-train-sup
 If Windows taskkill fails, the Supervisor probes the child PID with signal zero. Only `ESRCH` preserves the original failure. A live child or inconclusive probe triggers a direct kill attempt and reports `Unconfirmed process tree cancellation`. Child exit alone does not establish descendant cleanup.
 
 Qualified hosts can recover failed steps up to `max_triage_attempts` (default 5), preserving attempt receipts and sanitized framework findings. A never-started stall has a separate backoff. Effort rises to high at most. Keep `update_policy` manual unless the operator authorizes a verified pre-claim update under exclusive vault custody. Failed verification requires proven rollback before dispatch. See the [host and recovery contract](../skills/delivery-operations/release-train-supervisor/references/handover.md#effort-and-recovery).
+
+## Optional native usage
+
+Supervisor can summarize selected local Claude, Codex, AgY and Pi logs in a private [usage sidecar](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#native-usage-telemetry). Review coverage before comparing stages. Missing records, uncertain resume boundaries and unverified cache semantics limit attribution. Keep raw logs private. Usage never changes fleet status, signed evidence, ROI decisions or spend holds.
 
 ## Supervisor snapshot classification
 

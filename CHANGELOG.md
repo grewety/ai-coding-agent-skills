@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add optional private native usage telemetry for Claude, Codex, AgY and Pi to `release-train-supervisor` 1.31.19 in `delivery-operations` 1.53.0 (#1177).
+
 - Add read-only fleet discovery and grant-aware rotation to `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.42.0 in `delivery-operations` 1.52.0 (#1173).
 
 - Add authenticated OSS readiness labels, bounded re-review and read-only stale PR plans to `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.41.0 in `delivery-operations` 1.51.0 (#1168).
