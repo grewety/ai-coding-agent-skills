@@ -205,7 +205,7 @@ Intake SHALL offer offline read-only replay/opt-in live; check project approver 
 #### Scenario: Approve an actionable issue
 
 - WHEN pinned maintainer approves open actionable issue; live rev matches proof
-- THEN write MAY create Ready Next brief with issue URL/exact hash
+- THEN write MAY create a Ready brief only in Later with issue URL/exact hash
 
 #### Scenario: Quarantine unverified or sparse intake
 
@@ -500,3 +500,21 @@ Intake SHALL scan private `inbox/` before legacy `feedback/` in filename-sorted 
 
 - **WHEN** retained identity exists under intake for a project and change
 - **THEN** continue using it for deduplication without treating that ledger as a note directory
+
+### Requirement: Shadow-store drift snapshots
+Wiki SHALL audit a verified shadow store from clean vault Git HEAD, projecting project OpenSpec paths as canonical paths and retaining product code evidence. Dirty or unverifiable vaults SHALL fail closed.
+
+#### Scenario: Audit shadow capabilities
+
+- WHEN a shadow project requests shipped capabilities or all specs
+- THEN requests SHALL use vault HEAD as store_head and validate spec and product code citations
+- AND archived retirement evidence SHALL be resolved from the same vault HEAD
+
+### Requirement: Shadow-store orphan exemption
+Wiki SHALL limit the shadow-store orphan-page exemption to Markdown under `projects/<project>/openspec/specs/` and `projects/<project>/openspec/changes/` while retaining hygiene and broken-link checks.
+
+#### Scenario: Check shadow planning artifacts
+
+- WHEN strict wiki checking scans Markdown in canonical specs or active or archived changes
+- THEN those artifacts SHALL not produce orphan-page warnings
+- AND broken links or hygiene violations SHALL still fail the check
