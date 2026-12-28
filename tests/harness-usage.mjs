@@ -86,6 +86,13 @@ export async function testHarnessUsage(root, { directory, grant, claim, settleme
   partial(agy);
   assert.equal(agy.toolCalls, 1);
   assert.equal(observe("agy", log(init, result)).toolCalls, null);
+  const replay = observe("agy", log(init, result, result));
+  assert.equal(replay.attribution[0].totalTokens, 18);
+  assert.ok(replay.coverage.reasons.includes("overlap"));
+  const localStep = { event: "step_update", step_index: 0, step: { type: "tool_call" } };
+  const steps = extractHarnessUsage({ harness: "agy",
+    files: [log(init, localStep, localStep, result), log(init, localStep)] });
+  assert.equal(steps.toolCalls, 2);
   const pi = { type: "message", id: "one", message: { role: "assistant", usage: expected,
     content: [{ type: "toolCall" }] } };
   const model = { type: "model_change", provider: "local", modelId: "small" };
@@ -95,6 +102,52 @@ export async function testHarnessUsage(root, { directory, grant, claim, settleme
   assert.equal(multi.attribution[1].reasoning, null);
   assert.equal(multi.toolCalls, 2);
   partial(multi);
+
+  const keyless = { type: "message", message: pi.message };
+  const repeated = observe("pi", log(model, keyless, keyless));
+  assert.equal(repeated.attribution[0].totalTokens, 20);
+  assert.equal(repeated.toolCalls, 1);
+  assert.ok(repeated.coverage.reasons.includes("overlap"));
+  const distinct = observe("pi", log(model, keyless, { ...keyless, timestamp: 2 }));
+  assert.equal(distinct.attribution[0].totalTokens, 40);
+  assert.ok(distinct.coverage.reasons.includes("overlap"));
+  const toolOnly = { type: "message", id: "tool", message: { role: "assistant", content: pi.message.content } };
+  const withTool = observe("pi", log(model, toolOnly, pi));
+  assert.equal(withTool.toolCalls, 2);
+  assert.ok(!withTool.coverage.reasons.includes("malformed"));
+  for (const [file, code] of [[log(toolOnly), "unsupported_schema"], [log(), "empty"]]) {
+    const noUsage = observe("pi", file, { sessionOrigin: "resumed" });
+    assert.equal(noUsage.status, "unavailable");
+    assert.equal(noUsage.diagnostics.code, code);
+    assert.ok(noUsage.coverage.reasons.includes("resumed_boundary"));
+    assert.ok(!noUsage.coverage.reasons.includes("malformed"));
+  }
+
+  const models = ["anthropic/claude-opus-5-5", "openai/gpt-5.3-codex"];
+  const qualified = observe("pi", log(...models.flatMap((modelId, id) => [
+    { ...model, modelId }, { ...pi, id },
+  ])));
+  assert.deepEqual(qualified.attribution.map(entry => entry.model), models);
+  const tokenGrant = { ...grant, grant_id: "token-budget-train" };
+  const build = observation => proof.buildUsageTelemetry({ grant: tokenGrant, wave,
+    stages: [{ stage: "review", harness: "pi", observation }] });
+  const labels = build(qualified);
+  assert.equal(labels.grant_id, tokenGrant.grant_id);
+  for (const invalid of ["/abs", "C:drive", "C:/fixture/file", "a\\b", "a/./b", "a/../b", "a//b",
+    "a/", "a/sk-example", "a/github_pat_example"]) {
+    const bad = structuredClone(labels);
+    bad.stages[0].attribution[0].model = invalid;
+    assert.throws(() => proof.validateUsageTelemetry(bad));
+  }
+  const collision = structuredClone(qualified);
+  collision.attribution[0].model = "/first";
+  collision.attribution[1].model = "/second";
+  collision.attribution[0].reasoning = null;
+  const merged = build(collision).stages[0];
+  assert.deepEqual(merged.attribution, [{ provider: "local", model: "unknown", input: 20,
+    output: 10, cacheWrite: 4, cacheRead: 6, reasoning: null, totalTokens: 40 }]);
+  partial(merged);
+  assert.ok(merged.coverage.reasons.includes("attribution"));
 
   const absent = path.join(root, "secret-file");
   for (const [file, code] of [[log(), "empty"], [log({ step_index: 1, source: "x", type: "y" }),

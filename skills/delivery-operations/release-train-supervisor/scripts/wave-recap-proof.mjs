@@ -1,7 +1,7 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, verifyPrivateDirectory } from "./record-io.mjs";
-import { categories, diagnostic, harnesses, isCount, knownReason, safeLabel } from "./harness-usage.mjs";
+import { aggregateUsage, categories, diagnostic, harnesses, isCount, knownReason, safeLabel } from "./harness-usage.mjs";
 
 export const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 export const wavePath = (directory, grant, wave) => path.join(directory, grant.grant_id + "-wave-" + wave);
@@ -121,7 +121,7 @@ function validateStage(value) {
 
 export function validateUsageTelemetry(value) {
   fields(value, "schema_version grant_id wave generated_at stages");
-  requireUsage(value.schema_version === 1 && safeLabel(value.grant_id) && /^[a-z][a-z0-9-]{0,99}$/.test(value.grant_id) &&
+  requireUsage(value.schema_version === 1 && typeof value.grant_id === "string" && /^[a-z][a-z0-9-]{0,99}$/.test(value.grant_id) &&
     isCount(value.wave) && value.wave > 0 && typeof value.generated_at === "string" &&
     value.generated_at.length === 24 && Number.isFinite(Date.parse(value.generated_at)) &&
     new Date(value.generated_at).toISOString() === value.generated_at);
@@ -143,16 +143,19 @@ function sanitizeStage({ stage, harness, effort = null, observation }) {
     reasons.add("attribution");
     return fallback;
   }
+  const samples = attribution.map(entry => {
+    requireUsage(categories.every(name => entry[name] === null || isCount(entry[name])));
+    return { provider: clean(entry.provider), model: clean(entry.model), tokens: entry };
+  });
+  const merged = aggregateUsage(samples, code => reasons.add(code));
   const result = {
     stage: clean(stage), harness, effort: effort === null ? null : clean(effort, null),
     status, sessionOrigin, toolCalls,
-    attribution: attribution.map(entry => ({
-      provider: clean(entry.provider), model: clean(entry.model),
-      ...Object.fromEntries(categories.map(name => [name, entry[name]])),
-    })),
+    attribution: merged,
     diagnostics: status === "usable" ? null : diagnostic(diagnostics?.code) ?? diagnostic("unsupported_schema"),
     coverage: coverage ? {
-      tokensPartial: reasons.has("attribution") || coverage.tokensPartial,
+      tokensPartial: coverage.tokensPartial || reasons.has("attribution") ||
+        reasons.has("missing_token_category") || reasons.has("inconsistent"),
       toolsPartial: coverage.toolsPartial, limitExceeded: coverage.limitExceeded, reasons: [...reasons],
     } : null,
   };

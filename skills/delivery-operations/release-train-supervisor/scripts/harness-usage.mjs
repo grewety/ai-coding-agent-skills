@@ -31,8 +31,9 @@ export function diagnostic(code) {
 // Label fields are data, never paths, free-form messages or credential carriers.
 export function safeLabel(value) {
   return typeof value === "string" && /^[a-zA-Z0-9._:/-]{1,128}$/.test(value) &&
-    /^[a-z0-9][a-z0-9._-]*(?::[a-z0-9._-]+)?$/i.test(value) &&
-    !/(?:secret|token|password|prompt|api[-_]?key|bearer|private|^sk[-_]|^gh[pousr]_|^github_pat_|^AKIA|^AIza|[a-z0-9]{32})/i.test(value);
+    value.split("/").every(segment => !/^[a-z]:/i.test(segment) &&
+      /^[a-z0-9][a-z0-9._-]*(?::[a-z0-9._-]+)?$/i.test(segment) &&
+      !/(?:secret|token|password|prompt|api[-_]?key|bearer|private|^sk[-_]|^gh[pousr]_|^github_pat_|^AKIA|^AIza|[a-z0-9]{32})/i.test(segment));
 }
 
 const maximum = { bytes: 16 * 1024 * 1024, lines: 50000, lineBytes: 1024 * 1024 };
@@ -137,7 +138,7 @@ function normalize(harness, usage) {
   return Object.values(tokens).some(isCount) ? tokens : null;
 }
 
-function aggregate(samples, mark) {
+export function aggregateUsage(samples, mark) {
   const groups = new Map();
   for (const { provider, model, tokens } of samples) {
     const key = JSON.stringify([provider, model]);
@@ -175,6 +176,15 @@ function observeFile(state, source, index, remaining) {
   let baseline;
   let rows = 0;
   let usable = false;
+  let failed = false;
+  const keylessRows = new Set();
+  function replay(key, raw) {
+    if (key) return false;
+    if (keylessRows.size) mark("overlap");
+    if (keylessRows.has(raw)) return true;
+    keylessRows.add(raw);
+    return false;
+  }
   const events = [];
   const fallbackTools = new Set();
   let blocks = false;
@@ -261,7 +271,10 @@ function observeFile(state, source, index, remaining) {
         }
         if (!selected || row.type !== "message" || message.role !== "assistant") return;
         const key = id(message.responseId) ?? id(row.responseId) ?? id(row.id);
-        add(key, message.usage, message.model ?? message.responseModel ?? row.responseModel, message.provider);
+        if (message.usage) {
+          if (replay(key, raw)) return;
+          add(key, message.usage, message.model ?? message.responseModel ?? row.responseModel, message.provider);
+        }
         content.forEach((item, i) => {
           if (["toolCall", "tool_use"].includes(item?.type)) tool(id(item.id), key && key + ":" + i);
         });
@@ -273,12 +286,16 @@ function observeFile(state, source, index, remaining) {
         if (row.event === "result" && row.result?.usage) {
           const name = row.result.model ?? row.model ?? model;
           const vendor = /^claude/i.test(name) ? "anthropic" : /^gpt/i.test(name) ? "openai" : "google";
-          add(id(row.result.response_id) ?? id(row.id), row.result.usage, name, provider ?? vendor);
+          const key = id(row.result.response_id) ?? id(row.id);
+          if (replay(key, raw)) return;
+          add(key, row.result.usage, name, provider ?? vendor);
           mark("unverified_input", false);
         }
         const step = row.step ?? row.step_update ?? row;
         if (row.event === "step_update" && (step.type === "tool_call" || step.tool_call)) {
-          tool(id(step.tool_call?.id) ?? id(step.call_id) ?? id(step.id) ?? id(row.step_id) ?? id(row.step_index));
+          const stepIndex = id(row.step_index);
+          tool(id(step.tool_call?.id) ?? id(step.call_id) ?? id(step.id) ?? id(row.step_id),
+            stepIndex && index + ":step:" + stepIndex);
         }
         break;
       }
@@ -310,7 +327,10 @@ function observeFile(state, source, index, remaining) {
             id(p.event_id) ?? id(row.timestamp) ?? id(p.turn_id) });
         }
     }
-  }, mark);
+  }, code => {
+    failed = true;
+    mark(code);
+  });
 
   if (resumed) {
     if (!subagent && !source.subagent) state.resumed = true;
@@ -354,7 +374,7 @@ function observeFile(state, source, index, remaining) {
       }
     } else mark("unsupported_schema");
   });
-  if (!usable && !events.length && !state.failed) mark(rows ? "unsupported_schema" : "empty");
+  if (!usable && !events.length && !failed) mark(rows ? "unsupported_schema" : "empty");
 }
 
 export function extractHarnessUsage({ harness, files = [], limits, ...options }) {
@@ -370,7 +390,6 @@ export function extractHarnessUsage({ harness, files = [], limits, ...options })
     coverage.tokensPartial ||= code !== "tools";
     coverage.toolsPartial ||= affectsTools;
     coverage.limitExceeded ||= code === "limit";
-    state.failed = true;
   }
   if (!harnesses.includes(harness)) mark("unsupported_schema");
   else if (!Array.isArray(files) || !files.length) mark("missing");
@@ -381,7 +400,6 @@ export function extractHarnessUsage({ harness, files = [], limits, ...options })
       const source = typeof item === "string" ? { ...options, file: item } : { ...options, ...item };
       if (seen.has(source.file)) continue;
       seen.add(source.file);
-      state.failed = false;
       observeFile(state, source, index, remaining);
       if (!remaining.lines || !remaining.bytes) {
         if (index + 1 < files.length) mark("limit");
@@ -390,17 +408,19 @@ export function extractHarnessUsage({ harness, files = [], limits, ...options })
     }
   }
   for (const fallback of state.fallbacks) fallback();
-  const attribution = aggregate(state.samples.values(), mark);
+  const attribution = aggregateUsage(state.samples.values(), mark);
   const usable = attribution.length > 0;
   if (!usable && !reasons.size) mark("unsupported_schema");
   if (!usable || (harness === "agy" && !state.tools.size)) mark("tools");
   coverage.reasons = [...reasons];
+  const cause = coverage.reasons.find(code => code === "unsupported_schema" || code === "empty")
+    ?? coverage.reasons[0];
   return {
     status: usable ? "usable" : "unavailable",
     sessionOrigin: usable ? (state.resumed ? "resumed" : "fresh") : null,
     attribution,
     toolCalls: usable && (!coverage.toolsPartial || state.tools.size) ? state.tools.size : null,
     coverage,
-    diagnostics: usable ? null : diagnostic(coverage.reasons[0]),
+    diagnostics: usable ? null : diagnostic(cause),
   };
 }
