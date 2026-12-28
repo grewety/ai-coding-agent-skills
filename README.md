@@ -53,7 +53,7 @@ Or upload a [plugin or skill ZIP](https://grewety.github.io/ai-coding-agent-skil
 
 After the [60-second check](#environment-setup), try the [delivery workflow](docs/openspec-workflow.md) in a sandbox. Pick an unlinked guide like `docs/install.md`.
 
-1. **Propose.** “Draft only, using `/openspec-propose link-install-guide`. Add one README link to the installation guide and preserve existing links. No remote writes.” Review files, acceptance test and limits. Use the full change name for `FULL_NAME`.
+1. **Propose.** Ask: “Draft only, using `/openspec-propose link-install-guide`. Add one README link to the installation guide and preserve existing links. No remote writes.” Review files, acceptance test and limits. Use the full change name for `FULL_NAME`.
 2. **Apply.** `/openspec-next inspect FULL_NAME` shows read-only status. After planning, approval and a local grant, `/openspec-delivery FULL_NAME` authorizes bounded local work including setup and commits. The Driver uses `openspec-apply-change`, checks that the link test fails, adds the link and reruns the checks.
 3. **Review.** Test the link, run `openspec validate FULL_NAME --strict` and check the diff. Obtain [independent review](docs/claude-reviewer.md) for the exact commit under the review grant. Repeat checks and review after edits.
 4. **Archive.** Stop at local readiness unless you authorize publication. Under this policy, `/openspec-delivery finish FULL_NAME` separately authorizes protected publication, integration checks and closure. Verify the integrated link, promoted spec, archived change and receipt.
@@ -84,7 +84,7 @@ Use `release-train-supervisor next [<project>]` for read-only status. See the [s
 
 The `delivery-operations` bundle is 1.49.26, wiki sync is 1.39.17, and Supervisor is 1.31.17. Wave-Train preflight checks bound OpenSpec stores. Supervisor reads private `inbox/` before legacy `feedback/` for [Later previews](docs/delivery-operations.md#cross-wiki-feedback). Herdr Core launch and rotation use the verified space. [Project pipelines](docs/delivery-operations.md#bounded-project-pipelines) are opt-in. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
-One authorized `wave-train` request covers eligible waves within its limits. Supervisor keeps every recap. Automatic relay of findings requires a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
+One authorized `wave-train` request covers eligible waves within its limits. Supervisor keeps every recap. Automatic relay of reusable findings requires a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
 
 [Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) requires a separately signed single-use grant and a qualified Linux host. Ordinary intake never runs contributed code.
 
