@@ -276,7 +276,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.40\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.41\.0\s*$/);
   assert.match((await cli("project-add", "--help")).stdout, /--merge-authority.*--upstream-repository.*--upstream-branch/);
   for (const command of ["brief-review-hash", "brief-audit", "brief-drop", "brief-reprioritize"]) {
     assert.ok((await cli(command, "--help")).stdout.includes(command + " --project <name>"));
@@ -457,7 +457,8 @@ test("prepack rejects forbidden canonical files before staging", async (t) => {
 });
 
 const doctorModule = "scripts/wiki-skill-doctor.mjs";
-const postAdapterModules = ["scripts/wiki-vault-lock.mjs", "scripts/wiki-bus.mjs", doctorModule];
+const lifecycleModule = "scripts/wiki-oss-pr-lifecycle.mjs";
+const postAdapterModules = ["scripts/wiki-vault-lock.mjs", "scripts/wiki-bus.mjs", doctorModule, lifecycleModule];
 const adapterModule = "scripts/session-rotation-adapters.mjs";
 const markdownModule = "scripts/wiki-markdown.mjs";
 const reviewModule = "scripts/wiki-review-gates.mjs";
@@ -490,9 +491,9 @@ async function historicalStarter(t, version, additions) {
 }
 
 test("1.39.17 adds skill-doctor only at an unoccupied path and records ownership", async t => {
-  const { vault, preview, upgradeVault, runtime } = await historicalStarter(t, "1.39.17", [doctorModule]);
+  const { vault, preview, upgradeVault, runtime } = await historicalStarter(t, "1.39.17", [doctorModule, lifecycleModule]);
   const result = preview();
-  assert.deepEqual(result.changes.filter(change => change.action === "create").map(change => change.path), [doctorModule]);
+  assert.deepEqual(result.changes.filter(change => change.action === "create").map(change => change.path), [doctorModule, lifecycleModule]);
   upgradeVault(vault, { replaceRuntime: true, confirm: true, previewId: result.previewId });
   const bytes = await readFile(path.join(vault, doctorModule));
   assert.deepEqual(bytes, await readFile(path.join(root, skillPath, doctorModule)));

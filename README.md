@@ -82,7 +82,7 @@ For [private snapshots](docs/delivery-operations.md#external-contribution-eviden
 
 Use `release-train-supervisor next [<project>]` for read-only status. See the [stage-to-skill guide](docs/getting-started.md#stage-to-skill).
 
-The `delivery-operations` bundle is 1.50.1, wiki sync is 1.40.0, and Supervisor is 1.31.18. Wave-Train preflight checks bound OpenSpec stores. Supervisor reads private `inbox/` before legacy `feedback/` for [Later previews](docs/delivery-operations.md#cross-wiki-feedback). Herdr Core launch and rotation use the verified space. [Project pipelines](docs/delivery-operations.md#bounded-project-pipelines) are opt-in. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+The `delivery-operations` bundle is 1.51.0, wiki sync is 1.41.0, and Supervisor is 1.31.18. Wave-Train preflight checks bound OpenSpec stores. Supervisor reads private `inbox/` before legacy `feedback/` for [Later previews](docs/delivery-operations.md#cross-wiki-feedback). Herdr Core launch and rotation use the verified space. [Project pipelines](docs/delivery-operations.md#bounded-project-pipelines) are opt-in. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
 One authorized `wave-train` request covers eligible waves within its limits. Supervisor keeps every recap. Automatic relay of reusable findings requires a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
 

@@ -16,7 +16,7 @@ const excludedBy = (plan, project, type) => plan.excluded.some(({ brief, blocker
 fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligible work", async (t) => {
   const { put, records, vault, repositories, portfolio, budget, outcome } = await portfolioFixture(t);
   const { inspectVaultBaseline } = await loadWiki("scaffold");
-  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.40.0");
+  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.41.0");
   const args = ["--all-projects"];
   const { heartbeat } = await loadWiki("wiki-heartbeat");
   const at = "2026-01-12T12:00:00Z";

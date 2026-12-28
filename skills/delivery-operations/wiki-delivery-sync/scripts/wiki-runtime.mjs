@@ -421,10 +421,11 @@ const markdownScript = "wiki-markdown.mjs";
 const rotationAdapters = "session-rotation-adapters.mjs";
 const busScripts = ["wiki-vault-lock.mjs", "wiki-bus.mjs"];
 const skillDoctor = "wiki-skill-doctor.mjs";
+const ossLifecycle = "wiki-oss-pr-lifecycle.mjs";
 export const scriptNames = [
   ...scriptsV16, "bootstrap.mjs", "wiki-claims.mjs", ...hygieneScripts, ...extractedScripts,
   envProbeScript, portfolioScript, heartbeatScript, issueIntakeScript, "session-rotation.mjs",
-  contributionScript, ...domainHelpers, groomingScript, reviewScript, markdownScript, rotationAdapters, ...busScripts, skillDoctor,
+  contributionScript, ...domainHelpers, groomingScript, reviewScript, markdownScript, rotationAdapters, ...busScripts, skillDoctor, ossLifecycle,
 ];
 export const bootstrapPath = "scripts/bootstrap.mjs";
 export const runtimeV16 = [...scriptsV16.map((name) => `scripts/${name}`), "assets/pre-commit", ".githooks/pre-commit"];
@@ -444,7 +445,8 @@ const runtimePreCustomReview = [...runtimePreReview, "scripts/" + reviewScript];
 const runtimePreRotationAdapters = [...runtimePreCustomReview, "scripts/" + markdownScript];
 const runtimePreBus = [...runtimePreRotationAdapters, "scripts/" + rotationAdapters];
 const runtimePreSkillDoctor = [...runtimePreBus, ...busScripts.map(name => "scripts/" + name)];
-export const runtimeNames = [...runtimePreSkillDoctor, `scripts/${skillDoctor}`];
+export const runtimePreOssLifecycle = [...runtimePreSkillDoctor, `scripts/${skillDoctor}`];
+export const runtimeNames = [...runtimePreOssLifecycle, `scripts/${ossLifecycle}`];
 export const runtimePreRecap = runtimeV16.filter((name) => name !== "scripts/wiki-wave-recap.mjs");
 export const runtimePreWave = runtimePreRecap.filter((name) => name !== "scripts/wiki-wave.mjs");
 export const ownershipPath = "scripts/runtime-manifest.json";
@@ -526,14 +528,16 @@ export function parseRuntimeOwnership(manifestBytes, recorded) {
   const inventories = [runtimePreWave, runtimePreRecap, runtimeV16, runtimePreClaims, runtimePreHygiene, runtimePreExtraction,
     runtimePreEnvProbe, runtimePrePortfolio, runtimePreHeartbeat, runtimePreIssueIntake, runtimePreSessionRotation,
     runtimePreContribution, runtimePreDomainSplit, runtimePreGrooming, runtimePreReview, runtimePreCustomReview,
-    runtimePreRotationAdapters, runtimePreBus, runtimePreSkillDoctor, runtimeNames];
-  // A reconciled vault can retain the bootstrap and standalone diagnostic
+    runtimePreRotationAdapters, runtimePreBus, runtimePreSkillDoctor, runtimePreOssLifecycle, runtimeNames];
+  // A reconciled vault can retain bootstrap and either standalone helper
   // across a wave rollback only with matching recorded ownership hashes.
   if (recorded?.manifest.some(({ path, sha256 }) => path === bootstrapPath && sha256 === previous[bootstrapPath])) {
     const retained = [bootstrapPath];
-    const diagnostic = `scripts/${skillDoctor}`;
-    if (recorded.manifest.some(({ path, sha256 }) => path === diagnostic && sha256 === previous[diagnostic])) {
-      retained.push(diagnostic);
+    for (const script of [skillDoctor, ossLifecycle]) {
+      const file = `scripts/${script}`;
+      if (recorded.manifest.some(({ path, sha256 }) => path === file && sha256 === previous[file])) {
+        retained.push(file);
+      }
     }
     inventories.push([...runtimePreWave, ...retained], [...runtimePreRecap, ...retained]);
   }

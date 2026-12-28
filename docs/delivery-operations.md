@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.50.1, wiki sync
-  is 1.40.0, and Supervisor is 1.31.18. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.51.0, wiki sync
+  is 1.41.0, and Supervisor is 1.31.18. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1258,6 +1258,8 @@ retains the seven answers and audit, then signs the recap digest. Reconcile
 missing predecessor evidence before dispatching under the same grant.
 
 ## Wiki runtime responsibilities
+
+- For opt-in [OSS readiness, re-review limits and stale PR plans](../skills/delivery-operations/wiki-delivery-sync/references/oss-pr-lifecycle.md), supply authenticated histories. Keep live issue admission and separate mutation authority.
 
 - Use [skill-doctor](../skills/delivery-operations/wiki-delivery-sync/references/skill-doctor.md) for offline, advisory transcript analysis. Keep reports and drafts outside repositories and source directories.
 
