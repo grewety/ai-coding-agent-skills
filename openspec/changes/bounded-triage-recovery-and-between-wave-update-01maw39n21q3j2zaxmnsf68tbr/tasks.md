@@ -25,7 +25,7 @@ Add scenarios to `tests/delivery-operations-wave-train.mjs` and `tests/delivery-
 
 ## 5. Integrated verification
 
-- [ ] 5.1 Run `tests/delivery-operations-supervisor.test.mjs`, `tests/delivery-operations.test.mjs`, `tests/delivery-operations-portfolio.test.mjs`, `tests/claude-packaging.test.mjs`, `tests/well-known-skills.test.mjs`, `tests/release-notes.test.mjs` and `tests/documentation.test.mjs`, build, strict OpenSpec validation, issue metadata and candidate gate; verify zero new headroomAlerts, retain results and obtain exact-candidate independent review under the applicable grant.
+- [x] 5.1 Run `tests/delivery-operations-supervisor.test.mjs`, `tests/delivery-operations.test.mjs`, `tests/delivery-operations-portfolio.test.mjs`, `tests/claude-packaging.test.mjs`, `tests/well-known-skills.test.mjs`, `tests/release-notes.test.mjs` and `tests/documentation.test.mjs`, build, strict OpenSpec validation, issue metadata and candidate gate; verify zero new headroomAlerts, retain results and obtain exact-candidate independent review under the applicable grant.
 
 ## Workflow follow-up
 
