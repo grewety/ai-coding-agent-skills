@@ -1,3 +1,6 @@
+#!/usr/bin/env node
+import { writeSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir } from "node:fs/promises";
@@ -6,7 +9,8 @@ import { observeWorktree } from "./review-direct-worktree.mjs";
 import { checkExport, checkSealedDirectory, digest, equal, hash, jsonBytes, need, parseStrictJson,
   protectedParent, reviewPolicy, reviewRepositoryRoots, separate } from "./review-inputs.mjs";
 import { absolute, fields, groundedFinding, packetAnchors, sameScope, uuid } from "./review-schemas.mjs";
-import { readClosed, writeClosed } from "./worker-handoff.mjs";
+import { crossCritiqueDependencies } from "./review-candidate.mjs";
+import { readClosed, withReviewGitSnapshot, writeClosed } from "./worker-handoff.mjs";
 import { checkedHostConfig, directReviewBoundary, legacySettlement, trustedJson,
   validateSettlement, workerSessions } from "./review-preflight.mjs";
 import { checkReviewSpend, ledgerIdentity, reviewSpendScope, withDirectReviewSettlement } from "./review-spend.mjs";
@@ -402,6 +406,8 @@ async function loadRound(input, receipt, dependencies) {
 }
 
 function optionsFor(argv) {
+  need(["--plan-cross-critique", "--cross-critique", "--verify-cross-critique"].includes(argv[0]),
+    "Unknown cross-critique command");
   const keys = ["primary-receipt", "second-receipt", "binding", "output", "admission"];
   const options = {};
   for (let i = 1; i < argv.length; i += 2) {
@@ -566,4 +572,18 @@ export async function crossCritiqueCommand(argv, dependencies) {
     ...configs.map(config => config.runTimeoutMs ?? Infinity),
     ...inputs.map(({ request: { worker: { budget } } }) => budget.unit === "minutes" ? budget.limit * 60000 : Infinity));
   return executeCrossCritique({ ...context, sessions, runners, timeoutMs });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.umask(0o077);
+  try {
+    const result = await withReviewGitSnapshot(() =>
+      crossCritiqueCommand(process.argv.slice(2), crossCritiqueDependencies));
+    writeSync(1, JSON.stringify(result) + "\n");
+    if (result.outcome === "escalate") process.exitCode = 1;
+  } catch (error) {
+    writeSync(2, error.disposition ? JSON.stringify(error.disposition) + "\n" :
+      `Review stopped: ${error.code ? "unsafe, missing or existing local artifact (" + error.code + ")" : error.message}\n`);
+    process.exitCode = 1;
+  }
 }

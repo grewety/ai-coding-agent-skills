@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { crossCritiqueCommand } from "./review-cross-critique.mjs";
 import { directReviewBoundary, checkedHostConfig, replayDirectPackets, workerSessions, createDirectInputLoader, createDirectPacket, createReviewCommands, createRuntimeSettingsValidator, pinnedFallbackRuntime, preparationSource, reviewCli } from "./review-preflight.mjs";
 import { reviewScopeDigest } from "./review-schemas.mjs";
 import { randomUUID } from "node:crypto";
@@ -514,12 +513,10 @@ async function directCommand(command, mode, options) {
 
 const { checkPrior, directProbe } = createReviewCommands({ loadDirectInputs, loadInputs, packetConcurrency, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, sealDirectories });
 
+export const crossCritiqueDependencies = { loadDirectInputs, verifyDirect, settingsFromRuntime };
 export const reviewCommand = argv => withReviewGitSnapshot(() => runReviewCommand(argv));
 
 async function runReviewCommand(argv) {
-  if (["--plan-cross-critique", "--cross-critique", "--verify-cross-critique"].includes(argv[0])) {
-    return crossCritiqueCommand(argv, { loadDirectInputs, verifyDirect, settingsFromRuntime });
-  }
   const { command, mode, options } = reviewCli(argv);
   if (["--probe-check", "--probe"].includes(command)) return directProbe(command, options);
   const { expect: expectFile, request: requestFile, export: exportDirectory, output } = options;

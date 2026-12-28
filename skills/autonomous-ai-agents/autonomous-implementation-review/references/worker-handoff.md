@@ -948,7 +948,7 @@ belongs to the orchestrator.
 
 This post-review mode accepts two complete independent single-packet Direct-CLI candidate reviews from distinct models and sessions. Seal both before disclosing either result. Keep the same change, phase, workspace observation, policy, approved inputs, packet and export contents. Each manifest includes its own request hash. Replay both against their independent status and export pins. Sequential second opinions, packet retries, fallback, static AgY and local-fix reviews cannot supply this pair.
 
-Use absolute paths with `review-candidate.mjs`. Supply `--primary-receipt` and `--second-receipt` pointing to each sealed `receipt.json`, `--output` pointing to a private existing evidence directory, and `--binding` pointing to private trusted JSON outside the checkout. Include these fields.
+Use absolute paths with `review-cross-critique.mjs`. Supply `--primary-receipt` and `--second-receipt` pointing to each sealed `receipt.json`, `--output` pointing to a private existing evidence directory, and `--binding` pointing to private trusted JSON outside the checkout. Include these fields.
 
 - `primary` and `second` each contain paths `request`, `expect` (including the independent status pin), `export`, `hostConfig`, plus `receiptSha256` and `statusSha256`.
 - Pin the original `ledger` and `ledgerIdentity`. Supply a fresh UUID `attempt` and `limits` with positive integer `maxReviews`, `maxRounds`, `maxCrossCritiqueRounds: 1` and, for legacy USD only, `maxTotalUsd`. Keep both reviewers' accounting, concurrency and per-call USD limits compatible.

@@ -462,6 +462,6 @@ approval. A missing or stale inventory blocks activation.
 
 ## Optional cross-critique
 
-Use `review-candidate.mjs --cross-critique` only after two independent sealed Round-1 candidate reviews of the same snapshot. The existing sequential second opinion is a separate workflow. Agreement skips both calls. On divergence check the full two-call allowance and one-round cap before launch. Cross-critique consumes 1 candidate round, 1 review, and 1 packet (2 invocations) under versioned accounting. Two separately reserved Round-1 reviews require `maxRounds >= 3`. Legacy USD ledgers conservatively count both invocations toward any packet ceiling.
+Use `review-cross-critique.mjs --cross-critique` only after two independent sealed Round-1 candidate reviews of the same snapshot. The existing sequential second opinion is a separate workflow. Agreement skips both calls. On divergence check the full two-call allowance and one-round cap before launch. Cross-critique consumes 1 candidate round, 1 review, and 1 packet (2 invocations) under versioned accounting. Two separately reserved Round-1 reviews require `maxRounds >= 3`. Legacy USD ledgers conservatively count both invocations toward any packet ceiling.
 
 Use the [binding and admission procedure](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#optional-cross-critique). Keep the original ledger, both runtime qualifications and any required exact single-run grant. Planning and verification grant no execution authority.

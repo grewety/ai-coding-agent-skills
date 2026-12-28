@@ -7,7 +7,7 @@ import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
-import { prepareFixture, replayFixture, runFixture, seedPreparedExport } from "./review-direct-cli-fixture.mjs";
+import { prepareFixture, replayFixture, seedPreparedExport } from "./review-direct-cli-fixture.mjs";
 import { reviewerHelp } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { ledgerIdentity, reviewSpendScope, withDirectReviewSettlement } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
@@ -208,6 +208,23 @@ async function configureCritiquePolicy({ git, workspace, request }, lowTouch) {
   Object.assign(worker.identity, { plan, candidate: target });
 }
 
+const critiqueCli = fileURLToPath(new URL(
+  "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-cross-critique.mjs", import.meta.url));
+
+function runCritique(f, ...args) {
+  return f.withDiscovery(() => {
+    const child = spawnSync(process.execPath, [critiqueCli, ...args], { env: f.env, encoding: "utf8", timeout: 120000 });
+    assert.ifError(child.error);
+    if (!child.stdout) {
+      assert.equal(child.status, 1, child.stderr);
+      return { error: child.stderr };
+    }
+    const result = JSON.parse(child.stdout);
+    assert.equal(child.status, result.outcome === "escalate" ? 1 : 0, child.stderr);
+    return result;
+  });
+}
+
 async function cliPair(t, { proofLevel = "receipt-only", budget, agreement = false, escalate = false, leak = false } = {}) {
   const lowTouch = budget ? { maxReviews: 3, budget } : { maxReviews: 3, maxTotalUsd: 4 };
   const f = await directFixture(t, "local-findings", { proofLevel });
@@ -277,7 +294,7 @@ async function cliPair(t, { proofLevel = "receipt-only", budget, agreement = fal
     flags.push("--" + role + "-receipt", receipt);
   }
   await write("binding.json", binding);
-  const plan = await runFixture(f, "--plan-cross-critique", ...flags);
+  const plan = await runCritique(f, "--plan-cross-critique", ...flags);
   if (leak) return plan;
   if (agreement) {
     assert.equal(plan.outcome, "skipped", plan.error);
@@ -288,7 +305,7 @@ async function cliPair(t, { proofLevel = "receipt-only", budget, agreement = fal
     qualify(admission, plan.runtimes);
     await write("admission.json", admission);
     flags.push(...f.admissionFlags);
-    const preview = await runFixture(f, "--plan-cross-critique", ...flags);
+    const preview = await runCritique(f, "--plan-cross-critique", ...flags);
     assert.equal(preview.scope?.target, plan.target, preview.error);
     if (budget) assert.equal(preview.scope.upperTokens, budget.maxRunTokens);
     else assert.equal(preview.scope.upperUsdMicros, 2000000);
@@ -305,7 +322,7 @@ test("divergent planning rejects unresolved identity before critique admission",
 for (const options of [{}, { budget: tokenBudget }, { proofLevel: "whole-file-read" }]) {
   test("CLI settles and replays at exact caps " + JSON.stringify(options), async t => {
     const { f, flags, binding } = await cliPair(t, options);
-    const result = await runFixture(f, "--cross-critique", ...flags);
+    const result = await runCritique(f, "--cross-critique", ...flags);
     assert.equal(result.outcome, "converged", result.error ?? JSON.stringify(result.decisionCard));
     const directory = path.join(binding.ledger, f.request.worker.identity.change);
     const settlements = (await readdir(directory)).filter(name => name.startsWith("settlement-"));
@@ -316,18 +333,15 @@ for (const options of [{}, { budget: tokenBudget }, { proofLevel: "whole-file-re
     }));
     assert.equal(charges.reduce((sum, cost) => sum + cost, 0), options.budget?.maxChangeTokens ?? 4000000);
     const offline = { ...f, env: { ...f.env, PATH: process.platform === "win32" ? f.gitDirs : f.file("empty-path") } };
-    assert.deepEqual(await runFixture(offline, "--verify-cross-critique", ...flags), result);
+    assert.deepEqual(await runCritique(offline, "--verify-cross-critique", ...flags), result);
   });
 }
 
 test("CLI escalation returns exit 1 and preserves evidence", async t => {
   const { f, flags } = await cliPair(t, { escalate: true });
-  const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
-  const child = spawnSync(process.execPath, [cli, "--cross-critique", ...flags], { env: f.env, encoding: "utf8", timeout: 120000 });
-  assert.equal(child.status, 1, child.stderr);
-  const result = JSON.parse(child.stdout);
+  const result = await runCritique(f, "--cross-critique", ...flags);
   assert.equal(result.outcome, "escalate");
-  assert.deepEqual(await runFixture(f, "--verify-cross-critique", ...flags), result);
+  assert.deepEqual(await runCritique(f, "--verify-cross-critique", ...flags), result);
 });
 
 test("CLI rejects alternate ledger and records roots", async t => {
@@ -336,9 +350,10 @@ test("CLI rejects alternate ledger and records roots", async t => {
   await mkdir(alternate, { mode: 0o700 });
   await mkdir(path.join(alternate, f.request.worker.identity.change), { mode: 0o700 });
   await write("binding.json", { ...binding, ledger: alternate });
-  assert.match((await runFixture(f, "--cross-critique", ...flags)).error, /Changed cross-critique ledger identity/);
+  assert.match((await runCritique(f, "--cross-critique", ...flags)).error, /Changed cross-critique ledger identity/);
   await write("binding.json", binding);
-  const replay = await runFixture(f, "--cross-critique", ...flags, "--records-root", f.file("alternate"));
+  assert.match((await runCritique(f, "--unknown", ...flags)).error, /Unknown cross-critique command/);
+  const replay = await runCritique(f, "--cross-critique", ...flags, "--records-root", f.file("alternate"));
   assert.match(replay.error, /unsafe cross-critique option/);
 });
 
@@ -450,26 +465,26 @@ for (const agreement of [true, false]) {
   test("CLI checks independent provenance before " + (agreement ? "agreement" : "divergence"), async t => {
     const { f, flags, read, write } = await cliPair(t, { agreement });
     if (agreement) {
-      const result = await runFixture(f, "--cross-critique", ...flags);
+      const result = await runCritique(f, "--cross-critique", ...flags);
       assert.equal(result.outcome, "skipped", result.error);
       assert.equal(result.calls, 0);
       assert.equal(result.proposals[0].findings[0].severity, "low");
-      assert.deepEqual(await runFixture(f, "--verify-cross-critique", ...flags), result);
+      assert.deepEqual(await runCritique(f, "--verify-cross-critique", ...flags), result);
     }
     const expect = await read("primaryexpect");
     const request = await read("primaryrequest");
     const runtime = { ...expect.runtime, client: "agy", provider: "google", version: "1.6.0" };
     runtime.capabilitySha256 = sha(reviewerHelp(runtime, runtime.version, expect.proofLevel));
     await write("primaryexpect", { ...expect, runtime });
-    assert.match((await runFixture(f, "--plan-cross-critique", ...flags)).error, /independent sealed candidate/);
+    assert.match((await runCritique(f, "--plan-cross-critique", ...flags)).error, /independent sealed candidate/);
     for (const mutation of [{ secondOpinionRuntime: expect.runtime }, { fallbackRuntime: expect.runtime }, { packetRetry: {} }]) {
       await write("primaryexpect", { ...expect, ...mutation });
-      assert.match((await runFixture(f, "--plan-cross-critique", ...flags)).error, /Review stopped/);
+      assert.match((await runCritique(f, "--plan-cross-critique", ...flags)).error, /Review stopped/);
     }
     for (const altered of [{ ...request, packetRetry: {} }, { ...request, snapshot: { ...request.snapshot, localFix: {} } }]) {
       await write("primaryrequest", altered);
       await write("primaryexpect", { ...expect, requestSha256: sha(altered) });
-      assert.match((await runFixture(f, "--plan-cross-critique", ...flags)).error, /Review stopped/);
+      assert.match((await runCritique(f, "--plan-cross-critique", ...flags)).error, /Review stopped/);
     }
   });
 }
