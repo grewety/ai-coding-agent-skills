@@ -761,8 +761,9 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
   assert.equal(duration([...preclaim, ...credential]),
     latest.preclaimRunnerMs + latest.credentialRunnerMs);
 
-  // Retain original job overhead and add the runner peak to its new shard,
-  // assuming the four workers can run concurrently.
+  // Coarse regression bound: keep each replay's recorded per-shard job duration
+  // (ignoring companion-suite reshuffles across win32/6 seeds) and apply only
+  // the split Supervisor/runner worker-peak deltas, assuming four concurrent workers.
   // Replay 52177722626 is an upper-bound regression check against the earlier unsplit baseline.
   for (const replay of [shardWeights.calibration.blacksmithWindowsReplay52177722626, latest]) {
     assert.equal(createHash("sha256").update(JSON.stringify(replay.spansMs)).digest("hex"), replay.sha256);
