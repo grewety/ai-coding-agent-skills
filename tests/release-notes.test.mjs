@@ -47,8 +47,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /\| release-train-supervisor \| 1\.31\.17 \| 42 \|/);
   assert.match(first, /\| delivery-operations \| 1\.49\.26 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.39\.17 \| 50 \|/);
-  assert.match(first, /\| openspec-delivery \| 1\.30\.0 \| 47 \|/);
-  assert.match(first, /\| openspec-development \| 1\.30\.0 \| 4 \|/);
+  assert.match(first, /\| openspec-delivery \| 1\.31\.0 \| 49 \|/);
+  assert.match(first, /\| openspec-development \| 1\.31\.0 \| 4 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.39\.0 \| 44 \|/);
   assert.match(first, /\| autonomous-orchestration \| 1\.29\.0 \| 1 \|/);
   for (const expectation of ["### Documentation",

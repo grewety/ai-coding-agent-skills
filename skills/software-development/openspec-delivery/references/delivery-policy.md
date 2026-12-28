@@ -854,3 +854,46 @@ head in both absent and open PR states. Retain its reference in the host
 finish readback as `closureCandidate.harness` and bind the independent
 closure review to its digest in `closureReview.harnessSha256`. The
 contained independent result and executable gates remain separately required.
+
+## Skill specialization
+
+Supply `specialization` to proposal assessment or checked preflight. Use an
+absolute repository root and an explicit inventory, for example
+`{"base":"skills/base/SKILL.md","companions":["local/testing.md"]}`.
+Assessment checks the registered draft workspace, preparation and preflight
+use the supplied repository. Omit the option or pass an empty list to disable.
+The optional parser requires `yaml` 2.x resolvable from the delivery package.
+Use at most 32 companions and regular UTF-8 files up to 64 KiB each.
+Use slash-separated relative paths. Traversal, escaping links, duplicate
+files and malformed input stop validation. No directory scanning or fetching.
+
+The base declares a lowercase hyphenated `name` and distinct
+`overridable_categories` drawn from `planning-conventions`, `testing`,
+`comments`, `logging`, `verification-commands` and `domain-style`.
+For a base named `example` allowing testing, use this companion.
+
+```markdown
+---
+name: local-tests
+specializes: example
+specializes_source: https://example.invalid/skill
+overrides: [testing]
+---
+## testing
+- Use isolated fixtures.
+```
+
+Only `name` (unique) and `specializes_source` (nonempty descriptive string)
+are optional. Use exactly one nonempty list, `overrides` or `categories`.
+Write each declared category once as a level-two heading followed by plain
+ASCII guidance or simple bullets. Avoid markup, YAML aliases and bypass
+language. Structural and vocabulary checks reject ambiguity but cannot
+prove arbitrary prose safe. Review guidance manually. Never execute it or
+derive authority from it. Freeze, digests, native task ownership, change
+guard, protected finish and safety controls remain binding.
+
+## Advisory merge risk
+
+The [finish rubric](integration.md#advisory-merge-risk) summarizes supplied
+candidate observations in `mergeRisk` and `prSummary`. Missing evidence
+counts against confidence. No tier verifies evidence or authorizes finish.

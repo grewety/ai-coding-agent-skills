@@ -1,7 +1,8 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.30.0
+version: 1.31.0
+overridable_categories: [planning-conventions, testing, comments, logging, verification-commands, domain-style]
 author: Raphael (forgegod), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -77,6 +78,10 @@ detached gate snapshot in cache and seal its evidence in state. See
   uncommitted draft after applicable review. An approval reply uses the
   original retained display; dispatch still requires the separate local grant.
 - Keep one task tracker. Draft without an issue. Verify it before plan approval.
+
+Repo-local companions may specialize only the categories above. Follow the
+[offline specialization contract](references/delivery-policy.md#skill-specialization) for
+frontmatter and confined paths. Guidance grants no authority.
 
 ## Prerequisites
 
@@ -214,6 +219,11 @@ Apply the [pitfalls](references/procedure.md#pitfalls) and [local checks](refere
 before delivery. For release checks, use the [Hermes scan procedure](references/procedure.md#hermes-release-scan-disposition).
 
 ## Verification
+
+The exported readiness and protected finish functions accept optional
+`mergeRiskInput` for an [advisory PR summary](references/integration.md#advisory-merge-risk).
+Supplied observations never replace evidence or authorize publication.
+
 
 Report the actual candidate/plan digest, independent review and executed gate
 references. After authorized integration, report verified target SHA, post-merge

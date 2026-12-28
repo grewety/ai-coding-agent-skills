@@ -124,8 +124,10 @@ which shipped records and quarantined scratch have aged past seven days.
 
 ### Package versions and support files
 
-Current source versions are delivery 1.30.0 and its affected
-`openspec-development` plugin 1.30.0; `openspec-next` is 0.11.6 and
+Only opted-in [skill specialization](../skills/software-development/openspec-delivery/references/delivery-policy.md#skill-specialization) requires the delivery validator to resolve `yaml` 2.x. Keep all 49 delivery files together.
+
+Current source versions are delivery 1.31.0 and its affected
+`openspec-development` plugin 1.31.0; `openspec-next` is 0.11.6 and
 `autonomous-orchestration` is 1.29.0 (core skill 0.39.0). The `delivery-operations`
 bundle is 1.49.26, wiki sync is 1.39.17, and Supervisor is 1.31.17. For automatic Wave-Trains, qualify the [private runner host](delivery-operations.md#bounded-project-pipelines) separately. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support

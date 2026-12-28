@@ -591,6 +591,10 @@ test("current installation guidance matches package versions and preserves hando
   const marketplace = JSON.parse(await readFile(new URL(".claude-plugin/marketplace.json", root), "utf8"));
   const version = async (relative) => (await readFile(new URL(relative, root), "utf8")).match(/^version: (.+)$/m)[1];
   const delivery = await version("skills/software-development/openspec-delivery/SKILL.md");
+  for (const guide of ["claude-installation", "openspec-installation"]) {
+    const source = await readFile(new URL(`docs/${guide}.md`, root), "utf8");
+    for (const helper of ["skill-specialization", "merge-risk"]) assert.ok(source.includes(`scripts/${helper}.mjs`), guide);
+  }
   const next = await version("skills/software-development/openspec-next/SKILL.md");
   const core = await version("skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md");
   const plugin = (name) => marketplace.plugins.find((p) => p.name === name).version;

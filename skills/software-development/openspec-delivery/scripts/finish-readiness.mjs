@@ -1,3 +1,4 @@
+import { candidateRisk } from "./merge-risk.mjs";
 import { linkSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -57,7 +58,7 @@ export function verifyRecordOnlyClosure({ repo, change, verified, head, archive,
 
 export function finishReadiness(input, result, completion, requireCheckout = true) {
   const { repo, change, head } = input;
-  const report = (predicate, issue, promoted = []) => ({ schemaVersion: 1, change, head, ready: false, predicate, issue, promoted });
+  const report = (predicate, issue, promoted = []) => ({ schemaVersion: 1, change, head, ready: false, predicate, issue, promoted, ...candidateRisk(input, head) });
   if (result?.action !== "accept-result" || result.head !== (completion?.reviewedParent ?? head))
     return report("EXACT_RESULT_UNVERIFIED", null);
   let snapshot;
@@ -93,6 +94,7 @@ export function finishReadiness(input, result, completion, requireCheckout = tru
     }
   }
   return { schemaVersion: 1, change, head, ready: true, predicate: null, issue: null, promoted,
+    ...candidateRisk(input, head),
     ...(taskCompletion ? { taskCompletion } : {}), ...(result.reviewProof ? { reviewProof: result.reviewProof } : {}), authority: "separate-finish-grant-required" };
 }
 

@@ -1,3 +1,4 @@
+import { validateSkillSpecialization } from "./skill-specialization.mjs";
 import { parseGuardArguments as parseSingleGuard } from "./change-workspace.mjs";
 export { guardReceiptOptions, parseGuardArguments } from "./change-workspace.mjs";
 import { scopedPath, separate } from "./evidence-retention.mjs";
@@ -276,6 +277,7 @@ async function assessProposal(input) {
   };
   need(["prepare", "assess", "correct"].includes(input.proposal.phase), "Unknown proposal phase");
   if (input.proposal.phase === "prepare") {
+    validateSkillSpecialization(input.repo, input.specialization);
     unattended(proposal);
     const workspace = workspacePreview("prepare", { ...input, base: parent.parent });
     const briefSeal = parent.proposeToFinishReady ? sealBrief({ records: input.briefRecords, repo: input.repo,
@@ -285,6 +287,7 @@ async function assessProposal(input) {
   }
   const { implementation: workspace } = reconcileWorkspace({ ...input, base: parent.parent });
   need(workspace, "Prepare and verify the registered draft workspace before native scaffolding");
+  validateSkillSpecialization(workspace.workspace, input.specialization);
   let revision;
   if (input.revision) {
     const previous = inspectPolicy({ ...input, reviewAcceptance: input.revision.reviewAcceptance,
@@ -381,6 +384,7 @@ export function nativeGroups(input, evaluation, workspace) {
 }
 
 export function checkedPreflight(input, policy, delegation) {
+  validateSkillSpecialization(input.repo, input.specialization);
   const observations = input.preflight ?? {};
   const { branch, remote } = observations.live ?? {};
   if (!policy && !input.plan && observed(observations.live) && observed(observations.checkpoint)) {

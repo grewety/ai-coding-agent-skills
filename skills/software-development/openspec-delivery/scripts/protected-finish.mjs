@@ -1,3 +1,4 @@
+import { candidateRisk } from "./merge-risk.mjs";
 import { createFinishReplay, directEditReview, finishReadiness, verifyRecordOnlyClosure } from "./finish-readiness.mjs";
 import path from "node:path";
 import { lstatSync } from "node:fs";
@@ -367,6 +368,7 @@ export async function protectedFinish(input, readiness, now = Date.now(), verify
   }
   let closureReviewProof;
   const observe = (value) => ({ ...value, identity,
+    ...candidateRisk(input, candidate),
     ...(policy.proofLevel ? { proofLevel: policy.proofLevel, reviewProof, ...(closureReviewProof ? { closureReviewProof } : {}) } : {}), checkpoint: checkpointFile, checkpointSha256,
     records, grantReference: grant.reference, deadline: deadline,
     readback: finishRemote.file, ...(fix ? { prFixLineage: fix } : {}), keepWorktree: triggerStatus.keepWorktree });

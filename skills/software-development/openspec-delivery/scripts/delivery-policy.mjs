@@ -1,3 +1,4 @@
+export { validateSkillSpecialization } from "./skill-specialization.mjs";
 import { validatePlanningInputs } from "./planning-inventory.mjs";
 import path from "node:path";
 import { stableJson } from "./evidence-retention.mjs";

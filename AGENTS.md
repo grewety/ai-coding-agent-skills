@@ -54,6 +54,8 @@ Isolate fixtures. Preserve duration parity, behavioral, security and aggregate c
 
 ## Local Contracts
 
+Keep skill specialization advisory and repo-local. Merge risk never grants finish authority.
+
 Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-approval) before delivery. Only the Driver writes Git and native `tasks.md`. GitHub issues and PRs document and review. Keep this repository `spec-driven`.
 
 - Follow [naming](skills/software-development/openspec-delivery/references/workspace.md#change-names-and-branches) before `openspec new change`. Run `change-name.mjs` once for a short slug. Validate pre-minted names and collisions. Reuse full names. Isolate before scaffolding.
