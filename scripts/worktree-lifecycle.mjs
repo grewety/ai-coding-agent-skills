@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   formatError, formatResult, hookStages, matchingBranch, parseLifecycleArgs, samePath, within,
-  finalizeHookConfig, hookLimit, hookPolicy, verifyHookSnapshot,
+  finalizeHookConfig, hookLimit, hookPolicy, validatePolicy, verifyHookSnapshot,
 } from "./worktree-lifecycle-helpers.mjs";
 import { git } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
@@ -108,6 +108,7 @@ export function invokeHook(snapshot, stage, options) {
   const hook = stages[stage];
   if (!hook) return { ok: true, stage, status: "skipped", hooksDigest };
   if (!checkedPath(worktree).isDirectory()) throw new Error("Expected a worktree directory");
+  validatePolicy(options.basePolicy, hook, options.targetPaths);
   const { command, args, timeoutMs: timeout } = hook;
   const result = spawnSync(command, args, {
     cwd: worktree, shell: false, windowsHide: true, timeout, killSignal: "SIGKILL",

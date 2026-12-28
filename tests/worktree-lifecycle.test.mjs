@@ -1407,6 +1407,8 @@ const driveRoot = path.win32.parse("C:\\Work").root;
 test("native APIs preserve literal executable paths and reject command strings and wrappers", () => {
   const config = command => ({ schemaVersion: 1, hooks: { before_run: [command] } });
   for (const command of [
+    "/opt/My Shell Tools/tool",
+    path.win32.join(driveRoot, "Program Files", "PowerShell 7", "tool.exe"),
     path.win32.join(driveRoot, "Program Files (x86)", "Tool", "tool.exe"),
     path.posix.join("/Users", "O'Brien", "bin", "node"),
     path.win32.join(driveRoot, "Foo - Bar", "node.exe"),
@@ -1504,10 +1506,35 @@ test("Windows policy paths preserve drive and share boundaries across hosts", ()
   assert.equal(check(".", path.win32.join(driveRoot, "outside", "file").replaceAll("\\", "/")), "allow");
   assert.equal(check(".", share + "/file"), "allow");
   const worktree = "C:\\Work\\wt";
+  assert.equal(hookPolicy(binding, "", { worktree, basePolicy: { denylist: [directory] },
+    targetPaths: [share.toUpperCase() + "/dir/file"] }).decision, "deny");
   for (const entry of [driveRoot, "secrets"]) {
     assert.equal(hookPolicy(binding, "", { worktree, basePolicy: { denylist: [entry] },
       targetPaths: ["c:/WORK/wt/secrets/a"] }).decision, "deny");
   }
+});
+
+test("direct verdicts check both spellings of double-slash POSIX paths", () => {
+  for (const [entry, target] of [
+    ["/server/share", "//server/share/project"],
+    ["//server/share", "/server/share/project"],
+  ]) {
+    const binding = { allowedEffects };
+    const basePolicy = { denylist: [entry] };
+    const targetPaths = [target];
+    assert.equal(evaluateHookVerdict(basePolicy, undefined, { binding, targetPaths }).decision, "deny");
+  }
+});
+
+test("POSIX worktrees collapse double slashes on either side of a path floor", {
+  skip: process.platform === "win32",
+}, () => {
+  const check = (entry, target) => hookPolicy({ allowedEffects }, "", {
+    worktree: "/server", basePolicy: { denylist: [entry] }, targetPaths: [target],
+  }).decision;
+  assert.equal(check("/server/share", "//server/share/project"), "deny");
+  assert.equal(check("//server/share", "/server/share/project"), "deny");
+  assert.equal(check("//server/share", "//server/share/project".toUpperCase()), "allow");
 });
 
 test("both policy APIs diagnose malformed inputs before applying path floors", () => {
@@ -1569,6 +1596,18 @@ test("invokeHook and CLI stop on confirmation and denial with structured evidenc
     assert.throws(() => lifecycle(repo, worktree, "hook", "--stage", "after_run", "--hooks-file", hooksFile),
       error => error.status === 1 && JSON.parse(error.stderr).hook.code === code);
   }
+});
+
+test("malformed policy inputs prevent hook execution", t => {
+  const { repo: worktree } = fixture(t);
+  const marker = path.join(worktree, "executed");
+  const hook = outputHook('require("node:fs").writeFileSync("executed", "")');
+  for (const context of [{ basePolicy: { denylist: "secrets" } }, { targetPaths: "file" }]) {
+    assert.throws(() => invokeHook(hook, "after_run", { worktree, ...context }), { code: "INVALID_HOOK" });
+    assert.equal(fs.existsSync(marker), false);
+  }
+  invokeHook(hook, "after_run", { worktree });
+  assert.equal(fs.existsSync(marker), true);
 });
 
 test("optional verdicts preserve worktree-relative guards and only tolerate missing or malformed JSON", t => {
