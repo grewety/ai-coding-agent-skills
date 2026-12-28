@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Carry private retrospective observations across mid-wave rotations and merge them into the final recap. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.15 in `delivery-operations` 1.49.20 (#1117).
+
 - Audit hosted CI timings at wave closeout, settle verified PR threads under existing grants and distribute Wave-Train runner scenarios across fixture workers. This ships in `release-train-supervisor` 1.31.13 in `delivery-operations` 1.49.19 (#1118).
 
 - Run bounded Wave-Trains from private project pipelines with cancellable reviews, resumable checkpoints and verified recap and relay receipts. This ships in `release-train-supervisor` 1.31.12 in `delivery-operations` 1.49.18 (#1114).

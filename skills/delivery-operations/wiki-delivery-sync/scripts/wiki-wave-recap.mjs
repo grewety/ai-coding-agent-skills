@@ -1,3 +1,5 @@
+import { RETROSPECTIVE_KEYS, discoveryRecordsRoot, retrospectiveContext } from "./session-rotation-adapters.mjs";
+export { RETROSPECTIVE_KEYS };
 import { readGateRecords } from "./wiki-review-gates.mjs";
 import { validSpecKey } from "./wiki-briefs.mjs";
 import { constants, closeSync, fstatSync, openSync, readSync, readdirSync } from "node:fs";
@@ -470,16 +472,6 @@ export function preparePitfallsPrune(root) {
   };
 }
 
-export const RETROSPECTIVE_KEYS = [
-  "speed_critical_path",
-  "preventable_roundtrips",
-  "token_efficiency",
-  "unexpected_footguns",
-  "headroom_pressure",
-  "unnecessary_interruptions",
-  "plan_overhaul_actions",
-];
-
 export function validateRetrospective(input) {
   if (!input || typeof input !== "object" || Array.isArray(input) ||
       Object.keys(input).length !== RETROSPECTIVE_KEYS.length) throw new Error("Expected seven retrospective answers");
@@ -492,13 +484,15 @@ export function validateRetrospective(input) {
 
 export function runWaveRecap(root, values, positionals, optionNames, recordsRoot) {
   const supported = new Set(["project", "root", "json", "wave-record", "evidence-root",
-    "records-root", "markdown", "prune-pitfalls", "retrospective", "write-recap", "write-briefs", "all-specs", "findings"]);
-  if (positionals.length !== 1 || optionNames.some((name) => !supported.has(name))) {
+    "records-root", "markdown", "prune-pitfalls", "retrospective", "retro-notes", "write-recap", "write-briefs", "all-specs", "findings"]);
+  if (positionals.length !== 1 || optionNames.filter(name => name === "retro-notes").length > 1 ||
+      optionNames.some((name) => !supported.has(name))) {
     throw new Error("Unsupported wave-recap argument. Use --help for usage.");
   }
   const prune = values["prune-pitfalls"] && preparePitfallsPrune(root);
   const recap = auditWave(root, {
-    recordsRoot, retrospective: values.retrospective, pitfallsContent: prune?.content,
+    discoveryRoot: discoveryRecordsRoot(values["records-root"], recordsRoot),
+    recordsRoot, retroNotes: values["retro-notes"], retrospective: values.retrospective, pitfallsContent: prune?.content,
     allSpecs: values["all-specs"], findings: values.findings,
     project: values.project, evidenceRoot: values["evidence-root"], waveRecord: values["wave-record"],
   });
@@ -506,7 +500,8 @@ export function runWaveRecap(root, values, positionals, optionNames, recordsRoot
   return recap;
 }
 
-export function auditWave(root, { project, recordsRoot, evidenceRoot, waveRecord, allSpecs = false, findings, retrospective, pitfallsContent }) {
+export function auditWave(root, { project, recordsRoot, discoveryRoot = recordsRoot, evidenceRoot, waveRecord,
+  allSpecs = false, findings, retrospective, retroNotes, pitfallsContent }) {
   requireProject(root, project, "wave-recap");
   if (!path.isAbsolute(evidenceRoot ?? "")) throw new Error("An absolute --evidence-root is required");
   const { bytes, record } = readVerificationRecord(evidenceRoot, waveRecord);
@@ -532,6 +527,7 @@ export function auditWave(root, { project, recordsRoot, evidenceRoot, waveRecord
     .map(({ change_id, kind, count, evidence }) => ({ change_id, kind, count, evidence }));
   const recap = { schema_version: 1, project, wave_id: record.wave_id, date: record.date, state: record.state,
     authority: "none", evidence, friction, candidates, provisional_hints, pitfalls_audit: auditPitfalls(root, pitfallsContent) };
+  Object.assign(recap, retrospectiveContext(record.wave_id, evidenceRoot, discoveryRoot, retroNotes));
   if (record.retrospective !== undefined) recap.retrospective = validateRetrospective(record.retrospective);
   if (retrospective !== undefined) {
     const input = typeof retrospective === "string" ?
@@ -642,6 +638,16 @@ export function renderWaveRecap(recap) {
     const actions = recap.candidates.filter(item => item.gate_id).map(item => "- " + item.detail);
     if (actions.length) output.push("## Improvement candidates", actions.join("\n"));
   }
+  if (recap.retrospective_notes) {
+    output.push("## Supporting observations (" + recap.retrospective_notes_count + ")");
+    RETROSPECTIVE_KEYS.forEach((key, index) => {
+      const items = recap.retrospective_notes[key];
+      if (!items) return;
+      output.push("### Q" + (index + 1) + " " + key, items.map(item =>
+        "    " + item.change_id + " (" + item.phase + ") " + item.summary +
+        (item.metrics ? " " + JSON.stringify(item.metrics) : "")).join("\n"));
+    });
+  }
   if (recap.retrospective !== undefined) {
     const answers = validateRetrospective(recap.retrospective);
     const questions = [
@@ -674,7 +680,7 @@ export function writeWaveRecap(root, recap, { writeRecap, writeBriefs, prune }) 
       }
     };
     if (writeRecap) add(`logs/wave-recaps/${project}/${wave}.json`, `${JSON.stringify(recap, null, 2)}\n`);
-    if (writeRecap && (recap.retrospective !== undefined || recap.review_gates)) {
+    if (writeRecap && (recap.retrospective !== undefined || recap.retrospective_notes || recap.review_gates)) {
       add("logs/wave-recaps/" + project + "/" + wave + ".md", renderWaveRecap(recap) + "\n");
     }
     if (writeBriefs && recap.candidates.length) {

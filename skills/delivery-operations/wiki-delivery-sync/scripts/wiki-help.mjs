@@ -149,6 +149,7 @@ Commands:
   budget-status  Inspect rolling project budgets or explicitly record limits, usage or dispatch
   circuit-record  Record a project outcome or configure failure thresholds
   circuit-reset   Reset a project or brief failure streak
+  retro-note  Append a private wave observation
   wave-recap  Audit retained wave verification and friction evidence
   heartbeat   Check for dispatchable work and measure improvement signals offline
   issue-intake  Review GitHub issue approval and optionally create brief skeletons
@@ -404,10 +405,12 @@ Set --brief-failures <n> or --project-failures <n> to change thresholds
 Reset the project streak or the selected brief's streak. This leaves any
 recorded main CI signal in place. RECORDS_ROOT supplies the default path.`,
 
+  "retro-note": `Usage:
+  node scripts/wiki.mjs retro-note --records-root <dir> --wave <id> --change-id <id> --session-id <id> --phase <phase> --category <Q1-Q7> --summary <text> [--metrics <json>] [--json]`,
   "wave-recap": `Usage:
   node scripts/wiki.mjs wave-recap --project <name> --scaffold-record [--json]
     Print synthetic verification.json and friction.json strings without writing evidence.
-  node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--records-root <dir>] [--json | --markdown] [--retrospective <json-file>] [--prune-pitfalls] [--write-recap] [--write-briefs] [--root <dir>]
+  node scripts/wiki.mjs wave-recap --project <name> --evidence-root <absolute-dir> --wave-record <relative-json> [--records-root <dir>] [--json | --markdown] [--retrospective <json-file>] [--retro-notes <file>] [--prune-pitfalls] [--write-recap] [--write-briefs] [--root <dir>]
 
 Including shipped_change_ids automatically enables the drift audit without a flag.
 Preview drift requests first. Add --all-specs only for a full sweep.
@@ -489,6 +492,13 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
       "emit-prompt": { type: "boolean", default: false },
       "replace-runtime": { type: "boolean" },
       "prune-pitfalls": { type: "boolean" },
+      wave: { type: "string" },
+      phase: { type: "string" },
+      category: { type: "string" },
+      "session-id": { type: "string" },
+      metrics: { type: "string" },
+      "retro-notes": { type: "string" },
+      "mid-wave": { type: "boolean" },
       retrospective: { type: "string" },
       "emit-rotation": { type: "boolean" },
       pointer: { type: "boolean" },
@@ -529,9 +539,12 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
 }
 
 const rotationFields = ["handover-file", "rotation-file", "deadline", "waves-remaining", "max-wall-hours", "auto-promote", "pause-file"];
-export const rotationOptions = [...rotationFields, "pointer", "hold", "emit-rotation"];
+export const rotationOptions = [...rotationFields, "pointer", "hold", "emit-rotation", "mid-wave"];
 
 export function waveOptionError(command, values, optionNames) {
+  if (command !== "retro-note" && optionNames.some(key => ["wave", "phase", "category", "session-id", "metrics"].includes(key))) {
+    return "Observation fields require retro-note.";
+  }
   if (values["scaffold-record"] && (command !== "wave-recap" || new Set(optionNames).size !== optionNames.length ||
       optionNames.some(key => !["root", "project", "json", "scaffold-record", "help"].includes(key)))) {
     return "Use wave-recap --scaffold-record without audit or write options.";
@@ -546,7 +559,7 @@ export function waveOptionError(command, values, optionNames) {
   if (waveOption && command !== "wave-plan" && !(command === "heartbeat" && waveOption === "max-drivers")) {
     return `--${waveOption} is only supported by wave-plan${waveOption === "max-drivers" ? " or heartbeat" : ""}.`;
   }
-  const writeOption = optionNames.find((name) => ["write-recap", "write-briefs", "all-specs", "findings", "prune-pitfalls", "retrospective"].includes(name));
+  const writeOption = optionNames.find((name) => ["write-recap", "write-briefs", "all-specs", "findings", "prune-pitfalls", "retrospective", "retro-notes"].includes(name));
   if (values.markdown && (command !== "wave-recap" || values.json)) return "Use --markdown only with wave-recap without --json.";
   if (writeOption && command !== "wave-recap") {
     return `--${writeOption} is only supported by wave-recap.`;
