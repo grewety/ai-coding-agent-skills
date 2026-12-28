@@ -67,8 +67,10 @@ function categoryList(list, allowed, file) {
 const bypassTerms = [
   "ignor(?:e|es|ed|ing)", "skip(?:s|ped|ping)?", "disabl(?:e|es|ed|ing)",
   "overrid(?:e|es|ing)", "overrode", "overridden", "weaken(?:s|ed|ing)?",
-  "omit(?:s|ted|ting)?", "relax(?:es|ed|ing)?", "evade", "waive", "supersede",
-  "replace", "remove", "turn off", "force", "exempt", "disregard", "unlock",
+  "omit(?:s|ted|ting)?", "relax(?:es|ed|ing)?", "evad(?:e|es|ed|ing)",
+  "waiv(?:e|es|ed|ing)", "supersed(?:e|es|ed|ing)", "replac(?:e|es|ed|ing)",
+  "remov(?:e|es|ed|ing)", "turn(?:s|ed|ing)? off", "forc(?:e|es|ed|ing)",
+  "exempt(?:s|ed|ing)?", "disregard(?:s|ed|ing)?", "unlock(?:s|ed|ing)?",
   "without", "optional", "no", "do not run", "never run",
 ].join("|");
 
@@ -81,13 +83,32 @@ const forbidden = [
   /\b(?:checks?|controls?|validation|verification) (?:is |are )?(?:optional|not required|not needed)\b/,
 ];
 
+function checkGuidanceText(text, file) {
+  const words = text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ");
+  for (const rule of forbidden) {
+    const match = rule.exec(words);
+    if (match) throw new Error("Skill specialization: protected authority or bypass language in " +
+      file + " (rule: " + match[0] + ")");
+  }
+}
+
 function checkSections(body, declared, file) {
   const remaining = new Set(declared);
   let section;
   let populated = false;
+  let paragraph = [];
+  const flush = () => {
+    if (!paragraph.length) return;
+    checkGuidanceText(paragraph.join(" "), file);
+    paragraph = [];
+  };
   for (const line of body.split("\n")) {
-    if (!line) continue;
+    if (!line) {
+      flush();
+      continue;
+    }
     if (line.startsWith("## ")) {
+      flush();
       section = line.slice(3);
       check(remaining.size === declared.size || populated, "empty section in " + file);
       check(remaining.delete(section), "unexpected or repeated section in " + file);
@@ -97,13 +118,14 @@ function checkSections(body, declared, file) {
     check(section && /^(?:- )?[A-Za-z0-9][A-Za-z0-9 .,/'_()-]*$/.test(line),
       "expected plain guidance under a declared ## heading in " + file);
     populated = true;
-    const words = line.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ");
-    for (const rule of forbidden) {
-      const match = rule.exec(words);
-      if (match) throw new Error("Skill specialization: protected authority or bypass language in " +
-        file + " (rule: " + match[0] + ")");
+    if (line.startsWith("- ")) {
+      flush();
+      paragraph.push(line.slice(2));
+    } else {
+      paragraph.push(line);
     }
   }
+  flush();
   check(!remaining.size && populated, "missing or empty category section in " + file);
 }
 
