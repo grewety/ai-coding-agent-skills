@@ -40,6 +40,7 @@ For upgrades from 1.8.0 to 1.32.0+, back up the vault and use the updated CLI. I
 | `project-add` | Register a repository project inside an existing vault (vault-only writes) |
 | `upgrade` | Preview or refresh an unmodified managed vault runtime |
 | `env-probe` | Inspect local host and vault configuration offline, as a report or JSON |
+| `fleet-status --root <dir> --json` | Read local lane, inbox, train and budget observations without running discovered code. Repeat `--vault <dir>` for explicit paths. |
 | `doctor` | Run local preflight checks (`--online` to verify GitHub auth) |
 | `reconcile` | Compare active `briefs/now/` against live Git (and GitHub with `--online`) |
 | `view` | Render a terminal summary of release-train lanes |
@@ -67,6 +68,8 @@ npx @grewety/delivery-wiki view --root ~/delivery-wiki
 ```
 
 ## Safety Guarantees
+
+Fleet snapshots are private and advisory. The default search matches `*-delivery-wiki` through depth three. Inspect `diagnostics` for unavailable observations. Upgrade all readers before adding `project-add --records-root <absolute-dir>` to registration.
 
 `reconcile --change-id <id>` and `reconcile --owner <handle>` scope local Git
 custody for shared vaults. `reconcile --online` and `overlap-check --online`

@@ -1,5 +1,15 @@
 # Onboard a local delivery environment
 
+## Fleet paths
+
+After [upgrading all readers](bootstrap-and-migration.md#fleet-records), use
+`records_root_win32`, `records_root_linux` (including WSL2) or `records_root_darwin`
+in the private project entry. The local variant takes precedence over `records_root`.
+Use native absolute paths. An unavailable or foreign selection leaves only that
+project’s records observations unknown. Without any records keys the snapshot
+uses ADR 005 per-project defaults and ignores `OPENSPEC_DELIVERY_RECORDS_ROOT` to
+avoid attributing a shared override to multiple projects.
+
 For an adopted project, declare a higher minimum on one line in root AGENTS.md, for example `<!-- openspec-minimum: 2.5.0 -->`. Verify PATH with `openspec version --json`. The first npm or standalone executable must satisfy both the pin and 2.4.2. Use `env-probe --online` only for authorized registry lookup. Rerun doctor and wave-plan --readiness-lint after operator remediation.
 
 ## Hermes supervision

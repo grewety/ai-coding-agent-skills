@@ -43,7 +43,7 @@ const operationsFiles = {
     "SKILL.md", "assets/pre-commit", "references/bootstrap-and-migration.md", "references/brief-custody.md", "references/closeout.md",
     "references/local-environment-onboarding.md", "references/oss-pr-lifecycle.md", "references/runtime-provenance.md", "references/skill-doctor.md", "references/wave-friction.md",
     "references/workspace-multiplexer-onboarding.md",
-    "scripts/bootstrap.mjs", "scripts/lib.mjs", "scripts/record-io.mjs", "scripts/scaffold-paths.mjs", "scripts/scaffold.mjs", "scripts/session-rotation-adapters.mjs", "scripts/session-rotation.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-check.mjs", "scripts/wiki-claims.mjs", "scripts/wiki-env-probe.mjs", "scripts/wiki-help.mjs", "scripts/wiki-oss-pr-lifecycle.mjs", "scripts/wiki-overlap.mjs",
+    "scripts/bootstrap.mjs", "scripts/lib.mjs", "scripts/record-io.mjs", "scripts/scaffold-paths.mjs", "scripts/scaffold.mjs", "scripts/session-rotation-adapters.mjs", "scripts/session-rotation.mjs", "scripts/wiki-briefs.mjs", "scripts/wiki-check.mjs", "scripts/wiki-claims.mjs", "scripts/wiki-env-probe.mjs", "scripts/wiki-fleet-status.mjs", "scripts/wiki-help.mjs", "scripts/wiki-oss-pr-lifecycle.mjs", "scripts/wiki-overlap.mjs",
     "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
     "scripts/wiki-brief-grooming.mjs", "scripts/wiki-markdown.mjs",
     "scripts/wiki-publication-evidence.mjs", "scripts/wiki-review-gates.mjs", "scripts/wiki-runtime.mjs", "scripts/wiki-skill-doctor.mjs", "scripts/wiki-transition.mjs", "scripts/wiki-vault-lock.mjs", "scripts/wiki-bus.mjs",
@@ -58,7 +58,7 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.51.0");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.52.0");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));

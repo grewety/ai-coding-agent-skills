@@ -18,6 +18,8 @@ Only a wiki Supervisor may opt into `<hindsight-origin>/mcp/` with `X-Bank-Id: w
 
 ## Runtime State, Config & Worktrees
 
+- After upgrading all readers, optionally set `records_root` or its `_linux`, `_win32` and `_darwin` variants in the private project entry.
+
 - Record verified standalone config, records and worktree roots from the host report.
 
 ## Local Host CLIs & Multiplexers

@@ -3,6 +3,7 @@ import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:f
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { recordsScalar, validRecordsRoot } from "./wiki-runtime.mjs";
 import { readBytes } from "./record-io.mjs";
 import { assertUnlinkedPath, readText, localGitEnv, sameNativePath, slugPattern } from "./lib.mjs";
 
@@ -673,7 +674,7 @@ if (isHermesEntrypoint()) {
   if (result.status !== "pass") process.exitCode = 1;
 }
 
-const rootKey = /^(repository_root|openspec_store_root)(?:_(win32|linux|darwin))?$/;
+const rootKey = /^(repository_root|openspec_store_root|records_root)(?:_(win32|linux|darwin))?$/;
 
 function checkBindingPath(root, paths, platform) {
   // Simulated platforms can check syntax but cannot inspect a foreign filesystem.
@@ -699,7 +700,7 @@ export function diagnoseBindings(contents, vault, platform) {
   return { bindings, invalidProjects };
 }
 
-export function readBindingDocument(contents, vault, platform = process.platform, invalidProjects) {
+export function bindingDeclarations(contents) {
   const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(contents.replace(/\r\n/g, "\n"));
   if (!front) throw new Error("Private bindings have an unsupported or ambiguous format");
   const lines = front[1].split("\n");
@@ -712,12 +713,18 @@ export function readBindingDocument(contents, vault, platform = process.platform
     if (lines.shift() !== "projects:") throw new Error("Private bindings have an unsupported or ambiguous format");
     projects = [];
     for (const line of lines) {
-      const match = /^(  - |    )([a-z_][a-z_0-9]*):\s*(.+)$/.exec(line);
+      const match = /^(  - |    )([a-z_][a-z_0-9]*):\s*(.*)$/.exec(line);
       if (!match) throw new Error("Invalid private bindings YAML");
       if (match[1] === "  - ") projects.push({});
       const entry = projects.at(-1);
       if (!entry || Object.hasOwn(entry, match[2])) throw new Error("Duplicate or misplaced private binding key");
       let value = match[3].trim();
+      if (rootKey.exec(match[2])?.[1] === "records_root") {
+        // Keep unavailable telemetry from invalidating other binding consumers.
+        entry[match[2]] = recordsScalar(value);
+        continue;
+      }
+      if (!value) throw new Error("Invalid private binding scalar");
       if (/^(?:null|~)$/i.test(value)) value = null;
       else if (rootKey.test(match[2]) && /^(?:true|false|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?|0x[\da-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$/i.test(value)) {
         throw new Error("Invalid private binding scalar");
@@ -736,6 +743,11 @@ export function readBindingDocument(contents, vault, platform = process.platform
       Object.keys(entry).filter(key => !optional.has(key) && !rootKey.test(key)).sort().join(",") !== "project_key,project_path,repository")) {
     throw new Error("Invalid private bindings");
   }
+  return projects;
+}
+
+export function readBindingDocument(contents, vault, platform = process.platform, invalidProjects) {
+  const projects = bindingDeclarations(contents);
   const seen = new Set();
   const paths = platform === "win32" ? path.win32 : path.posix;
   const bindings = projects.map(source => {
@@ -748,9 +760,12 @@ export function readBindingDocument(contents, vault, platform = process.platform
     for (const [key, value] of Object.entries(source)) {
       const match = rootKey.exec(key);
       if (!match) continue;
-      if (key !== activeRepo && (typeof value !== "string" || !value.trim())) throw new Error(`Expected a string for ${key}`);
+      if (match[1] !== "records_root" && key !== activeRepo && (typeof value !== "string" || !value.trim())) throw new Error(`Expected a string for ${key}`);
       if (match[2]) delete entry[key];
       if (match[2] === platform) entry[match[1]] = value;
+    }
+    if (Object.hasOwn(entry, "records_root") && !validRecordsRoot(entry.records_root, paths)) {
+      entry.records_root = null;
     }
     try {
       if (!absoluteRoot(entry.repository_root, paths)) throw new Error(`Expected an absolute repository_root for ${platform}`);
@@ -878,6 +893,6 @@ export function verifiedProjectBinding(root, { project, repository, repositoryRo
 export {
   claimsPath, issueIntakeScript, scriptNames, bootstrapPath, runtimeV16, runtimePreClaims,
   runtimePreHygiene, runtimePreExtraction, runtimePreEnvProbe, runtimePrePortfolio,
-  runtimePreHeartbeat, runtimePreIssueIntake, runtimePreSessionRotation, runtimePreOssLifecycle, runtimeNames, runtimePreRecap, runtimePreWave,
+  runtimePreHeartbeat, runtimePreIssueIntake, runtimePreSessionRotation, runtimePreOssLifecycle, runtimePreFleet, runtimeNames, runtimePreRecap, runtimePreWave,
   ownershipPath, canonicalBaseline, parseBaselineGeneration, parseRuntimeOwnership,
 } from "./wiki-runtime.mjs";

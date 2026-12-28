@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add read-only fleet discovery and grant-aware rotation to `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.42.0 in `delivery-operations` 1.52.0 (#1173).
+
 - Add authenticated OSS readiness labels, bounded re-review and read-only stale PR plans to `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.41.0 in `delivery-operations` 1.51.0 (#1168).
 - Verify grant-bound vault shadow stores at the canonical project root during Wave-Train preflight in `release-train-supervisor` 1.31.18 (`delivery-operations` 1.50.1) (#1167).
 

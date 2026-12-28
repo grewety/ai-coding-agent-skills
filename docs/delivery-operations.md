@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.51.0, wiki sync
-  is 1.41.0, and Supervisor is 1.31.18. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.52.0, wiki sync
+  is 1.42.0, and Supervisor is 1.31.18. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -259,9 +259,13 @@ rotation paths. Add `--pointer` and a pause path for a single-line pointer.
 Only an authorized Supervisor may run `session-rotation.mjs rotate`. Select
 `--adapter herdr-core` for a verified Core 0.1.23+ attachment,
 `--adapter herdr` for standalone Herdr, or `--adapter orca` for Orca.
-Omitting the adapter requires exactly one attached Herdr runtime. Carry the existing
-`--deadline`, `--waves-remaining`, `--max-wall-hours` and `--auto-promote`
-values and repeat `--hold` for each active hold. Preview with `--dry-run`.
+Omitting the adapter requires exactly one attached Herdr runtime. Carry `--max-wall-hours` and
+`--auto-promote` and repeat `--hold` for each active hold. Supply `--deadline`
+and `--waves-remaining` only when the records directory lacks `grant.json`.
+With a grant, rotation checks the selected project, extensions and claims.
+For `--project all`, exactly one non-wiki project must match. At a boundary
+at least one wave must remain. Only `--mid-wave` can resume the last open
+claim at zero remaining waves. Expiry blocks either mode. Preview with `--dry-run`.
 Live rotation defaults to zero-touch permissions and stale Supervisor cleanup.
 Core launches the successor directly, inherits the caller's space when present
 and accepts an explicit `--space <id>` override. The caller may retire after
@@ -1258,6 +1262,31 @@ retains the seven answers and audit, then signs the recap digest. Reconcile
 missing predecessor evidence before dispatching under the same grant.
 
 ## Wiki runtime responsibilities
+
+### Fleet status
+
+Run `node "$WIKI_SKILL/scripts/wiki.mjs" fleet-status --root <dir> --filter '*-delivery-wiki' --max-depth 3 --json`
+from a trusted installation. Repeat `--root` to scan more trees or `--vault` for
+explicit paths. With neither, scanning starts in the current directory. Use
+`--now <iso>` for a fixed observation time. Matching aliases identify one
+canonical vault. Discovery stops at matches and skips linked subtrees, caches,
+Git metadata, worktrees and dependencies. It executes no vault code or subprocesses.
+
+Schema 1 lists vaults, product projects, Markdown lane counts and diagnostics.
+The bus target owns incoming, pending and held counts. A receipt counts only
+while its staged message remains. Supervisor notes appear separately under
+`inbox.pending_notes`. A null observation has a diagnostic. Zero means known
+empty, and a null daily or weekly USD cap means uncapped. Budget signals use
+rolling windows. Keep the report private because paths and project names are visible.
+
+Train state gives invalid evidence priority over local runner liveness, open
+claims, expiry or exhaustion, unused grants and idle status. Pause is separate.
+The wave count includes an open claim. Extensions can increase the wave and
+wall limits within absolute expiry. Use the [private records binding](../skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md#fleet-records)
+for nonstandard locations. Recheck all live controls before acting. A snapshot
+never authorizes dispatch, rotation or recovery.
+
+### Other runtime responsibilities
 
 - For opt-in [OSS readiness, re-review limits and stale PR plans](../skills/delivery-operations/wiki-delivery-sync/references/oss-pr-lifecycle.md), supply authenticated histories. Keep live issue admission and separate mutation authority.
 

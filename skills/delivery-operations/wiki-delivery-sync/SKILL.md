@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.41.0
+version: 1.42.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -16,7 +16,7 @@ Use plain Markdown links and one authorized vault writer. Project instructions a
 
 ## 1. Scaffold and read back the vault
 
-For Hermes supervision, [verify the private profile](references/local-environment-onboarding.md#hermes-supervision) for the vault and project before dispatch.
+[Verify the private Hermes profile](references/local-environment-onboarding.md#hermes-supervision) for both vault and project before dispatch.
 
 Hindsight is optional and disabled by default. Follow [private memory setup](references/local-environment-onboarding.md#optional-hindsight) for Antigravity (agy), Hermes, Codex or Claude Code. Only interactive pairing on a verified product bank and wiki Supervisors on `wiki-shared` may opt in. Require `memory_mode: "tools"`, `auto_recall: false` and `auto_retain: false`. Exclude dialectic Honcho and global agy flat memory mounts. Give autonomous Drivers and Independent Reviewers clean sessions without memory plugins or mounts. Stop if isolation is uncertain.
 
@@ -62,7 +62,7 @@ even without Next briefs. Hold on errors. Preserve empty or ignored stubs and ve
 Follow [wave selection and rotation](references/wave-friction.md#select-a-driver-wave)
 for readiness, portfolio limits, dependencies and overlap.
 Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified vault.
-Plans, prompts and handovers are advisory.
+Plans, prompts, handovers and `fleet-status --json` are advisory.
 Record private Q1–Q7 observations with `retro-note` throughout the wave.
 Use [mid-wave rotation](references/wave-friction.md#mid-wave-rotation) for active Drivers.
 

@@ -1,3 +1,4 @@
+import { testFleet } from "./wiki-fleet-status.mjs";
 import { fixtureTest } from "./test-shards.mjs";
 import { writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -14,9 +15,17 @@ const excludedBy = (plan, project, type) => plan.excluded.some(({ brief, blocker
   brief.project === project && blockers.some((blocker) => blocker.type === type));
 
 fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligible work", async (t) => {
-  const { put, records, vault, repositories, portfolio, budget, outcome } = await portfolioFixture(t);
+  await t.test("read-only fleet and grant-aligned rotation", testFleet);
+  const { put, records, vault, primary, repositories, portfolio, budget, outcome } = await portfolioFixture(t);
+  const local = await read(primary, privateNote);
+  const foreign = process.platform === "win32" ? "/foreign" : path.win32.join("C:", "\\", "fixture");
+  await write(primary, privateNote, local.replace('{"repository":"team/alpha"', () =>
+    '{"records_root":' + JSON.stringify(foreign) + ',"repository":"team/alpha"'));
+  const { reconcile, wavePlan } = await loadWiki("wiki");
+  assert.doesNotThrow(() => reconcile(vault));
+  assert.doesNotThrow(() => wavePlan(vault, { project: "alpha" }));
   const { inspectVaultBaseline } = await loadWiki("scaffold");
-  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.41.0");
+  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.42.0");
   const args = ["--all-projects"];
   const { heartbeat } = await loadWiki("wiki-heartbeat");
   const at = "2026-01-12T12:00:00Z";

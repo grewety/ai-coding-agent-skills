@@ -154,6 +154,7 @@ Commands:
   heartbeat   Check for dispatchable work and measure improvement signals offline
   issue-intake  Review GitHub issue approval and optionally create brief skeletons
   portfolio-digest  Render a daily or weekly Portfolio Improvement Ledger
+  fleet-status Observe local wikis without running vault code
   skill-doctor Grade local skill usage offline without selecting a vault
   doctor      Run local preflight; use --online to check GitHub authentication
 
@@ -198,7 +199,7 @@ or use --json for the versioned inventory. Keep output private because it includ
   node scripts/wiki.mjs init --root <git-vault> --confirm --preview-id <id>
 
 Preview initialization before writing. Existing conflicting files require reconciliation.`,
-  "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--repository-host <host>] [--merge-authority operator|external --upstream-repository owner/name [--upstream-branch branch]] [--openspec-store <id>] [--openspec-store-root <dir>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
+  "project-add": `Usage: node scripts/wiki.mjs project-add --root <git-vault> --project <slug> --repository <owner/name> --repository-root <git-root> [--records-root <dir>] [--repository-host <host>] [--merge-authority operator|external --upstream-repository owner/name [--upstream-branch branch]] [--openspec-store <id>] [--openspec-store-root <dir>] [--dry-run] [--confirm]\nPreview the vault write; the selected repository is inspected but never modified.`,
   adopt: `Usage:
   node scripts/wiki.mjs adopt --root <git-vault> --dry-run
   node scripts/wiki.mjs adopt --root <git-vault> --confirm --preview-id <id> [--acknowledge-customizations]`,
@@ -419,6 +420,9 @@ Preview drift requests first. Add --all-specs only for a full sweep.
 Return --findings <relative-json> under the evidence root to complete the audit.
 The write flags separately persist the recap and later briefs.`,
 
+  "fleet-status": `Usage:
+  node scripts/wiki.mjs fleet-status [--root <dir> ...] [--filter '*-delivery-wiki'] [--max-depth 3] [--vault <dir> ...] [--now <iso>] --json
+Read-only advisory snapshot. Repeat --root or --vault for multiple locations.`,
   "skill-doctor": `Usage:
   node scripts/wiki.mjs skill-doctor [--repo <dir>] [--project <name>] [--since <days>]
     [--include-global-skills] [--json] [--dry-run] [--report <dir>] [--emit-observations <dir>]
