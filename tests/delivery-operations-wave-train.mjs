@@ -798,7 +798,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
       } else if (shadow === "empty") {
         await mkdir(directory);
       } else if (shadow !== "missing") {
-        await mkdir(path.join(directory, "specs"), { recursive: true });
+        if (shadow !== "archive-only") await mkdir(path.join(directory, "specs"), { recursive: true });
         await mkdir(path.join(directory, "changes/archive"), { recursive: true });
       }
       if (config || alternate) {
@@ -857,6 +857,8 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
       }
     }
     await t.test("grant alone verifies the registered vault project", child => checkStore(child, { expected: shadowPass }));
+    await t.test("grant verifies an archive-only vault shadow store", child =>
+      checkStore(child, { shadow: "archive-only", expected: shadowPass }));
     await t.test("canonical project identity accepts an ancestor alias", child =>
       checkStore(child, { registration: "alias", expected: shadowPass }));
     for (const escape of ["projects", "alpha"]) {
