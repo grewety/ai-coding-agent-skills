@@ -1,3 +1,4 @@
+import "./review-cross-critique.mjs";
 import "./review-annotated-diff.mjs";
 import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { randomUUID } from "node:crypto";

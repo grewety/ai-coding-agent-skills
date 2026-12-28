@@ -340,3 +340,9 @@ The `pr-watch` JSON field `observations` counts observe attempts, including fail
 The Windows shim version probe uses the same native Job Object supervisor source as independent review. Keep the two package copies byte-identical.
 
 Verify consolidated and historical reviewer runtime inventories against their own retained digests. Resolve post-worker observations only from a file in the verified inventory.
+
+## Optional cross-critique
+
+After two independent sealed Round-1 reviews of one snapshot, follow the [cross-critique procedure](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#optional-cross-critique). Opt in with `review-cross-critique.mjs --cross-critique` only under separate launch authority. Keep sequential second opinions separate. Check the two-call allowance and one-round cap together. Cross-critique consumes 1 candidate round, 1 review, and 1 packet (2 invocations) under versioned accounting, so two separately reserved Round-1 reviews require `maxRounds >= 3`. Legacy USD packet caps count both invocations.
+
+Verify `cross-critique.json` with `review-cross-critique.mjs --verify-cross-critique`. Agreement skips both calls. Escalation requires an operator decision on the side-by-side evidence. Stop on a missing artifact, unknown settlement or existing claim. Preserve the permanent claim, ledger and active marker if present, including after publication failure. Never retry by changing output or records roots.

@@ -513,6 +513,7 @@ async function directCommand(command, mode, options) {
 
 const { checkPrior, directProbe } = createReviewCommands({ loadDirectInputs, loadInputs, packetConcurrency, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, sealDirectories });
 
+export const crossCritiqueDependencies = { loadDirectInputs, verifyDirect, settingsFromRuntime };
 export const reviewCommand = argv => withReviewGitSnapshot(() => runReviewCommand(argv));
 
 async function runReviewCommand(argv) {
@@ -542,7 +543,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const result = await reviewCommand(process.argv.slice(2));
     writeSync(1, JSON.stringify(result) + "\n");
-    if (result.phase !== undefined && result.phase !== "complete") process.exitCode = 1;
+    if (result.outcome === "escalate" || result.phase !== undefined && result.phase !== "complete") process.exitCode = 1;
   } catch (error) {
     writeSync(2, error.disposition ? JSON.stringify(error.disposition) + "\n" :
       `Review stopped: ${error.code ? "unsafe, missing or existing local artifact (" + error.code + ")" : error.message}\n`);

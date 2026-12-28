@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add optional bounded cross-critique for independent sealed reviews in `autonomous-implementation-review` 0.41.0 (`autonomous-orchestration` 1.31.0) (#1160).
 - Add offline skill grading and private observation drafts to `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.40.0 in `delivery-operations` 1.50.0 (#1159).
 
 - Ground candidate findings in optional annotated diffs and add a V0 review rubric and bounded local conventions in `autonomous-implementation-review` 0.40.0 (`autonomous-orchestration` 1.30.0) (#1149).

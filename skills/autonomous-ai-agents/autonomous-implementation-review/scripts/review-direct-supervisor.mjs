@@ -726,3 +726,45 @@ export function normalizeTasks(source, onTask = () => {}) {
   need(!fence && !comment && count > 0, "Invalid frozen task file");
   return Buffer.from(bom + normalized);
 }
+
+// Prepare both commands before the first launch. The packet runner repeats
+// the executable, disposable copy, environment and export checks at launch.
+export function prepareCritiqueRunner({ buildPrompt, ...options }, { runDirectPacket, directAdapter, invocation, checkCommandLimit }) {
+  const { config, expect, prepared, session, request } = options;
+  const { reviewer, tokenLimit, maxBudgetUsd, proofLevel } = config;
+  const files = new Map(prepared.manifest.packets[0].paths.map(name => [name, prepared.files.get(name)]));
+  const maxTurns = tokenLimit && reviewer.client === "claude" ? Math.min(128, tokenLimit.maxRequests) : undefined;
+  const { transport } = directAdapter(reviewer, session, maxBudgetUsd, proofLevel, config.authentication, maxTurns);
+  const prompt = buildPrompt([...files.keys()], transport, proofLevel);
+  const command = invocation({ config, session, prompt, files, cwd: "packet", promptFile: "prompt.txt",
+    environmentRootsSha256: expect.runtime.environmentRootsSha256, maxTurns });
+  if (tokenLimit) checkCommandLimit(command, tokenLimit, reviewer, session, maxBudgetUsd, proofLevel, files, prompt);
+  return async (signal, deadline) => {
+    const { launch, stdout, costTelemetry } = await runDirectPacket({
+      ...options, prompt, signal, index: 0, begin: () => Math.floor(deadline - performance.now()),
+    });
+    const proc = launch.process;
+    need(proc.quiescent === true && proc.outcome === "exit" && proc.code === 0 && proc.signal === null &&
+      launch.session === session && launch.invocationSha256 === command.fingerprint &&
+      launch.before?.head === request.snapshot.target && launch.copyBefore && launch.copyAfter &&
+      launch.exportBefore && launch.exportAfter && jsonBytes(launch.before).equals(jsonBytes(launch.after)) &&
+      !launch.diagnostic, "Unproved critique containment, output or process settlement");
+    const { format } = command;
+    let answer, nativeSession;
+    if (format === "claude-read") {
+      answer = auditClaudeStream({ ...proc, stdout }, { ...expect.runtime, session, direct: true,
+        maxBudgetUsd, proofLevel, maxTurns }, [...files.keys()], false, files);
+      nativeSession = session;
+    } else {
+      const events = jsonl(stdout);
+      if (format === "text") {
+        need(events.length === 1, "Ambiguous critique output");
+        answer = events[0].report;
+        nativeSession = null;
+      } else {
+        ({ answer, nativeSession } = reviewAnswer(events, format, { cwd: "/review", session }));
+      }
+    }
+    return { answer, nativeSession, telemetry: costTelemetry, observation: launch.before };
+  };
+}
