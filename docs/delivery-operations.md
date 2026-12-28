@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.23, wiki sync
-  is 1.39.15, and Supervisor is 1.31.16. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.24, wiki sync
+  is 1.39.16, and Supervisor is 1.31.16. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -739,6 +739,20 @@ spec citations and the product `head` for implementation citations. In-repo
 audits use `head` for both. A missing shipped spec requires a committed
 removal delta and `retire_capabilities: true` in its archived change.
 Review `retired_capabilities` separately from active requests.
+
+For a shadow store, `wave-recap` reads only the selected project's
+`projects/<project>/openspec/` tree at clean vault `HEAD` (`store_head`).
+Cite specs as `openspec/...` and implementation files at product `head`.
+Keep the vault clean, including untracked files, and use the same vault
+`HEAD` for preview and `--findings`. A new vault commit changes the request
+IDs and requires a fresh preview. When authorized, run `--write-recap` and
+`--write-briefs` together or commit the writes before another audit.
+After the final retirement, the vault archive still supplies evidence when
+the product checkout has no `openspec/` directory.
+
+Under that project OpenSpec tree, `wiki-check --strict` exempts Markdown
+in `specs/` and `changes/`, including archives, from orphan warnings.
+Hygiene and broken-link checks still apply.
 
 For external or pointer-bound stores, verify promoted specs and spec citations
 at `store_head` and product paths and code citations at integrated `head`.

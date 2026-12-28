@@ -226,7 +226,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.39.15");
+  assert.equal(upgraded.recorded.skill_version, "1.39.16");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -1180,6 +1180,37 @@ fixtureTest("portable wiki frontmatter rejects duplicate identity keys", async t
     }
     const { tags, ...missing } = brief;
     assert.equal(admit(missing), "intake-brief-changed");
+  });
+
+  await t.test("strict checks retain links and hygiene for shadow planning pages", async t => {
+    const { vault } = await repoPair(t);
+    boot((await loadWiki("scaffold")).initVault, vault);
+    const check = () => run(process.execPath, [path.join(vault, "scripts/wiki-check.mjs"), "--root", vault, "--strict"]);
+    const base = "projects/wiki/openspec/";
+    const spec = base + "specs/auth/spec.md";
+    const archive = base + "changes/archive/2026-01-01-" + exampleId + "/";
+    const active = base + "changes/active-change/proposal.md";
+    for (const file of [spec, active, ...["proposal.md", "tasks.md", "design.md", "specs/auth/spec.md"].map(name => archive + name)]) {
+      await mkdir(path.dirname(path.join(vault, file)), { recursive: true });
+      await write(vault, file, "# Planning");
+    }
+    assert.match(check(), /wiki-check ok/);
+    await write(vault, active, "[Missing](missing.md)");
+    assert.throws(check, /\[markdown-link\]/);
+    await write(vault, active, "https://example.org/api/mcp");
+    assert.throws(check, /\[hindsight\]/);
+    await write(vault, active, "# Active");
+    await write(vault, spec, "[Missing](missing.md)");
+    assert.throws(check, /\[markdown-link\]/);
+    await write(vault, spec, "# Restored");
+    await write(vault, archive + "tasks.md", "https://example.org/api/mcp");
+    assert.throws(check, /\[hindsight\]/);
+    await write(vault, archive + "tasks.md", "# Tasks");
+    await write(vault, base + "project.md", "# Project");
+    assert.throws(check, /\[orphan-page\]/);
+    await rm(path.join(vault, base, "project.md"));
+    await write(vault, "projects/wiki/unlinked.md", "# Unlinked");
+    assert.throws(check, /\[orphan-page\]/);
   });
 
   await t.test("YAML validation covers every note, preserves collections and reports safe errors", async t => {

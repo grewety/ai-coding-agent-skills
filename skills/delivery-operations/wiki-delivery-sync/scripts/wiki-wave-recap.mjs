@@ -1,8 +1,9 @@
 import { RETROSPECTIVE_KEYS, discoveryRecordsRoot, retrospectiveContext } from "./session-rotation-adapters.mjs";
 export { RETROSPECTIVE_KEYS };
 import { readGateRecords } from "./wiki-review-gates.mjs";
+import { storeOwnership } from "./wiki-overlap.mjs";
 import { validSpecKey } from "./wiki-briefs.mjs";
-import { constants, closeSync, fstatSync, openSync, readSync, readdirSync } from "node:fs";
+import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { scanHygiene } from "./wiki-check.mjs";
 import { assertFileSnapshot, fileSnapshot, markdownOutsideCode, projectNames, atomicWrite, briefIdClaims, generateChangeId, git, lanes, matchesBriefIdentity,
@@ -188,24 +189,50 @@ function productSnapshot(root, project) {
   const repo = local.repository_root;
   const store = resolveStore(root, profile, local);
   const product = snapshotTree(repo);
-  if (!store.externalStore) return { ...product, planning: product };
-  const checkout = verifyRoot(store.openspecStoreRoot);
+  const prefix = store.externalStore ? "" : `projects/${project}/`;
+  const shadowRoot = prefix + "openspec";
+  const checkout = verifyRoot(prefix ? root : store.openspecStoreRoot);
+  if (prefix && !lstatSync(path.join(checkout, shadowRoot), { throwIfNoEntry: false })) {
+    // A new vault can have product planning before its first commit.
+    const head = git(checkout, ["rev-parse", "--verify", "--quiet", "HEAD"], { allowFailure: true });
+    if (head.status !== 0 && head.status !== 1) throw new Error("Cannot inspect vault HEAD");
+    if (head.status === 1 || !git(checkout, ["ls-tree", "-z", "HEAD", "--", shadowRoot]).stdout) {
+      return { ...product, planning: product };
+    }
+  }
   if (git(checkout, ["status", "--porcelain", "--untracked-files=all"]).stdout) {
     throw new Error("Drift audit requires a clean OpenSpec store");
   }
-  return { ...product, planning: snapshotTree(checkout) };
+  if (prefix && git(checkout, ["ls-files", "--others", "--ignored", "--exclude-standard", "--", shadowRoot]).stdout) {
+    throw new Error("Ignored shadow store files");
+  }
+  const planning = snapshotTree(checkout, prefix);
+  if (prefix) {
+    if (planning.unsafe.size) throw new Error("Unsafe shadow store entry");
+    if (!planning.files.size) throw new Error("Empty shadow store at HEAD");
+    if (storeOwnership(root, project, repo, store)?.mode !== "shadow-store") {
+      throw new Error("Conflicting shadow and product OpenSpec ownership");
+    }
+  }
+  return { ...product, planning };
 }
 
-function snapshotTree(repo) {
+function snapshotTree(repo, prefix = "") {
   const head = git(repo, ["rev-parse", "--verify", "HEAD^{commit}"]).stdout.trim();
   if (!/^[a-f0-9]{40}$/.test(head)) throw new Error("Invalid drift audit revision");
-  const tree = git(repo, ["ls-tree", "-rz", head], { maxBuffer: 64 * 1024 * 1024 }).stdout;
+  const args = ["ls-tree", "-rz", head];
+  if (prefix) args.push("--", prefix + "openspec");
+  const tree = git(repo, args, { maxBuffer: 64 * 1024 * 1024 }).stdout;
   const files = new Map();
   const unsafe = new Set();
   for (const entry of tree.split("\0")) {
+    if (!entry) continue;
     const match = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)$/.exec(entry);
-    if (match) files.set(match[2], match[1]);
-    else if (entry) unsafe.add(entry.slice(entry.indexOf("\t") + 1));
+    const file = match ? match[2] : entry.slice(entry.indexOf("\t") + 1);
+    if (prefix && !file.startsWith(prefix + "openspec/")) throw new Error("Unexpected shadow store path");
+    const key = file.slice(prefix.length);
+    if (match) files.set(key, match[1]);
+    else unsafe.add(key);
   }
   const lines = new Map();
   function read(file) {

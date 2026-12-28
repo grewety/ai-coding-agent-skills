@@ -124,7 +124,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.39.15");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.39.16");
     assert.ok(Buffer.byteLength(wikiSkill) <= 18_500);
     assert.equal(wiki.files.length, 50);
     for (const reference of ["brief-custody.md", "wave-friction.md"]) {

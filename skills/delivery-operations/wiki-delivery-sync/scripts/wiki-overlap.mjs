@@ -477,18 +477,20 @@ function loadProjectRepoContext(root, project, listStores, wave = false, skipUnb
   };
 }
 
-function directoryPresent(root, relative) {
+export function directoryPresent(root, relative) {
   const entry = lstatSync(safeVaultPath(root, relative), { throwIfNoEntry: false });
   if (entry && !entry.isDirectory()) throw new Error("Expected an OpenSpec directory");
   return Boolean(entry);
 }
 
-function storeOwnership(root, project, product, store) {
+export function storeOwnership(root, project, product, store) {
   const configured = store.externalStore;
   const shadow = directoryPresent(root, `projects/${project}/openspec/specs`);
   // Planning directories can mask a pointer in normal store resolution.
   if (!store.checkout && Object.hasOwn(readConfig(product), "store")) throw new Error("Unresolved product pointer");
-  if (!configured && !shadow) return null;
+  // The final retirement can leave only archived deltas in the vault.
+  if (!configured && !shadow && (directoryPresent(product, "openspec") ||
+      !directoryPresent(root, `projects/${project}/openspec/changes/archive`))) return null;
   const primary = productStoreInventory(product, store);
   if (!configured && primary.conflict) return null;
   const mode = configured ? "external-store" : "shadow-store";

@@ -1,6 +1,6 @@
 # Runtime provenance
 
-Version 1.39.15 carries retrospective observations across rotations using the existing runtime inventory.
+Version 1.39.16 audits shadow specs at vault HEAD and exempts planning artifacts from orphan warnings with the existing runtime inventory.
 
 Version 1.39.14 adds `scripts/wiki-vault-lock.mjs` and `scripts/wiki-bus.mjs`.
 Preview both additions from the complete 1.39.13 inventory before upgrading.

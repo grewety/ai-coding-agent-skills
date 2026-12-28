@@ -1,10 +1,10 @@
 # Delivery operations skills
 
 Run `npm run check:candidate -- --base origin/main --json` before review.
-Use the [catalog](../../.claude-plugin/marketplace.json) for versions and [limits](../../scripts/limits.json) for budgets.
-- Always read [wiki responsibilities](../../docs/delivery-operations.md#wiki-runtime-responsibilities) and [snapshot classification](../../docs/delivery-operations.md#supervisor-snapshot-classification) for those paths.
-- Ask first at governance gates. Apply [all seven questions](release-train-supervisor/references/self-improvement-loop.md#mandatory-end-of-wave-retrospective) after every wave, including manual waves.
-- Require the [drift audit](release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit). Preview `wave-recap` without write flags. Retain every train wave's Friction Miner recap and relay disposition.
+Check [versions](../../.claude-plugin/marketplace.json) and [limits](../../scripts/limits.json).
+- Always read [wiki responsibilities](../../docs/delivery-operations.md#wiki-runtime-responsibilities) and [snapshot classification](../../docs/delivery-operations.md#supervisor-snapshot-classification) for relevant edits.
+- Ask first at governance gates. Answer [all seven questions](release-train-supervisor/references/self-improvement-loop.md#mandatory-end-of-wave-retrospective) after each wave, even manual ones.
+- Require the [drift audit](release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit). Preview `wave-recap` without write flags. Use clean vault HEAD for shadow specs and product HEAD for code. Keep each train wave's Friction Miner recap and relay disposition.
 
 ## Authority and ownership
 

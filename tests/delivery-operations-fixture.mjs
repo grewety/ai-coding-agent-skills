@@ -316,14 +316,26 @@ export async function testWaveScopes(t, openSpecReports, offlineOpenSpec) {
     for (const pattern of [/nested change/, /unlinked preset/, /skip_specs/, /unknown .*issue/]) assert.match(findings, pattern);
     assert.doesNotMatch(findings, /x-extra/);
   });
-  async function retirementFixture(t, external) {
+  async function retirementFixture(t, mode) {
+    const external = mode === "external";
+    const shadow = mode === "shadow";
     const { root, vault, repo } = await repoPair(t);
     const { initVault, addProject } = await loadWiki("scaffold");
     const { auditWave } = await loadWiki("wiki-wave-recap");
     boot(initVault, vault);
-    const store = external ? path.join(root, "store") : repo;
+    const store = shadow ? path.join(vault, "projects/alpha") : external ? path.join(root, "store") : repo;
     const spec = "openspec/specs/auth/token/spec.md";
     const archive = "openspec/changes/archive/2026-01-01-" + exampleId;
+    const register = () => registerProject(root, vault, () => addProject(vault, {
+      project: "alpha", repository: "team/alpha", repositoryRoot: repo, confirm: true,
+      ...(external && { openspecStore: "fork-one", openspecStoreRoot: store }),
+    }));
+    await write(repo, "src.mjs", "export const test = true;\n");
+    if (shadow) {
+      gitIn(repo, "add", ".");
+      commitFixture(repo);
+      await register();
+    }
     for (const folder of ["openspec/specs/auth/token", archive + "/specs/auth/old"]) {
       await mkdir(path.join(store, folder), { recursive: true });
     }
@@ -337,13 +349,13 @@ export async function testWaveScopes(t, openSpecReports, offlineOpenSpec) {
     await write(store, spec, "See src.mjs\nSecond line\n");
     await write(store, archive + "/specs/auth/old/spec.md", "## REMOVED Requirements\n\n### Requirement: Old\n");
     await write(store, archive + "/.openspec.yaml", "schema: spec-driven\nretire_capabilities: true\n");
-    await write(repo, "src.mjs", "export const test = true;\n");
-    for (const dir of new Set([repo, store])) {
-      gitIn(dir, "add", ".");
-      commitFixture(dir);
+    if (!shadow) {
+      for (const dir of new Set([repo, store])) {
+        gitIn(dir, "add", ".");
+        commitFixture(dir);
+      }
+      await register();
     }
-    await registerProject(root, vault, () => addProject(vault, { project: "alpha", repository: "team/alpha",
-      repositoryRoot: repo, ...(external && { openspecStore: "fork-one", openspecStoreRoot: store }), confirm: true }));
     const lane = "projects/alpha/briefs/shipped/2026-01";
     await mkdir(path.join(vault, lane), { recursive: true });
     await write(vault, lane + "/" + exampleId + ".md", markdown({ data: {
@@ -355,10 +367,16 @@ export async function testWaveScopes(t, openSpecReports, offlineOpenSpec) {
     await write(root, "wave.json", JSON.stringify({ ...header, date, state: "completed", shipped_change_ids: [exampleId],
       friction_log: { source: "log.json", sha256: digest(log) } }));
     const audit = options => auditWave(vault, { project: "alpha", waveRecord: "wave.json", evidenceRoot: root, ...options }).drift;
-    return { audit, root, repo, store, archive, spec };
+    if (shadow) {
+      await mkdir(path.join(vault, "projects/beta/openspec/specs/other"), { recursive: true });
+      await write(vault, "projects/beta/openspec/specs/other/spec.md", "Other project");
+      gitIn(vault, "add", ".");
+      commitFixture(vault);
+    }
+    return { audit, root, repo, store, archive, spec, vault };
   }
   await t.test("in-repo retirement requires a pure removal", async t => {
-    const { audit, repo, archive } = await retirementFixture(t, false);
+    const { audit, repo, archive } = await retirementFixture(t, "product");
     assert.deepEqual(audit().retired_capabilities, ["auth/old"]);
     const delta = archive + "/specs/auth/old/spec.md";
     const removal = await read(repo, delta);
@@ -369,8 +387,100 @@ export async function testWaveScopes(t, openSpecReports, offlineOpenSpec) {
       assert.throws(() => audit(), /Missing canonical spec/);
     }
   });
+  await t.test("local planning masks a store pointer without shadow evidence", async t => {
+    const { audit, repo, spec } = await retirementFixture(t, "product");
+    await write(repo, "openspec/config.yaml", "store: masked\n");
+    gitIn(repo, "add", ".");
+    commitFixture(repo);
+    const [request] = audit().requests;
+    assert.equal(request.spec, spec);
+    assert.equal(request.head, gitIn(repo, "rev-parse", "HEAD").trim());
+    assert.equal(request.store_head, undefined);
+  });
+  await t.test("shadow specs tolerate a product stub but reject competing tracked specs", async t => {
+    const { audit, repo, spec, vault, store } = await retirementFixture(t, "shadow");
+    await mkdir(path.dirname(path.join(repo, spec)), { recursive: true });
+    await write(repo, spec, await read(store, spec));
+    assert.equal(audit().requests[0].store_head, gitIn(vault, "rev-parse", "HEAD").trim());
+    gitIn(repo, "add", ".");
+    commitFixture(repo);
+    assert.throws(() => audit(), /Conflicting shadow and product OpenSpec ownership/);
+    assert.throws(() => audit({ allSpecs: true }), /Conflicting shadow and product OpenSpec ownership/);
+  });
+  await t.test("all specs rejects ignored files, empty shadow trees and root gitlinks", async t => {
+    const { audit, store, vault } = await retirementFixture(t, "shadow");
+    const all = () => audit({ allSpecs: true });
+    const base = "projects/alpha/openspec";
+    await write(vault, ".git/info/exclude", "/" + base + "/ignored.md\n");
+    await write(store, "openspec/ignored.md", "# Ignored");
+    assert.throws(all, /Ignored shadow store files/);
+    const shadow = path.join(store, "openspec");
+    fs.rmSync(shadow, { recursive: true, maxRetries: 6, retryDelay: 50 });
+    assert.throws(all, /clean OpenSpec store/);
+    gitIn(vault, "add", ".");
+    commitFixture(vault);
+    await mkdir(shadow);
+    assert.throws(all, /Empty shadow store/);
+    await mkdir(path.join(shadow, "specs"));
+    assert.throws(all, /Empty shadow store/);
+    const head = gitIn(vault, "rev-parse", "HEAD").trim();
+    gitIn(vault, "update-index", "--add", "--cacheinfo", "160000," + head + "," + base);
+    commitFixture(vault);
+    assert.throws(all, /Unexpected shadow store path/);
+    await removeScratch(path.join(shadow, "specs"));
+    assert.throws(all, /Unexpected shadow store path/);
+  });
+  await t.test("shadow drift binds scoped vault evidence and product citations through final retirement", async t => {
+    const { audit, root, repo, store, archive, spec, vault } = await retirementFixture(t, "shadow");
+    const { requests, retired_capabilities } = audit();
+    assert.deepEqual(retired_capabilities, ["auth/old"]);
+    assert.deepEqual(audit({ allSpecs: true }).requests.map(item => item.spec), [spec]);
+    const [request] = requests;
+    assert.equal(request.spec, spec);
+    assert.equal(request.head, gitIn(repo, "rev-parse", "HEAD").trim());
+    assert.equal(request.store_head, gitIn(vault, "rev-parse", "HEAD").trim());
+    assert.deepEqual(request.paths, ["src.mjs"]);
+    const findings = () => audit({ findings: "results.json" });
+    const record = (line, code) => write(root, "results.json", JSON.stringify([{ request_id: request.request_id,
+      findings: [{ key: "missing", confirmed: true, type: "spec-ahead", summary: "Check token",
+        spec_citations: [line], code_citations: [code] }] }]));
+    for (const line of [spec, spec + ":3", "openspec/specs/other/spec.md:1"]) {
+      await record(line, "src.mjs:1");
+      assert.throws(findings, /Invalid drift citation/);
+    }
+    await record(spec + ":2", "src.mjs:2");
+    assert.throws(findings, /Invalid drift citation/);
+    await record(spec + ":2", "src.mjs:1");
+    assert.ok(findings().complete);
+    await write(vault, "unrelated.md", "Untracked");
+    assert.throws(findings, /clean OpenSpec store/);
+    gitIn(vault, "add", ".");
+    assert.throws(() => audit({ allSpecs: true }), /clean OpenSpec store/);
+    commitFixture(vault);
+    assert.notEqual(audit().requests[0].request_id, request.request_id);
+    assert.throws(findings, /Unexpected drift response/);
+    if (process.platform !== "win32") {
+      await rm(path.join(store, spec));
+      fs.symlinkSync("missing", path.join(store, spec));
+      gitIn(vault, "add", ".");
+      commitFixture(vault);
+      assert.throws(() => audit({ allSpecs: true }), /Unsafe shadow store entry/);
+    }
+    await removeScratch(path.join(store, "openspec/specs"));
+    gitIn(vault, "add", ".");
+    commitFixture(vault);
+    assert.throws(() => audit(), /Missing canonical spec/);
+    await mkdir(path.join(store, archive, "specs/auth/token"), { recursive: true });
+    await write(store, archive + "/specs/auth/token/spec.md", "## REMOVED Requirements\n\n### Requirement: Token\n");
+    gitIn(vault, "add", ".");
+    commitFixture(vault);
+    assert.deepEqual(audit().retired_capabilities, ["auth/old", "auth/token"]);
+    assert.deepEqual(audit({ allSpecs: true }).requests, []);
+    await mkdir(path.join(repo, "openspec"));
+    assert.throws(() => audit(), /Conflicting shadow and product OpenSpec ownership/);
+  });
   await t.test("nested drift binds clean pointer store and product commits and verifies retirement", async t => {
-    const { audit, root, repo, store, archive, spec } = await retirementFixture(t, true);
+    const { audit, root, repo, store, archive, spec } = await retirementFixture(t, "external");
     const { requests, retired_capabilities } = audit();
     assert.deepEqual(retired_capabilities, ["auth/old"]);
     assert.equal(audit({ allSpecs: true }).requests[0].capability, "auth/token");
