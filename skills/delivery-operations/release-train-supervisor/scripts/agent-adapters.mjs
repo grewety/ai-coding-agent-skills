@@ -94,15 +94,34 @@ export function internalEnvironment(root) {
   return { ...Object.fromEntries(values), RECORDS_ROOT: root };
 }
 
-function terminate(child) {
-  if (!child.pid) return;
+function taskkill(child) {
+  execFileSync(path.join(process.env.SystemRoot, "System32", "taskkill.exe"),
+    ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, timeout: 5000, stdio: "ignore" });
+}
+
+export function cancelWindowsTree(child, failure, terminate = taskkill, probe = process.kill) {
+  try {
+    terminate(child);
+    return failure;
+  } catch {
+    // Synchronous taskkill can race exit before Node delivers the exit event.
+    try { probe(child.pid, 0); }
+    catch (error) { if (error?.code === "ESRCH") return failure; }
+    try { child.kill(); }
+    catch { /* The fallback cannot confirm tree cancellation either. */ }
+    return new Error("Unconfirmed process tree cancellation");
+  }
+}
+
+function terminate(child, failure) {
+  if (!child.pid) return failure;
   if (windows) {
-    execFileSync(path.join(process.env.SystemRoot, "System32", "taskkill.exe"),
-      ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, timeout: 5000, stdio: "ignore" });
+    return cancelWindowsTree(child, failure);
   } else {
     try { process.kill(-child.pid, "SIGKILL"); }
     catch (error) { if (error.code !== "ESRCH") throw error; }
   }
+  return failure;
 }
 
 // Only trusted bindings supply executable paths, fixed argv and extra environment.
@@ -120,7 +139,7 @@ export async function execute(file, args, { cwd, input = "", signal, timeout, en
   function stop(error) {
     if (failure) return;
     failure = error;
-    try { terminate(child); }
+    try { failure = terminate(child, error); }
     catch {
       failure = new Error("Unconfirmed process tree cancellation");
       child.kill();

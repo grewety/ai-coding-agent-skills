@@ -11,7 +11,7 @@
 
 ## Verification
 
-Run the affected suites and these gates from the linked worktree. Replace the example suite with the affected paths.
+Run these gates with affected suites in the linked worktree.
 
 ```sh
 node --test tests/documentation.test.mjs
@@ -22,9 +22,9 @@ npm run check:candidate -- --base origin/main --json
 ```
 
 Use [environment preparation](docs/environment-preparation.md) for prerequisites and [OpenSpec installation](docs/openspec-installation.md) for the approved CLI.
-Run full unsharded `npm test` locally on Windows only on explicit operator request.
+On Windows, full unsharded `npm test` requires explicit operator request.
 Follow [native verification and release checks](CONTRIBUTING.md#native-verification-and-release-checks).
-Isolate fixtures and preserve behavioral, security and aggregate coverage evidence.
+Isolate fixtures. Preserve duration parity, behavioral, security and aggregate coverage evidence.
 
 ## Always
 

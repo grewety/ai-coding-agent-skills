@@ -158,7 +158,7 @@ const windowsAnchors = [
 ];
 // Run 52264121143 measured these companions on the split Windows matrix.
 // Use their current spans for placement without changing historical replays.
-const liveWindowsSpans = new Map([
+const windowsPlacementMs = new Map([
   ["review-candidate.test.mjs", 37_800],
   ["delivery-runtime.test.mjs", 107_600],
   ["protected-finish.test.mjs", 74_600],
@@ -169,13 +169,21 @@ const liveWindowsSpans = new Map([
   ["delivery-operations-portfolio.test.mjs", 53_100],
   ["documentation.test.mjs", 26_400],
   [lowTouchSuite, 81_100],
-  // Share the two original Briefs spans (28.9s and 272.8s) across the new split.
-  ...Object.keys(briefsSplit.fixtureTotalsMs).map(name => [name, (28_900 + 272_800) / 2]),
 ]);
+
+// Charge the larger observed shard span less the previous companion budget
+// to the anchor. These residuals estimate placement, not measured file times.
+// Keep the original memberships fixed so a reshuffle cannot feed back into them.
+const observations = shardWeights.calibration.blacksmithWindowsTwelve.shards;
+for (const [index, companionMs] of [[6, 131_566], [10, 70_839], [11, 70_850]]) {
+  const peak = Math.max(...observations[index].spansMs);
+  windowsPlacementMs.set(windowsAnchors[index], peak - companionMs);
+}
 const windowsGroups = [
   ["openspec-integration.test.mjs", "protected-finish.test.mjs", "review-candidate.test.mjs"],
   [lineageSuites[0], "delivery-runtime.test.mjs"],
-  [supervisorSuites[0], "review-direct-runtime.test.mjs"],
+  [windowsEvaluation, "review-direct-runtime.test.mjs"],
+  [lowTouchSuite, "delivery-operations-portfolio.test.mjs"],
 ];
 const hotspotGroups = new Map([
   ["win32/12", [windowsAnchors, wave55Hotspots, wave48WindowsHotspots, lineageSuites, reviewSuites,
@@ -534,7 +542,7 @@ function partitionWindowsJobs(jobs, total, separate, blacksmithWeights, replay) 
 function placementDuration(name, platform, total, hostedSpans, nativeWeight) {
   if (platform !== "win32") return nativeWeight;
   if (total === 12) {
-    if (liveWindowsSpans.has(name)) return liveWindowsSpans.get(name);
+    if (windowsPlacementMs.has(name)) return windowsPlacementMs.get(name);
     // Budget the slowest fixture worker or observed Blacksmith span, whichever
     // is larger. The unsplit replay only describes files outside the split.
     const previous = splitSuites.has(name) ? 0 : blacksmithWindowsReplay52139924260.spansMs[name] ?? 0;
@@ -615,12 +623,12 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const together = colocatedGroups.get(layout) ?? [];
   if (layout === "win32/12" && windowsAnchors.every(name => filenames.includes(name))) {
-    // Runner and Evaluation took 243.3s and 233.3s under contention. Reserve
-    // their shards after placing the anchors, allowing only tiny companions.
+    // The measured tails on 1 and 8 exceed a shared slot. The settlement
+    // case responsible for the latter now runs in Supervisor on shard 4.
     const anchors = windowsAnchors.map(name => jobs.find(job => job.name === name));
     const remaining = jobs.filter(job => !windowsAnchors.includes(job.name));
     placeJobs(anchors, bins, separate, [], layout);
-    const reserved = [supervisorSuites[1], windowsEvaluation];
+    const reserved = [supervisorSuites[1], supervisorSuites[0]];
     const shared = bins.filter(bin => !reserved.includes(bin.files[0]));
     for (const name of reserved) {
       const bin = bins[windowsAnchors.indexOf(name)];

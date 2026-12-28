@@ -362,7 +362,8 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
     [supervisorRunner, candidateReview], [evaluation, deliveryRuntime],
     [briefsFiles[1], protectedFinish], [preclaim, directRuntime],
   ]);
-  for (const [file, index] of [[candidateReview, 1], [protectedFinish, 1], [deliveryRuntime, 2], [directRuntime, 3]]) {
+  for (const [file, index] of [[candidateReview, 1], [protectedFinish, 1], [deliveryRuntime, 2], [directRuntime, 7],
+    [portfolio, 9], [evaluation, 7]]) {
     equal(shardIndex(shards, file), index, file);
   }
   equal(max(fixtureShards[supervisorRunner]), 148_514);
@@ -372,19 +373,40 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
     [candidateReview, 37_800], [deliveryRuntime, 107_600], [protectedFinish, 74_600],
     [directRuntime, 124_600], [workflow, 50_200], [taskGuided, 90_800], [readOnly, 92_000],
     [portfolio, 53_100], [documentation, 26_400], [lowTouch, 81_100],
-    [briefs, 150_850], [briefsFiles[1], 150_850],
+    [briefs, 148_517], [briefsFiles[1], 114_441],
+    [testFile("delivery-operations-supervisor-runner-boundary"), 125_727],
   ]);
   const estimate = file => live.get(file) ?? Math.max(
     blacksmithWindows.weightsMs[file], ...blacksmithWindows.spansMs[file], ...(fixtureShards[file] ?? []),
     splitFiles.includes(file) ? 0 : previous[file] ?? 0,
   );
+  const observed = calibration.blacksmithWindowsTwelve;
+  deepEqual(observed.runs, ["52266799586", "52274185213"]);
+  equal(observed.runner, "blacksmith-4vcpu-windows-2025");
+  const baseline = observed.shards.map(shard => shard.files);
+  equal(createHash("sha256").update(JSON.stringify(baseline)).digest("hex"),
+    "f6803eb7a7e64e4ee1bc3367fb418ba363d156e1bdbf1ab3533c041050694414");
+  deepEqual(observed.shards.map(({ spansMs, wallSeconds }) => [...spansMs, ...wallSeconds]), [
+    [259302, 252289, 283, 280], [202442, 185867, 229, 214], [168031, 170076, 201, 198],
+    [211811, 166396, 243, 195], [207443, 176788, 239, 204], [198820, 186636, 226, 213],
+    [257293, 253261, 285, 283], [339880, 287902, 369, 310], [208091, 189083, 236, 219],
+    [141249, 156452, 170, 187], [202750, 219356, 233, 247], [182876, 185291, 215, 209],
+  ]);
+  for (const index of [6, 10, 11]) {
+    equal(sum(baseline[index].map(estimate)), max(observed.shards[index].spansMs));
+  }
+  const companions = files => files.filter(file => !splitFiles.includes(file));
+  ok(sum(companions(shards[6]).map(estimate)) < sum(companions(baseline[6]).map(estimate)));
   // A suite that consumed more than a full shared slot under contention
   // reserves that slot. Charge its companion separately, even on reserved shards.
-  const reserved = new Map([[supervisorRunner, 243_300], [evaluation, 233_300]]);
+  const reserved = new Map([
+    [supervisorRunner, max(observed.shards[0].spansMs)],
+    [supervisor, max(observed.shards[7].spansMs)], // settlement moved from evaluation
+  ]);
   const shared = shards.filter(files => !files.some(file => reserved.has(file)));
   equal(shared.length, 10);
   const slot = Math.ceil(sum(shared.flat().map(estimate)) / shared.length);
-  for (const [anchor, index] of [[supervisorRunner, 0], [evaluation, 7]]) {
+  for (const [anchor, index] of [[supervisorRunner, 0], [supervisor, 3]]) {
     const files = shards[index];
     equal(files.length, 2);
     ok(files.includes(anchor));
@@ -525,7 +547,7 @@ test("win32/6 uses split weights and replay spans for the live inventory", () =>
 // Fingerprints of the ordered assignments after the delivery operations split.
 for (const [platform, total, expected] of [
   ["win32", 6, "ae1d374b4f106674adca00fedbf39e6b0f77183edc2ebc915f58b7c13f2ad13f"],
-  ["win32", 12, "f6803eb7a7e64e4ee1bc3367fb418ba363d156e1bdbf1ab3533c041050694414"],
+  ["win32", 12, "b5b3c2467920453c1ea366022e970b71724e0d505551a9470134f581ab0c375a"],
   ["win32", 8, "cc996396801802017b77f0588a2b42e1f71795fa1b71c39a3d3f5dcf4326d3a8"],
   ["darwin", 2, "cfb2bf86ea560a46df09e8758171b67797770afd64bc606e051185205d85206e"],
   ["darwin", 4, "f3a1b32103c0e1fbf02eda52c148ae5fc21815eded0933ca963568ef27d35fba"],

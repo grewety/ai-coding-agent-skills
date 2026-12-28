@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Rebalance twelve Blacksmith Windows shards using two measured runs. Preserve the original cancellation failure when Windows reports that the child exited during taskkill. This ships in `release-train-supervisor` 1.31.16 in `delivery-operations` 1.49.23 (#1137).
+
 - Preview private `inbox/` notes before legacy `feedback/` and suppress duplicates across both directories. This ships in `release-train-supervisor` 1.31.15 in `delivery-operations` 1.49.22 (#1134).
 
 - Bound Wave-Train recovery, record model effort and verify optional framework updates before claim with rollback on failure. This ships in `release-train-supervisor` 1.31.14 in `delivery-operations` 1.49.21 (#1122).

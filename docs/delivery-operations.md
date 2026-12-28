@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.22, wiki sync
-  is 1.39.15, and Supervisor is 1.31.15. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.49.23, wiki sync
+  is 1.39.15, and Supervisor is 1.31.16. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1254,6 +1254,8 @@ missing predecessor evidence before dispatching under the same grant.
 - Keep doctor Git inspection local and report skipped GitHub authentication as a distinct status. Readiness lint groups skill directories and preserves capability overlap reporting when briefs share a category contract file.
 
 ## Bounded project pipelines
+
+If Windows taskkill fails, the Supervisor probes the child PID with signal zero. Only `ESRCH` preserves the original failure. A live child or inconclusive probe triggers a direct kill attempt and reports `Unconfirmed process tree cancellation`. Child exit alone does not establish descendant cleanup.
 
 The optional [Wave-Train runner](../skills/delivery-operations/release-train-supervisor/references/handover.md#project-pipeline-runner) uses one private project pipeline and a separately qualified host. Start with read-only dry-run and status. Reconcile any pending effect before resuming. A pipeline cannot supply grants, waive required gates or select a global template. Signed settlement follows the retrospective and relay disposition. Only an eligible fresh recommendation can start another wave.
 

@@ -18,7 +18,7 @@ Supervisor packages the [standalone evaluator](release-train-supervisor/referenc
 
 The Supervisor owns [lifecycle checks](release-train-supervisor/references/driver-safeguards.md#lifecycle-guidance) and [drift review](release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit). Hold untrusted auto actions pending a reviewed digest match or explicit operator approval. Preserve phase limits, verify both revisions and require complete retirement evidence.
 
-Optional Supervisor and wiki packages run independently and ship together in `delivery-operations`.
+Supervisor and wiki run independently and ship in `delivery-operations`. Supervisor accepts only ESRCH after failed Windows taskkill as evidence of child exit.
 
 Wiki verifies contribution evidence, trusted policy and operator proof at every admission boundary. Offline wiki-check authenticates retained approvals and revocations and reports unavailable live proof. Supervisor owns the standalone [operator command](release-train-supervisor/references/contribution-analyst.md) and reviewed planning prompt. Keep decision writes restricted to authenticated interactive operators.
 
