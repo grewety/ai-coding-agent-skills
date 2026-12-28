@@ -4,6 +4,7 @@ import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementa
 import { discoverTestFiles, estimateTestFileDuration, regularFile, runTestFiles, testChildEnvironment } from "../tests/test-shards.mjs";
 import { scriptTokens, unquote } from "./matrix-parity.mjs";
 
+import fixtureShards from "../tests/fixture-shards.json" with { type: "json" };
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // The Blacksmith layouts use runner-specific weights. Other native layouts use
@@ -24,8 +25,17 @@ export const blacksmithWindowsReplayCeilings = Object.freeze([
   Object.freeze([102_000, 195_000]),
 ]);
 const blacksmithWindowsFileDurations = new Map(Object.entries(blacksmithWindows.weightsMs));
+// The six-shard replay predates the seven-way Supervisor and two-way Briefs split.
+// Only the three affected files need their previous spans restored.
+const { windowsSixShardSplitSpansMs, supervisorSplit, briefsSplit, blacksmithWindowsReplay52139924260 } =
+  shardWeights.calibration;
+const sixShardHosted = { ...windowsSpansMs, ...windowsSixShardSplitSpansMs.windowsSpansMs };
+const sixShardWindows = { ...blacksmithWindows.spansMs, ...windowsSixShardSplitSpansMs.blacksmithWindows };
+const sixShardDurations = new Map(Object.entries(sixShardWindows).map(([name, spans]) =>
+  [name, Math.ceil(spans.toSorted((a, b) => a - b)[1] / 100) * 100]));
 const blacksmithFileDurations = new Map([
-  ["win32/6", blacksmithWindowsFileDurations],
+  ["win32/6", sixShardDurations],
+  ["win32/12", blacksmithWindowsFileDurations],
   ["darwin/2", new Map(Object.entries(blacksmithMacos.weightsMs))],
 ]);
 
@@ -103,6 +113,9 @@ const unsplitWindowsSeedGroups = windowsSeeds(false);
 const macosFourShardAnchors = new Set(["protected-finish.test.mjs", lowTouchSuite, ...reviewSuites]);
 // Place the separated pairs before assigning the remaining files by load.
 const blacksmithMacosHotspots = [
+  Object.keys(briefsSplit.fixtureTotalsMs),
+  ["delivery-operations-supervisor-runner-preclaim.test.mjs", "delivery-operations-supervisor-runner-recovery.test.mjs"],
+  ["delivery-operations-supervisor-lifecycle.test.mjs", "delivery-operations-supervisor-evaluation.test.mjs"],
   supervisorSuites,
   lineageSuites, reviewSuites,
   ["protected-finish.test.mjs", lowTouchSuite],
@@ -124,7 +137,12 @@ const macosHotspots = [
   ["review-incremental.test.mjs", "delivery-operations-briefs.test.mjs"],
   ["review-incremental.test.mjs", "delivery-runtime.test.mjs"],
 ];
+const splitSuites = new Set([...Object.keys(supervisorSplit.fixtureTotalsMs), ...Object.keys(briefsSplit.fixtureTotalsMs)]);
+const windowsAnchors = [...splitSuites, lineageSuites[0], lowTouchSuite, "openspec-integration.test.mjs"];
 const hotspotGroups = new Map([
+  ["win32/12", [windowsAnchors, wave55Hotspots, wave48WindowsHotspots, lineageSuites, reviewSuites,
+    [lowTouchSuite, "operator-workflow.test.mjs"],
+    [...blacksmithWindowsAnchors, lowTouchSuite, readonlySuite]]],
   ["win32/6", [
     supervisorSuites,
     ["delivery-operations-briefs.test.mjs", "delivery-operations-supervisor.test.mjs"],
@@ -267,9 +285,15 @@ function twoLanePeak(weights) {
   return Math.max(...lanes);
 }
 
-// Equal median weights can hide different slow runs. Choose one permitted
-// swap that minimizes the worst historical macOS shard without changing load.
-export function balanceMacosReplay([left, right], separate, together) {
+// Equal median weights can hide different slow runs. Repeat permitted
+// swaps to minimize the worst historical macOS shard without changing load.
+export function balanceMacosReplay(bins, separate, together) {
+  while (improveMacosReplay(bins, separate, together)) {
+    // Each swap strictly decreases the worst historical sum.
+  }
+}
+
+function improveMacosReplay([left, right], separate, together) {
   const { spansMs, runs, weightsMs } = blacksmithMacos;
   if (![...left.files, ...right.files].every(file => Object.hasOwn(spansMs, file))) return;
   const sums = files => runs.map((_, i) => files.reduce((total, file) => total + spansMs[file][i], 0));
@@ -300,6 +324,7 @@ export function balanceMacosReplay([left, right], separate, together) {
   if (swap) {
     const [i, j] = swap;
     [left.files[i], right.files[j]] = [right.files[j], left.files[i]];
+    return true;
   }
 }
 
@@ -327,7 +352,7 @@ function partitionWindowsJobs(jobs, total, separate, blacksmithWeights) {
   const seedNames = new Set(seeds.flat());
   const useReplaySeeds = total === 6 && [...seedNames].every(name => durations.has(name));
   if (useReplaySeeds && jobs.length === seedNames.size &&
-      jobs.every(({ name }) => blacksmithWeights.get(name) === blacksmithWindowsFileDurations.get(name))) {
+      jobs.every(({ name }) => blacksmithWeights.get(name) === sixShardDurations.get(name))) {
     return seeds.map(group => group.toSorted());
   }
   const seededShards = useReplaySeeds
@@ -356,11 +381,11 @@ function partitionWindowsJobs(jobs, total, separate, blacksmithWeights) {
 
   function scoreBlacksmithBin({ files }) {
     const hostedExcess = Math.max(...hostedWindowsSixShardCeilings.map((ceiling, wave) => {
-      const weights = replayWeights(files, windowsSpansMs, wave, hostedWindowsFileDurations);
+      const weights = replayWeights(files, sixShardHosted, wave, hostedWindowsFileDurations);
       return replayExcess(weights, ceiling);
     }));
     const live = blacksmithWindows.runs.map((_, wave) =>
-      replayWeights(files, blacksmithWindows.spansMs, wave, blacksmithWeights));
+      replayWeights(files, sixShardWindows, wave, blacksmithWeights));
     const liveExcess = Math.max(...live.map((weights, wave) => replayExcess(weights, blacksmithWindowsReplayCeilings[wave])));
     const medians = files.map(name => blacksmithWeights.get(name) ?? estimateShardFileDuration(name, "win32", 6));
     const medianPeakExcess = Math.max(0, twoLanePeak(medians) - 90_000);
@@ -469,11 +494,20 @@ function partitionWindowsJobs(jobs, total, separate, blacksmithWeights) {
 }
 
 function placementDuration(name, platform, total, nativeWeight) {
-  if (platform !== "win32" || total !== 6) return nativeWeight;
+  if (platform !== "win32") return nativeWeight;
+  if (total === 12) {
+    // Budget the slowest fixture worker or observed Blacksmith span, whichever
+    // is larger. The unsplit replay only describes files outside the split.
+    const previous = splitSuites.has(name) ? 0 : blacksmithWindowsReplay52139924260.spansMs[name] ?? 0;
+    return Math.max(nativeWeight, previous, ...(fixtureShards[name] ?? []), ...(blacksmithWindows.spansMs[name] ?? []));
+  }
+  if (total !== 6) return nativeWeight;
   // Hosted spans are roughly twice as long. Blend comparable weights for the
   // initial placement, then evaluate the original spans during replay.
-  const hostedWeight = jobFileDurations.get(platform).get(name);
-  return hostedWeight === undefined ? nativeWeight : Math.round(0.56 * hostedWeight + 0.9 * nativeWeight);
+  const weightedSum = sixShardHosted[name]?.reduce((sum, span, i) => sum + (i + 1) * span, 0);
+  if (weightedSum === undefined) return nativeWeight;
+  const hostedWeight = Math.ceil(weightedSum / 600) * 100;
+  return Math.round(0.56 * hostedWeight + 0.9 * nativeWeight);
 }
 
 function mergeBlacksmithWindowsWeights(overrides) {
@@ -481,7 +515,7 @@ function mergeBlacksmithWindowsWeights(overrides) {
   if (typeof overrides === "string" || typeof overrides?.[Symbol.iterator] !== "function") {
     throw new TypeError(entryError);
   }
-  const weights = new Map(blacksmithWindowsFileDurations);
+  const weights = new Map(sixShardDurations);
   for (const entry of overrides) {
     if (!Array.isArray(entry) || entry.length !== 2) {
       throw new TypeError(entryError);
@@ -512,7 +546,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   }
   const layout = `${platform}/${total}`;
   const blacksmithWeights = blacksmithWindowsWeights === undefined
-    ? blacksmithWindowsFileDurations
+    ? sixShardDurations
     : mergeBlacksmithWindowsWeights(blacksmithWindowsWeights);
   const jobs = [...filenames].sort().map(name => ({
     name,
@@ -522,6 +556,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   // Stable sorting breaks equal-duration ties by filename. The least-loaded
   // search prefers an empty shard on equal loads, then breaks ties by index.
   const priority = name => {
+    if (layout === "win32/12") return Number(windowsAnchors.includes(name));
     if (layout === "win32/6") return Number(blacksmithWindowsAnchors.includes(name));
     // Place the common anchor before its two neighbors on the two-shard layout.
     if (layout === "darwin/2") return name === supervisorSuites[0] ? 2 : Number(blacksmithMacosAnchors.has(name));
@@ -536,7 +571,18 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   if (layout === "win32/6" || layout === "win32/8") return partitionWindowsJobs(jobs, total, separate, blacksmithWeights);
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const together = colocatedGroups.get(layout) ?? [];
-  placeJobs(jobs, bins, separate, together, layout);
+  if (layout === "win32/12" && jobs.length > total && filenames.includes(supervisorSuites[1])) {
+    // Limit the longest indivisible fixture to one companion near the mean load.
+    const critical = jobs.find(job => job.name === supervisorSuites[1]);
+    const target = jobs.reduce((sum, job) => sum + job.duration, 0) / total - critical.duration;
+    const companions = jobs.filter(job => !windowsAnchors.includes(job.name));
+    const companion = companions.sort((a, b) => Math.abs(a.duration - target) - Math.abs(b.duration - target))[0];
+    const remaining = jobs.filter(job => job !== critical && job !== companion);
+    bins[0].files.push(critical.name, companion.name);
+    placeJobs(remaining, bins.slice(1), separate, together, layout);
+  } else {
+    placeJobs(jobs, bins, separate, together, layout);
+  }
   if (layout === "darwin/2") balanceMacosReplay(bins, separate, together);
   return bins.map(bin => bin.files.sort());
 }

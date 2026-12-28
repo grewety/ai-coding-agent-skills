@@ -101,7 +101,7 @@ export function createMatrixParity({ exists, read, parseYaml }) {
     const managed = [
       ["blacksmith-4vcpu-ubuntu-2404", 1],
       ["blacksmith-6vcpu-macos-latest", 2],
-      ["blacksmith-4vcpu-windows-2025", 6],
+      ["blacksmith-4vcpu-windows-2025", 12],
     ].flatMap(([os, total_shards]) => Array.from({ length: total_shards }, (_, index) => {
       const shard = index + 1;
       const label = total_shards === 1 ? os : `${os} (${shard}/${total_shards})`;

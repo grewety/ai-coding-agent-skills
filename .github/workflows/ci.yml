@@ -57,12 +57,18 @@ jobs:
             - { os: blacksmith-4vcpu-ubuntu-2404, shard: 1, total_shards: 1, label: "blacksmith-4vcpu-ubuntu-2404" }
             - { os: blacksmith-6vcpu-macos-latest, shard: 1, total_shards: 2, label: "blacksmith-6vcpu-macos-latest (1/2)" }
             - { os: blacksmith-6vcpu-macos-latest, shard: 2, total_shards: 2, label: "blacksmith-6vcpu-macos-latest (2/2)" }
-            - { os: blacksmith-4vcpu-windows-2025, shard: 1, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (1/6)" }
-            - { os: blacksmith-4vcpu-windows-2025, shard: 2, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (2/6)" }
-            - { os: blacksmith-4vcpu-windows-2025, shard: 3, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (3/6)" }
-            - { os: blacksmith-4vcpu-windows-2025, shard: 4, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (4/6)" }
-            - { os: blacksmith-4vcpu-windows-2025, shard: 5, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (5/6)" }
-            - { os: blacksmith-4vcpu-windows-2025, shard: 6, total_shards: 6, label: "blacksmith-4vcpu-windows-2025 (6/6)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 1, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (1/12)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 2, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (2/12)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 3, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (3/12)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 4, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (4/12)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 5, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (5/12)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 6, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (6/12)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 7, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (7/12)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 8, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (8/12)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 9, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (9/12)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 10, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (10/12)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 11, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (11/12)" }
+            - { os: blacksmith-4vcpu-windows-2025, shard: 12, total_shards: 12, label: "blacksmith-4vcpu-windows-2025 (12/12)" }
         shell: bash
         run: |
           node <<'NODE'

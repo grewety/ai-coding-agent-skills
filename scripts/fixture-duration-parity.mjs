@@ -10,10 +10,17 @@ const runnerFile = "tests/test-shards.mjs";
 const expectedWorkerCounts = new Map([
   ["operator-workflow.test.mjs", 4],
   ["review-incremental.test.mjs", 3],
+  ["delivery-operations-briefs-intake.test.mjs", 4],
   ["delivery-operations-briefs.test.mjs", 4],
   ["delivery-operations-env-probe.test.mjs", 4],
   ["delivery-operations-portfolio.test.mjs", 4],
+  ["delivery-operations-supervisor-evaluation.test.mjs", 4],
+  ["delivery-operations-supervisor-lifecycle.test.mjs", 4],
+  ["delivery-operations-supervisor-runner-boundary.test.mjs", 4],
+  ["delivery-operations-supervisor-runner-preclaim.test.mjs", 4],
+  ["delivery-operations-supervisor-runner-recovery.test.mjs", 4],
   ["delivery-operations-supervisor-runner.test.mjs", 4],
+  ["delivery-operations-supervisor.test.mjs", 4],
   ["delivery-operations.test.mjs", 4],
   ["protected-finish.test.mjs", 4],
   ["item55-pr-fix-lineage-goal-first.test.mjs", 4],
@@ -26,7 +33,6 @@ const legacySuites = new Set([
   "implementer-runtime.test.mjs",
   "review-direct-receipts.test.mjs",
   "review-direct-runtime.test.mjs",
-  "delivery-operations-supervisor.test.mjs",
 ]);
 
 function readManifest(repo, file, read) {

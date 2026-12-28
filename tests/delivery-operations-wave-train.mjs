@@ -4,9 +4,8 @@ import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promis
 import { syncBuiltinESMExports } from "node:module";
 import { generateKeyPairSync, sign } from "node:crypto";
 import path from "node:path";
-import nodeTest from "node:test";
 import { fileURLToPath } from "node:url";
-import { testChildEnvironment } from "./test-shards.mjs";
+import { fixtureTest as test, testChildEnvironment } from "./test-shards.mjs";
 import {
   boot, commitFixture, date, digest, emptyRecap, exampleId, exists, retainRecap, gitIn, loadWiki, markdown, note, privateFixtureDirectory,
   read, registerProject, removeScratch, repoPair, run, scratch, skills, snapshotFiles, write,
@@ -280,7 +279,7 @@ export async function testCoreRotation(t, loadWiki) {
   });
 }
 
-export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommendedIds, blockersFor }) {
+export function testWaveReadiness({ loadWiki, waveFixture, recommendedIds, blockersFor }) {
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
     for (const checkout of ["shared", "dedicated"]) {
       await t.test(checkout + " pointer permits only verified store metadata", async child => {
@@ -524,7 +523,9 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.throws(() => invoke("brief-claim", "acquire", "--project", "alpha", "--change-id", first),
       error => /openspec-minimum/.test(error.stderr));
   });
+}
 
+export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersFor }) {
   test("runtime upgrade recognizes both previous wave inventories and rejects unowned modules", async (t) => {
     const root = await scratch(t);
     gitIn(root, "init", "-q");
@@ -982,8 +983,6 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.ok(rules().includes("appdata-path"));
     assert.ok(rules().includes("win-users-path"));
   });
-
-  testWaveTrainLifecycle(test, loadWiki);
 }
 
 function runnerTools(loadWiki) {
@@ -1159,8 +1158,17 @@ function runnerTools(loadWiki) {
   return { loadTrain, load, runnerFixture };
 }
 
-export function testRunnerAdmissionAndRecovery(test) {
-  const { load, runnerFixture } = runnerTools(loadWiki);
+// Keep each mode's own test context and cleanup while scheduling related modes together.
+function runnerCases(label, groups, run) {
+  for (const modes of groups) {
+    test("runner: " + label + " " + modes.join(", "), async t => {
+      for (const mode of modes) await t.test(label + " " + mode, child => run(child, mode));
+    });
+  }
+}
+
+export function testRunnerExit() {
+  const { load } = runnerTools(loadWiki);
   test("runner: fast exits report child status even with unread stdin", async t => {
     const { execute, adapter, SecretInPatch, authorityFailure } = await load("agent-adapters");
     await t.test("only an unstarted readiness timeout is a stall", async () => {
@@ -1185,11 +1193,12 @@ export function testRunnerAdmissionAndRecovery(test) {
       await assert.rejects(run(input, 7), { exitCode: 7 });
     }
   });
+}
 
-  test("deterministic runner cancels, resumes, relays and settles", async t => {
-    const { progress, host, uninterrupted, live, pipeline, vault, incoming, root, grant, save, reviews } =
-      await runnerFixture(t);
-    const { runTrain, observe, status } = await load("wave-train-runner");
+export function testRunnerPipeline() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  test("runner: pipeline schema compiles and previews dry-run status", async t => {
+    const { pipeline, root, grant, save } = await runnerFixture(t);
     const { compilePipeline } = await load("pipeline-schema");
     assert.deepEqual(compilePipeline(pipeline), pipeline);
     for (const [edit, reason] of [[{ readOnly: false }, /Invalid pipeline/],
@@ -1221,6 +1230,13 @@ export function testRunnerAdmissionAndRecovery(test) {
     assert.equal(preview("dry-run").pipeline_sha256, digest(JSON.stringify(pipeline) + "\n"));
     assert.equal(preview("status").stage, "idle");
     assert.deepEqual((await readdir(root)).sort(), ["grant.json", "pipeline.json"]);
+  });
+}
+
+export function testRunnerAdapterFrames() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  test("runner: adapters parse stream frames, scrub secrets and paths, and pin CLI args", async t => {
+    const { vault, root, save } = await runnerFixture(t);
     const { agyResult, adapter, scrub, checkDiff } = await load("agent-adapters");
     const frame = { event: "init", conversation_id: "one", init: { cwd: vault, permission_mode: "strict", model: "gemini-4-neon" } };
     const delta = { event: "step_update", step_update: { conversation_id: "one", step_type: "agent_response",
@@ -1306,6 +1322,16 @@ export function testRunnerAdmissionAndRecovery(test) {
     assert.deepEqual(argsSeen.agy, ["--mode", "plan", "--disable-slash-commands", "--settings", settings,
       "--input-format", "stream-json", "--output-format", "stream-json", "--continue=false", "--conversation=",
       "--model", "gemini-4-neon", "--effort", "high"]);
+  });
+}
+
+export function testRunnerCancellation() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  test("runner: codex and shell adapters cancel process trees cleanly", async t => {
+    const { vault, root } = await runnerFixture(t);
+    const { adapter } = await load("agent-adapters");
+    const gate = { qualified: true, readOnly: true, isolated: true, file: process.execPath, argv: ["--version"] };
+    const requestGate = { schema: "gate", readOnly: true, cwd: vault, timeout: 5000 };
     for (const mode of ["pause", "timeout", "replacement", "error", "retire", "finished", "invalid"]) {
       const pause = new AbortController();
       let terminal, killed = 0, cleanupReads = 0;
@@ -1368,6 +1394,17 @@ export function testRunnerAdmissionAndRecovery(test) {
     };
     for (let i = 0; i < 100 && pids.some(alive); i++) await delay(20);
     assert.ok(pids.every(pid => !alive(pid)), "Gate tree must exit before the next round");
+  });
+}
+
+export function testRunnerSettlement() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  test("deterministic runner cancels, resumes, relays and settles", async t => {
+    const { progress, host, uninterrupted, live, pipeline, incoming, root, grant, save, reviews } =
+      await runnerFixture(t);
+    const { runTrain, observe, status } = await load("wave-train-runner");
+    save("grant.json", grant);
+    save("pipeline.json", pipeline);
     const request = { operation: "claim-wave", nonce: "probe" };
     for (const reply of [undefined, { ...live(request), observed_at: 1 }, { ...live(request), nonce: "stale" },
       { ...live(request), security_finding: undefined }, { ...live(request), run_state: "parked" }]) {
@@ -1421,7 +1458,10 @@ export function testRunnerAdmissionAndRecovery(test) {
     assert.equal(progress.submissions, 2);
     assert.equal(JSON.parse(await read(continuous, "continuous-wave-2/recap.json")).framework_relay_status, "held");
   });
+}
 
+export function testTrustedAdmission() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
   test("runner: trusted admission receives only the approved config locations and denies missing evidence", async t => {
     const { scenario, host } = await runnerFixture(t);
     const { execute } = await load("agent-adapters");
@@ -1458,22 +1498,11 @@ export function testRunnerAdmissionAndRecovery(test) {
     assert.equal(checked, true);
     assert.equal(await exists(folder + ".claim.json"), false);
   });
+}
 
-  // Keep each mode's own test context and cleanup while scheduling related modes together.
-  function runnerCases(label, groups, run) {
-    for (const modes of groups) {
-      test("runner: " + label + " " + modes.join(", "), async t => {
-        for (const mode of modes) await t.test(label + " " + mode, child => run(child, mode));
-      });
-    }
-  }
-
-  runnerCases("before claim", [
-    ["apply", "rollback"],
-    ["unknown", "offline"],
-    ["dirty", "locked"],
-    ["malformed", "race"],
-  ], async (t, mode) => {
+export function testBeforeClaim(groups) {
+  const { runnerFixture } = runnerTools(loadWiki);
+  runnerCases("before claim", groups, async (t, mode) => {
     const { scenario, pipeline, live, incoming, vault } = await runnerFixture(t);
     const { site, runSite, readState, folder } = await scenario("update-" + mode, { ...pipeline, update_policy: "auto" });
     site.hubBus = vault;
@@ -1539,7 +1568,10 @@ export function testRunnerAdmissionAndRecovery(test) {
       assert.match(await read(folder, "relay.json"), /framework-update-failed/);
     } else assert.deepEqual(events, ["claim"]);
   });
+}
 
+export function testPreclaimRecovery() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
   test("runner: preclaim recovery, lease, writer and challenge identity", async t => {
     const { scenario, progress, host, live, pipeline, vault } = await runnerFixture(t);
     const { directory, folder, site, runSite } = await scenario("preclaim");
@@ -1580,11 +1612,11 @@ export function testRunnerAdmissionAndRecovery(test) {
     await assert.rejects(linked.runSite(), /Unverified workspace/);
     assert.equal(await exists(linked.folder + ".claim.json"), false);
   });
+}
 
-  runnerCases("review rejection survives", [
-    ["nonzero", "stdout-only"],
-    ["oversized", "agy-protocol"],
-  ], async (t, mode) => {
+export function testReviewRejection(groups) {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  runnerCases("review rejection survives", groups, async (t, mode) => {
     const { adapter, execute } = await load("agent-adapters");
     const { scenario, host } = await runnerFixture(t);
     const { site, runSite, readState, folder } = await scenario("rejection-" + mode);
@@ -1614,7 +1646,10 @@ export function testRunnerAdmissionAndRecovery(test) {
     assert.equal(state.triageAttempts, undefined);
     assert.equal(state.recap_disposition, "complete");
   });
+}
 
+export function testParallelFailure() {
+  const { runnerFixture } = runnerTools(loadWiki);
   test("runner: parallel failure replay retains the recorded failing peer and digest", async t => {
     const { scenario, host, live } = await runnerFixture(t);
     const { site, runSite, readState, folder } = await scenario("parallel-resume");
@@ -1674,7 +1709,10 @@ export function testRunnerAdmissionAndRecovery(test) {
     assert.deepEqual(diagnoses, ["primary"]);
     assert.equal(calls, 2);
   });
+}
 
+export function testTerminalBoundary() {
+  const { runnerFixture } = runnerTools(loadWiki);
   runnerCases("terminal boundary", [
     ["reject", "reject-repair"],
     ["double-stall", "recap"],
@@ -1745,12 +1783,11 @@ export function testRunnerAdmissionAndRecovery(test) {
     assert.equal(reconciled, 1);
     assert.equal(calls, 1);
   });
+}
 
-  runnerCases("bounded recovery", [
-    ["recover", "exhaust"],
-    ["stop", "forbidden"],
-    ["repeat", "stall"],
-  ], async (t, mode) => {
+export function testBoundedRecovery(groups) {
+  const { runnerFixture } = runnerTools(loadWiki);
+  runnerCases("bounded recovery", groups, async (t, mode) => {
     const { scenario, pipeline, host, live, incoming } = await runnerFixture(t);
     const driver = pipeline.stages[1].steps[0];
     driver.timeout = 1500000;
@@ -1837,7 +1874,10 @@ export function testRunnerAdmissionAndRecovery(test) {
       assert.ok(state.friction.some(entry => entry.outcome === "recovered"));
     }
   });
+}
 
+export function testCredentialLiterals() {
+  const { runnerFixture } = runnerTools(loadWiki);
   test("runner: credential literals hold the sealed patch before dispatch", async t => {
     const { scenario } = await runnerFixture(t);
     const { site, runSite, readState } = await scenario("credential");
@@ -1848,8 +1888,8 @@ export function testRunnerAdmissionAndRecovery(test) {
   });
 }
 
-function testWaveTrainLifecycle(test, loadWiki) {
-  const { loadTrain, load, runnerFixture } = runnerTools(loadWiki);
+export function testTerminalEvidence() {
+  const { runnerFixture } = runnerTools(loadWiki);
   for (const mode of ["exhaustion", "gate", "driver", "repair", "lost", "uncertain"]) {
     test("runner: terminal evidence for " + mode, async t => {
       const { scenario, host, uninterrupted, live, pipeline } = await runnerFixture(t);
@@ -1906,6 +1946,10 @@ function testWaveTrainLifecycle(test, loadWiki) {
       assert.equal(JSON.parse(await readFile(folder + ".settled.json")).recap_sha256, digest(await read(folder, "recap.json")));
     });
   }
+}
+
+export function testClaimExtension() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
   for (const initial of [false, true]) {
     test("runner: extension between claim and close, prior pin " + initial, async t => {
       const { scenario, progress, live } = await runnerFixture(t);
@@ -1938,7 +1982,10 @@ function testWaveTrainLifecycle(test, loadWiki) {
       assert.equal(pin.count, initial ? 2 : 1);
     });
   }
+}
 
+export function testTerminalRecap() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
   test("runner: terminal recap waits for parallel peers and marks only absent external inputs", async t => {
     const { host, pipeline, answers, change, step, root, grant } = await runnerFixture(t);
     // The public schema allows one recap step. Exercise scheduling directly with a synthetic group.
@@ -2008,7 +2055,10 @@ function testWaveTrainLifecycle(test, loadWiki) {
       assert.doesNotMatch(prompt, /Previous rejection/);
     }
   });
+}
 
+export function testRejectionDrains() {
+  const { runnerFixture } = runnerTools(loadWiki);
   for (const mode of ["abort-error", "nonzero"]) {
     test("runner: required rejection drains " + mode + " gate and always runs after hook", async t => {
       const { scenario, progress, host, uninterrupted, pipeline } = await runnerFixture(t);
@@ -2041,7 +2091,10 @@ function testWaveTrainLifecycle(test, loadWiki) {
       assert.deepEqual(hooks, ["prepare", "cleanup", "prepare", "cleanup"]);
     });
   }
+}
 
+export function testIntegrationDeadline() {
+  const { runnerFixture } = runnerTools(loadWiki);
   test("runner: CI outlasts twenty polls, resumes its original deadline and records partial relay", async t => {
     const { scenario, host, live, incoming, answers, pipeline } = await runnerFixture(t);
     const { site, runSite, folder, readState } = await scenario("slow-ci", { ...pipeline, integration_timeout_ms: 300000 });
@@ -2104,7 +2157,10 @@ function testWaveTrainLifecycle(test, loadWiki) {
     assert.deepEqual([...fixes], [2]);
     assert.equal(polls, 2);
   });
+}
 
+export function testWebhookGrace() {
+  const { runnerFixture } = runnerTools(loadWiki);
   test("runner: webhook grace is bounded by the CI deadline and stays expired on resume", async t => {
     const { scenario, host, pipeline } = await runnerFixture(t);
     const { site, runSite, readState, folder } = await scenario("missing-webhook",
@@ -2122,7 +2178,10 @@ function testWaveTrainLifecycle(test, loadWiki) {
     await assert.rejects(runSite(), /Missing CI webhook/);
     assert.equal((await readState()).stage, "INTEGRATE");
   });
+}
 
+export function testCorrectionRounds() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
   for (const rounds of [1, 2]) {
     test("runner: external correction with " + rounds + " allowed rounds", async t => {
       const { scenario, host, live, pipeline } = await runnerFixture(t);
@@ -2170,7 +2229,10 @@ function testWaveTrainLifecycle(test, loadWiki) {
       assert.deepEqual(lanes, rounds === 1 ? ["now"] : ["now", "now", "contributed"]);
     });
   }
+}
 
+export function testEffectReconciliation() {
+  const { runnerFixture } = runnerTools(loadWiki);
   test("runner: every effect reconciles pre-call, lost acknowledgement and unknown outcomes exactly once", async t => {
     const { scenario, progress, pipeline, incoming } = await runnerFixture(t);
     const graph = structuredClone(pipeline);
@@ -2231,7 +2293,10 @@ function testWaveTrainLifecycle(test, loadWiki) {
     assert.equal((await readdir(directory)).filter(x => x.endsWith(".claim.json")).length, 1);
     assert.equal(JSON.parse(await readFile(folder + ".settled.json")).recap_sha256, digest(await read(folder, "recap.json")));
   });
+}
 
+export function testWaveTrainLifecycle(loadWiki) {
+  const { loadTrain } = runnerTools(loadWiki);
   async function lifecycleProcesses(t) {
     const { spawn } = await import("node:child_process");
     const { createInterface } = await import("node:readline");

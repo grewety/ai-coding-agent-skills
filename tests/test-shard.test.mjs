@@ -28,6 +28,16 @@ const testSuffix = ".test.mjs";
 const testFile = name => name + testSuffix;
 const testFiles = (...names) => names.map(testFile);
 const inventory = readdirSync(testUrl(".")).filter(name => name.endsWith(testSuffix)).sort();
+const { calibration } = shardWeights;
+const { blacksmithMacos, blacksmithWindows, windowsSixShardSplitSpansMs } = calibration;
+const supervisorFiles = Object.keys(calibration.supervisorSplit.fixtureTotalsMs);
+const briefsFiles = Object.keys(calibration.briefsSplit.fixtureTotalsMs);
+const splitFiles = [...supervisorFiles, ...briefsFiles];
+const historicalWindows = inventory.filter(file =>
+  !splitFiles.includes(file) || Object.hasOwn(windowsSixShardSplitSpansMs.blacksmithWindows, file));
+const sixShardSpans = { ...blacksmithWindows.spansMs, ...windowsSixShardSplitSpansMs.blacksmithWindows };
+const sixShardHosted = { ...calibration.windowsSpansMs, ...windowsSixShardSplitSpansMs.windowsSpansMs };
+const inventoryFor = (total, platform) => platform === "win32" && total === 6 ? historicalWindows : inventory;
 const timingPrefix = "TEST_SHARD_TIMINGS_MS ";
 
 test("candidate identifies missing and stale calibrated suites per platform", async t => {
@@ -84,7 +94,7 @@ function assertRejectedInputs(error, inputs) {
 }
 
 function shardsFor(total, platform, options) {
-  return partitionTestFiles(inventory, total, platform, options);
+  return partitionTestFiles(inventoryFor(total, platform), total, platform, options);
 }
 
 function windowsLayout(weights) {
@@ -94,7 +104,7 @@ function windowsLayout(weights) {
 function assertBlacksmithLayout(total, platform, cohorts, maxLoadRatio, wallLimit) {
   const shards = shardsFor(total, platform);
   equal(shards.length, total);
-  equal(shards.flat().length, 78);
+  equal(shards.flat().length, platform === "win32" ? 78 : 84);
   assertInventory(shards, total, platform);
   assertCohortsSeparated(shards, cohorts);
   assertShardBalance(shards, platform, maxLoadRatio, wallLimit, 0);
@@ -102,8 +112,9 @@ function assertBlacksmithLayout(total, platform, cohorts, maxLoadRatio, wallLimi
 }
 
 function assertInventory(shards, total, platform) {
-  deepEqual(shards, partitionTestFiles(inventory.toReversed(), total, platform));
-  deepEqual(shards.flat().sort(), inventory, platform);
+  const files = inventoryFor(total, platform);
+  deepEqual(shards, partitionTestFiles(files.toReversed(), total, platform));
+  deepEqual(shards.flat().sort(), files, platform);
 }
 
 function estimatedDuration(platform, total) {
@@ -192,7 +203,7 @@ for (const total of [1, 2, 3, 4, 6, 8]) {
   test(`partitioning into ${total} shard(s) balances Windows and macOS duration estimates`, () => {
     for (const platform of ["win32", "darwin"]) {
       const duration = estimatedDuration(platform, total);
-      const weights = inventory.map(duration);
+      const weights = inventoryFor(total, platform).map(duration);
       const lowerBound = Math.max(sum(weights) / total, max(weights));
       const loads = shardsFor(total, platform).map(files => sum(files.map(duration)));
       ok(max(loads) <= 1.15 * lowerBound, `${platform} estimated loads: ${loads.join(", ")}`);
@@ -222,7 +233,7 @@ const [finishCredits, retention, openspecDelivery] = testFiles(
   "item55-finish-credits", "evidence-retention", "openspec-delivery",
 );
 const [envProbe, portfolio] = testFiles("delivery-operations-env-probe", "delivery-operations-portfolio");
-const calibratedSuites = [supervisorRunner, operations, envProbe, portfolio, protectedFinish, ...lineage, readOnly];
+const calibratedSuites = [...splitFiles, operations, envProbe, portfolio, protectedFinish, ...lineage, readOnly];
 const wave55Hotspots = [operations, supervisor, candidateReview, readOnly];
 const wave48WindowsHotspots = [workflow, incremental, readOnly, taskGuided];
 const hotspotNeighbors = {
@@ -332,11 +343,32 @@ test("macOS replay respects separation and colocation on both sides of an improv
 
 test("the two-shard Blacksmith macOS layout covers the full inventory and keeps hotspot pairs apart", () => {
   assertBlacksmithLayout(2, "darwin", [
-    lineage, directReview, [protectedFinish, lowTouch], [operations, supervisor],
+    lineage, directReview, [protectedFinish, lowTouch], [operations, supervisor], briefsFiles,
   ], 1.005, 125_000);
 });
 
-test("six Blacksmith Windows shards cover the full inventory and keep hotspot cohorts apart", () => {
+test("twelve Blacksmith Windows shards separate split suites and bound projected work", () => {
+  const shards = shardsFor(12, "win32");
+  equal(inventory.length, 84);
+  equal(shards.length, 12);
+  assertInventory(shards, 12, "win32");
+  assertCohortsSeparated(shards, [
+    [...splitFiles, goalFirst, lowTouch, integration], lineage, directReview, wave55Hotspots, wave48WindowsHotspots,
+    [lowTouch, workflow], [protectedFinish, deliveryRuntime, lowTouch, readOnly],
+  ]);
+  const runnerShard = shards[shardIndex(shards, supervisorRunner)];
+  equal(runnerShard.length, 2);
+  equal(max(fixtureShards[supervisorRunner]), 148_514);
+  const previous = calibration.blacksmithWindowsReplay52139924260.spansMs;
+  const loads = shards.map(files => sum(files.map(file => Math.max(
+    blacksmithWindows.weightsMs[file], ...blacksmithWindows.spansMs[file], ...(fixtureShards[file] ?? []),
+    splitFiles.includes(file) ? 0 : previous[file] ?? 0,
+  ))));
+  ok(loads.every(ms => ms >= 180_000 && ms <= 240_000), loads.join(", "));
+  ok(max(loads) <= 1.05 * Math.min(...loads), loads.join(", "));
+});
+
+test("six Blacksmith Windows shards cover the pinned inventory and keep hotspot cohorts apart", () => {
   const finishNeighbors = [deliveryRuntime, taskGuided, "implementer-runtime.test.mjs", gates];
   const lowTouchNeighbors = [candidateReview, operations, "openspec-orchestration-core.test.mjs"];
   const shards = assertBlacksmithLayout(6, "win32", [
@@ -349,17 +381,18 @@ test("six Blacksmith Windows shards cover the full inventory and keep hotspot co
     [taskGuided, installation],
     [supervisor, finishCredits], [supervisor, candidateCheck], [goalFirst, gates],
   ], 1.03, 90_000);
-  const work = shards.map(files => sum(files.map(file => blacksmithWindows.weightsMs[file])));
+  const work = shards.map(files => sum(files.map(estimatedDuration("win32", 6))));
   ok(max(work) <= 176_800, `Median-weight summed work in ms: ${work.join(", ")}`);
 });
 
-for (const [platform, total] of [["win32", 6], ["win32", 8], ["darwin", 2], ["darwin", 4]]) {
+for (const [platform, total] of [["win32", 6], ["win32", 12], ["win32", 8], ["darwin", 2], ["darwin", 4]]) {
   test(`${platform}/${total} separates Supervisor suites in full and partial inventories`, () => {
-    for (const files of [inventory, inventory.filter(file => file !== retention)]) {
+    const full = inventoryFor(total, platform);
+    for (const files of [full, full.filter(file => file !== retention)]) {
       const shards = partitionTestFiles(files, total, platform);
       assertSeparated(shards, [supervisor, supervisorRunner]);
       deepEqual(shards.flat().sort(), files);
-      if (files === inventory && platform === "win32" && total === 6) {
+      if (files === full && platform === "win32" && total === 6) {
         // The Supervisor job-overhead replays use these zero-based positions.
         equal(shardIndex(shards, supervisor), 2);
         equal(shardIndex(shards, supervisorRunner), 4);
@@ -382,7 +415,7 @@ test("Blacksmith Windows bounds the six shard sums and spread on run 52139924260
 });
 
 test("Blacksmith Windows separates briefs and supervisor without the full seed inventory", () => {
-  const files = inventory.filter(file => file !== retention);
+  const files = historicalWindows.filter(file => file !== retention);
   const shards = partitionTestFiles(files, 6, "win32");
   assertSeparated(shards, [briefs, supervisor]);
   deepEqual(shards.flat().sort(), files);
@@ -426,7 +459,8 @@ test("Blacksmith Windows pins suite placements and caps load on shards 4 and 6",
 
 test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights change the layout", () => {
   const { weightsMs } = blacksmithWindows;
-  const originalWeights = new Map(Object.entries(weightsMs));
+  const liveWeights = structuredClone(weightsMs);
+  const originalWeights = new Map(historicalWindows.map(file => [file, shardDuration(file, "win32", 6)]));
   const baseline = windowsLayout();
   for (const [file, delta] of [
     [records, -250],
@@ -442,19 +476,21 @@ test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights 
     const context = `Changing ${file} by ${delta} ms`;
     notDeepEqual(shards, baseline, `${context} should change the layout`);
     assertSeparated(shards, [briefs, supervisor]);
-    deepEqual(shards.flat().sort(), inventory, `${context} should preserve coverage`);
+    deepEqual(shards.flat().sort(), historicalWindows, `${context} should preserve coverage`);
     ok(shards[4].includes(shardSuite), `${context} moved the scheduling suite`);
   }
-  deepEqual(weightsMs, Object.fromEntries(originalWeights));
+  deepEqual(weightsMs, liveWeights);
+  for (const [file, weight] of originalWeights) equal(shardDuration(file, "win32", 6), weight);
   deepEqual(windowsLayout(), baseline);
 });
 
 // Fingerprints of the ordered assignments after the delivery operations split.
 for (const [platform, total, expected] of [
   ["win32", 6, "ae1d374b4f106674adca00fedbf39e6b0f77183edc2ebc915f58b7c13f2ad13f"],
-  ["win32", 8, "9cab670673cccdc042f90a02c8894acfe4d5876a87d9975051ddd54307e056e0"],
-  ["darwin", 2, "da734e4c9cfd2c8b2a62cdc274ab3b288434a1b873edf5b7622853daeb19fd85"],
-  ["darwin", 4, "07dd10a6456b6787e3b38de07ac3ad1b4800964c493176095a61c07f216f37d5"],
+  ["win32", 12, "5779164b1db64bad55b1d77cc0e1f35c5411f917ae68f3ac9f511411b51060f7"],
+  ["win32", 8, "6323ee868c4ba3ae0efbb5edeb97726041c5979a985262576f8db5ae800eb035"],
+  ["darwin", 2, "88c0f071c67691eb98342a6b5366400b9fd6b208937d1ed2e40dd219e9235af0"],
+  ["darwin", 4, "61fa496bad4ad41f745742f82ca90c0406d078487fd123241400c52d05e8e292"],
 ]) {
   test(`${platform}/${total} preserves its ordered shard assignments`, () => {
     const shards = shardsFor(total, platform);
@@ -536,9 +572,7 @@ test("fixture split estimates and platform job weights have separate inventories
   }
 });
 
-const { calibration } = shardWeights;
-const { blacksmithMacos, blacksmithWindows } = calibration;
-const blacksmithLayouts = [["win32", 6], ["darwin", 2]];
+const blacksmithLayouts = [["win32", 6], ["win32", 12], ["darwin", 2]];
 const hostedRuns = ["48479797995", "48490642657", "48494840076"];
 const blacksmithWindowsRuns = ["48717129518", "48716512369", "48717735568"];
 const blacksmithMacosRuns = [...blacksmithWindowsRuns, "48720658192", "48723594760"];
@@ -563,23 +597,42 @@ test("split delivery suites preserve each original native replay span", () => {
   }
 });
 
-test("Supervisor estimates apportion each unsplit span without changing replay totals", () => {
-  const { fixtureTotalsMs, originalSpansMs } = calibration.supervisorSplit;
-  for (const file of [supervisor, supervisorRunner]) equal(fixtureTotalsMs[file], sum(fixtureShards[file]));
+function assertSplit(split, residual, count, expectedTotal, originals) {
+  const { fixtureTotalsMs, originalSpansMs } = split;
+  const files = Object.keys(fixtureTotalsMs);
+  equal(files.length, count);
+  ok(files.includes(residual));
+  for (const file of files) equal(fixtureTotalsMs[file], sum(fixtureShards[file]));
   const total = sum(Object.values(fixtureTotalsMs));
-  equal(total, 2_730_057);
-  for (const [key, spans, original] of [
-    ["windowsSpansMs", hosted.win32, [136766, 169244, 149045]],
-    ["macosSpansMs", hosted.darwin, [30644, 54286, 23565]],
-    ["blacksmithWindows", blacksmithWindows.spansMs, [77315, 70069, 74153]],
-    ["blacksmithMacos", blacksmithMacos.spansMs, [11074, 10144, 10403, 12594, 12516]],
-  ]) {
-    deepEqual(originalSpansMs[key], original);
-    for (const [index, duration] of original.entries()) {
-      equal(spans[supervisor][index] + spans[supervisorRunner][index], duration);
-      equal(spans[supervisorRunner][index], Math.round(duration * fixtureTotalsMs[supervisorRunner] / total));
+  equal(total, expectedTotal);
+  const tables = {
+    windowsSpansMs: hosted.win32, macosSpansMs: hosted.darwin,
+    blacksmithWindows: blacksmithWindows.spansMs, blacksmithMacos: blacksmithMacos.spansMs,
+  };
+  deepEqual(originalSpansMs, originals);
+  for (const [key, spans] of Object.entries(tables)) {
+    for (const [index, duration] of originals[key].entries()) {
+      equal(sum(files.map(file => spans[file][index])), duration);
+      for (const file of files.filter(file => file !== residual)) {
+        equal(spans[file][index], Math.round(duration * fixtureTotalsMs[file] / total));
+      }
     }
   }
+}
+
+test("Supervisor and Briefs estimates apportion each unsplit span without changing replay totals", () => {
+  assertSplit(calibration.supervisorSplit, supervisor, 7, 2_730_057, {
+    windowsSpansMs: [136766, 169244, 149045],
+    macosSpansMs: [30644, 54286, 23565],
+    blacksmithWindows: [77315, 70069, 74153],
+    blacksmithMacos: [11074, 10144, 10403, 12594, 12516],
+  });
+  assertSplit(calibration.briefsSplit, briefs, 2, 250_043, {
+    windowsSpansMs: [129666, 77509, 116573],
+    macosSpansMs: [23431, 34262, 38879],
+    blacksmithWindows: [44299, 36748, 46144],
+    blacksmithMacos: [11300, 8793, 8908, 11584, 11262],
+  });
 });
 
 function checkedSpans(spansMs, count) {
@@ -609,7 +662,7 @@ test("both native job weight tables smooth the hosted spans for every file", () 
 });
 
 for (const [platform, liveTotal, hostedTotal, runner, calibration, expectedRuns] of [
-  ["win32", 6, 8, "blacksmith-4vcpu-windows-2025", blacksmithWindows, blacksmithWindowsRuns],
+  ["win32", 12, 8, "blacksmith-4vcpu-windows-2025", blacksmithWindows, blacksmithWindowsRuns],
   ["darwin", 2, 4, "blacksmith-6vcpu-macos-latest", blacksmithMacos, blacksmithMacosRuns],
 ]) {
   test(`${platform}/${liveTotal} uses runner-specific median weights and ${platform}/${hostedTotal} keeps hosted weights`, () => {
@@ -693,7 +746,7 @@ test("the partitioner accepts Blacksmith Windows weight maps and entry iterables
   const baseline = windowsLayout();
   const fromMap = windowsLayout(new Map(entries));
   notDeepEqual(fromMap, baseline);
-  deepEqual(fromMap.flat().sort(), inventory);
+  deepEqual(fromMap.flat().sort(), historicalWindows);
   for (const weights of [entries, entries.values()]) {
     deepEqual(windowsLayout(weights), fromMap);
   }
@@ -723,12 +776,12 @@ test("both Blacksmith macOS shards stay within the median and five historical re
   const shards = shardsFor(2, "darwin");
   // Each pair records summed work and two-lane peak in milliseconds.
   const expected = [
-    [[246_500, 123_300], [246_400, 123_200]],
-    [[258_517, 129_265], [263_895, 131_950]],
-    [[225_047, 112_536], [226_826, 113_425]],
-    [[239_061, 119_531], [235_560, 117_783]],
-    [[238_424, 119_213], [232_313, 116_157]],
-    [[277_224, 138_613], [277_251, 138_638]],
+    [[246_600, 123_300], [246_500, 123_300]],
+    [[256_186, 128_107], [266_226, 133_115]],
+    [[223_949, 111_976], [227_924, 113_974]],
+    [[237_532, 118_777], [237_089, 118_547]],
+    [[241_610, 120_820], [229_127, 114_574]],
+    [[277_238, 138_621], [277_237, 138_632]],
   ];
   // Run 48723594760 totals 554,475 ms, so one shard needs at least 277,238 ms.
   const ceilings = [[255_000, 125_000], ...Array(4).fill([270_000, 135_000]), [277_300, 139_000]];
@@ -747,10 +800,10 @@ test("both Blacksmith macOS shards stay within the median and five historical re
 });
 
 for (const [platform, total, ceilings, wave = "57–59", runs = hostedRuns, spans = hosted[platform]] of [
-  ["win32", 6, hostedWindowsSixShardCeilings],
+  ["win32", 6, hostedWindowsSixShardCeilings, "57–59", hostedRuns, sixShardHosted],
   ["win32", 8, [[195_000, 350_000], [200_000, 330_000], [180_000, 330_000]]],
   ["darwin", 4, [[145_000, 280_000], [160_000, 315_000], [150_000, 290_000]]],
-  ["win32", 6, blacksmithWindowsReplayCeilings, "71", blacksmithWindowsRuns, blacksmithWindows.spansMs],
+  ["win32", 6, blacksmithWindowsReplayCeilings, "71", blacksmithWindowsRuns, sixShardSpans],
 ]) {
   test(`${platform}/${total} stays within the Wave ${wave} replay ceilings`, () => {
     const replays = replayLoads(shardsFor(total, platform), runs, spans);
@@ -763,6 +816,35 @@ for (const [platform, total, ceilings, wave = "57–59", runs = hostedRuns, span
     }
   });
 }
+
+function spanDigest(files, spans) {
+  const entries = files.toSorted().map(file => [file, spans[file]]);
+  return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
+}
+
+test("the six-shard replay keeps its original spans and rounded medians", () => {
+  equal(spanDigest(historicalWindows, sixShardSpans),
+    "27ec8e66bf32e7b72134326501a76989acc6b5eadf1c55a2cef73efe2223ba78");
+  for (const file of historicalWindows) {
+    const median = sixShardSpans[file].toSorted((a, b) => a - b)[1];
+    equal(shardDuration(file, "win32", 6), Math.ceil(median / 100) * 100, file);
+  }
+});
+
+test("the original Wave 71 assignments retain their recorded replay ceilings", () => {
+  const { shards, originalSpansMs } = calibration.wave71WindowsReplay;
+  const files = shards.flat();
+  // Wave 71 is the calibration wave. Its original inventory at cfb521cf contained 75 files.
+  equal(shards.length, 6);
+  equal(files.length, 75);
+  equal(new Set(files).size, files.length);
+  const spans = { ...blacksmithWindows.spansMs, ...originalSpansMs };
+  equal(spanDigest(files, spans), "7190a4c5d636c3b6b9b0f60eaa33762e45ff662855773644dfa9fc8ed3898e03");
+  for (const [index, [, loads]] of replayLoads(shards, blacksmithWindowsRuns, spans).entries()) {
+    const [peak, total] = blacksmithWindowsReplayCeilings[index];
+    ok(loads.every(load => load.peak <= peak && load.sum <= total));
+  }
+});
 
 test("read-only review fixtures preserve the Wave 44 worker peak reduction", () => {
   const currentMax = max(fixtureShards[readOnly]);
@@ -786,7 +868,7 @@ test("lineage fixtures preserve the Wave 46 worker peak reductions", () => {
 
 const linuxWorkers = [[1, 1], [2, 2], [3, 2], [4, 2], [5, 4]];
 const nativeWorkers = [[8, 4], [4, 4], [3, 3]];
-for (const file of [briefs, supervisor, ...calibratedSuites]) {
+for (const file of calibratedSuites) {
   test(`${file} uses two workers on low-CPU Linux and four at native capacity`, () => {
     for (const [platform, cases] of [["linux", linuxWorkers], ["darwin", nativeWorkers], ["win32", nativeWorkers]]) {
       for (const [capacity, workers] of cases) {
@@ -796,7 +878,7 @@ for (const file of [briefs, supervisor, ...calibratedSuites]) {
   });
 }
 
-const balancedFixtureSuites = [briefs, ...calibratedSuites, lowTouch];
+const balancedFixtureSuites = [...calibratedSuites, lowTouch];
 for (const file of [workflow, incremental, ...balancedFixtureSuites]) {
   const count = file === incremental ? 3 : 4;
   test(`${file} worker estimates sum to its recorded per-test durations`, () => {
@@ -809,6 +891,12 @@ for (const file of [workflow, incremental, ...balancedFixtureSuites]) {
     equal(frames.length, 1, stdout);
     const names = JSON.parse(frames[0].slice(marker.length));
     equal(new Set(names).size, names.length, `${file} has duplicate fixture registrations`);
+    if (briefsFiles.includes(file)) {
+      equal(names.length, file === briefs ? 8 : 41);
+      equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"), file === briefs
+        ? "d776784b0edc1c43eb8574106030649ba8a10b0444ad6c7a492488334955a84f"
+        : "a91335920af26a2890724c39b20142efa2146b0b20af806c5ede6c46e708f1f8");
+    }
     if (lineage.includes(file)) equal(names.length, 7);
     if (file === readOnly) equal(names.length, 23);
     if (file === operations) equal(names.length, 30);
@@ -1166,9 +1254,10 @@ test("suite hints accept complete dynamic template specifiers and ignore interpo
 
 test("targeting helpers rejects them and identifies registered importing suites", () => {
   assertRejectedCli(["--files", "tests/delivery-operations-wave-train.mjs"],
-    /Unknown test filename: .*--files tests\/delivery-operations-portfolio\.test\.mjs,tests\/delivery-operations-supervisor-runner\.test\.mjs,tests\/delivery-operations-supervisor\.test\.mjs,tests\/delivery-operations\.test\.mjs/);
+    new RegExp("Unknown test filename: .*--files " +
+      [portfolio, ...supervisorFiles.toSorted(), operations].map(file => "tests/" + file.replaceAll(".", "\\.")).join(",")));
   assertRejectedCli(["--files", "tests/wiki-issue-intake.mjs"],
-    /Unknown test filename: .*--files tests\/delivery-operations-briefs\.test\.mjs/);
+    /Unknown test filename: .*--files tests\/delivery-operations-briefs-intake\.test\.mjs/);
 });
 
 test("the shard CLI combines repeated --file and --files options and emits JSON without execution", () => {
