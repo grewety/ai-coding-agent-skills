@@ -102,7 +102,7 @@ Follow the [Herdr launch rules](herdr.md#quiet-driver-launches) for both runtime
 
 ## Driver verification boundary
 
-Use the [two-tier verification manifest](dispatch.md#verification-before-integration) in the private implementation brief. Keep `workspace-write`. Run assigned build, lint, typecheck, unit and static checks without binding loopback TCP. If a check unexpectedly needs a listener, report it as blocked and reconcile ownership before retrying. Never request a sandbox bypass to start a server.
+Use the [two-tier verification manifest](dispatch.md#verification-before-integration) in the private implementation brief. Keep `workspace-write`. When private `$RECORDS_ROOT` lies outside the writable worktree, the Supervisor owns all writes there. Ask the Driver for worktree edits and a concise stdout summary and keep private record writes out of the brief. Run assigned build, lint, typecheck, unit and static checks without binding loopback TCP. If a check unexpectedly needs a listener, report it as blocked and reconcile ownership before retrying. Never request a sandbox bypass to start a server.
 
 Leave Playwright E2E, visual WCAG and preview smoke tests to the Supervisor on the exact clean Driver worktree HEAD alongside independent review. Hold push and merge pending all required passes. Handle bundled host failures and both review stages in one authorized pre-merge fix turn. After any revision change renew both tiers and independent review. Follow [CI attribution](dispatch.md#ci-failure-attribution) before classifying existing debt.
 

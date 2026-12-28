@@ -61,7 +61,7 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 - When the verified integrated plan parent contains this contract, use Goal-First for eligible reversible local work and Task-Guided for prescribed methods, ordered dependencies and staged authority. Apply pre-execution-review, charter-v1 and continuous-goal under the workflow. Existing frozen approvals and authority stay bound to their integrated parent.
 - Follow [identity metadata](docs/openspec-metadata.md). Bind one verified proposal-time `github_issue` before approval. Offline drafts remain pending. Preserve full names, frozen plans and post-merge receipts.
 - Follow [Direct-CLI review](docs/claude-reviewer.md). Supervisor owns `scripts/run-readonly-review.mjs --host-auth` for authorized read-only Claude host OAuth review. `review-candidate.mjs` with `budget.mode: "tokens"` still requires exact `tokenQualification` runtime digest checks.
-- Apply the [review and spend policy](docs/openspec-review-configuration.md#repository-review-and-spend-policy), [operator runbook](docs/openspec-operator-runbook.md#repository-custody-and-closeout) and [records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention). Verify exact evidence before advancement. Retain holds for unverified usage.
+- Apply the [review and spend policy](docs/openspec-review-configuration.md#repository-review-and-spend-policy), [operator runbook](docs/openspec-operator-runbook.md#repository-custody-and-closeout) and [records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention). Verify exact evidence before advancing. Hold unverified usage.
 
 ## Work Guidance
 
@@ -75,7 +75,7 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 - Follow [delivery operations](docs/delivery-operations.md#repository-custody-and-wiki-setup) for wiki intake, leases, evidence and dispatch. Verify brief custody before moves and wave selection before dispatch. Notes in `inbox/` or legacy `feedback/` grant no authority. Check [wave authority](docs/delivery-operations.md#wave-authorization-and-retrospective) and [terminal custody](docs/delivery-operations.md#supervisor-terminal-custody) before supervision. Verify [claim, recovery and update custody](docs/delivery-operations.md#bounded-project-pipelines).
 - Follow the [Supervisor retrospective](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md). Log Q1–Q7 privately. Answer all seven questions after every wave, including manual waves, and audit hosted CI timings in Q1. Retain the Friction Miner recap on every Wave-Train exit and verify it before the next claim.
 - Preview `wave-recap` without write flags. Pin shadow findings to the same clean vault HEAD. Follow the [spec drift audit](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit).
-- `wave-recap --scaffold-record` is synthetic. Replace `scope_specs: none` when capabilities change. [Wave-Train preflight](skills/delivery-operations/release-train-supervisor/references/wave-train.md#bootstrap-preflight) grants no authority.
+- `wave-recap --scaffold-record` is synthetic. Replace `scope_specs: none` when capabilities change. [Wave-Train preflight](skills/delivery-operations/release-train-supervisor/references/wave-train.md#bootstrap-preflight) checks stores and grants no authority.
 
 ## Child DOX Index
 

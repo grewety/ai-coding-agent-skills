@@ -46,6 +46,8 @@ export function validatedGrant(grant) {
       (grant.pause_file !== "wave-train.pause" && !/^pause-[a-z0-9-]{1,100}$/.test(grant.pause_file)) ||
       !Number.isSafeInteger(wallDeadline(grant)) ||
       typeof grant.auto_promote_loop_improvements !== "boolean" ||
+      (grant.store_id !== undefined && (typeof grant.store_id !== "string" ||
+        grant.store_id.length > 128 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(grant.store_id))) ||
       (grant.requirePinnedDecisionRoot !== undefined && typeof grant.requirePinnedDecisionRoot !== "boolean") ||
       (grant.decisionRecordsRoot !== undefined &&
         (typeof grant.decisionRecordsRoot !== "string" || !path.isAbsolute(grant.decisionRecordsRoot))) ||
@@ -58,6 +60,7 @@ export function validatedGrant(grant) {
     issued_at_ms: grant.issued_at_ms, expires_at_ms: grant.expires_at_ms, max_waves: grant.max_waves,
     max_wall_hours: grant.max_wall_hours, pause_file: grant.pause_file,
     auto_promote_loop_improvements: grant.auto_promote_loop_improvements,
+    ...(grant.store_id !== undefined && { store_id: grant.store_id }),
     ...(grant.recovery_public_key && {recovery_public_key: grant.recovery_public_key}),
     ...(grant.decisionRecordsRoot !== undefined && { decisionRecordsRoot: path.normalize(grant.decisionRecordsRoot) }),
     ...(grant.requirePinnedDecisionRoot !== undefined && { requirePinnedDecisionRoot: grant.requirePinnedDecisionRoot }),

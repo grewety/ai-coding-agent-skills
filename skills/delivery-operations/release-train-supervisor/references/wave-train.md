@@ -92,8 +92,10 @@ without loading vault scripts or requiring an intake configuration.
 node scripts/wave-train.mjs --preflight --project example --root "$VAULT" --records-root "$RECORDS_ROOT" --json
 ```
 
-Omit `--json` for text. Both formats show four ordered checks. Resolve each
-failure or blocked dependency and repeat. Exit zero means all four passed.
+Omit `--json` for text. Both formats show the first four checks in order.
+With a verified vault and installed wiki helpers, a configured store adds
+a fifth check, `openspec_store`. Resolve failures and blocked dependencies,
+then repeat. Exit zero requires every reported check to pass.
 A valid file alone grants no authority. Recheck live approval, revocation,
 pause, time, signature, receipt and claim conditions at startup.
 
@@ -113,6 +115,11 @@ pause, time, signature, receipt and claim conditions at startup.
    An explicit option must also match the selected decision root.
 4. Verify one ignored, untracked `_meta/local.md` project binding and its
    checkout. Run `git check-ignore -q -- _meta/local.md` in the vault.
+5. For external stores, reconcile project, private, product pointer and grant
+   bindings. Verify the resolved ID in `openspec store list --json` and check
+   that the registered directory is accessible and matches any bound root.
+   For shadow specs or an archive-only vault after final retirement, verify
+   the vault project’s `openspec` directory without consulting the registry.
 
 ## Short-entry startup
 
@@ -225,6 +232,8 @@ allowed under remaining authority and record any blocked step.
    Repeat from live reconciliation. Never repeat an uncertain launch.
 
 ## Grant and stop conditions
+
+Optional `store_id` uses the store-ID grammar (up to 128 lowercase ASCII letters or digits in single-hyphen-separated groups), must agree with other bindings and changes the grant digest only when present.
 
 The version 1 grant binds `grant_id`, `project`, `issued_at_ms`, `expires_at_ms`,
 `max_waves`, `max_wall_hours`, `pause_file` and
@@ -379,7 +388,14 @@ node scripts/wave-train.mjs claim-wave --claim-dir DIR --records-root ROOT --pro
 node scripts/wave-train.mjs close-wave --claim-dir DIR --records-root ROOT --project PROJECT --change-id ID --handover FILE --wave N --claim-id UUID --launch-evidence FILE --recap FILE --root VAULT [--expected-receipt FILE] [--recovery-signature FILE]
 ```
 
-Supply an inherited duplex pipe on descriptor 3. For each newline-delimited
+Both `wave-train.mjs` commands use `lifecycleCommand` in `wave-close.mjs`.
+Neither accepts `--json`. Use `wave-train-lifecycle.mjs` only as a library.
+The output of `wave-plan --emit-handover` is advisory planning input without
+the retained handover’s `grant_sha256` binding. The runner constructs and
+validates the retained handover with that digest, `planned`, wave and identity.
+The lifecycle binds its hash to the claim.
+
+Use the qualified runner’s inherited duplex pipe on descriptor 3 for live challenge and response. For each newline-delimited
 JSON challenge independently verify the operation, project, change, grant,
 handover and receipt hashes and any wave, claim, evidence and recap bindings.
 Echo every field including the nonce with the live observations listed

@@ -77,9 +77,11 @@ test("well-known build publishes every skill and all advertised files", async ()
     assert.deepEqual([...next.files].sort(), ["SKILL.md", "references/routing.md", "scripts/next.mjs"]);
     assert.ok(index.skills.every(({ name }) => name !== "openspec"), "The upstream router stays outside the companion catalog");
 
+    const marketplace = JSON.parse(await readFile(path.join(root, ".claude-plugin/marketplace.json"), "utf8"));
+    assert.equal(marketplace.plugins.find(plugin => plugin.name === "delivery-operations").version, "1.49.26");
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.16");
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.17");
     assert.equal(supervisor.files.length, 42);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",

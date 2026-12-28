@@ -11,10 +11,10 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { lstat, mkdtemp, realpath, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   boot, commitFixture, digest, exampleId, exists, gitIn, loadWiki, markdown, note,
-  privateFixtureDirectory, read, removeScratch, run, scratch, skills, write,
+  privateFixtureDirectory, read, removeScratch, repoPair, run, scratch, skills, write,
 } from "./delivery-operations-fixture.mjs";
 import {
   loadSupervisor, decisionInput, waveFixture, recommendedIds, blockersFor, loadBootstrappedWiki,
@@ -448,6 +448,228 @@ fixtureTest("Wave-Train claims enforce the pinned root, authenticated cancellati
   const grant = { schema_version: 1, grant_id: "train-one", project: context.project, issued_at_ms: 1000,
     expires_at_ms: 7200000, max_waves: 2, max_wall_hours: 1, pause_file: "pause-train-one",
     auto_promote_loop_improvements: false, decisionRecordsRoot: recordsRoot };
+  await t.test("store IDs are optional and preserve the original grant digest", async () => {
+    const { validatedGrant } = await loadSupervisor("wave-train-lifecycle");
+    assert.equal(grantDigest(grant), createHash("sha256").update(JSON.stringify(grant)).digest("hex"));
+    assert.ok(!Object.hasOwn(validatedGrant(grant), "store_id"));
+    for (const store_id of ["", "A", "two--parts", "-one", "one-", "a".repeat(129), null, 2]) {
+      assert.throws(() => validatedGrant({ ...grant, store_id }), /invalid Wave-Train grant/);
+    }
+    const bound = { ...grant, store_id: "alpha-2" };
+    assert.equal(validatedGrant(bound).store_id, bound.store_id);
+    assert.notEqual(grantDigest(bound), grantDigest(grant));
+  });
+
+  await t.test("preflight verifies only configured stores and redacts private details", async t => {
+    const { trainPreflight } = await loadSupervisor("wave-train");
+    const { vault, repo } = await repoPair(t);
+    const store = await scratch(t);
+    const other = await scratch(t);
+    const recordsRoot = privateFixtureDirectory(await scratch(t));
+    const shadow = path.join(vault, "projects/alpha/openspec");
+    const id = "alpha-2";
+    const now = Date.now();
+    const registry = stores => ({ status: 0, stdout: JSON.stringify({ stores }) });
+    const registered = { id, root: store };
+    const external = "openspec_mode: external-store\nopenspec_store: " + id + "\n";
+    const local = "    openspec_store: " + id + "\n";
+    const rootOnly = "    openspec_store_root: " + JSON.stringify(store) + "\n";
+    await mkdir(path.dirname(shadow), { recursive: true });
+    await mkdir(path.join(vault, "_meta"));
+    await write(vault, ".gitignore", "/_meta/local.md\n");
+    await mkdir(path.join(store, ".openspec-store"));
+    await write(store, ".openspec-store/store.yaml", "id: " + id + "\n");
+    async function check({ profile = "", privateFields = "", store_id, result = registry([registered]),
+      isDirectory, expected = "pass", calls = 1 } = {}) {
+      await write(vault, "projects/alpha/PROJECT.md", "---\nproject_key: alpha\nrepository: team/alpha\n" + profile + "---\n");
+      await write(vault, "_meta/local.md", "---\nprojects:\n  - project_key: alpha\n    repository: team/alpha\n" +
+        "    project_path: projects/alpha\n    repository_root: " + JSON.stringify(repo) + "\n" + privateFields + "---\n");
+      await write(recordsRoot, "grant.json", JSON.stringify({ ...grant, issued_at_ms: now,
+        expires_at_ms: now + 600000, decisionRecordsRoot: recordsRoot, store_id }));
+      let count = 0;
+      const report = await trainPreflight({ project: "alpha", root: vault, recordsRoot, isDirectory,
+        listStores() {
+          count++;
+          return result;
+        } });
+      assert.deepEqual(report.checks.slice(0, 4).map(row => row.id), ["merge_authority", "records_root", "grant", "binding"]);
+      assert.ok(report.checks.slice(0, 4).every(row => row.status === "pass"), JSON.stringify(report));
+      assert.equal(report.checks.length, expected === "absent" ? 4 : 5);
+      assert.equal(report.ok, expected !== "fail", JSON.stringify(report));
+      assert.equal(report.authority, "none");
+      if (expected !== "absent") {
+        assert.equal(report.checks[4].id, "openspec_store");
+        assert.equal(report.checks[4].status, expected);
+        if (!report.ok) assert.match(report.checks[4].remedy, /Verify/);
+      }
+      for (const secret of [vault, repo, store, other, recordsRoot, id, "private-error"]) {
+        assert.ok(!JSON.stringify(report).includes(secret));
+      }
+      assert.equal(count, calls);
+    }
+    await t.test("unbound projects retain four checks", () => check({ expected: "absent", calls: 0 }));
+    await t.test("ordinary product specs need no registry", async () => {
+      const planning = path.join(repo, "openspec");
+      await mkdir(path.join(planning, "specs"), { recursive: true });
+      try {
+        await check({ expected: "absent", calls: 0 });
+      } finally {
+        await removeScratch(planning);
+      }
+    });
+    await t.test("project store is blocked without a private checkout", async () => {
+      await check({ profile: external });
+      await rm(path.join(vault, "_meta/local.md"));
+      const report = await trainPreflight({ project: "alpha", root: vault, recordsRoot });
+      assert.equal(report.ok, false);
+      assert.equal(report.checks[3].status, "fail");
+      assert.equal(report.checks[4].id, "openspec_store");
+      assert.equal(report.checks[4].status, "blocked");
+    });
+    await t.test("incomplete installed wiki retains four checks even with a grant store", async t => {
+      await check({ store_id: id });
+      const installed = await scratch(t);
+      for (const name of ["release-train-supervisor", "wiki-delivery-sync"]) {
+        await fs.promises.cp(new URL(name, skills), path.join(installed, name), { recursive: true });
+      }
+      await rm(path.join(installed, "wiki-delivery-sync/scripts/wiki-overlap.mjs"));
+      const entry = path.join(installed, "release-train-supervisor/scripts/wave-train.mjs");
+      const copy = await import(pathToFileURL(entry));
+      const report = await copy.trainPreflight({ project: "alpha", root: vault, recordsRoot });
+      assert.equal(report.ok, false);
+      assert.deepEqual(report.checks.map(row => row.status), ["blocked", "pass", "pass", "blocked"]);
+      assert.equal(report.checks[3].reason, "Unverified wiki helpers");
+    });
+    await t.test("default registry command sends only allowlisted environment and exact arguments",
+      { skip: process.platform === "win32" && "Requires a POSIX executable fixture" }, async t => {
+        await check({ profile: external });
+        const bin = await scratch(t);
+        const capture = path.join(bin, "request.json");
+        await writeFile(path.join(bin, "openspec"), `#!/usr/bin/env node
+require("node:fs").writeFileSync(${JSON.stringify(capture)}, JSON.stringify([process.argv.slice(2), process.env]));
+console.log(${JSON.stringify(registry([registered]).stdout)});
+`, { mode: 0o700 });
+        const original = process.env;
+        const PATH = [bin, path.dirname(process.execPath), original.PATH].join(path.delimiter);
+        process.env = { ...original, PATH, PRIVATE_FIXTURE: "omit" };
+        try {
+          const report = await trainPreflight({ project: "alpha", root: vault, recordsRoot });
+          assert.equal(report.ok, true, JSON.stringify(report));
+          assert.equal(report.checks[4].status, "pass");
+          const [args, env] = JSON.parse(await readFile(capture, "utf8"));
+          assert.deepEqual(args, ["store", "list", "--json"]);
+          const expected = { PATH, OPENSPEC_TELEMETRY: "0", DO_NOT_TRACK: "1", CI: "1" };
+          for (const key of ["SystemRoot", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]) {
+            if (original[key]) expected[key] = original[key];
+          }
+          // macOS CoreFoundation may inject __CF_USER_TEXT_ENCODING into child Node processes.
+          if (!Object.hasOwn(expected, "__CF_USER_TEXT_ENCODING")) delete env.__CF_USER_TEXT_ENCODING;
+          assert.deepEqual(env, expected);
+        } finally {
+          process.env = original;
+        }
+      });
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    await t.test("registered roots allow ancestor aliases but reject linked leaves", async t => {
+      const base = await scratch(t);
+      const alias = path.join(base, "alias");
+      const leaf = path.join(base, "leaf");
+      await fs.promises.symlink(path.dirname(store), alias, linkType);
+      await fs.promises.symlink(store, leaf, linkType);
+      await check({ privateFields: rootOnly, result: registry([{ id, root: path.join(alias, path.basename(store)) }]) });
+      await check({ privateFields: rootOnly, result: registry([{ id, root: leaf }]), expected: "fail" });
+    });
+    await t.test("linked, dangling and non-directory shadow entries fail closed", async () => {
+      const target = path.join(other, "empty");
+      await mkdir(target);
+      await fs.promises.symlink(target, shadow, linkType);
+      try {
+        await check({ calls: 0, expected: "fail" });
+        await removeScratch(target);
+        await check({ calls: 0, expected: "fail" });
+      } finally {
+        await fs.promises.unlink(shadow);
+      }
+      await writeFile(shadow, "");
+      try {
+        await check({ calls: 0, expected: "fail" });
+      } finally {
+        await rm(shadow);
+      }
+    });
+    await t.test("an empty shadow directory must be usable even without an owner", async () => {
+      await mkdir(shadow);
+      try {
+        await check({ calls: 0, expected: "absent" });
+        await check({ calls: 0, isDirectory: () => false, expected: "fail" });
+      } finally {
+        await removeScratch(shadow);
+      }
+    });
+    await t.test("unreadable shadow directory fails closed",
+      { skip: (process.platform === "win32" || process.getuid?.() === 0) && "Requires enforced POSIX directory permissions for a non-root user" }, async () => {
+        await mkdir(shadow);
+        try {
+          await fs.promises.chmod(shadow, 0o000);
+          await check({ calls: 0, expected: "fail" });
+        } finally {
+          await fs.promises.chmod(shadow, 0o700);
+          await removeScratch(shadow);
+        }
+      });
+    await t.test("project, private, root-only and grant bindings", async () => {
+      await check({ profile: external });
+      await check({ privateFields: local });
+      await check({ privateFields: rootOnly });
+      await check({ store_id: id });
+      await check({ profile: external, privateFields: local + rootOnly, store_id: id });
+      await check({ profile: "openspec_mode: external-store\n", calls: 0, expected: "fail" });
+      for (const fields of [{ profile: external }, { privateFields: local }, { privateFields: rootOnly }]) {
+        await check({ ...fields, store_id: "different", calls: 0, expected: "fail" });
+      }
+    });
+    await t.test("a verified grant cannot bypass a missing checkout or vault", async () => {
+      await check({ store_id: id });
+      await rm(path.join(vault, "_meta/local.md"));
+      const input = { project: "alpha", root: vault, recordsRoot, listStores: () => assert.fail("unexpected registry") };
+      const blocked = await trainPreflight(input);
+      assert.equal(blocked.checks[3].status, "fail");
+      assert.equal(blocked.checks[4].status, "blocked");
+      const invalid = await trainPreflight({ ...input, root: other });
+      assert.equal(invalid.ok, false);
+      assert.equal(invalid.checks.length, 4);
+    });
+    const denied = () => { throw new Error("private-error"); };
+    await t.test("root-only resolution still requires a valid, matching registry directory", async () => {
+      for (const result of [{ status: 1, stderr: "private-error" }, { status: 0, stdout: "{" }, registry({}),
+        registry([null]), registry([]), registry([{ id: "another", root: store }]), registry([registered, registered]),
+        registry([{ ...registered, available: false }]), registry([{ id }]), registry([{ id, root: other }])]) {
+        await check({ privateFields: rootOnly, result, expected: "fail" });
+      }
+      await check({ privateFields: rootOnly, isDirectory: denied, expected: "fail" });
+      for (const root of [path.join(other, "missing"), path.join(store, ".openspec-store/store.yaml")]) {
+        await check({ profile: external, result: registry([{ id, root }]), expected: "fail" });
+      }
+    });
+    await t.test("shadow specs and archive-only retirements require usable vault storage", async () => {
+      for (const name of ["specs", "changes/archive"]) {
+        await mkdir(path.join(shadow, name), { recursive: true });
+        await check({ calls: 0 });
+        await check({ calls: 0, isDirectory: denied, expected: "fail" });
+        await removeScratch(shadow);
+      }
+    });
+    await t.test("shared and dedicated pointers reconcile grants and registration", async () => {
+      await mkdir(path.join(repo, "openspec/.local"), { recursive: true });
+      await write(repo, "openspec/.local/store-checkout.yaml", JSON.stringify({ project: repo, path: store, store: id }));
+      for (const checkout of ["shared", "dedicated"]) {
+        await write(repo, "openspec/config.yaml", "store: { id: " + id + ", checkout: " + checkout + " }\n");
+        await check();
+        await check({ store_id: "different", calls: 0, expected: "fail" });
+        await check({ result: registry([]), expected: "fail" });
+      }
+    });
+  });
   const settlementKey = generateKeyPairSync("ed25519").privateKey;
   const proposal = handoverSha256 => ({ directory, grant, handoverSha256, clock: context.clock, changeId: exampleId,
     env: { RECORDS_ROOT: path.join(recordsRoot, "unavailable") },
@@ -602,7 +824,6 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
       if (previous !== undefined) t.after(() => { process.env[key] = previous; });
     }
     const { sign } = await import("node:crypto");
-    const { pathToFileURL } = await import("node:url");
     const { cp } = await import("node:fs/promises");
     const root = await scratch(t);
     const records = privateFixtureDirectory(await scratch(t));
