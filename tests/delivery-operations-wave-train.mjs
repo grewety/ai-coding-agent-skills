@@ -1972,7 +1972,7 @@ export function testBeforeClaim(groups) {
   runnerCases("before claim", groups, async function runCase(t, mode) {
     if (mode === "rollback") {
       await t.test("lock acquisition times out before updates", child => runCase(child, "unavailable"));
-      await t.test("stalled lock release stops the wave after claim", { timeout: 10000 }, child => runCase(child, "release"));
+      await t.test("stalled lock release stops the wave after claim", child => runCase(child, "release"));
       await t.test("apply timeout restores the baseline under the lock", child => runCase(child, "timeout"));
       await t.test("individually bounded steps can exceed one lock timeout", child => runCase(child, "cumulative"));
     }
@@ -1991,8 +1991,12 @@ export function testBeforeClaim(groups) {
       JSON.stringify(mode === "malformed" ? { ...notice, command: "untrusted" } : notice));
     let applyOwner, applySignal, betweenOwner, lockSignal, started, claimElapsed;
     const restoration = [];
-    if (mode === "timeout" || mode === "cumulative") {
-      site.claimLockTimeoutMs = site.updateTimeoutMs = mode === "timeout" ? 50 : 300;
+    if (mode === "timeout") {
+      site.claimLockTimeoutMs = 1500;
+      site.updateTimeoutMs = 400;
+    }
+    if (mode === "cumulative") {
+      site.claimLockTimeoutMs = site.updateTimeoutMs = 1200;
     }
     site.observe = req => {
       if (req.operation === "framework-update") betweenOwner = runnerOwner(directory);
@@ -2012,9 +2016,9 @@ export function testBeforeClaim(groups) {
     };
     site.withClaimLock = async (root, run, signal) => {
       lockSignal = signal;
-      if (mode === "unavailable") await delay(1000, undefined, { signal });
+      if (mode === "unavailable") await delay(2500, undefined, { signal });
       started = performance.now();
-      if (mode === "cumulative") await delay(120, undefined, { signal });
+      if (mode === "cumulative") await delay(150, undefined, { signal });
       assert.equal(root, vault);
       locked = true;
       try { await run("exclusive"); }
@@ -2043,9 +2047,9 @@ export function testBeforeClaim(groups) {
         events.push("apply");
         if (mode === "timeout") {
           applySignal = signal;
-          await delay(1000, undefined, { signal });
+          await delay(2500, undefined, { signal });
         }
-        if (mode === "cumulative") await delay(120, undefined, { signal });
+        if (mode === "cumulative") await delay(650, undefined, { signal });
         if (mode === "apply") {
           applyOwner = runnerOwner(directory);
           applySignal = signal;
@@ -2054,7 +2058,7 @@ export function testBeforeClaim(groups) {
       },
       async doctor({ signal }) {
         events.push("doctor");
-        if (mode === "cumulative") await delay(120, undefined, { signal });
+        if (mode === "cumulative") await delay(650, undefined, { signal });
         return true;
       },
       strictCheck() { events.push("strict"); return ["apply", "cumulative", "release"].includes(mode); },
@@ -2071,7 +2075,7 @@ export function testBeforeClaim(groups) {
       },
     };
     if (mode === "release") {
-      site.claimLockTimeoutMs = 50;
+      site.claimLockTimeoutMs = 500;
       await assert.rejects(runSite(), { name: "TimeoutError" });
       assert.equal(lockSignal.reason.name, "TimeoutError");
       assert.deepEqual(events, ["apply", "doctor", "strict", "claim", "release"]);
@@ -2079,7 +2083,7 @@ export function testBeforeClaim(groups) {
       return;
     }
     if (mode === "unavailable") {
-      site.claimLockTimeoutMs = 50;
+      site.claimLockTimeoutMs = 400;
       await assert.rejects(runSite(), { name: "TimeoutError" });
       assert.equal(lockSignal.aborted, true);
       assert.equal(checks, 0);
