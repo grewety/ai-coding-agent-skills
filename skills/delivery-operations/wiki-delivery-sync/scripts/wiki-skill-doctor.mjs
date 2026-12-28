@@ -75,59 +75,100 @@ function read(file, expected, budget) {
   const final = stat(file);
   requireSafe(same(expected, final) && expected.ctimeNs === final.ctimeNs);
   budget.bytes -= bytes.length;
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-function collect(root, source, skills, visit) {
+function exhaust(summary) {
+  summary.skipped++;
+  summary.budgetExhausted++;
+}
+
+function collect(root, source, skills, visit, start, limits) {
   const summary = {
-    source, status: "unavailable", files: 0, records: 0, filtered: 0, skipped: 0, mtimeFallbacks: 0, errors: 0,
+    source, status: "unavailable", files: 0, records: 0, filtered: 0, skipped: 0,
+    mtimeFallbacks: 0, errors: 0, budgetExhausted: 0,
   };
-  const budget = { entries: 10000, bytes: 64 * 1024 * 1024, records: 50000 };
-  function walk(folder, depth) {
-    const before = directory(folder);
-    requireSafe(before && depth <= 12);
-    const handle = fs.opendirSync(folder);
+  const budget = { entries: 10000, bytes: 64 * 1024 * 1024, records: 50000, fileBytes: maxBytes, ...limits };
+  const candidates = [];
+
+  function walk(folder, depth, expected) {
+    try {
+      requireSafe(same(expected, directory(folder)));
+    } catch (error) {
+      if (!["EACCES", "EPERM", "EIO"].includes(error.code)) throw error;
+      summary.errors++;
+      return;
+    }
     const names = [];
     try {
-      for (let entry; (entry = handle.readSync()); ) {
-        requireSafe(--budget.entries >= 0);
-        names.push(entry.name);
+      const handle = fs.opendirSync(folder);
+      try {
+        for (let entry; (entry = handle.readSync()); ) {
+          if (--budget.entries < 0) {
+            exhaust(summary);
+            return;
+          }
+          names.push(entry.name);
+        }
+      } finally {
+        handle.closeSync();
       }
-    } finally {
-      handle.closeSync();
+    } catch {
+      summary.errors++;
+      return;
     }
     for (const name of names.sort()) {
-      if (!skills && budget.records <= 0) {
-        summary.skipped++;
-        break;
-      }
       if (name === ".git" || name === "node_modules") continue;
       const file = path.join(folder, name);
-      requireSafe(contains(root, file) && same(before, directory(folder)));
-      const info = stat(file);
+      requireSafe(contains(root, file) && same(expected, directory(folder)));
+      let info;
+      try {
+        info = stat(file);
+      } catch {
+        summary.errors++;
+        continue;
+      }
       if (!info || info.isSymbolicLink()) {
         summary.skipped++;
         continue;
       }
-      if (info.isDirectory()) walk(file, depth + 1);
-      else if (skills ? name === "SKILL.md" : /\.(?:jsonl?|txt|log)$/i.test(name)) {
-        try {
-          const content = read(file, info, budget);
-          summary.files++;
-          visit(content, file, Number(info.mtimeMs), summary, budget);
-        } catch {
-          summary.errors++;
-        }
+      if (info.isDirectory()) {
+        if (depth === 12) summary.skipped++;
+        else if (budget.entries >= 0) walk(file, depth + 1, info);
+      } else if (skills ? name === "SKILL.md" : /\.(?:jsonl?|txt|log)$/i.test(name)) {
+        const mtime = Number(info.mtimeMs);
+        if (!skills && mtime < start) summary.filtered++;
+        else candidates.push({ file, info, mtime, parent: expected });
       }
     }
   }
+
   try {
-    if (!directory(root)) return summary;
-    walk(root, 0);
+    const initial = directory(root);
+    if (!initial) return summary;
+    walk(root, 0, initial);
+    if (!skills) {
+      candidates.sort((a, b) => b.mtime - a.mtime || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    }
+    for (const { file, info, mtime, parent } of candidates) {
+      if (info.size > budget.fileBytes || info.size > budget.bytes || (!skills && !budget.records)) {
+        exhaust(summary);
+        continue;
+      }
+      requireSafe(same(initial, directory(root)) && same(parent, directory(path.dirname(file))));
+      try {
+        const content = read(file, info, budget);
+        summary.files++;
+        visit(content, file, mtime, summary, budget);
+      } catch {
+        summary.errors++;
+      }
+    }
   } catch {
     summary.errors++;
   }
-  if (summary.records) summary.status = summary.errors || summary.skipped ? "partial" : "available";
+  if (summary.budgetExhausted || (summary.records && (summary.errors || summary.skipped))) summary.status = "partial";
+  else if (summary.records) summary.status = "available";
   else if (summary.errors) summary.status = "unreadable";
   return summary;
 }
@@ -165,10 +206,6 @@ function matches(event, config) {
 }
 
 function parseFile(content, file, mtime, summary, budget, config, events) {
-  if (budget.records <= 0) {
-    summary.skipped++;
-    return;
-  }
   const text = /\.(txt|log)$/i.test(file);
   const json = /\.json$/i.test(file);
   let rows;
@@ -180,14 +217,18 @@ function parseFile(content, file, mtime, summary, budget, config, events) {
       rows = data.events;
     } else rows = Array.isArray(data) ? data : [data];
   } else {
-    rows = content.split(/\r?\n/, budget.records + 1);
+    rows = content.matchAll(/[^\n]*(?:\n|$)/g);
   }
-  for (const [index, raw] of rows.entries()) {
-    if (--budget.records < 0) {
-      summary.skipped++;
+  let index = 0;
+  for (const item of rows) {
+    index++;
+    const raw = json ? item : item[0];
+    if (!json && !raw.trim()) continue;
+    if (budget.records <= 0) {
+      exhaust(summary);
       break;
     }
-    if (raw === "") continue;
+    budget.records--;
     const row = json ? raw : decode(raw, text);
     if (!object(row)) {
       summary.skipped++;
@@ -221,7 +262,11 @@ function parseFile(content, file, mtime, summary, budget, config, events) {
     const key = typeof session === "string" && session ? "id:" + session : "file:" + summary.files;
     const message = object(row.message) ? row.message : event;
     const parts = Array.isArray(message.content) ? message.content : [message];
-    if (!parts.length || parts.length > budget.records + 1) {
+    if (parts.length > budget.records + 1) {
+      exhaust(summary);
+      continue;
+    }
+    if (!parts.length) {
       summary.skipped++;
       continue;
     }
@@ -235,7 +280,7 @@ function parseFile(content, file, mtime, summary, budget, config, events) {
     if (!markers.length) continue;
     if (fallback) summary.mtimeFallbacks++;
     summary.records++;
-    events.push({ time, key, markers, record: summary.files + "-" + (index + 1) });
+    events.push({ time, key, markers, record: summary.files + "-" + index });
   }
 }
 
@@ -246,7 +291,7 @@ function normalize(part, event) {
   const call = ["tool_use", "function_call", "custom_tool_call"].includes(type);
   const invoke = type === "skill" || type === "skill_invocation" || (call && tool === "skill");
   const label = part.skill ?? (invoke ? args?.skill ?? args?.name : undefined) ?? event.skill;
-  const skill = typeof label === "string" && label.trim() && label.length <= 256 ? label : null;
+  const skill = typeof label === "string" && label.trim() && label.length <= 256 ? label.trim() : null;
   if (invoke && !skill) return null;
   const turn = ["assistant", "user", "message", "agent_message", "user_message", "turn", "text"].includes(type);
   const result = ["tool_result", "function_call_output", "custom_tool_call_output"].includes(type);
@@ -276,7 +321,7 @@ function skillStats() {
   return {
     invocations: 0, turns: 0, steps: 0, retries: 0, commands: 0, failures: 0,
     errors: 0, reverts: 0, verification: 0, inferred: 0, procedure: 0,
-    evidence: new Set(), files: [],
+    evidence: new Set(), files: [], ambiguousVerification: false,
   };
 }
 
@@ -285,18 +330,23 @@ function attribute(events, summary, skills) {
   events.sort((a, b) => a.time - b.time);
   summary.unassigned = 0;
   for (const { key, record, markers } of events) {
-    if (!sessions.has(key)) sessions.set(key, { ordinal: sessions.size + 1, calls: new Map() });
-    const { ordinal, calls } = sessions.get(key);
+    if (!sessions.has(key)) {
+      sessions.set(key, { ordinal: sessions.size + 1, calls: new Map(), invoked: new Set(), unassignedChecks: 0 });
+    }
+    const session = sessions.get(key);
+    const { ordinal, calls } = session;
     const id = summary.source + "-" + ordinal + "-" + record;
     for (const marker of markers) {
       const linked = marker.result && calls.get(marker.link);
       const label = linked ? linked.skill : marker.skill;
       if (!label || (marker.result && !linked) || (linked && marker.skill && marker.skill !== label)) {
         summary.unassigned++;
+        if (marker.command || marker.verification) session.unassignedChecks++;
         continue;
       }
       if (!skills.has(label)) skills.set(label, skillStats());
       const stats = skills.get(label);
+      if (marker.invoke) session.invoked.add(stats);
       stats.evidence.add(id);
       if (marker.command && typeof marker.link === "string") calls.set(marker.link, marker);
       if (linked) calls.delete(marker.link);
@@ -312,6 +362,10 @@ function attribute(events, summary, skills) {
       stats.inferred += Number(marker.inferred);
       stats.procedure += Number(marker.procedure);
     }
+  }
+  for (const session of sessions.values()) {
+    if (!session.unassignedChecks) continue;
+    for (const stats of session.invoked) stats.ambiguousVerification = true;
   }
 }
 
@@ -356,6 +410,7 @@ function rate(count, denominator) {
 
 function grade(stats, ordinal, limits) {
   const { invocations, commands, failures, retries, verification, inferred, procedure, files } = stats;
+  const applicable = commands + verification + procedure;
   const evidence = [...stats.evidence];
   const suggestions = [];
   function suggest(action, count, ids = evidence) {
@@ -367,7 +422,7 @@ function grade(stats, ordinal, limits) {
   if (commands && failures / commands >= 0.25) {
     suggest("Document command prerequisites and a recovery example.", failures);
   }
-  if (invocations && !(verification + inferred)) {
+  if (invocations && !stats.ambiguousVerification && !(verification + inferred)) {
     suggest("Add an explicit verification step with an observable result.", invocations);
   }
   for (const file of files) {
@@ -380,8 +435,9 @@ function grade(stats, ordinal, limits) {
         retries: rate(retries, invocations) },
       quality: { failedCommands: rate(failures, commands), errors: stats.errors, reverts: stats.reverts },
       procedureCompliance: {
-        verification: rate(verification + inferred, invocations), inferred,
-        procedureSteps: rate(procedure, invocations), expectedSteps: "unknown",
+        verificationCoverage: stats.ambiguousVerification || !applicable ? "unknown" : "observed",
+        verification: rate(verification + inferred, applicable), inferred,
+        procedureSteps: rate(procedure, applicable), expectedSteps: "unknown",
       },
       verbosityBloat: { status: files.length ? "available" : "unavailable", limits, files },
     },
@@ -408,21 +464,21 @@ function roots(config) {
   };
 }
 
-function diagnose(config, inputs) {
+export function diagnose(config, inputs, collectionLimits) {
   const limits = thresholds(config.repo);
   const skills = new Map();
   const sources = inputs.installed.map((root, index) =>
     collect(root, "inventory-" + (index + 1), true, (body, file, mtime, summary) => {
       const label = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(body)?.[1]
-        .match(/^name:[ \t]*["']?([^"'\r\n]+?)["']?[ \t]*$/m)?.[1] ?? path.basename(path.dirname(file));
+        .match(/^name:[ \t]*["']?([^"'\r\n]+?)["']?[ \t]*$/m)?.[1]?.trim() || path.basename(path.dirname(file));
       if (!skills.has(label)) skills.set(label, skillStats());
       summary.records++;
       skills.get(label).files.push(measure(body, summary.source + "-" + summary.files, limits));
-    }));
+    }, config.start, collectionLimits));
   for (const [index, root] of inputs.logs.entries()) {
     const events = [];
     const summary = collect(root, harnesses[index], false,
-      (...args) => parseFile(...args, config, events));
+      (...args) => parseFile(...args, config, events), config.start, collectionLimits);
     attribute(events, summary, skills);
     sources.push(summary);
   }
@@ -431,9 +487,19 @@ function diagnose(config, inputs) {
   return { advisory: true, sources, skills: [...skills.values()].map((item, i) => grade(item, i + 1, limits)) };
 }
 
+function resolvedRoot(root) {
+  let prefix = root;
+  while (!stat(prefix)) {
+    const parent = path.dirname(prefix);
+    requireSafe(parent !== prefix);
+    prefix = parent;
+  }
+  return path.resolve(fs.realpathSync.native(prefix), path.relative(prefix, root));
+}
+
 function validateOutput(target, blocked) {
   directory(target);
-  for (const root of blocked) {
+  for (const root of [...blocked, ...blocked.map(resolvedRoot)]) {
     requireSafe(!contains(root, target) && !contains(target, root));
   }
   for (let folder = target; ; folder = path.dirname(folder)) {
