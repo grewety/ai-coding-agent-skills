@@ -1,5 +1,7 @@
 # Runtime provenance
 
+Version 1.39.17 corrects issue-intake help for Later and Ready without changing the runtime inventory.
+
 Version 1.39.16 audits shadow specs at vault HEAD and exempts planning artifacts from orphan warnings with the existing runtime inventory.
 
 Version 1.39.14 adds `scripts/wiki-vault-lock.mjs` and `scripts/wiki-bus.mjs`.

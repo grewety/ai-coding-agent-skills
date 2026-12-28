@@ -243,7 +243,15 @@ test("contributor instructions and Delivery entry points link to existing local 
   }
 });
 
-test("published intake and scheduling separate observations from grants", async () => {
+test("published intake and scheduling separate observations from grants", async (t) => {
+  await t.test("issue-intake distinguishes the entry lane from readiness", async () => {
+    const { subcommandHelp } = await import("../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-help.mjs");
+    const help = subcommandHelp["issue-intake"];
+    assert.match(help, /New issue briefs enter Later/);
+    assert.match(help, /Only live approval can mark an actionable issue Ready/);
+    assert.doesNotMatch(help, /create Next briefs/i);
+  });
+
   const supervision = await guide("docs-lab/guides/release-train-supervision.md");
   for (const token of ["trusted_approvers", "wave:approved", "/wave-approve", "wave:hold", "/hold",
     "source_issue_sha256", "pull requests", "Decision Gate", "Refinery"]) assert.ok(supervision.includes(token), token);
@@ -804,7 +812,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.49\.24/);
+      assert.match(source, /1\.49\.25/);
       assert.match(source, /Supervisor is 1\.31\.16/);
     }
   }

@@ -171,7 +171,8 @@ For selected comments repeat --comment <number>:issue:<id> or --comment <number>
 --prune-evidence --write removes only verified seven-day shipped private snapshots.
 Use an absolute private --records-root outside Git or set RECORDS_ROOT.
 Offline and read-only by default. --input replays issue snapshots. --online reads GitHub.
---write creates at most five missing briefs by default. Only live approval can create Next briefs.
+--write creates at most five missing briefs by default.
+New issue briefs enter Later. Only live approval can mark an actionable issue Ready.
 `,
   heartbeat: `Usage:
   node scripts/wiki.mjs heartbeat [--all-projects | --project <name>] [--online] [--propose-later] [--max-proposals <n>] [--pause-file <path>] [--records-root <dir>] [--max-drivers <n>] [--now <iso>] [--root <dir>] [--json]
