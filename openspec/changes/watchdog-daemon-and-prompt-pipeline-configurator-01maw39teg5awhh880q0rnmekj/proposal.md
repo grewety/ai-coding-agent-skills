@@ -53,6 +53,7 @@ The exact prospective `scope_paths` are:
   "skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs",
   "skills/delivery-operations/release-train-supervisor/scripts/wave-train-lifecycle.mjs",
   "skills/delivery-operations/release-train-supervisor/scripts/wave-train-extensions.mjs",
+  "skills/delivery-operations/release-train-supervisor/scripts/triage-recovery.mjs",
   "skills/delivery-operations/release-train-supervisor/SKILL.md",
   "skills/delivery-operations/release-train-supervisor/references/wave-train.md",
   "skills/delivery-operations/release-train-supervisor/references/handover.md",
