@@ -763,6 +763,138 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
   });
 
   test("wave-recap audits closed evidence, classifies feedback and independently gates writes", async (t) => {
+    const { trainPreflight } = await import(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
+    const id = "private-store";
+    const shadowPass = "Verified vault shadow store";
+    const externalPass = "Verified registered OpenSpec store";
+    async function checkStore(child, { profile = "", local = "", target = "project", shadow = "present",
+      config, activeSpecs, alternate, registration, escape, expected = "Unverified OpenSpec store", calls = 1 } = {}) {
+      const { vault, repo } = await repoPair(child);
+      const recordsRoot = privateFixtureDirectory(await scratch(child));
+      const project = path.join(vault, "projects/alpha");
+      const directory = path.join(project, "openspec");
+      const external = await scratch(child);
+      const roots = { project, vault, repo, external, other: path.join(vault, "projects/beta"), directory };
+      await mkdir(project, { recursive: true });
+      let root = roots[target];
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      if (registration === "direct") {
+        root = path.join(await scratch(child), "registered");
+        await symlink(project, root, linkType);
+      }
+      if (registration === "alias") {
+        const alias = path.join(await scratch(child), "projects");
+        await symlink(path.dirname(project), alias, linkType);
+        root = path.join(alias, "alpha");
+      }
+      await mkdir(path.join(vault, "_meta"));
+      await write(vault, ".gitignore", "/_meta/local.md\n");
+      await write(project, "PROJECT.md", "---\nproject_key: alpha\nrepository: team/alpha\n" + profile + "---\n");
+      const fields = local === "root" ? "    openspec_store_root: " + JSON.stringify(external) + "\n" : local;
+      await write(vault, "_meta/local.md", "---\nprojects:\n  - project_key: alpha\n    repository: team/alpha\n" +
+        "    project_path: projects/alpha\n    repository_root: " + JSON.stringify(repo) + "\n" + fields + "---\n");
+      if (shadow === "linked") {
+        await symlink(external, directory, linkType);
+      } else if (shadow === "empty") {
+        await mkdir(directory);
+      } else if (shadow !== "missing") {
+        await mkdir(path.join(directory, "specs"), { recursive: true });
+        await mkdir(path.join(directory, "changes/archive"), { recursive: true });
+      }
+      if (config || alternate) {
+        await mkdir(path.join(repo, "openspec"));
+        if (config) await write(repo, "openspec/config.yaml", config);
+        if (alternate) await write(repo, "openspec/config.yml", alternate);
+      }
+      if (activeSpecs) await mkdir(path.join(repo, "openspec/specs"), { recursive: true });
+      if (target !== "project" || local === "root") {
+        const metadataRoot = local === "root" ? external : root;
+        await mkdir(path.join(metadataRoot, ".openspec-store"), { recursive: true });
+        await write(metadataRoot, ".openspec-store/store.yaml", "id: " + id + "\n");
+      }
+      const now = Date.now();
+      await write(recordsRoot, "grant.json", JSON.stringify({
+        schema_version: 1, project: "alpha", grant_id: "bounded", issued_at_ms: now,
+        expires_at_ms: now + 600000, max_wall_hours: 1, max_waves: 1, store_id: id,
+        pause_file: "wave-train.pause", auto_promote_loop_improvements: false, decisionRecordsRoot: recordsRoot,
+      }));
+      let count = 0;
+      let swapped = false;
+      const entry = { id, root, available: registration !== "unavailable" };
+      const stores = registration === "missing" ? [] : registration === "duplicate" ? [entry, entry] : [entry];
+      const report = await trainPreflight({
+        project: "alpha", root: vault, recordsRoot,
+        isDirectory: shadow === "unusable" ? file => file !== directory : undefined,
+        listStores() {
+          count++;
+          // Swap after project validation so the store check must verify containment itself.
+          if (escape) {
+            const source = escape === "projects" ? path.dirname(project) : project;
+            const outside = path.join(external, escape);
+            fs.renameSync(source, outside);
+            fs.symlinkSync(outside, source, linkType);
+            if (escape === "alpha") entry.root = outside;
+            swapped = true;
+          }
+          return { status: 0, stdout: JSON.stringify({ stores }) };
+        },
+      });
+      const pass = expected === shadowPass || expected === externalPass;
+      assert.equal(report.authority, "none");
+      assert.ok(report.checks.slice(0, 4).every(check => check.status === "pass"), JSON.stringify(report));
+      const check = report.checks[4];
+      assert.equal(check.id, "openspec_store");
+      assert.equal(check.reason, expected);
+      assert.equal(check.status, pass ? "pass" : "fail");
+      assert.equal(report.ok, pass);
+      if (!pass) assert.match(check.remedy, /Verify/);
+      assert.equal(count, calls);
+      assert.equal(swapped, Boolean(escape));
+      const serialized = JSON.stringify(report);
+      for (const secret of [vault, repo, recordsRoot, root, external, id]) {
+        assert.ok(!serialized.includes(secret));
+        assert.ok(!serialized.includes(JSON.stringify(secret).slice(1, -1)));
+      }
+    }
+    await t.test("grant alone verifies the registered vault project", child => checkStore(child, { expected: shadowPass }));
+    await t.test("canonical project identity accepts an ancestor alias", child =>
+      checkStore(child, { registration: "alias", expected: shadowPass }));
+    for (const escape of ["projects", "alpha"]) {
+      await t.test("grant rejects escaping link at " + escape, child => checkStore(child, { escape }));
+    }
+    await t.test("grant rejects a direct link to the project root", child =>
+      checkStore(child, { registration: "direct" }));
+    await t.test("grant rejects active in-repo specs", child => checkStore(child, { activeSpecs: true }));
+    for (const shadow of ["present", "missing"]) {
+      await t.test("external grant with shadow " + shadow, child =>
+        checkStore(child, { target: "external", shadow, expected: externalPass }));
+    }
+    for (const target of ["repo", "vault", "other", "directory"]) {
+      await t.test("grant rejects collision with " + target, child => checkStore(child, { target }));
+    }
+    for (const registration of ["missing", "unavailable", "duplicate"]) {
+      await t.test("shadow rejects " + registration + " registration", child => checkStore(child, { registration }));
+    }
+    for (const shadow of ["missing", "empty", "linked", "unusable"]) {
+      await t.test("grant rejects " + shadow + " shadow", child => checkStore(child, { shadow }));
+    }
+    const pointer = "store: { id: " + id + " }\n";
+    for (const [source, options] of Object.entries({
+      "PROJECT.md ID": { profile: "openspec_store: " + id + "\n" },
+      "private ID": { local: "    openspec_store: " + id + "\n" },
+      "private root": { local: "root" },
+      "external mode": { profile: "openspec_mode: external-store\n" },
+      "conflicting ID": { profile: "openspec_store: different\n", calls: 0 },
+      "product pointer": { config: pointer },
+      "ambiguous config": { config: "schema: spec-driven\n", alternate: pointer, calls: 0 },
+      "standalone config.yml pointer": { alternate: pointer },
+      "in-repo mode": { profile: "openspec_mode: in-repo\n", calls: 0 },
+      "masked pointer": { config: pointer, activeSpecs: true },
+      "malformed pointer": { config: "store: [\n", calls: 0 },
+    })) {
+      await t.test(source + " prevents grant shadow shortcut", child => checkStore(child, options));
+    }
+
     await t.test("session thresholds and visible successor verification use synthetic transcripts and adapters", async (t) => {
       const root = await scratch(t);
       const { checkSessionSize, buildAgentLaunchCommand, executeRotation, resolveExecutable } = await loadWiki("session-rotation");

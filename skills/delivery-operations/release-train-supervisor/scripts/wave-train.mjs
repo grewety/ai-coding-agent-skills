@@ -576,15 +576,54 @@ function checkStore({ vault, project, profile, binding, storeId, helpers, listSt
     // Resolution may need the registry itself. Check the same snapshot even for explicit roots.
     let snapshot;
     const registry = () => snapshot ??= listStores();
-    const store = paths.resolveStore(vault, profile, selected, registry);
-    const owner = overlap.storeOwnership(vault, project, binding.repository_root, store);
-    if (!owner || owner.mode === "shadow-store") {
-      const directory = path.join(vault, "projects", project, "openspec");
-      if (!owner && !nodeInfo(directory)) return null;
-      if (!isDirectory(directory)) throw new Error("Unusable shadow store");
-      if (!owner) return null;
+    const projectRoot = path.join(vault, "projects", project);
+    const directory = path.join(projectRoot, "openspec");
+    function checkShadow(realProjectRoot) {
+      if (!isDirectory(directory) ||
+          (realProjectRoot && realpathSync.native(directory) !== path.join(realProjectRoot, "openspec"))) {
+        throw new Error("Unusable shadow store");
+      }
       return { id, status: "pass", reason: "Verified vault shadow store" };
     }
+    // storeSettings includes public/private IDs, private roots and explicit external mode.
+    const inRepo = profile?.openspec_mode === "in-repo" || binding?.openspec_mode === "in-repo";
+    if (storeId && !settings.externalStore && !inRepo) {
+      // Read directly because local planning directories can mask a product pointer.
+      const repo = binding.repository_root;
+      const config = paths.readConfig(repo);
+      if (nodeInfo(paths.safeTarget(repo, "openspec/config.yaml")) &&
+          nodeInfo(paths.safeTarget(repo, "openspec/config.yml"))) {
+        throw new Error("Ambiguous product config");
+      }
+      if (!Object.hasOwn(config, "store")) {
+        const root = registeredRoot(registry(), storeId);
+        const realProjectRoot = realpathSync.native(projectRoot);
+        if (isDirectory(root) && realpathSync.native(root) === realProjectRoot) {
+          if (!isDirectory(path.join(vault, "projects")) || !isDirectory(projectRoot)) {
+            throw new Error("Invalid vault project");
+          }
+          const relative = path.relative(realpathSync.native(vault), realProjectRoot);
+          if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+            throw new Error("Project outside vault");
+          }
+          const baseStore = paths.resolveStore(vault, profile, binding, registry);
+          const baseOwner = overlap.storeOwnership(vault, project, repo, baseStore);
+          if (baseOwner?.mode !== "shadow-store") throw new Error("Unverified shadow ownership");
+          // Ownership checks the Git index. Local specs can also exist before staging.
+          if (nodeInfo(paths.safeTarget(repo, "openspec/specs"))) {
+            throw new Error("Conflicting repository specs");
+          }
+          return checkShadow(realProjectRoot);
+        }
+      }
+    }
+    const store = paths.resolveStore(vault, profile, selected, registry);
+    const owner = overlap.storeOwnership(vault, project, binding.repository_root, store);
+    if (!owner) {
+      if (nodeInfo(directory) && !isDirectory(directory)) throw new Error("Unusable shadow store");
+      return null;
+    }
+    if (owner.mode === "shadow-store") return checkShadow();
     const root = registeredRoot(registry(), store.openspecStoreId);
     if (!isDirectory(root) || path.relative(store.openspecStoreRoot, realpathSync.native(root))) {
       throw new Error("Invalid registered directory");

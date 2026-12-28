@@ -118,8 +118,12 @@ pause, time, signature, receipt and claim conditions at startup.
 5. For external stores, reconcile project, private, product pointer and grant
    bindings. Verify the resolved ID in `openspec store list --json` and check
    that the registered directory is accessible and matches any bound root.
-   For shadow specs or an archive-only vault after final retirement, verify
-   the vault project’s `openspec` directory without consulting the registry.
+   For unbound shadow specs or an archive-only vault after final retirement,
+   verify the vault project’s `openspec` directory without consulting the registry.
+   When only `grant.store_id` binds a shadow, verify that its unique available
+   registration resolves to the canonical `<vault>/projects/<project>` root
+   and that its `openspec` directory is usable. Configured external stores
+   and product pointers cannot use this exception.
 
 ## Short-entry startup
 
