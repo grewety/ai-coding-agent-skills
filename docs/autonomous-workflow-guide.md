@@ -309,6 +309,22 @@ node scripts/worktree-lifecycle.mjs retire --repo PRIMARY --worktree LINKED --br
 | `after_run` | After the turn. Use the same hook command with this stage to collect bounded results. |
 | `before_remove` | Before eligible worktree removal. Stop on preservation or teardown failure. |
 
+Use `--hook-adapter native|cursor|claude|codex` with an explicit file.
+Native schemaVersion 1 is the default. The runner never discovers vendor
+files. Supply one direct executable and separate arguments per stage.
+Each invocation freezes its configuration. Capture `hooksDigest` from
+`create --json` and pass `--hooks-digest <64-hex-sha256>` with the same
+adapter on later calls to reject changed bytes before execution.
+
+Hooks default to `observe` and leave stdout uninterpreted. Declaring
+`annotate`, `require_confirmation` or `deny` in `allowedEffects` enables
+tightening-only JSON verdicts on stdout (16 KiB maximum), optionally on a
+final `WORKTREE_HOOK_VERDICT {"effect":"deny"}` line. Denial and confirmation
+stop the CLI. Missing or unparseable output preserves the base decision
+unless `strict: true` requires a verdict. Invalid verdicts, oversized output
+and execution failures always stop the stage. Relative policy paths and
+targets resolve against the worktree.
+
 The runner can share primary `node_modules` through a junction on Windows.
 Keep that target verified and keep writes to shared dependencies out of
 parallel turns. Choose an isolated copy where the task needs independent
