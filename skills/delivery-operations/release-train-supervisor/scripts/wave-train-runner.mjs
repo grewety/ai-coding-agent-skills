@@ -374,12 +374,13 @@ function progressWriter(lock, lease) {
     if (begin) owner.active[begin.id] = now + begin.timeout + 30000;
     if (end) delete owner.active[end];
     const deadlines = Object.values(owner.active);
+    const hasLiveTurn = deadlines.some(deadline => deadline > now);
     if (owner.stage === "INTEGRATE") {
       owner.ci_until = owner.integrationDeadline ?? owner.ci_until ?? now + owner.integration_timeout_ms;
       deadlines.push(owner.ci_until + 30000);
     } else delete owner.ci_until;
     const between = now + Math.max(180000, owner.stall_timeout_ms);
-    owner.deadline = Object.keys(owner.active).length ? Math.max(...deadlines) : Math.max(between, ...deadlines);
+    owner.deadline = hasLiveTurn ? Math.max(...deadlines) : Math.max(between, ...deadlines);
     put(file, owner, true);
   };
 }

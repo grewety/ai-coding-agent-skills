@@ -598,6 +598,34 @@ export async function driveWave(ctx) {
   }
 }
 
+function claimContext(ctx) {
+  const { host } = ctx;
+  const scoped = { ...ctx, host: { ...host } };
+  if (host.withClaimLock) {
+    scoped.host.withClaimLock = (vault, run) => hostTurn(ctx, "withClaimLock", async signal => {
+      // The journal and lifecycle callbacks use the original wave signal.
+      const cancel = () => ctx.controller.abort(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        return await host.withClaimLock(vault, lock => {
+          signal.throwIfAborted();
+          return run(lock);
+        }, signal);
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    });
+  }
+  if (host.update) {
+    scoped.host.update = {};
+    for (const name of ["inspect", "snapshot", "apply", "doctor", "strictCheck", "verify", "rollback", "verifyBaseline"]) {
+      scoped.host.update[name] = request => hostTurn(ctx, "update:" + name,
+        signal => host.update[name]({ ...request, signal }));
+    }
+  }
+  return scoped;
+}
+
 async function advance(ctx) {
   const { state, grant } = ctx;
   for (;;) {
@@ -608,7 +636,7 @@ async function advance(ctx) {
         ctx.save({ stage: "CLAIM" });
         break;
       case "CLAIM":
-        await withProgress(ctx, "claim", 120000, () => coordinatedClaim(ctx, claim));
+        await withProgress(ctx, "claim", 120000, () => coordinatedClaim(claimContext(ctx), () => claim(ctx)));
         break;
       case "IMPLEMENT":
       case "FIX": {

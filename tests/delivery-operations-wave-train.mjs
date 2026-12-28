@@ -1288,10 +1288,10 @@ function runnerTools(loadWiki) {
     // Reuse this test's private root for its first scenario. Only multi-ledger
     // cases need another scratch directory and Windows ACL setup.
     let first = true;
-    async function scenario(label, graph = pipeline) {
+    async function scenario(label, graph = pipeline, maxWaves = 1) {
       const directory = first ? root : privateFixtureDirectory(await scratch(t));
       first = false;
-      const selected = { ...grant, max_waves: 1, grant_id: label, expires_at_ms: Date.now() + 18000000 };
+      const selected = { ...grant, max_waves: maxWaves, grant_id: label, expires_at_ms: Date.now() + 18000000 };
       await write(directory, "grant.json", JSON.stringify(selected));
       await write(directory, "pipeline.json", JSON.stringify(graph));
       progress.wave = 1;
@@ -1545,15 +1545,37 @@ export function testRunnerPipeline() {
       assert.equal(sent.child.id, terminal.id);
       assert.equal(sent.child.address, terminal.address);
       assert.ok(sent.active.driver);
+      assertLive(stage, 170000);
+      assertLive(attempt, 1000);
       assertLive(sent, 3000);
+      const { recover } = await load("wave-train-watchdog");
+      let status = "live";
+      const watch = {
+        terminals(uuid) {
+          assert.equal(uuid, attempt.child.attempt);
+          return [{ ...terminal, state: status }];
+        },
+        terminateTerminal(target) {
+          assert.deepEqual(target, { attempt: attempt.child.attempt, id: terminal.id,
+            address: terminal.address, space: "alpha" });
+          status = "killed";
+          return true;
+        },
+      };
+      const dead = { ...attempt, pid: 900001 };
+      assert.equal(await recover(dead, {}, { watch }, () => {}, { inspect: () => null }), "recovered");
+      assert.equal(status, "killed");
       assert.equal((await readState()).hold, "Unconfirmed Driver custody");
       assert.deepEqual(runnerOwner(directory).child, sent.child);
     });
-    await t.test("patrol repairs a final settlement crash without launching and releases pipeline edits", async () => {
+    async function settlementCrash(label, maxWaves) {
       const { enroll, patrol } = await load("wave-train-watchdog");
       const { configure } = await load("wave-train-pipeline");
       const { runTrain } = await load("wave-train-runner");
-      const { directory, site, readState } = await scenario("final");
+      const { directory, site, readState } = await scenario(label, pipeline, maxWaves);
+      const next = path.join(site.vault, "projects", site.project, "briefs", "next");
+      await mkdir(next, { recursive: true });
+      assert.deepEqual(await readdir(next), []);
       const registry = path.join(directory, "registry.json");
       const module = "export default { ..." + JSON.stringify(site) + ", observe: request => ({ ..." +
         JSON.stringify(live({})) + ", ...request, observed_at: Date.now() }) }";
@@ -1577,14 +1599,16 @@ export function testRunnerPipeline() {
       const pass = inspect => patrol(registry, { inspect, launch: () => launches++ });
       assert.equal((await pass(pid => ({ ...owner, pid })))[0].status, "live");
       assert.equal((await readState()).stage, "SETTLE");
-      await pass(() => null);
+      assert.equal((await pass(() => null))[0].status, maxWaves === 1 ? "held" : "idle");
       assert.equal(launches, 0);
       assert.equal(await exists(lock), false);
       assert.equal((await readState()).stage, "LOOP");
       fs.chmodSync(path.join(directory, "pipeline.json"), 0o600);
       const prompt = "remove second";
       configure(directory, { prompt, apply: configure(directory, { prompt }).preview_sha256 });
-    });
+    }
+    await t.test("patrol repairs a final settlement crash and releases pipeline edits", () => settlementCrash("final", 1));
+    await t.test("patrol repairs a non-final settlement crash with an empty queue", () => settlementCrash("idle", 2));
     await t.test("private patrol pins approvals, checks stops and serializes restarts", async () => {
       const { enroll, patrol, statusServer } = await load("wave-train-watchdog");
       const { host, live, vault, root: directory, save: writeJson, grant: selected } = await runnerFixture(t);
@@ -1947,7 +1971,7 @@ export function testBeforeClaim(groups) {
   const { runnerFixture } = runnerTools(loadWiki);
   runnerCases("before claim", groups, async (t, mode) => {
     const { scenario, pipeline, live, incoming, vault } = await runnerFixture(t);
-    const { site, runSite, readState, folder } = await scenario("update-" + mode, { ...pipeline, update_policy: "auto" });
+    const { directory, site, runSite, readState, folder } = await scenario("update-" + mode, { ...pipeline, update_policy: "auto" });
     site.hubBus = vault;
     site.incoming = incoming;
     const notice = { schema_version: 1, version: "2.0.0", git_sha: "a".repeat(40),
@@ -1959,7 +1983,11 @@ export function testBeforeClaim(groups) {
     await mkdir(path.join(vault, "broadcast"), { mode: 0o700 });
     if (mode !== "offline") await write(vault, "broadcast/release.json",
       JSON.stringify(mode === "malformed" ? { ...notice, command: "untrusted" } : notice));
-    site.observe = req => ({ ...live(req), hubBus: vault, update_authorized: true });
+    let applyOwner, applySignal, betweenOwner, clock;
+    site.observe = req => {
+      if (req.operation === "framework-update") betweenOwner = runnerOwner(directory);
+      return { ...live(req), hubBus: vault, update_authorized: true };
+    };
     let locked = false, checks = 0, cards = 0;
     const events = [];
     site.faultPoint = (when, name) => { if (when === "before" && name === "claim-wave") events.push("claim"); };
@@ -1979,12 +2007,27 @@ export function testBeforeClaim(groups) {
     };
     site.update = {
       inspect() {
+        clock?.mock.restore();
         checks++;
         return { authorized: true, verified: true, clean: mode !== "dirty", siblingLock: mode === "locked",
           waveMutation: mode === "race" && checks === 2, exclusive: locked, version: "1.9.9", git_sha: "b".repeat(40) };
       },
-      snapshot: () => digest("baseline"),
-      apply() { events.push("apply"); return locked; },
+      snapshot() {
+        if (mode === "apply") {
+          // Expire both enclosing deadlines before the snapshot end transition.
+          const now = Date.now() + 151000;
+          clock = t.mock.method(Date, "now", () => now);
+        }
+        return digest("baseline");
+      },
+      apply({ signal }) {
+        events.push("apply");
+        if (mode === "apply") {
+          applyOwner = runnerOwner(directory);
+          applySignal = signal;
+        }
+        return locked;
+      },
       doctor() { events.push("doctor"); return true; },
       strictCheck() { events.push("strict"); return mode === "apply"; },
       verify: () => true,
@@ -2003,6 +2046,19 @@ export function testBeforeClaim(groups) {
     assert.equal(state.updateStatus, { apply: "updated", rollback: "restored", offline: "warning", dirty: "skipped",
       locked: "skipped", malformed: "held", race: "held" }[mode]);
     if (mode === "apply") {
+      await t.test("expired claim and lock deadlines preserve the between-step floor", () => {
+        assert.ok(betweenOwner.active.claim < betweenOwner.progress_at);
+        assert.ok(betweenOwner.active["host:withClaimLock"] < betweenOwner.progress_at);
+        assert.equal(betweenOwner.active["host:update:snapshot"], undefined);
+        assert.ok(betweenOwner.deadline >= betweenOwner.progress_at + 180000);
+        assertLive(betweenOwner, 170000);
+      });
+      await t.test("slow update.apply retains a live runner under the claim lock", () => {
+        assert.ok(applySignal instanceof AbortSignal);
+        assert.ok(applyOwner.active["host:withClaimLock"]);
+        assert.ok(applyOwner.active["host:update:apply"]);
+        assertLive(applyOwner, 110000);
+      });
       assert.deepEqual(events, ["apply", "doctor", "strict", "claim"]);
       assert.equal(state.updateAck, "acknowledged");
       assert.equal((await readdir(acks)).length, 1);

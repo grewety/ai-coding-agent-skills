@@ -367,8 +367,8 @@ async function projectPass(row, save, runtime) {
       const state = await recover(owner, row, ctx.host, check, runtime);
       if (state !== "recovered") return state;
       await check();
+      const repaired = locate(root, ctx.grant, identity);
       if (terminal) {
-        const repaired = locate(root, ctx.grant, identity);
         need((repaired.stopped || repaired.exhausted) && repaired.state.stage === "LOOP" &&
           repaired.state.recap_disposition === "complete", "Incomplete terminal settlement");
       }
