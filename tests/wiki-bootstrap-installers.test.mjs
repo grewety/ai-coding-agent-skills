@@ -1,6 +1,6 @@
 import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { copyFile, cp, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -125,6 +125,47 @@ const shell = !isWindows && spawnSync("sh", ["-c", ":"], { stdio: "ignore" }).st
 const ps = ["pwsh", ...(isWindows ? ["powershell.exe"] : [])].find((command) =>
   spawnSync(command, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { stdio: "ignore" }).status === 0);
 
+// Ignoring stdin alone still lets the installer reopen the parent's /dev/tty.
+function runWithoutTerminal(args, options) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("sh", args, { ...options, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let failure;
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) return reject(error);
+      resolve({ stdout, stderr });
+    };
+    child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    child.once("error", error => { failure ??= error; });
+
+    const timer = setTimeout(() => {
+      failure ??= new Error("Non-TTY installer timed out after 30 seconds");
+      if (!isWindows && Number.isInteger(child.pid) && child.pid > 0) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch (error) {
+          if (error.code !== "ESRCH") {
+            failure.cause = error;
+            finish(failure);
+          }
+        }
+      }
+    }, 30_000);
+
+    child.once("close", (code, signal) => {
+      if (failure) return finish(failure);
+      if (code !== 0) return finish(new Error(`Installer failed (${signal ?? code}): ${stderr}`));
+      finish();
+    });
+  });
+}
+
 async function fixture(t) {
   const scratch = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-installer-fixture-"));
   t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
@@ -144,10 +185,12 @@ async function fixture(t) {
     GIT_CONFIG_GLOBAL: path.join(scratch, "no-global-git-config"), npm_config_cache: path.join(scratch, "cache"),
     npm_config_userconfig: path.join(scratch, "no-user-npm-config"), npm_config_update_notifier: "false" });
   const base = pathToFileURL(mirror).href;
-  const install = (target, ...args) => run("sh", [path.join(dist, "install.sh"), "--base-url", base, "--dir", target, ...args], { env, cwd: scratch });
+  const shellArgs = target => [path.join(dist, "install.sh"), "--base-url", base, "--dir", target];
+  const install = (target, ...args) => run("sh", [...shellArgs(target), ...args], { env, cwd: scratch });
+  const installWithoutTerminal = target => runWithoutTerminal(shellArgs(target), { env, cwd: scratch });
   const installPS = (target, ...args) => run(ps,
     ["-NoProfile", "-NonInteractive", "-File", path.join(dist, "install.ps1"), "-BaseUrl", base, "-Dir", target, ...args], { env, cwd: scratch });
-  return { scratch, dist, mirror, install, installPS, env };
+  return { scratch, dist, mirror, install, installWithoutTerminal, installPS, env };
 }
 
 async function inventory(root, dir = root) {
@@ -233,7 +276,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.39\.16\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.39\.17\s*$/);
   assert.match((await cli("project-add", "--help")).stdout, /--merge-authority.*--upstream-repository.*--upstream-branch/);
   for (const command of ["brief-review-hash", "brief-audit", "brief-drop", "brief-reprioritize"]) {
     assert.ok((await cli(command, "--help")).stdout.includes(command + " --project <name>"));
@@ -318,12 +361,12 @@ test("shell installer refuses missing, duplicated, mismatched and unsafe ZIP inp
 });
 
 test("shell installer previews without target writes and preserves unsafe roots, collisions and opted-out hooks", { skip: !shell }, async (t) => {
-  const { scratch, env, install } = await fixture(t);
+  const { scratch, env, install, installWithoutTerminal } = await fixture(t);
   const target = path.join(scratch, "vault");
   const preview = await install(target, "--dry-run", "--no-hooks");
   assert.match(preview.stdout, /"dryRun": true/);
   await absent(target);
-  await assert.rejects(() => install(target), /Confirmation requires a terminal/);
+  await assert.rejects(() => installWithoutTerminal(target), /Confirmation requires a terminal/);
   await absent(target);
   await assert.rejects(() => install(target, "--project", "app", "--yes"), /checkout root together/);
   await absent(target);
