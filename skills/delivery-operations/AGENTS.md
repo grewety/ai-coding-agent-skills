@@ -35,6 +35,8 @@ Supervisor and wiki run independently in `delivery-operations`. The adopter cont
 
 ## Contributions
 
+- Wiki owns opt-in [OSS readiness, re-review caps and stale PR plans](wiki-delivery-sync/references/oss-pr-lifecycle.md). Preserve verified issue admission and keep lifecycle evaluation read-only.
+
 - Wiki owns `merge_authority: external`, upstream topology, lane validation and exact-head observations. Supervisor owns fork publication evidence, Refinery exclusion and timer settlement after authorized Now → Contributed. Preserve operator defaults. Exclude `briefs/contributed/` from active dispatch. Only Shipped releases dependencies.
 - Supervisor owns the per-origin Refinery claim. Validate ordered Git and verification evidence before release.
 - At every admission wiki verifies contribution evidence, trusted policy and operator proof. Offline wiki-check authenticates retained approvals and revocations and reports unavailable live proof.

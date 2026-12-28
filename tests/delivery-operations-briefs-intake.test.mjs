@@ -1,3 +1,4 @@
+import { testOssLifecycle } from "./wiki-oss-pr-lifecycle.mjs";
 import { fixtureTest } from "./test-shards.mjs";
 import "./wiki-brief-grooming.mjs";
 import "./wiki-issue-intake.mjs";
@@ -995,6 +996,7 @@ fixtureTest("parallel wiki lane commits rebase disjoint moves and shipments with
 
 fixtureTest("split overlap helpers retain conflict detection through the public CLI module", async (t) => {
   await t.test("wiki helper exports retain identity and reject malformed evidence", checkWikiHelpers);
+  await t.test("OSS readiness and requested changes", testOssLifecycle);
   const root = await scratch(t);
   gitIn(root, "init", "-q");
   const { initVault } = await loadWiki("scaffold");

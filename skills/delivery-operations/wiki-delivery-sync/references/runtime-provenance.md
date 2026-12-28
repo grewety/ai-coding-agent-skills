@@ -1,5 +1,7 @@
 # Runtime provenance
 
+Version 1.41.0 adds `scripts/wiki-oss-pr-lifecycle.mjs` to the complete 1.40.0 runtime. Preview before upgrading and resolve unmanaged path conflicts separately. Reconciled pre-wave or pre-recap inventories may retain either standalone helper or both alongside bootstrap. Each retained path needs its own matching baseline and ownership hash.
+
 Version 1.40.0 adds `scripts/wiki-skill-doctor.mjs`. Preview its addition before upgrading the 1.39.17 inventory. A reconciled pre-wave or pre-recap runtime may retain the standalone diagnostic alongside bootstrap only when both hashes match the recorded baseline and the owned files.
 
 Version 1.39.17 corrects issue-intake help for Later and Ready without changing the runtime inventory.

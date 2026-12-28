@@ -878,6 +878,6 @@ export function verifiedProjectBinding(root, { project, repository, repositoryRo
 export {
   claimsPath, issueIntakeScript, scriptNames, bootstrapPath, runtimeV16, runtimePreClaims,
   runtimePreHygiene, runtimePreExtraction, runtimePreEnvProbe, runtimePrePortfolio,
-  runtimePreHeartbeat, runtimePreIssueIntake, runtimePreSessionRotation, runtimeNames, runtimePreRecap, runtimePreWave,
+  runtimePreHeartbeat, runtimePreIssueIntake, runtimePreSessionRotation, runtimePreOssLifecycle, runtimeNames, runtimePreRecap, runtimePreWave,
   ownershipPath, canonicalBaseline, parseBaselineGeneration, parseRuntimeOwnership,
 } from "./wiki-runtime.mjs";

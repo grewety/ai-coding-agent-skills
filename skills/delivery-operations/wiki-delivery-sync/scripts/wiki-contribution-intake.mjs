@@ -1,5 +1,8 @@
-import { githubDecision, decisionHistory, previewDetails } from "./wiki-issue-intake.mjs";
+import { checkIssueIntakeAdmission, githubDecision, decisionHistory, previewDetails } from "./wiki-issue-intake.mjs";
 export { githubDecision };
+import { evaluateReadiness } from "./wiki-oss-pr-lifecycle.mjs";
+export { evaluateReadiness, evaluateReReview, evaluateStalePr, parseTrustedActors } from "./wiki-oss-pr-lifecycle.mjs";
+
 import { mkdirSync, readdirSync, realpathSync, unlinkSync, lstatSync } from "node:fs";
 import { createPublicKey, verify } from "node:crypto";
 import { homedir } from "node:os";
@@ -15,6 +18,20 @@ import {
 } from "./wiki-contribution-verify.mjs";
 
 export { requireEvidence, canonical, selectComments, snapshot, pullSnapshot, validateAnalysis } from "./wiki-contribution-verify.mjs";
+
+// Preserve the issue gate's null-or-refusal contract for implementation callers.
+export function checkReadinessAdmission(root, project, brief, options, readiness) {
+  if (readiness !== undefined) {
+    if (!brief.github_issue || readiness?.issue !== brief.github_issue) return "issue-mismatch";
+    const result = evaluateReadiness(readiness, readiness.config);
+    if (result.action !== "check_admission") return result.reason ?? "spec_only";
+    const pin = brief.source_issue_sha256;
+    if (!Object.hasOwn(brief, "source_issue_sha256") || typeof pin !== "string" || !pin.trim()) {
+      return "issue-approval-missing-pin";
+    }
+  }
+  return checkIssueIntakeAdmission(root, project, brief, options);
+}
 
 export const manualKeys = ["source-origin", "source-ref", "evidence-file", "evidence-sha256"];
 
