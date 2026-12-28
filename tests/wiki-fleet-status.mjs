@@ -73,14 +73,20 @@ export async function testFleet(t) {
   const local = join(vault, "_meta/local.md");
   const windowsRoot = path.win32.join("C:", "\\", "synthetic");
   const binding = { project_key: "alpha", project_path: "projects/alpha", repository: "team/alpha",
-    repository_root: vault, repository_root_linux: "/synthetic", repository_root_win32: windowsRoot,
-    records_root: "/unused", records_root_win32: path.win32.join(windowsRoot, "state"), records_root_linux: "/state",
+    repository_root: vault, repository_root_linux: "/synthetic", repository_root_darwin: "/synthetic",
+    repository_root_win32: windowsRoot, records_root: join(root, "unused"),
+    records_root_win32: path.win32.join(windowsRoot, "state"), records_root_linux: "/linux-state",
+    records_root_darwin: "/darwin-state",
     ["records_root_" + process.platform]: directory };
   const note = rows => "---\nprojects: " + JSON.stringify(rows) + "\n---\n";
   put(local, note([binding]));
   for (const platform of ["linux", "win32", "darwin"]) {
-    assert.equal(readBindings(note([binding]), vault, platform)[0].records_root,
-      binding["records_root_" + platform] ?? "/unused");
+    const key = "records_root_" + platform;
+    const fallback = platform === "win32" ? path.win32.join(windowsRoot, "fallback") : "/fallback";
+    const row = { ...binding, records_root: fallback };
+    assert.equal(readBindings(note([row]), vault, platform)[0].records_root, binding[key]);
+    delete row[key];
+    assert.equal(readBindings(note([row]), vault, platform)[0].records_root, fallback);
   }
   const id = digest(nativePathKey(vault));
   const state = join(root, ".vault-state-" + id);
