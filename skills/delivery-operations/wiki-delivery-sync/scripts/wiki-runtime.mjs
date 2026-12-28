@@ -327,6 +327,7 @@ export function checkOrphans(markdown, incomingLinks, findings) {
 
 function isEntrypoint(file) {
   if (topLevelEntrypoints.has(file)) return true;
+  if (/^projects\/[^/]+\/openspec\/(?:specs|changes)\//.test(file)) return true;
   if (file.startsWith("logs/")) return true;
   if (/^projects\/[^/]+\/(?:PROJECT|TRAIN)\.md$/.test(file)) return true;
   if (/^projects\/[^/]+\/briefs\//.test(file)) return true;

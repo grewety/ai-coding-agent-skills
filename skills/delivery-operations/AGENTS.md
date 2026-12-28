@@ -1,10 +1,10 @@
 # Delivery operations skills
 
 Run `npm run check:candidate -- --base origin/main --json` before review.
-Use the [catalog](../../.claude-plugin/marketplace.json) for versions and [limits](../../scripts/limits.json) for budgets.
-- Always read [wiki responsibilities](../../docs/delivery-operations.md#wiki-runtime-responsibilities) and [snapshot classification](../../docs/delivery-operations.md#supervisor-snapshot-classification) for those paths.
-- Ask first at governance gates. Apply [all seven questions](release-train-supervisor/references/self-improvement-loop.md#mandatory-end-of-wave-retrospective) after every wave, including manual waves.
-- Require the [drift audit](release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit). Preview `wave-recap` without write flags. Retain every train wave's Friction Miner recap and relay disposition.
+Check [versions](../../.claude-plugin/marketplace.json) and [limits](../../scripts/limits.json).
+- Always read [wiki responsibilities](../../docs/delivery-operations.md#wiki-runtime-responsibilities) and [snapshot classification](../../docs/delivery-operations.md#supervisor-snapshot-classification) for relevant edits.
+- Ask first at governance gates. Answer [all seven questions](release-train-supervisor/references/self-improvement-loop.md#mandatory-end-of-wave-retrospective) after each wave, even manual ones.
+- Require the [drift audit](release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit). Preview `wave-recap` without write flags. Use clean vault HEAD for shadow specs and product HEAD for code. Keep each train wave's Friction Miner recap and relay disposition.
 
 ## Authority and ownership
 
@@ -18,7 +18,7 @@ Supervisor packages the [standalone evaluator](release-train-supervisor/referenc
 
 The Supervisor owns [lifecycle checks](release-train-supervisor/references/driver-safeguards.md#lifecycle-guidance) and [drift review](release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit). Hold untrusted auto actions pending a reviewed digest match or explicit operator approval. Preserve phase limits, verify both revisions and require complete retirement evidence.
 
-Supervisor and wiki run independently and ship in `delivery-operations`. Supervisor accepts only ESRCH after failed Windows taskkill as evidence of child exit.
+Supervisor and wiki run independently in `delivery-operations`. Only ESRCH after failed Windows taskkill proves child exit.
 
 Wiki verifies contribution evidence, trusted policy and operator proof at every admission boundary. Offline wiki-check authenticates retained approvals and revocations and reports unavailable live proof. Supervisor owns the standalone [operator command](release-train-supervisor/references/contribution-analyst.md) and reviewed planning prompt. Keep decision writes restricted to authenticated interactive operators.
 

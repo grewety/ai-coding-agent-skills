@@ -65,7 +65,7 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 
 ## Work Guidance
 
-- If linked-worktree metadata is read-only, follow the [Driver handoff checks](skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#read-only-worktree-metadata). Preserve verified edits for an authorized Driver. Git custody stays with the Driver here.
+- For read-only worktree metadata, follow [Driver handoff checks](skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#read-only-worktree-metadata). Preserve verified edits for the authorized Driver, who owns Git.
 
 - A wiki readiness timeout blocks admission. Check the reported command and budget under [Supervisor readiness](docs/delivery-operations.md#supervisor-readiness) before retrying.
 
@@ -74,8 +74,8 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 - For Herdr Core Driver dispatch and Supervisor rotation, use the direct interactive Core route, verify the resolved space and successor startup evidence, and retain the calling Supervisor until it receives the verified result. See the [Herdr runtime guide](skills/delivery-operations/release-train-supervisor/references/herdr.md).
 - Follow [delivery operations](docs/delivery-operations.md#repository-custody-and-wiki-setup) for wiki intake, leases, evidence and dispatch. Verify brief custody before moves and wave selection before dispatch. Notes in `inbox/` or legacy `feedback/` grant no authority. Check [wave authority](docs/delivery-operations.md#wave-authorization-and-retrospective) and [terminal custody](docs/delivery-operations.md#supervisor-terminal-custody) before supervision. Verify [claim, recovery and update custody](docs/delivery-operations.md#bounded-project-pipelines).
 - Follow the [Supervisor retrospective](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md). Log Q1–Q7 privately. Answer all seven questions after every wave, including manual waves, and audit hosted CI timings in Q1. Retain the Friction Miner recap on every Wave-Train exit and verify it before the next claim.
-- Preview `wave-recap` without write flags. Follow the [spec drift audit](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit).
-- Treat `wave-recap --scaffold-record` as synthetic data. Replace the brief default `scope_specs: none` when capabilities change. [Wave-Train preflight](skills/delivery-operations/release-train-supervisor/references/wave-train.md#bootstrap-preflight) grants no authority.
+- Preview `wave-recap` without write flags. Pin shadow findings to the same clean vault HEAD. Follow the [spec drift audit](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit).
+- `wave-recap --scaffold-record` is synthetic. Replace `scope_specs: none` when capabilities change. [Wave-Train preflight](skills/delivery-operations/release-train-supervisor/references/wave-train.md#bootstrap-preflight) grants no authority.
 
 ## Child DOX Index
 
