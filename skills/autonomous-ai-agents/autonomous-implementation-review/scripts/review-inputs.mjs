@@ -466,6 +466,150 @@ const { targetedFixInputs, fixPaths, fixPostimages } = createFixInputValidators(
 
 const addCandidatePlan = createCandidatePlanExporter({ planFiles, relocatedPlan, git, sha, tree, blob });
 
+const localPath = ".agents/skills/review-local/SKILL.md";
+
+// A closed YAML subset and finite convention vocabulary keep repository prose
+// from acquiring instruction authority through a nominally allowed section.
+const conventions = new Map([
+  ["testing", ["table-driven cases", "public API tests", "deterministic fixtures"]],
+  ["comments", ["rationale for workarounds", "public API documentation", "invariant comments"]],
+  ["logging", ["structured events", "correlation IDs", "redacted fields"]],
+  ["domain-style", ["domain terminology", "explicit units", "UTC timestamps"]],
+]);
+
+function localCheck(valid, reason) {
+  if (!valid) throw Object.assign(new Error("Invalid review-local: " + reason), {
+    code: "invalid-review-local", path: localPath, reason,
+  });
+}
+
+export function validateReviewLocal(name, bytes) {
+  localCheck(name === localPath, "noncanonical path");
+  localCheck(bytes.length <= 8192, "oversized blob");
+  const source = utf8(bytes);
+  localCheck(bytes.equals(Buffer.from(source)) && !/\r(?!\n)/.test(source), "invalid encoding");
+  const [start, specializes, declaration, end, ...body] = source.replaceAll("\r\n", "\n").split("\n");
+  localCheck(start === "---" && end === "---" && specializes === "specializes: autonomous-implementation-review",
+    "invalid frontmatter");
+  const match = /^categories: \[([a-z-]+(?:, [a-z-]+)*)\]$/.exec(declaration);
+  localCheck(match, "expected categories list");
+  const categories = match[1].split(", ");
+  localCheck(new Set(categories).size === categories.length && categories.every(key => conventions.has(key)),
+    "unknown or duplicate category");
+  const lines = body.filter(Boolean);
+  for (const key of categories) {
+    localCheck(lines.shift() === "## " + key, "missing or unexpected section");
+    const allowed = new Set(conventions.get(key));
+    localCheck(lines[0]?.startsWith("- "), "empty section");
+    while (lines[0]?.startsWith("- ")) {
+      localCheck(allowed.delete(lines.shift().slice(2)), "forbidden or duplicate convention");
+    }
+  }
+  localCheck(!lines.length, "undeclared section or directive");
+  return { path: name, sha256: hash(bytes) };
+}
+
+function reviewLocal(workspace, commit, addCommon) {
+  try {
+    const paths = localPath.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+    let oid;
+    for (const name of paths) {
+      const listing = gitText(workspace, "ls-tree", "-z", "--full-tree", commit, "--", name);
+      if (!listing) return;
+      const match = /^(\d+) (\w+) ([a-f0-9]+)\t([^\0]+)\0$/.exec(listing);
+      localCheck(match && match[4] === name, "ambiguous tree entry");
+      const [, mode, type, id] = match;
+      if (name === localPath) {
+        localCheck(mode === "100644" && type === "blob", "expected regular blob");
+        oid = id;
+      } else localCheck(mode === "040000" && type === "tree", "unsafe parent");
+    }
+    localCheck(Number(gitText(workspace, "cat-file", "-s", oid)) <= 8192, "oversized blob");
+    const bytes = reviewBlobs(workspace, [{ mode: "100644", oid }], 8192).get(oid);
+    const evidence = validateReviewLocal(localPath, bytes);
+    addCommon("diff/review-local.md", bytes);
+    return evidence;
+  } catch (error) {
+    if (error.code === "invalid-review-local") throw error;
+    localCheck(false, "unreadable Git evidence");
+  }
+}
+
+function annotateSection(section, entry) {
+  const anchors = [];
+  let old, next, oldEnd, newEnd, changed, markerAllowed;
+  let preimage = false, postimage = false;
+  const complete = () => need(old === undefined || changed && old === oldEnd && next === newEnd,
+    "Inconsistent diff hunk");
+  const lines = section.split("\n");
+  need(lines.pop() === "", "Unterminated diff section");
+  const rendered = lines.map(line => {
+    if (line.startsWith("@@")) {
+      complete();
+      need(preimage === postimage, "Incomplete diff hunk metadata");
+      const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$/.exec(line);
+      need(header, "Malformed diff hunk header");
+      old = Number(header[1]);
+      next = Number(header[3]);
+      const removed = Number(header[2] ?? 1);
+      const added = Number(header[4] ?? 1);
+      need((!removed || old > 0 && entry.status !== "A") && (!added || next > 0 && entry.status !== "D") &&
+        (oldEnd === undefined || old >= oldEnd && next >= newEnd), "Invalid diff hunk range");
+      oldEnd = old + removed;
+      newEnd = next + added;
+      need(Number.isSafeInteger(oldEnd) && Number.isSafeInteger(newEnd), "Invalid diff hunk counters");
+      markerAllowed = changed = false;
+      return line;
+    }
+    if (old === undefined) {
+      if (line.startsWith("--- ") && !preimage) preimage = true;
+      else if (line.startsWith("+++ ") && preimage && !postimage) postimage = true;
+      else need(!/^[+ -]/.test(line) && !preimage, "Missing diff hunk header");
+      return line;
+    }
+    if (line === "\\ No newline at end of file") {
+      need(markerAllowed, "Misplaced no-newline marker");
+      markerAllowed = false;
+      return line;
+    }
+    need(/^[+ -]/.test(line), "Malformed diff hunk body");
+    markerAllowed = true;
+    changed ||= line[0] !== " ";
+    const sides = [];
+    if (line[0] !== "+") sides.push("OLD:" + old++);
+    if (line[0] !== "-") sides.push("NEW:" + next++);
+    need(old <= oldEnd && next <= newEnd, "Inconsistent diff hunk counts");
+    const token = "[" + sides.join(",") + "]";
+    anchors.push(token);
+    return token + " " + line;
+  });
+  complete();
+  need(!preimage || old !== undefined, "Missing diff hunk");
+  return { patch: rendered.join("\n") + "\n", anchors };
+}
+
+export function annotatePacket(part, entries, limit) {
+  const sections = part.diff.split(/(?=^diff --git )/m).filter(Boolean);
+  need(sections.length === part.units.length, "Missing diff unit");
+  const index = new Map();
+  const patch = sections.map((section, i) => {
+    const unit = part.units[i];
+    const entry = entries[unit.file];
+    need(entry && hash(section) === unit.sha256, "Diff unit identity mismatch");
+    const rendered = annotateSection(section, entry);
+    for (const name of entry.paths) {
+      if (!index.has(name)) index.set(name, new Set());
+      for (const token of rendered.anchors) {
+        const side = token.includes("NEW:") ? "target/" : "base/";
+        if (name.startsWith(side)) index.get(name).add(token);
+      }
+    }
+    return rendered.patch;
+  }).join("");
+  need(Buffer.byteLength(patch) <= limit, "Annotated diff exceeds packet limit");
+  return { patch, anchorIndex: Object.fromEntries([...index].map(([name, tokens]) => [name, [...tokens]])) };
+}
+
 export const buildExport = snapshot(buildReviewExport);
 
 async function buildReviewExport(request) {
@@ -492,7 +636,7 @@ async function buildReviewExport(request) {
   for (const name of Object.keys(attachments).sort()) {
     addCommon("context/" + name, await readApproved(workspace, name, attachments[name]));
   }
-  let packets, deduplicatedAttachments = [];
+  let packets, local, deduplicatedAttachments = [];
   const candidate = mode === "candidate";
   if (candidate) {
     const { base, target, plan, planDigest, prFix, localFix, gates } = s;
@@ -501,6 +645,11 @@ async function buildReviewExport(request) {
       need(commitText(workspace, commit).trimEnd() === commit, "Expected exact Git commit");
     }
     for (const ref of [base, plan]) git(workspace, "merge-base", "--is-ancestor", ref, target);
+    if (request.diffProtocol) {
+      const source = policy ? request.policy.parent : base;
+      need(source !== target, "Cannot load review-local from candidate target");
+      local = reviewLocal(workspace, source, addCommon);
+    }
     const [oldTree, newTree, frozenTree] = [base, target, plan].map((ref) => tree(workspace, ref));
     const { diff, entries } = changedEntries(workspace, base, target, oldTree, newTree, custom ? change : undefined);
     const changedPaths = entries.flatMap(({ paths }) => paths);
@@ -532,9 +681,24 @@ async function buildReviewExport(request) {
     packets = packetize(diff, entries, request.limits.diffBytes, (paths, patch) => {
       const assigned = [...new Set([...common, ...paths])];
       return assigned.length < 96 && bytesIn(files, assigned, Buffer.byteLength(patch)) <= 512 * 1024;
-    }).map((part, index) => ({
-      paths: [...new Set([...common, ...part.paths, remember(`diff/packet-${index + 1}.patch`, Buffer.from(part.diff))])].sort(), units: part.units,
-    }));
+    }).map((part, index) => {
+      const prefix = `diff/packet-${index + 1}`;
+      const paths = new Set([...common, ...part.paths]);
+      const packet = { paths: [], units: part.units };
+      let patch = part.diff;
+      if (request.diffProtocol) {
+        const annotated = annotatePacket(part, entries, request.limits.diffBytes);
+        patch = annotated.patch;
+        const evidence = { diffProtocol: request.diffProtocol, patchSha256: hash(patch),
+          anchorIndex: annotated.anchorIndex, ...(local && { reviewLocal: local }) };
+        paths.add(remember(prefix + ".json", jsonBytes(evidence)));
+        packet.grounding = evidence;
+        packet.groundingSha256 = hash(jsonBytes(evidence));
+      }
+      paths.add(remember(prefix + ".patch", Buffer.from(patch)));
+      packet.paths = [...paths].sort();
+      return packet;
+    });
     if (prFix?.acceptance || localFix) need(packets.length === 1 && packets[0].units.length > 0,
       "Complete targeted PR-fix evidence must fit one packet");
   } else {
@@ -560,7 +724,9 @@ async function buildReviewExport(request) {
       ...(request.receiptSchemaVersion === 2 ? { correction: s.correction } : {}) });
     packets = [{ paths: common.sort(), units: [] }];
   }
-  return reviewManifest(request, files, packets, deduplicatedAttachments, custom);
+  const result = reviewManifest(request, files, packets, deduplicatedAttachments, custom);
+  if (request.diffProtocol) result.manifest.diffProtocol = request.diffProtocol;
+  return result;
 }
 
 export async function protectedParent(directory) {

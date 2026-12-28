@@ -169,7 +169,7 @@ Browse the [documentation site](https://grewety.github.io/ai-coding-agent-skills
 | [Review and finish configuration](docs/openspec-review-configuration.md) | Paid review modes, host pins, local harness and standing triggers. |
 | [OpenSpec installation](docs/openspec-installation.md) | Prerequisites and upgrades. |
 | [Claude installation](docs/claude-installation.md) | Native marketplace, ZIP installation and host checks. |
-| [Direct-CLI independent review](docs/claude-reviewer.md) | Supported CLI clients, offline review packets and receipt verification. |
+| [Direct-CLI independent review](docs/claude-reviewer.md) | Supported CLI clients, offline review packets, optional annotated diffs and receipt verification. |
 | [Exclusive worker runtime](docs/worker-runtime.md) | Qualified worker setup, role bindings and recovery. |
 | [Delivery operations](docs/delivery-operations.md) | Wave planning, bounded Wave-Trains, Supervisor rotation, one-shot monitoring and wiki friction recaps. |
 | [OpenSpec metadata](docs/openspec-metadata.md) | Native identity, issue links, validation and vault views. |

@@ -26,6 +26,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 - The Windows Core implementer is explicit and single-worker. The implementer supervisor owns terminal and request custody, native Windows Job settlement, and ownership-bound removal. The passive Herdr watcher keeps its existing lifecycle classification. Preserve historical runtime inventories.
 
 - The implementation and review phases use distinct, goal-named sessions; review is read-only. One qualified client and the same model may run roles sequentially unless project policy sets `requireDistinctModels: true`.
+- Bind annotated-diff-v1 citations to packet anchors and review-local conventions to verified Git blobs.
 - For opted-in candidate second opinions, require three distinct model families, paired evidence and a single reservation covering both launches.
 - Orca environment hints do not qualify a worker interaction route. Preserve the selected qualified Direct-CLI route and separately qualify any Orca same-session worker interaction.
 - Never infer autonomous commit authority or a pane selection from labels, focus, or agent identity.

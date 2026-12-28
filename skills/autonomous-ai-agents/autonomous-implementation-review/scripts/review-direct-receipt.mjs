@@ -8,7 +8,7 @@ import { digest, equal, fields, hash, jsonBytes, need, parseStrictJson, relative
 import { citationPacket, citationPostimage } from "./review-direct-worktree.mjs";
 import { auditClaudeStream, boundModel, evidenceForReport, jsonl, reviewAnswer, safeReport } from "./review-direct-supervisor.mjs";
 import { directRuntime, mixedReviewerExecution, packetConcurrency } from "./review-preflight.mjs";
-import { beginReceipt, clean, endReceipt, planningRubric, reviewPrompt } from "./review-schemas.mjs";
+import { beginReceipt, clean, endReceipt, groundedFinding, packetAnchors, planningRubric, reviewPrompt } from "./review-schemas.mjs";
 export { sanitizeNative } from "./review-direct-supervisor.mjs";
 export { classifyNativeOutputError, nativeOutputReasons } from "./review-direct-adapters.mjs";
 export { reviewPrompt, validateExportHostPaths } from "./review-schemas.mjs";
@@ -23,6 +23,20 @@ export function admitDirectReceipt(request, context, report, index, reference, p
 
 export function directPacketPrompt(request, context, prepared, index, session, settings, maxBudgetUsd, proofLevel,
   legacyCitations = false, legacyPlanning = false) {
+  const { manifest, files } = prepared;
+  need(request.diffProtocol === manifest.diffProtocol, "Diff protocol mismatch");
+  if (request.diffProtocol) {
+    const packet = manifest.packets[index];
+    packetAnchors(request, packet, index);
+    const prefix = `diff/packet-${index + 1}`;
+    const local = packet.grounding.reviewLocal;
+    need(manifest.requestSha256 === hash(jsonBytes(request)) &&
+      files.get(prefix + ".json")?.equals(jsonBytes(packet.grounding)) &&
+      hash(files.get(prefix + ".patch")) === packet.grounding.patchSha256 &&
+      (local ? packet.paths.includes("diff/review-local.md") &&
+        hash(files.get("diff/review-local.md")) === local.sha256 : !packet.paths.includes("diff/review-local.md")),
+    "Changed annotated packet evidence");
+  }
   const adapter = directAdapter(settings, session, maxBudgetUsd, proofLevel);
   return reviewPrompt(request, context, prepared.manifest.packets[index], index, prepared.manifest.packets.length,
     "direct-cli:" + request.session, { binding: packetIdentity(prepared, index, session), assigned: "",
@@ -250,6 +264,7 @@ export function admitReceipt(request, context, report, index, reference, packet,
     need(Array.isArray(receipt.findings) && Array.isArray(receipt.coverageLimitations) &&
       receipt.coverageLimitations.every(text) && (verdict === clean) === (receipt.findings.length === 0),
       "Contradictory candidate receipt");
+    const anchors = packetAnchors(request, packet, index);
     const warnings = [];
     for (const finding of receipt.findings) {
       fields(finding, ["severity", ...details], "candidate finding");
@@ -260,7 +275,10 @@ export function admitReceipt(request, context, report, index, reference, packet,
         (finding.path === "review-context.json" || finding.path.startsWith("context/"));
       // Findings about assigned export attachments still block this review, but
       // they never enter the carryover ledger, which requires a Git preimage.
-      if (!gitFile && !assignedAttachment) {
+      if (anchors && (gitFile || !assignedAttachment) && !groundedFinding(anchors, finding)) {
+        const note = { kind: "ungrounded-line", packet: index + 1, finding };
+        warnings.push({ ...note, id: hash(jsonBytes(note)) });
+      } else if (!gitFile && !assignedAttachment) {
         need(versioned, "Finding outside assigned diff files");
         const note = { kind: "out-of-packet", packet: index + 1, finding };
         warnings.push({ ...note, id: hash(jsonBytes(note)) });
@@ -270,7 +288,7 @@ export function admitReceipt(request, context, report, index, reference, packet,
       ...(request.implementerFamily && { originalFindings: receipt.findings }),
       findings: receipt.findings.filter((finding) => !warnings.some((warning) => warning.finding === finding)),
       coverageLimitations: [...receipt.coverageLimitations,
-        ...warnings.map(({ finding }) => `Unresolved out-of-packet citation in packet ${index + 1}: ${finding.path}:${finding.line}`)] };
+        ...warnings.map(({ kind, finding }) => `Unresolved ${kind} citation in packet ${index + 1}: ${finding.path}:${finding.line}`)] };
     return { ...receipt, verdict };
   }
 
