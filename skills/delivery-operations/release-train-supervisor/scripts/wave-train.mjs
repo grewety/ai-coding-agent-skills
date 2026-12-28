@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, opendirSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -545,7 +545,8 @@ function listOpenSpecStores() {
 
 function usableDirectory(directory) {
   if (!nodeInfo(directory)?.isDirectory()) return false;
-  accessSync(directory, constants.R_OK | constants.X_OK);
+  const handle = opendirSync(directory);
+  handle.closeSync();
   return true;
 }
 
@@ -577,15 +578,15 @@ function checkStore({ vault, project, profile, binding, storeId, helpers, listSt
     const registry = () => snapshot ??= listStores();
     const store = paths.resolveStore(vault, profile, selected, registry);
     const owner = overlap.storeOwnership(vault, project, binding.repository_root, store);
-    if (!owner) return null;
-    if (owner.mode === "shadow-store") {
+    if (!owner || owner.mode === "shadow-store") {
       const directory = path.join(vault, "projects", project, "openspec");
+      if (!owner && !nodeInfo(directory)) return null;
       if (!isDirectory(directory)) throw new Error("Unusable shadow store");
+      if (!owner) return null;
       return { id, status: "pass", reason: "Verified vault shadow store" };
     }
     const root = registeredRoot(registry(), store.openspecStoreId);
-    if (path.relative(store.openspecStoreRoot, root) || !isDirectory(root) ||
-        path.relative(store.openspecStoreRoot, realpathSync.native(root))) {
+    if (!isDirectory(root) || path.relative(store.openspecStoreRoot, realpathSync.native(root))) {
       throw new Error("Invalid registered directory");
     }
     return { id, status: "pass", reason: "Verified registered OpenSpec store" };

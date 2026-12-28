@@ -113,7 +113,7 @@ The env-probe, delivery-runtime, xdg-records and runner-preclaim suites in the f
     "External or pointer-bound stores, including optional grant IDs, resolve through installed wiki helpers and pass a separate read-only registry and registered-directory check; shadow stores pass a vault directory usability check without a registry ID or listing. Errors fail closed without leaking paths.",
     "Unbound preflight retains its four checks and output compatibility; tests cover valid and stale, missing, malformed, unregistered and inaccessible cases.",
     "Documentation covers descriptor-3 lifecycle and handover bindings, sandbox handoff, Node LTS, AgY result envelope, CI timers, shadow store HEAD and live Herdr logging.",
-    "Bump Supervisor to 1.31.17 and delivery-operations bundle to 1.49.25; synchronize affected companions and preserve headroom."
+    "Bump Supervisor to 1.31.17 and delivery-operations bundle to 1.49.26 (following 1.49.25 for #1143); synchronize affected companions and preserve headroom."
   ],
   "gates": [
     [
