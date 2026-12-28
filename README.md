@@ -2,11 +2,11 @@
 
 [Install](#install) · [Environment Setup](#environment-setup) · [Quickstart](#try-your-first-change) · [Documentation Site](https://grewety.github.io/ai-coding-agent-skills/docs/) · [Skills](#choose-a-skill--bundle) · [Security](#security)
 
-Take a change from proposal to reviewed commit. Resume across sessions, check results and decide when to publish.
+Plan a change, review the commit and decide when to publish.
 
 ## How It Works
 
-Start with one small outcome. OpenSpec keeps the plan and progress readable across sessions.
+Start small. OpenSpec tracks plans and progress across sessions.
 
 | Role | Context | Responsibility |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ You set scope, budget and permissions. Installation preserves project workflow a
 
 ## Environment Setup
 
-Use Git, Node.js **22.20.0+**, OpenSpec CLI **2.4.2** and the [seven upstream workflow skills](docs/openspec-installation.md). Install these separately on your project host.
+Install Git, Node.js **22.20.0+**, OpenSpec CLI **2.4.2** and the [seven upstream workflow skills](docs/openspec-installation.md) separately on your project host.
 
 **60-second check** — run in your project terminal (read-only).
 
@@ -34,7 +34,7 @@ Confirm repo and branch. Check upstream skills in a fresh session. Follow [envir
 
 ## Install
 
-Start with `openspec-development`. These commands register sources or install packages in your client. See the [host guide](docs/harnesses.md) for scope, updates, removal and limitations. Verify the four core skills in a fresh session before granting access.
+Start with `openspec-development`. Commands register sources or install packages. See the [host guide](docs/harnesses.md) for scope, updates, removal and limitations. Verify the four core skills in a fresh session before granting access.
 
 | Coding agent | First step |
 | --- | --- |
@@ -58,7 +58,7 @@ After the [60-second check](#environment-setup), use a sandbox following the [de
 1. **Propose.** Ask your agent to “Draft only, using `/openspec-propose link-install-guide`. Add one README link to the installation guide and preserve existing links. No remote writes.” Review the proposed files, acceptance test and limits. Use the full change name as `FULL_NAME`.
 2. **Apply.** Use `/openspec-next inspect FULL_NAME` for read-only status. After planning, approval and a local grant, `/openspec-delivery FULL_NAME` authorizes bounded local work including setup and commits. The Driver uses `openspec-apply-change`, proves the link test fails, adds the link and reruns the checks.
 3. **Review.** Test the link, run `openspec validate FULL_NAME --strict` and check the diff. Obtain [independent review](docs/claude-reviewer.md) for the exact commit under the review grant. Repeat checks and review after edits.
-4. **Archive.** Stop at local readiness unless you authorize publication. `/openspec-delivery finish FULL_NAME` separately authorizes protected publication, integration checks and closure. Verify the integrated link, promoted spec, archived change and receipt.
+4. **Archive.** Stop at local readiness unless you authorize publication. Under this policy, `/openspec-delivery finish FULL_NAME` separately authorizes protected publication, integration checks and closure. Verify the integrated link, promoted spec, archived change and receipt.
 
 See [host-specific requests](docs/standalone-orchestration.md) for Codex and marketplace spellings. Printing an example grants no authority.
 
@@ -96,7 +96,7 @@ One authorized `wave-train` request continues through eligible waves within its 
 >
 > Start `@grewety/delivery-wiki` outside the fork. Separately authorize `openspec store setup` for an external store. Avoid `openspec store bind`. Preview and confirm `project-add` with `--openspec-store <id>`, then run `doctor` and `reconcile`. Keep `openspec/`, `AGENTS.md` and `_meta/local.md` out of the foreign checkout.
 >
-> Run Supervisor in the wiki. Drivers use `--store <id>` in clean worktrees. Check the product diff for upstream-only changes. See [zero-footprint forks](docs/delivery-operations.md#zero-footprint-forks) for binding and review checks.
+> Run Supervisor in the wiki. Drivers use `--store <id>` in clean worktrees. Verify the product diff contains only upstream changes. See [zero-footprint forks](docs/delivery-operations.md#zero-footprint-forks) for binding and review checks.
 
 <details>
 <summary>Bootstrap with npm, shell or PowerShell and inspect downloads</summary>
@@ -115,7 +115,7 @@ irm https://grewety.github.io/ai-coding-agent-skills/install.ps1 | iex
 npx @grewety/delivery-wiki init ./delivery-wiki
 ```
 
-To inspect first, download and review the installer in a fresh temporary directory.
+Review the installer in a fresh temporary directory.
 
 ```sh
 wiki_tmp=$(mktemp -d "${TMPDIR:-/tmp}/delivery-wiki.XXXXXXXX") &&
@@ -138,7 +138,7 @@ try {
 }
 ```
 
-After inspection, run the downloaded installer separately.
+After review, run the installer separately.
 
 ```sh
 test -n "$wiki_tmp" && sh "$wiki_tmp/install.sh"

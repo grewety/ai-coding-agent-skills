@@ -671,12 +671,14 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
   `;
   const names = JSON.parse(childProcess.execFileSync(process.execPath, ["--input-type=module", "-e", source],
     { encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined } }));
-  const split = [
+  const preclaim = [
     "runner: before claim apply, rollback",
     "runner: before claim unknown, offline",
     "runner: before claim dirty, locked",
     "runner: before claim malformed, race",
     "runner: preclaim recovery, lease, writer and challenge identity",
+  ];
+  const credential = [
     "runner: review rejection survives nonzero, stdout-only",
     "runner: review rejection survives oversized, agy-protocol",
     "runner: parallel failure replay retains the recorded failing peer and digest",
@@ -692,7 +694,8 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     "runner: fast exits report child status even with unread stdin",
     "deterministic runner cancels, resumes, relays and settles",
     "runner: trusted admission receives only the approved config locations and denies missing evidence",
-    ...split,
+    ...preclaim,
+    ...credential,
     "runner: terminal evidence for exhaustion",
     "runner: terminal evidence for gate",
     "runner: terminal evidence for driver",
@@ -734,11 +737,15 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
   const latest = shardWeights.calibration.blacksmithWindowsReplay52203744383;
   assert.deepEqual(latest.jobIntervalsUtc.map(([start, end]) => Date.parse(end) - Date.parse(start)),
     latest.jobDurationsMs);
-  assert.equal(split.reduce((sum, name) => sum + fixtureDurations[name], 0),
+  const duration = titles => titles.reduce((sum, name) => sum + fixtureDurations[name], 0);
+  assert.equal(duration(preclaim), latest.preclaimRunnerMs);
+  assert.equal(duration(credential), latest.credentialRunnerMs);
+  assert.equal(duration([...preclaim, ...credential]),
     latest.preclaimRunnerMs + latest.credentialRunnerMs);
 
   // Replay both runs with the same outer assignment and job overhead,
   // assuming the four workers can run concurrently.
+  // Replay 52177722626 is an upper-bound regression check against the earlier unsplit baseline.
   for (const replay of [shardWeights.calibration.blacksmithWindowsReplay52177722626, latest]) {
     assert.equal(createHash("sha256").update(JSON.stringify(replay.spansMs)).digest("hex"), replay.sha256);
     const baseline = replay.jobDurationsMs;

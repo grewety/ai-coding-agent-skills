@@ -473,7 +473,7 @@ export async function checkCandidate({
       checkScriptSinks(repo, revision, timeoutMs, report, { readScript, git, list }, changed()));
     await check("byte_caps", async report => {
       checkSizes(repo, report, read, packagesInspected);
-      if (lstatSync(safePath(repo, "README.md"), { throwIfNoEntry: false })) {
+      if (lstatSync(safePath(repo, "README.md"), { throwIfNoEntry: false })?.isFile()) {
         const bytes = read(repo, "README.md", null).length;
         if (bytes >= limits.readmeWarnBytes) {
           report.warn(`README.md: ${bytes} bytes (headroom warning at ${limits.readmeWarnBytes})`);

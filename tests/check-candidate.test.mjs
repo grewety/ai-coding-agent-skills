@@ -2231,15 +2231,24 @@ test("README headroom warns at 15200 UTF-8 bytes and fails only above 16000", as
   // Keep the version pins required by checkCandidate, independent of README length and line endings.
   const source = (await readFile(path.join(repo, "README.md"), "utf8"))
     .split(/\r?\n/).find(line => line.includes("bundle is")) + "\n";
+  const runCandidate = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
   for (const bytes of [15199, 15200, 15500, 16000, 16001]) {
     const padding = bytes - Buffer.byteLength(source);
     await put("README.md", source + "é".repeat(Math.floor(padding / 2)) + "x".repeat(padding % 2));
-    const result = await checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+    const result = await runCandidate();
     assert.equal(result.ok, bytes <= 16000, JSON.stringify(result.failures));
     assert.deepEqual(result.headroomAlerts.filter(({ message }) => message.startsWith("README.md:")),
       bytes < 15200 ? [] : [{ check: "byte_caps", message: `README.md: ${bytes} bytes (headroom warning at 15200)` }]);
     assert.deepEqual(result.failures, bytes <= 16000 ? [] :
       [{ check: "doc_test_paths", message: "README.md exceeds 16000 UTF-8 bytes" }]);
+  }
+  const readme = path.join(repo, "README.md");
+  await rm(readme);
+  for (const kind of ["missing", "directory"]) {
+    if (kind === "directory") await mkdir(readme);
+    const result = await runCandidate();
+    assert.equal(result.checks.find(check => check.name === "byte_caps")?.status, "passed", kind);
+    assert.deepEqual(result.headroomAlerts.filter(({ message }) => message.startsWith("README.md:")), [], kind);
   }
 });
 
