@@ -1255,9 +1255,9 @@ missing predecessor evidence before dispatching under the same grant.
 
 ## Bounded project pipelines
 
-If Windows taskkill fails, the Supervisor probes the child PID with signal zero. Only `ESRCH` preserves the original failure. A live child or inconclusive probe triggers a direct kill attempt and reports `Unconfirmed process tree cancellation`. Child exit alone does not establish descendant cleanup.
-
 The optional [Wave-Train runner](../skills/delivery-operations/release-train-supervisor/references/handover.md#project-pipeline-runner) uses one private project pipeline and a separately qualified host. Start with read-only dry-run and status. Reconcile any pending effect before resuming. A pipeline cannot supply grants, waive required gates or select a global template. Signed settlement follows the retrospective and relay disposition. Only an eligible fresh recommendation can start another wave.
+
+If Windows taskkill fails, the Supervisor probes the child PID with signal zero. Only `ESRCH` preserves the original failure. A live child or inconclusive probe triggers a direct kill attempt and reports `Unconfirmed process tree cancellation`. Child exit alone does not establish descendant cleanup.
 
 Qualified hosts can recover failed steps up to `max_triage_attempts` (default 5), preserving attempt receipts and sanitized framework findings. A never-started stall has a separate backoff. Effort rises to high at most. Keep `update_policy` manual unless the operator authorizes a verified pre-claim update under exclusive vault custody. Failed verification requires proven rollback before dispatch. See the [host and recovery contract](../skills/delivery-operations/release-train-supervisor/references/handover.md#effort-and-recovery).
 

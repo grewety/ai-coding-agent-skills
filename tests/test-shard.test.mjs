@@ -415,6 +415,7 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
   }
   const loads = shards.map(files => sum(files.map(file =>
     reserved.has(file) ? Math.max(slot, estimate(file)) : estimate(file))));
+  // This balances modeled slots; reserved shards do not project wall time.
   ok(loads.every(ms => ms >= 180_000 && ms <= 240_000), loads.join(", "));
   ok(max(loads) <= 1.05 * Math.min(...loads), loads.join(", "));
 });

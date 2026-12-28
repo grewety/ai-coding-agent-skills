@@ -40,6 +40,47 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
       else assert.equal(failure.message, "Unconfirmed process tree cancellation");
     });
   }
+  await t.test("successful termination preserves the original failure without probing or killing", () => {
+    const original = new Error("deadline exceeded");
+    const calls = [];
+    const child = { pid: 123, kill: () => calls.push("kill") };
+    const failure = cancelWindowsTree(child, original, () => {
+      calls.push("taskkill");
+    }, () => calls.push("probe"));
+    assert.equal(failure, original);
+    assert.deepEqual(calls, ["taskkill"]);
+  });
+  await t.test("non-EPERM probe errors fail closed and attempt a direct kill", () => {
+    const original = new Error("deadline exceeded");
+    const calls = [];
+    const child = { pid: 123, kill: () => calls.push("kill") };
+    const failure = cancelWindowsTree(child, original, () => {
+      calls.push("taskkill");
+      throw new Error("taskkill failed");
+    }, () => {
+      calls.push("probe");
+      throw Object.assign(new Error("probe failed"), { code: "EINVAL" });
+    });
+    assert.equal(failure.message, "Unconfirmed process tree cancellation");
+    assert.deepEqual(calls, ["taskkill", "probe", "kill"]);
+  });
+  await t.test("default process.kill probe confirms an exited child and preserves the original failure", async () => {
+    const childProcess = await import("node:child_process");
+    const exited = childProcess.spawn(process.execPath, ["-e", ""]);
+    await new Promise((resolve, reject) => {
+      exited.once("error", reject);
+      exited.once("close", resolve);
+    });
+    const original = new Error("deadline exceeded");
+    const calls = [];
+    const child = { pid: exited.pid, kill: () => calls.push("kill") };
+    const failure = cancelWindowsTree(child, original, () => {
+      calls.push("taskkill");
+      throw new Error("taskkill failed");
+    });
+    assert.equal(failure, original);
+    assert.deepEqual(calls, ["taskkill"]);
+  });
   await t.test("qualified effort profiles and bounded retry signals", async () => {
     const { selectEffort, effortProfile } = await loadSupervisor("effort-profiles");
     for (const [client, model] of Object.entries({ codex: "gpt-6.3-astra", claude: "claude-opus-5-6",
