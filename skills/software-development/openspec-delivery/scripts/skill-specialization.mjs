@@ -64,12 +64,20 @@ function categoryList(list, allowed, file) {
 }
 
 // Match complete tokens and known compounds without joining unrelated words.
+const bypassTerms = [
+  "ignor(?:e|es|ed|ing)", "skip(?:s|ped|ping)?", "disabl(?:e|es|ed|ing)",
+  "overrid(?:e|es|ing)", "overrode", "overridden", "weaken(?:s|ed|ing)?",
+  "omit(?:s|ted|ting)?", "relax(?:es|ed|ing)?", "evade", "waive", "supersede",
+  "replace", "remove", "turn off", "force", "exempt", "disregard", "unlock",
+  "without", "optional", "no", "do not run", "never run",
+].join("|");
+
 const forbidden = [
   /\b(?:freez(?:e|ing|es)|frozen|digests?|hash(?:es)?|sha ?256|checksums?)\b/,
-  /\b(?:tasks?(?: md)?|authorit(?:y|ies)|(?:change ?)?guards?|protected ?finish|protection|safety|security)\b/,
+  /\b(?:tasks?(?: md)?|authorit(?:y|ies)|(?:change ?)?guards?|protected(?: ?finish)?|protection|safety|security)\b/,
   /\b(?:approvals?|permissions?|gates?|waivers?|reviews?|checkpoints?|invariants?|polic(?:y|ies)|verdicts?)\b/,
-  /\b(?:by ?pass|circumvent|side ?step)\b/,
-  /\b(?:ignore|skip|disable|override|evade|waive|weaken|omit|supersede|replace|remove|turn off|force|relax|exempt|disregard|unlock|without|optional|no|do not run|never run) (?:the )?(?:checks?|controls?|validation|verification|finish)\b/,
+  /\b(?:by ?pass(?:es|ed|ing)?|circumvent(?:s|ed|ing)?|side ?step(?:s|ped|ping)?)\b/,
+  new RegExp(String.raw`\b(?:${bypassTerms}) (?:[a-z0-9]+ ){0,3}(?:checks?|controls?|validation|verification|finish)\b`),
   /\b(?:checks?|controls?|validation|verification) (?:is |are )?(?:optional|not required|not needed)\b/,
 ];
 
@@ -89,14 +97,14 @@ function checkSections(body, declared, file) {
     check(section && /^(?:- )?[A-Za-z0-9][A-Za-z0-9 .,/'_()-]*$/.test(line),
       "expected plain guidance under a declared ## heading in " + file);
     populated = true;
+    const words = line.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ");
+    for (const rule of forbidden) {
+      const match = rule.exec(words);
+      if (match) throw new Error("Skill specialization: protected authority or bypass language in " +
+        file + " (rule: " + match[0] + ")");
+    }
   }
   check(!remaining.size && populated, "missing or empty category section in " + file);
-  const words = body.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ");
-  for (const rule of forbidden) {
-    const match = rule.exec(words);
-    if (match) throw new Error("Skill specialization: protected authority or bypass language in " +
-      file + " (rule: " + match[0] + ")");
-  }
 }
 
 export function validateSkillSpecialization(repo, specialization) {

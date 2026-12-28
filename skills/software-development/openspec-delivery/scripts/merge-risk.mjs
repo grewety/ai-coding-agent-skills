@@ -25,8 +25,10 @@ function impact(paths, radius) {
     if (/^\.github\/actions\//i.test(parts.join("/"))) flagged = true;
     for (const part of parts) {
       if (/^\.env(?:\.|$)/i.test(part)) flagged = true;
-      const normalized = part.replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
-        .replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase();
+      // Keep OAuth together while splitting adjacent acronyms and camel-case words.
+      const normalized = part.replaceAll("OAuth", "Oauth")
+        .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
+        .replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
       if (sensitive.has(normalized) || normalized.split(/[._-]/).some(word => sensitive.has(word))) flagged = true;
     }
   }

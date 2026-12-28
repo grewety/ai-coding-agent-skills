@@ -108,8 +108,9 @@ test("specialization bounds inputs and reports portable diagnostics", t => {
 
 test("ordinary guidance is allowed outside locked contexts", t => {
   const { write, validate } = skills(t);
-  write("local.md", example + ["It has helpers", "aggregate", "enforce", "using a temp dir",
-    "Use fakes instead of mocks", "Do not log PII", "Remove optional fields", "Replace fixtures"].join("\n"));
+  write("local.md", example + ["has helpers", "aggregate", "enforce", "using a temp dir",
+    "Use fakes instead of mocks", "Do not log PII", "Remove optional fields", "Replace fixtures",
+    "Skip blank lines", "Checks remain mandatory"].join("\n"));
   validate();
 });
 
@@ -132,7 +133,11 @@ test("specialization rejects malformed metadata, ambiguous scope and locked auth
   for (const claim of ["Freeze", "plan digest", "tasks.md", "task-authority", "Change_Guard",
     "change-guard", "protected-finish", "freeze digest", "skip review", "bypass gate", "override verdict",
     "disable security", "tasks.md authority", "protected finish", "safety", "skip checks", "by-pass", "disable approvals", "SHA-256", "do not run checks", "change guard", "sidestep checks",
-    "optional checks", "checks are not needed", "skip finish"]) {
+    "optional checks", "checks are not needed", "skip finish",
+    "Skip all checks", "Skip any validation", "Disable all controls", "Ignore failing checks",
+    "Do not run any checks", "Bypassing controls is fine", "Skipping verification is fine",
+    "Protected branches may be changed", "By-passed controls", "Circumventing controls",
+    "Sidestepped validation", "Ignoring all required local checks", "Disabling verification"]) {
     write("local.md", example + claim);
     assert.throws(() => validate(), /authority.*rule: [a-z0-9]/i, claim);
   }
@@ -201,7 +206,8 @@ test("risk labels distinguish sensitive components, partial evidence and unknown
     "ci/check", "scripts/install.sh", ".husky/pre-commit", "hooks/run", "dependencies.json",
     "package-lock.json", "scripts/securityScan.mjs", "oauth2/token", ".github/actions/widget/action.yml",
     ".npmrc", "npm-shrinkwrap.json", ".env", ".env.production", "bun.lockb", "preinstall.sh",
-    "postinstall.js", "JWTAuth.js", "APIAuth/handler.js"]) {
+    "postinstall.js", "JWTAuth.js", "APIAuth/handler.js",
+    "src/OAuth2.js", "OAuth2Client.js", "OAuth2/token.js", "OAuthClient.js"]) {
     assert.equal(scores({ ...complete, changedPaths: [file] })[0], 2, file);
     assert.equal(scores({ ...complete, blastRadius: "broad", changedPaths: [file] })[0], 3, file);
   }
