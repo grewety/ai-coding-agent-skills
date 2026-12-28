@@ -1,5 +1,243 @@
 {
   "calibration": {
+    "blacksmithWindowsTwelve": {
+      "runner": "blacksmith-4vcpu-windows-2025",
+      "runs": [
+        "52266799586",
+        "52274185213"
+      ],
+      "source": "Blacksmith Windows PRs #1132 and #1135. Shards in job order, measurements in run order. Spans cover whole shards before the settlement swap.",
+      "shards": [
+        {
+          "files": [
+            "delivery-operations-supervisor-runner.test.mjs",
+            "pages-parity.test.mjs"
+          ],
+          "spansMs": [
+            259302,
+            252289
+          ],
+          "wallSeconds": [
+            283,
+            280
+          ]
+        },
+        {
+          "files": [
+            "agy-implementer.test.mjs",
+            "herdr-lifecycle-watch.test.mjs",
+            "openspec-integration.test.mjs",
+            "orca-environment-support.test.mjs",
+            "protected-finish.test.mjs",
+            "review-candidate.test.mjs",
+            "run-implementer.test.mjs",
+            "well-known-skills.test.mjs"
+          ],
+          "spansMs": [
+            202442,
+            185867
+          ],
+          "wallSeconds": [
+            229,
+            214
+          ]
+        },
+        {
+          "files": [
+            "approach-convergence.test.mjs",
+            "ci-supply-chain.test.mjs",
+            "delivery-runtime.test.mjs",
+            "evidence-retention.test.mjs",
+            "implementer-observations.test.mjs",
+            "item55-pr-fix-lineage-goal-first.test.mjs",
+            "orchestration-corrections.test.mjs",
+            "publishing.test.mjs",
+            "workflow-hardening.test.mjs"
+          ],
+          "spansMs": [
+            168031,
+            170076
+          ],
+          "wallSeconds": [
+            201,
+            198
+          ]
+        },
+        {
+          "files": [
+            "delivery-operations-supervisor.test.mjs",
+            "herdr-pane-state.test.mjs",
+            "herdr-selection.test.mjs",
+            "item55-finish-credits.test.mjs",
+            "item55-review-concurrency.test.mjs",
+            "review-direct-runtime.test.mjs",
+            "skills.test.mjs",
+            "terminal-adapters.test.mjs",
+            "xdg-records.test.mjs"
+          ],
+          "spansMs": [
+            211811,
+            166396
+          ],
+          "wallSeconds": [
+            243,
+            195
+          ]
+        },
+        {
+          "files": [
+            "bounded-worker.test.mjs",
+            "change-guard.test.mjs",
+            "delivery-operations-supervisor-runner-recovery.test.mjs",
+            "implementer-runtime.test.mjs",
+            "native-installation.test.mjs",
+            "native-test-scheduling.test.mjs",
+            "openspec-naming.test.mjs",
+            "test-shard.test.mjs",
+            "wiki-bootstrap-installers.test.mjs",
+            "worktree-lifecycle.test.mjs"
+          ],
+          "spansMs": [
+            207443,
+            176788
+          ],
+          "wallSeconds": [
+            239,
+            204
+          ]
+        },
+        {
+          "files": [
+            "delivery-operations-supervisor-runner-preclaim.test.mjs",
+            "intent-driven-adr.test.mjs",
+            "openspec-delivery.test.mjs",
+            "openspec-metadata.test.mjs",
+            "operator-workflow.test.mjs",
+            "review-git-safety.test.mjs"
+          ],
+          "spansMs": [
+            198820,
+            186636
+          ],
+          "wallSeconds": [
+            226,
+            213
+          ]
+        },
+        {
+          "files": [
+            "agent-setup.test.mjs",
+            "delivery-operations-portfolio.test.mjs",
+            "delivery-operations-supervisor-runner-boundary.test.mjs",
+            "delivery-operations.test.mjs",
+            "delivery-preflight.test.mjs",
+            "planning-boundary.test.mjs"
+          ],
+          "spansMs": [
+            257293,
+            253261
+          ],
+          "wallSeconds": [
+            285,
+            283
+          ]
+        },
+        {
+          "files": [
+            "delivery-operations-supervisor-evaluation.test.mjs",
+            "implementer-claims.test.mjs"
+          ],
+          "spansMs": [
+            339880,
+            287902
+          ],
+          "wallSeconds": [
+            369,
+            310
+          ]
+        },
+        {
+          "files": [
+            "delivery-operations-supervisor-lifecycle.test.mjs",
+            "delivery-status.test.mjs",
+            "documentation.test.mjs",
+            "low-touch-review.test.mjs",
+            "openspec-orchestration-core.test.mjs",
+            "openspec-policy.test.mjs",
+            "pr-watch.test.mjs",
+            "record-io-containment.test.mjs",
+            "run-readonly-review.test.mjs",
+            "worker-handoff.test.mjs"
+          ],
+          "spansMs": [
+            208091,
+            189083
+          ],
+          "wallSeconds": [
+            236,
+            219
+          ]
+        },
+        {
+          "files": [
+            "git-environment.test.mjs",
+            "item55-pr-fix-lineage-task-guided.test.mjs",
+            "local-profile-installation.test.mjs",
+            "low-touch-delivery.test.mjs",
+            "review-direct-receipts.test.mjs"
+          ],
+          "spansMs": [
+            141249,
+            156452
+          ],
+          "wallSeconds": [
+            170,
+            187
+          ]
+        },
+        {
+          "files": [
+            "claude-packaging.test.mjs",
+            "delivery-operations-briefs.test.mjs",
+            "delivery-operations-env-probe.test.mjs",
+            "executable-specs-and-tdd.test.mjs",
+            "external-verification.test.mjs",
+            "generator-safety.test.mjs",
+            "implementer-sandbox.test.mjs",
+            "openspec-references.test.mjs",
+            "review-incremental.test.mjs"
+          ],
+          "spansMs": [
+            202750,
+            219356
+          ],
+          "wallSeconds": [
+            233,
+            247
+          ]
+        },
+        {
+          "files": [
+            "check-candidate.test.mjs",
+            "delivery-operations-briefs-intake.test.mjs",
+            "gate-capture.test.mjs",
+            "openspec-routing.test.mjs",
+            "openspec-worker-continuation.test.mjs",
+            "openspec-workspace.test.mjs",
+            "pr-watch-snapshot.test.mjs",
+            "release-notes.test.mjs"
+          ],
+          "spansMs": [
+            182876,
+            185291
+          ],
+          "wallSeconds": [
+            215,
+            209
+          ]
+        }
+      ]
+    },
     "source": "Wave 57 PR #492 (48479797995), Wave 58 PR #497 (48490642657), and Wave 59 PR #502 (48494840076) hosted file spans in milliseconds",
     "runs": [
       "48479797995",

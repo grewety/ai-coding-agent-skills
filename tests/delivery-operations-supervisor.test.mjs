@@ -2,12 +2,14 @@ import { estimateFixtureDuration, fixtureTest } from "./test-shards.mjs";
 import fixtureDurations from "./fixture-durations.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
 import shardWeights from "../scripts/shard-weights.json" with { type: "json" };
+import { evaluationHost, evaluationRuntime, hostMountInfo } from "./delivery-operations-supervisor-evaluation.test.mjs?helpers";
 import childProcess from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import { retainRecap } from "./delivery-operations-fixture.mjs";
 import assert from "node:assert/strict";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { lstat, mkdtemp, realpath, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -17,9 +19,68 @@ import {
 import {
   loadSupervisor, decisionInput, waveFixture, recommendedIds, blockersFor, loadBootstrappedWiki,
 } from "./delivery-operations-supervisor-helpers.mjs";
-import { testWaveTrain, testBeforeClaim, testWebhookGrace } from "./delivery-operations-wave-train.mjs";
+import { testWaveTrain, testBeforeClaim, testRunnerSettlement } from "./delivery-operations-wave-train.mjs";
 
 fixtureTest("Supervisor worker loads cover every runner case without fallback estimates", async t => {
+  const { cancelWindowsTree } = await loadSupervisor("agent-adapters");
+  for (const [outcome, exited] of [["ESRCH", true], ["live", false], ["EPERM", false]]) {
+    await t.test("failed Windows taskkill with " + outcome + " probe", () => {
+      const original = new Error("deadline exceeded");
+      const calls = [];
+      const child = { pid: 123, kill: () => calls.push("kill") };
+      const failure = cancelWindowsTree(child, original, () => {
+        calls.push("taskkill");
+        throw new Error("taskkill failed");
+      }, (pid, signal) => {
+        calls.push([pid, signal]);
+        if (outcome !== "live") throw Object.assign(new Error(outcome), { code: outcome });
+      });
+      assert.deepEqual(calls, exited ? ["taskkill", [123, 0]] : ["taskkill", [123, 0], "kill"]);
+      if (exited) assert.equal(failure, original);
+      else assert.equal(failure.message, "Unconfirmed process tree cancellation");
+    });
+  }
+  await t.test("successful termination preserves the original failure without probing or killing", () => {
+    const original = new Error("deadline exceeded");
+    const calls = [];
+    const child = { pid: 123, kill: () => calls.push("kill") };
+    const failure = cancelWindowsTree(child, original, () => {
+      calls.push("taskkill");
+    }, () => calls.push("probe"));
+    assert.equal(failure, original);
+    assert.deepEqual(calls, ["taskkill"]);
+  });
+  await t.test("non-EPERM probe errors fail closed and attempt a direct kill", () => {
+    const original = new Error("deadline exceeded");
+    const calls = [];
+    const child = { pid: 123, kill: () => calls.push("kill") };
+    const failure = cancelWindowsTree(child, original, () => {
+      calls.push("taskkill");
+      throw new Error("taskkill failed");
+    }, () => {
+      calls.push("probe");
+      throw Object.assign(new Error("probe failed"), { code: "EINVAL" });
+    });
+    assert.equal(failure.message, "Unconfirmed process tree cancellation");
+    assert.deepEqual(calls, ["taskkill", "probe", "kill"]);
+  });
+  await t.test("default process.kill probe confirms an exited child and preserves the original failure", async () => {
+    const childProcess = await import("node:child_process");
+    const exited = childProcess.spawn(process.execPath, ["-e", ""]);
+    await new Promise((resolve, reject) => {
+      exited.once("error", reject);
+      exited.once("close", resolve);
+    });
+    const original = new Error("deadline exceeded");
+    const calls = [];
+    const child = { pid: exited.pid, kill: () => calls.push("kill") };
+    const failure = cancelWindowsTree(child, original, () => {
+      calls.push("taskkill");
+      throw new Error("taskkill failed");
+    });
+    assert.equal(failure, original);
+    assert.deepEqual(calls, ["taskkill"]);
+  });
   await t.test("qualified effort profiles and bounded retry signals", async () => {
     const { selectEffort, effortProfile } = await loadSupervisor("effort-profiles");
     for (const [client, model] of Object.entries({ codex: "gpt-6.3-astra", claude: "claude-opus-5-6",
@@ -196,7 +257,7 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
   }
   const inventory = new Map([
     ["delivery-operations-supervisor-evaluation.test.mjs",
-      "2dfbae3148c8d36ee4fdfb47340bd972fb98e27725b7c06fc86d5e2410337f35"],
+      "2c8157f5a647f185308422f125bd9430ab33b89b26fc77aec68b869d25a6f792"],
     ["delivery-operations-supervisor-lifecycle.test.mjs",
       "ba6cfb1359fe97a9dd93925cf4edc6f8217930680b6158a1c22330d6dac3cc4e"],
     ["delivery-operations-supervisor-runner-boundary.test.mjs",
@@ -208,7 +269,7 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     [runner,
       "ece05664d00222aced6a18e204b786467f3d0ed81bd66ce15ca8dcd642f1c727"],
     [supervisor,
-      "8a3ccbc77b852825e912ea9845ab1f6af49417401460861c1d9f0fa16c879508"],
+      "b8a5c79c2ab6bc1dd6e8b517210384451d982e6a1ebd0a6282b32daecfd34345"],
   ]);
   const suites = new Map([...inventory.keys()].map(file => [file, registrations(file)]));
   const names = [...suites.values()].flat();
@@ -1023,6 +1084,200 @@ testWaveTrain({
   waveFixture, recommendedIds, blockersFor,
 });
 
-testBeforeClaim([["apply"], ["rollback"]]);
+testBeforeClaim([["rollback"]]);
 
-testWebhookGrace();
+testRunnerSettlement();
+
+fixtureTest("Core retirement removes only the owned terminal and quarantines eligible scratch", async t => {
+  const { retireDriver } = await loadSupervisor("driver-retirement");
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "retirement-")));
+  t.after(() => removeScratch(root));
+  const source = path.join(root, "active", "attempt");
+  const destination = path.join(root, "quarantine", "attempt");
+  for (const directory of [path.dirname(source), path.dirname(destination), source]) {
+    await mkdir(directory, { mode: 0o700 });
+  }
+  const scratchIdentity = await lstat(source, { bigint: true });
+  const binding = { adapter: "herdr-core", runtime: "runtime", terminal: "owned",
+    worktree: path.join(root, "linked"), head: "a".repeat(40), branch: "change/fixture", change: exampleId };
+  const state = { ...binding, verified: true, ownerVerified: true, linked: true, clean: true,
+    git: "present", terminalState: "running" };
+  const calls = [];
+  const request = { binding, authority: { ...binding, action: "retire", verified: true,
+    quarantine: { source, destination, device: String(scratchIdentity.dev), inode: String(scratchIdentity.ino) } },
+    quarantine: { source, destination, verifyWindows: () => true }, observe: () => ({ ...state }),
+    run: argv => {
+      calls.push(argv);
+      if (argv[1] === "kill") state.terminalState = "stopped";
+      else if (argv[1] === "rm") state.terminalState = "absent";
+      else state.git = "absent";
+    } };
+  await writeFile(path.join(source, "evidence"), "retained");
+  state.clean = false;
+  await assert.rejects(() => retireDriver(request), /cleanliness/);
+  state.clean = true;
+  state.ownerVerified = false;
+  await assert.rejects(() => retireDriver(request), /custody/);
+  state.ownerVerified = true;
+  await assert.rejects(() => retireDriver({ ...request, authority: { ...request.authority,
+    quarantine: { ...request.authority.quarantine, inode: String(scratchIdentity.ino + 1n) } } }), /Scratch custody/);
+  assert.deepEqual(calls, []);
+  assert.equal(await readFile(path.join(source, "evidence"), "utf8"), "retained");
+  await retireDriver(request);
+  await retireDriver(request);
+  assert.deepEqual(calls, [["hc", "kill", "owned"], ["hc", "rm", "owned"],
+    ["git", "worktree", "remove", "--", binding.worktree]]);
+  assert.equal(await readFile(path.join(destination, "evidence"), "utf8"), "retained");
+  const gitBinding = { ...binding, adapter: "git-only", terminal: undefined };
+  const gitOnly = { binding: gitBinding, authority: { ...gitBinding, action: "retire", verified: true },
+    observe: () => ({ ...state, ...gitBinding, nonOrcaHost: false }), run: request.run };
+  await assert.rejects(() => retireDriver(gitOnly), /registry is unverified/);
+  assert.equal(calls.length, 3);
+  state.git = "present";
+  await retireDriver({ ...gitOnly, observe: () => ({ ...state, ...gitBinding, nonOrcaHost: true }) });
+  assert.deepEqual(calls.at(-1), ["git", "worktree", "remove", "--", binding.worktree]);
+});
+
+fixtureTest("linked scanning uses only the approved fallback and checkout scope", async () => {
+  const { scanLinkedCheckout } = await loadSupervisor("driver-closeout");
+  const binding = { worktree: path.resolve("fixture-worktree"), head: "a".repeat(40), files: ["src/main.mjs"] };
+  const calls = [];
+  const options = {
+    binding, grant: { ...binding, verified: true, aikido: true, openGrep: true },
+    observe: () => ({ ...binding, verified: true, linked: true, clean: true, confinedFiles: true }),
+    scanAikido: () => ({ exitCode: 2, diagnostic: "linked worktree .git is not a directory" }),
+    scanOpenGrep: scope => {
+      calls.push(scope);
+      return { exitCode: 0, findings: [] };
+    },
+  };
+  assert.equal((await scanLinkedCheckout(options)).backend, "opengrep");
+  assert.deepEqual(calls, [{ cwd: binding.worktree, head: binding.head, files: binding.files }]);
+  assert.equal((await scanLinkedCheckout({ ...options, scanAikido: () => ({ exitCode: 2, diagnostic: "offline" }) })).verdict, "failed");
+  assert.equal((await scanLinkedCheckout({ ...options, scanOpenGrep: () =>
+    ({ exitCode: 2, findings: [{ file: "src/main.mjs" }] }) })).verdict, "failed");
+  await assert.rejects(() => scanLinkedCheckout({ ...options, grant: { ...options.grant, files: ["other.mjs"] } }), /authority/);
+  assert.equal(calls.length, 1);
+});
+
+fixtureTest("evaluation ledger requires setup, excludes concurrent replay and detects deleted history", async t => {
+  const { api, site, init, launches, run, grant, initialize } = await evaluationHost(t);
+  await assert.rejects(run());
+  assert.throws(() => api.initialize(site, init.replace("initialize", "other")));
+  initialize();
+  const before = await readdir(site.history);
+  assert.equal((await run("preflight")).status, "ready");
+  assert.deepEqual(await readdir(site.history), before);
+  const results = await Promise.allSettled([run(), run()]);
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal(results.find(r => r.status === "fulfilled").value.status, "completed");
+  assert.deepEqual(launches, [grant.argv]);
+  await assert.rejects(run());
+  await rm(site.history, { recursive: true, maxRetries: 6 });
+  await mkdir(site.history);
+  assert.throws(() => api.initialize(site, init));
+  await assert.rejects(run());
+  await rm(site.anchor, { recursive: true, maxRetries: 6 });
+  await mkdir(site.anchor);
+  assert.throws(() => api.initialize(site, init), /established/);
+  assert.equal(launches.length, 1);
+});
+
+fixtureTest("evaluation binds both providers and never falls back to host execution", async t => {
+  for (const provider of ["bwrap", "podman"]) {
+    const { api, site, grant, launches, controls, run, initialize } = await evaluationHost(t, provider);
+    initialize();
+    for (const platform of ["win32", "darwin"]) assert.throws(() => api.requireLinux(platform), /unsupported/);
+    const args = api.providerArgs(grant, "/fixture/source", "fixture", "ns", hostMountInfo);
+    assert.equal(args.at(-grant.argv.length - 1), "0:42");
+    assert.deepEqual(args.slice(-grant.argv.length), grant.argv);
+    if (provider === "bwrap") {
+      assert.deepEqual(args.slice(0, 7), ["--unshare-all", "--disable-userns", "--die-with-parent",
+        "--new-session", "--cap-drop", "ALL", "--clearenv"]);
+      assert.deepEqual(args.slice(args.indexOf("/fixture/source") - 1, args.indexOf("/fixture/source") + 2),
+        ["--ro-bind", "/fixture/source", "/src"]);
+    } else {
+      for (const flag of ["--pull=never", "--cap-drop=ALL", "--read-only", "--security-opt=no-new-privileges:true",
+        "--network=none", "--no-hosts", "--no-hostname", "--dns=none", "--ipc=private", "--shm-size=65536", "--image-volume=ignore",
+        "--entrypoint=/usr/bin/python3", "--volume=/fixture/source:/src:ro"]) {
+        assert.ok(args.includes(flag), flag);
+      }
+    }
+    for (const field of ["commit_sha", "merge_base_sha", "snapshot_sha256", "cleanup_policy_sha256", "runtime_sha256"]) {
+      await assert.rejects(run("run", { ...grant, [field]: "0".repeat(grant[field].length) }), /drift/);
+    }
+    const original = controls.inspect;
+    controls.inspect = () => { throw Error("missing controls"); };
+    await assert.rejects(run(), /missing controls/);
+    controls.inspect = original;
+    assert.equal(launches.length, 0);
+    const result = await run();
+    assert.equal(result.status, "completed");
+    assert.deepEqual(launches, [grant.argv]);
+    assert.doesNotMatch(JSON.stringify(result), /privileged/);
+    const evidence = JSON.parse(await read(site.history, grant.run_id));
+    assert.match(api.escapedExcerpt(evidence), /\\x1b/);
+    await write(site.history, grant.run_id, JSON.stringify({ ...evidence, log_base64: "" }));
+    await assert.rejects(run("run", { ...grant, run_id: "c".repeat(32) }), /unsettled/);
+  }
+});
+
+fixtureTest("evaluation bounds raw output and resources and settles cancellation and partial startup", async t => {
+  for (const expected of ["cpu-limit", "memory-limit", "log-limit", "elapsed-limit", "startup-failed", "cancelled"]) {
+    const { controls, grant, run, initialize } = await evaluationHost(t);
+    initialize();
+    const abort = new AbortController();
+    let disposed = 0;
+    controls.dispose = async () => ++disposed === 1;
+    controls.launch = async (g, monitor) => {
+      if (expected === "cpu-limit") monitor.usage(g.cpu_ms, 0);
+      if (expected === "memory-limit") monitor.usage(1, g.memory_bytes, true);
+      if (expected === "log-limit") {
+        monitor.output(Buffer.alloc(22, 255));
+        monitor.output(Buffer.alloc(22, 0));
+      }
+      if (expected === "elapsed-limit") await new Promise(resolve => monitor.signal.addEventListener("abort", resolve));
+      if (expected === "startup-failed") throw Error("partial launch");
+      if (expected === "cancelled") abort.abort();
+      assert.equal(monitor.signal.aborted, true);
+      return 1;
+    };
+    grant.elapsed_ms = expected === "elapsed-limit" ? 5 : 2000;
+    const result = await run("run", grant, abort.signal);
+    assert.equal(result.status, expected);
+    assert.equal(disposed, 1);
+    if (expected === "log-limit") assert.equal(result.log_bytes, 32);
+    await assert.rejects(run());
+  }
+});
+
+fixtureTest("evaluation rejects stale comparisons, package drift and oversized Git responses", async t => {
+  const { api, tools, site, signRecord, qualification, comparison } = await evaluationRuntime(t, "bwrap");
+  for (const field of ["evaluator_sha256", "record_io_sha256"]) {
+    await write(tools.policy, "qualification.json", signRecord({ ...qualification, [field]: digest("changed") }));
+    assert.throws(() => api.qualified(site, tools), /qualification-drift/);
+  }
+  await write(tools.policy, "qualification.json", signRecord(qualification));
+  for (const file of [tools.evaluator, tools.recordIO, path.dirname(tools.recordIO)]) {
+    const stat = target => {
+      const info = tools.stat(target);
+      if (target === file) info.uid = 1000;
+      return info;
+    };
+    assert.throws(() => api.qualified(site, { ...tools, stat }), /trust-custody/);
+  }
+  assert.throws(() => api.openSite({ ...tools, policy: path.join(tools.policy, "runtime") + path.sep + ".." }),
+    /redirected-trust/);
+  for (const delta of [{ observed_at: new Date(0).toISOString() }, { commit_sha: comparison.base_sha },
+    { merge_base_sha: comparison.commit_sha }]) {
+    await write(tools.policy, "comparison.json", signRecord({ ...comparison, ...delta }));
+    assert.throws(() => api.comparison(site, tools), delta.observed_at ? /stale-source/ : /comparison-drift/);
+  }
+  await write(tools.policy, "comparison.json", signRecord(comparison));
+  await write(tools.policy, "snapshot.json", "other");
+  assert.throws(() => api.comparison(site, tools), /comparison-drift/);
+  for (const code of ["ENOBUFS", "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"]) {
+    const command = () => { throw Object.assign(Error("limit"), { code }); };
+    assert.throws(() => api.sourceObject("blob", comparison.commit_sha, { ...tools, command }), /object-limit/);
+  }
+});
