@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promis
 import { syncBuiltinESMExports } from "node:module";
 import { generateKeyPairSync, sign } from "node:crypto";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test, testChildEnvironment } from "./test-shards.mjs";
 import {
@@ -1850,7 +1851,6 @@ export function testRunnerCancellation() {
     ].join("\n");
     const slow = adapter("shell", { ...gate, argv: ["-e", program, marker] });
     const waiting = slow.invoke({ ...requestGate, signal: controller.signal, timeout: 15000 });
-    const { setTimeout: delay } = await import("node:timers/promises");
     for (let i = 0; i < 250 && !fs.existsSync(marker); i++) await delay(20);
     const pids = JSON.parse(await readFile(marker, "utf8"));
     controller.abort();
@@ -1969,7 +1969,12 @@ export function testTrustedAdmission() {
 
 export function testBeforeClaim(groups) {
   const { runnerFixture } = runnerTools(loadWiki);
-  runnerCases("before claim", groups, async (t, mode) => {
+  runnerCases("before claim", groups, async function runCase(t, mode) {
+    if (mode === "rollback") {
+      await t.test("lock acquisition times out before updates", child => runCase(child, "unavailable"));
+      await t.test("apply timeout restores the baseline under the lock", child => runCase(child, "timeout"));
+      await t.test("individually bounded steps can exceed one lock timeout", child => runCase(child, "cumulative"));
+    }
     const { scenario, pipeline, live, incoming, vault } = await runnerFixture(t);
     const { directory, site, runSite, readState, folder } = await scenario("update-" + mode, { ...pipeline, update_policy: "auto" });
     site.hubBus = vault;
@@ -1983,15 +1988,32 @@ export function testBeforeClaim(groups) {
     await mkdir(path.join(vault, "broadcast"), { mode: 0o700 });
     if (mode !== "offline") await write(vault, "broadcast/release.json",
       JSON.stringify(mode === "malformed" ? { ...notice, command: "untrusted" } : notice));
-    let applyOwner, applySignal, betweenOwner, clock;
+    let applyOwner, applySignal, betweenOwner, lockSignal, started, claimElapsed;
+    const restoration = [];
+    if (mode === "timeout" || mode === "cumulative") {
+      site.claimLockTimeoutMs = site.updateTimeoutMs = mode === "timeout" ? 50 : 300;
+    }
     site.observe = req => {
       if (req.operation === "framework-update") betweenOwner = runnerOwner(directory);
       return { ...live(req), hubBus: vault, update_authorized: true };
     };
     let locked = false, checks = 0, cards = 0;
     const events = [];
-    site.faultPoint = (when, name) => { if (when === "before" && name === "claim-wave") events.push("claim"); };
-    site.withClaimLock = async (root, run) => {
+    site.faultPoint = (when, name) => {
+      if (when === "before" && name === "claim-wave") {
+        claimElapsed = performance.now() - started;
+        if (mode === "cumulative") {
+          assert.equal(locked, true);
+          assert.equal(runnerOwner(directory).active["host:withClaimLock"], undefined);
+        }
+        events.push("claim");
+      }
+    };
+    site.withClaimLock = async (root, run, signal) => {
+      lockSignal = signal;
+      if (mode === "unavailable") await delay(1000, undefined, { signal });
+      started = performance.now();
+      if (mode === "cumulative") await delay(120, undefined, { signal });
       assert.equal(root, vault);
       locked = true;
       try { await run("exclusive"); }
@@ -2007,33 +2029,50 @@ export function testBeforeClaim(groups) {
     };
     site.update = {
       inspect() {
-        clock?.mock.restore();
         checks++;
         return { authorized: true, verified: true, clean: mode !== "dirty", siblingLock: mode === "locked",
           waveMutation: mode === "race" && checks === 2, exclusive: locked, version: "1.9.9", git_sha: "b".repeat(40) };
       },
-      snapshot() {
-        if (mode === "apply") {
-          // Expire both enclosing deadlines before the snapshot end transition.
-          const now = Date.now() + 151000;
-          clock = t.mock.method(Date, "now", () => now);
-        }
-        return digest("baseline");
-      },
-      apply({ signal }) {
+      snapshot() { return digest("baseline"); },
+      async apply({ signal }) {
         events.push("apply");
+        if (mode === "timeout") {
+          applySignal = signal;
+          await delay(1000, undefined, { signal });
+        }
+        if (mode === "cumulative") await delay(120, undefined, { signal });
         if (mode === "apply") {
           applyOwner = runnerOwner(directory);
           applySignal = signal;
         }
         return locked;
       },
-      doctor() { events.push("doctor"); return true; },
-      strictCheck() { events.push("strict"); return mode === "apply"; },
+      async doctor({ signal }) {
+        events.push("doctor");
+        if (mode === "cumulative") await delay(120, undefined, { signal });
+        return true;
+      },
+      strictCheck() { events.push("strict"); return mode === "apply" || mode === "cumulative"; },
       verify: () => true,
-      rollback({ baseline }) { events.push("rollback"); return baseline === digest("baseline"); },
-      verifyBaseline() { events.push("verify"); return mode !== "unknown"; },
+      rollback({ baseline, signal }) {
+        events.push("rollback");
+        restoration.push({ signal, locked, aborted: signal.aborted });
+        return baseline === digest("baseline");
+      },
+      verifyBaseline({ signal }) {
+        events.push("verify");
+        restoration.push({ signal, locked, aborted: signal.aborted });
+        return mode !== "unknown";
+      },
     };
+    if (mode === "unavailable") {
+      site.claimLockTimeoutMs = 50;
+      await assert.rejects(runSite(), { name: "TimeoutError" });
+      assert.equal(lockSignal.aborted, true);
+      assert.equal(checks, 0);
+      assert.deepEqual(events, []);
+      return;
+    }
     if (mode === "unknown") {
       await assert.rejects(runSite(), /Unverified framework baseline/);
       await assert.rejects(runSite(), /Unverified framework baseline/);
@@ -2043,19 +2082,34 @@ export function testBeforeClaim(groups) {
     }
     assert.equal((await runSite()).reason, "exhausted");
     const state = await readState();
+    if (mode === "timeout") {
+      assert.equal(applySignal.reason.name, "TimeoutError");
+      assert.deepEqual(events, ["apply", "rollback", "verify", "claim"]);
+      assert.equal(new Set([applySignal, ...restoration.map(step => step.signal)]).size, 3);
+      assert.ok(restoration.every(step => step.locked && !step.aborted));
+      assert.equal(state.updateStatus, "restored");
+      return;
+    }
+    if (mode === "cumulative") {
+      assert.ok(claimElapsed > site.claimLockTimeoutMs);
+      assert.equal(lockSignal.aborted, false);
+      assert.deepEqual(events, ["apply", "doctor", "strict", "claim"]);
+      assert.equal(state.updateStatus, "updated");
+      return;
+    }
     assert.equal(state.updateStatus, { apply: "updated", rollback: "restored", offline: "warning", dirty: "skipped",
       locked: "skipped", malformed: "held", race: "held" }[mode]);
     if (mode === "apply") {
-      await t.test("expired claim and lock deadlines preserve the between-step floor", () => {
-        assert.ok(betweenOwner.active.claim < betweenOwner.progress_at);
-        assert.ok(betweenOwner.active["host:withClaimLock"] < betweenOwner.progress_at);
+      await t.test("acquisition ends before updates and preserves the between-step floor", () => {
+        assert.equal(betweenOwner.active.claim, undefined);
+        assert.equal(betweenOwner.active["host:withClaimLock"], undefined);
         assert.equal(betweenOwner.active["host:update:snapshot"], undefined);
         assert.ok(betweenOwner.deadline >= betweenOwner.progress_at + 180000);
         assertLive(betweenOwner, 170000);
       });
       await t.test("slow update.apply retains a live runner under the claim lock", () => {
         assert.ok(applySignal instanceof AbortSignal);
-        assert.ok(applyOwner.active["host:withClaimLock"]);
+        assert.equal(applyOwner.active["host:withClaimLock"], undefined);
         assert.ok(applyOwner.active["host:update:apply"]);
         assertLive(applyOwner, 110000);
       });

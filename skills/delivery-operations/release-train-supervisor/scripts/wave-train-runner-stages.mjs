@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
 import { decisionCard, eligibleStage, enterTriage, failureDetails, logEvent, recover, stepEffectName } from "./triage-recovery.mjs";
 import { stepEffort } from "./effort-profiles.mjs";
-import { adapter, custodyFailure, withProgress, hostTurn, authorityFailure, interruptedWrite,
+import { adapter, boundedTurn, custodyFailure, withProgress, hostTurn, authorityFailure, interruptedWrite,
   checkDiff, execute, internalEnvironment, scrub } from "./agent-adapters.mjs";
 import { frictionKey, requireValid as need, validateOutput } from "./pipeline-schema.mjs";
 import { assertContainedPath, parseRecordJson, readBytes } from "./record-io.mjs";
@@ -602,25 +602,37 @@ function claimContext(ctx) {
   const { host } = ctx;
   const scoped = { ...ctx, host: { ...host } };
   if (host.withClaimLock) {
-    scoped.host.withClaimLock = (vault, run) => hostTurn(ctx, "withClaimLock", async signal => {
-      // The journal and lifecycle callbacks use the original wave signal.
-      const cancel = () => ctx.controller.abort(signal.reason);
-      signal.addEventListener("abort", cancel, { once: true });
-      try {
-        return await host.withClaimLock(vault, lock => {
+    scoped.host.withClaimLock = async (vault, run) => {
+      const timeout = host.claimLockTimeoutMs ?? 120000;
+      const limit = new AbortController();
+      const signal = AbortSignal.any([ctx.signal, limit.signal]);
+      const entered = Promise.withResolvers();
+      const timer = setTimeout(() => limit.abort(new DOMException("Claim lock timed out", "TimeoutError")), timeout);
+      const acquisition = withProgress(ctx, "host:withClaimLock", timeout,
+        () => boundedTurn(signal, () => entered.promise));
+      const held = Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return host.withClaimLock(vault, async lock => {
           signal.throwIfAborted();
+          clearTimeout(timer);
+          entered.resolve();
+          // End acquisition progress before the first nested turn starts.
+          await acquisition;
           return run(lock);
         }, signal);
-      } finally {
-        signal.removeEventListener("abort", cancel);
-      }
-    });
+      });
+      // A host may fail or return without ever invoking the callback.
+      held.then(entered.resolve, entered.reject);
+      try { await acquisition; }
+      finally { clearTimeout(timer); }
+      return held;
+    };
   }
   if (host.update) {
     scoped.host.update = {};
     for (const name of ["inspect", "snapshot", "apply", "doctor", "strictCheck", "verify", "rollback", "verifyBaseline"]) {
       scoped.host.update[name] = request => hostTurn(ctx, "update:" + name,
-        signal => host.update[name]({ ...request, signal }));
+        signal => host.update[name]({ ...request, signal }), host.updateTimeoutMs ?? 120000);
     }
   }
   return scoped;
@@ -636,7 +648,7 @@ async function advance(ctx) {
         ctx.save({ stage: "CLAIM" });
         break;
       case "CLAIM":
-        await withProgress(ctx, "claim", 120000, () => coordinatedClaim(claimContext(ctx), () => claim(ctx)));
+        await coordinatedClaim(claimContext(ctx), () => claim(ctx));
         break;
       case "IMPLEMENT":
       case "FIX": {
