@@ -541,7 +541,7 @@ fixtureTest("Wave-Train claims enforce the pinned root, authenticated cancellati
       assert.equal(report.checks[3].reason, "Unverified wiki helpers");
     });
     await t.test("default registry command sends only allowlisted environment and exact arguments",
-      { skip: process.platform === "win32" }, async t => {
+      { skip: process.platform === "win32" && "Requires a POSIX executable fixture" }, async t => {
         await check({ profile: external });
         const bin = await scratch(t);
         const capture = path.join(bin, "request.json");
@@ -562,6 +562,8 @@ console.log(${JSON.stringify(registry([registered]).stdout)});
           for (const key of ["SystemRoot", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]) {
             if (original[key]) expected[key] = original[key];
           }
+          // macOS CoreFoundation may inject __CF_USER_TEXT_ENCODING into child Node processes.
+          if (!Object.hasOwn(expected, "__CF_USER_TEXT_ENCODING")) delete env.__CF_USER_TEXT_ENCODING;
           assert.deepEqual(env, expected);
         } finally {
           process.env = original;
@@ -605,7 +607,7 @@ console.log(${JSON.stringify(registry([registered]).stdout)});
       }
     });
     await t.test("unreadable shadow directory fails closed",
-      { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+      { skip: (process.platform === "win32" || process.getuid?.() === 0) && "Requires enforced POSIX directory permissions for a non-root user" }, async () => {
         await mkdir(shadow);
         try {
           await fs.promises.chmod(shadow, 0o000);
