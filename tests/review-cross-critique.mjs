@@ -30,11 +30,11 @@ test("both divergence classes project anonymous proposals without matching on lo
   const other = { verdict: changes, findings: [{ ...finding, severity: "medium", trigger: "[NEW:3] prefixSecretConfigX" }] };
   for (const pair of [proposals, [other, proposals[1]]]) {
     assert.ok(diverges(pair));
-    const sanitized = anonymousProposals(pair.map(p => ({ ...p, client: "Codex" })), ["SecretConfig"]);
+    const sanitized = anonymousProposals(pair.map(p => ({ ...p, client: "Codex" })), { models: ["SecretConfig"] });
     assert.doesNotMatch(JSON.stringify(sanitized), /Claude|SecretConfig|Codex/i);
   }
   assert.ok(!diverges([other, other]));
-  assert.throws(() => anonymousProposals([{ findings: [{ ...finding, impact: "provider=unknown" }] }], []));
+  assert.throws(() => anonymousProposals([{ findings: [{ ...finding, impact: "provider=anthropic" }] }]));
 });
 
 test("strict revisions and unique path-specific evidence protect confirmed findings", () => {
@@ -191,12 +191,31 @@ function qualify(admission, digests) {
       maxRequests: 2, overheadTokens: 100, tokensPerByte: 1 })) };
 }
 
-async function cliPair(t, { proofLevel = "receipt-only", budget, agreement = false, escalate = false } = {}) {
+async function configureCritiquePolicy({ git, workspace, request }, lowTouch) {
+  const { snapshot, worker } = request;
+  git("checkout", "-q", "--detach", request.policy.parent);
+  const file = path.join(workspace, "AGENTS.md");
+  const policy = await readFile(file, "utf8");
+  await writeFile(file, policy.replace("openspec-low-touch: {}", "openspec-low-touch: " + JSON.stringify(lowTouch)));
+  git("commit", "-qm", "Configure synthetic critique policy", "--", "AGENTS.md");
+  const parent = git("rev-parse", "HEAD").trim();
+  git("cherry-pick", snapshot.plan, snapshot.target);
+  const plan = git("rev-parse", "HEAD^").trim();
+  const target = git("rev-parse", "HEAD").trim();
+  request.policy = { parent, target: parent };
+  Object.assign(snapshot, { plan, base: plan, target });
+  snapshot.gates[0].commit = target;
+  Object.assign(worker.identity, { plan, candidate: target });
+}
+
+async function cliPair(t, { proofLevel = "receipt-only", budget, agreement = false, escalate = false, leak = false } = {}) {
   const lowTouch = budget ? { maxReviews: 3, budget } : { maxReviews: 3, maxTotalUsd: 4 };
-  const f = await directFixture(t, "local-findings", { proofLevel, lowTouch });
+  const f = await directFixture(t, "local-findings", { proofLevel });
+  await configureCritiquePolicy(f, lowTouch);
   const read = async name => JSON.parse(await readFile(f.file(name), "utf8"));
   const write = (name, value) => writeFile(f.file(name), jsonBytes(value), { mode: 0o600 });
   const original = await read("admission.json");
+  original.phaseGrant.policyRevision = f.request.policy.parent;
   const host = await read("host.json");
   if (budget) {
     original.schemaVersion = 2;
@@ -216,6 +235,7 @@ async function cliPair(t, { proofLevel = "receipt-only", budget, agreement = fal
     dispositions: [{ id: "F1", status: "supported", anchor }] });
 } else if (behavior === "local-findings"`;
   await writeFile(script, code.replace('if (behavior === "local-findings"', response)
+    .replace("Fixture issue", leak ? "user@example.org" : "Fixture issue")
     .replace('severity: "low"', agreement ? 'severity: "low"' : 'severity: "high"')
     .replace("total_cost_usd: 0", "total_cost_usd: 1"));
   const binding = { ledger: f.file("ledger"), ledgerIdentity: await ledgerIdentity(f.file("ledger"), []),
@@ -258,6 +278,7 @@ async function cliPair(t, { proofLevel = "receipt-only", budget, agreement = fal
   }
   await write("binding.json", binding);
   const plan = await runFixture(f, "--plan-cross-critique", ...flags);
+  if (leak) return plan;
   if (agreement) {
     assert.equal(plan.outcome, "skipped", plan.error);
   } else {
@@ -274,6 +295,12 @@ async function cliPair(t, { proofLevel = "receipt-only", budget, agreement = fal
   }
   return { f, flags, binding, write, read };
 }
+
+test("divergent planning rejects unresolved identity before critique admission", async t => {
+  const plan = await cliPair(t, { leak: true });
+  assert.match(plan.error, /Unresolved proposal identity/);
+  assert.equal(plan.requestSha256, undefined);
+});
 
 for (const options of [{}, { budget: tokenBudget }, { proofLevel: "whole-file-read" }]) {
   test("CLI settles and replays at exact caps " + JSON.stringify(options), async t => {
@@ -345,19 +372,31 @@ test("projection preserves anchors and technical text while removing whole ident
   const trigger = "[OLD:2,NEW:3] [NEW:3] [OLD:2] threshold highlighter renewed preview abc12345";
   const impact = "client: api, model = parse('https://example.org') " + id;
   const [clean] = anonymousProposals([{ findings: [{ ...finding, trigger, impact }] }],
-    ["host", "new", "old", "low", "medium", "high", "review", id]);
+    { basenames: ["host", "new", "old", "review"], efforts: ["low", "medium", "high"], sessions: [id] });
   assert.equal(clean.findings[0].trigger, trigger);
   assert.equal(clean.findings[0].impact, impact.replace(id, "[redacted]"));
-  for (const impact of ["Reviewer: Someone", "vendor=unknown", "user@example.org"]) {
-    assert.throws(() => anonymousProposals([{ findings: [{ ...finding, impact }] }], []), /identity/);
+  for (const impact of ["Reviewer: @someone", "vendor=openai", "model: gpt-5", "user@example.org"]) {
+    assert.throws(() => anonymousProposals([{ findings: [{ ...finding, impact }] }]), /identity/);
   }
+});
+
+test("projection preserves technical terms, paths, package references and code assignments", () => {
+  const trigger = "maxRounds maximum offset handoff noneFound minimalSize kilobytes pipeline loadConfig src/config.mjs";
+  const impact = "actions/checkout@v4 is unpinned, @scope/pkg@1.2.3, provider = resolve() is null, configuration: value";
+  const remedy = "max off none minimal kilo pi config";
+  const [clean] = anonymousProposals([{ findings: [{ ...finding, trigger, impact, remedy }] }], {
+    efforts: ["max", "off", "none", "minimal"], clients: ["kilo", "pi"], basenames: [path.basename("config.json", ".json")],
+  });
+  assert.equal(clean.findings[0].trigger, trigger);
+  assert.equal(clean.findings[0].impact, impact);
+  assert.equal(clean.findings[0].remedy, Array(7).fill("[redacted]").join(" "));
 });
 
 test("indexed synthesis keeps original paths and all ambiguous critique details", () => {
   const path = "docs/claude-reviewer.md";
   const pair = [proposals[0], { verdict: changes, findings: [{ ...finding, path }] }];
   const sealed = { ["target/" + path]: ["[NEW:3]"] };
-  assert.notEqual(anonymousProposals(pair, [])[1].findings[0].path, path);
+  assert.notEqual(anonymousProposals(pair)[1].findings[0].path, path);
   const result = synthesize(pair, answers, sealed);
   assert.equal(result.findings[0].path, path);
   for (const [grounding, anchors] of [["ambiguous", { ...sealed, ...index }], ["ungrounded", index]]) {

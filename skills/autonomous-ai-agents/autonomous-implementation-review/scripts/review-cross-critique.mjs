@@ -43,24 +43,28 @@ function catalog(reviews) {
   return entries;
 }
 
-export function anonymousProposals(reviews, identifiers) {
+function alternatives(values) {
+  const names = new Set(values.filter(text).map(value => value.normalize("NFKC")));
+  return [...names].sort((a, b) => b.length - a.length)
+    .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+}
+
+export function anonymousProposals(reviews, {
+  models = [], clients = [], providers = [], sessions = [], efforts = [], basenames = [], digests = [],
+} = {}) {
   const entries = catalog(reviews);
-  const names = new Set(["openai", "anthropic", "google", "xai", "claude", "codex", "gpt", "gemini",
-    "grok", "agy", "antigravity", "opencode", "sonnet", "opus", "haiku"]);
-  for (const id of identifiers.filter(text)) {
-    names.add(id.normalize("NFKC"));
-  }
-  const escaped = [...names].sort((a, b) => b.length - a.length).map(name => {
-    const literal = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return /^(low|medium|high|host|new|old|review)$/i.test(name) || name.length < 3
-      ? "\\b" + literal + "\\b" : literal;
-  });
-  const pattern = new RegExp(escaped.join("|"), "ig");
+  const distinctive = ["openai", "anthropic", "google", "xai", "claude", "codex", "gpt", "gemini",
+    "grok", "minimax", "antigravity", "opencode", "sonnet", "opus", "haiku", ...models];
+  const known = alternatives([...distinctive, "agy", "pi", "kilo", ...clients, ...providers]);
+  const attribution = new RegExp(String.raw`\b(?:vendor|provider|reviewer|reviewed by|model|client|configuration)\s*[:=]\s*["'\x60]?(@[\w-]+|(?:${known})(?!\w))`, "i");
+  const email = /(?<![\/\w@.%+-])[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?!\w|\.\w)/i;
+  const embedded = alternatives([...distinctive, ...sessions.filter(uuid), ...digests]);
+  const tokens = alternatives(["agy", ...clients, ...providers, ...efforts, ...basenames, ...sessions.filter(id => !uuid(id))]);
+  const pattern = new RegExp(String.raw`${embedded}|(?<![\w./\\-])(?:${tokens})(?![\w/\\-]|\.\w)`, "ig");
   function clean(value) {
     need(text(value) && !/[\p{Cf}\p{Cc}]/u.test(value.replace(/[\n\r\t]/g, "")), "Unsafe proposal text");
     const normalized = value.normalize("NFKC");
-    need(!/\b(?:vendor|provider|reviewer|reviewed by|configuration)\s*[:=]|[\w.+-]+@[\w.-]+/i.test(normalized),
-      "Unresolved proposal identity");
+    need(!email.test(normalized) && !attribution.test(normalized), "Unresolved proposal identity");
     return normalized.split(/(\[(?:OLD:\d+(?:,NEW:\d+)?|NEW:\d+)\])/g)
       .map((part, i) => i % 2 ? part : part.replace(pattern, "[redacted]")).join("");
   }
@@ -449,10 +453,6 @@ async function prepareContext(options, dependencies, mode) {
       statusSha256: expect.statusSha256, exportSha256: expect.exportSha256 });
   }
   const reviews = inputs.map(item => item.review);
-  const identifiers = inputs.flatMap(({ expect, input, launch, nativeSession }) => [
-    expect.runtime.model, expect.runtime.client, expect.runtime.provider, expect.runtime.reasoningEffort,
-    launch.session, nativeSession, path.basename(input.hostConfig, ".json"), expect.configurationSha256,
-  ]);
   const divergent = diverges(reviews);
   const proposals = reviews.map((review, i) => ({ label: i ? "Proposal B" : "Proposal A", ...review }));
   const packet = prepared.manifest.packets[0];
@@ -476,6 +476,15 @@ async function prepareContext(options, dependencies, mode) {
     configs.push(config);
   }
   if (!divergent) return context;
+  const projected = anonymousProposals(proposals, {
+    models: inputs.map(item => item.expect.runtime.model),
+    clients: inputs.map(item => item.expect.runtime.client),
+    providers: inputs.map(item => item.expect.runtime.provider),
+    efforts: inputs.map(item => item.expect.runtime.reasoningEffort),
+    sessions: inputs.flatMap(item => [item.launch.session, item.nativeSession]),
+    basenames: inputs.map(item => path.basename(item.input.hostConfig, ".json")),
+    digests: inputs.map(item => item.expect.configurationSha256),
+  });
   need((preview || options.admission) && attempt !== sources[0].reservation.attempt && attempt !== sources[1].reservation.attempt,
     "Divergence requires admission and a fresh attempt");
   const [primary, rival] = configs;
@@ -518,7 +527,7 @@ async function prepareContext(options, dependencies, mode) {
   }
   spend.identityPin = identityPin;
   excluded.push(options.admission);
-  return { ...context, spend, inputs, configs, projected: anonymousProposals(proposals, identifiers) };
+  return { ...context, spend, inputs, configs, projected };
 }
 
 export async function crossCritiqueCommand(argv, dependencies) {

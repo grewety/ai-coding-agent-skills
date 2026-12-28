@@ -201,7 +201,7 @@ async function withSyntheticGrokDiscovery(t, root, run) {
   }
 }
 
-export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, fallback = false, standalone = false, compactReceipt = mode === "approach", lowTouch = {}, tempParent } = {}) {
+export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, fallback = false, standalone = false, compactReceipt = mode === "approach", tempParent } = {}) {
   const createRoot = () => makePrivateTempDir("direct-fixture-", t);
   const root = tempParent ? await withFixtureTempDir(t, tempParent, createRoot) : createRoot();
   await Promise.all(["home", "bin", "ledger"].map((name) => mkdir(path.join(root, name), { mode: 0o700 })));
@@ -243,9 +243,9 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
     [prefix + "tasks.md"]: "## 1. Work\n\n- [ ] 1.1 Implement\n",
   };
   const changedFiles = Array.from({ length: count }, (_item, index) => `file-${index + 1}.txt`);
-  const { parent, plan, target, diff } = await copyGitTemplate(JSON.stringify(["review-full", lowTouch, incremental, proofLevel ?? null, mode, count, fallback, standalone]), workspace, async (template) => {
+  const { parent, plan, target, diff } = await copyGitTemplate(JSON.stringify(["review-full", incremental, proofLevel ?? null, mode, count, fallback, standalone]), workspace, async (template) => {
     gitAt(template, "init", "-q");
-    await writeFile(path.join(template, standalone ? "README.md" : "AGENTS.md"), standalone ? "Plain Git fixture\n" : `<!-- openspec-low-touch: ${JSON.stringify(lowTouch)} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n` +
+    await writeFile(path.join(template, standalone ? "README.md" : "AGENTS.md"), standalone ? "Plain Git fixture\n" : "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n" +
       (incremental ? "<!-- openspec-review-protocol: incremental-v1 -->\n" : "") + (fallback ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" : "") +
       (proofLevel ? `<!-- openspec-review-proof: ${proofLevel} -->\n` : ""));
     gitAt(template, "add", ".");
