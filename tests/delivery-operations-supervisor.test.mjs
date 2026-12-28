@@ -1,3 +1,4 @@
+import { testHarnessUsage } from "./harness-usage.mjs";
 import { estimateFixtureDuration, fixtureTest } from "./test-shards.mjs";
 import fixtureDurations from "./fixture-durations.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
@@ -743,7 +744,11 @@ console.log(${JSON.stringify(registry([registered]).stdout)});
   const disposition = { directory, grant: strictGrant, wave: 1, settlementKey,
     settlement: { claim_id: claim.claim_id, outcome: "never_launched", evidence_sha256: "c".repeat(64),
       no_pending_launch_verified: true } };
-  settleWave({ ...disposition, settlement: retainRecap(disposition) });
+  const settlement = retainRecap(disposition);
+  await t.test("native usage stays separate from signed recap evidence", async child => {
+    await testHarnessUsage(await scratch(child), { ...disposition, claim, settlement });
+  });
+  settleWave({ ...disposition, settlement });
   const second = createDecisionCard(context, decisionInput("E"));
   assert.throws(() => claimWave(proposal("b".repeat(64))), /pending-decision-card/);
   await writeFile(path.join(recordsRoot, second.stateFile), "{");

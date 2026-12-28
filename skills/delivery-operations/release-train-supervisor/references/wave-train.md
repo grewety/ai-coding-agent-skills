@@ -469,6 +469,42 @@ and three hours. The installed feedback CLI checks these bindings against
 the minted change. The daily limits cannot exceed twelve of either unit.
 Retain capped and unauthorized dispositions without automatic carryover.
 
+### Native usage telemetry
+
+An authorized caller can write one optional private `usage-telemetry.json`
+beside `recap.json` in the existing `<grant_id>-wave-<n>` directory. The train
+never discovers logs. Select only local JSONL files for the stage, including
+any disjoint subagent sessions. Use short public labels for stage, effort,
+provider and model. Keep prompts, credentials, paths and raw logs out of evidence.
+
+With the Supervisor scripts as the module base, an explicit attachment uses
+the verified directory, grant and wave and a caller-selected session file.
+
+```js
+import { extractHarnessUsage } from "./harness-usage.mjs";
+import { buildUsageTelemetry, writeUsageTelemetry } from "./wave-recap-proof.mjs";
+
+const harness = "codex";
+const observation = extractHarnessUsage({ harness, files: [sessionFile], sessionOrigin: "fresh" });
+const stages = [{ stage: "review", harness, effort: "high", observation }];
+const value = buildUsageTelemetry({ grant, wave, stages });
+writeUsageTelemetry(directory, grant, wave, value);
+```
+
+Choose `claude`, `codex`, `agy` (stream JSON) or `pi`. For resumed logs pass
+`{ file, sessionOrigin: "resumed", startLine }` in files, with the first new
+one-based line. Earlier context can supply model metadata. Unknown boundaries
+are partial. Never treat a whole resumed log as newly incurred usage.
+Each observation reads at most 32 files, 16 MiB and 50,000 lines, with
+1 MiB per line. Check coverage for limits, overlaps and incomplete records.
+Missing or unsupported logs are unavailable. Null means unreported or
+unverified. Input excludes cache reads and writes. AgY leaves input and
+cache writes unknown. Reasoning is included in output.
+
+Use `validateUsageTelemetry(value)` independently for up to 64 stages and
+32 provider/model groups per stage. The advisory sidecar has no effect on
+recap hashes, ROI, spend settlement, gates or permission to advance.
+
 ## Serialized repository integration
 
 Use the Refinery when the adopter has granted protected integration for the

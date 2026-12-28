@@ -1,6 +1,7 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { readBytes, readPrivateJson, verifyPrivateDirectory } from "./record-io.mjs";
+import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, verifyPrivateDirectory } from "./record-io.mjs";
+import { aggregateUsage, categories, diagnostic, harnesses, isCount, knownReason, safeLabel } from "./harness-usage.mjs";
 
 export const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 export const wavePath = (directory, grant, wave) => path.join(directory, grant.grant_id + "-wave-" + wave);
@@ -76,4 +77,111 @@ export function verifyRecap(directory, grant, claim, record) {
   } catch (cause) {
     throw new Error("Missing or invalid recap.json for wave " + claim.wave, { cause });
   }
+}
+
+function requireUsage(ok) {
+  if (!ok) throw new Error("Invalid usage telemetry");
+}
+
+function validateStage(value) {
+  fields(value, "stage harness effort status sessionOrigin attribution toolCalls coverage diagnostics");
+  const { stage, harness, effort, status, sessionOrigin, attribution, toolCalls, coverage, diagnostics } = value;
+  requireUsage(safeLabel(stage) && harnesses.includes(harness) && (effort === null || safeLabel(effort)));
+  requireUsage(Array.isArray(attribution) && attribution.length <= 32);
+  if (coverage !== null) {
+    fields(coverage, "tokensPartial toolsPartial limitExceeded reasons");
+    requireUsage([coverage.tokensPartial, coverage.toolsPartial, coverage.limitExceeded]
+      .every(flag => typeof flag === "boolean"));
+    const reasons = coverage.reasons;
+    requireUsage(Array.isArray(reasons) && reasons.length <= 32 && reasons.every(knownReason) &&
+      new Set(reasons).size === reasons.length && coverage.limitExceeded === reasons.includes("limit"));
+    if (coverage.limitExceeded) requireUsage(coverage.tokensPartial && coverage.toolsPartial);
+  }
+  if (status === "unavailable") {
+    fields(diagnostics, "code message");
+    requireUsage(knownReason(diagnostics.code) && diagnostics.message === diagnostic(diagnostics.code).message &&
+      sessionOrigin === null && attribution.length === 0 && toolCalls === null);
+    return;
+  }
+  requireUsage(status === "usable" && diagnostics === null && coverage && attribution.length &&
+    ["fresh", "resumed"].includes(sessionOrigin) && (isCount(toolCalls) || (toolCalls === null && coverage.toolsPartial)));
+  const seen = new Set();
+  for (const entry of attribution) {
+    fields(entry, "provider model " + categories.join(" "));
+    const key = JSON.stringify([entry.provider, entry.model]);
+    requireUsage(safeLabel(entry.provider) && safeLabel(entry.model) && !seen.has(key));
+    seen.add(key);
+    requireUsage(categories.every(name => entry[name] === null || isCount(entry[name])));
+    if (categories.some(name => entry[name] === null)) {
+      requireUsage(coverage.tokensPartial && coverage.reasons.includes("missing_token_category"));
+    }
+    if (harness === "agy") requireUsage(entry.input === null && entry.cacheWrite === null);
+  }
+}
+
+export function validateUsageTelemetry(value) {
+  fields(value, "schema_version grant_id wave generated_at stages");
+  requireUsage(value.schema_version === 1 && typeof value.grant_id === "string" && /^[a-z][a-z0-9-]{0,99}$/.test(value.grant_id) &&
+    isCount(value.wave) && value.wave > 0 && typeof value.generated_at === "string" &&
+    value.generated_at.length === 24 && Number.isFinite(Date.parse(value.generated_at)) &&
+    new Date(value.generated_at).toISOString() === value.generated_at);
+  requireUsage(Array.isArray(value.stages) && value.stages.length <= 64);
+  for (const stage of value.stages) validateStage(stage);
+  return value;
+}
+
+function sanitizeStage({ stage, harness, effort = null, observation }) {
+  const { status, sessionOrigin, attribution, toolCalls, coverage, diagnostics } = observation;
+  requireUsage(Array.isArray(attribution) && attribution.length <= 32);
+  const reasons = new Set();
+  if (coverage) {
+    requireUsage(Array.isArray(coverage.reasons) && coverage.reasons.length <= 32);
+    for (const reason of coverage.reasons) reasons.add(knownReason(reason) ? reason : "attribution");
+  }
+  function clean(value, fallback = "unknown") {
+    if (safeLabel(value)) return value;
+    reasons.add("attribution");
+    return fallback;
+  }
+  const samples = attribution.map(entry => {
+    requireUsage(categories.every(name => entry[name] === null || isCount(entry[name])));
+    return { provider: clean(entry.provider), model: clean(entry.model), tokens: entry };
+  });
+  const merged = aggregateUsage(samples, code => reasons.add(code));
+  const result = {
+    stage: clean(stage), harness, effort: effort === null ? null : clean(effort, null),
+    status, sessionOrigin, toolCalls,
+    attribution: merged,
+    diagnostics: status === "usable" ? null : diagnostic(diagnostics?.code) ?? diagnostic("unsupported_schema"),
+    coverage: coverage ? {
+      tokensPartial: coverage.tokensPartial || reasons.has("attribution") ||
+        reasons.has("missing_token_category") || reasons.has("inconsistent"),
+      toolsPartial: coverage.toolsPartial, limitExceeded: coverage.limitExceeded, reasons: [...reasons],
+    } : null,
+  };
+  return result;
+}
+
+export function buildUsageTelemetry({ grant, wave, stages }) {
+  requireUsage(Array.isArray(stages) && stages.length <= 64);
+  return validateUsageTelemetry({
+    schema_version: 1, grant_id: grant.grant_id, wave, generated_at: new Date().toISOString(),
+    stages: stages.map(sanitizeStage),
+  });
+}
+
+export function writeUsageTelemetry(directory, grant, wave, value) {
+  validateUsageTelemetry(value);
+  requireUsage(value.grant_id === grant.grant_id && value.wave === wave);
+  const bytes = Buffer.from(JSON.stringify(value));
+  const maximum = 1024 * 1024;
+  requireUsage(bytes.length <= maximum);
+  const record = validateUsageTelemetry(JSON.parse(bytes));
+  requireUsage(record.grant_id === grant.grant_id && record.wave === wave);
+  const folder = wavePath(privateRecordsRoot(directory), grant, wave);
+  verifyPrivateDirectory(folder);
+  const target = path.join(folder, "usage-telemetry.json");
+  publishBytes(target, bytes);
+  requireUsage(readBytes(target, maximum).equals(bytes));
+  return validateUsageTelemetry(readPrivateJson(target, maximum));
 }

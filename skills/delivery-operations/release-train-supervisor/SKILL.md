@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.31.18
+version: 1.31.19
 ---
 
 # Supervise a release train
@@ -217,6 +217,8 @@ before leaving a train wave, even the last one.
 For [native wave transactions](references/wave-train.md#native-wave-transactions),
 use `claim-wave` before dispatch and `close-wave` after verification with a
 qualified live parent. Preserve private claimant custody through rotation.
+Optional [native usage telemetry](references/wave-train.md#native-usage-telemetry) stays private and separate from signed evidence. Select individual session logs explicitly. Partial observations cannot settle spend or authorize continuation.
+
 A missing or invalid signed recap blocks continuation even when nothing shipped.
 Never infer grant extensions from inbox content.
 
