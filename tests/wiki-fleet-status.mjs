@@ -63,6 +63,10 @@ export async function testFleet(t) {
   put(join(vault, "projects/alpha/briefs/next/new.md"));
   put(join(vault, "projects/alpha/briefs/next/skip.txt"));
   put(join(directory, "inbox/note.md"));
+  put(join(directory, "inbox/note.json"));
+  put(join(directory, "inbox/note.txt"));
+  mkdir(join(directory, "inbox/folder.md"));
+  put(join(directory, "waves/wave-1.log"));
   fs.symlinkSync(vault, alias, "junction");
   fs.symlinkSync(root, join(vault, "cycle"), "junction");
   for (const prune of [".git", "node_modules", ".worktrees", ".cache"]) mkdir(join(root, prune, "bad-delivery-wiki"));
@@ -103,7 +107,7 @@ export async function testFleet(t) {
   const idle = { state: "idle", reason: "no-grant", paused: false, wave: null, max_waves: null,
     waves_remaining: null, deadline_ms: null };
   const golden = { schema_version: 1, observed_at_ms: now, diagnostics: [], wikis: [{ vault, alias, projects: [{
-    project: "alpha", lanes: { ...lanes, next: 1 }, inbox: { incoming: 1, pending: 1, held: 1, pending_notes: 1 },
+    project: "alpha", lanes: { ...lanes, next: 1 }, inbox: { incoming: 1, pending: 1, held: 1, pending_notes: 2 },
     train: idle, budget: { paused: true, daily_usd: { used: 1.25, cap: 1 }, weekly_usd: { used: 1.25, cap: null },
       signals: [{ window: "daily", metric: "usd", level: "paused", used: 1.25, cap: 1, percentage: 125 }] },
   }] }] };
@@ -124,6 +128,27 @@ export async function testFleet(t) {
   assert.equal(fleetStatus(["--root", root, "--max-depth", "0"]).wikis.length, 0);
   assert.equal(fleetStatus(["--root", root, "--filter", "store", "--vault", alias, "--vault", vault]).wikis.length, 1);
   assert.equal(fleetStatus(["--root", join(root, "missing"), "--vault", directory]).diagnostics.length, 2);
+  const special = join(root, "Team.+(x)-wiki");
+  fs.symlinkSync(vault, special, "junction");
+  const matches = filter => fleetStatus(["--root", root, "--max-depth", "1", "--filter", filter]).wikis.length;
+  assert.equal(matches("T?am.+(x)-*"), 1);
+  assert.equal(matches("T?amX+(x)-*"), 0);
+  assert.equal(matches("T??am.+(x)-*"), 0);
+  assert.equal(matches("team.+(x)-*"), process.platform === "win32" ? 1 : 0);
+  const linkedWave = join(directory, "waves/wave-link");
+  fs.symlinkSync(vault, linkedWave, "junction");
+  assert.equal(train().state, "unverified");
+  fs.unlinkSync(linkedWave);
+  assert.deepEqual(train(), idle);
+  for (const lane in lanes) mkdir(join(vault, "projects/wiki/briefs", lane));
+  put(join(vault, "projects/wiki/briefs/now/current.md"));
+  put(join(state, "bus/target.json"), { project: "wiki" });
+  const wiki = status().wikis[0].projects[1];
+  assert.equal(wiki.project, "wiki");
+  assert.deepEqual(wiki.lanes, { ...lanes, now: 1 });
+  assert.equal(wiki.inbox.incoming, 1);
+  assert.equal(alpha().inbox.incoming, null);
+  put(join(state, "bus/target.json"), { project: "alpha" });
   mkdir(join(vault, "projects/beta/briefs/now"));
   const beta = () => status().wikis[0].projects[1];
   assert.equal(beta().train, null);
@@ -212,6 +237,32 @@ export async function testFleet(t) {
     return { status: 0, stdout: argv.includes("--pointer") ? "Resume" : JSON.stringify(payload) };
   });
   assert.equal(attempt(true).ok, true);
+  const guard = join(directory, "wave-train-extensions.json.update");
+  for (const adapter of ["orca", "herdr", "herdr-core"]) {
+    const result = executeRotation({ ...options, adapter, env: {}, midWave: true, dryRun: false }, (command, argv) => {
+      if (command === process.execPath) {
+        return { status: 0, stdout: argv.includes("--pointer") ? "Resume" : JSON.stringify(payload) };
+      }
+      if (command === "hc") {
+        if (argv[0] === "server") return { status: 0, stdout: JSON.stringify({ version: "0.1.23", core: { id: "a".repeat(32) } }) };
+        if (argv[0] === "get") return { status: 3, stdout: JSON.stringify({ kind: "not_found" }) };
+        assert.equal(argv[0], "run");
+        mkdir(guard);
+        return { status: 0, stdout: JSON.stringify({ address: "t2" }) };
+      }
+      assert.equal(command, adapter);
+      if (argv[1] === "read") mkdir(guard);
+      const stdout = adapter === "orca" ? JSON.stringify({ result: { handle: "t2", screen: "Working" } }) :
+        argv[1] === "split" ? "t2" : "Working";
+      return { status: 0, stdout };
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.newHandle, "t2");
+    assert.equal(result.safeToRetirePredecessor, false);
+    if (adapter === "herdr-core") assert.match(result.attemptedName, /^supervisor-/);
+    assert.throws(() => attempt(true), /Extension writer busy/);
+    fs.rmdirSync(guard);
+  }
   clock.mock.mockImplementation(() => later);
   assert.throws(() => attempt(true), /deadline/);
   clock.mock.mockImplementation(() => now);
@@ -222,7 +273,7 @@ export async function testFleet(t) {
   assert.equal(train().state, "ended");
   assert.throws(() => attempt(false), /waves-remaining/);
   assert.throws(() => attempt(true), /open claim/);
-  clock.mock.restore();
+
   recordExtension({ directory, grant, changeId: exampleId, extendHours: 1, extendWaves: 1, clock: () => now,
     readAuthority: () => ({ authorized: true, revoked: false, grant_sha256, change_id: exampleId,
       directory, hours: 1, waves: 1, reference: "test", expires_at_ms: grant.expires_at_ms }) }, grant_sha256);
@@ -230,6 +281,14 @@ export async function testFleet(t) {
   assert.deepEqual(readOnly(t, train), { state: "ready", reason: "unspent-grant", paused: false, wave: 1,
     max_waves: expected.max_waves, waves_remaining: 1, deadline_ms: expected.deadline });
   assert.equal(rotate().deadline, new Date(expected.deadline).toISOString());
+  assert.deepEqual(rotationBounds(directory + path.sep, "alpha", vault, false, now), rotate());
+  const preview = executeRotation({ ...options, recordsRoot: directory + path.sep }, (_, argv) => {
+    assert.equal(argv[argv.indexOf("--deadline") + 1], rotate().deadline);
+    const handover = { recommendation: { mode: "sequential", briefs: [{}] } };
+    return { status: 0, stdout: argv.includes("--pointer") ? "Resume" : JSON.stringify({ ...payload, handover }) };
+  });
+  assert.equal(preview.ok, true);
+  clock.mock.restore();
   for (const name of ["train-wave-1/recap.json", "train-wave-1.claim.json", "train-wave-1.settled.json",
     "wave-train-extension-receipt-1.json"]) {
     const target = join(directory, name);

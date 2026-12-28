@@ -1272,11 +1272,14 @@ explicit paths. With neither, scanning starts in the current directory. Use
 canonical vault. Discovery stops at matches and skips linked subtrees, caches,
 Git metadata, worktrees and dependencies. It executes no vault code or subprocesses.
 
-Schema 1 lists vaults, product projects, Markdown lane counts and diagnostics.
+Schema 1 lists vaults, all projects (including `wiki`), Markdown lane counts and diagnostics.
 The bus target owns incoming, pending and held counts. A receipt counts only
-while its staged message remains. Supervisor notes appear separately under
-`inbox.pending_notes`. A null observation has a diagnostic. Zero means known
-empty, and a null daily or weekly USD cap means uncapped. Budget signals use
+while its staged message remains. Regular JSON and Markdown Supervisor notes count
+separately under `inbox.pending_notes`. Unavailable or failed observations carry
+a diagnostic. A clean `idle` train has `reason: "no-grant"` and contributes no
+diagnostics (`diagnostics: []` in an otherwise healthy snapshot). Its `wave`,
+`max_waves`, `waves_remaining` and `deadline_ms` are null because no bounds
+apply. Zero means known empty, and a null daily or weekly USD cap means uncapped. Budget signals use
 rolling windows. Keep the report private because paths and project names are visible.
 
 Train state gives invalid evidence priority over local runner liveness, open

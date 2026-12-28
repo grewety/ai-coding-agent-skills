@@ -373,11 +373,12 @@ function stableBounds(root, raw, project, now) {
 }
 
 export function rotationBounds(root, project, wikiRoot, midWave, now = Date.now()) {
+  root = path.resolve(root);
   const file = join(root, "grant.json");
   if (!exists(file)) return null;
   directoryAt(root);
   if (project === "all") {
-    const names = projectDirectories(wikiRoot);
+    const names = projectDirectories(wikiRoot).filter(name => name !== "wiki");
     requireValid(names.length === 1, "Grant requires a single --project");
     project = names[0];
   }
@@ -411,9 +412,11 @@ function lockState(root) {
 function activeWithoutGrant(root) {
   if (fs.readdirSync(root).some(name => slotName.test(name) || name === ledger || name.startsWith(prefix))) return true;
   const waves = join(root, "waves");
-  return exists(waves) && list(waves).some(({ name }) => {
-    if (!name.startsWith("wave-")) return false;
-    const dir = directoryAt(join(waves, name));
+  return exists(waves) && list(waves).some(entry => {
+    if (!entry.name.startsWith("wave-")) return false;
+    requireValid(!entry.isSymbolicLink(), "Linked wave entry");
+    if (!entry.isDirectory()) return false;
+    const dir = directoryAt(join(waves, entry.name));
     return exists(join(dir, "handover.md")) || exists(join(dir, "state.json"));
   });
 }
@@ -551,8 +554,8 @@ function busTarget(vault, projects) {
   return { project, inbox: join(state, "bus", "inbox") };
 }
 
-function count(dir, suffix) {
-  return list(dir).filter(entry => entry.isFile() && entry.name.endsWith(suffix)).length;
+function count(dir, pattern) {
+  return list(dir).filter(entry => entry.isFile() && pattern.test(entry.name)).length;
 }
 
 function inboxAt(bus, project, observe) {
@@ -561,7 +564,7 @@ function inboxAt(bus, project, observe) {
     if (bus) observe("bus", () => { throw new Error("Other bus target"); });
     return counts;
   }
-  counts.incoming = observe("incoming", () => count(join(bus.inbox, "incoming"), ".json"));
+  counts.incoming = observe("incoming", () => count(join(bus.inbox, "incoming"), /\.json$/));
   const staged = observe("pending", () => list(join(bus.inbox, "pending"))
     .filter(entry => entry.isFile() && entry.name.endsWith(".json"))
     .map(({ name }) => {
@@ -578,8 +581,7 @@ function inboxAt(bus, project, observe) {
 }
 
 function projectDirectories(vault) {
-  return list(join(vault, "projects")).filter(entry => entry.isDirectory() && !entry.name.startsWith(".") &&
-    entry.name !== "wiki").map(entry => entry.name).sort();
+  return list(join(vault, "projects")).filter(entry => entry.isDirectory() && !entry.name.startsWith(".")).map(entry => entry.name).sort();
 }
 
 function recordsDirectory(declarations, project) {
@@ -633,10 +635,10 @@ function snapshot(vault, alias, now, diagnostics) {
       continue;
     }
     const briefs = join(vault, "projects", project, "briefs");
-    const counts = Object.fromEntries(lanes.map(lane => [lane, observe(lane, () => count(join(briefs, lane), ".md"))]));
+    const counts = Object.fromEntries(lanes.map(lane => [lane, observe(lane, () => count(join(briefs, lane), /\.md$/))]));
     const root = observe("records_root", () => recordsDirectory(bindings, project));
     const inbox = inboxAt(bus, project, observe);
-    inbox.pending_notes = root && observe("pending_notes", () => count(join(root, "inbox"), ".md"));
+    inbox.pending_notes = root && observe("pending_notes", () => count(join(root, "inbox"), /\.(json|md)$/));
     const train = root && trainStatus(root, project, now, observe);
     const budget = root && observe("budget", () => budgetAt(root, project, now));
     projects.push({ project, lanes: counts, inbox, train, budget });
@@ -645,6 +647,31 @@ function snapshot(vault, alias, now, diagnostics) {
 }
 
 const pruned = new Set([".git", "node_modules", ".worktrees", ".cache", "cache", "caches", "__pycache__", ".npm"]);
+
+// Match only * and ? as wildcards. Compare all other characters literally
+// and retry only the last star, avoiding exponential regex backtracking.
+function basenameMatcher(filter) {
+  const fold = value => process.platform === "win32" ? value.toLowerCase() : value;
+  const pattern = Array.from(fold(filter));
+  return basename => {
+    const name = Array.from(fold(basename));
+    let i = 0, j = 0, star = -1, retry = 0;
+    while (i < name.length) {
+      if (pattern[j] === "*") {
+        star = j++;
+        retry = i;
+      } else if (pattern[j] === "?" || pattern[j] === name[i]) {
+        i++;
+        j++;
+      } else if (star >= 0) {
+        j = star + 1;
+        i = ++retry;
+      } else return false;
+    }
+    while (pattern[j] === "*") j++;
+    return j === pattern.length;
+  };
+}
 
 export function fleetStatus(args) {
   const many = { type: "string", multiple: true };
@@ -655,6 +682,7 @@ export function fleetStatus(args) {
   const depth = Number(values["max-depth"]);
   requireValid(/^\d+$/.test(values["max-depth"]) && depth <= 64, "Expected --max-depth from 0 to 64");
   requireValid(values.filter && values.filter.length <= 256 && !/[\\/]/.test(values.filter), "Expected a basename filter");
+  const matches = basenameMatcher(values.filter);
   const observed_at_ms = portfolioClock(values.now);
   const diagnostics = [];
   const wikis = [];
@@ -674,7 +702,7 @@ export function fleetStatus(args) {
   }
   function walk(dir, remaining) {
     const read = observer(diagnostics, dir);
-    if (path.matchesGlob(path.basename(dir), values.filter)) return visit(dir);
+    if (matches(path.basename(dir))) return visit(dir);
     if (!remaining) {
       read("root", () => directoryAt(dir));
       return;
@@ -685,7 +713,7 @@ export function fleetStatus(args) {
       if (pruned.has(entry.name.toLowerCase()) || entry.name.startsWith(".vault-state-")) continue;
       const child = join(dir, entry.name);
       if (entry.isDirectory()) walk(child, remaining - 1);
-      else if (entry.isSymbolicLink() && path.matchesGlob(entry.name, values.filter)) visit(child);
+      else if (entry.isSymbolicLink() && matches(entry.name)) visit(child);
     }
   }
   for (const vault of values.vault ?? []) visit(path.resolve(vault));

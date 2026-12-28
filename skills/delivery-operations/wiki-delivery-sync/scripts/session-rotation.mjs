@@ -366,7 +366,6 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   const wikiRoot = path.resolve(options.wikiRoot ?? vaultRoot());
   const project = options.project ?? "all";
   const wave = options.wave;
-  const recordsRoot = options.recordsRoot;
   const { maxWallHours, autoPromote } = options;
   if (!["number", "string"].includes(typeof maxWallHours) ||
       !/^(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)$/.test(String(maxWallHours)) ||
@@ -395,7 +394,8 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   }
   if (!project.trim()) throw new Error('Expected a project name or "all" for --project. Omit the option to rotate across all projects.');
   if (!wave || !/^[a-z0-9][a-z0-9._-]*$/i.test(wave)) throw new Error("Missing or invalid --wave identifier.");
-  if (!recordsRoot || !path.isAbsolute(recordsRoot)) throw new Error("An absolute --records-root is required.");
+  if (!options.recordsRoot || !path.isAbsolute(options.recordsRoot)) throw new Error("An absolute --records-root is required.");
+  const recordsRoot = path.resolve(options.recordsRoot);
   const derive = () => rotationBounds(recordsRoot, project, wikiRoot, options.midWave);
   const bounds = derive();
   const deadline = bounds?.deadline ?? options.deadline;
@@ -456,8 +456,15 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   const currentTerminal = core ? core.caller : options.currentTerminal ?? null;
   const selectedProjects = project === "all" ? Math.max(1, projectNames(wikiRoot).length) : 1;
   const planOptions = { cwd: wikiRoot, timeoutMs: selectedProjects * READINESS_PER_PROJECT_MS + WAVE_PLAN_OVERHEAD_MS };
-  const mayProceed = () => !paused() && Date.parse(deadline) > Date.now() &&
-    JSON.stringify(derive()) === JSON.stringify(bounds);
+  const mayProceed = () => {
+    try {
+      return !paused() && Date.parse(deadline) > Date.now() &&
+        JSON.stringify(derive()) === JSON.stringify(bounds);
+    } catch {
+      // Keep successor details available for reconciliation if evidence changes.
+      return false;
+    }
+  };
   const waveDir = path.join(recordsRoot, "waves", wave);
   const handoverFile = path.join(waveDir, "handover.md");
   const rotationFile = path.join(waveDir, "rotation-prompt.md");
@@ -574,7 +581,10 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     });
     if (!opened.ok) return opened;
     const { newHandle } = opened;
-    if (!mayProceed()) return { ...rotationFailure("Rotation paused or expired during startup"), newHandle };
+    if (!mayProceed()) {
+      return { ...rotationFailure("Rotation controls changed during startup"), adapter,
+        newHandle, attemptedName: name, closedStaleHandles: [] };
+    }
     const closedStaleHandles = closeOldPanes ? closeCorePredecessors(core, wikiRoot, newHandle) : [];
     return { ok: true, adapter, agent, zeroTouch, closeOldPanes, newHandle, priorSupervisorHandle: currentTerminal,
       closedStaleHandles, title, handoverFile, rotationFile, pointer, launchCommand: launch.commandString,

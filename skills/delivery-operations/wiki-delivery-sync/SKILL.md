@@ -6,7 +6,7 @@ version: 1.42.0
 
 # Maintain a Markdown delivery wiki
 
-Respect OpenSpec 2.4.2 `skillsScope` during setup. For skill freshness, run `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
+Respect OpenSpec 2.4.2 `skillsScope` during setup. Check freshness with `openspec update --dry-run --json`. Stop on invalid output, failures, `asks: true` or edited or unverifiable global files. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
 
 For read-only Supervisor readiness, missing product `AGENTS.md` selects the verified store's minimum. Missing product `openspec/` independently selects the store for the preview. Only the 2.4.2 probe may accept a sole `legacy-artifacts` prompt after verifying committed Windsurf routes to local skills and excluding other artifacts, failures and local or global changes. Preserve routes and stop setup on prompts.
 
@@ -16,9 +16,9 @@ Use plain Markdown links and one authorized vault writer. Project instructions a
 
 ## 1. Scaffold and read back the vault
 
-[Verify the private Hermes profile](references/local-environment-onboarding.md#hermes-supervision) for both vault and project before dispatch.
+For Hermes supervision, [verify the private profile](references/local-environment-onboarding.md#hermes-supervision) for vault and project before dispatch.
 
-Hindsight is optional and disabled by default. Follow [private memory setup](references/local-environment-onboarding.md#optional-hindsight) for Antigravity (agy), Hermes, Codex or Claude Code. Only interactive pairing on a verified product bank and wiki Supervisors on `wiki-shared` may opt in. Require `memory_mode: "tools"`, `auto_recall: false` and `auto_retain: false`. Exclude dialectic Honcho and global agy flat memory mounts. Give autonomous Drivers and Independent Reviewers clean sessions without memory plugins or mounts. Stop if isolation is uncertain.
+Hindsight defaults to off. Follow [private memory setup](references/local-environment-onboarding.md#optional-hindsight) for Antigravity (agy), Hermes, Codex or Claude Code. Only interactive pairing on a verified product bank and wiki Supervisors on `wiki-shared` may opt in. Require `memory_mode: "tools"`, `auto_recall: false` and `auto_retain: false`. Exclude dialectic Honcho and global agy flat memory mounts. Give autonomous Drivers and Independent Reviewers clean sessions without memory plugins or mounts. Stop if isolation is uncertain.
 
 For [zero-footprint forks](references/bootstrap-and-migration.md#external-openspec-stores), bind in the vault and use OpenSpec `--store <id>`.
 
