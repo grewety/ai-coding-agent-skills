@@ -175,6 +175,11 @@ async function testCollection(t) {
   check(run({ bytes: bytes - 1 }), { records: 0 });
   await writeFile(older, JSON.stringify({ ...event, type: "turn" }));
   await utimes(older, now / 1000 - 20, now / 1000 - 20);
+  const capped = run({ entries: 1 }).sources[0];
+  assert.equal(capped.status, "partial");
+  assert.ok(capped.skipped >= 1);
+  assert.ok(capped.budgetExhausted >= 1);
+  assert.equal(capped.errors, 0);
   for (const limits of [{ bytes }, { records: 1 }]) {
     const result = run(limits);
     check(result, { filtered: 0 });
