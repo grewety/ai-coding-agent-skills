@@ -495,7 +495,7 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 
 - **WHEN** eligible owner events use native Blacksmith
 - **THEN** `blacksmith-4vcpu-ubuntu-2404` runs full `npm test`
-- **AND** `blacksmith-6vcpu-macos-latest` runs shards 1/2–2/2 and `blacksmith-4vcpu-windows-2025` runs shards 1/6–6/6 with `npm run test:shard`
+- **AND** `blacksmith-6vcpu-macos-latest` runs shards 1/2–2/2 and `blacksmith-4vcpu-windows-2025` runs shards 1/12–12/12 with `npm run test:shard`
 - **AND** enable macOS shard timing
 
 #### Scenario: Complete GitHub-hosted fallback matrix
@@ -518,7 +518,7 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 
 #### Scenario: Calibrate Blacksmith shard estimates
 
-- **WHEN** splitting two macOS or six Windows Blacksmith jobs
+- **WHEN** splitting two macOS or twelve Windows Blacksmith jobs
 - **THEN** round same-OS Blacksmith median file spans up to 100 ms multiples
 - **AND** keep Wave 57–59 hosted smoothing for four-shard macOS replay and eight-shard Windows
 

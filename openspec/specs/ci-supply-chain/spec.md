@@ -319,7 +319,7 @@ job and preserve the focused verification path.
 #### Scenario: An owner event selects native verification
 
 - **WHEN** a verified main push or same-repository pull request in the canonical repository takes the native route
-- **THEN** the classifier outputs `use_blacksmith=true` and the fixed nine-job Blacksmith matrix
+- **THEN** the classifier outputs `use_blacksmith=true` and the fixed fifteen-job Blacksmith matrix
 
 #### Scenario: Trust cannot be established
 
