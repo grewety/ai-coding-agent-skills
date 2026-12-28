@@ -345,8 +345,16 @@ The Supervisor SHALL compare candidate and integrated results separately against
 - THEN fail preflight with a redacted actionable remedy without writes or dispatch, including for root-only and pointer bindings.
 
 #### Scenario: Shadow store is valid
-- WHEN existing store ownership rules identify a shadow store through vault `projects/<project>/openspec/specs`, or through archive-only `projects/<project>/openspec/changes/archive` after final retirement without an external store, and the vault-contained `projects/<project>/openspec` directory is usable
+- WHEN existing store ownership rules identify a shadow store through vault `projects/<project>/openspec/specs`, or through archive-only `projects/<project>/openspec/changes/archive` after final retirement without an external store, with no `grant.store_id`, and the vault-contained `projects/<project>/openspec` directory is usable
 - THEN report the store check as passing without requiring a registry ID or store listing.
+
+#### Scenario: Grant-bound shadow store matches
+- WHEN `grant.store_id` is the sole ID binding, no external root, mode or repository pointer is configured, its unique valid registry entry resolves to the canonical vault project root, and the vault-contained `projects/<project>/openspec` directory is usable
+- THEN report the store check as passing as a verified vault shadow store.
+
+#### Scenario: Grant-bound shadow store cannot be verified
+- WHEN a grant-bound shadow registration is missing, invalid or unusable, its root collides with the repository, vault root or another project, or its matching vault-contained `openspec` directory is unusable
+- THEN fail preflight with a redacted actionable remedy without writes or dispatch; other registered roots follow external-store verification.
 
 #### Scenario: Shadow store is unusable
 - WHEN an identified shadow store's vault-contained `projects/<project>/openspec` directory is unusable
