@@ -72,11 +72,17 @@
     18715,
     18827
   ],
+  "delivery-operations-supervisor-runner.test.mjs": [
+    333333,
+    336000,
+    331089,
+    339000
+  ],
   "delivery-operations-supervisor.test.mjs": [
-    682515,
-    682514,
-    682514,
-    682514
+    347659,
+    347659,
+    347659,
+    347658
   ],
   "delivery-operations-env-probe.test.mjs": [
     7631,

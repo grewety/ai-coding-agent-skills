@@ -35,6 +35,7 @@ const lineageSuites = [
 ];
 const reviewSuites = ["review-direct-receipts.test.mjs", "review-direct-runtime.test.mjs"];
 const readonlySuite = "run-readonly-review.test.mjs";
+const supervisorSuites = ["delivery-operations-supervisor.test.mjs", "delivery-operations-supervisor-runner.test.mjs"];
 const portfolioSuite = "delivery-operations-portfolio.test.mjs";
 const lowTouchSuite = "low-touch-delivery.test.mjs";
 // Wave 55 Windows job 4/8 combined Delivery Operations with both review suites.
@@ -47,53 +48,62 @@ const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental
 // Both suites ran on the Wave 74 Blacksmith tail. Seed them on separate shards.
 const blacksmithWindowsAnchors = ["protected-finish.test.mjs", "delivery-runtime.test.mjs"];
 const blacksmithWindowsShardFiveAnchor = "test-shard.test.mjs";
-// Calibrated against run 52139924260 and the hosted and Blacksmith replays.
-// Keep this assignment for the measured inventory and weights. Historical
-// refinement alone placed both long Delivery Operations suites on shard 4.
-const blacksmithWindowsSeedGroups = [
-  [
-    "agy-implementer.test.mjs", "change-guard.test.mjs", "evidence-retention.test.mjs",
-    "low-touch-review.test.mjs", "openspec-metadata.test.mjs", "openspec-references.test.mjs",
-    "openspec-routing.test.mjs", "openspec-workspace.test.mjs", "orca-environment-support.test.mjs",
-    "pages-parity.test.mjs", "protected-finish.test.mjs", "record-io-containment.test.mjs", reviewSuites[0],
-    "wiki-bootstrap-installers.test.mjs", "workflow-hardening.test.mjs", "worktree-lifecycle.test.mjs",
-    "xdg-records.test.mjs",
-  ],
-  [
-    "check-candidate.test.mjs", "intent-driven-adr.test.mjs", lineageSuites[1], "openspec-delivery.test.mjs",
-    "openspec-integration.test.mjs", "review-candidate.test.mjs", "run-implementer.test.mjs",
-  ],
-  [
-    "agent-setup.test.mjs", "delivery-operations-supervisor.test.mjs", "delivery-preflight.test.mjs",
-    "delivery-status.test.mjs", "executable-specs-and-tdd.test.mjs", "gate-capture.test.mjs",
-    "generator-safety.test.mjs", "git-environment.test.mjs", "herdr-lifecycle-watch.test.mjs",
-    "implementer-claims.test.mjs", "implementer-runtime.test.mjs", "local-profile-installation.test.mjs",
-    "openspec-policy.test.mjs", "pr-watch.test.mjs", "review-git-safety.test.mjs", "skills.test.mjs",
-    "terminal-adapters.test.mjs", "well-known-skills.test.mjs",
-  ],
-  [
-    "claude-packaging.test.mjs", "delivery-operations-briefs.test.mjs", "documentation.test.mjs",
-    "herdr-selection.test.mjs", lowTouchSuite, "review-incremental.test.mjs", "worker-handoff.test.mjs",
-  ],
-  [
-    "approach-convergence.test.mjs", "ci-supply-chain.test.mjs", "delivery-operations-env-probe.test.mjs",
-    "delivery-operations.test.mjs", "herdr-pane-state.test.mjs", "implementer-observations.test.mjs",
-    lineageSuites[0], "item55-review-concurrency.test.mjs", "native-installation.test.mjs",
-    "native-test-scheduling.test.mjs", "openspec-naming.test.mjs", "operator-workflow.test.mjs",
-    "orchestration-corrections.test.mjs", "planning-boundary.test.mjs", blacksmithWindowsShardFiveAnchor,
-  ],
-  [
-    "bounded-worker.test.mjs", portfolioSuite, "delivery-runtime.test.mjs", "external-verification.test.mjs",
-    "implementer-sandbox.test.mjs", "item55-finish-credits.test.mjs", "openspec-orchestration-core.test.mjs",
-    "openspec-worker-continuation.test.mjs", "pr-watch-snapshot.test.mjs", "publishing.test.mjs",
-    "release-notes.test.mjs", reviewSuites[1], readonlySuite,
-  ],
-];
+// The unsplit inventory (run 52139924260) has no runner on shard 5.
+// Use its spare capacity for companions of the two historical hotspots.
+function windowsSeeds(split) {
+  const supervisorCompanions = ["delivery-preflight.test.mjs", "git-environment.test.mjs"];
+  const briefsCompanions = ["operator-workflow.test.mjs"];
+  return [
+    [
+      "agent-setup.test.mjs", "agy-implementer.test.mjs", "evidence-retention.test.mjs",
+      "herdr-lifecycle-watch.test.mjs", "openspec-metadata.test.mjs", "openspec-references.test.mjs",
+      "openspec-routing.test.mjs", "openspec-workspace.test.mjs", "pages-parity.test.mjs",
+      "protected-finish.test.mjs", "record-io-containment.test.mjs", reviewSuites[0], "skills.test.mjs",
+      "terminal-adapters.test.mjs", "wiki-bootstrap-installers.test.mjs", "worktree-lifecycle.test.mjs",
+    ],
+    [
+      "check-candidate.test.mjs", "intent-driven-adr.test.mjs", lineageSuites[1], "openspec-delivery.test.mjs",
+      "openspec-integration.test.mjs", "orchestration-corrections.test.mjs", "review-candidate.test.mjs",
+      "run-implementer.test.mjs",
+    ],
+    [
+      "ci-supply-chain.test.mjs", supervisorSuites[0], ...(split ? supervisorCompanions : []),
+      "gate-capture.test.mjs", "implementer-runtime.test.mjs", "low-touch-review.test.mjs",
+      "native-installation.test.mjs", "openspec-worker-continuation.test.mjs", "planning-boundary.test.mjs",
+      "review-git-safety.test.mjs", "review-incremental.test.mjs", "worker-handoff.test.mjs",
+      "xdg-records.test.mjs",
+    ],
+    [
+      "bounded-worker.test.mjs", "claude-packaging.test.mjs", "delivery-operations-briefs.test.mjs",
+      "delivery-operations.test.mjs", "documentation.test.mjs", "executable-specs-and-tdd.test.mjs",
+      "herdr-pane-state.test.mjs", "implementer-observations.test.mjs", "implementer-sandbox.test.mjs",
+      "item55-review-concurrency.test.mjs", "openspec-naming.test.mjs", "openspec-orchestration-core.test.mjs",
+      "openspec-policy.test.mjs", ...(split ? briefsCompanions : []), "well-known-skills.test.mjs",
+    ],
+    [
+      "approach-convergence.test.mjs", "change-guard.test.mjs",
+      ...(split ? [supervisorSuites[1]] : [...supervisorCompanions, ...briefsCompanions]),
+      "delivery-status.test.mjs", "generator-safety.test.mjs", "implementer-claims.test.mjs",
+      "item55-finish-credits.test.mjs", lineageSuites[0], "local-profile-installation.test.mjs", lowTouchSuite,
+      "native-test-scheduling.test.mjs", "pr-watch-snapshot.test.mjs", "publishing.test.mjs",
+      blacksmithWindowsShardFiveAnchor,
+    ],
+    [
+      "delivery-operations-env-probe.test.mjs", portfolioSuite, "delivery-runtime.test.mjs",
+      "external-verification.test.mjs", "herdr-selection.test.mjs", "orca-environment-support.test.mjs",
+      "pr-watch.test.mjs", "release-notes.test.mjs", reviewSuites[1], readonlySuite,
+      "workflow-hardening.test.mjs",
+    ],
+  ];
+}
+const blacksmithWindowsSeedGroups = windowsSeeds(true);
+const unsplitWindowsSeedGroups = windowsSeeds(false);
 // Place the four mutually exclusive macOS anchors before other placements
 // can consume the only eligible shard for the lighter Low-Touch Delivery suite.
 const macosFourShardAnchors = new Set(["protected-finish.test.mjs", lowTouchSuite, ...reviewSuites]);
 // Place the separated pairs before assigning the remaining files by load.
 const blacksmithMacosHotspots = [
+  supervisorSuites,
   lineageSuites, reviewSuites,
   ["protected-finish.test.mjs", lowTouchSuite],
   ["delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs"],
@@ -116,6 +126,7 @@ const macosHotspots = [
 ];
 const hotspotGroups = new Map([
   ["win32/6", [
+    supervisorSuites,
     ["delivery-operations-briefs.test.mjs", "delivery-operations-supervisor.test.mjs"],
     // Wave 69's slowest Blacksmith job combined these three suites.
     ["protected-finish.test.mjs", lowTouchSuite, readonlySuite],
@@ -142,6 +153,7 @@ const hotspotGroups = new Map([
     reviewSuites,
   ]],
   ["win32/8", [
+    supervisorSuites,
     [portfolioSuite, "delivery-runtime.test.mjs"],
     wave55Hotspots,
     ["delivery-operations.test.mjs", "operator-workflow.test.mjs"],
@@ -188,6 +200,7 @@ const hotspotGroups = new Map([
   ]],
   ["darwin/2", blacksmithMacosHotspots],
   ["darwin/4", [
+    supervisorSuites,
     // Keep Candidate Review apart from the other hotspots while leaving
     // those three suites free to share a shard if future weights require it.
     ["review-candidate.test.mjs", "delivery-operations.test.mjs"],
@@ -305,19 +318,20 @@ function placeJobs(jobs, bins, separate, together, layout) {
 
 function partitionWindowsJobs(jobs, total, separate, blacksmithWeights) {
   const layout = `win32/${total}`;
+  const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
+  const seeds = durations.has(supervisorSuites[1]) ? blacksmithWindowsSeedGroups : unsplitWindowsSeedGroups;
   if (total === 6) {
     assertBlacksmithWindowsReplayConfig(blacksmithWindows.runs, blacksmithWindowsReplayCeilings);
-    assertBlacksmithWindowsSeedGroups(blacksmithWindowsSeedGroups, separate);
+    assertBlacksmithWindowsSeedGroups(seeds, separate);
   }
-  const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
-  const seedNames = new Set(blacksmithWindowsSeedGroups.flat());
+  const seedNames = new Set(seeds.flat());
   const useReplaySeeds = total === 6 && [...seedNames].every(name => durations.has(name));
   if (useReplaySeeds && jobs.length === seedNames.size &&
       jobs.every(({ name }) => blacksmithWeights.get(name) === blacksmithWindowsFileDurations.get(name))) {
-    return blacksmithWindowsSeedGroups.map(group => group.toSorted());
+    return seeds.map(group => group.toSorted());
   }
   const seededShards = useReplaySeeds
-    ? blacksmithWindowsSeedGroups.map(group => {
+    ? seeds.map(group => {
       const files = jobs.filter(job => group.includes(job.name)).map(job => job.name);
       return { files, duration: files.reduce((total, name) => total + durations.get(name), 0) };
     })
@@ -509,7 +523,8 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   // search prefers an empty shard on equal loads, then breaks ties by index.
   const priority = name => {
     if (layout === "win32/6") return Number(blacksmithWindowsAnchors.includes(name));
-    if (layout === "darwin/2") return Number(blacksmithMacosAnchors.has(name));
+    // Place the common anchor before its two neighbors on the two-shard layout.
+    if (layout === "darwin/2") return name === supervisorSuites[0] ? 2 : Number(blacksmithMacosAnchors.has(name));
     if (layout !== "darwin/4") return 0;
     if (macosFourShardAnchors.has(name)) return 2;
     // Reserve room for Read-Only Review before its other exclusions fill the eligible shards.
