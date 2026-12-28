@@ -1450,75 +1450,88 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.equal(await exists(folder + ".claim.json"), false);
   });
 
-  test("runner: preclaim recovery, lease, writer and challenge identity", async t => {
-    for (const mode of ["apply", "rollback", "unknown", "offline", "dirty", "locked", "malformed", "race"]) {
-      await t.test("before claim " + mode, async t => {
-        const { scenario, pipeline, live, incoming, vault } = await runnerFixture(t);
-        const { site, runSite, readState, folder } = await scenario("update-" + mode, { ...pipeline, update_policy: "auto" });
-        site.hubBus = vault;
-        site.incoming = incoming;
-        const notice = { schema_version: 1, version: "2.0.0", git_sha: "a".repeat(40),
-          released_at: new Date().toISOString(), requires_skill_sync: true, requires_wiki_runtime_sync: true,
-          resolved_friction_keys: ["cache-failure"] };
-        const acks = path.join(vault, "inbox", "acks");
-        await mkdir(acks, { mode: 0o700 });
-        privateFixtureDirectory(acks);
-        await mkdir(path.join(vault, "broadcast"), { mode: 0o700 });
-        if (mode !== "offline") await write(vault, "broadcast/release.json",
-          JSON.stringify(mode === "malformed" ? { ...notice, command: "untrusted" } : notice));
-        site.observe = req => ({ ...live(req), hubBus: vault, update_authorized: true });
-        let locked = false, checks = 0, cards = 0;
-        const events = [];
-        site.faultPoint = (when, name) => { if (when === "before" && name === "claim-wave") events.push("claim"); };
-        site.withClaimLock = async (root, run) => {
-          assert.equal(root, vault);
-          locked = true;
-          try { await run("exclusive"); }
-          finally { locked = false; }
-        };
-        const action = site.action;
-        site.action = req => {
-          if (req.name === "decision-card") {
-            cards++;
-            return { emitted: true, number: 1 };
-          }
-          return action(req);
-        };
-        site.update = {
-          inspect() {
-            checks++;
-            return { authorized: true, verified: true, clean: mode !== "dirty", siblingLock: mode === "locked",
-              waveMutation: mode === "race" && checks === 2, exclusive: locked, version: "1.9.9", git_sha: "b".repeat(40) };
-          },
-          snapshot: () => digest("baseline"),
-          apply() { events.push("apply"); return locked; },
-          doctor() { events.push("doctor"); return true; },
-          strictCheck() { events.push("strict"); return mode === "apply"; },
-          verify: () => true,
-          rollback({ baseline }) { events.push("rollback"); return baseline === digest("baseline"); },
-          verifyBaseline() { events.push("verify"); return mode !== "unknown"; },
-        };
-        if (mode === "unknown") {
-          await assert.rejects(runSite(), /Unverified framework baseline/);
-          await assert.rejects(runSite(), /Unverified framework baseline/);
-          assert.equal(cards, 1);
-          assert.equal(events.includes("claim"), false);
-          return;
-        }
-        assert.equal((await runSite()).reason, "exhausted");
-        const state = await readState();
-        assert.equal(state.updateStatus, { apply: "updated", rollback: "restored", offline: "warning", dirty: "skipped",
-          locked: "skipped", malformed: "held", race: "held" }[mode]);
-        if (mode === "apply") {
-          assert.deepEqual(events, ["apply", "doctor", "strict", "claim"]);
-          assert.equal(state.updateAck, "acknowledged");
-          assert.equal((await readdir(acks)).length, 1);
-        } else if (mode === "rollback") {
-          assert.deepEqual(events, ["apply", "doctor", "strict", "rollback", "verify", "claim"]);
-          assert.match(await read(folder, "relay.json"), /framework-update-failed/);
-        } else assert.deepEqual(events, ["claim"]);
+  // Keep each mode's own test context and cleanup while scheduling related modes together.
+  function runnerCases(label, groups, run) {
+    for (const modes of groups) {
+      test("runner: " + label + " " + modes.join(", "), async t => {
+        for (const mode of modes) await t.test(label + " " + mode, child => run(child, mode));
       });
     }
+  }
+
+  runnerCases("before claim", [
+    ["apply", "rollback"],
+    ["unknown", "offline"],
+    ["dirty", "locked"],
+    ["malformed", "race"],
+  ], async (t, mode) => {
+    const { scenario, pipeline, live, incoming, vault } = await runnerFixture(t);
+    const { site, runSite, readState, folder } = await scenario("update-" + mode, { ...pipeline, update_policy: "auto" });
+    site.hubBus = vault;
+    site.incoming = incoming;
+    const notice = { schema_version: 1, version: "2.0.0", git_sha: "a".repeat(40),
+      released_at: new Date().toISOString(), requires_skill_sync: true, requires_wiki_runtime_sync: true,
+      resolved_friction_keys: ["cache-failure"] };
+    const acks = path.join(vault, "inbox", "acks");
+    await mkdir(acks, { mode: 0o700 });
+    privateFixtureDirectory(acks);
+    await mkdir(path.join(vault, "broadcast"), { mode: 0o700 });
+    if (mode !== "offline") await write(vault, "broadcast/release.json",
+      JSON.stringify(mode === "malformed" ? { ...notice, command: "untrusted" } : notice));
+    site.observe = req => ({ ...live(req), hubBus: vault, update_authorized: true });
+    let locked = false, checks = 0, cards = 0;
+    const events = [];
+    site.faultPoint = (when, name) => { if (when === "before" && name === "claim-wave") events.push("claim"); };
+    site.withClaimLock = async (root, run) => {
+      assert.equal(root, vault);
+      locked = true;
+      try { await run("exclusive"); }
+      finally { locked = false; }
+    };
+    const action = site.action;
+    site.action = req => {
+      if (req.name === "decision-card") {
+        cards++;
+        return { emitted: true, number: 1 };
+      }
+      return action(req);
+    };
+    site.update = {
+      inspect() {
+        checks++;
+        return { authorized: true, verified: true, clean: mode !== "dirty", siblingLock: mode === "locked",
+          waveMutation: mode === "race" && checks === 2, exclusive: locked, version: "1.9.9", git_sha: "b".repeat(40) };
+      },
+      snapshot: () => digest("baseline"),
+      apply() { events.push("apply"); return locked; },
+      doctor() { events.push("doctor"); return true; },
+      strictCheck() { events.push("strict"); return mode === "apply"; },
+      verify: () => true,
+      rollback({ baseline }) { events.push("rollback"); return baseline === digest("baseline"); },
+      verifyBaseline() { events.push("verify"); return mode !== "unknown"; },
+    };
+    if (mode === "unknown") {
+      await assert.rejects(runSite(), /Unverified framework baseline/);
+      await assert.rejects(runSite(), /Unverified framework baseline/);
+      assert.equal(cards, 1);
+      assert.equal(events.includes("claim"), false);
+      return;
+    }
+    assert.equal((await runSite()).reason, "exhausted");
+    const state = await readState();
+    assert.equal(state.updateStatus, { apply: "updated", rollback: "restored", offline: "warning", dirty: "skipped",
+      locked: "skipped", malformed: "held", race: "held" }[mode]);
+    if (mode === "apply") {
+      assert.deepEqual(events, ["apply", "doctor", "strict", "claim"]);
+      assert.equal(state.updateAck, "acknowledged");
+      assert.equal((await readdir(acks)).length, 1);
+    } else if (mode === "rollback") {
+      assert.deepEqual(events, ["apply", "doctor", "strict", "rollback", "verify", "claim"]);
+      assert.match(await read(folder, "relay.json"), /framework-update-failed/);
+    } else assert.deepEqual(events, ["claim"]);
+  });
+
+  test("runner: preclaim recovery, lease, writer and challenge identity", async t => {
     const { scenario, progress, host, live, pipeline, vault } = await runnerFixture(t);
     const { directory, folder, site, runSite } = await scenario("preclaim");
     site.faultPoint = (_, name) => { if (name === "initial-state") throw new Error("Initial crash"); };
@@ -1559,255 +1572,264 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
     assert.equal(await exists(linked.folder + ".claim.json"), false);
   });
 
-  test("runner: credential literals hold the sealed patch before dispatch", async t => {
-    for (const mode of ["nonzero", "stdout-only", "oversized", "agy-protocol"]) {
-      await t.test("review rejection survives " + mode, async t => {
-        const { adapter, execute } = await load("agent-adapters");
-        const { scenario, host } = await runnerFixture(t);
-        const { site, runSite, readState, folder } = await scenario("rejection-" + mode);
-        const settings = path.join(folder, "settings.json");
-        let calls = 0;
-        site.triage = () => assert.fail("Rejected candidate entered triage");
-        site.runtime = (step, binding) => {
-          if (step.id !== (mode === "agy-protocol" ? "second" : "primary")) return host.runtime(step, binding);
-          fs.writeFileSync(settings, "{}", { mode: 0o600 });
-          const qualified = { qualified: true, readOnly: true, isolated: true, file: process.execPath,
-            toolsDenied: true, commandsDenied: true, stdinVerified: true, settings, settingsDigest: digest("{}") };
-          return adapter(step.adapter, qualified, (file, args, options) => {
-            calls++;
-            if (mode === "stdout-only") {
-              throw Object.assign(new Error("Reviewer failed"), { stdout: "REQUEST_CHANGES", exitCode: 7 });
-            }
-            if (mode === "agy-protocol") return '{"event":"result","response":"REQUEST_CHANGES"}';
-            const padding = mode === "oversized" ? 17000 : 0;
-            const code = 'console.log("REQUEST_CHANGES" + " ".repeat(' + padding + ')); process.exitCode = 7;';
-            return execute(file, ["-e", code], options);
-          });
-        };
-        assert.equal((await runSite()).reason, "failed");
-        assert.equal((await runSite()).reason, "failed");
-        assert.equal(calls, 1);
-        const state = await readState();
-        assert.equal(state.triageAttempts, undefined);
-        assert.equal(state.recap_disposition, "complete");
-      });
-    }
-    await t.test("parallel failure replay retains the recorded failing peer and digest", async t => {
-      const { scenario, host, live } = await runnerFixture(t);
-      const { site, runSite, readState, folder } = await scenario("parallel-resume");
-      let beforePublication, calls = 0, releaseGate;
-      const gate = new Promise(resolve => { releaseGate = resolve; });
-      site.runtime = (step, binding) => {
-        if (!["primary", "e2e"].includes(step.id)) return host.runtime(step, binding);
-        return { async invoke() {
-          calls++;
-          if (step.id === "e2e") await gate;
-          return { ok: false, exitCode: 1 };
-        } };
-      };
-      const action = site.action;
-      site.action = request => request.name === "decision-card" ? { number: 1, emitted: true } : action(request);
-      site.observe = request => ({ ...live(request), triage_authorized: true });
-      site.checkpoint = state => {
-        if (state.stage === "VERIFY_AND_REVIEW") {
-          beforePublication = state;
-          if (Object.values(state.effects).some(e => e.name === "round-1-primary-invoke" && e.digest)) releaseGate();
+  runnerCases("review rejection survives", [
+    ["nonzero", "stdout-only"],
+    ["oversized", "agy-protocol"],
+  ], async (t, mode) => {
+    const { adapter, execute } = await load("agent-adapters");
+    const { scenario, host } = await runnerFixture(t);
+    const { site, runSite, readState, folder } = await scenario("rejection-" + mode);
+    const settings = path.join(folder, "settings.json");
+    let calls = 0;
+    site.triage = () => assert.fail("Rejected candidate entered triage");
+    site.runtime = (step, binding) => {
+      if (step.id !== (mode === "agy-protocol" ? "second" : "primary")) return host.runtime(step, binding);
+      fs.writeFileSync(settings, "{}", { mode: 0o600 });
+      const qualified = { qualified: true, readOnly: true, isolated: true, file: process.execPath,
+        toolsDenied: true, commandsDenied: true, stdinVerified: true, settings, settingsDigest: digest("{}") };
+      return adapter(step.adapter, qualified, (file, args, options) => {
+        calls++;
+        if (mode === "stdout-only") {
+          throw Object.assign(new Error("Reviewer failed"), { stdout: "REQUEST_CHANGES", exitCode: 7 });
         }
-        if (state.stage === "TRIAGE_RECOVER") throw new Error("Interrupted after diagnostic");
-      };
-      const diagnoses = [];
-      site.triage = ({ diagnostic }) => {
-        diagnoses.push(diagnostic.step);
-        return JSON.stringify({ diagnosis: "Stop", recovery_action: "reset-sandbox",
-          classification: "project", retry_stage: false });
-      };
-      await assert.rejects(runSite(), /Interrupted after diagnostic/);
-      const original = await read(folder, "diagnostic-0.json");
-      assert.equal(JSON.parse(original).step, "primary");
-      // Recreate the publication gap with both exact receipts already on disk.
-      site.checkpoint = undefined;
-      const restore = state => write(folder, "state.json", JSON.stringify(state));
-      site.workspace = async ({ step }) => {
-        if (step.id === "primary") await new Promise(resolve => setTimeout(resolve, 20));
-        return true;
-      };
-      const stale = structuredClone(beforePublication);
-      stale.retries = { "1-primary": { count: 1, attempt: 1 } };
-      const name = "round-1-primary@triage-1-invoke";
-      const id = digest(JSON.stringify([stale.grant, stale.handover, stale.wave, name]) + "\n");
-      const approved = JSON.stringify({ output: { verdict: "APPROVE", blocking: [], minor: [] } });
-      await write(folder, id + ".json", approved);
-      stale.effects[id] = { name, digest: digest(approved) };
-      await restore(stale);
-      await assert.rejects(runSite(), /Diagnostic drift/);
-      // The simulated successful retry published its own recovery event.
-      // Reset both synthetic records to the original interrupted checkpoint.
-      await rm(path.join(folder, "friction-log.json"));
-      await restore(beforePublication);
+        if (mode === "agy-protocol") return '{"event":"result","response":"REQUEST_CHANGES"}';
+        const padding = mode === "oversized" ? 17000 : 0;
+        const code = 'console.log("REQUEST_CHANGES" + " ".repeat(' + padding + ')); process.exitCode = 7;';
+        return execute(file, ["-e", code], options);
+      });
+    };
+    assert.equal((await runSite()).reason, "failed");
+    assert.equal((await runSite()).reason, "failed");
+    assert.equal(calls, 1);
+    const state = await readState();
+    assert.equal(state.triageAttempts, undefined);
+    assert.equal(state.recap_disposition, "complete");
+  });
+
+  test("runner: parallel failure replay retains the recorded failing peer and digest", async t => {
+    const { scenario, host, live } = await runnerFixture(t);
+    const { site, runSite, readState, folder } = await scenario("parallel-resume");
+    let beforePublication, calls = 0, releaseGate;
+    const gate = new Promise(resolve => { releaseGate = resolve; });
+    site.runtime = (step, binding) => {
+      if (!["primary", "e2e"].includes(step.id)) return host.runtime(step, binding);
+      return { async invoke() {
+        calls++;
+        if (step.id === "e2e") await gate;
+        return { ok: false, exitCode: 1 };
+      } };
+    };
+    const action = site.action;
+    site.action = request => request.name === "decision-card" ? { number: 1, emitted: true } : action(request);
+    site.observe = request => ({ ...live(request), triage_authorized: true });
+    site.checkpoint = state => {
+      if (state.stage === "VERIFY_AND_REVIEW") {
+        beforePublication = state;
+        if (Object.values(state.effects).some(e => e.name === "round-1-primary-invoke" && e.digest)) releaseGate();
+      }
+      if (state.stage === "TRIAGE_RECOVER") throw new Error("Interrupted after diagnostic");
+    };
+    const diagnoses = [];
+    site.triage = ({ diagnostic }) => {
+      diagnoses.push(diagnostic.step);
+      return JSON.stringify({ diagnosis: "Stop", recovery_action: "reset-sandbox",
+        classification: "project", retry_stage: false });
+    };
+    await assert.rejects(runSite(), /Interrupted after diagnostic/);
+    const original = await read(folder, "diagnostic-0.json");
+    assert.equal(JSON.parse(original).step, "primary");
+    // Recreate the publication gap with both exact receipts already on disk.
+    site.checkpoint = undefined;
+    const restore = state => write(folder, "state.json", JSON.stringify(state));
+    site.workspace = async ({ step }) => {
+      if (step.id === "primary") await new Promise(resolve => setTimeout(resolve, 20));
+      return true;
+    };
+    const stale = structuredClone(beforePublication);
+    stale.retries = { "1-primary": { count: 1, attempt: 1 } };
+    const name = "round-1-primary@triage-1-invoke";
+    const id = digest(JSON.stringify([stale.grant, stale.handover, stale.wave, name]) + "\n");
+    const approved = JSON.stringify({ output: { verdict: "APPROVE", blocking: [], minor: [] } });
+    await write(folder, id + ".json", approved);
+    stale.effects[id] = { name, digest: digest(approved) };
+    await restore(stale);
+    await assert.rejects(runSite(), /Diagnostic drift/);
+    // The simulated successful retry published its own recovery event.
+    // Reset both synthetic records to the original interrupted checkpoint.
+    await rm(path.join(folder, "friction-log.json"));
+    await restore(beforePublication);
+    assert.equal((await runSite()).reason, "failed");
+    const resumed = await readState();
+    assert.equal(resumed.failedStep, "primary");
+    assert.equal(resumed.diagnosticDigest, digest(original));
+    assert.deepEqual(diagnoses, ["primary"]);
+    assert.equal(calls, 2);
+  });
+
+  runnerCases("terminal boundary", [
+    ["reject", "reject-repair"],
+    ["double-stall", "recap"],
+  ], async (t, mode) => {
+    const { scenario, pipeline, host } = await runnerFixture(t);
+    const { runSite, site, readState } = await scenario("boundary-" + mode, { ...pipeline, stall_timeout_ms: 10 });
+    let calls = 0, cards = 0;
+    const stages = new Set();
+    site.checkpoint = state => stages.add(state.stage);
+    site.triage = () => assert.fail("Ineligible triage");
+    const action = site.action;
+    site.action = request => {
+      if (request.name !== "decision-card") return action(request);
+      cards++;
+      return { number: request.data.number, emitted: true };
+    };
+    site.runtime = (step, binding) => ({ async invoke(request) {
+      if (step.id === "primary" && mode.startsWith("reject")) {
+        calls++;
+        return { ok: true, exitCode: 0, output: mode === "reject-repair" && !binding.repair ?
+          "{" : '{"verdict":"REQUEST_CHANGES"' };
+      }
+      if (step.id === "driver" && mode === "double-stall") {
+        calls++;
+        return { stalled: true, neverStarted: true };
+      }
+      if (step.role === "recap" && mode === "recap") return { ok: false, exitCode: 1 };
+      return host.runtime(step, binding).invoke(request);
+    } });
+    if (mode === "recap") {
+      await assert.rejects(runSite(), /recap failed/);
+      assert.equal((await readState()).stage, "RECAP");
+      assert.equal(stages.has("TERMINAL"), false);
+    } else {
       assert.equal((await runSite()).reason, "failed");
-      const resumed = await readState();
-      assert.equal(resumed.failedStep, "primary");
-      assert.equal(resumed.diagnosticDigest, digest(original));
-      assert.deepEqual(diagnoses, ["primary"]);
+      assert.equal((await runSite()).reason, "failed");
+      assert.equal(calls, mode === "reject" ? 1 : 2);
+      assert.equal(cards, mode === "double-stall" ? 1 : 0);
+      for (const stage of ["TERMINAL", "RECAP", "SETTLE"]) assert.ok(stages.has(stage));
+      assert.equal((await readState()).recap_disposition, "complete");
+    }
+    assert.equal(stages.has("TRIAGE_RECOVER"), false);
+    assert.equal((await readState()).triageAttempts, undefined);
+  });
+
+  runnerCases("uncertain write requires reconciliation for", [
+    ["codex-app-server", "codex", "codex-direct"],
+  ], async (t, adapter) => {
+    const { scenario, pipeline, host } = await runnerFixture(t);
+    pipeline.stages[1].steps[0].adapter = adapter;
+    const { site, runSite, readState } = await scenario("timeout-" + adapter);
+    let calls = 0, reconciled = 0;
+    site.triage = () => assert.fail("Uncertain write reached triage");
+    site.runtime = (step, binding) => step.readOnly ? host.runtime(step, binding) : { invoke() {
+      calls++;
+      throw new DOMException("Turn interrupted", adapter === "codex-direct" ? "AbortError" : "TimeoutError");
+    } };
+    site.reconcile = request => {
+      assert.equal(request.name, "round-1-driver-invoke");
+      reconciled++;
+      return { status: "unknown" };
+    };
+    await assert.rejects(runSite(), /Unconfirmed process tree cancellation/);
+    const state = await readState();
+    assert.equal(state.hold, "Unconfirmed process tree cancellation");
+    assert.deepEqual(Object.values(state.effects).filter(item => !item.digest), [{ name: "round-1-driver-invoke" }]);
+    await assert.rejects(runSite(), /Uncertain effect requires reconciliation/);
+    assert.equal(reconciled, 1);
+    assert.equal(calls, 1);
+  });
+
+  runnerCases("bounded recovery", [
+    ["recover", "exhaust"],
+    ["stop", "forbidden"],
+    ["repeat", "stall"],
+  ], async (t, mode) => {
+    const { scenario, pipeline, host, live, incoming } = await runnerFixture(t);
+    const driver = pipeline.stages[1].steps[0];
+    driver.timeout = 1500000;
+    driver.hooks = { before: "prepare", after: "finish" };
+    const { site, runSite, folder, readState } = await scenario("bounded-" + mode,
+      { ...pipeline, stall_timeout_ms: 20 });
+    if (mode !== "stop") site.incoming = incoming;
+    site.observe = req => ({ ...live(req), triage_authorized: true, recovery_authorized: true });
+    let calls = 0, cards = 0, repairs = 0;
+    const hooks = [];
+    const action = site.action;
+    site.action = request => {
+      if (request.name === "decision-card") {
+        cards++;
+        return { number: request.data.number, emitted: true };
+      }
+      if (/driver(?:@triage-\d+)?-(?:before|after)$/.test(request.name)) {
+        hooks.push(request.id);
+        return { verified: true };
+      }
+      return action(request);
+    };
+    const levels = [];
+    site.runtime = (step, binding) => ({ async invoke(request) {
+      if (step.id === "driver") {
+        levels.push([request.effort, request.timeout]);
+        calls++;
+        if (mode === "stall" && calls === 1) return { stalled: true, neverStarted: true };
+        if (mode !== "stall" && (mode !== "recover" || calls <= 2)) {
+          return { ok: false, exitCode: 17, stderr: "token=synthetic-value", stdout: "see " + path.posix.join("/", "home", "alice", "private") };
+        }
+      }
+      return host.runtime(step, binding).invoke(request);
+    } });
+    site.gitStatus = () => "M " + path.posix.join("/", "private", "alice", "file");
+    site.triage = ({ diagnostic, actions, fresh, readOnly }) => {
+      assert.ok(fresh && readOnly);
+      assert.equal(diagnostic.exitCode, 17);
+      assert.doesNotMatch(JSON.stringify(diagnostic), /alice|synthetic-value/);
+      return JSON.stringify({ diagnosis: "Stale cache", classification: "framework",
+        recovery_action: mode === "forbidden" ? "git push --force" : actions[mode === "repeat" ? 0 : repairs],
+        retry_stage: mode !== "stop", quirk: { friction_key: "cache-failure", root_cause: "Stale " + path.posix.join("/", "home", "alice", "cache"),
+          reproduction: "Retry as @alice", prevention_proposal: "Refresh cache token=synthetic-value" } });
+    };
+    site.recover = ({ scope }) => {
+      repairs++;
+      return { scope, gates_unchanged: true, tests_unchanged: true, isolated: true, recovered: true };
+    };
+    if (mode === "recover") {
+      let interrupted = false;
+      site.checkpoint = state => {
+        if (!interrupted && state.stage === "TRIAGE_RECOVER" && state.triageAttempts === 1) {
+          interrupted = true;
+          throw new Error("Restart triage");
+        }
+      };
+      await assert.rejects(runSite(), /Restart triage/);
+      assert.equal((await readState()).triageAttempts, 1);
+    }
+    const success = ["recover", "stall"].includes(mode);
+    assert.equal((await runSite()).reason, success ? "exhausted" : "failed");
+    const state = await readState();
+    assert.equal(cards, success ? 0 : 1);
+    assert.equal(repairs, { recover: 2, exhaust: 5, repeat: 1, stop: 0, forbidden: 0, stall: 0 }[mode]);
+    if (mode === "stall") {
       assert.equal(calls, 2);
-    });
-    for (const mode of ["reject", "reject-repair", "double-stall", "recap"]) {
-      await t.test("terminal boundary " + mode, async t => {
-        const { scenario, pipeline, host } = await runnerFixture(t);
-        const { runSite, site, readState } = await scenario("boundary-" + mode, { ...pipeline, stall_timeout_ms: 10 });
-        let calls = 0, cards = 0;
-        const stages = new Set();
-        site.checkpoint = state => stages.add(state.stage);
-        site.triage = () => assert.fail("Ineligible triage");
-        const action = site.action;
-        site.action = request => {
-          if (request.name !== "decision-card") return action(request);
-          cards++;
-          return { number: request.data.number, emitted: true };
-        };
-        site.runtime = (step, binding) => ({ async invoke(request) {
-          if (step.id === "primary" && mode.startsWith("reject")) {
-            calls++;
-            return { ok: true, exitCode: 0, output: mode === "reject-repair" && !binding.repair ?
-              "{" : '{"verdict":"REQUEST_CHANGES"' };
-          }
-          if (step.id === "driver" && mode === "double-stall") {
-            calls++;
-            return { stalled: true, neverStarted: true };
-          }
-          if (step.role === "recap" && mode === "recap") return { ok: false, exitCode: 1 };
-          return host.runtime(step, binding).invoke(request);
-        } });
-        if (mode === "recap") {
-          await assert.rejects(runSite(), /recap failed/);
-          assert.equal((await readState()).stage, "RECAP");
-          assert.equal(stages.has("TERMINAL"), false);
-        } else {
-          assert.equal((await runSite()).reason, "failed");
-          assert.equal((await runSite()).reason, "failed");
-          assert.equal(calls, mode === "reject" ? 1 : 2);
-          assert.equal(cards, mode === "double-stall" ? 1 : 0);
-          for (const stage of ["TERMINAL", "RECAP", "SETTLE"]) assert.ok(stages.has(stage));
-          assert.equal((await readState()).recap_disposition, "complete");
-        }
-        assert.equal(stages.has("TRIAGE_RECOVER"), false);
-        assert.equal((await readState()).triageAttempts, undefined);
-      });
+      assert.equal(state.triageAttempts, undefined);
+      return;
     }
-    for (const adapter of ["codex-app-server", "codex", "codex-direct"]) {
-      await t.test("uncertain write requires reconciliation for " + adapter, async t => {
-        const { scenario, pipeline, host } = await runnerFixture(t);
-        pipeline.stages[1].steps[0].adapter = adapter;
-        const { site, runSite, readState } = await scenario("timeout-" + adapter);
-        let calls = 0, reconciled = 0;
-        site.triage = () => assert.fail("Uncertain write reached triage");
-        site.runtime = (step, binding) => step.readOnly ? host.runtime(step, binding) : { invoke() {
-          calls++;
-          throw new DOMException("Turn interrupted", adapter === "codex-direct" ? "AbortError" : "TimeoutError");
-        } };
-        site.reconcile = request => {
-          assert.equal(request.name, "round-1-driver-invoke");
-          reconciled++;
-          return { status: "unknown" };
-        };
-        await assert.rejects(runSite(), /Unconfirmed process tree cancellation/);
-        const state = await readState();
-        assert.equal(state.hold, "Unconfirmed process tree cancellation");
-        assert.deepEqual(Object.values(state.effects).filter(item => !item.digest), [{ name: "round-1-driver-invoke" }]);
-        await assert.rejects(runSite(), /Uncertain effect requires reconciliation/);
-        assert.equal(reconciled, 1);
-        assert.equal(calls, 1);
-      });
+    assert.equal(calls, repairs + 1);
+    assert.equal(new Set(hooks).size, calls * 2);
+    assert.equal(state.triageAttempts, mode === "repeat" ? 2 : repairs || 1);
+    const log = await read(folder, "friction-log.json");
+    assert.deepEqual(JSON.parse(log), state.friction);
+    assert.equal(state.friction.filter(entry => entry.result).length, state.triageAttempts);
+    assert.doesNotMatch(log, /synthetic-value|alice|--force/);
+    if (process.platform !== "win32") assert.equal(fs.statSync(path.join(folder, "friction-log.json")).mode & 0o777, 0o600);
+    const relay = JSON.parse(await read(folder, "relay.json"));
+    if (mode === "stop") assert.ok(relay.held.includes("cache-failure"));
+    else assert.equal(relay.receipts.filter(item => item.friction_key === "cache-failure").length, 1);
+    if (mode === "recover") {
+      assert.deepEqual(levels, [["medium", 600000], ["high", 1200000], ["high", 1200000]]);
+      assert.equal(state.efforts["round-1-driver@triage-1"].escalated_from, "medium");
+      assert.ok(state.friction.some(entry => entry.outcome === "recovered"));
     }
-    for (const mode of ["recover", "exhaust", "stop", "forbidden", "repeat", "stall"]) {
-      await t.test("bounded recovery " + mode, async t => {
-        const { scenario, pipeline, host, live, incoming } = await runnerFixture(t);
-        const driver = pipeline.stages[1].steps[0];
-        driver.timeout = 1500000;
-        driver.hooks = { before: "prepare", after: "finish" };
-        const { site, runSite, folder, readState } = await scenario("bounded-" + mode,
-          { ...pipeline, stall_timeout_ms: 20 });
-        if (mode !== "stop") site.incoming = incoming;
-        site.observe = req => ({ ...live(req), triage_authorized: true, recovery_authorized: true });
-        let calls = 0, cards = 0, repairs = 0;
-        const hooks = [];
-        const action = site.action;
-        site.action = request => {
-          if (request.name === "decision-card") {
-            cards++;
-            return { number: request.data.number, emitted: true };
-          }
-          if (/driver(?:@triage-\d+)?-(?:before|after)$/.test(request.name)) {
-            hooks.push(request.id);
-            return { verified: true };
-          }
-          return action(request);
-        };
-        const levels = [];
-        site.runtime = (step, binding) => ({ async invoke(request) {
-          if (step.id === "driver") {
-            levels.push([request.effort, request.timeout]);
-            calls++;
-            if (mode === "stall" && calls === 1) return { stalled: true, neverStarted: true };
-            if (mode !== "stall" && (mode !== "recover" || calls <= 2)) {
-              return { ok: false, exitCode: 17, stderr: "token=synthetic-value", stdout: "see " + path.posix.join("/", "home", "alice", "private") };
-            }
-          }
-          return host.runtime(step, binding).invoke(request);
-        } });
-        site.gitStatus = () => "M " + path.posix.join("/", "private", "alice", "file");
-        site.triage = ({ diagnostic, actions, fresh, readOnly }) => {
-          assert.ok(fresh && readOnly);
-          assert.equal(diagnostic.exitCode, 17);
-          assert.doesNotMatch(JSON.stringify(diagnostic), /alice|synthetic-value/);
-          return JSON.stringify({ diagnosis: "Stale cache", classification: "framework",
-            recovery_action: mode === "forbidden" ? "git push --force" : actions[mode === "repeat" ? 0 : repairs],
-            retry_stage: mode !== "stop", quirk: { friction_key: "cache-failure", root_cause: "Stale " + path.posix.join("/", "home", "alice", "cache"),
-              reproduction: "Retry as @alice", prevention_proposal: "Refresh cache token=synthetic-value" } });
-        };
-        site.recover = ({ scope }) => {
-          repairs++;
-          return { scope, gates_unchanged: true, tests_unchanged: true, isolated: true, recovered: true };
-        };
-        if (mode === "recover") {
-          let interrupted = false;
-          site.checkpoint = state => {
-            if (!interrupted && state.stage === "TRIAGE_RECOVER" && state.triageAttempts === 1) {
-              interrupted = true;
-              throw new Error("Restart triage");
-            }
-          };
-          await assert.rejects(runSite(), /Restart triage/);
-          assert.equal((await readState()).triageAttempts, 1);
-        }
-        const success = ["recover", "stall"].includes(mode);
-        assert.equal((await runSite()).reason, success ? "exhausted" : "failed");
-        const state = await readState();
-        assert.equal(cards, success ? 0 : 1);
-        assert.equal(repairs, { recover: 2, exhaust: 5, repeat: 1, stop: 0, forbidden: 0, stall: 0 }[mode]);
-        if (mode === "stall") {
-          assert.equal(calls, 2);
-          assert.equal(state.triageAttempts, undefined);
-          return;
-        }
-        assert.equal(calls, repairs + 1);
-        assert.equal(new Set(hooks).size, calls * 2);
-        assert.equal(state.triageAttempts, mode === "repeat" ? 2 : repairs || 1);
-        const log = await read(folder, "friction-log.json");
-        assert.deepEqual(JSON.parse(log), state.friction);
-        assert.equal(state.friction.filter(entry => entry.result).length, state.triageAttempts);
-        assert.doesNotMatch(log, /synthetic-value|alice|--force/);
-        if (process.platform !== "win32") assert.equal(fs.statSync(path.join(folder, "friction-log.json")).mode & 0o777, 0o600);
-        const relay = JSON.parse(await read(folder, "relay.json"));
-        if (mode === "stop") assert.ok(relay.held.includes("cache-failure"));
-        else assert.equal(relay.receipts.filter(item => item.friction_key === "cache-failure").length, 1);
-        if (mode === "recover") {
-          assert.deepEqual(levels, [["medium", 600000], ["high", 1200000], ["high", 1200000]]);
-          assert.equal(state.efforts["round-1-driver@triage-1"].escalated_from, "medium");
-          assert.ok(state.friction.some(entry => entry.outcome === "recovered"));
-        }
-      });
-    }
+  });
+
+  test("runner: credential literals hold the sealed patch before dispatch", async t => {
     const { scenario } = await runnerFixture(t);
     const { site, runSite, readState } = await scenario("credential");
     site.triage = () => assert.fail("Secret in patch reached triage");

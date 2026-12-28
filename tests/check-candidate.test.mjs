@@ -2221,6 +2221,28 @@ test("packaged skill script caps warn at 46,000 bytes and fail above 50,000", as
   }
 });
 
+test("README headroom warns at 15200 UTF-8 bytes and fails only above 16000", async t => {
+  const { repo, put, git } = await candidateCopy(t);
+  git("init", "--quiet");
+  configureFixtureGit(repo);
+  git("add", ".");
+  git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", "commit", "-qm", "Base");
+  // Keep the version pins required by checkCandidate, independent of README length and line endings.
+  const source = (await readFile(path.join(repo, "README.md"), "utf8"))
+    .split(/\r?\n/).find(line => line.includes("bundle is")) + "\n";
+  for (const bytes of [15199, 15200, 15500, 16000, 16001]) {
+    const padding = bytes - Buffer.byteLength(source);
+    await put("README.md", source + "é".repeat(Math.floor(padding / 2)) + "x".repeat(padding % 2));
+    const result = await checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+    assert.equal(result.ok, bytes <= 16000, JSON.stringify(result.failures));
+    assert.deepEqual(result.headroomAlerts.filter(({ message }) => message.startsWith("README.md:")),
+      bytes < 15200 ? [] : [{ check: "byte_caps", message: `README.md: ${bytes} bytes (headroom warning at 15200)` }]);
+    assert.deepEqual(result.failures, bytes <= 16000 ? [] :
+      [{ check: "doc_test_paths", message: "README.md exceeds 16000 UTF-8 bytes" }]);
+  }
+});
+
 test("README budget counts physical lines and UTF-8 bytes independently", async t => {
   const { repo, put } = await fixture(t);
   for (const [source, expected] of [
