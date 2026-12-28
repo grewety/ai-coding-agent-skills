@@ -1570,6 +1570,22 @@ export function testBeforeClaim(groups) {
   });
 }
 
+function findUnusedPid() {
+  // Start at the highest signed 32-bit PID aligned to four for Windows.
+  for (let attempt = 0; attempt < 64; attempt++) {
+    const candidate = 2147483644 - 4 * attempt;
+    try {
+      process.kill(candidate, 0);
+    } catch (error) {
+      if (error.code === "ESRCH") return candidate;
+      if (error.code !== "EPERM") {
+        throw new Error(`Failed to probe PID ${candidate}: ${error.code}`, { cause: error });
+      }
+    }
+  }
+  throw new Error("No unused PID confirmed by ESRCH after 64 probes");
+}
+
 export function testPreclaimRecovery() {
   const { load, runnerFixture } = runnerTools(loadWiki);
   test("runner: preclaim recovery, lease, writer and challenge identity", async t => {
@@ -1586,8 +1602,7 @@ export function testPreclaimRecovery() {
     const machine = digest((await import("node:os")).hostname());
     await write(lock, "owner.json", JSON.stringify({ machine, pid: process.pid }));
     await assert.rejects(runSite(), /Outstanding runner lease/);
-    const dead = (await import("node:child_process")).spawnSync(process.execPath, ["--version"]).pid;
-    await write(lock, "owner.json", JSON.stringify({ machine, pid: dead }));
+    await write(lock, "owner.json", JSON.stringify({ machine, pid: findUnusedPid() }));
     site.observe = req => req.operation === "claim-wave" && req.receipt_sha256 !== undefined ?
       { ...live(req), handover_sha256: digest("wrong") } : live(req);
     await assert.rejects(runSite(), /mismatched live reply/);

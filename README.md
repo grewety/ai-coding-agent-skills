@@ -2,11 +2,9 @@
 
 [Install](#install) · [Environment Setup](#environment-setup) · [Quickstart](#try-your-first-change) · [Documentation Site](https://grewety.github.io/ai-coding-agent-skills/docs/) · [Skills](#choose-a-skill--bundle) · [Security](#security)
 
-Plan a change, review the commit and decide when to publish.
-
 ## How It Works
 
-Start small. OpenSpec tracks plans and progress across sessions.
+OpenSpec tracks plans and progress across sessions.
 
 | Role | Context | Responsibility |
 | --- | --- | --- |
@@ -15,13 +13,13 @@ Start small. OpenSpec tracks plans and progress across sessions.
 | Independent Direct-CLI Reviewer | Fresh, read-only session | Compare the exact revision with the goal and report findings. |
 | Release-Train Supervisor (optional) | Multiple Drivers and a delivery wiki | Check dependencies, coordinate handovers and sequence authorized integrations. |
 
-You set scope, budget and permissions. Installation preserves project workflow and permissions.
+You set scope, budget and permissions. Installation preserves project workflow and access.
 
 ## Environment Setup
 
-Install Git, Node.js **22.20.0+**, OpenSpec CLI **2.4.2** and the [seven upstream workflow skills](docs/openspec-installation.md) separately on your project host.
+Install Git, Node.js **22.20.0+**, OpenSpec CLI **2.4.2** and the [seven upstream workflow skills](docs/openspec-installation.md) separately on the host.
 
-**60-second check** — run in your project terminal (read-only).
+**60-second check** in your project terminal (read-only).
 
 ```sh
 node --version
@@ -30,11 +28,11 @@ git status --short --branch
 openspec --version
 ```
 
-Confirm repo and branch. Check upstream skills in a fresh session. Follow [environment preparation](docs/environment-preparation.md) for missing tools, host checks and package versions.
+Verify repo and branch, then upstream skills in a fresh session. See [environment preparation](docs/environment-preparation.md) for tools, host checks and versions.
 
 ## Install
 
-Start with `openspec-development`. Commands register sources or install packages. See the [host guide](docs/harnesses.md) for scope, updates, removal and limitations. Verify the four core skills in a fresh session before granting access.
+Start with `openspec-development`. See the [host guide](docs/harnesses.md) for source registration, installation, scope, updates, removal and limits. Verify all four core skills in a new session before granting access.
 
 | Coding agent | First step |
 | --- | --- |
@@ -47,24 +45,24 @@ Start with `openspec-development`. Commands register sources or install packages
 
 ## Install with Claude Desktop
 
-Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and add **openspec-development**. Add `autonomous-orchestration` separately if needed.
+Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and install **openspec-development**. Install `autonomous-orchestration` separately if needed.
 
-Or upload a [ready-made plugin or skill ZIP](https://grewety.github.io/ai-coding-agent-skills/downloads/index.html). Check the picker in a new chat. Verify shell access separately. See [Claude installation](docs/claude-installation.md) for plan limits, account sync and [Anthropic's plugin instructions](https://claude.com/docs/plugins/overview).
+Or upload a [plugin or skill ZIP](https://grewety.github.io/ai-coding-agent-skills/downloads/index.html). Check the new chat picker and verify shell access separately. See [Claude installation](docs/claude-installation.md) for plan limits, account sync and [Anthropic's plugin instructions](https://claude.com/docs/plugins/overview).
 
 ## Try Your First Change
 
-After the [60-second check](#environment-setup), use a sandbox following the [delivery workflow](docs/openspec-workflow.md). Pick an existing guide missing from README, such as `docs/install.md`.
+After the [60-second check](#environment-setup), try the [delivery workflow](docs/openspec-workflow.md) in a sandbox. Pick an unlinked guide like `docs/install.md`.
 
-1. **Propose.** Ask your agent to “Draft only, using `/openspec-propose link-install-guide`. Add one README link to the installation guide and preserve existing links. No remote writes.” Review the proposed files, acceptance test and limits. Use the full change name as `FULL_NAME`.
-2. **Apply.** Use `/openspec-next inspect FULL_NAME` for read-only status. After planning, approval and a local grant, `/openspec-delivery FULL_NAME` authorizes bounded local work including setup and commits. The Driver uses `openspec-apply-change`, proves the link test fails, adds the link and reruns the checks.
+1. **Propose.** “Draft only, using `/openspec-propose link-install-guide`. Add one README link to the installation guide and preserve existing links. No remote writes.” Review files, acceptance test and limits. Use the full change name for `FULL_NAME`.
+2. **Apply.** `/openspec-next inspect FULL_NAME` shows read-only status. After planning, approval and a local grant, `/openspec-delivery FULL_NAME` authorizes bounded local work including setup and commits. The Driver uses `openspec-apply-change`, checks that the link test fails, adds the link and reruns the checks.
 3. **Review.** Test the link, run `openspec validate FULL_NAME --strict` and check the diff. Obtain [independent review](docs/claude-reviewer.md) for the exact commit under the review grant. Repeat checks and review after edits.
 4. **Archive.** Stop at local readiness unless you authorize publication. Under this policy, `/openspec-delivery finish FULL_NAME` separately authorizes protected publication, integration checks and closure. Verify the integrated link, promoted spec, archived change and receipt.
 
-See [host-specific requests](docs/standalone-orchestration.md) for Codex and marketplace spellings. Printing an example grants no authority.
+See [host-specific requests](docs/standalone-orchestration.md) for Codex and marketplace spellings. Examples grant no authority.
 
 ## Choose a Skill / Bundle
 
-For [two-stage candidate review](docs/openspec-review-configuration.md#optional-second-opinion), pin a second reviewer from a third model family. Replay retains both verdicts and all blockers. Static AgY sends approved packets over stdin.
+For [two-stage review](docs/openspec-review-configuration.md#optional-second-opinion), pin a second reviewer from a third model family. Replay retains both verdicts and all blockers. Static AgY sends approved packets over stdin.
 
 | Bundle | Skill | Use it to |
 | --- | --- | --- |
@@ -78,15 +76,15 @@ For [two-stage candidate review](docs/openspec-review-configuration.md#optional-
 | `intent-driven-testing` | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Extract executable scenarios from specs. |
 | `intent-driven-testing` | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Build one tested behavior at a time. |
 
-For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), set `merge_authority: external` and `upstream_repository`. Move reviewed PRs from Now to `briefs/contributed/` while maintainers decide. Only verified shipment releases dependencies. OpenSpec Delivery 1.31.0 in `openspec-development` 1.31.0 supports `--integration-mode external-upstream` with a separate store for [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions). Local specialization and merge risk are opt-in.
+For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), set `merge_authority: external` and `upstream_repository`. Move reviewed PRs from Now to `briefs/contributed/` pending maintainer review. Only verified shipment releases dependencies. OpenSpec Delivery 1.31.0 in `openspec-development` 1.31.0 supports `--integration-mode external-upstream` with a separate store for [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions). Local specialization and merge risk are opt-in.
 
-For [private evidence snapshots](docs/delivery-operations.md#external-contribution-evidence), preview issues by default and opt into inbound PRs explicitly.
+For [private snapshots](docs/delivery-operations.md#external-contribution-evidence), issues are previewed by default. Inbound PRs require opt-in.
 
-Use `release-train-supervisor next [<project>]` for a read-only summary or consult the [stage-to-skill guide](docs/getting-started.md#stage-to-skill).
+Use `release-train-supervisor next [<project>]` for read-only status. See the [stage-to-skill guide](docs/getting-started.md#stage-to-skill).
 
-The `delivery-operations` bundle is 1.49.26, wiki sync is 1.39.17, and Supervisor is 1.31.17. Wave-Train preflight checks bound OpenSpec stores. The Supervisor reads private `inbox/` before legacy `feedback/` for [Later previews](docs/delivery-operations.md#cross-wiki-feedback). Herdr Core launch and rotation use the verified space. [Project pipelines](docs/delivery-operations.md#bounded-project-pipelines) are opt-in. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
+The `delivery-operations` bundle is 1.49.26, wiki sync is 1.39.17, and Supervisor is 1.31.17. Wave-Train preflight checks bound OpenSpec stores. Supervisor reads private `inbox/` before legacy `feedback/` for [Later previews](docs/delivery-operations.md#cross-wiki-feedback). Herdr Core launch and rotation use the verified space. [Project pipelines](docs/delivery-operations.md#bounded-project-pipelines) are opt-in. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
 
-One authorized `wave-train` request continues through eligible waves within its limits. Supervisor keeps every recap. Automatic relay of reusable findings requires a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
+One authorized `wave-train` request covers eligible waves within its limits. Supervisor keeps every recap. Automatic relay of findings requires a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
 
 [Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) requires a separately signed single-use grant and a qualified Linux host. Ordinary intake never runs contributed code.
 
@@ -96,12 +94,12 @@ One authorized `wave-train` request continues through eligible waves within its 
 >
 > Start `@grewety/delivery-wiki` outside the fork. Separately authorize `openspec store setup` for an external store. Avoid `openspec store bind`. Preview and confirm `project-add` with `--openspec-store <id>`, then run `doctor` and `reconcile`. Keep `openspec/`, `AGENTS.md` and `_meta/local.md` out of the foreign checkout.
 >
-> Run Supervisor in the wiki. Drivers use `--store <id>` in clean worktrees. Verify the product diff contains only upstream changes. See [zero-footprint forks](docs/delivery-operations.md#zero-footprint-forks) for binding and review checks.
+> Run Supervisor in the wiki. Drivers use `--store <id>` in clean worktrees. Verify the product diff contains only upstream changes. See [fork guidance](docs/delivery-operations.md#zero-footprint-forks) for binding and review checks.
 
 <details>
-<summary>Bootstrap with npm, shell or PowerShell and inspect downloads</summary>
+<summary>Inspect and install via npm, shell or PowerShell</summary>
 
-Use Node 22+ and Git. After publication, these commands use public Pages and npm endpoints. Each previews the vault before requesting write access.
+Use Node 22+ and Git. Published Pages and npm installers preview the vault before requesting write access.
 
 ```sh
 curl -fsSL https://grewety.github.io/ai-coding-agent-skills/install.sh | sh
@@ -115,7 +113,7 @@ irm https://grewety.github.io/ai-coding-agent-skills/install.ps1 | iex
 npx @grewety/delivery-wiki init ./delivery-wiki
 ```
 
-Review the installer in a fresh temporary directory.
+Inspect the installer in a new temporary directory.
 
 ```sh
 wiki_tmp=$(mktemp -d "${TMPDIR:-/tmp}/delivery-wiki.XXXXXXXX") &&
@@ -138,7 +136,7 @@ try {
 }
 ```
 
-After review, run the installer separately.
+After review, run it separately.
 
 ```sh
 test -n "$wiki_tmp" && sh "$wiki_tmp/install.sh"
@@ -150,13 +148,13 @@ if ($installer) { & $installer }
 
 See [shared vault delivery](docs/delivery-operations.md#shared-vault-delivery) for native inbox writes and signed wave closeout.
 
-Register a checkout with `project-add`. Check the vault with `doctor` and local state with `reconcile`. Follow the [bootstrap runbook](skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md) for flags, pinned releases, package verification and upgrades.
+Register with `project-add`. Check the vault with `doctor` and local state with `reconcile`. See the [bootstrap runbook](skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md) for flags, pinned releases, package verification and upgrades.
 
 </details>
 
 ## Learn More
 
-Browse the [documentation site](https://grewety.github.io/ai-coding-agent-skills/docs/) or its [source map](docs-lab/README.md).
+[Documentation site](https://grewety.github.io/ai-coding-agent-skills/docs/) and [source map](docs-lab/README.md).
 
 | Guide | Use it for |
 | --- | --- |
@@ -174,13 +172,13 @@ Browse the [documentation site](https://grewety.github.io/ai-coding-agent-skills
 | [Delivery operations](docs/delivery-operations.md) | Wave planning, bounded Wave-Trains, Supervisor rotation, one-shot monitoring and wiki friction recaps. |
 | [OpenSpec metadata](docs/openspec-metadata.md) | Native identity, issue links, validation and vault views. |
 
-Follow the [first project walkthrough](docs-lab/start/quickstart.md) and check [onboarding responsibilities](docs/getting-started.md).
-After registering your project, use the [private note setup prompt](docs-lab/multi-repo/delivery-wiki-and-skills.md#private-note-setup-prompt) to review the binding and Configuration Overview Report.
+[First project walkthrough](docs-lab/start/quickstart.md) and [onboarding responsibilities](docs/getting-started.md).
+After registration, use the [private note setup prompt](docs-lab/multi-repo/delivery-wiki-and-skills.md#private-note-setup-prompt) to review the binding and Configuration Overview Report.
 It includes optional Orca and Herdr workspace observations and product worktree hints.
 
-- [Delivery wiki and skills coordination](docs/delivery-operations.md), [external stores for forks](docs/delivery-operations.md#zero-footprint-forks) and [Supervisor CLI playbooks](skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md)
+- [Delivery wiki](docs/delivery-operations.md), [fork stores](docs/delivery-operations.md#zero-footprint-forks) and [Supervisor CLI playbooks](skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md)
 - [Delivery policy](skills/software-development/openspec-delivery/references/delivery-policy.md) and [Git child environment](skills/software-development/openspec-delivery/references/workspace.md#git-environment)
-- [Build, packaging and publishing](docs/environment-preparation.md#development-and-publishing)
+- [Build and publish](docs/environment-preparation.md#development-and-publishing)
 
 ## Security
 
@@ -192,6 +190,6 @@ Neither installation route proves a client can execute the workflow safely. Foll
 
 ## Provenance and license
 
-Skills originate in [AI Software Blueprint](https://github.com/forgegod/ai-software-blueprint) with original authors and versions. We maintain, test and publish them here. The scanner-blocked migration initializer stays in the blueprint.
+Skills come from [AI Software Blueprint](https://github.com/forgegod/ai-software-blueprint) with original authors and versions. We maintain, test and publish them here. The scanner-blocked migration initializer stays in the blueprint.
 
 [MIT license](LICENSE).
