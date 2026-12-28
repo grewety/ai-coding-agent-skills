@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test } from "./test-shards.mjs";
@@ -31,7 +31,7 @@ test("feedback intake handles generated titles, nested shipment, retained identi
   const root = privateFixtureDirectory(await scratch(t));
   const hub = path.join(root, "hub");
   const briefs = path.join(hub, "projects", "alpha", "briefs");
-  const queue = path.join(root, "feedback");
+  const queue = path.join(root, "inbox");
   const retained = path.join(root, "intake", "alpha");
   for (const dir of [queue, retained, ...["now", "later", "next", "parked", "contributed", "shipped/2026/01"]
     .map(lane => path.join(briefs, lane))]) mkdirSync(dir, { recursive: true });
@@ -43,6 +43,72 @@ test("feedback intake handles generated titles, nested shipment, retained identi
   save(hub);
   const input = { hub, recordsRoot: root, project: "alpha" };
   const pending = { status: "pending", title: "PIN  note", slug: "different" };
+  await t.test("custody alone is not a queue and either unsafe path blocks intake", async t => {
+    const recordsRoot = privateFixtureDirectory(await scratch(t));
+    const preview = () => intake({ ...input, recordsRoot });
+    mkdirSync(path.join(recordsRoot, "intake", "alpha"), { recursive: true });
+    assert.throws(preview, /Missing intake directory/);
+    const inbox = path.join(recordsRoot, "inbox");
+    const legacy = path.join(recordsRoot, "feedback");
+    for (const [valid, unsafe] of [[inbox, legacy], [legacy, inbox]]) {
+      mkdirSync(valid);
+      writeFileSync(unsafe, "");
+      assert.throws(preview, /Linked directory/);
+      unlinkSync(unsafe);
+      for (const target of [valid, path.join(recordsRoot, "missing")]) {
+        symlinkSync(target, unsafe, "junction");
+        if (target === valid) assert.throws(preview, /Expected canonical directory/);
+        else assert.throws(preview, { code: "ENOENT" });
+        if (process.platform === "win32") rmdirSync(unsafe);
+        else unlinkSync(unsafe);
+      }
+      rmdirSync(valid);
+    }
+  });
+
+  await t.test("legacy feedback alone yields a preview when inbox is absent", async t => {
+    const recordsRoot = privateFixtureDirectory(await scratch(t));
+    const legacy = path.join(recordsRoot, "feedback");
+    mkdirSync(legacy);
+    const filename = "legacy.json";
+    json(path.join(legacy, filename), { status: "pending", slug: "legacy", title: "Legacy note" });
+    assert.deepEqual(intake({ ...input, recordsRoot }), {
+      status: "preview",
+      candidates: [{ project: "alpha", lane: "later", slug: "legacy", title: "Legacy note" }],
+      reports: [{ note_sha256: digest(filename), status: "candidate", reason: "unique" }]
+    });
+  });
+
+  await t.test("sorted inbox notes win across all four keys while unique feedback survives", async t => {
+    const recordsRoot = privateFixtureDirectory(await scratch(t));
+    const inbox = path.join(recordsRoot, "inbox");
+    const legacy = path.join(recordsRoot, "feedback");
+    mkdirSync(legacy);
+    mkdirSync(inbox);
+    const friction_hash = digest("incident");
+    json(path.join(inbox, "z.json"), { ...pending, slug: "last", title: "Last" });
+    json(path.join(inbox, "m.json"), { ...pending, slug: "primary", title: "CI delay",
+      friction_id: "issue-9", friction_hash });
+    json(path.join(legacy, "m.json"), { ...pending, slug: "legacy", title: "Legacy" });
+    json(path.join(legacy, "d.json"), { ...pending, slug: "by-hash", title: "Hash", friction_hash });
+    json(path.join(legacy, "c.json"), { ...pending, slug: "by-id", title: "ID", friction_id: "Issue-9" });
+    json(path.join(legacy, "b.json"), { ...pending, slug: "by-title", title: "ci  DELAY" });
+    json(path.join(legacy, "a.json"), { ...pending, slug: "primary", title: "Slug" });
+    const candidate = name => ({ note_sha256: digest(name), status: "candidate", reason: "unique" });
+    const duplicate = name => ({ note_sha256: digest(name), status: "duplicate", lane: "batch",
+      reason: "already_indexed" });
+    assert.deepEqual(intake({ ...input, recordsRoot }), {
+      status: "preview",
+      candidates: [
+        { project: "alpha", lane: "later", slug: "primary", title: "CI delay" },
+        { project: "alpha", lane: "later", slug: "last", title: "Last" },
+        { project: "alpha", lane: "later", slug: "legacy", title: "Legacy" }
+      ],
+      reports: [candidate("m.json"), candidate("z.json"), duplicate("a.json"), duplicate("b.json"),
+        duplicate("c.json"), duplicate("d.json"), candidate("m.json")]
+    });
+  });
+
   const first = path.join(queue, "01.json");
   json(first, pending);
   assert.deepEqual(intake(input).reports, [{ status: "duplicate", lane: "later",
@@ -73,6 +139,9 @@ test("feedback intake handles generated titles, nested shipment, retained identi
   save(hub);
   const result = intake(input);
   assert.deepEqual(result.candidates, [{ project: "alpha", lane: "later", slug: "fresh", title: "Safe note" }]);
+  assert.deepEqual(result.reports[0], { note_sha256: digest("01.json"), status: "duplicate",
+    lane: "shipped", reason: "already_indexed" });
+  assert.equal(result.reports.length, readdirSync(queue).length);
   assert.equal(result.reports.filter(x => x.lane === "shipped").length, 3);
   assert.equal(result.reports.filter(x => x.status === "review").length, 2);
   assert.equal(result.reports.filter(x => x.status === "invalid").length, 8);

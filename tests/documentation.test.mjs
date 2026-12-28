@@ -781,6 +781,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     assert.doesNotMatch(text, /Relay is off by default|optional upstream framework feedback/i);
   }
   for (const source of [guide, waveTrain]) {
+    assert.ok(source.includes("Scan `inbox/` first, then `feedback/`"));
+    assert.ok(source.includes("`intake/<project>/<change_id>.json`"));
     assert.match(source, /dirty-or-unverified-wiki-checkout/);
     assert.match(source, /linked vault\s+worktree/);
     assert.match(source, /pending-governance/);
@@ -802,8 +804,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.49\.21/);
-      assert.match(source, /Supervisor is 1\.31\.14/);
+      assert.match(source, /1\.49\.22/);
+      assert.match(source, /Supervisor is 1\.31\.15/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
