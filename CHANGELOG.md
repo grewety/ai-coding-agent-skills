@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Validate local skill specializations during preflight and summarize candidate merge risk without changing finish decisions in `openspec-delivery` and `openspec-development` 1.31.0 (#1150).
+
 - Check bound OpenSpec stores during Wave-Train preflight and clarify sandboxed Driver handoffs and live CLI authority in `release-train-supervisor` 1.31.17 in `delivery-operations` 1.49.26 (#1144).
 
 - Clarify when new Later briefs can be marked Ready and isolate the shell installer confirmation test from the controlling terminal. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.17 in `delivery-operations` 1.49.25 (#1143).

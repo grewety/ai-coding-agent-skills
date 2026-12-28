@@ -964,8 +964,8 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.30.0 and `openspec-next` 0.11.6 in
-`openspec-development` 1.30.0, and core skill 0.39.0 in
+Current source versions are delivery 1.31.0 and `openspec-next` 0.11.6 in
+`openspec-development` 1.31.0, and core skill 0.39.0 in
 `autonomous-orchestration` 1.29.0. The `delivery-operations` bundle is 1.49.26,
 Supervisor is 1.31.17, and wiki sync is 1.39.17. Herdr Core Drivers and rotated
 Supervisors use a directly rendered interactive agent and verified space
@@ -1097,6 +1097,8 @@ and the [portable ADR and design guidance](../skills/software-development/opensp
 - Refer to changes in tickets and other documents by full change name (including the existing ULID), not a moving active/archive path. Resolve the current location for tool use; active-only helpers do not imply archive lookup. Package-relative links are safe only when both endpoints move together. Published commit permalinks may supplement identity; never invent or publish a revision merely to obtain a link.
 
 ## Delivery implementation boundaries
+
+- Planning and preflight validate explicit [repo-local companions](../skills/software-development/openspec-delivery/references/delivery-policy.md#skill-specialization) offline. The [merge-risk assessment](../skills/software-development/openspec-delivery/references/integration.md#advisory-merge-risk) describes supplied observations only. Neither changes project authority.
 
 - Candidate CLI and MCP harnesses require a verified standalone detached clone before and after invocation.
 - Gate capture validates repository-relative selectors before starting a command or writing evidence. Authorized promotion stamps new current specs from committed delta provenance before metadata validation.

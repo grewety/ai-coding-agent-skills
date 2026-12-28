@@ -58,9 +58,10 @@ native Python 3 interpreter and a Windows Job Object. Install native Python
 when the tools you need are available only as `.cmd`, `.bat`, or `.ps1`
 shims. This discovery path retains the native-executable requirements for workers and reviewers.
 
-Delivery 1.30.0 (in `openspec-development` 1.30.0) also includes
+Delivery 1.31.0 (in `openspec-development` 1.31.0) also includes
 `references/integration.md#lossless-evidence-retention`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
+`scripts/skill-specialization.mjs`, `scripts/merge-risk.mjs`,
 `scripts/delegated-delivery.mjs`, `scripts/finish-trigger-credits.mjs` and
 `scripts/pr-fix-lineage.mjs`. Keep the complete
 evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.11.6

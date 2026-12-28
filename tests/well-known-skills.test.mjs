@@ -63,7 +63,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
-      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.30.0");
+      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.31.0");
       if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.6");
       if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.39.0");
       if (skill.name === "autonomous-implementation-review") assert.ok(source.length <= limits.reviewerDistributionMaxChars, `SKILL.md is ${source.length} characters`);
@@ -272,6 +272,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/harness-result.mjs",
       "scripts/local-harness.mjs",
       "scripts/low-touch-policy.mjs",
+      "scripts/merge-risk.mjs",
       "scripts/operator-planning.mjs",
       "scripts/operator-records.mjs",
       "scripts/operator-status.mjs",
@@ -279,6 +280,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/pr-fix-lineage.mjs",
       "scripts/protected-finish.mjs",
       "scripts/records-maintenance.mjs",
+      "scripts/skill-specialization.mjs",
       "scripts/waived-receipt.mjs",
       "SKILL.md",
     ].sort((left, right) => left.localeCompare(right)));

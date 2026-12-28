@@ -875,3 +875,45 @@ issue and, for replay, upstreamPrUrl, integrationReference, contributionAuthorit
 evidenceDirectory and receiptSha256. Use `--issue null` for an explicitly null
 issue on review and receipt. Guard review checks the schema-1 review summary.
 Only contribute and renew-contribution seal the complete submission.
+
+## Advisory merge risk
+
+Pass the same `mergeRiskInput` to the exported `finishReadiness` and
+`protectedFinish` functions. Bind `head` to the full implementation candidate
+SHA. Missing or mismatched bindings discard the observations as unknown.
+The standard `finish-readiness` CLI route does not forward `mergeRiskInput`.
+Use the exported `finishReadiness` function or read the summary from `finish` output.
+Omit the option for legacy output. The protected checkpoint still controls
+the candidate. External finish and trigger settlement retain their outputs.
+
+```json
+{
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "changedPaths": ["src/widget.js"],
+  "blastRadius": "localized",
+  "verification": { "tests": true, "gates": true, "independentReview": true },
+  "door": "two-way",
+  "detection": { "tests": true, "staticChecks": true, "guardrails": true },
+  "alignment": "verified"
+}
+```
+
+Supply normalized repository-relative paths and observations from the
+candidate diff, gate records, independent review, rollback plan, detection
+controls and spec or Goal Contract comparison. Only literal true counts as
+positive coverage. Guardrails may include observability. No working tree,
+remote state or caller score supplies evidence implicitly.
+
+| Dimension | Weight | Good (1) | Watch (2) | Risk (3) |
+| --- | ---: | --- | --- | --- |
+| Impact | 2 | localized ordinary files | sensitive paths or broad | both, large or unknown |
+| Verification | 2 | all three checks | some | none or unknown |
+| Rollback cost | 1.5 | two-way | coordinated or partial | one-way or unknown |
+| Error detection | 1 | all three controls | some | none or unknown |
+| Alignment | 1 | verified | partial or uncertain | drift or unknown |
+
+The unrounded weighted average gives low below 1.5, medium from 1.5 to
+below 2.25 and high from 2.25. Inspect `mergeRisk.dimensions` for scores
+and reasons. Use `prSummary` (joined `mergeRisk.summaryLines`) for the PR.
+Verify the underlying observations separately. Every tier is advisory and
+leaves readiness predicates, evidence checks and finish grants unchanged.
