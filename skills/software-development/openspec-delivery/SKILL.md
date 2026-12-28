@@ -224,7 +224,6 @@ The exported readiness and protected finish functions accept optional
 `mergeRiskInput` for an [advisory PR summary](references/integration.md#advisory-merge-risk).
 Supplied observations never replace evidence or authorize publication.
 
-
 Report the actual candidate/plan digest, independent review and executed gate
 references. After authorized integration, report verified target SHA, post-merge
 receipt/archive, the receipt file's SHA-256 and closure readbacks separately. A

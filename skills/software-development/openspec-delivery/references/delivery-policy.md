@@ -860,8 +860,9 @@ contained independent result and executable gates remain separately required.
 Supply `specialization` to proposal assessment or checked preflight. Use an
 absolute repository root and an explicit inventory, for example
 `{"base":"skills/base/SKILL.md","companions":["local/testing.md"]}`.
-Assessment checks the registered draft workspace, preparation and preflight
-use the supplied repository. Omit the option or pass an empty list to disable.
+Preparation checks the source repository. Assessment, correction and their
+status checks use the registered draft workspace. Standalone preflight uses
+the supplied workspace or defaults to the repository. Omit the option or pass an empty list to disable.
 The optional parser requires `yaml` 2.x resolvable from the delivery package.
 Use at most 32 companions and regular UTF-8 files up to 64 KiB each.
 Use slash-separated relative paths. Traversal, escaping links, duplicate

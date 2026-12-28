@@ -383,8 +383,29 @@ export function nativeGroups(input, evaluation, workspace) {
   });
 }
 
+function blockedSpecialization(error) {
+  return { schemaVersion: 1, ready: false, items: [], followUp: "specialization", error };
+}
+
 export function checkedPreflight(input, policy, delegation) {
-  validateSkillSpecialization(input.repo, input.specialization);
+  if (input.specialization !== undefined) {
+    const phase = input.proposal?.phase;
+    let root = phase === "prepare" ? input.repo : input.workspace ?? input.repo;
+    if (["assess", "correct"].includes(phase) && input.specialization?.companions?.length) {
+      try {
+        const { implementation } = reconcileWorkspace({ ...input, base: input.parent });
+        need(implementation, "Missing draft workspace");
+        root = implementation.workspace;
+      } catch {
+        return blockedSpecialization("Skill specialization: cannot verify registered draft workspace");
+      }
+    }
+    try {
+      validateSkillSpecialization(root, input.specialization);
+    } catch (error) {
+      return blockedSpecialization(error.message);
+    }
+  }
   const observations = input.preflight ?? {};
   const { branch, remote } = observations.live ?? {};
   if (!policy && !input.plan && observed(observations.live) && observed(observations.checkpoint)) {

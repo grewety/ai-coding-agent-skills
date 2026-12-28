@@ -9,26 +9,37 @@ function check(condition, message) {
   if (!condition) throw new Error("Skill specialization: " + message);
 }
 
+function attempt(message, operation) {
+  try {
+    return operation();
+  } catch {
+    throw new Error("Skill specialization: " + message);
+  }
+}
+
 function readSkill(root, file, seen) {
   check(typeof file === "string" && !/[:\\\x00-\x1f]/.test(file) &&
     file.split("/").every(part => part && part !== "." && part !== ".." && !/[. ]$/.test(part)),
     "expected a relative skill path without traversal");
   let location = root;
   for (const part of file.split("/")) {
-    location = realpathSync.native(path.join(location, part));
+    location = attempt("cannot resolve " + file, () => realpathSync.native(path.join(location, part)));
     const relative = path.relative(root, location);
     check(relative && !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep),
       file + " escapes the repository");
   }
-  const stat = statSync(location);
+  const stat = attempt("cannot inspect " + file, () => statSync(location));
   check(stat.isFile() && stat.size <= 65536, file + " must be a regular file up to 64 KiB");
   check(!seen.has(location), "duplicate file " + file);
   seen.add(location);
-  const source = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(location)).replaceAll("\r\n", "\n");
+  const bytes = attempt("cannot read " + file, () => readFileSync(location));
+  const source = attempt("invalid UTF-8 in " + file, () =>
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes)).replaceAll("\r\n", "\n");
   const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(source);
   check(match, "missing frontmatter in " + file);
   // Keep the optional parser out of the dependency path for standalone legacy installs.
-  const { parseDocument, visit, isAlias, isScalar, isMap } = createRequire(import.meta.url)("yaml");
+  const { parseDocument, visit, isAlias, isScalar, isMap } = attempt(
+    "optional yaml 2.x is required to parse " + file, () => createRequire(import.meta.url)("yaml"));
   const doc = parseDocument(match[1]);
   check(!doc.errors.length && !doc.warnings.length && isMap(doc.contents), "invalid YAML in " + file);
   visit(doc, {
@@ -52,12 +63,20 @@ function categoryList(list, allowed, file) {
   return new Set(list);
 }
 
+// Match complete tokens and known compounds without joining unrelated words.
+const forbidden = [
+  /\b(?:freez(?:e|ing|es)|frozen|digests?|hash(?:es)?|sha ?256|checksums?)\b/,
+  /\b(?:tasks?(?: md)?|authorit(?:y|ies)|(?:change ?)?guards?|protected ?finish|protection|safety|security)\b/,
+  /\b(?:approvals?|permissions?|gates?|waivers?|reviews?|checkpoints?|invariants?|polic(?:y|ies)|verdicts?)\b/,
+  /\b(?:by ?pass|circumvent|side ?step)\b/,
+  /\b(?:ignore|skip|disable|override|evade|waive|weaken|omit|supersede|replace|remove|turn off|force|relax|exempt|disregard|unlock|without|optional|no|do not run|never run) (?:the )?(?:checks?|controls?|validation|verification|finish)\b/,
+  /\b(?:checks?|controls?|validation|verification) (?:is |are )?(?:optional|not required|not needed)\b/,
+];
+
 function checkSections(body, declared, file) {
   const remaining = new Set(declared);
   let section;
   let populated = false;
-  const locked = /freez|frozen|digest|hash|sha256|checksum|task|authorit|guard|protect|finish|safety|security|approval|permission|gate|waiver|review|checkpoint|invariant|policy/;
-  const bypass = /bypass|ignore|skip|disable|override|circumvent|evade|waive|weaken|omit|supersede|replace|remove|turnoff|optional|force|relax|exempt|disregard|instead|unlock|sidestep|donot|neverrun|withoutcheck|nocheck|notrequired|notneeded/;
   for (const line of body.split("\n")) {
     if (!line) continue;
     if (line.startsWith("## ")) {
@@ -72,8 +91,12 @@ function checkSections(body, declared, file) {
     populated = true;
   }
   check(!remaining.size && populated, "missing or empty category section in " + file);
-  const words = body.toLowerCase().replace(/[^a-z0-9]/g, "");
-  check(!locked.test(words) && !bypass.test(words), "protected authority or bypass language in " + file);
+  const words = body.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ");
+  for (const rule of forbidden) {
+    const match = rule.exec(words);
+    if (match) throw new Error("Skill specialization: protected authority or bypass language in " +
+      file + " (rule: " + match[0] + ")");
+  }
 }
 
 export function validateSkillSpecialization(repo, specialization) {
@@ -85,7 +108,7 @@ export function validateSkillSpecialization(repo, specialization) {
   if (!companions.length) return;
   check(companions.length <= 32 && typeof repo === "string" && path.isAbsolute(repo),
     "expected an absolute repository root and at most 32 companions");
-  const root = realpathSync.native(repo);
+  const root = attempt("cannot resolve repository root", () => realpathSync.native(repo));
   const seen = new Set();
   const names = new Set();
   function addName(name) {

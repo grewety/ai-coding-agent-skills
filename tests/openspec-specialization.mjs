@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { test } from "node:test";
 import { validateSkillSpecialization } from "../skills/software-development/openspec-delivery/scripts/delivery-policy.mjs";
+import { deliveryCommand } from "../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs";
 import { checkedPreflight } from "../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs";
-import { assessMergeRisk, mergeRiskTier } from "../skills/software-development/openspec-delivery/scripts/merge-risk.mjs";
+import { candidateRisk, assessMergeRisk, mergeRiskTier } from "../skills/software-development/openspec-delivery/scripts/merge-risk.mjs";
 import { finishReadiness } from "../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs";
 import { protectedFinish } from "../skills/software-development/openspec-delivery/scripts/protected-finish.mjs";
 import { sha256 } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
-import { fixture, current, currentSpec, change, own } from "./delivery-runtime-setup.mjs";
+import { boundary, fixture, current, currentSpec, change, own } from "./delivery-runtime-setup.mjs";
 import { gateFixture } from "./delivery-runtime-fixtures.mjs";
 
 const guide = readFileSync(new URL("../skills/software-development/openspec-delivery/references/delivery-policy.md", import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -41,8 +42,75 @@ test("documented companions validate without changing preflight observations or 
   write("comments.md", "---\nspecializes: example\ncategories: [comments]\n---\n## comments\nExplain intent.\n");
   validate({ ...specialization, companions: ["local.md", "comments.md"] });
   write("local.md", "missing frontmatter");
-  assert.throws(() => checkedPreflight({ repo, specialization }), /frontmatter/);
+  const blocked = checkedPreflight({ repo, specialization });
+  assert.equal(blocked.ready, false);
+  assert.equal(blocked.error, "Skill specialization: missing frontmatter in local.md");
   assert.deepEqual(checkedPreflight({ repo }), legacy);
+});
+
+test("proposal status validates the source for prepare and the registered draft for assess", async t => {
+  await fixture(t, { proposeToFreeze: true, beforeFreeze: async ({ repo, workspace, root, base, draft }) => {
+    const verified = { verified: true, reference: "retained:specialization" };
+    const proposal = { ...verified, kind: "short-proposal", phase: "assess", goal: "Deliver the widget" };
+    const file = join(root, "validation");
+    const bytes = JSON.stringify({ ...verified, change, policyRevision: base, inputs: draft.context.inputs,
+      nativeReady: true, strictExitCode: 0, metadataExitCode: 0, issueReference: verified.reference });
+    writeFileSync(file, bytes);
+    const request = { repo, workspace, change, parent: base, target: base, proposal,
+      validation: { file, sha256: sha256(bytes) }, deliveryBoundary: boundary,
+      selection: { revision: base, reference: verified.reference, preExecutionReview: false, continuousGoal: false },
+      baseline: { ...verified, head: base, upstreamVerified: true }, issue: { ...verified, change, bound: true },
+      planningGrant: { ...verified, workspace, change, policyRevision: base, commits: true, stopReached: false,
+        write: true, validate: true, minutes: 20, minutesUsed: 1, corrections: 1, stop: "Frozen plan" } };
+    const specialization = { base: "dist/base.md", companions: ["dist/local.md"] };
+    for (const dir of [repo, workspace]) {
+      mkdirSync(join(dir, "dist"), { recursive: true });
+      writeFileSync(join(dir, specialization.base), baseText);
+      writeFileSync(join(dir, "dist/local.md"), dir === workspace ? example : "invalid");
+    }
+    function blocked(result) {
+      assert.equal(result.action, "stop");
+      assert.equal(result.reason, "PLANNING_OBSERVATIONS_UNVERIFIED");
+      assert.match(result.detail, /missing frontmatter in dist\/local.md/);
+      assert.equal(result.status.preflight.ready, false);
+      assert.equal(result.status.preflight.error, result.detail);
+    }
+    blocked(await deliveryCommand("proposal", { ...request, specialization, proposal: { ...proposal, phase: "prepare" } }));
+    assert.deepEqual(checkedPreflight({ repo, workspace, specialization }), checkedPreflight({ repo }));
+    const legacy = await deliveryCommand("proposal", request);
+    assert.equal(legacy.action, "freeze-ready", JSON.stringify(legacy));
+    for (const selected of [workspace, undefined]) {
+      const result = await deliveryCommand("proposal", { ...request, workspace: selected, specialization });
+      assert.deepEqual(result, legacy);
+    }
+    writeFileSync(join(workspace, "dist/local.md"), "invalid");
+    writeFileSync(join(repo, "dist/local.md"), example);
+    blocked(await deliveryCommand("proposal", { ...request, specialization }));
+    blocked(await deliveryCommand("proposal", { ...request, specialization, proposal: { ...proposal, phase: "correct" } }));
+    assert.deepEqual(await deliveryCommand("proposal", request), legacy);
+  } });
+});
+
+test("specialization bounds inputs and reports portable diagnostics", t => {
+  const { write, validate, specialization } = skills(t);
+  assert.throws(() => validate({ ...specialization, companions: Array(33).fill("local.md") }), /at most 32/);
+  assert.throws(() => validate({ ...specialization, companions: ["missing.md"] }),
+    { message: "Skill specialization: cannot resolve missing.md" });
+  write("local.md", Buffer.alloc(65537));
+  assert.throws(() => validate(), /local.md.*64 KiB/);
+  write("local.md", Buffer.from([255]));
+  assert.throws(() => validate(), { message: "Skill specialization: invalid UTF-8 in local.md" });
+  for (const field of ["specializes: *other", "specializes: !!str example", "<<: { specializes: example }"]) {
+    write("local.md", example.replace("specializes: example", field));
+    assert.throws(() => validate(), /aliases|tags|invalid key|invalid YAML/, field);
+  }
+});
+
+test("ordinary guidance is allowed outside locked contexts", t => {
+  const { write, validate } = skills(t);
+  write("local.md", example + ["It has helpers", "aggregate", "enforce", "using a temp dir",
+    "Use fakes instead of mocks", "Do not log PII", "Remove optional fields", "Replace fixtures"].join("\n"));
+  validate();
 });
 
 test("specialization rejects malformed metadata, ambiguous scope and locked authority", t => {
@@ -62,9 +130,11 @@ test("specialization rejects malformed metadata, ambiguous scope and locked auth
     assert.throws(() => validate(), /specialization/, body);
   }
   for (const claim of ["Freeze", "plan digest", "tasks.md", "task-authority", "Change_Guard",
-    "protected finish", "safety", "skip checks", "by-pass", "disable approvals", "SHA-256", "do not run checks", "change guard", "sidestep checks"]) {
+    "change-guard", "protected-finish", "freeze digest", "skip review", "bypass gate", "override verdict",
+    "disable security", "tasks.md authority", "protected finish", "safety", "skip checks", "by-pass", "disable approvals", "SHA-256", "do not run checks", "change guard", "sidestep checks",
+    "optional checks", "checks are not needed", "skip finish"]) {
     write("local.md", example + claim);
-    assert.throws(() => validate(), /authority/, claim);
+    assert.throws(() => validate(), /authority.*rule: [a-z0-9]/i, claim);
   }
   write("local.md", example);
   for (const list of ["[unknown]", "[testing, testing]", "testing", "[]", "null"]) {
@@ -94,6 +164,17 @@ const complete = {
   detection: { tests: true, staticChecks: true, guardrails: true }, alignment: "verified",
 };
 
+test("risk rejects invalid averages and unbound candidate observations", () => {
+  for (const value of [null, "", false, "1", 0, -1, 0.99, NaN, Infinity, -Infinity, undefined]) {
+    assert.equal(mergeRiskTier(value), "high");
+  }
+  for (const head of ["HEAD", "main", "abcdef0", "z".repeat(40)]) {
+    const { mergeRisk } = candidateRisk({ mergeRiskInput: { head, ...complete } }, head);
+    assert.equal(mergeRisk.tier, "high");
+    assert.equal(mergeRisk.door, "unknown");
+  }
+});
+
 test("merge risk thresholds use unrounded averages and reachable weighted sums", () => {
   assert.deepEqual([1.499, 1.5, 2.249, 2.25].map(mergeRiskTier), ["low", "medium", "medium", "high"]);
   for (const [sum, tier, overrides] of [
@@ -118,9 +199,14 @@ test("risk labels distinguish sensitive components, partial evidence and unknown
     detection: { guardrails: true }, door: "partial", alignment: "partial" }), [2, 2, 2, 2, 2]);
   for (const file of ["src/Auth.js", "permissions/rules", "SECRETS.md", ".github\\workflows\\lint.yml",
     "ci/check", "scripts/install.sh", ".husky/pre-commit", "hooks/run", "dependencies.json",
-    "package-lock.json", "scripts/securityScan.mjs"]) {
+    "package-lock.json", "scripts/securityScan.mjs", "oauth2/token", ".github/actions/widget/action.yml",
+    ".npmrc", "npm-shrinkwrap.json", ".env", ".env.production", "bun.lockb", "preinstall.sh",
+    "postinstall.js", "JWTAuth.js", "APIAuth/handler.js"]) {
     assert.equal(scores({ ...complete, changedPaths: [file] })[0], 2, file);
     assert.equal(scores({ ...complete, blastRadius: "broad", changedPaths: [file] })[0], 3, file);
+  }
+  for (const file of [" .. /secret.txt", " auth/login.js", "src/auth /login.js", "src/file "]) {
+    assert.equal(scores({ ...complete, changedPaths: [file] })[0], 3, file);
   }
   assert.equal(scores({ ...complete, changedPaths: ["authors.md"] })[0], 1);
   assert.match(assessMergeRisk().summaryLines.join("\n"), /unknown/);
@@ -183,5 +269,7 @@ test("readiness and protected finish share candidate observations without affect
   assert.equal(original.reason, "REMOTE_INVENTORY_UNVERIFIED");
   const result = await protectedFinish({ ...input, mergeRiskInput }, readiness, now);
   assert.deepEqual(result, { ...original, mergeRisk, prSummary });
+  const mismatched = await protectedFinish({ ...input, mergeRiskInput: { ...mergeRiskInput, head: base } }, readiness, now);
+  assert.deepEqual(mismatched, { ...original, mergeRisk: stale.mergeRisk, prSummary: stale.prSummary });
   await assert.rejects(protectedFinish({ ...input, mergeRiskInput }, null, now), /readiness/);
 });

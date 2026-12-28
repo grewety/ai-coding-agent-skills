@@ -881,6 +881,8 @@ Only contribute and renew-contribution seal the complete submission.
 Pass the same `mergeRiskInput` to the exported `finishReadiness` and
 `protectedFinish` functions. Bind `head` to the full implementation candidate
 SHA. Missing or mismatched bindings discard the observations as unknown.
+The standard `finish-readiness` CLI route does not forward `mergeRiskInput`.
+Use the exported `finishReadiness` function or read the summary from `finish` output.
 Omit the option for legacy output. The protected checkpoint still controls
 the candidate. External finish and trigger settlement retain their outputs.
 

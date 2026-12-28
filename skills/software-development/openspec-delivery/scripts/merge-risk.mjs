@@ -1,12 +1,14 @@
 export function mergeRiskTier(weightedAverage) {
+  if (!Number.isFinite(weightedAverage) || weightedAverage < 1) return "high";
   return weightedAverage < 1.5 ? "low" : weightedAverage < 2.25 ? "medium" : "high";
 }
 
 const sensitive = new Set([
-  "auth", "authn", "authz", "authentication", "authorization", "oauth", "permissions", "permission",
+  "auth", "authn", "authz", "authentication", "authorization", "oauth", "oauth2", "permissions", "permission",
   "secrets", "secret", "credentials", "ci", "workflows", "install", "installer", "installers",
   "setup", "hooks", "hook", "dependencies", "dependency", "deps", "package", "security",
   "yarn", "pnpm", "requirements", "pipfile", "pyproject", "gemfile", "lock", "pom", "go.mod",
+  ".npmrc", "npm-shrinkwrap.json", "bun.lockb", "preinstall", "postinstall",
   "go.sum", "cargo", "gradle", "dockerfile", "jenkinsfile", "husky", "githooks",
 ]);
 
@@ -19,9 +21,12 @@ function impact(paths, radius) {
   for (const file of paths) {
     if (typeof file !== "string" || !file.trim() || /[:\x00-\x1f]/.test(file)) return [3, "Invalid path evidence"];
     const parts = file.replaceAll("\\", "/").replace(/^\.\//, "").split("/");
-    if (parts.some(part => !part.trim() || part === "." || part === "..")) return [3, "Unclear path scope"];
+    if (parts.some(part => !part || part !== part.trim() || part === "." || part === "..")) return [3, "Unclear path scope"];
+    if (/^\.github\/actions\//i.test(parts.join("/"))) flagged = true;
     for (const part of parts) {
-      const normalized = part.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase();
+      if (/^\.env(?:\.|$)/i.test(part)) flagged = true;
+      const normalized = part.replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
+        .replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase();
       if (sensitive.has(normalized) || normalized.split(/[._-]/).some(word => sensitive.has(word))) flagged = true;
     }
   }
@@ -73,7 +78,7 @@ export function assessMergeRisk(input) {
 
 export function candidateRisk(input, head) {
   if (input.mergeRiskInput === undefined) return {};
-  const current = head && input.mergeRiskInput?.head === head;
+  const current = typeof head === "string" && /^[0-9a-f]{40}$/i.test(head) && input.mergeRiskInput?.head === head;
   const assessment = assessMergeRisk(current ? input.mergeRiskInput : {});
   if (!current) assessment.summaryLines.push("Evidence ignored because the candidate head is missing or differs.");
   return { mergeRisk: { head, ...assessment }, prSummary: assessment.summaryLines.join("\n") };
