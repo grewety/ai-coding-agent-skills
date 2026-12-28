@@ -1,0 +1,83 @@
+## Purpose
+
+Define advisory fleet discovery, observation and grant-aligned rotation for delivery wiki vaults.
+
+## ADDED Requirements
+
+### Requirement: Untrusted fleet discovery
+The fleet-status command SHALL discover vaults using only Node filesystem operations and treat discovered content as untrusted data without importing or executing it.
+
+#### Scenario: Aliases and cycles
+- **WHEN** repeated roots or matching symlinks or junctions resolve to the same vault
+- **THEN** match names before realpath, retain a display alias, deduplicate canonical paths case-insensitively on Windows, never descend through links, prune .git, node_modules, .worktrees and caches, and stop at matched vaults.
+
+#### Scenario: Discovery bounds and shape
+- **WHEN** invoked with repeated --root or --vault, optional --filter, --max-depth, --now and --json
+- **THEN** default the filter to `*-delivery-wiki` and depth to 3, require projects directory and regular scripts/wiki.mjs, and report inaccessible roots and unsupported vaults as diagnostics without running vault code or subprocesses.
+
+### Requirement: Advisory fleet snapshot
+Fleet status SHALL emit schema_version 1, observed_at_ms, wikis with projects and structured diagnostics, using bounded local reads and no subprocesses. Telemetry SHALL NOT authorize any operation.
+
+#### Scenario: Available counts
+- **WHEN** lane and intake directories are readable
+- **THEN** report eligible Markdown counts for now, next, later, parked and contributed, including zero for known empty directories. Resolve bus state read-only from `VAULT_STATE` or the sibling `.vault-state-<sha256>` directory using the existing vault lock path rules, without calling `vaultState()` or publishing state. Attribute bus counts strictly to the project in `bus/target.json`: count incoming `.json` files. Staged `bus/inbox/pending` filenames are `<uuid>-<name>` with a 37-character UUID-hyphen prefix; strip that prefix to look up `bus/inbox/held/<name>.receipt`. Count staged pending messages with a matching receipt as held and those without one as pending. Ignore orphaned held receipts after a commit or reject drain, or emit an advisory diagnostic. A held-then-committed fixture asserts `held === 0`. If Supervisor notes are counted, report `$RECORDS_ROOT/inbox/` separately as `inbox.pending_notes`. Missing, conflicting, or foreign-host state yields null and a diagnostic.
+
+#### Scenario: Unavailable evidence
+- **WHEN** a records root, directory, JSON record or dependent evidence is unreadable, invalid or otherwise unavailable
+- **THEN** report the affected value as null with a structured reason, never fabricate zero, and retain independently available observations.
+
+#### Scenario: Train and budget output
+- **WHEN** evidence is available
+- **THEN** report train state, paused, wave, max_waves, waves_remaining, deadline_ms and reason. `train.wave` is the ordinal of the open claim if present, otherwise the number of consumed claims (zero before any claim); ambiguous or invalid claims yield null and a diagnostic. Report budget paused, signals, and daily_usd and weekly_usd as `{ used, cap }` in USD. A valid ledger with no configured limit uses `cap: null` within `{ used, cap }` to mean uncapped without an unavailable-evidence diagnostic. A missing or invalid budget ledger yields `budget: null` and a diagnostic, never fabricated zero defaults. Cover both cases and pin the complete JSON schema in a golden fixture; report other unavailable fields or objects as null with diagnostics.
+
+### Requirement: Private records binding
+Project bindings SHALL accept an optional absolute `records_root` and platform-specific `records_root_win32`, `records_root_linux`, and `records_root_darwin` in private _meta/local.md with portable POSIX and Win32 path validation and reject control characters and backticks.
+
+#### Scenario: Legacy binding
+- **WHEN** records_root is omitted
+- **THEN** use ADR 005 standalone state defaults for the platform and report unavailable evidence as null with a diagnostic; existing bindings remain valid and local.md remains gitignored. Platform-specific keys have the same `rootKey` precedence and plain fallback as `repository_root_*` and `openspec_store_root_*` in `scaffold-paths.mjs`. Multi-project snapshots exclude the global `OPENSPEC_DELIVERY_RECORDS_ROOT` override from per-project defaults.
+
+#### Scenario: Shared Windows and WSL2 binding
+- **WHEN** a shared `_meta/local.md` has Windows and Linux records root variants, or a root is foreign-platform, missing, or unusable
+- **THEN** select the local variant with the same precedence; unavailable roots affect only that project’s records-derived fleet fields, which are null with a diagnostic, and never throw or invalidate `readBindings` for wave-plan, reconcile, rotation, or heartbeat.
+
+### Requirement: Derived train observation
+The snapshot SHALL derive bounds from the existing grant, validated extension history and verified claims without introducing a duplicate state file, and report pause independently from train state.
+
+#### Scenario: Effective bounds
+- **WHEN** a valid grant and extension and claim evidence are available
+- **THEN** max_waves reflects effective extensions, waves_remaining equals effective max_waves less consumed claims, defined as all verified `waveInventory` / `claimWave` claim slots including an open claim, and deadline_ms is the earlier of grant expiry and effective wall deadline.
+
+#### Scenario: Train states
+- **WHEN** a lock exists
+- **THEN** parse `runner.lock/owner.json` and require `machine` to match the local hostname hash before `process.kill(pid, 0)`: success or `EPERM` means running, `ESRCH` means crashed, and foreign machine, missing or malformed owner, or any other error means unverified with a diagnostic. Apply this exact precedence: (1) invalid, malformed, conflicting or mismatched `grant.json`, claim or lock evidence, or prompt-driven active wave artifacts without a grant, yields `unverified`; (2) verified `runner.lock/owner.json` determines `running`, `crashed`, or `unverified` on a foreign or unverifiable host; (3) an open verified claim yields `held`; (4) an expired or wave-exhausted grant yields `ended`; (5) a valid unspent grant yields `ready`; (6) clean absence of a grant and active wave artifacts yields `idle`. Fixtures with an expired grant and an open claim and with an exhausted grant and an open claim both yield `held` absent higher-precedence evidence.
+
+#### Scenario: No grant
+- **WHEN** no grant exists and there are no active wave artifacts
+- **THEN** report idle; an active `waves/wave-*/` directory with `handover.md` or `state.json` but no `grant.json`, or a malformed grant, yields unverified with a diagnostic.
+
+#### Scenario: Pause is separate
+- **WHEN** wave-train.pause or the grant pause file exists
+- **THEN** set paused true independently of state, and diagnose inaccessible pause evidence rather than claiming it is absent.
+
+### Requirement: Grant-aligned rotation
+Session rotation SHALL derive its deadline and remaining waves from the same grant, extension and claim evidence when a grant exists and fail closed on invalid or unavailable evidence.
+
+#### Scenario: Grant present or absent
+- **WHEN** a grant is present
+- **THEN** require `grant.project === projectKey` and use derived bounds rather than caller flags, preserving expiry and exhaustion checks; a mismatch fails closed in rotation and yields unverified and null dependent fields with a diagnostic in fleet status. For `--project all` with a grant, require an explicit single `--project <name>` or an unambiguous single non-wiki project matching `grant.project`; fail closed on ambiguity or mismatch. When no grant exists, explicit CLI bounds remain the fallback.
+
+#### Scenario: Rotation with a final open wave
+- **WHEN** `session-rotation.mjs` rotates with `--mid-wave`, exactly one verified open claim and an unexpired grant
+- **THEN** carry the active wave as resumable work by passing `max(1, waves_remaining)` to validation, even when the open claim is the final granted wave and `waves_remaining === 0`.
+
+#### Scenario: Rotation at exhaustion or expiry
+- **WHEN** normal boundary rotation follows final settlement, or `--mid-wave` rotation has an expired grant
+- **THEN** refuse rotation; normal boundary rotation requires `waves_remaining >= 1` and fails closed at zero. Fixtures cover both refusals and the allowed final open wave.
+
+### Requirement: Existing vault runtime compatibility
+Fleet status SHALL be included in portable packaging and managed runtime inventories while retaining compatibility with older valid runtime manifests.
+
+#### Scenario: Existing vault upgrade
+- **WHEN** a valid 1.41.0 vault upgrades
+- **THEN** recognize its historical baseline and install the new runtime without treating the absent new file as unmanaged drift.
