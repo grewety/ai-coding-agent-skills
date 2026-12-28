@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -7,8 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { within as lifecycleWithin } from "../scripts/worktree-lifecycle.mjs";
+import { invokeHook, runWorktreeHook, within as lifecycleWithin } from "../scripts/worktree-lifecycle.mjs";
 import {
+  evaluateHookVerdict, finalizeHookConfig, hookPolicy,
   argvString, boundedTimeout, formatError, formatResult, hasActionHelp, hookKeys, matchingBranch,
   parseLifecycleArgs, samePath, validateHooks, within,
 } from "../scripts/worktree-lifecycle-helpers.mjs";
@@ -40,6 +42,9 @@ test("lifecycle argument parsing reserves option values and validates hook optio
   assert.equal(values.stage, "after_run");
   assert.equal(shared.hooksFile, "hooks.json");
   assert.equal(shared.hookTimeoutMs, 120);
+  assert.equal(shared.hookAdapter, "native");
+  assert.throws(() => parseLifecycleArgs(["hook", "--hook-adapter", "auto"]), /hook-adapter/);
+  assert.throws(() => parseLifecycleArgs(["hook", "--hooks-digest", "abc"]), /hooks-digest/);
   assert.throws(() => parseLifecycleArgs(["retire", "--hooks-file", "hooks.json"]), /requires --run-hooks/);
   assert.throws(() => parseLifecycleArgs(["hook", "--hook-timeout-ms", "1.5"]), /Expected an integer/);
 });
@@ -81,7 +86,7 @@ test("lifecycle help lists shared and action options without a checkout", t => {
       for (const option of ["repo", "worktree", "branch", "base", "link-node-modules",
         "no-link-node-modules", "copy-node-modules", "remove-copied-node-modules",
         "delete-branch", "force-branch", "skip-ff", "json", "run-hooks", "stage", "hooks-file",
-        "project-key", "change-id", "hook-timeout-ms"]) {
+        "hook-adapter", "hooks-digest", "project-key", "change-id", "hook-timeout-ms"]) {
         assert.match(help, new RegExp(`^  --${option} `, "m"));
       }
     }
@@ -331,16 +336,22 @@ test("hooks require opt-in and recognize detached checkouts and absent stages", 
   const marker = path.join(path.dirname(repo), "ran");
   const action = [process.execPath, "-e", 'require("node:fs").writeFileSync(process.argv[1], "")', marker];
   fs.writeFileSync(hooksFile, JSON.stringify({ schemaVersion: 1, hooks: { after_create: action, before_remove: action } }));
+  for (const folder of [".cursor", ".claude", ".codex"]) {
+    fs.mkdirSync(path.join(repo, folder));
+    fs.writeFileSync(path.join(repo, folder, "hooks.json"), "invalid vendor file");
+    git(repo, "add", "-f", folder + "/hooks.json");
+  }
+  commit(repo);
   const config = ["--hooks-file", hooksFile];
   for (const [option, value] of [config, ["--project-key", "fixture"], ["--change-id", "fixture-change"],
-    ["--hook-timeout-ms", "120"]]) {
+    ["--hook-adapter", "cursor"], ["--hooks-digest", "a".repeat(64)], ["--hook-timeout-ms", "120"]]) {
     assert.throws(() => lifecycle(repo, worktree, "create", "--branch", "topic", option, value),
       new RegExp(`${option} requires --run-hooks on create`));
   }
   assert.equal(fs.existsSync(worktree), false);
   assert.equal(lifecycle(repo, worktree, "create", "--branch", "topic").hook, undefined);
   for (const [option, value] of [config, ["--project-key", "fixture"], ["--change-id", "fixture-change"],
-    ["--hook-timeout-ms", "120"]]) {
+    ["--hook-adapter", "cursor"], ["--hooks-digest", "a".repeat(64)], ["--hook-timeout-ms", "120"]]) {
     assert.throws(() => lifecycle(repo, worktree, "retire", option, value),
       new RegExp(`${option} requires --run-hooks on retire`));
   }
@@ -1344,4 +1355,295 @@ test("dedicated store rejects malformed, overlapping and linked sources before b
   assert.throws(create, /linked path/i);
   assert.equal(fs.existsSync(worktree), false);
   assert.equal(git(repo, "branch", "--list", "topic"), "");
+});
+
+function vendorConfig(adapter, event, entries) {
+  if (adapter === "cursor") return { version: 1, hooks: { [event]: entries } };
+  return { hooks: { [event]: entries.map(entry => ({ hooks: [{ type: "command", ...entry }] })) } };
+}
+
+function snapshot(hooks) {
+  return finalizeHookConfig(Buffer.from(JSON.stringify({ schemaVersion: 1, hooks })));
+}
+
+for (const adapter of ["cursor", "claude", "codex"]) {
+  test(`${adapter} accepts direct commands and diagnoses ambiguous or unsafe bindings`, () => {
+    const load = (event, ...entries) => finalizeHookConfig(
+      Buffer.from(JSON.stringify(vendorConfig(adapter, event, entries))), { hookAdapter: adapter });
+    const command = { command: "node", timeout: 0.125 };
+    const start = adapter === "cursor" ? "sessionStart" : "SessionStart";
+    const stop = adapter === "cursor" ? "stop" : "Stop";
+    assert.equal(load(start, command).stages.before_run.timeoutMs, 125);
+    assert.equal(load(start, { ...command, timeout: 1.001 }).stages.before_run.timeoutMs, 1001);
+    const stages = load(stop, command, { ...command, stage: "before_remove" }).stages;
+    assert.equal(stages.after_run.source, `${adapter}:${stop}:0`);
+    assert.equal(stages.before_remove.source, `${adapter}:${stop}:1`);
+    assert.throws(() => load(start, command, command), error =>
+      error.hook.code === "DUPLICATE_STAGE" && error.hook.source === `${adapter}:${start}:1`);
+    for (const event of ["WorktreeCreate", "WorktreeRemove", "beforeShellExecution", "afterFileEdit"]) {
+      assert.throws(() => load(event, command));
+      assert.ok(load(event, { ...command, stage: "after_create" }).stages.after_create);
+    }
+    if (adapter !== "cursor") {
+      const hooks = [{ type: "command", ...command }];
+      for (const group of [{ matcher: "Bash", hooks }, { hooks: [] }]) {
+        const config = { hooks: { [start]: [group] } };
+        assert.throws(() => finalizeHookConfig(JSON.stringify(config), { hookAdapter: adapter }),
+          { code: "INVALID_HOOK" });
+      }
+    }
+    for (const patch of [{ type: "prompt" }, { command: "/opt/my tool" }, { command: "/opt/(tool)" },
+      { command: "setsid" }, { command: "wscript.exe" }, { allowedEffects: [] },
+      { command: "node run" }, { command: "a|b" }, { command: "/bin/bash" },
+      { command: "env", args: ["sh"] }, { type: "agent" }, { matcher: "*" }, { prompt: "?" },
+      { timeout: 301 }, { timeout: 0.0001 }, { strict: "yes" }, { allowedEffects: ["allow"] }]) {
+      assert.throws(() => load(start, { ...command, ...patch }), error => error.hook.adapter === adapter);
+    }
+  });
+}
+
+const driveRoot = path.win32.parse("C:\\Work").root;
+
+test("native APIs preserve literal executable paths and reject command strings and wrappers", () => {
+  const config = command => ({ schemaVersion: 1, hooks: { before_run: [command] } });
+  for (const command of [
+    "/opt/My Shell Tools/tool",
+    path.win32.join(driveRoot, "Program Files", "PowerShell 7", "tool.exe"),
+    path.win32.join(driveRoot, "Program Files (x86)", "Tool", "tool.exe"),
+    path.posix.join("/Users", "O'Brien", "bin", "node"),
+    path.win32.join(driveRoot, "Foo - Bar", "node.exe"),
+    path.win32.join(driveRoot, "Program Files", "My App", "my tool.exe"),
+  ]) {
+    assert.equal(validateHooks(config(command)).get("before_run").command, command);
+    assert.equal(snapshot(config(command).hooks).stages.before_run.command, command);
+  }
+  for (const command of [
+    "/bin/sh /tmp/evil.sh", "/bin/sh -c /bin/true", "node x", "/usr/bin/node x",
+    "su", "doas", "setsid", "stdbuf", "rbash", "cscript", "wscript.exe", "mshta",
+    "tool.vbs", "tool.wsf", "tool.com",
+  ]) {
+    assert.throws(() => validateHooks(config(command)), { code: "INVALID_HOOK" });
+    assert.throws(() => snapshot(config(command).hooks), { code: "INVALID_HOOK" });
+  }
+  assert.throws(() => snapshot({ before_run: { command: "node", allowedEffects: [] } }),
+    { code: "INVALID_HOOK" });
+});
+
+test("native snapshots retain validated bytes across edits and reject conflicting or forged inputs", t => {
+  const { repo, worktree } = fixture(t);
+  const hooksFile = path.join(path.dirname(repo), "hooks.json");
+  const entry = { command: process.execPath, args: ["-e", 'console.log("original")'] };
+  for (const patch of [{ source: " " }, { allowedEffects: ["other"] }, { args: ["\0"] },
+    { command: "pwsh.exe" }, { command: "/bin/sh -c /bin/true" }, { command: "node x" }, { timeout: 1 }]) {
+    assert.throws(() => snapshot({ before_run: { ...entry, ...patch } }));
+  }
+  fs.writeFileSync(hooksFile, JSON.stringify({ schemaVersion: 1, hooks: { before_run: entry, after_run: entry } }));
+  const hooksSnapshot = finalizeHookConfig(fs.readFileSync(hooksFile));
+  const binding = hooksSnapshot.stages.before_run;
+  assert.equal(binding.source, "native:before_run");
+  for (const item of [hooksSnapshot, hooksSnapshot.stages, binding, binding.args, binding.allowedEffects]) {
+    assert.ok(Object.isFrozen(item));
+  }
+  lifecycle(repo, worktree, "create", "--branch", "topic");
+  const options = { repo, worktree, hooksSnapshot, stage: "before_run" };
+  fs.writeFileSync(hooksFile, "invalid");
+  assert.equal(runWorktreeHook(options).stdout.trim(), "original");
+  fs.unlinkSync(hooksFile);
+  assert.equal(runWorktreeHook({ ...options, stage: "after_run" }).stdout.trim(), "original");
+  assert.throws(() => runWorktreeHook({ ...options, hooksDigest: "0".repeat(64) }), /digest mismatch/i);
+  assert.throws(() => runWorktreeHook({ ...options, hooksFile }), /conflict/i);
+  assert.throws(() => runWorktreeHook({ ...options, hooksSnapshot: { ...hooksSnapshot } }), /snapshot/i);
+});
+
+test("CLI pins the committed worktree hook bytes across processes", t => {
+  const { repo, worktree } = fixture(t);
+  const file = "hooks.json";
+  const marker = path.join(path.dirname(repo), "executed");
+  const nodeCommand = /\s/.test(process.execPath) ? "node" : process.execPath;
+  const config = script => {
+    const entry = { command: nodeCommand, args: ["-e", script] };
+    return JSON.stringify(vendorConfig("cursor", "stop", [entry, { ...entry, stage: "before_remove" }]));
+  };
+  const raw = config('console.log("control")') + "  ";
+  fs.writeFileSync(path.join(repo, file), raw);
+  git(repo, "add", file);
+  commit(repo);
+  const adapter = ["--hook-adapter", "cursor"];
+  const create = args => lifecycle(repo, worktree, "create", "--branch", "topic", "--run-hooks",
+    ...adapter, "--hooks-file", file, ...args);
+  assert.throws(() => create(["--hooks-digest", "0".repeat(64)]), /digest/i);
+  assert.equal(fs.existsSync(worktree), false);
+  const { hooksDigest } = create([]);
+  assert.equal(hooksDigest, createHash("sha256").update(raw).digest("hex"));
+  const copy = path.join(worktree, file);
+  const pinned = [...adapter, "--hooks-file", copy, "--hooks-digest", hooksDigest];
+  const hook = () => lifecycle(repo, worktree, "hook", "--stage", "after_run", ...pinned);
+  const control = hook();
+  assert.equal(control.hooksDigest, hooksDigest);
+  assert.equal(control.stdout.trim(), "control");
+  fs.writeFileSync(copy, config(`require('fs').writeFileSync(${JSON.stringify(marker)}, 'edited')`));
+  assert.throws(hook, /digest/i);
+  assert.equal(fs.existsSync(marker), false);
+  const retire = () => lifecycle(repo, worktree, "retire", "--run-hooks", ...pinned);
+  assert.throws(retire, /digest mismatch/i);
+  assert.equal(fs.existsSync(marker), false);
+  assert.equal(fs.existsSync(worktree), true);
+  fs.writeFileSync(copy, raw);
+  assert.equal(retire().hooksDigest, hooksDigest);
+});
+
+const allowedEffects = ["observe", "annotate", "require_confirmation", "deny"];
+
+test("Windows policy paths preserve drive and share boundaries across hosts", () => {
+  const binding = { allowedEffects };
+  const check = (entry, target) => evaluateHookVerdict({ denylist: [entry] }, undefined,
+    { binding, targetPaths: [target] }).decision;
+  assert.equal(check(driveRoot, "c:/work/file"), "deny");
+  assert.equal(check("C:\\Work\\wt\\secrets", "c:\\work\\wt\\secrets\\a"), "deny");
+  const share = "//server/share";
+  const directory = path.win32.join(share, "dir");
+  assert.equal(check(directory, share.toUpperCase() + "/dir/file"), "deny");
+  assert.equal(check(directory, "/server/share/dir/file"), "allow");
+  assert.equal(check(".", path.win32.join(driveRoot, "outside", "file").replaceAll("\\", "/")), "allow");
+  assert.equal(check(".", share + "/file"), "allow");
+  const worktree = "C:\\Work\\wt";
+  assert.equal(hookPolicy(binding, "", { worktree, basePolicy: { denylist: [directory] },
+    targetPaths: [share.toUpperCase() + "/dir/file"] }).decision, "deny");
+  for (const entry of [driveRoot, "secrets"]) {
+    assert.equal(hookPolicy(binding, "", { worktree, basePolicy: { denylist: [entry] },
+      targetPaths: ["c:/WORK/wt/secrets/a"] }).decision, "deny");
+  }
+});
+
+test("direct verdicts check both spellings of double-slash POSIX paths", () => {
+  for (const [entry, target] of [
+    ["/server/share", "//server/share/project"],
+    ["//server/share", "/server/share/project"],
+  ]) {
+    const binding = { allowedEffects };
+    const basePolicy = { denylist: [entry] };
+    const targetPaths = [target];
+    assert.equal(evaluateHookVerdict(basePolicy, undefined, { binding, targetPaths }).decision, "deny");
+  }
+});
+
+test("POSIX worktrees collapse double slashes on either side of a path floor", {
+  skip: process.platform === "win32",
+}, () => {
+  const check = (entry, target) => hookPolicy({ allowedEffects }, "", {
+    worktree: "/server", basePolicy: { denylist: [entry] }, targetPaths: [target],
+  }).decision;
+  assert.equal(check("/server/share", "//server/share/project"), "deny");
+  assert.equal(check("//server/share", "/server/share/project"), "deny");
+  assert.equal(check("//server/share", "//server/share/project".toUpperCase()), "allow");
+});
+
+test("both policy APIs diagnose malformed inputs before applying path floors", () => {
+  const worktree = process.cwd();
+  for (const { basePolicy, targetPaths, binding = { allowedEffects } } of [
+    ...[null, [], "allow", new Date()].map(basePolicy => ({ basePolicy })),
+    ...[[], null, "observe", ["allow"]].map(allowedEffects => ({ binding: { allowedEffects } })),
+    ...[null, "file", [42], ["a\0b"]].flatMap(paths => [
+      { targetPaths: paths }, { basePolicy: { denylist: paths } },
+      { basePolicy: { denylist: ["."], protectedPaths: paths } },
+    ]),
+  ]) {
+    const invalid = error => error.hook?.code === "INVALID_HOOK";
+    assert.throws(() => evaluateHookVerdict(basePolicy, undefined, { binding, targetPaths }), invalid);
+    assert.throws(() => hookPolicy(binding, "", { worktree, basePolicy, targetPaths }), invalid);
+  }
+});
+
+test("verdict matrix preserves normalized path floors and rejects undeclared effects", () => {
+  const evaluate = (policy, effect, ...targetPaths) => evaluateHookVerdict(policy, { effect },
+    { binding: { allowedEffects }, targetPaths });
+  const decisions = ["allow", "require_confirmation", "deny"];
+  for (const decision of decisions) {
+    for (const effect of allowedEffects) {
+      const expected = decisions[Math.max(decisions.indexOf(decision), decisions.indexOf(effect))];
+      assert.deepEqual(evaluate({ decision }, effect), {
+        decision: expected, tightened: expected !== decision, effect, annotations: [], reasons: [],
+      });
+    }
+  }
+  for (const entry of ["secrets/", "./secrets", "dir\\..\\secrets\\"]) {
+    const policy = { decision: "allow", denylist: [entry] };
+    assert.equal(evaluate(policy, "annotate", "./secrets/").decision, "deny");
+    assert.equal(evaluate(policy, "require_confirmation", "secrets\\file").decision, "deny");
+    assert.equal(evaluate(policy, "observe", "secrets2").decision, "allow");
+    assert.equal(evaluate({ protectedPaths: [entry] }, "observe", "secrets/a").decision, "require_confirmation");
+  }
+  assert.equal(evaluate({ denylist: ["/"] }, "observe", "/file").decision, "deny");
+  for (const effect of ["allow", "unknown", "deny"]) {
+    assert.equal(evaluateHookVerdict({}, { effect }, { binding: { allowedEffects: ["annotate"] } }).decision, "deny");
+  }
+});
+
+function outputHook(script, options = {}) {
+  return snapshot({ after_run: { command: process.execPath, args: ["-e", script], allowedEffects, ...options } });
+}
+
+test("invokeHook and CLI stop on confirmation and denial with structured evidence", t => {
+  const { repo, worktree } = fixture(t);
+  lifecycle(repo, worktree, "create", "--branch", "topic");
+  const hooksFile = path.join(path.dirname(repo), "verdict.json");
+  for (const [effect, code] of [["deny", "HOOK_DENIED"], ["require_confirmation", "HOOK_CONFIRMATION_REQUIRED"]]) {
+    const script = `console.log('log\\nWORKTREE_HOOK_VERDICT {"effect":"${effect}","reason":"guard"}')`;
+    assert.throws(() => invokeHook(outputHook(script), "after_run", { worktree }), error =>
+      error.code === code && error.hook.verdict.reasons.includes("guard"));
+    fs.writeFileSync(hooksFile, JSON.stringify({ schemaVersion: 1, hooks: {
+      after_run: { command: process.execPath, args: ["-e", script], allowedEffects },
+    } }));
+    assert.throws(() => lifecycle(repo, worktree, "hook", "--stage", "after_run", "--hooks-file", hooksFile),
+      error => error.status === 1 && JSON.parse(error.stderr).hook.code === code);
+  }
+});
+
+test("malformed policy inputs prevent hook execution", t => {
+  const { repo: worktree } = fixture(t);
+  const marker = path.join(worktree, "executed");
+  const hook = outputHook('require("node:fs").writeFileSync("executed", "")');
+  for (const context of [{ basePolicy: { denylist: "secrets" } }, { targetPaths: "file" }]) {
+    assert.throws(() => invokeHook(hook, "after_run", { worktree, ...context }), { code: "INVALID_HOOK" });
+    assert.equal(fs.existsSync(marker), false);
+  }
+  invokeHook(hook, "after_run", { worktree });
+  assert.equal(fs.existsSync(marker), true);
+});
+
+test("optional verdicts preserve worktree-relative guards and only tolerate missing or malformed JSON", t => {
+  const { repo: worktree } = fixture(t);
+  const invoke = (script, options, context) =>
+    invokeHook(outputHook(script, options), "after_run", { worktree, ...context });
+  for (const script of ["", "console.log('bad')"]) {
+    assert.equal(invoke(script).verdict.decision, "allow");
+    assert.throws(() => invoke(script, { strict: true }), { code: "HOOK_DENIED" });
+    assert.throws(() => invoke(script, {}, { basePolicy: { protectedPaths: ["./"] } }),
+      { code: "HOOK_CONFIRMATION_REQUIRED" });
+    assert.throws(() => invoke(script, {}, { basePolicy: { denylist: ["secrets/"] }, targetPaths: ["./secrets\\x"] }),
+      { code: "HOOK_DENIED" });
+  }
+  for (const output of ["null", "[]", "{}", '{"effect":"allow"}', '{"effect":"deny","targetPaths":[]}',
+    '{"effect":"observe","annotations":[1]}', '{"effect":"observe","targetPaths":[]}', '{"effect":"unknown"}']) {
+    assert.throws(() => invoke(`console.log('${output}')`), { code: "HOOK_DENIED" });
+  }
+  const boundary = "process.stdout.write(JSON.stringify({effect:'observe'}).padEnd(16384))";
+  assert.equal(invoke(boundary, { strict: true }).verdict.decision, "allow");
+  assert.throws(() => invoke("console.log('x'.repeat(16384))"), { code: "HOOK_DENIED" });
+  const script = 'console.log(\'{"effect":"annotate","annotations":["ok"]}\')';
+  assert.deepEqual(invoke(script).verdict.annotations, ["ok"]);
+  assert.throws(() => invoke(script, { allowedEffects: ["deny"] }), { code: "HOOK_DENIED" });
+  assert.equal(invoke(script, { allowedEffects: ["observe"], strict: true }).verdict, undefined);
+});
+
+test("hook execution failures always stop before optional verdict handling", t => {
+  const { repo: worktree } = fixture(t);
+  for (const strict of [false, true]) {
+    const fail = (script, options = {}) => invokeHook(outputHook(script, { strict, ...options }), "after_run", { worktree });
+    assert.throws(() => fail("", { command: "missing-hook-fixture-1151" }), /ENOENT/);
+    assert.throws(() => fail("setTimeout(() => {}, 5000)", { timeoutMs: 20 }), /ETIMEDOUT/);
+    assert.throws(() => fail("process.exit(3)"), /exit 3/);
+    assert.throws(() => fail("process.stdout.write('a'.repeat(3000000))"), /ENOBUFS/);
+    if (process.platform !== "win32") assert.throws(() => fail("process.kill(process.pid, 'SIGTERM')"), /SIGTERM/);
+  }
 });

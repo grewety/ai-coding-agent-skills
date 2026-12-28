@@ -7,7 +7,8 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  formatError, formatResult, hookStages, matchingBranch, parseLifecycleArgs, samePath, validateHooks, within,
+  formatError, formatResult, hookStages, matchingBranch, parseLifecycleArgs, samePath, within,
+  finalizeHookConfig, hookLimit, hookPolicy, validatePolicy, verifyHookSnapshot,
 } from "./worktree-lifecycle-helpers.mjs";
 import { git } from "../skills/software-development/openspec-delivery/scripts/git-environment.mjs";
 
@@ -74,7 +75,6 @@ function linkedBranch({ repo, worktree, common }, expected) {
   return matchingBranch(branch, expected);
 }
 
-const hookLimit = 64 * 1024;
 const readerUrl = new URL("../skills/delivery-operations/wiki-delivery-sync/scripts/record-io.mjs", import.meta.url);
 let readBytes;
 
@@ -83,7 +83,12 @@ async function prepareReader() {
   if (exists(readerUrl)) ({ readBytes } = await import(readerUrl.href));
 }
 
-function loadHooks(repo, worktree, { hooksFile, hookTimeoutMs } = {}) {
+function loadHooks(repo, worktree, options) {
+  const { hooksFile, hooksSnapshot, hookTimeoutMs } = options;
+  if (hooksSnapshot !== undefined) {
+    if (hooksFile !== undefined || hookTimeoutMs !== undefined) throw new Error("Conflicting hook snapshot options");
+    return verifyHookSnapshot(hooksSnapshot, options);
+  }
   if (!hooksFile) throw new Error("An explicit --hooks-file is required");
   const file = path.resolve(repo, hooksFile);
   const info = checkedPath(file);
@@ -93,29 +98,39 @@ function loadHooks(repo, worktree, { hooksFile, hookTimeoutMs } = {}) {
     throw new Error("A relative hooks file must stay inside the repository or worktree");
   }
   if (!readBytes) throw new Error("Lifecycle hooks require the checkout's bounded config reader");
-  const config = JSON.parse(readBytes(file, hookLimit).toString("utf8"));
-  return validateHooks(config, hookTimeoutMs);
+  return finalizeHookConfig(readBytes(file, hookLimit), options);
 }
 
-function invokeHook(hooks, stage, { worktree, branch, projectKey = "", changeId = "" }) {
-  const hook = hooks.get(stage);
-  if (!hook) return { ok: true, stage, status: "skipped" };
+export function invokeHook(snapshot, stage, options) {
+  const { worktree, branch, projectKey = "", changeId = "" } = options;
+  const { stages, hooksDigest } = verifyHookSnapshot(snapshot, options);
+  if (!hookStages.includes(stage)) throw new Error("Expected a known lifecycle hook stage");
+  const hook = stages[stage];
+  if (!hook) return { ok: true, stage, status: "skipped", hooksDigest };
   if (!checkedPath(worktree).isDirectory()) throw new Error("Expected a worktree directory");
-  const { command, args, timeout } = hook;
+  validatePolicy(options.basePolicy, hook, options.targetPaths);
+  const { command, args, timeoutMs: timeout } = hook;
   const result = spawnSync(command, args, {
     cwd: worktree, shell: false, windowsHide: true, timeout, killSignal: "SIGKILL",
     maxBuffer: 2 * 1024 * 1024, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, DELIVERY_WORKTREE_PATH: worktree, DELIVERY_BRANCH: branch,
       DELIVERY_PROJECT_KEY: projectKey, DELIVERY_CHANGE_ID: changeId, DELIVERY_HOOK_STAGE: stage },
   });
-  const diagnostic = { stage, exitCode: result.status, signal: result.signal,
-    stdout: result.stdout, stderr: result.stderr };
-  if (result.error || result.status !== 0) {
+  const diagnostic = { stage, hooksDigest, source: hook.source, adapter: hook.adapter,
+    exitCode: result.status, signal: result.signal, stdout: result.stdout, stderr: result.stderr };
+  if (result.error || result.signal || result.status !== 0) {
     const reason = result.error?.code ?? (result.signal || `exit ${result.status}`);
     throw Object.assign(new Error(`Lifecycle hook ${stage} failed (${reason}) in ${worktree}`),
       { hook: { ...diagnostic, code: result.error?.code ?? null } });
   }
-  return { ok: true, status: "ran", ...diagnostic };
+  const verdict = hookPolicy(hook, result.stdout, options);
+  if (verdict && verdict.decision !== "allow") {
+    const code = verdict.decision === "deny" ? "HOOK_DENIED" : "HOOK_CONFIRMATION_REQUIRED";
+    throw Object.assign(new Error(`${code}: ${stage} in ${worktree}`), {
+      code, hook: { ...diagnostic, code, verdict },
+    });
+  }
+  return { ok: true, status: "ran", ...diagnostic, ...(verdict && { verdict }) };
 }
 
 export function runWorktreeHook(options) {
@@ -463,7 +478,7 @@ function createCheckout({
   const finish = () => {
     const hook = hooks && invokeHook(hooks, "after_create",
       { ...hookOptions, worktree, branch: linkedBranch(paths, branch) });
-    return { ok: true, action: "create", repo, worktree, branch, ...(hook && { hook }),
+    return { ok: true, action: "create", repo, worktree, branch, ...(hook && { hook, hooksDigest: hook.hooksDigest }),
       ...(binding && { propagatedStoreBinding: true }),
       linkedNodeModules: Boolean(target) && !copyNodeModules, copiedNodeModules: copyNodeModules };
   };
@@ -699,7 +714,8 @@ function retireCheckout(paths, { branch, skipFf, deleting, forceBranch, removeCo
   if ((!copied || before) && JSON.stringify(before) !== JSON.stringify(packageWitness(dependencyDirectory(repo)))) {
     throw new Error("Primary yaml package integrity changed during retirement");
   }
-  return { ok: true, action: "retire", repo, worktree, branch: branch || null, deletedBranch: deleting, ...(hook && { hook }) };
+  return { ok: true, action: "retire", repo, worktree, branch: branch || null, deletedBranch: deleting,
+    ...(hook && { hook, hooksDigest: hook.hooksDigest }) };
 }
 
 const usage = `Usage: node scripts/worktree-lifecycle.mjs <create|retire|hook> --repo <path> --worktree <path> [options]
@@ -715,7 +731,9 @@ Shared options
 Hook options
   --run-hooks            Opt into after_create or before_remove on create or retire
   --stage <stage>        Stage for hook: after_create, before_run, after_run, before_remove
-  --hooks-file <path>    Explicit schemaVersion 1 JSON config (relative to --repo or absolute)
+  --hooks-file <path>    Explicit JSON config (relative to --repo or absolute)
+  --hook-adapter <native|cursor|claude|codex>  Config format (default native, schemaVersion 1)
+  --hooks-digest <64-hex-sha256>  Require the same raw config bytes
   --project-key <key>    Optional delivery project key
   --change-id <id>       Optional delivery change ID
   --hook-timeout-ms <ms> Default hook timeout (1-300000 ms, default 30000)
