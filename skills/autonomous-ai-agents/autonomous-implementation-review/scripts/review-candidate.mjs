@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { crossCritiqueCommand } from "./review-cross-critique.mjs";
 import { directReviewBoundary, checkedHostConfig, replayDirectPackets, workerSessions, createDirectInputLoader, createDirectPacket, createReviewCommands, createRuntimeSettingsValidator, pinnedFallbackRuntime, preparationSource, reviewCli } from "./review-preflight.mjs";
 import { reviewScopeDigest } from "./review-schemas.mjs";
 import { randomUUID } from "node:crypto";
@@ -516,6 +517,9 @@ const { checkPrior, directProbe } = createReviewCommands({ loadDirectInputs, loa
 export const reviewCommand = argv => withReviewGitSnapshot(() => runReviewCommand(argv));
 
 async function runReviewCommand(argv) {
+  if (["--plan-cross-critique", "--cross-critique", "--verify-cross-critique"].includes(argv[0])) {
+    return crossCritiqueCommand(argv, { loadDirectInputs, verifyDirect, settingsFromRuntime });
+  }
   const { command, mode, options } = reviewCli(argv);
   if (["--probe-check", "--probe"].includes(command)) return directProbe(command, options);
   const { expect: expectFile, request: requestFile, export: exportDirectory, output } = options;
@@ -542,7 +546,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const result = await reviewCommand(process.argv.slice(2));
     writeSync(1, JSON.stringify(result) + "\n");
-    if (result.phase !== undefined && result.phase !== "complete") process.exitCode = 1;
+    if (result.outcome === "escalate" || result.phase !== undefined && result.phase !== "complete") process.exitCode = 1;
   } catch (error) {
     writeSync(2, error.disposition ? JSON.stringify(error.disposition) + "\n" :
       `Review stopped: ${error.code ? "unsafe, missing or existing local artifact (" + error.code + ")" : error.message}\n`);
