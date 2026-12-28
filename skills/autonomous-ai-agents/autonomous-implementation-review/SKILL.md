@@ -53,7 +53,7 @@ without fallback or `.claude/agents` edits. `HERDR_ENV` selects no role transpor
 govern only the Herdr interaction fallback.
 
 Dispatch failed prerequisites to a fresh implementer session.
-Only the orchestrator decides continuation and must leave worker code intact.
+The orchestrator alone decides continuation. The orchestrator does not edit worker code.
 
 ## Preconditions and roles
 
