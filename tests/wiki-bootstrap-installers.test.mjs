@@ -132,26 +132,36 @@ function runWithoutTerminal(args, options) {
     let stdout = "";
     let stderr = "";
     let failure;
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) return reject(error);
+      resolve({ stdout, stderr });
+    };
     child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
     child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
     child.once("error", error => { failure ??= error; });
 
     const timer = setTimeout(() => {
-      failure = new Error("Non-TTY installer timed out after 30 seconds");
+      failure ??= new Error("Non-TTY installer timed out after 30 seconds");
       if (!isWindows && Number.isInteger(child.pid) && child.pid > 0) {
         try {
           process.kill(-child.pid, "SIGKILL");
         } catch (error) {
-          if (error.code !== "ESRCH") failure.cause = error;
+          if (error.code !== "ESRCH") {
+            failure.cause = error;
+            finish(failure);
+          }
         }
       }
     }, 30_000);
 
     child.once("close", (code, signal) => {
-      clearTimeout(timer);
-      if (failure) return reject(failure);
-      if (code !== 0) return reject(new Error(`Installer failed (${signal ?? code}): ${stderr}`));
-      resolve({ stdout, stderr });
+      if (failure) return finish(failure);
+      if (code !== 0) return finish(new Error(`Installer failed (${signal ?? code}): ${stderr}`));
+      finish();
     });
   });
 }
