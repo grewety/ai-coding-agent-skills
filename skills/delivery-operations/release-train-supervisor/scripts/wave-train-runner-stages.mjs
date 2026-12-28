@@ -3,9 +3,9 @@ import path from "node:path";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
-import { decisionCard, enterTriage, failureDetails, logEvent, recover } from "./triage-recovery.mjs";
+import { decisionCard, eligibleStage, enterTriage, failureDetails, logEvent, recover } from "./triage-recovery.mjs";
 import { stepEffort } from "./effort-profiles.mjs";
-import { adapter, authorityFailure, checkDiff, execute, internalEnvironment, scrub } from "./agent-adapters.mjs";
+import { adapter, authorityFailure, interruptedWrite, checkDiff, execute, internalEnvironment, scrub } from "./agent-adapters.mjs";
 import { frictionKey, requireValid as need, validateOutput } from "./pipeline-schema.mjs";
 import { assertContainedPath, parseRecordJson, readBytes } from "./record-io.mjs";
 import { pendingChecksExit } from "./pr-watch-snapshot.mjs";
@@ -98,7 +98,14 @@ async function claim(ctx) {
   ctx.save({ workspace: workspace.path, stage: "IMPLEMENT" });
 }
 
-class TerminalFailure extends Error {}
+class TerminalFailure extends Error {
+  constructor(message, step, result) {
+    super(message);
+    if (!result?.rejection) this.step = step;
+    this.details = result?.details;
+    this.stalled = result?.stalled === true;
+  }
+}
 
 function promptFor(step, state, inputs, repair) {
   const { diff, ...evidence } = inputs;
@@ -121,7 +128,10 @@ function promptFor(step, state, inputs, repair) {
 // instructions and evidence again, without any opaque previous response.
 function stepReceipt(step, result) {
   if (result?.ok !== true || result.exitCode !== 0 || typeof result.output !== "string" ||
-      Buffer.byteLength(result.output) >= 262144) return { failed: true, details: failureDetails(result) };
+      Buffer.byteLength(result.output) >= 262144) {
+    const rejection = step.role === "review" && typeof result?.output === "string" && result.output.includes("REQUEST_CHANGES");
+    return { failed: true, rejection, details: failureDetails(result) };
+  }
   try {
     const output = validateOutput(step.role, json(result.output));
     return { output: scrub(output) };
@@ -177,38 +187,45 @@ async function runStep(ctx, original, inputs, signal) {
       signal.throwIfAborted();
       need(!result?.hold, "Unqualified runtime");
       if (result?.ok !== true && authorityFailure(result)) throw new Error("Live authority hold");
+      if (!step.readOnly && result?.ok !== true && interruptedWrite(result)) {
+        throw new Error("Unconfirmed process tree cancellation");
+      }
       if (ctx.pipeline.stall_timeout_ms && result?.stalled === true && result.neverStarted === true) {
         return { stalled: true };
       }
       return stepReceipt(step, result);
     } catch (error) {
       if (authorityFailure(error)) throw error;
+      if (!step.readOnly && (signal.aborted || interruptedWrite(error))) {
+        throw new Error("Unconfirmed process tree cancellation", { cause: error });
+      }
       if (canceled()) return { canceled: true };
       if (signal.aborted) throw error;
       return { failed: true, details: failureDetails(error) };
     }
   });
+  const attempt = async repair => {
+    const first = await invoke(repair);
+    if (!first.stalled) return first;
+    await (host.wait ?? wait)(Math.min(3000, ctx.pipeline.stall_timeout_ms), undefined, { signal });
+    const second = await invoke(repair, true);
+    if (second.stalled) throw new TerminalFailure("Stall backoff exhausted", undefined, second);
+    return second;
+  };
   await checkWorkspace();
   if (step.hooks) await ctx.action(name + "-before", { hook: step.hooks.before, cwd });
   try {
-    let result = await invoke(false);
-    if (result.stalled) {
-      await (host.wait ?? wait)(Math.min(3000, ctx.pipeline.stall_timeout_ms), undefined, { signal });
-      result = await invoke(false, true);
-      need(!result.stalled, "Stall backoff exhausted");
-    }
+    let result = await attempt(false);
     if (result.malformed && step.readOnly && step.role !== "gate" && !result.rejection) {
-      result = await invoke(true);
-      if (result.malformed || result.failed) {
-        throw Object.assign(new TerminalFailure("Schema repair exhausted"), { step, details: result.details });
-      }
+      result = await attempt(true);
+      if (result.malformed || result.failed) throw new TerminalFailure("Schema repair exhausted", step, result);
     }
     if (result.canceled) {
       need(step.role === "gate", "Only superseded gates can be canceled");
       return { canceled: true };
     }
     if (result.failed || result.malformed) {
-      throw Object.assign(new TerminalFailure(step.role + " failed"), { step, details: result.details });
+      throw new TerminalFailure(step.role + " failed", step, result);
     }
     if (step.readOnly) await checkWorkspace();
     const output = validateOutput(step.role, result.output);
@@ -545,12 +562,14 @@ export async function driveWave(ctx) {
   for (;;) {
     try { return await advance(ctx); }
     catch (error) {
-      if (!(error instanceof TerminalFailure) || !ctx.state.claim || ctx.state.launch) throw error;
-      if (error.step && ctx.host.triage) {
+      if (!(error instanceof TerminalFailure) || !ctx.state.claim || ctx.state.launch ||
+          ctx.state.stage === "TERMINAL") throw error;
+      if (eligibleStage(ctx.state.stage) && error.step && ctx.host.triage) {
         need(Object.values(ctx.state.effects).every(effect => effect.digest), "Reconcile pending effects before triage");
         await enterTriage(ctx, error);
       } else {
-        ctx.save({ stage: "TERMINAL", terminalReason: error.message, recap_disposition: "incomplete" });
+        ctx.save({ stage: "TERMINAL", terminalReason: error.message, recap_disposition: "incomplete",
+          ...(error.stalled && { stallHalt: true }) });
       }
     }
   }
@@ -586,7 +605,7 @@ async function advance(ctx) {
         await recover(ctx);
         break;
       case "TERMINAL":
-        if (state.triageHalt) await decisionCard(ctx, state.terminalReason);
+        if (state.triageHalt || state.stallHalt) await decisionCard(ctx, state.terminalReason);
         await terminalDisposition(ctx);
         break;
       case "RETIRE": {

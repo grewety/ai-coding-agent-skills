@@ -7,12 +7,20 @@ import { decisionCard } from "./triage-recovery.mjs";
 const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const version = value => typeof value === "string" && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(value);
 
+function validReleaseTime(value) {
+  if (typeof value !== "string") return false;
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,3}))?Z$/.exec(value);
+  if (!match) return false;
+  const canonical = match[1] + "." + (match[2] ?? "").padEnd(3, "0") + "Z";
+  const time = Date.parse(canonical);
+  return Number.isFinite(time) && new Date(time).toISOString() === canonical;
+}
+
 function validNotice(notice) {
   const keys = notice?.resolved_friction_keys;
   return notice?.schema_version === 1 && Object.keys(notice).length === 7 &&
     version(notice.version) && sha(notice.git_sha) && typeof notice.requires_skill_sync === "boolean" &&
-    typeof notice.requires_wiki_runtime_sync === "boolean" && typeof notice.released_at === "string" &&
-    Number.isFinite(Date.parse(notice.released_at)) && new Date(notice.released_at).toISOString() === notice.released_at &&
+    typeof notice.requires_wiki_runtime_sync === "boolean" && validReleaseTime(notice.released_at) &&
     Array.isArray(keys) && keys.every(frictionKey) && new Set(keys).size === keys.length;
 }
 
@@ -107,8 +115,10 @@ async function beforeClaim(ctx, policy, lock) {
 export async function coordinatedClaim(ctx, claim) {
   const policy = runnerOptions(ctx.pipeline).update_policy;
   const run = async lock => {
-    if (policy !== "manual" && !ctx.state.claim &&
-        !Object.values(ctx.state.effects).some(effect => effect.name === "claim-wave")) {
+    const { updateStatus, updateAck, effects, claim: claimed } = ctx.state;
+    const pending = ["applying", "uncertain"].includes(updateStatus) || (updateStatus === "updated" && !updateAck);
+    const fresh = policy !== "manual" && !claimed && !Object.values(effects).some(effect => effect.name === "claim-wave");
+    if (pending || fresh) {
       await beforeClaim(ctx, policy, lock);
     }
     await claim(ctx);

@@ -1560,6 +1560,74 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
   });
 
   test("runner: credential literals hold the sealed patch before dispatch", async t => {
+    for (const mode of ["reject", "reject-repair", "double-stall", "recap"]) {
+      await t.test("terminal boundary " + mode, async t => {
+        const { scenario, pipeline, host } = await runnerFixture(t);
+        const { runSite, site, readState } = await scenario("boundary-" + mode, { ...pipeline, stall_timeout_ms: 10 });
+        let calls = 0, cards = 0;
+        const stages = new Set();
+        site.checkpoint = state => stages.add(state.stage);
+        site.triage = () => assert.fail("Ineligible triage");
+        const action = site.action;
+        site.action = request => {
+          if (request.name !== "decision-card") return action(request);
+          cards++;
+          return { number: request.data.number, emitted: true };
+        };
+        site.runtime = (step, binding) => ({ async invoke(request) {
+          if (step.id === "primary" && mode.startsWith("reject")) {
+            calls++;
+            return { ok: true, exitCode: 0, output: mode === "reject-repair" && !binding.repair ?
+              "{" : '{"verdict":"REQUEST_CHANGES"' };
+          }
+          if (step.id === "driver" && mode === "double-stall") {
+            calls++;
+            return { stalled: true, neverStarted: true };
+          }
+          if (step.role === "recap" && mode === "recap") return { ok: false, exitCode: 1 };
+          return host.runtime(step, binding).invoke(request);
+        } });
+        if (mode === "recap") {
+          await assert.rejects(runSite(), /recap failed/);
+          assert.equal((await readState()).stage, "RECAP");
+          assert.equal(stages.has("TERMINAL"), false);
+        } else {
+          assert.equal((await runSite()).reason, "failed");
+          assert.equal((await runSite()).reason, "failed");
+          assert.equal(calls, mode === "reject" ? 1 : 2);
+          assert.equal(cards, mode === "double-stall" ? 1 : 0);
+          for (const stage of ["TERMINAL", "RECAP", "SETTLE"]) assert.ok(stages.has(stage));
+          assert.equal((await readState()).recap_disposition, "complete");
+        }
+        assert.equal(stages.has("TRIAGE_RECOVER"), false);
+        assert.equal((await readState()).triageAttempts, undefined);
+      });
+    }
+    for (const adapter of ["codex-app-server", "codex", "codex-direct"]) {
+      await t.test("uncertain write requires reconciliation for " + adapter, async t => {
+        const { scenario, pipeline, host } = await runnerFixture(t);
+        pipeline.stages[1].steps[0].adapter = adapter;
+        const { site, runSite, readState } = await scenario("timeout-" + adapter);
+        let calls = 0, reconciled = 0;
+        site.triage = () => assert.fail("Uncertain write reached triage");
+        site.runtime = (step, binding) => step.readOnly ? host.runtime(step, binding) : { invoke() {
+          calls++;
+          throw new DOMException("Turn interrupted", adapter === "codex-direct" ? "AbortError" : "TimeoutError");
+        } };
+        site.reconcile = request => {
+          assert.equal(request.name, "round-1-driver-invoke");
+          reconciled++;
+          return { status: "unknown" };
+        };
+        await assert.rejects(runSite(), /Unconfirmed process tree cancellation/);
+        const state = await readState();
+        assert.equal(state.hold, "Unconfirmed process tree cancellation");
+        assert.deepEqual(Object.values(state.effects).filter(item => !item.digest), [{ name: "round-1-driver-invoke" }]);
+        await assert.rejects(runSite(), /Uncertain effect requires reconciliation/);
+        assert.equal(reconciled, 1);
+        assert.equal(calls, 1);
+      });
+    }
     for (const mode of ["recover", "exhaust", "stop", "forbidden", "repeat", "stall"]) {
       await t.test("bounded recovery " + mode, async t => {
         const { scenario, pipeline, host, live, incoming } = await runnerFixture(t);

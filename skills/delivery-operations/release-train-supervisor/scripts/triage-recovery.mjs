@@ -4,17 +4,25 @@ import { scrub } from "./agent-adapters.mjs";
 import { frictionKey, requireValid as need, runnerOptions } from "./pipeline-schema.mjs";
 import { parseRecordJson, publishBytes, readBytes } from "./record-io.mjs";
 import { syncDirectory } from "./wave-train-lifecycle.mjs";
-import { selectEffort } from "./effort-profiles.mjs";
+import { hash } from "./wave-recap-proof.mjs";
+import { stepEffort } from "./effort-profiles.mjs";
 
 const actions = ["refresh-binding", "renew-session", "refresh-dependencies", "reset-sandbox", "refresh-cache"];
-const unsafe = /token|secret|password|credential|bearer|private[ _-]?key|gh[pousr]_|github_pat_|sk-|akia|[a-z0-9]{32}/i;
-const username = userInfo().username;
+const unsafe = /token|secret|password|credential|bearer|private[ _-]?key|(?<![a-z0-9])(?:gh[pousr]_|github_pat_|sk-|akia)|[a-z0-9]{32}/i;
+
+function localUsername() {
+  try { return userInfo().username || ""; }
+  catch { return process.env.USER || process.env.USERNAME || ""; }
+}
 
 function clean(value) {
   if (typeof value !== "string") return "";
   if (value.length > 16384) return "[oversized output withheld]";
-  return scrub(value).replace(/\b[\w.-]+\b/g, word =>
-    word.toLowerCase() === username.toLowerCase() ? "[user]" : word)
+  const username = localUsername().toLowerCase();
+  return scrub(value)
+    .replace(/\b(?:token|secret|password|credential|bearer|private[ _-]?key)\b(?:\s*[:=]\s*|\s+)\S+/gi, "[redacted]")
+    .replace(/\bprivate\s+key\b/gi, "[redacted]")
+    .replace(/\b[\w.-]+\b/g, word => username && word.toLowerCase() === username ? "[user]" : word)
     .replace(/\b(?:user(?:name)?|login|owner)\s*[:= ]\s*\S+/gi, "[private]")
     .replace(/\S+/g, word => /[\\/@~]/.test(word) ? "[private]" : word)
     .replace(/\S+/g, word => unsafe.test(word) ? "[redacted]" : word)
@@ -88,17 +96,52 @@ function halt(ctx, reason, event, changes = {}) {
     recap_disposition: "incomplete", triageHalt: true });
 }
 
-export async function enterTriage(ctx, error) {
+export function eligibleStage(stage) {
+  return ["IMPLEMENT", "VERIFY_AND_REVIEW", "FIX"].includes(stage);
+}
+
+export function triageProfile(pipeline, failedStep, retry) {
+  const members = stage => stage.steps.flatMap(job => job.parallel ?? [job]);
+  const implementation = pipeline.stages.find(stage => stage.name === "implement");
+  const agent = (implementation && members(implementation).find(step => step.role !== "gate")) ??
+    pipeline.stages.flatMap(members).find(step => step.id === failedStep && step.role !== "gate");
+  need(agent, "Missing triage agent");
+  const profile = stepEffort({ adapter: agent.adapter, model: agent.model, role: "triage" }, retry);
+  profile.timeoutMs = Math.min(profile.timeoutMs, agent.timeout);
+  return profile;
+}
+
+function checkDiagnostic(diagnostic, stage, step, priorActions) {
+  need(diagnostic?.stage === stage && diagnostic.step === step &&
+    JSON.stringify(priorActions) === JSON.stringify(diagnostic.priorActions), "Diagnostic drift");
+}
+
+async function captureDiagnostic(ctx, error, attempt, priorActions) {
   const { state, host } = ctx;
+  const name = "diagnostic-" + attempt + ".json";
+  // A crash can publish the diagnostic before the state transition. Preserve
+  // the original observation even if the workspace has since changed.
+  const prior = readBytes(path.join(ctx.folder, name), 65536, { missing: true, ownerOnly: true });
+  if (prior) {
+    const diagnostic = parseRecordJson(prior);
+    checkDiagnostic(diagnostic, state.stage, error.step.id, priorActions);
+    return { diagnostic, diagnosticDigest: hash(prior) };
+  }
+  const status = await host.gitStatus?.({ cwd: state.workspace, scope: state.scope, signal: ctx.signal });
+  const diagnostic = { stage: state.stage, step: error.step.id, command: error.step.adapter,
+    ...failureDetails(error.details), gitStatus: clean(status).slice(-512) || "unavailable", priorActions };
+  return { diagnostic, diagnosticDigest: ctx.put(name, diagnostic) };
+}
+
+export async function enterTriage(ctx, error) {
+  const { state } = ctx;
+  need(eligibleStage(state.stage), "Ineligible triage stage");
   const maxTriageAttempts = runnerOptions(ctx.pipeline).max_triage_attempts;
   const triageAttempts = state.triageAttempts ?? 0;
   const priorActions = state.priorActions ?? [];
   const triageQuirks = state.triageQuirks ?? [];
   await ctx.check("triage-diagnostic");
-  const status = await host.gitStatus?.({ cwd: state.workspace, scope: state.scope, signal: ctx.signal });
-  const diagnostic = { stage: state.stage, step: error.step.id, command: error.step.adapter,
-    ...failureDetails(error.details), gitStatus: clean(status).slice(-512) || "unavailable", priorActions };
-  const diagnosticDigest = ctx.put("diagnostic-" + triageAttempts + ".json", diagnostic);
+  const { diagnostic, diagnosticDigest } = await captureDiagnostic(ctx, error, triageAttempts, priorActions);
   logEvent(ctx, { diagnostic, attempt: triageAttempts, outcome: "failed" }, {
     stage: "TRIAGE_RECOVER", failedStage: state.stage, failedStep: error.step.id, triageAttempts,
     maxTriageAttempts, priorActions, diagnosticDigest, triageQuirks });
@@ -109,18 +152,14 @@ export async function recover(ctx) {
   const { triageAttempts, failedStage, failedStep, priorActions, diagnosticDigest } = state;
   need(Number.isSafeInteger(triageAttempts) && triageAttempts >= 0 &&
     state.maxTriageAttempts === runnerOptions(pipeline).max_triage_attempts &&
-    ["IMPLEMENT", "VERIFY_AND_REVIEW", "FIX"].includes(failedStage), "Invalid triage checkpoint");
+    eligibleStage(failedStage), "Invalid triage checkpoint");
   const diagnostic = ctx.read("diagnostic-" + triageAttempts + ".json", diagnosticDigest);
-  need(diagnostic.stage === failedStage && diagnostic.step === failedStep &&
-    JSON.stringify(priorActions) === JSON.stringify(diagnostic.priorActions), "Diagnostic drift");
+  checkDiagnostic(diagnostic, failedStage, failedStep, priorActions);
   if (triageAttempts >= state.maxTriageAttempts) {
     return halt(ctx, "Triage exhausted", { attempt: triageAttempts });
   }
   const attempt = triageAttempts + 1;
-  const implementation = pipeline.stages.find(stage => stage.name === "implement").steps[0];
-  const driver = implementation.parallel?.[0] ?? implementation;
-  const profile = selectEffort({ client: "codex", model: driver.model, retry: triageAttempts });
-  profile.timeoutMs = Math.min(profile.timeoutMs, driver.timeout);
+  const profile = triageProfile(pipeline, failedStep, triageAttempts);
   const prefix = "triage-" + attempt;
   const result = await ctx.effect(prefix + "-diagnose", async request => {
     const live = await ctx.check("triage", { diagnosticDigest, attempt, ...profile });

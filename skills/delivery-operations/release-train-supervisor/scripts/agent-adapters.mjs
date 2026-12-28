@@ -37,6 +37,12 @@ function diagnosticOutput(chunks) {
   return bytes.length > 16384 ? "[oversized output withheld]" : scrub(bytes.toString());
 }
 
+export function interruptedWrite(error) {
+  const description = typeof error === "string" ? error : [error?.name, error?.code, error?.message, error?.reason].join(" ");
+  return error?.aborted === true || error?.timedOut === true ||
+    /abort|timeout|timed out|etimedout|cancel(?:ed|led)/i.test(description);
+}
+
 export function authorityFailure(error) {
   return error instanceof SecretInPatch || /SecretInPatch|CanceledByReconciliation|Unconfirmed process tree cancellation|grant|pause|custody|revok|revocation|authority|scope|unqualified|unverified|isolation|security hold|review rounds exhausted/i
     .test([error?.name, error?.message, error?.reason].join(" "));
@@ -282,7 +288,7 @@ export function adapter(name, binding, run = execute) {
           throw error;
         }
         if (signal.aborted) throw signal.reason;
-        if (error.name === "TimeoutError") throw error;
+        if (error.name === "TimeoutError" || (!request.readOnly && interruptedWrite(error))) throw error;
         return { ok: false, output: null, rawLog: hash(error.name), exitCode: error.exitCode ?? 1,
           stdout: scrub(error.stdout), stderr: scrub(error.stderr) };
       }
