@@ -82,6 +82,14 @@ function idle(root) {
   }
 }
 
+function verifyEdit(before, after, bytes) {
+  const operation = parseRecordJson(bytes);
+  need(typeof operation?.prompt === "string" && typeof operation.reverse === "boolean", "Invalid snapshot proof");
+  const result = edit(operation.reverse ? after : before, operation.prompt);
+  need(JSON.stringify(result) === JSON.stringify(operation.reverse ? before : after), "Snapshot edit mismatch");
+  return operation;
+}
+
 function transact(root, { prompt, rollback, apply, confirm }, beforePublish) {
   const file = path.join(root, "pipeline.json");
   const history = path.join(root, "pipeline.history");
@@ -98,18 +106,13 @@ function transact(root, { prompt, rollback, apply, confirm }, beforePublish) {
     candidate = read(source);
     need(hash(candidate) === rollback, "Snapshot drift");
     proof = read(source + ".edit");
-    const prior = parseRecordJson(proof);
-    need(typeof prior.prompt === "string" && typeof prior.reverse === "boolean", "Invalid snapshot proof");
-    operation = { prompt: prior.prompt, reverse: !prior.reverse };
   } else candidate = encode(edit(before, prompt));
   need(candidate.length <= limit, "Oversized pipeline");
   const after = compilePipeline(candidate);
   need(before.project === after.project && JSON.stringify(before) !== JSON.stringify(after), unsupported);
   if (source) {
-    // Replay the original grammar in its original direction. A syntactically
-    // valid snapshot alone cannot change policy, roles or required gates.
-    const result = edit(operation.reverse ? after : before, operation.prompt);
-    need(JSON.stringify(result) === JSON.stringify(operation.reverse ? before : after), "Snapshot edit mismatch");
+    const prior = verifyEdit(after, before, proof);
+    operation = { prompt: prior.prompt, reverse: !prior.reverse };
   }
   const delta = authority(before, after);
   const preview = { before, after, diff: { remove: original.toString(), insert: candidate.toString() },
@@ -122,8 +125,12 @@ function transact(root, { prompt, rollback, apply, confirm }, beforePublish) {
   verifyPrivateDirectory(history);
   const backup = path.join(history, preview.snapshot + "-" + hash(candidate) + ".json");
   if (!exists(backup)) publishBytes(backup, original);
-  const receipt = encode(operation);
-  if (!exists(backup + ".edit")) publishBytes(backup + ".edit", receipt);
+  // Different prompts (including inverse edits) can prove the same edge.
+  let receipt = encode(operation);
+  if (exists(backup + ".edit")) {
+    receipt = read(backup + ".edit");
+    verifyEdit(before, after, receipt);
+  } else publishBytes(backup + ".edit", receipt);
   syncDirectory(history);
   publishBytes(file, candidate, { replace: true, beforePublish() {
     beforePublish?.();

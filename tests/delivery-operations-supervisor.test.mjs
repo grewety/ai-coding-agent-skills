@@ -44,6 +44,18 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     assert.deepEqual(calls, []);
     assert.equal(await run(), "recovered");
     assert.deepEqual(calls, [false, true]);
+    if (process.platform !== "win32") {
+      let gone = false;
+      assert.equal(await recover(owner, row, {}, () => calls.push("checked"), {
+        ...runtime, absent: () => gone, kill(identity, tree) {
+          assert.equal(identity, child);
+          assert.equal(tree, true);
+          assert.equal(calls.pop(), "checked");
+          gone = true;
+        },
+      }), "recovered");
+      assert.ok(gone);
+    }
     active.set(child.pid, { ...child, start: digest("reused") });
     await assert.rejects(run(), /PID reuse/);
     active.set(child.pid, child);
@@ -57,6 +69,22 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     await assert.rejects(cleanup(), /Cleanup failed/);
     watch.terminateTerminal = () => { terminal.state = "exited"; return true; };
     assert.equal(await cleanup(), "recovered");
+  });
+  await t.test("identity lookup treats disappearance and Linux zombies as exited", async () => {
+    const { processIdentity } = await loadSupervisor("agent-adapters");
+    const pid = 2147483647;
+    let probes = 0;
+    const probe = () => {
+      if (++probes > 1) throw Object.assign(new Error("gone"), { code: "ESRCH" });
+    };
+    assert.equal(processIdentity(pid, { probe }), null);
+    if (process.platform === "linux") {
+      const stat = state => pid + " (worker) " + state + " 1 77 " + "0 ".repeat(18);
+      const lookup = read => processIdentity(pid, { probe() {}, read });
+      assert.equal(lookup(() => stat("Z")), null);
+      assert.equal(lookup(() => stat("S")).group, 77);
+      assert.throws(() => lookup(() => { throw new Error("denied"); }), /denied/);
+    } else assert.equal(probes, 2);
   });
   const { cancelWindowsTree } = await loadSupervisor("agent-adapters");
   for (const [outcome, exited] of [["ESRCH", true], ["live", false], ["EPERM", false]]) {

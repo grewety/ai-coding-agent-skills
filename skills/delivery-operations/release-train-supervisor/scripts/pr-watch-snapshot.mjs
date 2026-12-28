@@ -529,5 +529,5 @@ export async function watchIssue(target, transport = liveTransport()) {
   const current = await get("");
   requireEvidence(current.updated_at === issue.updated_at && current.comments === issue.comments &&
     current.state === issue.state, "Issue changed");
-  return rows.filter(row => typeof row.body === "string" && /^\/(wave-admit|hold)(?:\s|$)/.test(row.body));
+  return rows.filter(row => typeof row.body === "string" && /^\/(wave-admit|hold)\b/.test(row.body.trimStart()));
 }

@@ -58,19 +58,35 @@ fixtureTest("Supervisor heartbeat wiring preserves authority and requires compar
     const { observations } = await loadSupervisor("wave-train-watchdog");
     const target = { repository: "team/demo", number: 12, trusted_approvers: [{ login: "owner", id: 8 }] };
     const watch = { issues: [target], admission: () => false };
-    const comment = { id: 4, body: "/wave-admit", user: { login: "owner", id: 9 }, author_association: "OWNER",
+    const sha = "a".repeat(64);
+    const directive = (verb, rev) => "/" + verb + " evidence=" + sha + " brief=" + sha + " policy=" + sha + " rev=" + rev;
+    const comment = { id: 4, body: directive("wave-admit", 1), user: { login: "owner", id: 9 }, author_association: "OWNER",
       created_at: date, updated_at: date };
+    const comments = [comment];
     const transport = { gh(args) {
       assert.ok(args.includes("GET"));
-      return args.at(-1).includes("comments") ? [comment] :
-        { state: "open", number: 12, comments: 1, updated_at: date };
+      return args.at(-1).includes("comments") ? comments :
+        { state: "open", number: 12, comments: comments.length, updated_at: date };
     } };
     assert.deepEqual(await observations({ watch }, transport), []);
     comment.user.id = 8;
     await assert.rejects(observations({ watch }, transport), /admission/);
     watch.admission = () => true;
     assert.equal((await observations({ watch }, transport))[0].action, "resume");
-    comment.body = "/hold";
+    const calls = [];
+    watch.admission = (_, id) => { calls.push(id); return true; };
+    const later = "2026-01-13";
+    comments.unshift({ ...comment, id: 5, body: directive("wave-admit", 2), created_at: later, updated_at: later });
+    assert.equal((await observations({ watch }, transport))[0].comment, 5);
+    comment.body = directive("hold", 1);
+    assert.equal((await observations({ watch }, transport))[0].comment, 5);
+    comment.body = directive("hold", 2);
+    await assert.rejects(observations({ watch }, transport), /admission/);
+    comment.body = directive("hold", 1);
+    comment.created_at = comment.updated_at = later;
+    await assert.rejects(observations({ watch }, transport), /admission/);
+    assert.deepEqual(calls, [5, 5]);
+    comment.body = " /hold";
     await assert.rejects(observations({ watch }, transport), /admission/);
     const head = "b".repeat(40);
     for (const merged of [true, false]) {

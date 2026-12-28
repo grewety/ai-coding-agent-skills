@@ -15,7 +15,7 @@ import { privateRecordsRoot, readBytes, parseRecordJson, readPrivateJson,
 import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { hash } from "./wave-recap-proof.mjs";
-import { boundedTurn, processIdentity, cancelWindowsTree } from "./agent-adapters.mjs";
+import { boundedTurn, hostTurn, withProgress, processIdentity, cancelWindowsTree } from "./agent-adapters.mjs";
 import { loadGrant, locate, observe, put, readPipeline, verifiedHost } from "./wave-train-runner.mjs";
 import { watchIssue, watchPull } from "./pr-watch-snapshot.mjs";
 
@@ -84,7 +84,7 @@ async function transaction(file, create, action) {
   });
 }
 
-function controls(row) {
+function controls(row, reconciliation = false) {
   const { root, project, vault, bus } = row;
   need(privateRecordsRoot(root) === root && canonical(vault) && (!bus || canonical(bus)), "Root drift");
   const grant = loadGrant(root);
@@ -101,14 +101,18 @@ function controls(row) {
       hash(readBytes(path.join(folder, "pipeline.json"), 262144)) === state.pipeline, "Invalid checkpoint");
     verifyTimeAndPause(root, grant, row.grant_sha256, Date.now, state.extension);
   }
-  need(!next.exhausted && !next.stopped && (!next.state ||
-    (next.state.grant === row.grant_sha256 && next.state.wave === next.wave && next.state.change)), "Inactive wave");
+  if (next.exhausted || next.stopped) {
+    need(reconciliation && exists(path.join(root, "runner.lock")) &&
+      ["SETTLE", "LOOP"].includes(next.state?.stage), "Inactive train");
+  }
+  need(!next.state ||
+    (next.state.grant === row.grant_sha256 && next.state.wave === next.wave && next.state.change), "Inactive wave");
   assertDecisionAllowsWave(root, project, Date.now(), next.state?.change);
   return { grant, ...next };
 }
 
-async function bind(row) {
-  const context = controls(row);
+async function bind(row, reconciliation = false) {
+  const context = controls(row, reconciliation);
   const host = await bounded(() => verifiedHost(row.root, row.host_sha256));
   need(["herdr", "orca", "antigravity"].includes(host.adapter) && Array.isArray(host.pipelines) &&
     host.pipelines.every(sha) && host.project === row.project && host.vault === row.vault && host.watch?.bus === row.bus &&
@@ -151,7 +155,27 @@ function queued(directory, suffix) {
   return files.length > 0;
 }
 
-export async function observations(host, transport) {
+function currentAdmission(target, comments) {
+  const decisions = [];
+  for (const row of comments) {
+    if (!target.trusted_approvers.some(pin =>
+      pin.login === row.user?.login?.toLowerCase() && pin.id === row.user?.id)) continue;
+    const tuple = /^\/(wave-admit|hold) evidence=[a-f0-9]{64} brief=[a-f0-9]{64} policy=[a-f0-9]{64} rev=([1-9]\d*)(?: security-ack=[a-f0-9]{64})?$/.exec(row.body);
+    const time = Date.parse(row.created_at);
+    need(tuple && Number.isSafeInteger(Number(tuple[2])) && row.created_at === row.updated_at &&
+      Number.isFinite(time) && ["OWNER", "MEMBER", "COLLABORATOR"].includes(row.author_association) &&
+      Number.isSafeInteger(row.id) && row.id > 0, "Issue admission hold");
+    decisions.push({ id: row.id, admit: tuple[1] === "wave-admit", revision: Number(tuple[2]), time });
+  }
+  if (!decisions.length) return;
+  decisions.sort((a, b) => b.revision - a.revision || b.time - a.time);
+  const [current, ...previous] = decisions;
+  need(current.admit && previous.every(row => current.revision > row.revision &&
+    (row.admit ? current.time >= row.time : current.time > row.time)), "Issue admission hold");
+  return current.id;
+}
+
+export async function observations(host, transport, ctx = {}) {
   const watch = host.watch ?? {};
   const events = [];
   need([watch.issues, watch.pulls].every(list => list === undefined || (Array.isArray(list) && list.length <= 20)),
@@ -160,19 +184,16 @@ export async function observations(host, transport) {
     need(Array.isArray(target.trusted_approvers) && target.trusted_approvers.length &&
       target.trusted_approvers.every(pin => typeof pin.login === "string" && /^[a-z0-9-]+$/.test(pin.login) &&
         Number.isSafeInteger(pin.id) && pin.id > 0), "Unverified approvers");
-    const comments = await watchIssue(target, transport);
-    for (const row of comments) {
-      if (!target.trusted_approvers.some(pin =>
-        pin.login === row.user?.login?.toLowerCase() && pin.id === row.user?.id)) continue;
-      need(!row.body.startsWith("/hold") && row.created_at === row.updated_at &&
-        Number.isFinite(Date.parse(row.created_at)) && ["OWNER", "MEMBER", "COLLABORATOR"].includes(row.author_association) &&
-        Number.isSafeInteger(row.id) && row.id > 0 &&
-        await bounded(() => watch.admission(target, row.id)) === true, "Issue admission hold");
-      events.push({ action: "resume", repository: target.repository, number: target.number, comment: row.id });
+    const comments = await withProgress(ctx, "watch:issue", 45000, () => watchIssue(target, transport));
+    const comment = currentAdmission(target, comments);
+    if (comment) {
+      need(await withProgress(ctx, "watch:admission", 10000,
+        () => bounded(() => watch.admission(target, comment))) === true, "Issue admission hold");
+      events.push({ action: "resume", repository: target.repository, number: target.number, comment });
     }
   }
   for (const target of watch.pulls ?? []) {
-    const action = await watchPull(target, transport);
+    const action = await withProgress(ctx, "watch:pull", 45000, () => watchPull(target, transport));
     if (action) events.push({ action, repository: target.repository, number: target.number, head: target.head });
   }
   return events;
@@ -181,9 +202,9 @@ export async function observations(host, transport) {
 async function permit(row, ctx, operation) {
   const reply = await observe(ctx, { operation, project: row.project, nonce: randomUUID(),
     grant_sha256: row.grant_sha256, wave: ctx.wave, change_id: ctx.state?.change ?? null });
-  const fresh = controls(row);
-  need(fresh.wave === ctx.wave && fresh.state?.generation === ctx.state?.generation &&
-    reply.evidence_verified === true, "Stale patrol evidence");
+  const fresh = controls(row, operation === "watchdog-recover");
+  need(fresh.stopped === ctx.stopped && fresh.exhausted === ctx.exhausted && fresh.wave === ctx.wave &&
+    fresh.state?.generation === ctx.state?.generation && reply.evidence_verified === true, "Stale patrol evidence");
   readPipeline(row.root, row.project, ctx.host.pipelines);
 }
 
@@ -207,15 +228,20 @@ function terminate(identity, tree) {
   if (tree && process.platform === "win32") {
     const marker = new Error("terminated");
     need(cancelWindowsTree({ pid: identity.pid, kill() {} }, marker) === marker, "Tree termination uncertain");
-  } else process.kill(tree ? -identity.pid : identity.pid, "SIGKILL");
+    return;
+  }
+  try { process.kill(tree ? -identity.group : identity.pid, "SIGKILL"); }
+  catch (error) { if (error.code !== "ESRCH") throw error; }
 }
 
 async function stop(identity, tree, check, runtime) {
   const { inspect = processIdentity, kill = terminate, absent = groupAbsent } = runtime;
   if (tree) need(identity.group === identity.pid, "Shared process group");
-  if (live(identity, inspect)) {
+  const remaining = () => live(identity, inspect) ||
+    (tree && process.platform !== "win32" && !absent(identity.group));
+  if (remaining()) {
     await check();
-    if (live(identity, inspect)) kill(identity, tree);
+    if (remaining()) kill(identity, tree);
   }
   for (let count = 0; count < 25; count++) {
     if (!live(identity, inspect) && (!tree || absent(identity.group))) return;
@@ -312,7 +338,8 @@ function eventLedger(root, grant, events) {
 
 async function projectPass(row, save, runtime) {
   const { root, project } = row;
-  const ctx = await bind(row);
+  const ctx = await bind(row, true);
+  const terminal = ctx.exhausted || ctx.stopped;
   const lock = path.join(root, "runner.lock");
   const pending = path.join(root, "watchdog.pending.json");
   const guard = path.join(root, "runner.acquire");
@@ -323,11 +350,6 @@ async function projectPass(row, save, runtime) {
     const now = Date.now();
     need(row.restarts.every(time => time <= now), "Clock drift");
     row.restarts = row.restarts.filter(time => now - time < 900000);
-    if (row.restarts.length >= 3) return "backoff";
-    if (ctx.host.watch?.issues?.length || ctx.host.watch?.pulls?.length) await permit(row, ctx, "watchdog-poll");
-    const events = await observations(ctx.host, runtime.transport);
-    const briefs = queued(path.join(row.vault, "projects", project, "briefs", "next"), "");
-    const bus = row.bus && queued(path.join(row.bus, "inbox", "incoming"), ".json");
     if (exists(lock)) {
       const identity = verifyPrivateDirectory(lock);
       const bytes = readBytes(ownerFile, 65536, { ownerOnly: true });
@@ -337,15 +359,28 @@ async function projectPass(row, save, runtime) {
           "Runner advanced");
       };
       const owner = parseRecordJson(bytes);
-      need(owner.project === project && owner.host_sha256 === row.host_sha256 && owner.grant === row.grant_sha256 &&
+      need(owner.machine === hash(hostname()) && owner.project === project &&
+        owner.host_sha256 === row.host_sha256 && owner.grant === row.grant_sha256 &&
         (owner.child === null || (ctx.state && owner.wave === ctx.wave && sha(owner.child.operation) &&
           Object.hasOwn(ctx.state.effects, owner.child.operation))), "Unbound lease");
+      if (terminal && live(owner, runtime.inspect ?? processIdentity)) return "live";
       const state = await recover(owner, row, ctx.host, check, runtime);
       if (state !== "recovered") return state;
       await check();
+      if (terminal) {
+        const repaired = locate(root, ctx.grant, identity);
+        need((repaired.stopped || repaired.exhausted) && repaired.state.stage === "LOOP" &&
+          repaired.state.recap_disposition === "complete", "Incomplete terminal settlement");
+      }
       unlinkSync(ownerFile);
       rmdirSync(lock);
     }
+    if (terminal) return "held";
+    if (row.restarts.length >= 3) return "backoff";
+    if (ctx.host.watch?.issues?.length || ctx.host.watch?.pulls?.length) await permit(row, ctx, "watchdog-poll");
+    const events = await observations(ctx.host, runtime.transport);
+    const briefs = queued(path.join(row.vault, "projects", project, "briefs", "next"), "");
+    const bus = row.bus && queued(path.join(row.bus, "inbox", "incoming"), ".json");
     const ledger = eventLedger(root, row.grant_sha256, events);
     if (ctx.host.watch?.pulls || ctx.host.watch?.issues) ledger.save();
     if (!ctx.state && !briefs && !bus && !ledger.fresh.length) return "idle";
@@ -374,7 +409,7 @@ export async function reconcileEvents(ctx, ticket) {
   need(!ctx.stopped && !ctx.exhausted && grantDigest(grant) === ticket.grant &&
     hash(readBytes(path.join(root, "runner-host.mjs"), 262144, { ownerOnly: true })) === ticket.host,
   "Patrol authority changed");
-  const events = await observations(host);
+  const events = await observations(host, undefined, ctx);
   need(ticket.wave === ctx.wave && hash(JSON.stringify(events)) === ticket.events, "Observation changed");
   const ledger = eventLedger(root, ticket.grant, events);
   if (ticket.bus) {
@@ -384,10 +419,11 @@ export async function reconcileEvents(ctx, ticket) {
   for (const event of ledger.fresh) {
     const request = { operation: "watchdog-" + event.action, project: grant.project,
       nonce: randomUUID(), wave: ctx.wave, grant_sha256: ticket.grant, event_sha256: hash(JSON.stringify(event)) };
-    const reply = await observe(ctx, request);
+    const reply = await withProgress(ctx, "watch:observe", 4400, () => observe(ctx, request));
     assertDecisionAllowsWave(root, grant.project, Date.now(), ctx.state?.change);
     need(reply.wiki_write_authority === true && reply.evidence_verified === true &&
-      await host.watch.lifecycle(event, request) === true, "Unverified lifecycle");
+      await hostTurn(ctx, "watch:lifecycle", signal => host.watch.lifecycle(event, request, signal)) === true,
+    "Unverified lifecycle");
     if (event.action !== "intake") ledger.acknowledge(event);
   }
 }

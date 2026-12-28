@@ -6,7 +6,7 @@ import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { assertDecisionAllowsWave } from "./decision-gate-bridge.mjs";
-import { execute, internalEnvironment, processIdentity, SecretInPatch } from "./agent-adapters.mjs";
+import { custodyFailure, hostTurn, withProgress, execute, internalEnvironment, processIdentity, SecretInPatch } from "./agent-adapters.mjs";
 import { compilePipeline, requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, parseRecordJson,
   verifyPrivateDirectory, sameNode } from "./record-io.mjs";
@@ -174,7 +174,9 @@ function journal(ctx, lease) {
     }
   };
   ctx.cachedEffect = name => cachedEffect(name, effectId(name));
-  ctx.effect = async (name, run) => {
+  ctx.effect = (name, run, timeout = 120000) => withProgress(ctx, "effect:" + name, timeout,
+    () => performEffect(name, run));
+  async function performEffect(name, run) {
     const id = effectId(name);
     const receipt = id + ".json";
     const prior = state.effects[id];
@@ -183,7 +185,7 @@ function journal(ctx, lease) {
     await ctx.check(name, { operation_id: id });
     let outcome;
     if (prior) {
-      const recovered = await host.reconcile(request);
+      const recovered = await hostTurn(ctx, "reconcile:" + name, signal => host.reconcile({ ...request, signal }));
       need(recovered?.status === "verified" || recovered?.status === "never-started", "Uncertain effect requires reconciliation");
       if (recovered.status === "verified") {
         need(recovered.output !== undefined, "Missing recovered receipt");
@@ -205,8 +207,9 @@ function journal(ctx, lease) {
     state.effects[id] = { name, digest: proof };
     ctx.save({});
     return outcome;
-  };
-  ctx.action = (name, data = {}) => ctx.effect(name, request => host.action({ ...request, data }));
+  }
+  ctx.action = (name, data = {}) => ctx.effect(name, request =>
+    hostTurn(ctx, name, signal => host.action({ ...request, data, signal })));
 }
 
 // The native ledger decides whether a wave is closed. No mutable cursor can
@@ -244,7 +247,8 @@ export function locate(root, grant, lease) {
       closed.effects[id].digest = proof;
       ctx.save({ hold: null, stage: "LOOP", recap_disposition: "complete" });
     }
-    if (closed?.terminalReason) return { stopped: true, wave, state: closed };
+    if (closed?.terminalReason) return { stopped: true, wave, folder, state: closed };
+    if (wave === bounds.max_waves) return { exhausted: true, wave, folder, state: closed };
   }
   return { exhausted: true };
 }
@@ -252,7 +256,9 @@ export function locate(root, grant, lease) {
 export function status(directory) {
   const root = privateRecordsRoot(directory);
   const grant = loadGrant(root);
-  const { wave, state, exhausted, stopped } = locate(root, grant);
+  const next = locate(root, grant);
+  const { exhausted, stopped } = next;
+  const { wave, state } = exhausted ? {} : next;
   const paused = [grant.pause_file, "wave-train.pause"].some(name => exists(path.join(root, name)));
   return { project: grant.project, wave, max_waves: effectiveBounds(root, grant, grantDigest(grant)).max_waves,
     stage: stopped ? "failed" : exhausted ? "exhausted" : state?.stage ?? "idle", round: state?.round, paused,
@@ -264,8 +270,9 @@ async function runOne(ctx, lease) {
   const sha = grantDigest(grant);
   checkGrant(root, grant, receipt);
   const pipeline = readPipeline(root, grant.project, host.pipelines);
-  ctx.lifecycle = operation => lifecycle(ctx, operation);
-  ctx.preflight = operation => observe(ctx, { operation, nonce: randomUUID(), project: grant.project, wave, grant_sha256: sha });
+  ctx.lifecycle = operation => withProgress(ctx, "lifecycle:" + operation, 120000, () => lifecycle(ctx, operation));
+  ctx.preflight = operation => withProgress(ctx, "preflight:" + operation, 4400,
+    () => observe(ctx, { operation, nonce: randomUUID(), project: grant.project, wave, grant_sha256: sha }));
   if (!ctx.state) {
     const brief = await selectBrief(ctx);
     if (!brief) return "empty";
@@ -311,7 +318,7 @@ async function runOne(ctx, lease) {
     ctx.signal.throwIfAborted();
     return state.terminalReason ? "failed" : "settled";
   } catch (error) {
-    const uncertain = error.message === "Unconfirmed process tree cancellation";
+    const uncertain = custodyFailure(error);
     const hold = uncertain || error instanceof SecretInPatch ? error.message :
       ctx.signal.aborted ? "CanceledByReconciliation" : "Evidence or authority required";
     const incomplete = state.claim && !exists(folder + ".settled.json");
@@ -371,7 +378,8 @@ function progressWriter(lock, lease) {
       owner.ci_until = owner.integrationDeadline ?? owner.ci_until ?? now + owner.integration_timeout_ms;
       deadlines.push(owner.ci_until + 30000);
     } else delete owner.ci_until;
-    owner.deadline = deadlines.length ? Math.max(...deadlines) : now + owner.stall_timeout_ms;
+    const between = now + Math.max(180000, owner.stall_timeout_ms);
+    owner.deadline = Object.keys(owner.active).length ? Math.max(...deadlines) : Math.max(between, ...deadlines);
     put(file, owner, true);
   };
 }
@@ -387,7 +395,8 @@ export async function runTrain(directory, host, ticket, approved) {
       realpathSync.native(host.vault) === host.vault, "Host binding mismatch");
     if (ticket) {
       const { reconcileEvents } = await import("./wave-train-watchdog.mjs");
-      await reconcileEvents({ root, grant, host, ...locate(root, grant) }, ticket);
+      const context = { root, grant, host, progress, ...locate(root, grant) };
+      await withProgress(context, "events", 120000, () => reconcileEvents(context, ticket));
     }
     for (;;) {
       const next = locate(root, grant, lease);

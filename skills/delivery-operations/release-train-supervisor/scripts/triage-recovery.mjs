@@ -1,6 +1,6 @@
 import path from "node:path";
 import { userInfo } from "node:os";
-import { scrub } from "./agent-adapters.mjs";
+import { hostTurn, scrub } from "./agent-adapters.mjs";
 import { frictionKey, requireValid as need, runnerOptions } from "./pipeline-schema.mjs";
 import { parseRecordJson, publishBytes, readBytes } from "./record-io.mjs";
 import { syncDirectory } from "./wave-train-lifecycle.mjs";
@@ -147,7 +147,8 @@ async function captureDiagnostic(ctx, error, attempt, priorActions) {
     checkDiagnostic(diagnostic, state.stage, error.step.id, priorActions, ctx);
     return { diagnostic, diagnosticDigest: hash(prior) };
   }
-  const status = await host.gitStatus?.({ cwd: state.workspace, scope: state.scope, signal: ctx.signal });
+  const status = await hostTurn(ctx, "git-status", signal =>
+    host.gitStatus?.({ cwd: state.workspace, scope: state.scope, signal }));
   const diagnostic = { stage: state.stage, step: error.step.id, command: error.step.adapter,
     ...failureDetails(error.details), gitStatus: clean(status).slice(-512) || "unavailable", priorActions };
   return { diagnostic, diagnosticDigest: ctx.put(name, diagnostic) };
@@ -184,13 +185,12 @@ export async function recover(ctx) {
   const result = await ctx.effect(prefix + "-diagnose", async request => {
     const live = await ctx.check("triage", { diagnosticDigest, attempt, ...profile });
     need(live.triage_authorized === true, "Triage not granted");
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(profile.timeoutMs)]);
-    const raw = await host.triage({ ...request, signal, profile, diagnostic, actions: [...actions],
-      scope: state.scope, fresh: true, readOnly: true });
-    signal.throwIfAborted();
+    const raw = await hostTurn(ctx, prefix + "-diagnose", signal =>
+      host.triage({ ...request, signal, profile, diagnostic, actions: [...actions],
+        scope: state.scope, fresh: true, readOnly: true }), profile.timeoutMs);
     try { return parseTriage(raw); }
     catch { return { invalid: true }; }
-  });
+  }, profile.timeoutMs);
   const event = { attempt, ...profile, result };
   const triageQuirks = [...state.triageQuirks];
   if (result.quirk?.classification === "framework") triageQuirks.push(result.quirk);
@@ -199,12 +199,15 @@ export async function recover(ctx) {
     return halt(ctx, "Triage stopped", event, { triageQuirks, triageAttempts: attempt });
   }
   const repaired = await ctx.effect(prefix + "-recover", async request => {
-    need(await host.workspace({ cwd: state.workspace, base: state.workspace, change: state.change,
-      scope: state.scope, head: state.head, step: { id: failedStep, role: "recovery" } }) === true,
+    need(await hostTurn(ctx, "recovery-workspace", () => host.workspace({
+      cwd: state.workspace, base: state.workspace, change: state.change, scope: state.scope,
+      head: state.head, step: { id: failedStep, role: "recovery" },
+    })) === true,
     "Unverified recovery workspace");
     const live = await ctx.check("recover", { operation_id: request.id, action, diagnosticDigest, attempt });
     need(live.recovery_authorized === true && live.scope === state.scope, "Recovery not granted");
-    const proof = await host.recover({ ...request, action, scope: state.scope, step: failedStep });
+    const proof = await hostTurn(ctx, prefix + "-recover", signal =>
+      host.recover({ ...request, signal, action, scope: state.scope, step: failedStep }));
     need(typeof proof?.recovered === "boolean" && proof.scope === state.scope && proof.gates_unchanged === true && proof.tests_unchanged === true &&
       proof.isolated === true, "Unverified recovery boundary");
     return { recovered: proof.recovered === true };

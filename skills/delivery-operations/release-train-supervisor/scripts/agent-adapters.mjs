@@ -222,6 +222,20 @@ export function agyResult(raw, cwd, model) {
   return text;
 }
 
+export async function withProgress(ctx, id, timeout, run) {
+  ctx.progress?.({ transition: "begin", begin: { id, timeout } });
+  try { return await run(); }
+  finally { ctx.progress?.({ transition: "end", end: id }); }
+}
+
+export function hostTurn(ctx, id, run, timeout = 120000) {
+  return withProgress(ctx, "host:" + id, timeout, () => {
+    const limit = AbortSignal.timeout(timeout);
+    const signal = ctx.signal ? AbortSignal.any([ctx.signal, limit]) : limit;
+    return boundedTurn(signal, () => run(signal));
+  });
+}
+
 export async function boundedTurn(signal, turn) {
   signal.throwIfAborted();
   let abort;
@@ -387,19 +401,41 @@ export function adapter(name, binding, run = execute) {
 }
 
 // Boot identity prevents a PID and tick count from matching across reboots.
-export function processIdentity(pid) {
+export function custodyFailure(error) {
+  return ["Unconfirmed process tree cancellation", "Unconfirmed Driver custody",
+    "Unconfirmed app-server custody"].includes(error?.message);
+}
+
+export function processIdentity(pid, { probe = process.kill, read = readFileSync } = {}) {
   need(Number.isSafeInteger(pid) && pid > 0 && pid <= 2147483647, "Invalid custody PID");
-  try { process.kill(pid, 0); }
+  const present = () => {
+    try { probe(pid, 0); return true; }
+    catch (error) {
+      if (error.code === "ESRCH") return false;
+      throw error;
+    }
+  };
+  if (!present()) return null;
+  try { return lookupIdentity(pid, read); }
   catch (error) {
-    if (error.code === "ESRCH") return null;
+    if (!present()) return null;
     throw error;
   }
+}
+
+function lookupIdentity(pid, read) {
   const options = { encoding: "utf8", timeout: 5000, windowsHide: true, env: { ...process.env, LC_ALL: "C" } };
   let group, stamp;
   if (process.platform === "linux") {
-    const stat = readFileSync("/proc/" + pid + "/stat", "utf8");
+    let stat;
+    try { stat = read("/proc/" + pid + "/stat", "utf8"); }
+    catch (error) {
+      if (["ENOENT", "ESRCH"].includes(error.code)) return null;
+      throw error;
+    }
     const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
     need(/^\d+$/.test(fields[19]), "Unknown process custody");
+    if (fields[0] === "Z") return null;
     group = Number(fields[2]);
     stamp = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() + ":" + fields[19];
   } else if (windows) {

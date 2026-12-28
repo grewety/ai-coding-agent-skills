@@ -1119,6 +1119,23 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
   });
 }
 
+function runnerOwner(root) {
+  return JSON.parse(fs.readFileSync(path.join(root, "runner.lock", "owner.json"), "utf8"));
+}
+
+// A separate patrol process can inspect the runner's real PID without tripping
+// the self-termination guard. Advance only the watchdog clock.
+function assertLive(owner, elapsed) {
+  const watchdog = new URL("release-train-supervisor/scripts/wave-train-watchdog.mjs", skills);
+  const program = [
+    "import { recover } from " + JSON.stringify(watchdog.href) + ";",
+    "const owner = JSON.parse(process.argv[2]);",
+    "const runtime = {clock: () => owner.progress_at + " + elapsed + ", kill() { throw Error('kill'); }};",
+    "console.log(await recover(owner, {}, {}, () => {}, runtime));",
+  ];
+  assert.equal(run(process.execPath, ["--input-type=module", "-e", program.join("\n"), process.execPath, JSON.stringify(owner)]), "live");
+}
+
 function runnerTools(loadWiki) {
   const loadTrain = () => import(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
 
@@ -1350,7 +1367,7 @@ export function testRunnerExit() {
 export function testRunnerPipeline() {
   const { load, runnerFixture } = runnerTools(loadWiki);
   test("runner: pipeline schema compiles and previews dry-run status", async t => {
-    const { pipeline, root, grant, save } = await runnerFixture(t);
+    const { pipeline, root, grant, save, scenario, live } = await runnerFixture(t);
     const { compilePipeline } = await load("pipeline-schema");
     assert.deepEqual(compilePipeline(pipeline), pipeline);
     for (const [edit, reason] of [[{ readOnly: false }, /Invalid pipeline/],
@@ -1427,6 +1444,147 @@ export function testRunnerPipeline() {
       assert.equal(fs.readFileSync(file, "utf8"), original + " ");
       save("pipeline.json", pipeline);
     });
+    await t.test("add, remove, add and rollback reuse the same verified history edge", async () => {
+      const { configure } = await load("wave-train-pipeline");
+      const apply = options => {
+        const preview = configure(root, options);
+        configure(root, { ...options, apply: preview.preview_sha256, confirm: true });
+        return preview.snapshot;
+      };
+      const extra = { ...pipeline.stages[2].steps[0].parallel[1], id: "extra" };
+      const add = { prompt: "add verify_and_review " + JSON.stringify(extra) };
+      apply(add);
+      apply({ prompt: "remove extra" });
+      const snapshot = apply(add);
+      apply({ rollback: snapshot });
+      assert.equal(digest(await read(root, "pipeline.json")), snapshot);
+    });
+    await t.test("slow CLAIM and post-CI merge actions retain their own live deadlines", async () => {
+      const { directory, site, runSite, folder, readState } = await scenario("operator", {
+        ...pipeline, stall_timeout_ms: 10, integration_timeout_ms: 10000,
+      });
+      site.inspect = () => ({ intake: "local", merge_authority: "operator", scope: digest("scope") });
+      const seen = [];
+      site.observe = request => {
+        if (request.operation === "claim-wave" && "receipt_sha256" in request && !seen.length) {
+          const owner = runnerOwner(directory);
+          assert.equal(owner.stage, "CLAIM");
+          assert.ok(owner.active["lifecycle:claim-wave"]);
+          assertLive(owner, 110000);
+          seen.push("claim");
+        }
+        return live(request);
+      };
+      const action = site.action;
+      site.action = request => {
+        if (request.name.endsWith("-refinery")) return { claim: "fixture" };
+        if (request.name.endsWith("-protected-merge")) {
+          const owner = runnerOwner(directory);
+          assert.equal(owner.stage, "INTEGRATE");
+          assert.ok(owner.active["host:" + request.name] > owner.ci_until + 30000);
+          assertLive(owner, 110000);
+          seen.push("merge");
+          throw new Error("Stop after merge probe");
+        }
+        return action(request);
+      };
+      site.faultPoint = (when, name) => {
+        if (when === "before" && name.endsWith("-merge-check")) throw new Error("Interrupt admission");
+      };
+      await assert.rejects(runSite(), /Interrupt admission/);
+      const state = await readState();
+      state.integrationDeadline = Date.now() - 60000;
+      await write(folder, "state.json", JSON.stringify(state));
+      site.reconcile = () => ({ status: "verified", output: {
+        merge_ready: true, record: { checklist: [{ proof: { head: state.head } }] },
+      } });
+      await assert.rejects(runSite(), /Stop after merge probe/);
+      assert.deepEqual(seen, ["claim", "merge"]);
+    });
+    await t.test("Core attempt precedes launch and uncertain Driver custody survives the stage", async () => {
+      const { directory, site, runSite, readState } = await scenario("core", { ...pipeline, stall_timeout_ms: 20 });
+      delete site.runtime;
+      const { default: processes } = await import("node:child_process");
+      const spawn = processes.spawn;
+      let terminal, stage, attempt, sent;
+      site.checkpoint = state => {
+        if (!stage && state.stage === "CLAIM") stage = runnerOwner(directory);
+      };
+      site.bind = ({ step }) => ({
+        qualified: true, isolated: true, readOnly: step.readOnly, file: process.execPath, argv: ["-e", ""],
+        send() {
+          sent = runnerOwner(directory);
+          terminal.state = "finished";
+          throw new Error("Driver timeout");
+        },
+      });
+      processes.spawn = (file, args, options) => {
+        if (args[1] === "--runner-attempt") {
+          attempt = runnerOwner(directory);
+          terminal = { address: "t2", id: "owned", state: "live", cwd: site.vault,
+            labels: { attempt: args[2], "herdr.space": "alpha" } };
+          args = ["-e", "console.log(process.argv[1])", JSON.stringify({ ...terminal, space: "alpha", attempt: args[2] })];
+        } else if (args[0] === "ls") {
+          args = ["-e", "console.log(process.argv[1])", JSON.stringify([terminal])];
+        }
+        return spawn(file, args, options);
+      };
+      syncBuiltinESMExports();
+      try { await assert.rejects(runSite(), /Unconfirmed Driver custody/); }
+      finally {
+        processes.spawn = spawn;
+        syncBuiltinESMExports();
+      }
+      assert.equal(stage.transition, "stage");
+      assert.ok(stage.deadline >= stage.progress_at + 180000);
+      assert.equal(stage.child, null);
+      assert.deepEqual(stage.active, {});
+      assert.ok(stage.sequence < attempt.sequence && attempt.sequence < sent.sequence);
+      assert.equal(attempt.child.attempt, terminal.labels.attempt);
+      assert.equal(attempt.child.id, undefined);
+      assert.equal(sent.child.id, terminal.id);
+      assert.equal(sent.child.address, terminal.address);
+      assert.ok(sent.active.driver);
+      assertLive(sent, 3000);
+      assert.equal((await readState()).hold, "Unconfirmed Driver custody");
+      assert.deepEqual(runnerOwner(directory).child, sent.child);
+    });
+    await t.test("patrol repairs a final settlement crash without launching and releases pipeline edits", async () => {
+      const { enroll, patrol } = await load("wave-train-watchdog");
+      const { configure } = await load("wave-train-pipeline");
+      const { runTrain } = await load("wave-train-runner");
+      const { directory, site, readState } = await scenario("final");
+      const registry = path.join(directory, "registry.json");
+      const module = "export default { ..." + JSON.stringify(site) + ", observe: request => ({ ..." +
+        JSON.stringify(live({})) + ", ...request, observed_at: Date.now() }) }";
+      await writeFile(path.join(directory, "runner-host.mjs"), module, { mode: 0o600 });
+      const pin = digest(module);
+      await enroll(registry, { project: site.project, root: directory, vault: site.vault,
+        grant_sha256: site.grant, host_sha256: pin });
+      let owner;
+      site.faultPoint = (when, name) => {
+        if (when === "after" && name === "close-wave") {
+          owner = runnerOwner(directory);
+          throw new Error("Lost close response");
+        }
+      };
+      await assert.rejects(runTrain(directory, site, undefined, pin), /Lost close response/);
+      assert.equal((await readState()).stage, "SETTLE");
+      const lock = path.join(directory, "runner.lock");
+      await mkdir(lock, { mode: 0o700 });
+      await writeFile(path.join(lock, "owner.json"), JSON.stringify({ ...owner, pid: 900001 }), { mode: 0o600 });
+      let launches = 0;
+      const pass = inspect => patrol(registry, { inspect, launch: () => launches++ });
+      assert.equal((await pass(pid => ({ ...owner, pid })))[0].status, "live");
+      assert.equal((await readState()).stage, "SETTLE");
+      await pass(() => null);
+      assert.equal(launches, 0);
+      assert.equal(await exists(lock), false);
+      assert.equal((await readState()).stage, "LOOP");
+      fs.chmodSync(path.join(directory, "pipeline.json"), 0o600);
+      const prompt = "remove second";
+      configure(directory, { prompt, apply: configure(directory, { prompt }).preview_sha256 });
+    });
     await t.test("private patrol pins approvals, checks stops and serializes restarts", async () => {
       const { enroll, patrol, statusServer } = await load("wave-train-watchdog");
       const { host, live, vault, root: directory, save: writeJson, grant: selected } = await runnerFixture(t);
@@ -1471,6 +1629,35 @@ export function testRunnerPipeline() {
         } else await rm(path.join(directory, "watchdog.pending.json"));
       }
       assert.equal(await pass(), "backoff");
+      const { runTrain } = await load("wave-train-runner");
+      let owner, operation;
+      await assert.rejects(runTrain(directory, { ...host, faultPoint(when, name, id) {
+        if (when === "before" && name === "round-1-driver-invoke") {
+          owner = runnerOwner(directory);
+          operation = id;
+          throw new Error("Third launch");
+        }
+      } }, undefined, binding.host_sha256), /Third launch/);
+      const child = { pid: 900002, group: 900002, start: digest("driver"), adapter: "codex-direct", operation };
+      Object.assign(owner, { pid: 900001, child });
+      const lock = path.join(directory, "runner.lock");
+      await mkdir(lock, { mode: 0o700 });
+      writeJson("runner.lock/owner.json", owner);
+      const active = new Map([[owner.pid, owner], [child.pid, child]]);
+      const inspect = pid => active.get(pid) ?? null;
+      const kills = [];
+      let clock = owner.progress_at;
+      const inspectPass = async () => (await patrol(registry, {
+        inspect, clock: () => clock, absent: () => !active.has(child.pid),
+        kill(identity, tree) { active.delete(identity.pid); kills.push(tree); },
+        launch: args => launches.push(args),
+      }))[0].status;
+      assert.equal(await inspectPass(), "live");
+      clock = owner.deadline + 1;
+      assert.equal(await inspectPass(), "suspect");
+      assert.equal(await inspectPass(), "backoff");
+      assert.deepEqual(kills, [false, true]);
+      assert.equal(await exists(lock), false);
       createDecisionCard({ recordsRoot: directory, project: "alpha", clock: Date.now }, decisionInput());
       assert.equal(await pass(), "held");
       assert.equal(launches.length, 3);
@@ -2094,7 +2281,13 @@ export function testBoundedRecovery(groups) {
       return host.runtime(step, binding).invoke(request);
     } });
     site.gitStatus = () => "M " + path.posix.join("/", "private", "alice", "file");
-    site.triage = ({ diagnostic, actions, fresh, readOnly }) => {
+    site.triage = ({ diagnostic, actions, fresh, readOnly, profile }) => {
+      if (mode === "recover") {
+        const owner = runnerOwner(path.dirname(folder));
+        assert.equal(owner.stage, "TRIAGE_RECOVER");
+        assert.ok(owner.active["host:triage-" + (repairs + 1) + "-diagnose"]);
+        assertLive(owner, profile.timeoutMs - 1);
+      }
       assert.ok(fresh && readOnly);
       assert.equal(diagnostic.exitCode, 17);
       assert.doesNotMatch(JSON.stringify(diagnostic), /alice|synthetic-value/);
@@ -2104,6 +2297,7 @@ export function testBoundedRecovery(groups) {
           reproduction: "Retry as @alice", prevention_proposal: "Refresh cache token=synthetic-value" } });
     };
     site.recover = ({ scope }) => {
+      if (mode === "recover") assertLive(runnerOwner(path.dirname(folder)), 110000);
       repairs++;
       return { scope, gates_unchanged: true, tests_unchanged: true, isolated: true, recovered: true };
     };

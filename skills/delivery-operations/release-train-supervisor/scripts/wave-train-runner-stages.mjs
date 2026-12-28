@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
 import { decisionCard, eligibleStage, enterTriage, failureDetails, logEvent, recover, stepEffectName } from "./triage-recovery.mjs";
 import { stepEffort } from "./effort-profiles.mjs";
-import { adapter, authorityFailure, interruptedWrite, checkDiff, execute, internalEnvironment, scrub } from "./agent-adapters.mjs";
+import { adapter, custodyFailure, withProgress, hostTurn, authorityFailure, interruptedWrite,
+  checkDiff, execute, internalEnvironment, scrub } from "./agent-adapters.mjs";
 import { frictionKey, requireValid as need, validateOutput } from "./pipeline-schema.mjs";
 import { assertContainedPath, parseRecordJson, readBytes } from "./record-io.mjs";
 import { pendingChecksExit } from "./pr-watch-snapshot.mjs";
@@ -21,8 +22,11 @@ const sha = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
 async function command(ctx, file, args, timeout = 120000) {
   const options = { cwd: ctx.host.vault, timeout, signal: ctx.signal, env: internalEnvironment(ctx.root) };
-  if (ctx.host.command) return ctx.host.command(file, args, options);
-  return json(await execute(process.execPath, [file, ...args], options));
+  const name = file === ctx.host.wiki ? args[0] : path.basename(file);
+  return withProgress(ctx, "command:" + name, timeout, async () => {
+    if (ctx.host.command) return ctx.host.command(file, args, options);
+    return json(await execute(process.execPath, [file, ...args], options));
+  });
 }
 
 function wiki(ctx, name, ...args) {
@@ -40,7 +44,7 @@ export async function selectBrief(ctx) {
   need(plan.project === project && !plan.blockers?.length && !plan.storeGuards?.some(x => x.blocked),
     "Blocked recommendation");
   if (pick.mode === "empty" && pick.briefs.length === 0) {
-    need(await host.empty({ project, wave }) === true, "Blocked queue");
+    need(await hostTurn(ctx, "empty", () => host.empty({ project, wave })) === true, "Blocked queue");
     return null;
   }
   need(pick.mode === "sequential" && pick.briefs.length === 1 && pick.briefs[0].project === project,
@@ -50,7 +54,8 @@ export async function selectBrief(ctx) {
   need(/^[a-z][a-z0-9-]*-[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(change) && sha(source) &&
     plan.evidence.brief_lane === "next" && plan.evidence.briefs.length === 1 &&
     plan.evidence.briefs[0].source === "projects/" + project + "/briefs/next/" + change + ".md");
-  const { intake, merge_authority, scope } = await host.inspect({ change, source, project, wave });
+  const { intake, merge_authority, scope } = await hostTurn(ctx, "inspect",
+    () => host.inspect({ change, source, project, wave }));
   need(["local", "github"].includes(intake) && ["operator", "external"].includes(merge_authority) && sha(scope),
     "Unknown brief authority");
   return { change, source, intake, merge_authority, scope };
@@ -158,8 +163,8 @@ async function runStep(ctx, original, inputs, signal) {
   const base = state.workspace ?? host.vault;
   const cwd = step.cwd ? assertContainedPath(base, step.cwd) : base;
   const checkWorkspace = async () => {
-    need(realpathSync.native(cwd) === cwd && await host.workspace({ cwd, base, change: state.change,
-      scope: state.scope, head: state.head, step }) === true, "Unverified workspace or scope");
+    need(realpathSync.native(cwd) === cwd && await hostTurn(ctx, "workspace:" + step.id,
+      () => host.workspace({ cwd, base, change: state.change, scope: state.scope, head: state.head, step })) === true, "Unverified workspace or scope");
   };
   const canceled = () => signal.aborted && !ctx.signal.aborted && step.role === "gate";
   const invoke = (repair, stall = false) => ctx.effect(name + (repair ? "-repair" : "-invoke") +
@@ -167,7 +172,8 @@ async function runStep(ctx, original, inputs, signal) {
     if (canceled()) return { canceled: true };
     signal.throwIfAborted();
     await checkWorkspace();
-    const binding = await host.bind({ step, ...request, repair, cwd, profile });
+    const binding = await hostTurn(ctx, "bind:" + step.id,
+      () => host.bind({ step, ...request, repair, cwd, profile }));
     const runtime = host.runtime ? host.runtime(step, binding) : adapter(step.adapter, binding);
     let promptFile;
     if (step.role !== "gate") {
@@ -215,7 +221,7 @@ async function runStep(ctx, original, inputs, signal) {
       if (signal.aborted) throw error;
       return { failed: true, details: failureDetails(error) };
     }
-  });
+  }, step.timeout);
   const attempt = async repair => {
     const first = await invoke(repair);
     if (!first.stalled) return first;
@@ -319,7 +325,7 @@ async function stage(ctx, name, inputs = {}) {
   } finally {
     controller.abort();
     const rest = await Promise.allSettled(active.values());
-    const uncertain = rest.find(item => item.reason?.message === "Unconfirmed process tree cancellation");
+    const uncertain = rest.find(item => custodyFailure(item.reason));
     if (uncertain) throw uncertain.reason;
   }
   ctx.save({ outputs, ...(name === "verify_and_review" && { reviewRound: state.round }) });
@@ -332,10 +338,14 @@ function reject(ctx, findings) {
   ctx.save({ stage: "FIX", findings, round: state.round + 1 });
 }
 
+function candidate(ctx, head) {
+  return hostTurn(ctx, "candidate", () => ctx.host.candidate(ctx.state.workspace, head));
+}
+
 async function verify(ctx) {
   const { state, host } = ctx;
-  need(await host.candidate(state.workspace, state.head) === true, "Candidate changed");
-  const diff = await host.diff(state.workspace, state.head);
+  need(await candidate(ctx, state.head) === true, "Candidate changed");
+  const diff = await hostTurn(ctx, "diff", () => host.diff(state.workspace, state.head));
   checkDiff(diff);
   const sealed = hash(diff);
   if (state.diffRound === state.round) need(state.diffDigest === sealed, "Sealed candidate diff changed");
@@ -343,7 +353,8 @@ async function verify(ctx) {
   const { rejected, results } = await stage(ctx, "verify_and_review", { diff, head: state.head });
   if (rejected) return reject(ctx, results.filter(x => x.verdict));
   need(results.every(x => x.passed === true || x.verdict === "APPROVE") &&
-    await host.verifyCandidate(structuredClone(state), results) === true, "Incomplete exact candidate proof");
+    await hostTurn(ctx, "verify", () => host.verifyCandidate(structuredClone(state), results)) === true,
+  "Incomplete exact candidate proof");
   ctx.save({ stage: "INTEGRATE", reviewed: state.head });
 }
 
@@ -404,7 +415,7 @@ async function integrate(ctx) {
   } else {
     need(!Object.values(state.effects ?? {}).some(effect => effect.name === prefix + "-protected-merge"),
       "Merge intent requires reconciliation before CI observation");
-    need(await host.candidate(state.workspace, state.head) === true, "Unreviewed head");
+    need(await candidate(ctx, state.head) === true, "Unreviewed head");
   }
   need(state.reviewed === state.head, "Unreviewed head");
   const published = checkpoint ? checkpoint.published : await ctx.action(prefix + "-driver-pr", { external });
@@ -597,12 +608,12 @@ async function advance(ctx) {
         ctx.save({ stage: "CLAIM" });
         break;
       case "CLAIM":
-        await coordinatedClaim(ctx, claim);
+        await withProgress(ctx, "claim", 120000, () => coordinatedClaim(ctx, claim));
         break;
       case "IMPLEMENT":
       case "FIX": {
         const { results: [result] } = await stage(ctx, state.stage.toLowerCase(), { findings: state.findings });
-        need(result.head !== state.head && await ctx.host.candidate(state.workspace, result.head) === true,
+        need(result.head !== state.head && await candidate(ctx, result.head) === true,
           "Unverified Driver candidate");
         ctx.save({ head: result.head, stage: "VERIFY_AND_REVIEW" });
         break;
