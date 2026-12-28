@@ -1668,3 +1668,11 @@ test("foreign custody guidance distinguishes writer checks from offline replay",
     assert.ok(source.includes("submittedPaths"));
   }
 });
+
+test("candidate guidance links the annotated rubric and local convention contract", async () => {
+  const guide = await readFile(new URL("../docs/claude-reviewer.md", import.meta.url), "utf8");
+  const reference = await readFile(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md", import.meta.url), "utf8");
+  assert.match(guide, /worker-handoff\.md#annotated-candidate-review/);
+  for (const phrase of ["## Annotated candidate review", "annotated-diff-v1", "unanchored-defect", "V0 vertical slice",
+    "specializes: autonomous-implementation-review", "invalid-review-local"]) assert.ok(reference.includes(phrase));
+});

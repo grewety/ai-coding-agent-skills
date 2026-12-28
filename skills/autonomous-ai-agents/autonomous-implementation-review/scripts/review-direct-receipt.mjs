@@ -8,7 +8,7 @@ import { digest, equal, fields, hash, jsonBytes, need, parseStrictJson, relative
 import { citationPacket, citationPostimage } from "./review-direct-worktree.mjs";
 import { auditClaudeStream, boundModel, evidenceForReport, jsonl, reviewAnswer, safeReport } from "./review-direct-supervisor.mjs";
 import { directRuntime, mixedReviewerExecution, packetConcurrency } from "./review-preflight.mjs";
-import { beginReceipt, clean, endReceipt, planningRubric, reviewPrompt } from "./review-schemas.mjs";
+import { beginReceipt, clean, endReceipt, groundedFinding, packetAnchors, planningRubric, reviewPrompt } from "./review-schemas.mjs";
 export { sanitizeNative } from "./review-direct-supervisor.mjs";
 export { classifyNativeOutputError, nativeOutputReasons } from "./review-direct-adapters.mjs";
 export { reviewPrompt, validateExportHostPaths } from "./review-schemas.mjs";
@@ -23,6 +23,22 @@ export function admitDirectReceipt(request, context, report, index, reference, p
 
 export function directPacketPrompt(request, context, prepared, index, session, settings, maxBudgetUsd, proofLevel,
   legacyCitations = false, legacyPlanning = false) {
+  const { manifest, files } = prepared;
+  need(request.diffProtocol === manifest.diffProtocol, "Diff protocol mismatch");
+  if (request.diffProtocol) {
+    const packet = manifest.packets[index];
+    packetAnchors(request, packet, index);
+    const prefix = `diff/packet-${index + 1}`;
+    const local = packet.grounding.reviewLocal;
+    const patch = files.get(prefix + ".patch");
+    const metadata = files.get(prefix + ".json");
+    const conventions = files.get("diff/review-local.md");
+    need(manifest.requestSha256 === hash(jsonBytes(request)) &&
+      Buffer.isBuffer(metadata) && metadata.equals(jsonBytes(packet.grounding)) &&
+      Buffer.isBuffer(patch) && hash(patch) === packet.grounding.patchSha256 &&
+      (!local || Buffer.isBuffer(conventions) && hash(conventions) === local.sha256),
+    "Changed annotated packet evidence");
+  }
   const adapter = directAdapter(settings, session, maxBudgetUsd, proofLevel);
   return reviewPrompt(request, context, prepared.manifest.packets[index], index, prepared.manifest.packets.length,
     "direct-cli:" + request.session, { binding: packetIdentity(prepared, index, session), assigned: "",
@@ -250,7 +266,9 @@ export function admitReceipt(request, context, report, index, reference, packet,
     need(Array.isArray(receipt.findings) && Array.isArray(receipt.coverageLimitations) &&
       receipt.coverageLimitations.every(text) && (verdict === clean) === (receipt.findings.length === 0),
       "Contradictory candidate receipt");
+    const anchors = packetAnchors(request, packet, index);
     const warnings = [];
+    const groundingDiagnostics = [];
     for (const finding of receipt.findings) {
       fields(finding, ["severity", ...details], "candidate finding");
       body(finding, versioned && legacyCitations);
@@ -264,13 +282,19 @@ export function admitReceipt(request, context, report, index, reference, packet,
         need(versioned, "Finding outside assigned diff files");
         const note = { kind: "out-of-packet", packet: index + 1, finding };
         warnings.push({ ...note, id: hash(jsonBytes(note)) });
+      } else if (anchors && gitFile && !groundedFinding(anchors, finding)) {
+        const note = { kind: "ungrounded-line", packet: index + 1, finding };
+        groundingDiagnostics.push({ ...note, id: hash(jsonBytes(note)) });
       }
     }
-    if (warnings.length) return { ...receipt, verdict, warnings,
+    const gaps = [...warnings, ...groundingDiagnostics];
+    if (gaps.length) return { ...receipt, verdict,
+      ...(warnings.length && { warnings }),
+      ...(groundingDiagnostics.length && { groundingDiagnostics }),
       ...(request.implementerFamily && { originalFindings: receipt.findings }),
-      findings: receipt.findings.filter((finding) => !warnings.some((warning) => warning.finding === finding)),
+      findings: receipt.findings.filter((finding) => !gaps.some((warning) => warning.finding === finding)),
       coverageLimitations: [...receipt.coverageLimitations,
-        ...warnings.map(({ finding }) => `Unresolved out-of-packet citation in packet ${index + 1}: ${finding.path}:${finding.line}`)] };
+        ...gaps.map(({ kind, finding }) => `Unresolved ${kind} citation in packet ${index + 1}: ${finding.path}:${finding.line}`)] };
     return { ...receipt, verdict };
   }
 
@@ -435,12 +459,14 @@ export function mergePacketReviews(index, primary, second, launch, expect) {
   const findings = stages.flatMap(({ receipt, stage }) => (receipt.originalFindings ?? receipt.findings).map((finding, i) =>
     ({ packet: index + 1, stage, ordinal: i + 1, finding })));
   const warnings = stages.flatMap(({ receipt }) => receipt.warnings ?? []);
+  const groundingDiagnostics = stages.flatMap(({ receipt }) => receipt.groundingDiagnostics ?? []);
   const merged = {
     target: primary.receipt.target, packet: index + 1,
     verdict: stages.some(stage => stage.receipt.verdict === "Verdict: Findings") ? "Verdict: Findings" : clean,
     findings: stages.flatMap(stage => stage.receipt.findings),
     coverageLimitations: stages.flatMap(stage => stage.receipt.coverageLimitations),
     ...(warnings.length && { warnings }),
+    ...(groundingDiagnostics.length && { groundingDiagnostics }),
   };
   return {
     ...primary, receipt: merged,

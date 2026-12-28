@@ -37,7 +37,7 @@ The runner checks the worktree before and after launch and accepts only a strict
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.39.0 from the optional `autonomous-orchestration` 1.29.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.40.0 from the optional `autonomous-orchestration` 1.30.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Windows native help probes recheck incomplete Job membership snapshots within
 the existing deadline. Help requires a zero exit and confirmed settlement.
@@ -198,6 +198,8 @@ evidence only.
 ## Read back evidence
 
 Replay validates the independently pinned status, candidate or planning identity, packet files and digests, fresh sessions, supervisor observations, verdict and finding paths. Each final assistant message ends with one exact five-line receipt framed by `BEGIN_REVIEW_RECEIPT` and `END_REVIEW_RECEIPT`. Ordinary prose may precede the frame. Under the prospective `incremental-v1` protocol, that prose may include a `Verdict:` line; older pinned protocols reject it. All protocols reject duplicate markers and text after the end marker. Readbacks retain the selected proof, coverage and zero-waiver decision with the actual reviewed SHA or raw plan identity.
+
+Candidate requests can select `diffProtocol: "annotated-diff-v1"` with or without incremental review. Follow the [citation rules, V0 rubric and review-local format](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#annotated-candidate-review). Replay checks the sealed patch and exact anchor index. An ungrounded finding leaves a coverage gap.
 
 ## Incremental review and concurrency
 

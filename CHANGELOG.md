@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ground candidate findings in optional annotated diffs and add a V0 review rubric and bounded local conventions in `autonomous-implementation-review` 0.40.0 (`autonomous-orchestration` 1.30.0) (#1149).
 - Validate local skill specializations during preflight and summarize candidate merge risk without changing finish decisions in `openspec-delivery` and `openspec-development` 1.31.0 (#1150).
 
 - Check bound OpenSpec stores during Wave-Train preflight and clarify sandboxed Driver handoffs and live CLI authority in `release-train-supervisor` 1.31.17 in `delivery-operations` 1.49.26 (#1144).

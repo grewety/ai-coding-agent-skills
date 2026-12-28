@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.39.0
+version: 0.40.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -21,12 +21,11 @@ metadata:
 
 # Autonomous Implementation Review
 
-One authorized change, one task group per worker; no GitHub writes.
+One authorized change and group per worker. No GitHub writes.
 
 ## Portable core
 
-Use the [portable core](references/worker-handoff.md) without Hermes or Herdr.
-The guide also covers optional cross-family second opinions.
+Use the [portable core and review rubric](references/worker-handoff.md) without Hermes or Herdr. It covers cross-family second opinions.
 Charter-v1 readiness grants no freeze, approval, execution or remote writes.
 
 ## Optional runtime and review
@@ -67,7 +66,7 @@ The orchestrator alone decides continuation. The orchestrator does not edit work
 Under short-invocation policy, `/openspec-next` or `/openspec-delivery <name>`
 selects one approved group for bounded local setup and commits.
 
-Optional launch example (display grants no authority):
+Example (grants no authority):
 
 ```text
 /goal draft /openspec-delivery <name>

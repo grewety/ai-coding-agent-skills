@@ -1,3 +1,4 @@
+import "./review-annotated-diff.mjs";
 import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
