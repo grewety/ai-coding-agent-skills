@@ -1,5 +1,7 @@
 # Runtime provenance
 
+Version 1.40.0 adds `scripts/wiki-skill-doctor.mjs`. Preview its addition before upgrading the 1.39.17 inventory. A reconciled pre-wave or pre-recap runtime may retain the standalone diagnostic alongside bootstrap only when both hashes match the recorded baseline and the owned files.
+
 Version 1.39.17 corrects issue-intake help for Later and Ready without changing the runtime inventory.
 
 Version 1.39.16 audits shadow specs at vault HEAD and exempts planning artifacts from orphan warnings with the existing runtime inventory.

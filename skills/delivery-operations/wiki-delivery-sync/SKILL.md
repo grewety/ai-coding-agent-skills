@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.39.17
+version: 1.40.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -10,7 +10,9 @@ Respect OpenSpec 2.4.2 `skillsScope` during setup. For skill freshness, run `ope
 
 For read-only Supervisor readiness, missing product `AGENTS.md` selects the verified store's minimum. Missing product `openspec/` independently selects the store for the preview. Only the 2.4.2 probe may accept a sole `legacy-artifacts` prompt after verifying committed Windsurf routes to local skills and excluding other artifacts, failures and local or global changes. Preserve routes and stop setup on prompts.
 
-Use plain Markdown links and one authorized writer for affected vault records. The adopting project's instructions and OpenSpec records govern scope, tasks, evidence and authority. A wiki lane, a pointer, or installation grants no authority to edit either root, run delivery or write to GitHub.
+Use plain Markdown links and one authorized vault writer. Project instructions and OpenSpec govern scope, tasks, evidence and authority. Lanes, pointers and installation never authorize root edits, delivery or GitHub writes.
+
+[Offline skill-doctor](references/skill-doctor.md) is advisory.
 
 ## 1. Scaffold and read back the vault
 
@@ -18,18 +20,14 @@ For Hermes supervision, [verify the private profile](references/local-environmen
 
 Hindsight is optional and disabled by default. Follow [private memory setup](references/local-environment-onboarding.md#optional-hindsight) for Antigravity (agy), Hermes, Codex or Claude Code. Only interactive pairing on a verified product bank and wiki Supervisors on `wiki-shared` may opt in. Require `memory_mode: "tools"`, `auto_recall: false` and `auto_retain: false`. Exclude dialectic Honcho and global agy flat memory mounts. Give autonomous Drivers and Independent Reviewers clean sessions without memory plugins or mounts. Stop if isolation is uncertain.
 
-For a zero-footprint fork, use the [external store procedure](references/bootstrap-and-migration.md#external-openspec-stores).
-Keep the binding in the vault and use `--store <id>` for OpenSpec operations.
+For [zero-footprint forks](references/bootstrap-and-migration.md#external-openspec-stores), bind in the vault and use OpenSpec `--store <id>`.
 
 For config-only projects, verify `store: <id>` or `store: { id: plans, checkout: dedicated }`
 in `openspec/config.yaml` or `config.yml`. Each dedicated worktree needs its own
 `openspec/.local/store-checkout.yaml` bound to that canonical project directory.
 Check propagation and `--store <id>` against the selected checkout before dispatch.
 
-Follow [bootstrap and migration](references/bootstrap-and-migration.md) for
-previews, registration, upgrades, baselines and offline checks. Confirm each
-root separately. See [runtime provenance](references/runtime-provenance.md)
-for ownership records.
+Follow [bootstrap and migration](references/bootstrap-and-migration.md) for previews, registration, upgrades, baselines and offline checks. Confirm roots separately. Check [ownership](references/runtime-provenance.md).
 
 For a fork without a baseline, preview `delivery-wiki adopt` or
 `node "$WIKI_SKILL/scripts/wiki.mjs" adopt` with `--root <git-vault> --dry-run`.

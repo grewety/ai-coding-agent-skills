@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.49.26, wiki sync
-  is 1.39.17, and Supervisor is 1.31.17. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.50.0, wiki sync
+  is 1.40.0, and Supervisor is 1.31.17. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1256,6 +1256,8 @@ retains the seven answers and audit, then signs the recap digest. Reconcile
 missing predecessor evidence before dispatching under the same grant.
 
 ## Wiki runtime responsibilities
+
+- Use [skill-doctor](../skills/delivery-operations/wiki-delivery-sync/references/skill-doctor.md) for offline, advisory transcript analysis. Keep reports and drafts outside repositories and source directories.
 
 - For zero-footprint projects the vault owns the private external store binding. Verify product Git identity and the external store separately. The Supervisor starts in the wiki and passes the verified store ID to Drivers. Keep the product free of delivery records.
 - Wiki readiness uses store policy only when product AGENTS.md is absent and previews in the store when product openspec/ is absent. Only the read-only 2.4.2 probe can accept a legacy-only prompt after verifying tracked Windsurf routes, local targets and the absence of other artifacts or drift.

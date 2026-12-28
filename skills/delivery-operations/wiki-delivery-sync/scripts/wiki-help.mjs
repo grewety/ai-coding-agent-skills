@@ -154,6 +154,7 @@ Commands:
   heartbeat   Check for dispatchable work and measure improvement signals offline
   issue-intake  Review GitHub issue approval and optionally create brief skeletons
   portfolio-digest  Render a daily or weekly Portfolio Improvement Ledger
+  skill-doctor Grade local skill usage offline without selecting a vault
   doctor      Run local preflight; use --online to check GitHub authentication
 
 Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
@@ -418,6 +419,15 @@ Preview drift requests first. Add --all-specs only for a full sweep.
 Return --findings <relative-json> under the evidence root to complete the audit.
 The write flags separately persist the recap and later briefs.`,
 
+  "skill-doctor": `Usage:
+  node scripts/wiki.mjs skill-doctor [--repo <dir>] [--project <name>] [--since <days>]
+    [--include-global-skills] [--json] [--dry-run] [--report <dir>] [--emit-observations <dir>]
+    [--claude-dir <dir>] [--codex-dir <dir>] [--agy-dir <dir>] [--skills-dir <dir>]
+
+Grade local transcripts and skill size offline over 14 days by default.
+Only explicit output flags write private advisory files outside source trees.
+Example:
+  node scripts/wiki.mjs skill-doctor --repo . --since 7 --json`,
   doctor: `Usage:
   node scripts/wiki.mjs doctor [--root <dir>] [--json] [--readiness-lint] [--online]
 
