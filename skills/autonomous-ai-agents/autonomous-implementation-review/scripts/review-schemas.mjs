@@ -183,7 +183,7 @@ const anchor = /^\[(?:OLD:([1-9]\d*)(?:,NEW:([1-9]\d*))?|NEW:([1-9]\d*))\]$/;
 export function packetAnchors(request, packet, index) {
   const evidence = packet.grounding;
   if (request.diffProtocol === undefined) {
-    need(evidence === undefined, "Unexpected annotated packet");
+    need(evidence === undefined && packet.groundingSha256 === undefined, "Unexpected annotated packet");
     return;
   }
   const prefix = `diff/packet-${index + 1}`;
@@ -191,6 +191,15 @@ export function packetAnchors(request, packet, index) {
     evidence?.diffProtocol === annotatedProtocol && plain(evidence.anchorIndex) && digest(evidence.patchSha256) &&
     packet.paths.includes(prefix + ".json") && packet.paths.includes(prefix + ".patch") &&
     packet.groundingSha256 === hash(jsonBytes(evidence)), "Invalid annotated packet evidence");
+  fields(evidence, ["diffProtocol", "patchSha256", "anchorIndex"], "annotated packet grounding", ["reviewLocal"]);
+  const local = evidence.reviewLocal;
+  need(Object.hasOwn(evidence, "reviewLocal") === packet.paths.includes("diff/review-local.md"),
+    "Invalid review-local assignment");
+  if (Object.hasOwn(evidence, "reviewLocal")) {
+    need(plain(local), "Invalid review-local metadata");
+    fields(local, ["path", "sha256"], "review-local metadata");
+    need(local.path === ".agents/skills/review-local/SKILL.md" && digest(local.sha256), "Invalid review-local metadata");
+  }
   for (const [name, tokens] of Object.entries(evidence.anchorIndex)) {
     need(/^(base|target)\//.test(name) && packet.paths.includes(name) && Array.isArray(tokens) &&
       tokens.every(token => typeof token === "string" && anchor.test(token) &&

@@ -509,7 +509,7 @@ export function validateReviewLocal(name, bytes) {
   return { path: name, sha256: hash(bytes) };
 }
 
-function reviewLocal(workspace, commit, addCommon) {
+function reviewLocal(workspace, commit, target, addCommon) {
   try {
     const paths = localPath.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
     let oid;
@@ -520,6 +520,7 @@ function reviewLocal(workspace, commit, addCommon) {
       localCheck(match && match[4] === name, "ambiguous tree entry");
       const [, mode, type, id] = match;
       if (name === localPath) {
+        localCheck(commit !== target, "Cannot load review-local from candidate target");
         localCheck(mode === "100644" && type === "blob", "expected regular blob");
         oid = id;
       } else localCheck(mode === "040000" && type === "tree", "unsafe parent");
@@ -610,6 +611,77 @@ export function annotatePacket(part, entries, limit) {
   return { patch, anchorIndex: Object.fromEntries([...index].map(([name, tokens]) => [name, [...tokens]])) };
 }
 
+function annotatedPackets(diff, entries, request, files, common, local, remember) {
+  const { diffBytes } = request.limits;
+  const packets = [];
+  let current;
+  function fit(previous, section, unit) {
+    const raw = (previous?.raw ?? "") + section;
+    if (Buffer.byteLength(raw) > diffBytes) return;
+    const paths = [...new Set([...(previous?.paths ?? common), ...(unit ? entries[unit.file].paths : [])])];
+    if (paths.length + 2 > 96) return;
+    const units = [...(previous?.units ?? []), ...(unit ? [unit] : [])];
+    const { patch, anchorIndex } = annotatePacket({ diff: raw, units }, entries, Infinity);
+    const bytes = Buffer.from(patch);
+    if (bytes.length > diffBytes) return;
+    const grounding = { diffProtocol: request.diffProtocol, patchSha256: hash(bytes),
+      anchorIndex, ...(local && { reviewLocal: local }) };
+    const json = jsonBytes(grounding);
+    if (bytesIn(files, paths, bytes.length + json.length) > 512 * 1024) return;
+    return { raw, paths, units, bytes, json, grounding };
+  }
+  function flush() {
+    need(current, "Whole packet Read budget exceeded");
+    need(packets.length < maxPackets, "Diff packet count limit exceeded");
+    const prefix = `diff/packet-${packets.length + 1}`;
+    const { paths, units, bytes, json, grounding } = current;
+    paths.push(remember(prefix + ".json", json), remember(prefix + ".patch", bytes));
+    packets.push({ paths: paths.sort(), units, grounding, groundingSha256: hash(json) });
+    current = undefined;
+  }
+
+  // Reuse raw section validation and identity without applying a raw packet budget.
+  const [whole] = packetize(diff, entries, Infinity);
+  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
+  if (!sections.length) current = fit(undefined, "");
+  for (const [file, section] of sections.entries()) {
+    const combined = fit(current, section, whole.units[file]);
+    if (combined) {
+      current = combined;
+      continue;
+    }
+    if (current) {
+      flush();
+      current = fit(undefined, section, whole.units[file]);
+      if (current) continue;
+    }
+    // Validate ranges across boundaries, then take the largest fitting hunk prefix.
+    annotateSection(section, entries[file]);
+    const [header, ...hunks] = section.split(/(?=^@@ )/m);
+    need(hunks.length, "Whole packet Read budget exceeded");
+    const parts = [];
+    for (let start = 0; start < hunks.length;) {
+      let low = start, high = hunks.length;
+      while (low < high) {
+        const end = Math.ceil((low + high) / 2);
+        const fragment = header + hunks.slice(start, end).join("");
+        const trial = fit(undefined, fragment, { file, part: parts.length, parts: 0, sha256: hash(fragment) });
+        if (trial) {
+          current = trial;
+          low = end;
+        } else high = end - 1;
+      }
+      need(current, "Annotated diff hunk exceeds packet limit");
+      parts.push(current.units[0]);
+      start = low;
+      if (start < hunks.length) flush();
+    }
+    for (const unit of parts) unit.parts = parts.length;
+  }
+  flush();
+  return packets;
+}
+
 export const buildExport = snapshot(buildReviewExport);
 
 async function buildReviewExport(request) {
@@ -647,8 +719,7 @@ async function buildReviewExport(request) {
     for (const ref of [base, plan]) git(workspace, "merge-base", "--is-ancestor", ref, target);
     if (request.diffProtocol) {
       const source = policy ? request.policy.parent : base;
-      need(source !== target, "Cannot load review-local from candidate target");
-      local = reviewLocal(workspace, source, addCommon);
+      local = reviewLocal(workspace, source, target, addCommon);
     }
     const [oldTree, newTree, frozenTree] = [base, target, plan].map((ref) => tree(workspace, ref));
     const { diff, entries } = changedEntries(workspace, base, target, oldTree, newTree, custom ? change : undefined);
@@ -678,24 +749,16 @@ async function buildReviewExport(request) {
     deduplicatedAttachments = deduplicateAttachments(request, files, common);
     const { acceptance, outcome, scope, nonGoals } = w;
     addContext({ base, target, plan, planDigest, acceptance, outcome, scope, nonGoals, gates });
-    packets = packetize(diff, entries, request.limits.diffBytes, (paths, patch) => {
+    if (request.diffProtocol) {
+      packets = annotatedPackets(diff, entries, request, files, common, local, remember);
+    } else packets = packetize(diff, entries, request.limits.diffBytes, (paths, patch) => {
       const assigned = [...new Set([...common, ...paths])];
       return assigned.length < 96 && bytesIn(files, assigned, Buffer.byteLength(patch)) <= 512 * 1024;
     }).map((part, index) => {
       const prefix = `diff/packet-${index + 1}`;
       const paths = new Set([...common, ...part.paths]);
       const packet = { paths: [], units: part.units };
-      let patch = part.diff;
-      if (request.diffProtocol) {
-        const annotated = annotatePacket(part, entries, request.limits.diffBytes);
-        patch = annotated.patch;
-        const evidence = { diffProtocol: request.diffProtocol, patchSha256: hash(patch),
-          anchorIndex: annotated.anchorIndex, ...(local && { reviewLocal: local }) };
-        paths.add(remember(prefix + ".json", jsonBytes(evidence)));
-        packet.grounding = evidence;
-        packet.groundingSha256 = hash(jsonBytes(evidence));
-      }
-      paths.add(remember(prefix + ".patch", Buffer.from(patch)));
+      paths.add(remember(prefix + ".patch", Buffer.from(part.diff)));
       packet.paths = [...paths].sort();
       return packet;
     });

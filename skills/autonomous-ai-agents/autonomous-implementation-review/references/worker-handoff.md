@@ -253,8 +253,12 @@ Start each inline finding's `trigger` with one exact token and a space.
 For a deletion use `[OLD:7]`, the old repository path and line 7. For an
 addition use `[NEW:9]`, the new path and line 9. Context such as
 `[OLD:7,NEW:9]` requires the entire pair, new path and line 9. Omit export
-prefixes. Invalid citations produce an `ungrounded-line` warning and a
-coverage limitation. Assigned attachments retain their separate citation rules.
+prefixes. An invalid line on an assigned Git file produces an
+`ungrounded-line` diagnostic in `groundingDiagnostics` and a coverage
+limitation that blocks a clean verdict. Re-review the packet with exact
+anchors, correcting or withdrawing the invalid citation. Only versioned
+`out-of-packet` warnings enter the Git preimage ledger for `citationPrior`.
+Assigned attachments retain their separate citation rules.
 For an actionable defect outside a hunk cite its causal changed line. If none
 exists, include a string such as `unanchored-defect: src/store.js: retry loses writes`
 in `coverageLimitations`. An unresolved gap prevents a clean result. Reserve
