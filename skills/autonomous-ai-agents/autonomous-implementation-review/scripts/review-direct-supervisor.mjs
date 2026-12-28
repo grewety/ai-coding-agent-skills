@@ -729,17 +729,19 @@ export function normalizeTasks(source, onTask = () => {}) {
 
 // Prepare both commands before the first launch. The packet runner repeats
 // the executable, disposable copy, environment and export checks at launch.
-export function prepareCritiqueRunner(options, { runDirectPacket, invocation, checkCommandLimit }) {
-  const { config, expect, prepared, session, prompt, request } = options;
+export function prepareCritiqueRunner({ buildPrompt, ...options }, { runDirectPacket, directAdapter, invocation, checkCommandLimit }) {
+  const { config, expect, prepared, session, request } = options;
   const { reviewer, tokenLimit, maxBudgetUsd, proofLevel } = config;
   const files = new Map(prepared.manifest.packets[0].paths.map(name => [name, prepared.files.get(name)]));
   const maxTurns = tokenLimit && reviewer.client === "claude" ? Math.min(128, tokenLimit.maxRequests) : undefined;
+  const { transport } = directAdapter(reviewer, session, maxBudgetUsd, proofLevel, config.authentication, maxTurns);
+  const prompt = buildPrompt([...files.keys()], transport, proofLevel);
   const command = invocation({ config, session, prompt, files, cwd: "packet", promptFile: "prompt.txt",
     environmentRootsSha256: expect.runtime.environmentRootsSha256, maxTurns });
   if (tokenLimit) checkCommandLimit(command, tokenLimit, reviewer, session, maxBudgetUsd, proofLevel, files, prompt);
   return async (signal, deadline) => {
     const { launch, stdout, costTelemetry } = await runDirectPacket({
-      ...options, signal, index: 0, begin: () => Math.floor(deadline - performance.now()),
+      ...options, prompt, signal, index: 0, begin: () => Math.floor(deadline - performance.now()),
     });
     const proc = launch.process;
     need(proc.quiescent === true && proc.outcome === "exit" && proc.code === 0 && proc.signal === null &&

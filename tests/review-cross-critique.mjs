@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -5,7 +7,8 @@ import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
-import { replayFixture, runFixture, seedPreparedExport } from "./review-direct-cli-fixture.mjs";
+import { prepareFixture, replayFixture, runFixture, seedPreparedExport } from "./review-direct-cli-fixture.mjs";
+import { reviewerHelp } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { hash, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { ledgerIdentity, reviewSpendScope, withDirectReviewSettlement } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { anonymousProposals, critique, diverges, executeCrossCritique, ledgerPair, pairIdentity, synthesize, verifyCrossCritique }
@@ -18,7 +21,9 @@ const finding = { severity: "high", path: "file.txt", line: 3, trigger: "[NEW:3]
 const proposals = [{ verdict: approve, findings: [] }, { verdict: changes, findings: [finding] }];
 const index = { "target/file.txt": ["[NEW:3]"] };
 const reply = (wouldRevise, revisedVerdict = changes) => ({ pros: ["Clear boundary"], cons: ["Missing guard"],
-  revisedVerdict, wouldRevise, rationale: "Unbounded copy", evidenceAnchors: ["[NEW:3]"] });
+  revisedVerdict, wouldRevise, rationale: "Unbounded copy",
+  dispositions: [{ id: "F1", status: revisedVerdict === changes ? "supported" : "refuted", anchor: "[NEW:3]" }],
+  evidenceAnchors: ["[NEW:3]"] });
 const answers = [true, false].map(change => JSON.stringify(reply(change)));
 
 test("both divergence classes project anonymous proposals without matching on location alone", () => {
@@ -137,6 +142,15 @@ test("concurrent custody, alternate output and records-root replay, tampering an
 test("late publication failure leaves a permanent claim and settled ledger", async t => {
   const c = await setup(t);
   await writeFile(c.file, "existing");
+  await assert.rejects(executeCrossCritique(c), /already exists/);
+  assert.deepEqual(c.calls, []);
+  assert.ok(!(await readdir(c.pin.root)).some(name => name.startsWith(".cross-critique-")));
+  c.file += ".race";
+  const second = c.runners[1];
+  c.runners[1] = async () => {
+    await writeFile(c.file, "concurrent");
+    return second();
+  };
   await assert.rejects(executeCrossCritique(c), /EEXIST/);
   assert.equal((await ledgerPair(c.pin, c.spend.scope.attempt)).entry.chargedTokens, 20);
   await assert.rejects(executeCrossCritique({ ...c, file: c.file + ".new" }), /already/);
@@ -166,20 +180,47 @@ test("both calls must fit before launch and no retry or recovery bypass is possi
   }
 });
 
-test("CLI replays both sealed independent reviews and settles two contained critiques", async t => {
-  const f = await directFixture(t, "local-findings", { proofLevel: "receipt-only" });
+const tokenBudget = { schemaVersion: 2, mode: "tokens", maxInvocationTokens: 1000000, maxRunTokens: 2000000,
+  maxChangeTokens: 4000000, maxRounds: 3, maxPackets: 3 };
+
+function qualify(admission, digests) {
+  if (!admission.budget) return;
+  admission.tokenQualification = { schemaVersion: 1, kind: "bounded-review-tokens", verified: true,
+    reference: "limits", enforcementReference: "fixture", configurationSha256: admission.configurationSha256,
+    runtimes: digests.map(runtimeSha256 => ({ runtimeSha256, maxInputTokens: 400000, maxOutputTokens: 1000,
+      maxRequests: 2, overheadTokens: 100, tokensPerByte: 1 })) };
+}
+
+async function cliPair(t, { proofLevel = "receipt-only", budget, agreement = false, escalate = false } = {}) {
+  const lowTouch = budget ? { maxReviews: 3, budget } : { maxReviews: 3, maxTotalUsd: 4 };
+  const f = await directFixture(t, "local-findings", { proofLevel, lowTouch });
   const read = async name => JSON.parse(await readFile(f.file(name), "utf8"));
   const write = (name, value) => writeFile(f.file(name), jsonBytes(value), { mode: 0o600 });
   const original = await read("admission.json");
   const host = await read("host.json");
+  if (budget) {
+    original.schemaVersion = 2;
+    original.budget = budget;
+    host.schemaVersion = 4;
+    delete host.maxBudgetUsd;
+  }
   const script = f.file("fixture.cjs");
   const code = await readFile(script, "utf8");
-  await writeFile(script, code.replace('if (behavior === "local-findings"', `if (prompt.startsWith("Independently critique")) {
+  const response = `if (prompt.startsWith("Independently critique")) {
+  const instruction = proofLevel === "receipt-only" ? "File bodies are supplied inline. Make no tool calls."
+    : "Batch whole-file Read calls with file_path as the sole argument. Read every listed path exactly once";
+  if (!prompt.includes(instruction) || !prompt.includes("F1")) process.exit(38);
+  const anchor = ${escalate} && model === "other-review" ? "[OLD:1]" : "[NEW:1]";
   frame = JSON.stringify({ pros: ["Clear"], cons: ["Unsafe"], rationale: "Missing guard",
-    revisedVerdict: "REQUEST_CHANGES", wouldRevise: model === "other-review", evidenceAnchors: ["[NEW:1]"] });
-} else if (behavior === "local-findings"`));
+    revisedVerdict: "REQUEST_CHANGES", wouldRevise: model === "other-review", evidenceAnchors: [anchor],
+    dispositions: [{ id: "F1", status: "supported", anchor }] });
+} else if (behavior === "local-findings"`;
+  await writeFile(script, code.replace('if (behavior === "local-findings"', response)
+    .replace('severity: "low"', agreement ? 'severity: "low"' : 'severity: "high"')
+    .replace("total_cost_usd: 0", "total_cost_usd: 1"));
   const binding = { ledger: f.file("ledger"), ledgerIdentity: await ledgerIdentity(f.file("ledger"), []),
-    attempt: randomUUID(), limits: { maxReviews: 4, maxRounds: 3, maxTotalUsd: 10, maxCrossCritiqueRounds: 1 } };
+    attempt: randomUUID(), limits: { maxReviews: 3, maxRounds: 3, ...(budget ? {} : { maxTotalUsd: 4 }), maxCrossCritiqueRounds: 1 } };
+  if (budget) original.phaseGrant.ledgerIdentity = binding.ledgerIdentity;
   const flags = ["--binding", f.file("binding.json"), "--output", f.root];
   for (const role of ["primary", "second"]) {
     if (role === "second") {
@@ -197,12 +238,14 @@ test("CLI replays both sealed independent reviews and settles two contained crit
     await write("expect.json", f.expect);
     const admission = { ...original, configurationSha256: sha(host),
       phaseGrant: { ...original.phaseGrant, requestSha256: sha(f.request) } };
+    if (role === "second") f.flags[5] = f.file("second-export");
+    const prep = budget ? await prepareFixture(f) : await seedPreparedExport({ ...f, file: name => name === "export" ? f.flags[5] : f.file(name) });
+    qualify(admission, [sha(prep.runtime)]);
     if (role === "second") {
-      const prep = await seedPreparedExport({ ...f, file: name => name === "export" ? f.file("second-export") : f.file(name) });
-      const scope = reviewSpendScope(f.request, prep, { manifest: { packets: [{}] } }, host, admission);
+      const scope = reviewSpendScope(f.request, f.expect, { manifest: { packets: [{}] } }, host, admission,
+        budget, budget && binding.ledgerIdentity);
       admission.retryGrant = { ...scope, verified: true, runs: 1, reference: "independent-second", kind: "contained-review-retry" };
-      f.flags[5] = f.file("second-export");
-    } else await seedPreparedExport(f);
+    }
     await write("admission.json", admission);
     f.evidenceFlags = ["--output", output];
     await replayFixture(f, "complete");
@@ -215,16 +258,53 @@ test("CLI replays both sealed independent reviews and settles two contained crit
   }
   await write("binding.json", binding);
   const plan = await runFixture(f, "--plan-cross-critique", ...flags);
-  assert.ok(plan.requestSha256, plan.error);
-  await write("admission.json", { ...original, configurationSha256: plan.configurationSha256, nativeQualifications: [null, null],
-    phaseGrant: { ...original.phaseGrant, requestSha256: plan.requestSha256 } });
-  flags.push(...f.admissionFlags);
-  const { scope } = await runFixture(f, "--plan-cross-critique", ...flags);
-  assert.equal(scope.upperUsdMicros, 2000000);
-  assert.equal(scope.target, plan.target);
-  const result = await runFixture(f, "--cross-critique", ...flags);
-  assert.equal(result.outcome, "converged", result.error ?? JSON.stringify(result.decisionCard));
+  if (agreement) {
+    assert.equal(plan.outcome, "skipped", plan.error);
+  } else {
+    assert.ok(plan.requestSha256, plan.error);
+    const admission = { ...original, configurationSha256: plan.configurationSha256, nativeQualifications: [null, null],
+      phaseGrant: { ...original.phaseGrant, requestSha256: plan.requestSha256 } };
+    qualify(admission, plan.runtimes);
+    await write("admission.json", admission);
+    flags.push(...f.admissionFlags);
+    const preview = await runFixture(f, "--plan-cross-critique", ...flags);
+    assert.equal(preview.scope?.target, plan.target, preview.error);
+    if (budget) assert.equal(preview.scope.upperTokens, budget.maxRunTokens);
+    else assert.equal(preview.scope.upperUsdMicros, 2000000);
+  }
+  return { f, flags, binding, write, read };
+}
+
+for (const options of [{}, { budget: tokenBudget }, { proofLevel: "whole-file-read" }]) {
+  test("CLI settles and replays at exact caps " + JSON.stringify(options), async t => {
+    const { f, flags, binding } = await cliPair(t, options);
+    const result = await runFixture(f, "--cross-critique", ...flags);
+    assert.equal(result.outcome, "converged", result.error ?? JSON.stringify(result.decisionCard));
+    const directory = path.join(binding.ledger, f.request.worker.identity.change);
+    const settlements = (await readdir(directory)).filter(name => name.startsWith("settlement-"));
+    assert.equal(settlements.length, 3);
+    const charges = await Promise.all(settlements.map(async name => {
+      const entry = JSON.parse(await readFile(path.join(directory, name)));
+      return options.budget ? entry.chargedTokens : entry.settledUsdMicros;
+    }));
+    assert.equal(charges.reduce((sum, cost) => sum + cost, 0), options.budget?.maxChangeTokens ?? 4000000);
+    const offline = { ...f, env: { ...f.env, PATH: process.platform === "win32" ? f.gitDirs : f.file("empty-path") } };
+    assert.deepEqual(await runFixture(offline, "--verify-cross-critique", ...flags), result);
+  });
+}
+
+test("CLI escalation returns exit 1 and preserves evidence", async t => {
+  const { f, flags } = await cliPair(t, { escalate: true });
+  const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
+  const child = spawnSync(process.execPath, [cli, "--cross-critique", ...flags], { env: f.env, encoding: "utf8", timeout: 120000 });
+  assert.equal(child.status, 1, child.stderr);
+  const result = JSON.parse(child.stdout);
+  assert.equal(result.outcome, "escalate");
   assert.deepEqual(await runFixture(f, "--verify-cross-critique", ...flags), result);
+});
+
+test("CLI rejects alternate ledger and records roots", async t => {
+  const { f, flags, binding, write } = await cliPair(t);
   const alternate = f.file("alternate-ledger");
   await mkdir(alternate, { mode: 0o700 });
   await mkdir(path.join(alternate, f.request.worker.identity.change), { mode: 0o700 });
@@ -259,3 +339,74 @@ test("failed admission does not reset permanent custody", async t => {
   await assert.rejects(executeCrossCritique(c), /already executed/);
   assert.deepEqual(c.calls, []);
 });
+
+test("projection preserves anchors and technical text while removing whole identifiers", () => {
+  const id = "abc12345-1234-4321-8123-123456789abc";
+  const trigger = "[OLD:2,NEW:3] [NEW:3] [OLD:2] threshold highlighter renewed preview abc12345";
+  const impact = "client: api, model = parse('https://example.org') " + id;
+  const [clean] = anonymousProposals([{ findings: [{ ...finding, trigger, impact }] }],
+    ["host", "new", "old", "low", "medium", "high", "review", id]);
+  assert.equal(clean.findings[0].trigger, trigger);
+  assert.equal(clean.findings[0].impact, impact.replace(id, "[redacted]"));
+  for (const impact of ["Reviewer: Someone", "vendor=unknown", "user@example.org"]) {
+    assert.throws(() => anonymousProposals([{ findings: [{ ...finding, impact }] }], []), /identity/);
+  }
+});
+
+test("indexed synthesis keeps original paths and all ambiguous critique details", () => {
+  const path = "docs/claude-reviewer.md";
+  const pair = [proposals[0], { verdict: changes, findings: [{ ...finding, path }] }];
+  const sealed = { ["target/" + path]: ["[NEW:3]"] };
+  assert.notEqual(anonymousProposals(pair, [])[1].findings[0].path, path);
+  const result = synthesize(pair, answers, sealed);
+  assert.equal(result.findings[0].path, path);
+  for (const [grounding, anchors] of [["ambiguous", { ...sealed, ...index }], ["ungrounded", index]]) {
+    const { decisionCard } = synthesize(pair, answers, anchors);
+    assert.deepEqual(decisionCard[0].critiqueOfRival, { ...reply(true), grounding });
+    assert.equal(decisionCard[1].proposal.findings[0].path, path);
+  }
+  assert.equal(synthesize(pair, answers.map(a => a.replaceAll("NEW:", "OLD:"))).outcome, "escalate");
+});
+
+test("blocking dispositions require exact consensus and deduplicate a shared survivor", () => {
+  const other = { ...finding, line: 4, trigger: "[NEW:4] Second defect" };
+  const pair = [proposals[1], { verdict: changes, findings: [finding, other] }];
+  const anchors = { "target/file.txt": ["[NEW:3]", "[NEW:4]"] };
+  const vote = supported => JSON.stringify({ ...reply(false), evidenceAnchors: anchors["target/file.txt"],
+    dispositions: anchors["target/file.txt"].map((anchor, i) => ({ id: "F" + (i + 1), anchor,
+      status: i === supported ? "supported" : "refuted" })) });
+  const result = synthesize(pair, [vote(0), vote(0)], anchors);
+  assert.equal(result.outcome, "converged");
+  assert.deepEqual(result.findings, [finding]);
+  assert.deepEqual(result.withdrawn, [other]);
+  assert.equal(synthesize(pair, [vote(0), vote(1)], anchors).outcome, "escalate");
+  assert.equal(synthesize(pair, [vote(0), answers[1]], anchors).outcome, "escalate");
+});
+
+for (const agreement of [true, false]) {
+  test("CLI checks independent provenance before " + (agreement ? "agreement" : "divergence"), async t => {
+    const { f, flags, read, write } = await cliPair(t, { agreement });
+    if (agreement) {
+      const result = await runFixture(f, "--cross-critique", ...flags);
+      assert.equal(result.outcome, "skipped", result.error);
+      assert.equal(result.calls, 0);
+      assert.equal(result.proposals[0].findings[0].severity, "low");
+      assert.deepEqual(await runFixture(f, "--verify-cross-critique", ...flags), result);
+    }
+    const expect = await read("primaryexpect");
+    const request = await read("primaryrequest");
+    const runtime = { ...expect.runtime, client: "agy", provider: "google", version: "1.6.0" };
+    runtime.capabilitySha256 = sha(reviewerHelp(runtime, runtime.version, expect.proofLevel));
+    await write("primaryexpect", { ...expect, runtime });
+    assert.match((await runFixture(f, "--plan-cross-critique", ...flags)).error, /independent sealed candidate/);
+    for (const mutation of [{ secondOpinionRuntime: expect.runtime }, { fallbackRuntime: expect.runtime }, { packetRetry: {} }]) {
+      await write("primaryexpect", { ...expect, ...mutation });
+      assert.match((await runFixture(f, "--plan-cross-critique", ...flags)).error, /Review stopped/);
+    }
+    for (const altered of [{ ...request, packetRetry: {} }, { ...request, snapshot: { ...request.snapshot, localFix: {} } }]) {
+      await write("primaryrequest", altered);
+      await write("primaryexpect", { ...expect, requestSha256: sha(altered) });
+      assert.match((await runFixture(f, "--plan-cross-critique", ...flags)).error, /Review stopped/);
+    }
+  });
+}
