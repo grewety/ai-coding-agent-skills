@@ -671,12 +671,31 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
   `;
   const names = JSON.parse(childProcess.execFileSync(process.execPath, ["--input-type=module", "-e", source],
     { encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined } }));
+  const preclaim = [
+    "runner: before claim apply, rollback",
+    "runner: before claim unknown, offline",
+    "runner: before claim dirty, locked",
+    "runner: before claim malformed, race",
+    "runner: preclaim recovery, lease, writer and challenge identity",
+  ];
+  const credential = [
+    "runner: review rejection survives nonzero, stdout-only",
+    "runner: review rejection survives oversized, agy-protocol",
+    "runner: parallel failure replay retains the recorded failing peer and digest",
+    "runner: terminal boundary reject, reject-repair",
+    "runner: terminal boundary double-stall, recap",
+    "runner: uncertain write requires reconciliation for codex-app-server, codex, codex-direct",
+    "runner: bounded recovery recover, exhaust",
+    "runner: bounded recovery stop, forbidden",
+    "runner: bounded recovery repeat, stall",
+    "runner: credential literals hold the sealed patch before dispatch",
+  ];
   const expected = [
     "runner: fast exits report child status even with unread stdin",
     "deterministic runner cancels, resumes, relays and settles",
     "runner: trusted admission receives only the approved config locations and denies missing evidence",
-    "runner: preclaim recovery, lease, writer and challenge identity",
-    "runner: credential literals hold the sealed patch before dispatch",
+    ...preclaim,
+    ...credential,
     "runner: terminal evidence for exhaustion",
     "runner: terminal evidence for gate",
     "runner: terminal evidence for driver",
@@ -698,9 +717,9 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
   ];
   assert.deepEqual(names.filter(name => name.startsWith("runner: ") || name.startsWith("deterministic runner")).sort(),
     expected.sort());
-  for (const name of expected) {
+  for (const name of names) {
     assert.ok(Object.hasOwn(fixtureDurations, name) && Number.isSafeInteger(fixtureDurations[name]) &&
-      fixtureDurations[name] > 0, "Missing positive runner duration: " + name);
+      fixtureDurations[name] > 0, "Missing positive Supervisor duration: " + name);
   }
   const weights = names.map(name => estimateFixtureDuration(name, NaN));
   assert.deepEqual(names.filter((_, i) => !Number.isSafeInteger(weights[i]) || weights[i] <= 0), [],
@@ -713,17 +732,30 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
   assert.deepEqual(fixtureShards["delivery-operations-supervisor.test.mjs"], totals);
   assert.ok(Math.max(...totals) <= 1.05 * Math.min(...totals), "Unbalanced Supervisor workers: " + totals);
 
-  // Replay PR #1115 with the same outer assignment and job overhead.
-  // This projection assumes the four workers can run concurrently.
-  const replay = shardWeights.calibration.blacksmithWindowsReplay52177722626;
-  assert.equal(createHash("sha256").update(JSON.stringify(replay.spansMs)).digest("hex"), replay.sha256);
-  const baseline = replay.jobDurationsMs;
-  assert.equal(baseline.length, 6);
-  const projected = [...baseline];
-  projected[2] += Math.max(...totals) - replay.spansMs["delivery-operations-supervisor.test.mjs"];
-  const spread = times => Math.max(...times) - Math.min(...times);
-  assert.ok(Math.max(...projected) < Math.max(...baseline) && spread(projected) < spread(baseline),
-    "Expected a lower Windows peak and spread: " + projected);
+  // The two original titles retain the residual time after subtracting their
+  // nested cases. Preserve the full measured workload across the split.
+  const latest = shardWeights.calibration.blacksmithWindowsReplay52203744383;
+  assert.deepEqual(latest.jobIntervalsUtc.map(([start, end]) => Date.parse(end) - Date.parse(start)),
+    latest.jobDurationsMs);
+  const duration = titles => titles.reduce((sum, name) => sum + fixtureDurations[name], 0);
+  assert.equal(duration(preclaim), latest.preclaimRunnerMs);
+  assert.equal(duration(credential), latest.credentialRunnerMs);
+  assert.equal(duration([...preclaim, ...credential]),
+    latest.preclaimRunnerMs + latest.credentialRunnerMs);
+
+  // Replay both runs with the same outer assignment and job overhead,
+  // assuming the four workers can run concurrently.
+  // Replay 52177722626 is an upper-bound regression check against the earlier unsplit baseline.
+  for (const replay of [shardWeights.calibration.blacksmithWindowsReplay52177722626, latest]) {
+    assert.equal(createHash("sha256").update(JSON.stringify(replay.spansMs)).digest("hex"), replay.sha256);
+    const baseline = replay.jobDurationsMs;
+    assert.equal(baseline.length, 6);
+    const projected = [...baseline];
+    projected[2] += Math.max(...totals) - replay.spansMs["delivery-operations-supervisor.test.mjs"];
+    const spread = times => Math.max(...times) - Math.min(...times);
+    assert.ok(Math.max(...projected) < Math.max(...baseline) && spread(projected) < spread(baseline),
+      "Expected a lower Windows peak and spread: " + projected);
+  }
 });
 
 fixtureTest("Supervisor audits hosted CI and settles verified review threads within grants", async () => {

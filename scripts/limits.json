@@ -27,6 +27,7 @@
     "autonomous-implementation-review",
     "wiki-delivery-sync"
   ],
+  "readmeWarnBytes": 15200,
   "readmeMaxBytes": 16000,
   "readmeMaxLines": 300
 }
