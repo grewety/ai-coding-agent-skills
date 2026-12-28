@@ -169,7 +169,8 @@ export async function execute(file, args, { cwd, input = "", signal, timeout, en
     if (failure) throw failure;
     bounded.throwIfAborted();
     if (code !== 0) throw Object.assign(new Error("Command failed or was interrupted"), {
-      exitCode: code, stdout: diagnosticOutput(stdout), stderr: diagnosticOutput(stderr) });
+      exitCode: code, rejection: Buffer.concat(stdout).includes("REQUEST_CHANGES"),
+      stdout: diagnosticOutput(stdout), stderr: diagnosticOutput(stderr) });
     return decoder.decode(Buffer.concat(stdout));
   } finally { bounded.removeEventListener("abort", abort); }
 }
@@ -290,7 +291,7 @@ export function adapter(name, binding, run = execute) {
         if (signal.aborted) throw signal.reason;
         if (error.name === "TimeoutError" || (!request.readOnly && interruptedWrite(error))) throw error;
         return { ok: false, output: null, rawLog: hash(error.name), exitCode: error.exitCode ?? 1,
-          stdout: scrub(error.stdout), stderr: scrub(error.stderr) };
+          rejection: error.rejection === true, stdout: scrub(error.stdout), stderr: scrub(error.stderr) };
       }
     },
   };
@@ -328,9 +329,15 @@ export function adapter(name, binding, run = execute) {
         binding.stdinVerified === true && hash(readBytes(binding.settings, 65536)) === binding.settingsDigest,
       "Unverified AgY isolation");
       const input = JSON.stringify({ event: "user", message: { content: prompt } }) + "\n";
-      raw = agyResult(await run(binding.file, ["--mode", "plan", "--disable-slash-commands", "--settings", binding.settings,
+      const stream = await run(binding.file, ["--mode", "plan", "--disable-slash-commands", "--settings", binding.settings,
         "--input-format", "stream-json", "--output-format", "stream-json", "--continue=false", "--conversation=",
-        "--model", model, "--effort", effort], { ...options, input }), cwd, model);
+        "--model", model, "--effort", effort], { ...options, input });
+      try { raw = agyResult(stream, cwd, model); }
+      catch (error) {
+        // Preserve the verdict even when the stream cannot be admitted as evidence.
+        if (typeof stream === "string" && stream.includes("REQUEST_CHANGES")) error.rejection = true;
+        throw error;
+      }
     }
     signal.throwIfAborted();
     return { ok: true, output: raw, rawLog: hash(raw), exitCode: 0 };

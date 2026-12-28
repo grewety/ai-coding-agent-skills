@@ -1560,6 +1560,97 @@ export function testWaveTrain({ test = nodeTest, loadWiki, waveFixture, recommen
   });
 
   test("runner: credential literals hold the sealed patch before dispatch", async t => {
+    for (const mode of ["nonzero", "stdout-only", "oversized", "agy-protocol"]) {
+      await t.test("review rejection survives " + mode, async t => {
+        const { adapter, execute } = await load("agent-adapters");
+        const { scenario, host } = await runnerFixture(t);
+        const { site, runSite, readState, folder } = await scenario("rejection-" + mode);
+        const settings = path.join(folder, "settings.json");
+        let calls = 0;
+        site.triage = () => assert.fail("Rejected candidate entered triage");
+        site.runtime = (step, binding) => {
+          if (step.id !== (mode === "agy-protocol" ? "second" : "primary")) return host.runtime(step, binding);
+          fs.writeFileSync(settings, "{}", { mode: 0o600 });
+          const qualified = { qualified: true, readOnly: true, isolated: true, file: process.execPath,
+            toolsDenied: true, commandsDenied: true, stdinVerified: true, settings, settingsDigest: digest("{}") };
+          return adapter(step.adapter, qualified, (file, args, options) => {
+            calls++;
+            if (mode === "stdout-only") {
+              throw Object.assign(new Error("Reviewer failed"), { stdout: "REQUEST_CHANGES", exitCode: 7 });
+            }
+            if (mode === "agy-protocol") return '{"event":"result","response":"REQUEST_CHANGES"}';
+            const padding = mode === "oversized" ? 17000 : 0;
+            const code = 'console.log("REQUEST_CHANGES" + " ".repeat(' + padding + ')); process.exitCode = 7;';
+            return execute(file, ["-e", code], options);
+          });
+        };
+        assert.equal((await runSite()).reason, "failed");
+        assert.equal((await runSite()).reason, "failed");
+        assert.equal(calls, 1);
+        const state = await readState();
+        assert.equal(state.triageAttempts, undefined);
+        assert.equal(state.recap_disposition, "complete");
+      });
+    }
+    await t.test("parallel failure replay retains the recorded failing peer and digest", async t => {
+      const { scenario, host, live } = await runnerFixture(t);
+      const { site, runSite, readState, folder } = await scenario("parallel-resume");
+      let beforePublication, calls = 0, releaseGate;
+      const gate = new Promise(resolve => { releaseGate = resolve; });
+      site.runtime = (step, binding) => {
+        if (!["primary", "e2e"].includes(step.id)) return host.runtime(step, binding);
+        return { async invoke() {
+          calls++;
+          if (step.id === "e2e") await gate;
+          return { ok: false, exitCode: 1 };
+        } };
+      };
+      const action = site.action;
+      site.action = request => request.name === "decision-card" ? { number: 1, emitted: true } : action(request);
+      site.observe = request => ({ ...live(request), triage_authorized: true });
+      site.checkpoint = state => {
+        if (state.stage === "VERIFY_AND_REVIEW") {
+          beforePublication = state;
+          if (Object.values(state.effects).some(e => e.name === "round-1-primary-invoke" && e.digest)) releaseGate();
+        }
+        if (state.stage === "TRIAGE_RECOVER") throw new Error("Interrupted after diagnostic");
+      };
+      const diagnoses = [];
+      site.triage = ({ diagnostic }) => {
+        diagnoses.push(diagnostic.step);
+        return JSON.stringify({ diagnosis: "Stop", recovery_action: "reset-sandbox",
+          classification: "project", retry_stage: false });
+      };
+      await assert.rejects(runSite(), /Interrupted after diagnostic/);
+      const original = await read(folder, "diagnostic-0.json");
+      assert.equal(JSON.parse(original).step, "primary");
+      // Recreate the publication gap with both exact receipts already on disk.
+      site.checkpoint = undefined;
+      const restore = state => write(folder, "state.json", JSON.stringify(state));
+      site.workspace = async ({ step }) => {
+        if (step.id === "primary") await new Promise(resolve => setTimeout(resolve, 20));
+        return true;
+      };
+      const stale = structuredClone(beforePublication);
+      stale.retries = { "1-primary": { count: 1, attempt: 1 } };
+      const name = "round-1-primary@triage-1-invoke";
+      const id = digest(JSON.stringify([stale.grant, stale.handover, stale.wave, name]) + "\n");
+      const approved = JSON.stringify({ output: { verdict: "APPROVE", blocking: [], minor: [] } });
+      await write(folder, id + ".json", approved);
+      stale.effects[id] = { name, digest: digest(approved) };
+      await restore(stale);
+      await assert.rejects(runSite(), /Diagnostic drift/);
+      // The simulated successful retry published its own recovery event.
+      // Reset both synthetic records to the original interrupted checkpoint.
+      await rm(path.join(folder, "friction-log.json"));
+      await restore(beforePublication);
+      assert.equal((await runSite()).reason, "failed");
+      const resumed = await readState();
+      assert.equal(resumed.failedStep, "primary");
+      assert.equal(resumed.diagnosticDigest, digest(original));
+      assert.deepEqual(diagnoses, ["primary"]);
+      assert.equal(calls, 2);
+    });
     for (const mode of ["reject", "reject-repair", "double-stall", "recap"]) {
       await t.test("terminal boundary " + mode, async t => {
         const { scenario, pipeline, host } = await runnerFixture(t);

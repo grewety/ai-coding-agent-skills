@@ -3,7 +3,7 @@ import path from "node:path";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
-import { decisionCard, eligibleStage, enterTriage, failureDetails, logEvent, recover } from "./triage-recovery.mjs";
+import { decisionCard, eligibleStage, enterTriage, failureDetails, logEvent, recover, stepEffectName } from "./triage-recovery.mjs";
 import { stepEffort } from "./effort-profiles.mjs";
 import { adapter, authorityFailure, interruptedWrite, checkDiff, execute, internalEnvironment, scrub } from "./agent-adapters.mjs";
 import { frictionKey, requireValid as need, validateOutput } from "./pipeline-schema.mjs";
@@ -129,7 +129,8 @@ function promptFor(step, state, inputs, repair) {
 function stepReceipt(step, result) {
   if (result?.ok !== true || result.exitCode !== 0 || typeof result.output !== "string" ||
       Buffer.byteLength(result.output) >= 262144) {
-    const rejection = step.role === "review" && typeof result?.output === "string" && result.output.includes("REQUEST_CHANGES");
+    const rejection = step.role === "review" && (result?.rejection === true ||
+      [result?.output, result?.stdout].some(text => typeof text === "string" && text.includes("REQUEST_CHANGES")));
     return { failed: true, rejection, details: failureDetails(result) };
   }
   try {
@@ -144,7 +145,7 @@ async function runStep(ctx, original, inputs, signal) {
   const { host, state, folder } = ctx;
   const key = state.round + "-" + original.id;
   const retry = state.retries?.[key];
-  const name = "round-" + key + (retry ? "@triage-" + retry.attempt : "");
+  const name = stepEffectName(state, original.id);
   const correction = ["FIX", "VERIFY_AND_REVIEW"].includes(state.stage) ? state.round - 1 : 0;
   const profile = original.role === "gate" ? null : stepEffort(original, correction + (retry?.count ?? 0));
   if (profile) profile.timeoutMs = Math.min(original.timeout, profile.timeoutMs);

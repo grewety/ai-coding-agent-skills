@@ -621,7 +621,7 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
         assert.equal(response.diagnosis, friction_key);
       }
       for (const text of ["Bearer tiny", "password: tiny", "private key tiny", "secret tiny", "credential tiny",
-        "token tiny", "private key", "sk-tiny", "AKIAtiny"]) {
+        "token tiny", "access_token tiny", "private key", "sk-tiny", "AKIAtiny"]) {
         const response = parseTriage(JSON.stringify({ ...valid, diagnosis: text, quirk: { ...quirk, root_cause: text } }));
         assert.doesNotMatch(JSON.stringify([response, failureDetails({ stdout: text })]), /tiny|private key/i);
       }

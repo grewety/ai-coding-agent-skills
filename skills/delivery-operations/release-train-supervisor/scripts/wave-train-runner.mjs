@@ -162,11 +162,20 @@ function journal(ctx, lease) {
     signal.throwIfAborted();
     return reply;
   };
+  const effectId = name => digest([state.grant, state.handover, state.wave, name]);
+  const cachedEffect = (name, id) => {
+    const prior = state.effects[id];
+    if (prior?.digest) {
+      need(prior.name === name, "Effect identity drift");
+      return ctx.read(id + ".json", prior.digest);
+    }
+  };
+  ctx.cachedEffect = name => cachedEffect(name, effectId(name));
   ctx.effect = async (name, run) => {
-    const id = digest([state.grant, state.handover, state.wave, name]);
+    const id = effectId(name);
     const receipt = id + ".json";
     const prior = state.effects[id];
-    if (prior?.digest) return ctx.read(receipt, prior.digest);
+    if (prior?.digest) return cachedEffect(name, id);
     const request = { name, id, change: state.change, wave: state.wave, folder, head: state.head, signal };
     await ctx.check(name, { operation_id: id });
     let outcome;

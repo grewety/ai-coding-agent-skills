@@ -20,7 +20,7 @@ function clean(value) {
   if (value.length > 16384) return "[oversized output withheld]";
   const username = localUsername().toLowerCase();
   return scrub(value)
-    .replace(/\b(?:token|secret|password|credential|bearer|private[ _-]?key)\b(?:\s*[:=]\s*|\s+)\S+/gi, "[redacted]")
+    .replace(/\b[\w-]*(?:token|secret|password|credential|bearer|private[ _-]?key)\b(?:\s*[:=]\s*|\s+)\S+/gi, "[redacted]")
     .replace(/\bprivate\s+key\b/gi, "[redacted]")
     .replace(/\b[\w.-]+\b/g, word => username && word.toLowerCase() === username ? "[user]" : word)
     .replace(/\b(?:user(?:name)?|login|owner)\s*[:= ]\s*\S+/gi, "[private]")
@@ -111,9 +111,29 @@ export function triageProfile(pipeline, failedStep, retry) {
   return profile;
 }
 
-function checkDiagnostic(diagnostic, stage, step, priorActions) {
-  need(diagnostic?.stage === stage && diagnostic.step === step &&
-    JSON.stringify(priorActions) === JSON.stringify(diagnostic.priorActions), "Diagnostic drift");
+export function stepEffectName(state, id) {
+  const key = state.round + "-" + id;
+  const retry = state.retries?.[key];
+  return "round-" + key + (retry ? "@triage-" + retry.attempt : "");
+}
+
+// Parallel failures can resolve in a different order on replay. Only a
+// verified failure of the recorded peer in this attempt can explain drift.
+function failedPeer(ctx, current, diagnostic) {
+  const { state, pipeline } = ctx;
+  if (state.stage !== "VERIFY_AND_REVIEW") return false;
+  const stage = pipeline.stages.find(item => item.name === "verify_and_review");
+  const peers = stage.steps.find(job => job.parallel?.some(step => step.id === current))?.parallel;
+  if (!peers?.some(step => step.id === diagnostic.step && step.adapter === diagnostic.command)) return false;
+  const name = stepEffectName(state, diagnostic.step);
+  const receipt = ctx.cachedEffect(name + "-repair-backoff") ?? ctx.cachedEffect(name + "-repair") ??
+    ctx.cachedEffect(name + "-invoke-backoff") ?? ctx.cachedEffect(name + "-invoke");
+  return receipt?.rejection !== true && (receipt?.failed === true || receipt?.malformed === true);
+}
+
+function checkDiagnostic(diagnostic, stage, step, priorActions, replay) {
+  need(diagnostic?.stage === stage && JSON.stringify(priorActions) === JSON.stringify(diagnostic.priorActions) &&
+    (diagnostic.step === step || (replay && failedPeer(replay, step, diagnostic))), "Diagnostic drift");
 }
 
 async function captureDiagnostic(ctx, error, attempt, priorActions) {
@@ -124,7 +144,7 @@ async function captureDiagnostic(ctx, error, attempt, priorActions) {
   const prior = readBytes(path.join(ctx.folder, name), 65536, { missing: true, ownerOnly: true });
   if (prior) {
     const diagnostic = parseRecordJson(prior);
-    checkDiagnostic(diagnostic, state.stage, error.step.id, priorActions);
+    checkDiagnostic(diagnostic, state.stage, error.step.id, priorActions, ctx);
     return { diagnostic, diagnosticDigest: hash(prior) };
   }
   const status = await host.gitStatus?.({ cwd: state.workspace, scope: state.scope, signal: ctx.signal });
@@ -143,7 +163,7 @@ export async function enterTriage(ctx, error) {
   await ctx.check("triage-diagnostic");
   const { diagnostic, diagnosticDigest } = await captureDiagnostic(ctx, error, triageAttempts, priorActions);
   logEvent(ctx, { diagnostic, attempt: triageAttempts, outcome: "failed" }, {
-    stage: "TRIAGE_RECOVER", failedStage: state.stage, failedStep: error.step.id, triageAttempts,
+    stage: "TRIAGE_RECOVER", failedStage: state.stage, failedStep: diagnostic.step, triageAttempts,
     maxTriageAttempts, priorActions, diagnosticDigest, triageQuirks });
 }
 
