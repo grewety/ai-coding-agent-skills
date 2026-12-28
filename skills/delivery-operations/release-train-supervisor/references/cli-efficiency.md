@@ -32,6 +32,13 @@ effort or speed setting only if unpinned, qualified, and authorized.
 
 ## Iterate and verify
 
+Pin a Node LTS release satisfying the project’s `engines.node` first on
+`PATH`. Check `node --version` in the actual Driver shell before verification.
+For non-cancellable CI watches set `TimerCondition: "never"`. Set
+`NotificationTimeoutSeconds` explicitly to at least the verification command’s
+timeout in seconds, including any required shutdown and reporting allowance.
+A notification timeout leaves the verification result unknown.
+
 When a Driver phase brief selects the fast-gate boundary, run the targeted
 affected `node --test tests/<file>.test.mjs` suites, `npm run check:candidate`,
 `npm run build`, and any additional mandatory validators in the brief.
@@ -75,7 +82,13 @@ For `agy --input-format stream-json --output-format stream-json`, use a JSON enc
 {"event":"user","message":{"content":"<prompt>"}}
 ```
 
-The Go decoder `printmode.StreamInputUserMessage` needs `event` and an object under `message`. Using `"type":"user"` alone omits `event`. Using `"message":"<string>"` loses the required `content` field. Reject either shape. Parse each output line and read the terminal record where `event === "result"`. Surface `result.error` on failure. Require a nonempty `result.response` matching the ordered text deltas on success. Missing or inconsistent results leave review incomplete.
+The Go decoder `printmode.StreamInputUserMessage` needs `event` and an object under `message`. Using `"type":"user"` alone omits `event`. Using `"message":"<string>"` loses the required `content` field. Reject either shape. Parse each output line and read the terminal record where `event === "result"`. Treat `step_update` as progress only. A successful terminal event occupies one line.
+
+```json
+{"event":"result","result":{"conversation_id":"...","status":"SUCCESS","response":"..."}}
+```
+
+For the parsed event `ev`, surface `ev.result.error` on failure. Require a nonempty `ev.result.response` matching the ordered text deltas on success. Missing or inconsistent results leave review incomplete.
 
 Check size around 150 KB or sooner on constrained hosts. If transport, argv or `print_timeout` limits intervene, pair the full `git diff --stat` with scoped code, test and config patches for the same revisions and the Stage 1 findings. List omitted paths and report incomplete coverage. Required independent review still applies.
 

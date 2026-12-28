@@ -1,5 +1,14 @@
 # Herdr observation example
 
+## Visible Core Driver logs
+
+For a separately authorized `codex exec` Driver in a visible Herdr Core
+pane, stream output live with `bash -o pipefail -c 'codex exec ... 2>&1 | tee <log>'`.
+Substitute verified, safely quoted arguments and a fresh Supervisor-owned
+private log outside Git before launch. Set `umask 077`, restrict pane access
+and check the pipeline exit status so a Driver or logging failure stops
+advancement. Keep the direct interactive launch route below for dispatch.
+
 ## Quiet Driver launches
 
 From the approved Driver worktree on a verified Core attachment, use

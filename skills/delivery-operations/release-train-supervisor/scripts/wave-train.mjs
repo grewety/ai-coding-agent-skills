@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { accessSync, constants, lstatSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -385,7 +385,7 @@ function directoryChain(directory) {
   return chain.reverse();
 }
 
-async function installedWiki(vault) {
+async function installedWiki(vault, { preflight = false } = {}) {
   const self = fileURLToPath(import.meta.url);
   // Node can resolve a linked launcher before constructing import.meta.url.
   if (process.argv[1] && canonicalEntry(process.argv[1]) === self && path.resolve(process.argv[1]) !== self) {
@@ -412,13 +412,20 @@ async function installedWiki(vault) {
     }
   }
   const modules = ["lib.mjs", "wiki.mjs", "scaffold-paths.mjs"];
+  if (preflight) modules.push("wiki-overlap.mjs");
   // Check the whole local module directory before evaluating any transitive import.
   const files = readdirSync(scripts);
   for (const file of files) {
     if (file.endsWith(".mjs")) readBytes(path.join(scripts, file), 1024 * 1024);
   }
   if (!modules.every(file => files.includes(file))) throw new Error("Missing wiki modules");
-  return Promise.all(modules.map(file => import(pathToFileURL(path.join(scripts, file)).href)));
+  const helpers = await Promise.all(modules.map(file => import(pathToFileURL(path.join(scripts, file)).href)));
+  if (!preflight) return helpers;
+  const [, , paths, overlap] = helpers;
+  if (![paths.storeSettings, paths.resolveStore, overlap.storeOwnership].every(fn => typeof fn === "function")) {
+    throw new Error("Missing wiki store helpers");
+  }
+  return helpers;
 }
 
 function requirePrivateMode(directory) {
@@ -428,7 +435,7 @@ function requirePrivateMode(directory) {
 }
 
 function checkBootstrapGrant(directory, project, recordsRoot, ambient) {
-  const failure = (reason, remedy) => ({ id: "grant", status: "fail", reason, remedy });
+  const failure = (reason, remedy) => ({ check: { id: "grant", status: "fail", reason, remedy } });
   let grant;
   try {
     const record = readPrivateJson(path.join(directory, "grant.json"), 64 * 1024);
@@ -460,7 +467,7 @@ function checkBootstrapGrant(directory, project, recordsRoot, ambient) {
     }
     return failure("Grant outside its time bounds or paused", "Check the clock and pause file with the operator.");
   }
-  return { id: "grant", status: "pass", reason: "Valid grant file only" };
+  return { check: { id: "grant", status: "pass", reason: "Valid grant file only" }, storeId: grant.store_id };
 }
 
 // A mode failure can precede the shared guard's Git check. Verify the location
@@ -512,7 +519,84 @@ function storageFailure(recordsRoot, ambient) {
   return unsafe;
 }
 
-export async function trainPreflight({ project, root, recordsRoot, ambient }) {
+function listOpenSpecStores() {
+  const args = ["store", "list", "--json"];
+  const { PATH, SystemRoot, HOME, USERPROFILE, APPDATA, LOCALAPPDATA, XDG_CONFIG_HOME, XDG_DATA_HOME } = process.env;
+  const locations = { PATH, SystemRoot, HOME, USERPROFILE, APPDATA, LOCALAPPDATA, XDG_CONFIG_HOME, XDG_DATA_HOME };
+  const env = { OPENSPEC_TELEMETRY: "0", DO_NOT_TRACK: "1", CI: "1" };
+  for (const [key, value] of Object.entries(locations)) {
+    if (value) env[key] = value;
+  }
+  const options = { env, encoding: "utf8", shell: false, windowsHide: true, timeout: 10000 };
+  // Bypass the Windows npm shim.
+  if (process.platform === "win32") {
+    for (const dir of (PATH ?? "").split(path.delimiter)) {
+      if (!path.isAbsolute(dir)) continue;
+      const native = path.join(dir, "openspec.exe");
+      if (nodeInfo(native)?.isFile()) return spawnSync(native, args, options);
+      const cli = path.join(dir, "node_modules/@fission-ai/openspec/bin/openspec.js");
+      if (nodeInfo(path.join(dir, "openspec.cmd"))?.isFile() && nodeInfo(cli)?.isFile()) {
+        return spawnSync(process.execPath, [cli, ...args], options);
+      }
+    }
+  }
+  return spawnSync("openspec", args, options);
+}
+
+function usableDirectory(directory) {
+  if (!nodeInfo(directory)?.isDirectory()) return false;
+  accessSync(directory, constants.R_OK | constants.X_OK);
+  return true;
+}
+
+function registeredRoot(result, id) {
+  if (result.error || result.status !== 0) throw new Error("Registry unavailable");
+  const { stores } = JSON.parse(result.stdout);
+  if (!Array.isArray(stores) || !stores.every(row =>
+    typeof row?.id === "string" && row.id.length <= 128 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id) &&
+    typeof row.root === "string" && path.isAbsolute(row.root) &&
+    (row.available === undefined || typeof row.available === "boolean"))) {
+    throw new Error("Invalid registry");
+  }
+  const matches = stores.filter(row => row.id === id);
+  if (matches.length !== 1 || matches[0].available === false) throw new Error("Unregistered store");
+  return matches[0].root;
+}
+
+function checkStore({ vault, project, profile, binding, storeId, helpers, listStores, isDirectory }) {
+  const [, , paths, overlap] = helpers;
+  const id = "openspec_store";
+  try {
+    const settings = paths.storeSettings(profile, binding);
+    if (storeId && settings.openspecStoreId && storeId !== settings.openspecStoreId) {
+      throw new Error("Conflicting grant");
+    }
+    const selected = storeId ? { ...binding, openspec_store: storeId } : binding;
+    // Resolution may need the registry itself. Check the same snapshot even for explicit roots.
+    let snapshot;
+    const registry = () => snapshot ??= listStores();
+    const store = paths.resolveStore(vault, profile, selected, registry);
+    const owner = overlap.storeOwnership(vault, project, binding.repository_root, store);
+    if (!owner) return null;
+    if (owner.mode === "shadow-store") {
+      const directory = path.join(vault, "projects", project, "openspec");
+      if (!isDirectory(directory)) throw new Error("Unusable shadow store");
+      return { id, status: "pass", reason: "Verified vault shadow store" };
+    }
+    const root = registeredRoot(registry(), store.openspecStoreId);
+    if (path.relative(store.openspecStoreRoot, root) || !isDirectory(root) ||
+        path.relative(store.openspecStoreRoot, realpathSync.native(root))) {
+      throw new Error("Invalid registered directory");
+    }
+    return { id, status: "pass", reason: "Verified registered OpenSpec store" };
+  } catch {
+    return { id, status: "fail", reason: "Unverified OpenSpec store",
+      remedy: "Reconcile grant, project, private and pointer bindings. Verify the registered root with openspec store list --json or check vault shadow directory access." };
+  }
+}
+
+export async function trainPreflight({ project, root, recordsRoot, ambient,
+  listStores = listOpenSpecStores, isDirectory = usableDirectory }) {
   const blocked = (id, reason, remedy) => ({ id, status: "blocked", reason, remedy });
   const restore = "Restore the installed wiki-delivery-sync sibling package and retry.";
   const checks = [
@@ -522,12 +606,15 @@ export async function trainPreflight({ project, root, recordsRoot, ambient }) {
     blocked("binding", "Unverified wiki helpers", restore),
   ];
   const [authority, storage, , binding] = checks;
+  let storeId;
   const directory = recordsRoot ?? ambient;
   try {
     const verified = privateRecordsRoot(directory);
     requirePrivateMode(verified);
     checks[1] = { id: storage.id, status: "pass", reason: "Verified private storage" };
-    checks[2] = checkBootstrapGrant(verified, project, recordsRoot, ambient);
+    const result = checkBootstrapGrant(verified, project, recordsRoot, ambient);
+    checks[2] = result.check;
+    storeId = result.storeId;
   } catch {
     Object.assign(storage, storageFailure(recordsRoot, ambient));
   }
@@ -545,10 +632,10 @@ export async function trainPreflight({ project, root, recordsRoot, ambient }) {
   } catch {
     return invalidVault();
   }
-  const helpers = await installedWiki(canonicalVault).catch(() => null);
+  const helpers = await installedWiki(canonicalVault, { preflight: true }).catch(() => null);
   if (helpers) {
     const [lib, wiki, paths] = helpers;
-    let vault, repository;
+    let vault, repository, profile;
     try {
       vault = paths.verifyRoot(root);
     } catch {
@@ -562,6 +649,7 @@ export async function trainPreflight({ project, root, recordsRoot, ambient }) {
       const expected = lib.projectRepository(data, project);
       paths.validateProject(project, expected, vault);
       repository = expected;
+      profile = data;
       lib.mergeTarget(data);
       checks[0] = { id: authority.id, status: "pass", reason: data.merge_authority ?? "operator (default)" };
     } catch {
@@ -569,6 +657,7 @@ export async function trainPreflight({ project, root, recordsRoot, ambient }) {
       authority.reason = "Invalid project or merge_authority";
       authority.remedy = "Check PROJECT.md repository and merge_authority. External authority requires a distinct upstream_repository.";
     }
+    let checkout;
     if (repository) {
       try {
         const rows = paths.readBindings(wiki.localWikiBindings(vault), vault).filter(row => row.project_key === project);
@@ -578,10 +667,18 @@ export async function trainPreflight({ project, root, recordsRoot, ambient }) {
           throw new Error("Invalid checkout");
         }
         checks[3] = { id: binding.id, status: "pass", reason: "Verified private checkout binding" };
+        checkout = row;
       } catch {
         binding.status = "fail";
         binding.reason = "Missing, ambiguous or invalid _meta/local.md binding";
       }
+    }
+    if (checkout) {
+      const store = checkStore({ vault, project, profile, binding: checkout, storeId, helpers, listStores, isDirectory });
+      if (store) checks.push(store);
+    } else if (storeId || profile?.openspec_mode === "external-store" || profile?.openspec_store !== undefined) {
+      checks.push(blocked("openspec_store", "Checkout unverified",
+        "Restore the private checkout binding before verifying the OpenSpec store."));
     }
   }
   return { ok: checks.every(check => check.status === "pass"), authority: "none", checks };

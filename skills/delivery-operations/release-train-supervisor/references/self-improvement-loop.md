@@ -116,6 +116,9 @@ In `wiki-delivery-sync` 1.20.0+, `wiki-wave-recap.mjs` emits `store_head` and
 required evidence is unavailable.
 
 Verify the bound roots and integrated revisions against shipment evidence.
+For shadow stores, `store_head` is the verified clean vault `HEAD`. Pin
+spec findings and their evidence to that same revision, including archive-only
+retirements. Verify code against the integrated product revision.
 For external or pointer-bound stores, check each flat or nested promoted
 `openspec/specs/<cap>/spec.md` and its `spec_citations` at `store_head` in
 the Git-backed store. Check `paths` and `code_citations` at integrated

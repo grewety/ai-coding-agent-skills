@@ -25,7 +25,7 @@ async function releaseSource(directory, source = root) {
   if (sections.some((section) => section.split("\n", 1)[0] === tag)) return directory;
   const unreleased = sections.find((section) => section.startsWith("Unreleased\n"));
   const entry = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1143)"));
-  assert.match(entry ?? "", /1\.39\.17[\s\S]*1\.49\.25/u);
+  assert.match(entry ?? "", /1\.39\.17[\s\S]*1\.49\.26/u);
   // Exercise the future tagged release without changing the source changelog.
   await appendFile(file, `\n## ${tag}\n\n### Features\n\n### Fixes\n\n${entry}\n\n### Documentation\n\n### Operations and governance\n`);
   return directory;
@@ -42,8 +42,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /OpenSpec 2\.4\.2 on Node 22\.20\.0\+/);
   assert.match(first, /\| capability-wireframes \| 1\.5\.2 \|/);
   assert.match(first, /\| openspec-next \| 0\.11\.6 \|/);
-  assert.match(first, /\| release-train-supervisor \| 1\.31\.16 \| 42 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.49\.25 \| 2 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.31\.17 \| 42 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.49\.26 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.39\.17 \| 50 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.30\.0 \| 47 \|/);
   assert.match(first, /\| openspec-development \| 1\.30\.0 \| 4 \|/);
