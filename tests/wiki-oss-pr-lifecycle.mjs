@@ -185,12 +185,14 @@ async function cli(t) {
   });
 }
 
-async function runtime(t) {
+async function runtime(t, version = "1.40.0") {
   const { parseRuntimeOwnership, runtimePreWave, runtimePreRecap, bootstrapPath, runtimePreOssLifecycle,
-    runtimeNames, ownershipPath } = await loadWiki("wiki-runtime");
+    runtimePreFleet, runtimeNames, ownershipPath } = await loadWiki("wiki-runtime");
   const lifecycle = "scripts/wiki-oss-pr-lifecycle.mjs";
   const doctor = "scripts/wiki-skill-doctor.mjs";
-  assert.deepEqual(runtimeNames, [...runtimePreOssLifecycle, lifecycle]);
+  const fleet = "scripts/wiki-fleet-status.mjs";
+  assert.deepEqual(runtimePreFleet, [...runtimePreOssLifecycle, lifecycle]);
+  assert.deepEqual(runtimeNames, [...runtimePreFleet, fleet]);
   assert.ok(runtimePreOssLifecycle.includes(doctor));
   for (const legacy of [runtimePreWave, runtimePreRecap]) {
     for (const retained of [[doctor], [lifecycle], [doctor, lifecycle]]) {
@@ -209,24 +211,26 @@ async function runtime(t) {
   const baseline = "_meta/baseline/1.json";
   const current = JSON.parse(await read(root, baseline));
   const owned = JSON.parse(await read(root, ownershipPath));
-  delete owned[lifecycle];
+  const missing = version === "1.40.0" ? [lifecycle, fleet] : [fleet];
+  for (const file of missing) delete owned[file];
   await write(root, ownershipPath, JSON.stringify(owned));
-  const old = canonicalBaseline(current.manifest.filter(entry => entry.path !== lifecycle));
-  await write(root, baseline, JSON.stringify({ ...current, ...old, skill_version: "1.40.0" }, null, 2) + "\n");
+  const old = canonicalBaseline(current.manifest.filter(entry => !missing.includes(entry.path)));
+  await write(root, baseline, JSON.stringify({ ...current, ...old, skill_version: version }, null, 2) + "\n");
   const preview = () => upgradeVault(root, { dryRun: true, replaceRuntime: true });
   assert.throws(preview, /Unowned runtime path/);
-  await rm(path.join(root, lifecycle));
+  for (const file of missing) await rm(path.join(root, file));
   const result = preview();
-  assert.equal(result.baseline.recorded.skill_version, "1.40.0");
-  assert.ok(result.changes.some(change => change.action === "create" && change.path === lifecycle));
+  assert.equal(result.baseline.recorded.skill_version, version);
+  for (const file of missing) assert.ok(result.changes.some(change => change.action === "create" && change.path === file));
   const upgraded = upgradeVault(root, { confirm: true, replaceRuntime: true, previewId: result.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.41.0");
+  assert.equal(upgraded.recorded.skill_version, "1.42.0");
   const next = JSON.parse(await read(root, ownershipPath));
-  for (const file of [doctor, lifecycle]) assert.equal(next[file], digest(await read(root, file)));
+  for (const file of [doctor, lifecycle, fleet]) assert.equal(next[file], digest(await read(root, file)));
   assert.deepEqual(preview().changes, []);
 }
 
 export async function testOssLifecycle(t) {
+  await t.test("pre-fleet runtime upgrade", t => runtime(t, "1.41.0"));
   const api = await loadWiki("wiki-contribution-intake");
   await t.test("readiness and legacy admission", t => readiness(t, api));
   await t.test("actor pins and re-review escalation", () => triggers(api));

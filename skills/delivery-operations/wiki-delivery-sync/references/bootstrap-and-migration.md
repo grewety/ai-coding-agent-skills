@@ -1,5 +1,18 @@
 # Bootstrap and migrate a delivery wiki
 
+## Fleet records
+
+Upgrade every reader to 1.42.0 or later before adding any `records_root` keys.
+Preview and confirm `project-add` with the same optional `--records-root <absolute-dir>`
+to store the path in ignored `_meta/local.md`. Keep paths private. Reject traversal,
+control characters and backticks. Resolve conflicting bindings by reviewing the private
+note. Before downgrading, remove all plain and platform-specific records keys, then
+restore the previous package and managed runtime through a reviewed preview.
+
+Use a trusted `node "$WIKI_SKILL/scripts/wiki.mjs" fleet-status --root <dir> --json` to inspect local
+projects. It never writes records, runs discovered scripts or grants authority.
+Check diagnostics before interpreting null values. Reverify live grants independently.
+
 ## External OpenSpec stores
 
 For a fork that must stay free of delivery files, separately authorize

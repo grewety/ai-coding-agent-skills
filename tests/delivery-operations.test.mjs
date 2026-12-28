@@ -139,7 +139,7 @@ async function testWindowsCoreDrivers(t) {
 const domainHelpers = ["scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
     "scripts/wiki-brief-grooming.mjs", "scripts/wiki-review-gates.mjs", "scripts/wiki-markdown.mjs",
     "scripts/session-rotation-adapters.mjs", "scripts/wiki-vault-lock.mjs", "scripts/wiki-bus.mjs", "scripts/wiki-skill-doctor.mjs",
-    "scripts/wiki-oss-pr-lifecycle.mjs"];
+    "scripts/wiki-oss-pr-lifecycle.mjs", "scripts/wiki-fleet-status.mjs"];
 
 fixtureTest("the 1.10.3 runtime inventory can add env-probe without claiming preexisting files", async (t) => {
   const root = await scratch(t);
@@ -228,7 +228,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.41.0");
+  assert.equal(upgraded.recorded.skill_version, "1.42.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -792,14 +792,21 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
     await write(store, ".openspec-store/store.yaml", "version: 1\nid: alpha\n");
     for (const note of [binding, annotated]) {
       await write(vault, privateNote, note);
-      await registerProject(root, vault, () => addProject(vault, { ...options, openspecStoreRoot: store, confirm: true }));
+      const recordsRoot = path.join(root, "records");
+      const registration = { ...options, openspecStoreRoot: store, recordsRoot, confirm: true };
+      await registerProject(root, vault, () => addProject(vault, registration));
+      for (const invalid of ["relative", recordsRoot + "\t", recordsRoot + "`"]) {
+        assert.throws(() => addProject(vault, { ...registration, recordsRoot: invalid }), /records_root/);
+      }
       const saved = await read(vault, privateNote);
       assert.equal(readBindings(saved)[0].openspec_store_root, store);
+      assert.equal(readBindings(saved)[0].records_root, recordsRoot);
       if (note === binding) assert.match(saved, /"openspec_store_root":/);
       else {
         const [other] = readBindings(saved, undefined, foreign);
         assert.equal(other.repository_root, otherRoot);
         assert.ok(!Object.hasOwn(other, "openspec_store_root"));
+        assert.ok(!Object.hasOwn(other, "records_root"));
       }
     }
     await write(vault, privateNote, annotated);

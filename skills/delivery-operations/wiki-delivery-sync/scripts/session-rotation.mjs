@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 import { assertUnlinkedPath, fileSnapshot, localGitEnv, sameNativePath, projectNames, readText, safeVaultPath, vaultRoot } from "./lib.mjs";
+import { rotationBounds } from "./wiki-fleet-status.mjs";
 import { localWikiBindings } from "./wiki.mjs";
 import { privateSafe, readBindings } from "./scaffold.mjs";
 import {
@@ -59,7 +60,7 @@ const SUPPORTED_ROTATION_MODES = Object.freeze(["sequential", "parallel"]);
 
 const usage = `Usage:
   node scripts/session-rotation.mjs check [--transcript <path>] [--used-pct <n>] [--threshold-pct <n>] [--soft-bytes <n>] [--hard-bytes <n>] [--json]
-  node scripts/session-rotation.mjs rotate [--mid-wave] [--change-id <id> --phase <phase> --session-id <id> --retro-note Q1=<text> ...] [--project <name|all>] --wave <id> --records-root <dir> --deadline <iso> --waves-remaining <n> --max-wall-hours <n> --auto-promote <true|false> [--adapter orca|herdr|herdr-core] [--space <id>] [--hold <text> ...] [--pause-file <path>] [--agent agy|codex|claude|grok|hermes] [--profile <hermes-profile>] [--zero-touch <true|false>] [--close-old-panes <true|false>] [--current-terminal <handle>] [--layout split|tab] [--repo-root <dir>] [--wiki-root <dir>] [--verify-timeout-ms <ms>] [--dry-run] [--json]
+  node scripts/session-rotation.mjs rotate [--mid-wave] [--change-id <id> --phase <phase> --session-id <id> --retro-note Q1=<text> ...] [--project <name|all>] --wave <id> --records-root <dir> [--deadline <iso> --waves-remaining <n>] --max-wall-hours <n> --auto-promote <true|false> [--adapter orca|herdr|herdr-core] [--space <id>] [--hold <text> ...] [--pause-file <path>] [--agent agy|codex|claude|grok|hermes] [--profile <hermes-profile>] [--zero-touch <true|false>] [--close-old-panes <true|false>] [--current-terminal <handle>] [--layout split|tab] [--repo-root <dir>] [--wiki-root <dir>] [--verify-timeout-ms <ms>] [--dry-run] [--json]
 `;
 
 function normalizeOutput(value) {
@@ -365,9 +366,6 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   const wikiRoot = path.resolve(options.wikiRoot ?? vaultRoot());
   const project = options.project ?? "all";
   const wave = options.wave;
-  const recordsRoot = options.recordsRoot;
-  const deadline = options.deadline;
-  const wavesRemaining = Number(options.wavesRemaining);
   const { maxWallHours, autoPromote } = options;
   if (!["number", "string"].includes(typeof maxWallHours) ||
       !/^(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)$/.test(String(maxWallHours)) ||
@@ -396,7 +394,12 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   }
   if (!project.trim()) throw new Error('Expected a project name or "all" for --project. Omit the option to rotate across all projects.');
   if (!wave || !/^[a-z0-9][a-z0-9._-]*$/i.test(wave)) throw new Error("Missing or invalid --wave identifier.");
-  if (!recordsRoot || !path.isAbsolute(recordsRoot)) throw new Error("An absolute --records-root is required.");
+  if (!options.recordsRoot || !path.isAbsolute(options.recordsRoot)) throw new Error("An absolute --records-root is required.");
+  const recordsRoot = path.resolve(options.recordsRoot);
+  const derive = () => rotationBounds(recordsRoot, project, wikiRoot, options.midWave);
+  const bounds = derive();
+  const deadline = bounds?.deadline ?? options.deadline;
+  const wavesRemaining = bounds?.wavesRemaining ?? Number(options.wavesRemaining);
   if (!deadline || !Number.isFinite(Date.parse(deadline)) || Date.parse(deadline) <= Date.now()) {
     throw new Error("Expected --deadline to be a valid future ISO-8601 UTC timestamp (halt wave train if expired).");
   }
@@ -405,7 +408,13 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   }
 
   const pauseFile = path.resolve(options.pauseFile ?? path.join(recordsRoot, "wave-train.pause"));
-  if (existsSync(pauseFile)) {
+  const pausePaths = new Set([pauseFile]);
+  if (bounds) {
+    pausePaths.add(bounds.pauseFile);
+    pausePaths.add(path.join(recordsRoot, "wave-train.pause"));
+  }
+  const paused = () => [...pausePaths].some(file => lstatSync(file, { throwIfNoEntry: false }));
+  if (paused()) {
     return {
       ok: false,
       halted: true,
@@ -447,7 +456,15 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   const currentTerminal = core ? core.caller : options.currentTerminal ?? null;
   const selectedProjects = project === "all" ? Math.max(1, projectNames(wikiRoot).length) : 1;
   const planOptions = { cwd: wikiRoot, timeoutMs: selectedProjects * READINESS_PER_PROJECT_MS + WAVE_PLAN_OVERHEAD_MS };
-  const mayProceed = () => !existsSync(pauseFile) && Date.parse(deadline) > Date.now();
+  const mayProceed = () => {
+    try {
+      return !paused() && Date.parse(deadline) > Date.now() &&
+        JSON.stringify(derive()) === JSON.stringify(bounds);
+    } catch {
+      // Keep successor details available for reconciliation if evidence changes.
+      return false;
+    }
+  };
   const waveDir = path.join(recordsRoot, "waves", wave);
   const handoverFile = path.join(waveDir, "handover.md");
   const rotationFile = path.join(waveDir, "rotation-prompt.md");
@@ -564,7 +581,10 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     });
     if (!opened.ok) return opened;
     const { newHandle } = opened;
-    if (!mayProceed()) return { ...rotationFailure("Rotation paused or expired during startup"), newHandle };
+    if (!mayProceed()) {
+      return { ...rotationFailure("Rotation controls changed during startup"), adapter,
+        newHandle, attemptedName: name, closedStaleHandles: [] };
+    }
     const closedStaleHandles = closeOldPanes ? closeCorePredecessors(core, wikiRoot, newHandle) : [];
     return { ok: true, adapter, agent, zeroTouch, closeOldPanes, newHandle, priorSupervisorHandle: currentTerminal,
       closedStaleHandles, title, handoverFile, rotationFile, pointer, launchCommand: launch.commandString,
@@ -672,7 +692,7 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     };
   }
 
-  if (existsSync(pauseFile) || Date.parse(deadline) <= Date.now()) {
+  if (!mayProceed()) {
     return { ...rotationFailure("Rotation paused or expired during startup"), newHandle };
   }
   if (adapter === "orca") {

@@ -24,6 +24,7 @@ import {
   wikiSubcommands,
   withLock,
 } from "./lib.mjs";
+import { runFleet } from "./wiki-fleet-status.mjs";
 import { runSkillDoctor } from "./wiki-skill-doctor.mjs";
 import { doctor as localDoctor } from "./wiki-check.mjs";
 import { renderGrooming, runGrooming } from "./wiki-brief-grooming.mjs";
@@ -207,6 +208,7 @@ function checkClaimReadiness(root, project, probe) {
 }
 
 export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
+  if (argv[0] === "fleet-status") return runFleet(argv.slice(1));
   if (argv[0] === "skill-doctor") return runSkillDoctor(argv.slice(1), subcommandHelp["skill-doctor"]);
   if (["inbox-submit", "inbox-drain", "broadcast-release"].includes(argv[0]) && !argv.includes("--help")) {
     try { console.log(JSON.stringify(busCommand(argv))); }
@@ -303,7 +305,7 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     }
     if (values.report) throw new Error("--report requires env-probe");
     const root = ["doctor", "reconcile", "wave-plan"].includes(command) ? canonicalCheckoutRoot(selectedRoot) : selectedRoot;
-    requireCommand(supplied(["records-root"]), ["runtime-state", "view", "reconcile", "brief-new", "brief-ship", "wave-recap"],
+    requireCommand(supplied(["records-root"]), ["project-add", "runtime-state", "view", "reconcile", "brief-new", "brief-ship", "wave-recap"],
       "--records-root requires a command that reads records");
     requireCommand(values.commit || supplied(["message"]), ["brief-new", "brief-move", "brief-ship", "log-new"],
       "--commit and --message require a durable brief or log transition");
@@ -338,6 +340,7 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
       const lifecycle = command === "adopt" ? adoptVault : upgradeVault;
       const result = command === "init" ? initVault(root, { ...options, previewId }) :
         command === "project-add" ? addProject(root, {
+          recordsRoot: values["records-root"],
           ...options, ...storeOptions, project: values.project, repository: values.repository,
           mergeAuthority: values["merge-authority"], upstreamRepository: values["upstream-repository"],
           upstreamBranch: values["upstream-branch"],

@@ -1,4 +1,4 @@
-import { installRuntime } from "./wiki-runtime.mjs";
+import { installRuntime, mergeRecordsRoot } from "./wiki-runtime.mjs";
 import { readBytes } from "./record-io.mjs";
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -20,7 +20,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.41.0";
+const skillVersion = "1.42.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -821,6 +821,7 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   const selected = existing ?? binding;
   const previous = JSON.stringify(selected);
   mergeStoreOptions(selected, options);
+  mergeRecordsRoot(selected, declarations[bindings.indexOf(existing)], options.recordsRoot);
   let profile = {};
   const migrateHost = Boolean(existing && repositoryHost && !existing.repository_host);
   if (migrateHost) existing.repository_host = selectedHost;

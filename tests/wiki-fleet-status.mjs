@@ -1,0 +1,308 @@
+import assert from "node:assert/strict";
+import cp from "node:child_process";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { hostname } from "node:os";
+import path from "node:path";
+import { digest, exampleId, loadWiki, privateFixtureDirectory, retainRecap, scratch, skills, snapshotFiles } from "./delivery-operations-fixture.mjs";
+
+const join = path.join;
+const mkdir = dir => fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+const put = (file, value = "") => {
+  mkdir(path.dirname(file));
+  fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
+};
+const supervisor = name => import(new URL("release-train-supervisor/scripts/" + name + ".mjs", skills));
+
+function readOnly(t, operation) {
+  const calls = [];
+  const mocks = [];
+  for (const [module, pattern] of [[cp, /^(exec|spawn|fork)/],
+    [fs, /^(append|chmod|chown|copy|cp|link|mkdir|rename|rm|symlink|truncate|unlink|utimes|write)/]]) {
+    for (const name of Object.keys(module).filter(key => pattern.test(key))) {
+      mocks.push(t.mock.method(module, name, () => {
+        calls.push(name);
+        throw new Error("Unexpected " + name);
+      }));
+    }
+  }
+  syncBuiltinESMExports();
+  try { return operation(); }
+  finally {
+    for (const mock of mocks) mock.mock.restore();
+    syncBuiltinESMExports();
+    assert.deepEqual(calls, []);
+  }
+}
+
+export async function testFleet(t) {
+  const { fleetStatus, rotationBounds } = await loadWiki("wiki-fleet-status");
+  const { readBindings } = await loadWiki("scaffold");
+  const { nativePathKey } = await loadWiki("lib");
+  const { executeRotation } = await loadWiki("session-rotation");
+  const root = await scratch(t);
+  const vault = join(root, "store");
+  const alias = join(root, "alpha-delivery-wiki");
+  const directory = join(root, "records");
+  const now = Date.parse("2026-01-12T12:00:00Z");
+  const env = ["VAULT_STATE", "XDG_STATE_HOME", "OPENSPEC_DELIVERY_RECORDS_ROOT"];
+  const saved = env.map(key => process.env[key]);
+  t.after(() => env.forEach((key, index) => {
+    if (saved[index] === undefined) delete process.env[key];
+    else process.env[key] = saved[index];
+  }));
+  delete process.env.VAULT_STATE;
+  process.env.XDG_STATE_HOME = join(root, "isolated");
+  process.env.OPENSPEC_DELIVERY_RECORDS_ROOT = directory;
+  mkdir(join(directory, "inbox"));
+  privateFixtureDirectory(directory);
+  put(join(vault, "scripts/wiki.mjs"), 'throw new Error("Never execute this file");');
+  const lanes = { now: 0, next: 0, later: 0, parked: 0, contributed: 0 };
+  for (const lane in lanes) mkdir(join(vault, "projects/alpha/briefs", lane));
+  put(join(vault, "projects/alpha/briefs/next/new.md"));
+  put(join(vault, "projects/alpha/briefs/next/skip.txt"));
+  put(join(directory, "inbox/note.md"));
+  put(join(directory, "inbox/note.json"));
+  put(join(directory, "inbox/note.txt"));
+  mkdir(join(directory, "inbox/folder.md"));
+  put(join(directory, "waves/wave-1.log"));
+  fs.symlinkSync(vault, alias, "junction");
+  fs.symlinkSync(root, join(vault, "cycle"), "junction");
+  for (const prune of [".git", "node_modules", ".worktrees", ".cache"]) mkdir(join(root, prune, "bad-delivery-wiki"));
+  const local = join(vault, "_meta/local.md");
+  const windowsRoot = path.win32.join("C:", "\\", "synthetic");
+  const binding = { project_key: "alpha", project_path: "projects/alpha", repository: "team/alpha",
+    repository_root: vault, repository_root_linux: "/synthetic", repository_root_darwin: "/synthetic",
+    repository_root_win32: windowsRoot, records_root: join(root, "unused"),
+    records_root_win32: path.win32.join(windowsRoot, "state"), records_root_linux: "/linux-state",
+    records_root_darwin: "/darwin-state",
+    ["records_root_" + process.platform]: directory };
+  const note = rows => "---\nprojects: " + JSON.stringify(rows) + "\n---\n";
+  put(local, note([binding]));
+  for (const platform of ["linux", "win32", "darwin"]) {
+    const key = "records_root_" + platform;
+    const fallback = platform === "win32" ? path.win32.join(windowsRoot, "fallback") : "/fallback";
+    const row = { ...binding, records_root: fallback };
+    assert.equal(readBindings(note([row]), vault, platform)[0].records_root, binding[key]);
+    delete row[key];
+    assert.equal(readBindings(note([row]), vault, platform)[0].records_root, fallback);
+  }
+  const id = digest(nativePathKey(vault));
+  const state = join(root, ".vault-state-" + id);
+  const host = { host: hostname(), platform: process.platform };
+  put(join(state, "state.json"), { state, ...host });
+  put(join(state, "vault.json"), { id, ...host });
+  put(join(state, "bus/target.json"), { project: "alpha" });
+  const inbox = join(state, "bus/inbox");
+  put(join(inbox, "incoming/a.json"));
+  put(join(inbox, "incoming/skip.md"));
+  const held = join(inbox, "pending", randomUUID() + "-b.json");
+  put(held);
+  put(join(inbox, "pending", randomUUID() + "-c.json"));
+  put(join(inbox, "held/b.json.receipt"));
+  const budgetFile = join(directory, "portfolio-alpha-budget.json");
+  const ledger = { schema_version: 1, project: "alpha",
+    limits: { daily_usd: 1000000, weekly_usd: null, weekly_runs: null, daily_runs: null, warn_pct: 80, pause_pct: 100 },
+    entries: [{ at: now, id: "run", runs: 1, usd: 1250000, dispatch: true }] };
+  put(budgetFile, ledger);
+  const args = ["--root", root, "--root", root, "--max-depth", "1", "--now", new Date(now).toISOString(), "--json"];
+  const status = () => fleetStatus(args);
+  const alpha = () => status().wikis[0].projects[0];
+  const train = () => alpha().train;
+  const idle = { state: "idle", reason: "no-grant", paused: false, wave: null, max_waves: null,
+    waves_remaining: null, deadline_ms: null };
+  const golden = { schema_version: 1, observed_at_ms: now, diagnostics: [], wikis: [{ vault, alias, projects: [{
+    project: "alpha", lanes: { ...lanes, next: 1 }, inbox: { incoming: 1, pending: 1, held: 1, pending_notes: 2 },
+    train: idle, budget: { paused: true, daily_usd: { used: 1.25, cap: 1 }, weekly_usd: { used: 1.25, cap: null },
+      signals: [{ window: "daily", metric: "usd", level: "paused", used: 1.25, cap: 1, percentage: 125 }] },
+  }] }] };
+  const before = await snapshotFiles(directory);
+  assert.deepEqual(readOnly(t, status), golden);
+  assert.deepEqual(await snapshotFiles(directory), before);
+  fs.unlinkSync(budgetFile);
+  golden.wikis[0].projects[0].budget = null;
+  golden.diagnostics.push({ vault, project: "alpha", field: "budget", reason: "Missing or oversized record" });
+  assert.deepEqual(status(), golden);
+  put(budgetFile, {});
+  assert.equal(alpha().budget, null);
+  fs.unlinkSync(held);
+  assert.equal(alpha().inbox.held, 0);
+  put(join(state, "state.json"), { state, ...host, host: "elsewhere" });
+  assert.equal(alpha().inbox.pending, null);
+  put(join(state, "state.json"), { state, ...host });
+  assert.equal(fleetStatus(["--root", root, "--max-depth", "0"]).wikis.length, 0);
+  assert.equal(fleetStatus(["--root", root, "--filter", "store", "--vault", alias, "--vault", vault]).wikis.length, 1);
+  assert.equal(fleetStatus(["--root", join(root, "missing"), "--vault", directory]).diagnostics.length, 2);
+  const special = join(root, "Team.+(x)-wiki");
+  fs.symlinkSync(vault, special, "junction");
+  const matches = filter => fleetStatus(["--root", root, "--max-depth", "1", "--filter", filter]).wikis.length;
+  assert.equal(matches("T?am.+(x)-*"), 1);
+  assert.equal(matches("T?amX+(x)-*"), 0);
+  assert.equal(matches("T??am.+(x)-*"), 0);
+  assert.equal(matches("team.+(x)-*"), process.platform === "win32" ? 1 : 0);
+  const linkedWave = join(directory, "waves/wave-link");
+  fs.symlinkSync(vault, linkedWave, "junction");
+  assert.equal(train().state, "unverified");
+  fs.unlinkSync(linkedWave);
+  assert.deepEqual(train(), idle);
+  for (const lane in lanes) mkdir(join(vault, "projects/wiki/briefs", lane));
+  put(join(vault, "projects/wiki/briefs/now/current.md"));
+  put(join(state, "bus/target.json"), { project: "wiki" });
+  const wiki = status().wikis[0].projects[1];
+  assert.equal(wiki.project, "wiki");
+  assert.deepEqual(wiki.lanes, { ...lanes, now: 1 });
+  assert.equal(wiki.inbox.incoming, 1);
+  assert.equal(alpha().inbox.incoming, null);
+  put(join(state, "bus/target.json"), { project: "alpha" });
+  mkdir(join(vault, "projects/beta/briefs/now"));
+  const beta = () => status().wikis[0].projects[1];
+  assert.equal(beta().train, null);
+  assert.equal(beta().inbox.incoming, null);
+  assert.equal(beta().lanes.now, 0);
+  assert.equal(beta().lanes.next, null);
+  const foreign = { project_key: "beta", project_path: "projects/beta", repository: "team/beta",
+    repository_root: vault, records_root: process.platform === "win32" ? "/foreign" : windowsRoot };
+  put(local, note([binding, foreign]));
+  assert.equal(readBindings(note([binding, foreign])).length, 2);
+  for (const bad of [false, null, foreign.records_root, directory + "\t", directory + "`"]) {
+    assert.equal(readBindings(note([{ ...foreign, records_root: bad }]))[0].records_root, null);
+  }
+  assert.equal(beta().train, null);
+  assert.deepEqual(train(), idle);
+  const prompt = join(directory, "waves/wave-1/state.json");
+  put(prompt);
+  assert.equal(train().state, "unverified");
+  fs.unlinkSync(prompt);
+  const file = join(directory, "grant.json");
+  const grant = { schema_version: 1, grant_id: "train", project: "alpha", max_waves: 1, max_wall_hours: 1,
+    issued_at_ms: now - 1000, expires_at_ms: now + 10800000, pause_file: "pause-train", auto_promote_loop_improvements: false };
+  put(file, "{");
+  assert.equal(train().state, "unverified");
+  put(file, { ...grant, project: "beta" });
+  assert.equal(train().max_waves, null);
+  const rotate = (project = "alpha", midWave = false) => rotationBounds(directory, project, vault, midWave, now);
+  assert.throws(() => rotate(), /mismatch/);
+  put(file, grant);
+  assert.throws(() => rotate("all"), /single/);
+  fs.renameSync(join(vault, "projects/beta"), join(root, "beta"));
+  assert.equal(rotate("all").wavesRemaining, 1);
+  assert.deepEqual(train(), { state: "ready", reason: "unspent-grant", paused: false, wave: 0, max_waves: 1,
+    waves_remaining: 1, deadline_ms: grant.issued_at_ms + 3600000 });
+  for (const name of [grant.pause_file, "wave-train.pause"]) {
+    put(join(directory, name));
+    assert.equal(train().paused, true);
+    fs.unlinkSync(join(directory, name));
+  }
+  const owner = join(directory, "runner.lock/owner.json");
+  mkdir(path.dirname(owner));
+  assert.equal(train().state, "unverified");
+  const kill = t.mock.method(process, "kill", () => {});
+  for (const value of [{ pid: 0 }, { pid: 1, machine: digest("elsewhere") }]) {
+    put(owner, value);
+    assert.equal(train().state, "unverified");
+  }
+  assert.equal(kill.mock.callCount(), 0);
+  put(owner, { pid: 1, machine: digest(hostname()) });
+  assert.equal(train().state, "running");
+  assert.deepEqual(kill.mock.calls[0].arguments, [1, 0]);
+  for (const [code, expected] of [["EPERM", "running"], ["ESRCH", "crashed"], ["EINVAL", "unverified"]]) {
+    kill.mock.mockImplementation(() => { throw Object.assign(new Error(), { code }); });
+    assert.equal(train().state, expected);
+  }
+  kill.mock.restore();
+  fs.rmSync(path.dirname(owner), { recursive: true, maxRetries: 6, retryDelay: 50 });
+  const { claimWave, settleWave, grantDigest } = await supervisor("wave-train-lifecycle");
+  const { recordExtension, effectiveBounds } = await supervisor("wave-train-extensions");
+  const grant_sha256 = grantDigest(grant);
+  const handoverSha256 = digest("handover");
+  const live = { grant_sha256, handover_sha256: handoverSha256, revoked: false, phase_authority: true,
+    live_scope_verified: true, adapter: "herdr", adapter_qualified: true, goal_drift: false,
+    scope_drift: false, invariant_drift: false, ci_failure: false, security_finding: false };
+  const settlementKey = generateKeyPairSync("ed25519").privateKey;
+  const claim = claimWave({ directory, grant, handoverSha256, settlementKey, readLive: () => live, clock: () => now, env: {} });
+  assert.equal(train().state, "held");
+  assert.equal(train().wave, 1);
+  assert.equal(train().waves_remaining, 0);
+  assert.equal(rotate("alpha", true).wavesRemaining, 1);
+  const later = now + 3600000;
+  const expired = () => fleetStatus(["--vault", vault, "--now", new Date(later).toISOString()]).wikis[0].projects[0].train;
+  assert.equal(expired().state, "held");
+  const clock = t.mock.method(Date, "now", () => now);
+  const options = { adapter: "orca", wikiRoot: vault, recordsRoot: directory, project: "alpha", wave: "wave-1",
+    maxWallHours: 1, autoPromote: false, skipCleanCheck: true, dryRun: true, wavesRemaining: 99, deadline: "invalid" };
+  const source = "projects/alpha/briefs/now/" + exampleId + ".md";
+  put(join(vault, source), "active");
+  const payload = { rotation_prompt: "Resume the open wave", handover: {
+    recommendation: { mode: "resume", briefs: [{ project: "alpha", changeId: exampleId }] },
+    evidence: { brief_lane: "now", briefs: [{ source, sha256: digest("active") }] },
+  } };
+  const attempt = midWave => executeRotation({ ...options, midWave }, (_, argv) => {
+    assert.equal(argv[argv.indexOf("--waves-remaining") + 1], "1");
+    assert.equal(argv[argv.indexOf("--deadline") + 1], rotate("alpha", true).deadline);
+    return { status: 0, stdout: argv.includes("--pointer") ? "Resume" : JSON.stringify(payload) };
+  });
+  assert.equal(attempt(true).ok, true);
+  const guard = join(directory, "wave-train-extensions.json.update");
+  for (const adapter of ["orca", "herdr", "herdr-core"]) {
+    const result = executeRotation({ ...options, adapter, env: {}, midWave: true, dryRun: false }, (command, argv) => {
+      if (command === process.execPath) {
+        return { status: 0, stdout: argv.includes("--pointer") ? "Resume" : JSON.stringify(payload) };
+      }
+      if (command === "hc") {
+        if (argv[0] === "server") return { status: 0, stdout: JSON.stringify({ version: "0.1.23", core: { id: "a".repeat(32) } }) };
+        if (argv[0] === "get") return { status: 3, stdout: JSON.stringify({ kind: "not_found" }) };
+        assert.equal(argv[0], "run");
+        mkdir(guard);
+        return { status: 0, stdout: JSON.stringify({ address: "t2" }) };
+      }
+      assert.equal(command, adapter);
+      if (argv[1] === "read") mkdir(guard);
+      const stdout = adapter === "orca" ? JSON.stringify({ result: { handle: "t2", screen: "Working" } }) :
+        argv[1] === "split" ? "t2" : "Working";
+      return { status: 0, stdout };
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.newHandle, "t2");
+    assert.equal(result.safeToRetirePredecessor, false);
+    if (adapter === "herdr-core") assert.match(result.attemptedName, /^supervisor-/);
+    assert.throws(() => attempt(true), /Extension writer busy/);
+    fs.rmdirSync(guard);
+  }
+  clock.mock.mockImplementation(() => later);
+  assert.throws(() => attempt(true), /deadline/);
+  clock.mock.mockImplementation(() => now);
+  const settlement = { claim_id: claim.claim_id, outcome: "never_launched", no_pending_launch_verified: true,
+    evidence_sha256: digest("evidence") };
+  settleWave({ directory, grant, wave: 1, settlementKey,
+    settlement: retainRecap({ directory, grant, wave: 1, settlement }) });
+  assert.equal(train().state, "ended");
+  assert.throws(() => attempt(false), /waves-remaining/);
+  assert.throws(() => attempt(true), /open claim/);
+
+  recordExtension({ directory, grant, changeId: exampleId, extendHours: 1, extendWaves: 1, clock: () => now,
+    readAuthority: () => ({ authorized: true, revoked: false, grant_sha256, change_id: exampleId,
+      directory, hours: 1, waves: 1, reference: "test", expires_at_ms: grant.expires_at_ms }) }, grant_sha256);
+  const expected = effectiveBounds(directory, grant, grant_sha256);
+  assert.deepEqual(readOnly(t, train), { state: "ready", reason: "unspent-grant", paused: false, wave: 1,
+    max_waves: expected.max_waves, waves_remaining: 1, deadline_ms: expected.deadline });
+  assert.equal(rotate().deadline, new Date(expected.deadline).toISOString());
+  assert.deepEqual(rotationBounds(directory + path.sep, "alpha", vault, false, now), rotate());
+  const preview = executeRotation({ ...options, recordsRoot: directory + path.sep }, (_, argv) => {
+    assert.equal(argv[argv.indexOf("--deadline") + 1], rotate().deadline);
+    const handover = { recommendation: { mode: "sequential", briefs: [{}] } };
+    return { status: 0, stdout: argv.includes("--pointer") ? "Resume" : JSON.stringify({ ...payload, handover }) };
+  });
+  assert.equal(preview.ok, true);
+  clock.mock.restore();
+  for (const name of ["train-wave-1/recap.json", "train-wave-1.claim.json", "train-wave-1.settled.json",
+    "wave-train-extension-receipt-1.json"]) {
+    const target = join(directory, name);
+    const original = fs.readFileSync(target);
+    put(target, {});
+    assert.equal(train().state, "unverified");
+    assert.equal(train().wave, null);
+    assert.throws(() => rotate());
+    fs.writeFileSync(target, original);
+  }
+}
