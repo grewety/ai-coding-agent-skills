@@ -333,6 +333,38 @@ test("marked exports split hunks against rendered patch and JSON budgets and rep
   await check("json-overhead");
 });
 
+test("marked exports combine a split file trailing part with a second small file", async t => {
+  const { request, git, workspace, file } = await directFixture(t, "ok", { standalone: true });
+  request.diffProtocol = diffProtocol;
+  const lines = Array.from({ length: 120 }, (_, i) => `row ${i + 1}\n`);
+  await writeFile(path.join(workspace, "file-1.txt"), lines.join(""));
+  await writeFile(path.join(workspace, "file-2.txt"), "alpha\n");
+  git("add", "file-1.txt", "file-2.txt");
+  git("commit", "-qm", "two-file base");
+  const base = git("rev-parse", "HEAD").trim();
+  for (const n of [5, 25, 45, 65, 85, 105]) lines[n - 1] = `changed ${n}\n`;
+  await writeFile(path.join(workspace, "file-1.txt"), lines.join(""));
+  await writeFile(path.join(workspace, "file-2.txt"), "beta\n");
+  git("commit", "-qam", "split plus small");
+  bindStandalone(request, git, base, git("rev-parse", "HEAD").trim());
+  request.limits.diffBytes = 1024;
+  const original = await buildExport(request);
+  const directory = file("split-plus-second");
+  const digest = await prepareExport(directory, request, hash(jsonBytes(original.manifest)));
+  assert.deepEqual(await checkExport(directory, digest, request), original);
+  const { packets } = original.manifest;
+  assert.ok(packets.length > 1);
+  const last = packets.at(-1);
+  assert.equal(last.units.length, 2);
+  assert.equal(last.units[0].part, packets.length - 1);
+  assert.equal(last.units[0].parts, packets.length);
+  assert.equal(last.units[1].part, 0);
+  assert.equal(last.units[1].parts, 1);
+  assert.ok(last.grounding.anchorIndex["target/file-1.txt"].length > 0);
+  assert.deepEqual(last.grounding.anchorIndex["target/file-2.txt"], ["[NEW:1]"]);
+  assert.deepEqual(last.grounding.anchorIndex["base/file-2.txt"], ["[OLD:1]"]);
+});
+
 test("marked packets reserve both evidence paths when assigning many files", async t => {
   const { request } = await directFixture(t, "ok", { standalone: true, count: 47 });
   request.diffProtocol = diffProtocol;
