@@ -53,17 +53,30 @@ test("feedback intake handles generated titles, nested shipment, retained identi
     for (const [valid, unsafe] of [[inbox, legacy], [legacy, inbox]]) {
       mkdirSync(valid);
       writeFileSync(unsafe, "");
-      assert.throws(preview);
+      assert.throws(preview, /Linked directory/);
       unlinkSync(unsafe);
-      if (process.platform !== "win32") {
-        for (const target of [valid, path.join(recordsRoot, "missing")]) {
-          symlinkSync(target, unsafe);
-          assert.throws(preview);
-          unlinkSync(unsafe);
-        }
+      for (const target of [valid, path.join(recordsRoot, "missing")]) {
+        symlinkSync(target, unsafe, "junction");
+        if (target === valid) assert.throws(preview, /Expected canonical directory/);
+        else assert.throws(preview, { code: "ENOENT" });
+        if (process.platform === "win32") rmdirSync(unsafe);
+        else unlinkSync(unsafe);
       }
       rmdirSync(valid);
     }
+  });
+
+  await t.test("legacy feedback alone yields a preview when inbox is absent", async t => {
+    const recordsRoot = privateFixtureDirectory(await scratch(t));
+    const legacy = path.join(recordsRoot, "feedback");
+    mkdirSync(legacy);
+    const filename = "legacy.json";
+    json(path.join(legacy, filename), { status: "pending", slug: "legacy", title: "Legacy note" });
+    assert.deepEqual(intake({ ...input, recordsRoot }), {
+      status: "preview",
+      candidates: [{ project: "alpha", lane: "later", slug: "legacy", title: "Legacy note" }],
+      reports: [{ note_sha256: digest(filename), status: "candidate", reason: "unique" }]
+    });
   });
 
   await t.test("sorted inbox notes win across all four keys while unique feedback survives", async t => {
