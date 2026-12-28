@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bound Wave-Train recovery, record model effort and verify optional framework updates before claim with rollback on failure. This ships in `release-train-supervisor` 1.31.14 in `delivery-operations` 1.49.21 (#1122).
+
 - Carry private retrospective observations across mid-wave rotations and merge them into the final recap. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.15 in `delivery-operations` 1.49.20 (#1117).
 
 - Audit hosted CI timings at wave closeout, settle verified PR threads under existing grants and distribute Wave-Train runner scenarios across fixture workers. This ships in `release-train-supervisor` 1.31.13 in `delivery-operations` 1.49.19 (#1118).

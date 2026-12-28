@@ -79,8 +79,8 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.13");
-    assert.equal(supervisor.files.length, 39);
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.31.14");
+    assert.equal(supervisor.files.length, 42);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
       "references/cli-efficiency.md",
@@ -94,6 +94,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "references/self-improvement-loop.md",
       "references/wave-train.md",
       "scripts/agent-adapters.mjs",
+      "scripts/between-wave-update.mjs",
       "scripts/companion-preflight.mjs",
       "scripts/contribution-admission.mjs",
       "scripts/contribution-analyst.mjs",
@@ -101,6 +102,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/driver-closeout.mjs",
       "scripts/driver-prompt.mjs",
       "scripts/driver-retirement.mjs",
+      "scripts/effort-profiles.mjs",
       "scripts/evaluate-contribution.mjs",
       "scripts/feedback-loop.mjs",
       "scripts/handover-write.mjs",
@@ -110,6 +112,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/pipeline-schema.mjs",
       "scripts/pr-watch-snapshot.mjs",
       "scripts/record-io.mjs",
+      "scripts/triage-recovery.mjs",
       "scripts/wave-close.mjs", "scripts/wave-live.mjs", "scripts/wave-recap-proof.mjs",
       "scripts/wave-train-extensions.mjs", "scripts/wave-train-lifecycle.mjs",
       "scripts/wave-train-runner-stages.mjs", "scripts/wave-train-runner.mjs",

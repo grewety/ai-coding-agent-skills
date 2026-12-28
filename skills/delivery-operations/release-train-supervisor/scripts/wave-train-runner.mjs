@@ -13,6 +13,7 @@ import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, parseReco
 import { grantDigest, syncDirectory, validatedGrant, verifiedClaim, verifiedRecordedSettlement } from "./wave-train-lifecycle.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { hash, wavePath, verifyRecap } from "./wave-recap-proof.mjs";
+import { syncFriction } from "./triage-recovery.mjs";
 import { driveWave, selectBrief } from "./wave-train-runner-stages.mjs";
 
 const script = fileURLToPath(import.meta.url);
@@ -44,7 +45,8 @@ function readPipeline(root, project, approved) {
   const fallback = path.join(root, "pipeline.validated.json");
   let value;
   try { value = compilePipeline(readBytes(file, 262144)); }
-  catch {
+  catch (error) {
+    if (/^Unsupported (client|effort)/.test(error.message)) throw error;
     need(exists(fallback), "Invalid pipeline without validated fallback");
     value = compilePipeline(readBytes(fallback, 262144));
   }
@@ -160,11 +162,20 @@ function journal(ctx, lease) {
     signal.throwIfAborted();
     return reply;
   };
+  const effectId = name => digest([state.grant, state.handover, state.wave, name]);
+  const cachedEffect = (name, id) => {
+    const prior = state.effects[id];
+    if (prior?.digest) {
+      need(prior.name === name, "Effect identity drift");
+      return ctx.read(id + ".json", prior.digest);
+    }
+  };
+  ctx.cachedEffect = name => cachedEffect(name, effectId(name));
   ctx.effect = async (name, run) => {
-    const id = digest([state.grant, state.handover, state.wave, name]);
+    const id = effectId(name);
     const receipt = id + ".json";
     const prior = state.effects[id];
-    if (prior?.digest) return ctx.read(receipt, prior.digest);
+    if (prior?.digest) return cachedEffect(name, id);
     const request = { name, id, change: state.change, wave: state.wave, folder, head: state.head, signal };
     await ctx.check(name, { operation_id: id });
     let outcome;
@@ -281,6 +292,7 @@ async function runOne(ctx, lease) {
     const native = verifiedClaim(folder + ".claim.json", sha, wave);
     need(digest(native) === digest(state.claim) && native.handover_sha256 === state.handover, "Claim drift");
   } else need(["PREFLIGHT", "CLAIM"].includes(state.stage), "Missing claim");
+  syncFriction(ctx);
   ctx.save({ hold: null });
   let checking;
   const timer = setInterval(() => {

@@ -1,3 +1,4 @@
+import { stepEffort } from "./effort-profiles.mjs";
 import { parseRecordJson } from "./record-io.mjs";
 
 export function requireValid(condition, reason = "Invalid pipeline") {
@@ -34,7 +35,8 @@ function validateStep(step, stage) {
       typeof step.prompt === "string" && step.prompt.trim() && step.prompt.length <= 8192 &&
       (step.adapter !== "codex" || !step.readOnly) && !/[{}]/.test(step.prompt.replaceAll(/\{\{(?:change|candidate|round|inputs)\}\}/g, "")) &&
       typeof step.model === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(step.model) &&
-      label(step.effort), "Invalid agent or prompt");
+      (step.effort === undefined || label(step.effort)), "Invalid agent or prompt");
+    stepEffort(step);
   }
   if ("cwd" in step) requireValid(typeof step.cwd === "string" &&
     step.cwd.split("/").every(part => /^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(part)), "Unsafe cwd");
@@ -44,10 +46,19 @@ function validateStep(step, stage) {
   }
 }
 
+// Resolve defaults outside the serialized graph to preserve approved pipeline hashes.
+export function runnerOptions({ max_triage_attempts = 5, stall_timeout_ms, update_policy = "manual" }) {
+  requireValid(bound(max_triage_attempts, 20), "Invalid max_triage_attempts");
+  requireValid(stall_timeout_ms === undefined || bound(stall_timeout_ms, 7200000), "Invalid stall_timeout_ms");
+  requireValid(["manual", "auto", "relevant-only"].includes(update_policy), "Invalid update_policy");
+  return { max_triage_attempts, stall_timeout_ms, update_policy };
+}
+
 export function compilePipeline(input) {
   const value = Buffer.isBuffer(input) ? parseRecordJson(input) : structuredClone(input);
   shape(value, "schema_version project stages max_review_rounds max_concurrent_by_stage cancel_gates_on_reject",
-    "integration_timeout_ms");
+    "integration_timeout_ms max_triage_attempts stall_timeout_ms update_policy");
+  runnerOptions(value);
   requireValid(value.schema_version === 1 && label(value.project) && value.project !== "wiki" &&
     value.cancel_gates_on_reject === true && bound(value.max_review_rounds, 100) &&
     array(value.stages, stages.length) && value.stages.length === stages.length);

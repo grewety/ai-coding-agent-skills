@@ -500,7 +500,168 @@ fixtureTest("Supervisor holds untrusted lifecycle actions within the phase grant
   assert.match(paragraph, /cannot widen scope, change charter boundaries, weaken invariants, skip reviews or gates, exceed spend caps or initiate remote Git\/GitHub writes/);
 });
 
-fixtureTest("Supervisor worker loads cover every runner case without fallback estimates", () => {
+fixtureTest("Supervisor worker loads cover every runner case without fallback estimates", async t => {
+  await t.test("qualified effort profiles and bounded retry signals", async () => {
+    const { selectEffort, effortProfile } = await loadSupervisor("effort-profiles");
+    for (const [client, model] of Object.entries({ codex: "gpt-6.3-astra", claude: "claude-opus-5-6",
+      agy: "gemini-4-neon", grok: "grok-build", mcode: "minimax/MiniMax-M4" })) {
+      const pair = { client, model };
+      const profile = effortProfile(client, model);
+      const initial = selectEffort(pair);
+      const high = selectEffort({ ...pair, retry: 1 });
+      assert.equal(initial.model, model);
+      assert.equal(initial.effort, "medium");
+      assert.equal(high.effort, "high");
+      assert.equal(high.escalated_from, "medium");
+      assert.equal(high.timeoutMs, profile.timeoutMsByEffort.high);
+      assert.ok(high.timeoutMs > initial.timeoutMs);
+      assert.equal(selectEffort({ ...pair, retry: 2 }).secondOpinion, true);
+      assert.equal(selectEffort({ ...pair, retry: 20 }).effort, "high");
+      if (client === "grok") assert.ok(high.maxPacketTokens < 200000);
+      if (client === "mcode") assert.ok(high.reserveThinkingTokens > 0);
+      if (profile.supportedEfforts.includes("low")) {
+        assert.equal(selectEffort({ ...pair, task: "docs", retry: 1 }).effort, "medium");
+      }
+      for (const effort of ["low", "max", "xhigh", "unknown"]) {
+        assert.throws(() => selectEffort({ ...pair, effort }), /Unsupported effort/);
+      }
+      assert.throws(() => selectEffort({ client, model: "unknown" }), /client\/model/);
+    }
+    assert.throws(() => effortProfile("unknown", "grok-build"), /client\/model/);
+  });
+  await t.test("triage resolves the first implementation agent or failed agent independent of transport", async () => {
+    const { triageProfile } = await loadSupervisor("triage-recovery");
+    const gate = { role: "gate", adapter: "shell", id: "lint" };
+    const reviewer = { role: "review", adapter: "claude", model: "claude-opus-5-6", id: "review", timeout: 600000 };
+    const agent = { role: "driver", adapter: "agy", model: "gemini-4-neon", id: "work", timeout: 600000 };
+    const pipeline = { stages: [{ name: "implement", steps: [gate, { parallel: [gate, agent] }] },
+      { name: "verify_and_review", steps: [reviewer] }] };
+    assert.equal(triageProfile(pipeline, "review", 0).client, "agy");
+    assert.equal(triageProfile(pipeline, "review", 1).effort, "high");
+    pipeline.stages[0].steps = [gate];
+    assert.equal(triageProfile(pipeline, "review", 0).model, reviewer.model);
+    assert.throws(() => triageProfile(pipeline, "lint", 0), /triage agent/);
+  });
+  await t.test("diagnostic publication survives interruption and rejects mismatched prior actions", async t => {
+    const { enterTriage } = await loadSupervisor("triage-recovery");
+    const folder = privateFixtureDirectory(await scratch(t));
+    const state = { stage: "IMPLEMENT", priorActions: ["renew-session"], triageAttempts: 1 };
+    const error = { step: { id: "work", adapter: "codex" }, details: { stderr: "private key short-value" } };
+    let status = "first";
+    const ctx = { folder, state, pipeline: {}, host: { gitStatus: () => status }, check: async () => {},
+      put(name, value) {
+        const bytes = JSON.stringify(value) + "\n";
+        fs.writeFileSync(path.join(folder, name), bytes, { mode: 0o600, flag: "wx" });
+        return digest(bytes);
+      },
+      save() { throw new Error("Interrupted after publication"); } };
+    await assert.rejects(enterTriage(ctx, error), /Interrupted after publication/);
+    const original = await read(folder, "diagnostic-1.json");
+    status = "changed";
+    ctx.save = changes => Object.assign(state, changes);
+    state.priorActions = [];
+    await assert.rejects(enterTriage(ctx, error), /Diagnostic drift/);
+    state.priorActions = ["renew-session"];
+    await enterTriage(ctx, error);
+    assert.equal(state.diagnosticDigest, digest(original));
+    assert.equal(state.friction[0].diagnostic.gitStatus, "first");
+    assert.doesNotMatch(await read(folder, "friction-log.json"), /short-value|private key/i);
+    for (const stage of ["RECAP", "TERMINAL", "INTEGRATE"]) {
+      state.stage = stage;
+      await assert.rejects(enterTriage(ctx, error), /Ineligible triage/);
+    }
+  });
+  await t.test("manual policy preserves baseline holds and pending acknowledgments", async () => {
+    const { coordinatedClaim } = await loadSupervisor("between-wave-update");
+    const state = { effects: {}, release: { version: "2.0.0", git_sha: "a".repeat(40) } };
+    const ctx = { state, host: {}, grant: { project: "alpha" }, pipeline: { update_policy: "manual" },
+      action: () => ({ number: 1, emitted: true }), check: () => ({}), save: changes => Object.assign(state, changes) };
+    for (const updateStatus of ["applying", "uncertain"]) {
+      state.updateStatus = updateStatus;
+      await assert.rejects(coordinatedClaim(ctx, () => assert.fail("Claimed uncertain baseline")), /Unverified framework baseline/);
+    }
+    state.updateStatus = "updated";
+    await coordinatedClaim(ctx, () => assert.equal(state.updateAck, "held"));
+  });
+  await t.test("UID-less hosts can import the runner and redact the fallback username", () => {
+    const runner = new URL("release-train-supervisor/scripts/wave-train-runner.mjs", skills);
+    const triage = new URL("triage-recovery.mjs", runner);
+    const code = [
+      'import os from "node:os"; import { syncBuiltinESMExports } from "node:module";',
+      'let calls = 0; os.userInfo = () => { calls++; throw Error("missing user"); }; syncBuiltinESMExports();',
+      'await import(' + JSON.stringify(runner.href) + ');',
+      'if (calls) throw Error("eager user lookup");',
+      'const { failureDetails } = await import(' + JSON.stringify(triage.href) + ');',
+      'console.log(failureDetails({ stdout: "exampleuser failed" }).stdout);',
+    ].join("\n");
+    const output = childProcess.execFileSync(process.execPath, ["--input-type=module", "-e", code],
+      { encoding: "utf8", env: { ...process.env, USER: "exampleuser", USERNAME: "exampleuser" } });
+    assert.equal(output.trim(), "[user] failed");
+  });
+  await t.test("sample step budgets allow high effort", async () => {
+    const { stepEffort } = await loadSupervisor("effort-profiles");
+    const source = await readFile(new URL("release-train-supervisor/references/handover.md", skills), "utf8");
+    const sample = JSON.parse(source.split("A synthetic pipeline follows")[1].split("\x60\x60\x60json")[1].split("\x60\x60\x60")[0]);
+    for (const stage of sample.stages) {
+      for (const step of stage.steps.flatMap(job => job.parallel ?? [job])) {
+        if (["driver", "review"].includes(step.role)) assert.ok(step.timeout >= stepEffort(step, 1).timeoutMs);
+      }
+    }
+  });
+  await t.test("strict triage JSON and policy inputs", async t => {
+    const { parseTriage } = await loadSupervisor("triage-recovery");
+    const { runnerOptions } = await loadSupervisor("pipeline-schema");
+    const quirk = { friction_key: "cache", root_cause: "Stale", reproduction: "Retry", prevention_proposal: "Reset" };
+    const valid = { diagnosis: "Stale", recovery_action: "reset-sandbox", retry_stage: true, classification: "framework", quirk };
+    await t.test("credential markers respect word boundaries and consume adjacent values", async () => {
+      const { failureDetails } = await loadSupervisor("triage-recovery");
+      for (const friction_key of ["disk-full", "task-runner-stale", "risk-check"]) {
+        const response = parseTriage(JSON.stringify({ ...valid, diagnosis: friction_key, quirk: { ...quirk, friction_key } }));
+        assert.equal(response.quirk.friction_key, friction_key);
+        assert.equal(response.diagnosis, friction_key);
+      }
+      for (const text of ["Bearer tiny", "password: tiny", "private key tiny", "secret tiny", "credential tiny",
+        "token tiny", "access_token tiny", "private key", "sk-tiny", "AKIAtiny"]) {
+        const response = parseTriage(JSON.stringify({ ...valid, diagnosis: text, quirk: { ...quirk, root_cause: text } }));
+        assert.doesNotMatch(JSON.stringify([response, failureDetails({ stdout: text })]), /tiny|private key/i);
+      }
+    });
+    assert.equal(parseTriage(JSON.stringify(valid)).quirk.title, "Stale");
+    for (const change of [{ diagnosis: " " }, { diagnosis: null }, { recovery_action: "" }, { recovery_action: [] },
+      { retry_stage: "false" }, { classification: "unknown" }, { extra: true }, { quirk: { ...quirk, extra: true } },
+      { quirk: { ...quirk, root_cause: 42 } }, { quirk: { ...quirk, reproduction: undefined } }]) {
+      assert.throws(() => parseTriage(JSON.stringify({ ...valid, ...change })));
+    }
+    for (const field of Object.keys(valid).filter(key => key !== "quirk")) {
+      assert.throws(() => parseTriage(JSON.stringify({ ...valid, [field]: undefined })));
+    }
+    assert.equal(runnerOptions({}).max_triage_attempts, 5);
+    assert.equal(runnerOptions({}).update_policy, "manual");
+    for (const value of [0, -1, 0.5, 7200001, null, "1"]) {
+      assert.throws(() => runnerOptions({ max_triage_attempts: value }));
+      assert.throws(() => runnerOptions({ stall_timeout_ms: value }));
+    }
+    assert.throws(() => runnerOptions({ max_triage_attempts: 21 }));
+    assert.throws(() => runnerOptions({ update_policy: "always" }));
+    const { shouldUpdateBetweenWaves } = await loadSupervisor("between-wave-update");
+    const notice = { schema_version: 1, version: "2.0.0", git_sha: "a".repeat(40),
+      released_at: new Date().toISOString(), requires_skill_sync: true, requires_wiki_runtime_sync: false,
+      resolved_friction_keys: ["cache"] };
+    const facts = { version: "1.0.0", git_sha: "b".repeat(40), verified: true, authorized: true, clean: true,
+      siblingLock: false, waveMutation: false, hitKeys: ["cache"] };
+    await t.test("release timestamps require valid UTC dates with optional milliseconds", () => {
+      const accepts = released_at => shouldUpdateBetweenWaves("auto", { ...notice, released_at }, facts);
+      for (const fraction of ["", ".1", ".12", ".123"]) assert.ok(accepts("2026-12-28T01:00:00" + fraction + "Z"));
+      for (const date of ["2026-02-30T00:00:00Z", "2026-12-28T01:00:00", "2026-12-28T24:00:00Z",
+        "2026-12-28T01:00:00.1234Z"]) assert.equal(accepts(date), false);
+    });
+    assert.equal(shouldUpdateBetweenWaves("relevant-only", notice, facts), true);
+    assert.equal(shouldUpdateBetweenWaves("relevant-only", notice, { ...facts, hitKeys: [] }), false);
+    assert.equal(shouldUpdateBetweenWaves("manual", notice, facts), false);
+    for (const patch of [{ verified: false }, { authorized: false }, { version: "bad" }, { version: "3.0.0" }]) {
+      assert.equal(shouldUpdateBetweenWaves("auto", notice, { ...facts, ...patch }), false);
+    }
+  });
   // Import in a fresh registry, even when this test runs inside one worker.
   const source = `
     globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };

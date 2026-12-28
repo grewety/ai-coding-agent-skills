@@ -6,6 +6,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseRecordJson, readBytes } from "./record-io.mjs";
 import { requireValid as need } from "./pipeline-schema.mjs";
+import { stepEffort } from "./effort-profiles.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 
 const windows = process.platform === "win32";
@@ -30,6 +31,22 @@ function redactSecrets(text) {
 }
 
 export class SecretInPatch extends Error {}
+
+function diagnosticOutput(chunks) {
+  const bytes = Buffer.concat(chunks);
+  return bytes.length > 16384 ? "[oversized output withheld]" : scrub(bytes.toString());
+}
+
+export function interruptedWrite(error) {
+  const description = typeof error === "string" ? error : [error?.name, error?.code, error?.message, error?.reason].join(" ");
+  return error?.aborted === true || error?.timedOut === true ||
+    /abort|timeout|timed out|etimedout|cancel(?:ed|led)/i.test(description);
+}
+
+export function authorityFailure(error) {
+  return error instanceof SecretInPatch || /SecretInPatch|CanceledByReconciliation|Unconfirmed process tree cancellation|grant|pause|custody|revok|revocation|authority|scope|unqualified|unverified|isolation|security hold|review rounds exhausted/i
+    .test([error?.name, error?.message, error?.reason].join(" "));
+}
 
 function credentialLiteral(diff) {
   for (const match of diff.matchAll(assignment)) {
@@ -112,12 +129,13 @@ export async function execute(file, args, { cwd, input = "", signal, timeout, en
   const abort = () => stop(bounded.reason);
   bounded.addEventListener("abort", abort, { once: true });
   const stdout = [];
+  const stderr = [];
   let size = 0;
   for (const stream of [child.stdout, child.stderr]) {
     stream.on("data", chunk => {
       size += chunk.length;
       if (size > 2097152) stop(new Error("Command output limit"));
-      else if (stream === child.stdout) stdout.push(chunk);
+      else (stream === child.stdout ? stdout : stderr).push(chunk);
     });
     stream.on("error", stop);
   }
@@ -150,7 +168,9 @@ export async function execute(file, args, { cwd, input = "", signal, timeout, en
     const code = await closed;
     if (failure) throw failure;
     bounded.throwIfAborted();
-    if (code !== 0) throw Object.assign(new Error("Command failed or was interrupted"), { exitCode: code });
+    if (code !== 0) throw Object.assign(new Error("Command failed or was interrupted"), {
+      exitCode: code, rejection: Buffer.concat(stdout).includes("REQUEST_CHANGES"),
+      stdout: diagnosticOutput(stdout), stderr: diagnosticOutput(stderr) });
     return decoder.decode(Buffer.concat(stdout));
   } finally { bounded.removeEventListener("abort", abort); }
 }
@@ -245,13 +265,33 @@ async function interactive(binding, request, run) {
 export function adapter(name, binding, run = execute) {
   return {
     async invoke(request) {
+      if (name !== "shell" && request.model !== undefined) {
+        stepEffort({ adapter: name, model: request.model, effort: request.effort, role: request.schema });
+      }
       const signal = AbortSignal.any([...(request.signal ? [request.signal] : []), AbortSignal.timeout(request.timeout)]);
+      if (request.stallTimeoutMs && binding.ready) {
+        const deadline = AbortSignal.timeout(request.stallTimeoutMs);
+        const probe = AbortSignal.any([signal, deadline]);
+        try {
+          const ready = await boundedTurn(probe, () => binding.ready(probe));
+          need(ready === true, "Unverified adapter readiness");
+        } catch (error) {
+          if (!signal.aborted && deadline.aborted && error === deadline.reason) {
+            return { stalled: true, neverStarted: true };
+          }
+          throw error;
+        }
+      }
       try { return await invokeQualified({ ...request, signal }); }
       catch (error) {
-        if (error.message === "Unconfirmed process tree cancellation") throw error;
+        if (authorityFailure(error)) {
+          if (error.message === "Unqualified runtime or read-only isolation") return { ok: false, hold: true };
+          throw error;
+        }
         if (signal.aborted) throw signal.reason;
-        if (error.name === "TimeoutError") throw error;
-        return { ok: false, output: null, rawLog: hash(error.name), exitCode: 1 };
+        if (error.name === "TimeoutError" || (!request.readOnly && interruptedWrite(error))) throw error;
+        return { ok: false, output: null, rawLog: hash(error.name), exitCode: error.exitCode ?? 1,
+          rejection: error.rejection === true, stdout: scrub(error.stdout), stderr: scrub(error.stderr) };
       }
     },
   };
@@ -289,9 +329,15 @@ export function adapter(name, binding, run = execute) {
         binding.stdinVerified === true && hash(readBytes(binding.settings, 65536)) === binding.settingsDigest,
       "Unverified AgY isolation");
       const input = JSON.stringify({ event: "user", message: { content: prompt } }) + "\n";
-      raw = agyResult(await run(binding.file, ["--mode", "plan", "--disable-slash-commands", "--settings", binding.settings,
+      const stream = await run(binding.file, ["--mode", "plan", "--disable-slash-commands", "--settings", binding.settings,
         "--input-format", "stream-json", "--output-format", "stream-json", "--continue=false", "--conversation=",
-        "--model", model, "--effort", effort], { ...options, input }), cwd, model);
+        "--model", model, "--effort", effort], { ...options, input });
+      try { raw = agyResult(stream, cwd, model); }
+      catch (error) {
+        // Preserve the verdict even when the stream cannot be admitted as evidence.
+        if (typeof stream === "string" && stream.includes("REQUEST_CHANGES")) error.rejection = true;
+        throw error;
+      }
     }
     signal.throwIfAborted();
     return { ok: true, output: raw, rawLog: hash(raw), exitCode: 0 };
