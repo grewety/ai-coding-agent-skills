@@ -1317,6 +1317,24 @@ export function testRunnerExit() {
       assert.deepEqual(result, { stalled: true, neverStarted: true });
     });
     const vault = await scratch(t);
+    await t.test("direct spawn publishes process identity before input and app-server refuses unknown custody", async () => {
+      const { processIdentity } = await load("agent-adapters");
+      let receipt;
+      await execute(process.execPath, ["-e", "process.stdin.resume()"], { cwd: vault, input: "synthetic",
+        timeout: 10000, onSpawn(identity) {
+          receipt = identity;
+          assert.equal(identity.group, identity.pid);
+          assert.deepEqual(processIdentity(identity.pid), identity);
+        } });
+      assert.match(receipt.start, /^[0-9a-f]{64}$/);
+      const turn = () => assert.fail("Unverified turn");
+      const app = adapter("codex-app-server", { qualified: true, readOnly: false, turn });
+      const invoke = () => app.invoke({ cwd: vault, schema: "driver", readOnly: false, timeout: 5000,
+        custody: () => assert.fail("Unverified receipt") });
+      await assert.rejects(invoke(), /custody/);
+      turn.custody = () => processIdentity(process.pid);
+      await assert.rejects(invoke(), /custody/);
+    });
     const run = (input, code) => execute(process.execPath, ["-e", "process.exit(" + code + ")"],
       { cwd: vault, input, timeout: 5000 });
     const inputs = ["", "x".repeat(65536)];
@@ -1364,6 +1382,110 @@ export function testRunnerPipeline() {
     assert.equal(preview("dry-run").pipeline_sha256, digest(JSON.stringify(pipeline) + "\n"));
     assert.equal(preview("status").stage, "idle");
     assert.deepEqual((await readdir(root)).sort(), ["grant.json", "pipeline.json"]);
+    await t.test("pipeline publication binds preview, authority, guard and exact rollback bytes", async () => {
+      const { configure } = await load("wave-train-pipeline");
+      const file = path.join(root, "pipeline.json");
+      const original = fs.readFileSync(file);
+      const edit = prompt => configure(root, { prompt });
+      for (const prompt of ["post-ship deploy", "add deploy {}", "remove lint", "remove second and lint",
+        "remove primary", "add preflight " + JSON.stringify({ ...pipeline.stages[0].steps[0], id: "x", depends_on: ["x"] })]) {
+        assert.throws(() => edit(prompt));
+      }
+      assert.equal(edit("move e2e before second").after.stages[2].steps[0].parallel[1].id, "e2e");
+      assert.equal(edit("remove second").after.stages[2].steps[0].parallel.length, 2);
+      const prompt = "add preflight " + JSON.stringify({ ...pipeline.stages[0].steps[0], id: "format" });
+      const preview = edit(prompt);
+      assert.deepEqual(edit(prompt), preview);
+      assert.equal(preview.authority.confirmation_required, true);
+      const options = { prompt, apply: preview.preview_sha256 };
+      assert.throws(() => configure(root, options), /confirmation/);
+      options.confirm = true;
+      assert.throws(() => configure(root, options, () => { throw new Error("fault"); }), /fault/);
+      assert.deepEqual(fs.readFileSync(file), original);
+      const contend = () => assert.throws(() => fs.mkdirSync(path.join(root, "runner.acquire")), /EEXIST/);
+      configure(root, options, contend);
+      const rollback = { rollback: preview.snapshot };
+      rollback.apply = configure(root, rollback).preview_sha256;
+      for (const name of ["runner.lock", "bounded-wave-1"]) {
+        const directory = path.join(root, name);
+        await mkdir(directory, { mode: 0o700 });
+        if (name !== "runner.lock") save(name + "/state.json", { stage: "IMPLEMENT" });
+        for (const request of [options, rollback]) assert.throws(() => configure(root, request), /Conflict/);
+        await removeScratch(directory);
+      }
+      configure(root, rollback, contend);
+      assert.deepEqual(fs.readFileSync(file), original);
+      const removal = edit("remove second");
+      configure(root, { prompt: "remove second", apply: removal.preview_sha256 });
+      const reverse = { rollback: removal.snapshot };
+      reverse.apply = configure(root, reverse).preview_sha256;
+      assert.throws(() => configure(root, reverse), /confirmation/);
+      configure(root, { ...reverse, confirm: true });
+      assert.deepEqual(fs.readFileSync(file), original);
+      fs.appendFileSync(file, " ");
+      assert.throws(() => configure(root, options), /Conflict/);
+      assert.equal(fs.readFileSync(file, "utf8"), original + " ");
+      save("pipeline.json", pipeline);
+    });
+    await t.test("private patrol pins approvals, checks stops and serializes restarts", async () => {
+      const { enroll, patrol, statusServer } = await load("wave-train-watchdog");
+      const { host, live, vault, root: directory, save: writeJson, grant: selected } = await runnerFixture(t);
+      const { createDecisionCard } = await load("decision-gate-bridge");
+      const { decisionInput } = await import("./delivery-operations-supervisor-helpers.mjs");
+      const next = path.join(vault, "projects", "alpha", "briefs", "next");
+      await mkdir(next, { recursive: true });
+      await writeFile(path.join(next, "fixture.md"), "synthetic");
+      const registry = path.join(root, "registry.json");
+      const wiki = path.join(directory, "fixture-wiki.mjs");
+      await writeFile(wiki, 'console.log(JSON.stringify({ok:true,project:"alpha",recommendation:{mode:"empty",briefs:[]}}))');
+      const module = "export default { ..." + JSON.stringify({ ...host, wiki }) + ", empty: () => true, observe: request => ({ ..." +
+        JSON.stringify(live({})) + ", ...request, observed_at: Date.now() }) }";
+      const file = path.join(directory, "runner-host.mjs");
+      await writeFile(file, module, { mode: 0o600 });
+      writeJson("grant.json", selected);
+      writeJson("pipeline.json", pipeline);
+      const binding = { project: "alpha", root: directory, vault, host_sha256: digest(module), grant_sha256: host.grant };
+      const start = [runner, "start", "--registry", registry, "--records-root", directory,
+        "--host-sha256", binding.host_sha256, "--json"];
+      assert.deepEqual(JSON.parse(run(process.execPath, start)), { reason: "empty" });
+      assert.equal(JSON.parse(await read(root, "registry.json"))[0].grant_sha256, host.grant);
+      await enroll(registry, binding);
+      const launches = [];
+      const pass = async () => (await patrol(registry, { launch: args => launches.push(args) }))[0].status;
+      writeJson("wave-train.pause", {});
+      assert.equal(await pass(), "held");
+      await rm(path.join(directory, "wave-train.pause"));
+      await writeFile(file, module + " ");
+      assert.equal(await pass(), "held");
+      await writeFile(file, module);
+      writeJson("grant.json", { ...selected, max_waves: 1 });
+      assert.equal(await pass(), "held");
+      writeJson("grant.json", selected);
+      assert.equal(launches.length, 0);
+      for (let count = 0; count < 3; count++) {
+        assert.equal(await pass(), "started");
+        assert.ok(launches[count].includes(binding.host_sha256));
+        if (!count) {
+          assert.equal(await pass(), "held");
+          assert.deepEqual(JSON.parse(run(process.execPath, launches[count])), { reason: "empty" });
+        } else await rm(path.join(directory, "watchdog.pending.json"));
+      }
+      assert.equal(await pass(), "backoff");
+      createDecisionCard({ recordsRoot: directory, project: "alpha", clock: Date.now }, decisionInput());
+      assert.equal(await pass(), "held");
+      assert.equal(launches.length, 3);
+      assert.throws(() => statusServer(registry, "0.0.0.0"), /Loopback/);
+      const server = statusServer(registry, "127.0.0.1");
+      try {
+        await new Promise(resolve => server.once("listening", resolve));
+        const url = "http://127.0.0.1:" + server.address().port + "/api/v1/state";
+        assert.deepEqual(await (await fetch(url)).json(), [{ project: "alpha", status: "held" }]);
+        assert.equal((await fetch(url, { method: "POST" })).status, 405);
+        assert.equal((await fetch(url + "?token=private")).status, 404);
+      } finally { server.close(); }
+      await enroll(registry, binding, true);
+      assert.deepEqual(await patrol(registry), []);
+    });
   });
 }
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add private Wave-Train patrol, custody recovery and previewed pipeline edits in `release-train-supervisor` 1.31.20 in `delivery-operations` 1.54.0 (#1182).
+
 - Add optional private native usage telemetry for Claude, Codex, AgY and Pi to `release-train-supervisor` 1.31.19 in `delivery-operations` 1.53.0 (#1177).
 
 - Add read-only fleet discovery and grant-aware rotation to `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.42.0 in `delivery-operations` 1.52.0 (#1173).

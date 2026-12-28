@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -125,7 +125,7 @@ function terminate(child, failure) {
 }
 
 // Only trusted bindings supply executable paths, fixed argv and extra environment.
-export async function execute(file, args, { cwd, input = "", signal, timeout, env = {}, respond } = {}) {
+export async function execute(file, args, { cwd, input = "", signal, timeout, env = {}, respond, onSpawn } = {}) {
   need(path.isAbsolute(file) && realpathSync.native(cwd) === cwd && args.every(x => typeof x === "string"),
     "Unqualified command");
   const bounded = AbortSignal.any([AbortSignal.timeout(timeout), ...(signal ? [signal] : [])]);
@@ -144,6 +144,14 @@ export async function execute(file, args, { cwd, input = "", signal, timeout, en
       failure = new Error("Unconfirmed process tree cancellation");
       child.kill();
     }
+  }
+  if (onSpawn && child.pid) {
+    try {
+      const identity = processIdentity(child.pid);
+      need(identity?.group === child.pid, "Unverified child custody");
+      onSpawn(identity);
+    }
+    catch (cause) { stop(new Error("Driver custody publication failed", { cause })); }
   }
   const abort = () => stop(bounded.reason);
   bounded.addEventListener("abort", abort, { once: true });
@@ -214,7 +222,7 @@ export function agyResult(raw, cwd, model) {
   return text;
 }
 
-async function boundedTurn(signal, turn) {
+export async function boundedTurn(signal, turn) {
   signal.throwIfAborted();
   let abort;
   const canceled = new Promise((_, reject) => {
@@ -229,6 +237,7 @@ async function interactive(binding, request, run) {
   const launcher = fileURLToPath(new URL("./herdr-core-launch.mjs", import.meta.url));
   const options = { ...request, env: binding.env };
   const attempt = randomUUID();
+  request.custody?.({ attempt, cwd: request.cwd });
   let terminal;
   const observe = async opts => {
     const listing = json(await run(binding.file, ["ls", "--all", "--json"], opts));
@@ -263,6 +272,8 @@ async function interactive(binding, request, run) {
     terminal = json(await run(process.execPath, [launcher, "--runner-attempt", attempt, "--", "codex"], options));
     need(terminal.attempt === attempt && terminal.id, "Unverified Core receipt");
     const owner = await observe(options);
+    request.custody?.({ attempt, cwd: request.cwd, id: owner.id, address: owner.address,
+      space: owner.labels["herdr.space"] });
     need(owner.state === "live" && await turn(() => binding.send(owner, request)) === true, "Core dispatch unverified");
     for (;;) {
       const row = await observe(options);
@@ -331,12 +342,24 @@ export function adapter(name, binding, run = execute) {
       need(!readOnly, "Interactive Driver only");
       raw = await interactive({ ...binding, env }, request, run);
     } else if (name === "codex-app-server") {
-      const result = await boundedTurn(signal, () => binding.turn(request));
+      if (!readOnly) {
+        need(typeof binding.turn?.custody === "function" && request.custody, "Missing app-server custody");
+        const receipt = await boundedTurn(signal, () => binding.turn.custody(request));
+        request.custody(verifyChild(receipt));
+        signal.throwIfAborted();
+      }
+      let result;
+      try { result = await boundedTurn(signal, () => binding.turn(request)); }
+      catch (cause) {
+        if (!readOnly) throw new Error("Unconfirmed app-server custody", { cause });
+        throw cause;
+      }
       need(await boundedTurn(signal, () => binding.recordTelemetry(result.tokens, result.rateLimits)) === true, "Unverified telemetry");
       raw = result.text;
     } else if (name === "codex-direct") {
       raw = await run(binding.file, ["exec", "--ephemeral", "--sandbox", readOnly ? "read-only" : "workspace-write",
-        "--model", model, "-c", "model_reasoning_effort=" + JSON.stringify(effort), "-"], { ...options, input: prompt });
+        "--model", model, "-c", "model_reasoning_effort=" + JSON.stringify(effort), "-"],
+      { ...options, input: prompt, onSpawn: request.custody });
     } else if (name === "claude") {
       need(readOnly, "Claude must be read-only");
       raw = await run(binding.file, ["--print", "--model", model, "--effort", effort, "--tools", "",
@@ -361,4 +384,43 @@ export function adapter(name, binding, run = execute) {
     signal.throwIfAborted();
     return { ok: true, output: raw, rawLog: hash(raw), exitCode: 0 };
   }
+}
+
+// Boot identity prevents a PID and tick count from matching across reboots.
+export function processIdentity(pid) {
+  need(Number.isSafeInteger(pid) && pid > 0 && pid <= 2147483647, "Invalid custody PID");
+  try { process.kill(pid, 0); }
+  catch (error) {
+    if (error.code === "ESRCH") return null;
+    throw error;
+  }
+  const options = { encoding: "utf8", timeout: 5000, windowsHide: true, env: { ...process.env, LC_ALL: "C" } };
+  let group, stamp;
+  if (process.platform === "linux") {
+    const stat = readFileSync("/proc/" + pid + "/stat", "utf8");
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    need(/^\d+$/.test(fields[19]), "Unknown process custody");
+    group = Number(fields[2]);
+    stamp = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() + ":" + fields[19];
+  } else if (windows) {
+    const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    stamp = execFileSync(shell, ["-NoProfile", "-NonInteractive", "-Command",
+      "(Get-Process -Id " + pid + " -ErrorAction Stop).StartTime.ToUniversalTime().Ticks"], options).trim();
+    need(/^\d+$/.test(stamp), "Unknown Windows custody");
+    group = pid;
+  } else {
+    const row = execFileSync("/bin/ps", ["-p", String(pid), "-o", "pgid=", "-o", "lstart="], options).trim();
+    group = Number(row.split(/\s/)[0]);
+    stamp = row.replace(/^\d+\s+/, "");
+    need(Number.isFinite(Date.parse(stamp)), "Unknown process custody");
+  }
+  need(Number.isSafeInteger(group) && group > 0, "Unknown custody group");
+  return { pid, group, start: hash(stamp) };
+}
+
+export function verifyChild(receipt) {
+  const actual = processIdentity(receipt?.pid);
+  need(actual && actual.pid !== process.pid && actual.group === actual.pid &&
+    actual.group === receipt.group && actual.start === receipt.start, "Unverified Driver custody");
+  return actual;
 }

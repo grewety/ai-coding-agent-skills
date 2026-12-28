@@ -1,0 +1,469 @@
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
+import { createServer } from "node:http";
+import { hostname } from "node:os";
+import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { assertDecisionAllowsWave, waveProjectKey } from "./decision-gate-bridge.mjs";
+import { requireValid as need } from "./pipeline-schema.mjs";
+import { privateRecordsRoot, readBytes, parseRecordJson, readPrivateJson,
+  verifyPrivateDirectory, sameNode } from "./record-io.mjs";
+import { grantDigest } from "./wave-train-lifecycle.mjs";
+import { verifyTimeAndPause } from "./wave-train-extensions.mjs";
+import { hash } from "./wave-recap-proof.mjs";
+import { boundedTurn, processIdentity, cancelWindowsTree } from "./agent-adapters.mjs";
+import { loadGrant, locate, observe, put, readPipeline, verifiedHost } from "./wave-train-runner.mjs";
+import { watchIssue, watchPull } from "./pr-watch-snapshot.mjs";
+
+const bounded = action => boundedTurn(AbortSignal.timeout(10000), action);
+const script = fileURLToPath(import.meta.url);
+const runner = fileURLToPath(new URL("./wave-train-runner.mjs", import.meta.url));
+const exists = file => lstatSync(file, { throwIfNoEntry: false });
+const sha = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const statuses = ["idle", "live", "held", "started", "backoff", "suspect"];
+const canonical = directory => path.isAbsolute(directory) && realpathSync.native(directory) === directory &&
+  lstatSync(directory).isDirectory();
+
+async function exclusive(directory, action) {
+  mkdirSync(directory, { mode: 0o700 });
+  const identity = verifyPrivateDirectory(directory);
+  try { return await action(); }
+  finally {
+    need(sameNode(identity, verifyPrivateDirectory(directory)), "Changed patrol guard");
+    rmdirSync(directory);
+  }
+}
+
+function validate(entries) {
+  need(Array.isArray(entries) && entries.length <= 128, "Invalid registry");
+  const projects = new Set();
+  const roots = new Set();
+  for (const row of entries) {
+    need(row && typeof row.project === "string" && waveProjectKey.test(row.project) && row.project !== "wiki" &&
+      !projects.has(row.project) && !roots.has(row.root) && sha(row.host_sha256) && sha(row.grant_sha256) &&
+      [row.root, row.vault, ...(row.bus === undefined ? [] : [row.bus])].every(value =>
+        typeof value === "string" && path.isAbsolute(value) && path.resolve(value) === value) &&
+      statuses.includes(row.status) && Array.isArray(row.restarts) && row.restarts.length <= 3 &&
+      row.restarts.every(time => Number.isSafeInteger(time) && time > 0) &&
+      (row.suspect === undefined || sha(row.suspect)) &&
+      Object.keys(row).every(key => ["project", "root", "vault", "bus", "host_sha256", "grant_sha256",
+        "status", "restarts", "suspect"].includes(key)), "Invalid enrollment");
+    projects.add(row.project);
+    roots.add(row.root);
+  }
+  return entries;
+}
+
+function registryRoot(file) {
+  need(path.basename(file) === "registry.json" && path.resolve(file) === file, "Expected private registry.json");
+  const root = privateRecordsRoot(path.dirname(file));
+  if (process.platform !== "win32") need((lstatSync(root).mode & 0o777) === 0o700, "Expected mode 0700");
+  return root;
+}
+
+function readRegistry(file, missing = false) {
+  registryRoot(file);
+  const bytes = readBytes(file, 2097152, { missing, ownerOnly: true });
+  return validate(bytes ? parseRecordJson(bytes) : []);
+}
+
+async function transaction(file, create, action) {
+  const root = registryRoot(file);
+  const identity = verifyPrivateDirectory(root);
+  return exclusive(file + ".update", async () => {
+    const rows = readRegistry(file, create);
+    const save = () => {
+      need(sameNode(identity, verifyPrivateDirectory(root)), "State directory changed");
+      put(file, validate(rows), true);
+    };
+    return action(rows, save);
+  });
+}
+
+function controls(row) {
+  const { root, project, vault, bus } = row;
+  need(privateRecordsRoot(root) === root && canonical(vault) && (!bus || canonical(bus)), "Root drift");
+  const grant = loadGrant(root);
+  need(grant.project === project && grantDigest(grant) === row.grant_sha256 &&
+    hash(readBytes(path.join(root, "runner-host.mjs"), 262144, { ownerOnly: true })) === row.host_sha256,
+  "Approval mismatch");
+  verifyTimeAndPause(root, grant, row.grant_sha256, Date.now);
+  const next = locate(root, grant);
+  if (next.state) {
+    const { state, folder } = next;
+    need(state.schema_version === 1 && Number.isSafeInteger(state.generation) && state.generation > 0 &&
+      sha(state.handover) && sha(state.pipeline) && state.effects && typeof state.effects === "object" &&
+      hash(readBytes(path.join(folder, "handover.json"), 2097152)) === state.handover &&
+      hash(readBytes(path.join(folder, "pipeline.json"), 262144)) === state.pipeline, "Invalid checkpoint");
+    verifyTimeAndPause(root, grant, row.grant_sha256, Date.now, state.extension);
+  }
+  need(!next.exhausted && !next.stopped && (!next.state ||
+    (next.state.grant === row.grant_sha256 && next.state.wave === next.wave && next.state.change)), "Inactive wave");
+  assertDecisionAllowsWave(root, project, Date.now(), next.state?.change);
+  return { grant, ...next };
+}
+
+async function bind(row) {
+  const context = controls(row);
+  const host = await bounded(() => verifiedHost(row.root, row.host_sha256));
+  need(["herdr", "orca", "antigravity"].includes(host.adapter) && Array.isArray(host.pipelines) &&
+    host.pipelines.every(sha) && host.project === row.project && host.vault === row.vault && host.watch?.bus === row.bus &&
+    host.grant === row.grant_sha256, "Project binding changed");
+  readPipeline(row.root, row.project, host.pipelines);
+  if (context.state) need(host.pipelines.includes(context.state.pipeline), "Revoked pipeline");
+  return { ...context, root: row.root, host };
+}
+
+export async function enroll(file, binding, remove = false, automatic = false) {
+  return transaction(file, !remove, async (rows, save) => {
+    const index = rows.findIndex(row => row.project === binding.project);
+    const previous = rows[index];
+    if (remove) {
+      need(previous && previous.root === binding.root, "Unknown enrollment");
+      rows.splice(index, 1);
+    } else {
+      const row = { ...binding, restarts: previous?.restarts ?? [], status: "idle" };
+      validate([row]);
+      if (previous) {
+        need(previous.root === row.root && previous.vault === row.vault && previous.bus === row.bus &&
+          (!automatic || (previous.host_sha256 === row.host_sha256 && previous.grant_sha256 === row.grant_sha256)),
+        "Explicit re-enrollment required");
+        need(!exists(path.join(row.root, "runner.lock")) && !exists(path.join(row.root, "watchdog.pending.json")),
+          "Outstanding custody");
+      }
+      await bind(row);
+      rows.splice(index < 0 ? rows.length : index, previous ? 1 : 0, row);
+    }
+    save();
+    return { project: binding.project, enrolled: !remove };
+  });
+}
+
+function queued(directory, suffix) {
+  need(canonical(directory), "Missing queue");
+  const files = readdirSync(directory, { withFileTypes: true }).filter(entry =>
+    entry.name.endsWith(suffix) && !entry.name.startsWith("."));
+  need(files.every(entry => entry.isFile()), "Unsafe queue");
+  return files.length > 0;
+}
+
+export async function observations(host, transport) {
+  const watch = host.watch ?? {};
+  const events = [];
+  need([watch.issues, watch.pulls].every(list => list === undefined || (Array.isArray(list) && list.length <= 20)),
+    "Unbounded watch targets");
+  for (const target of watch.issues ?? []) {
+    need(Array.isArray(target.trusted_approvers) && target.trusted_approvers.length &&
+      target.trusted_approvers.every(pin => typeof pin.login === "string" && /^[a-z0-9-]+$/.test(pin.login) &&
+        Number.isSafeInteger(pin.id) && pin.id > 0), "Unverified approvers");
+    const comments = await watchIssue(target, transport);
+    for (const row of comments) {
+      if (!target.trusted_approvers.some(pin =>
+        pin.login === row.user?.login?.toLowerCase() && pin.id === row.user?.id)) continue;
+      need(!row.body.startsWith("/hold") && row.created_at === row.updated_at &&
+        Number.isFinite(Date.parse(row.created_at)) && ["OWNER", "MEMBER", "COLLABORATOR"].includes(row.author_association) &&
+        Number.isSafeInteger(row.id) && row.id > 0 &&
+        await bounded(() => watch.admission(target, row.id)) === true, "Issue admission hold");
+      events.push({ action: "resume", repository: target.repository, number: target.number, comment: row.id });
+    }
+  }
+  for (const target of watch.pulls ?? []) {
+    const action = await watchPull(target, transport);
+    if (action) events.push({ action, repository: target.repository, number: target.number, head: target.head });
+  }
+  return events;
+}
+
+async function permit(row, ctx, operation) {
+  const reply = await observe(ctx, { operation, project: row.project, nonce: randomUUID(),
+    grant_sha256: row.grant_sha256, wave: ctx.wave, change_id: ctx.state?.change ?? null });
+  const fresh = controls(row);
+  need(fresh.wave === ctx.wave && fresh.state?.generation === ctx.state?.generation &&
+    reply.evidence_verified === true, "Stale patrol evidence");
+  readPipeline(row.root, row.project, ctx.host.pipelines);
+}
+
+function live(identity, inspect) {
+  need(identity && sha(identity.start) && Number.isSafeInteger(identity.pid) && identity.pid > 1 &&
+    identity.pid !== process.pid && Number.isSafeInteger(identity.group) && identity.group > 0, "Unknown identity");
+  const current = inspect(identity.pid);
+  if (current === null) return false;
+  need(current?.start === identity.start && current.group === identity.group && current.pid === identity.pid, "PID reuse");
+  return true;
+}
+
+function groupAbsent(group) {
+  if (process.platform === "win32") return true; // Dedicated tree exit also needs host proof below.
+  try { process.kill(-group, 0); }
+  catch (error) { if (error.code === "ESRCH") return true; }
+  return false;
+}
+
+function terminate(identity, tree) {
+  if (tree && process.platform === "win32") {
+    const marker = new Error("terminated");
+    need(cancelWindowsTree({ pid: identity.pid, kill() {} }, marker) === marker, "Tree termination uncertain");
+  } else process.kill(tree ? -identity.pid : identity.pid, "SIGKILL");
+}
+
+async function stop(identity, tree, check, runtime) {
+  const { inspect = processIdentity, kill = terminate, absent = groupAbsent } = runtime;
+  if (tree) need(identity.group === identity.pid, "Shared process group");
+  if (live(identity, inspect)) {
+    await check();
+    if (live(identity, inspect)) kill(identity, tree);
+  }
+  for (let count = 0; count < 25; count++) {
+    if (!live(identity, inspect) && (!tree || absent(identity.group))) return;
+    await wait(100);
+  }
+  throw new Error("Unconfirmed exit");
+}
+
+async function core(child, watch, check) {
+  need(/^[a-f0-9-]{36}$/.test(child.attempt) && path.isAbsolute(child.cwd), "Unknown attempt");
+  const read = async () => {
+    const rows = await bounded(() => watch.terminals(child.attempt));
+    const matches = rows.filter(row => row.labels?.attempt === child.attempt);
+    const row = matches[0];
+    need(matches.length === 1 && row.cwd === child.cwd && row.labels["herdr.space"] && row.id && row.address &&
+      (!child.id || (row.id === child.id && row.address === child.address && row.labels["herdr.space"] === child.space)),
+    "Unknown terminal custody");
+    return row;
+  };
+  const initial = await read();
+  const same = async () => {
+    const row = await read();
+    need(row.id === initial.id && row.address === initial.address &&
+      row.labels["herdr.space"] === initial.labels["herdr.space"], "Terminal drift");
+    return row;
+  };
+  if (initial.state === "live") {
+    await check();
+    need((await same()).state === "live" && await bounded(() => watch.terminateTerminal({ attempt: child.attempt,
+      id: initial.id, address: initial.address, space: initial.labels["herdr.space"] })) === true, "Cleanup failed");
+  }
+  need(["finished", "exited", "failed", "killed"].includes((await same()).state), "Unverified terminal exit");
+}
+
+export async function recover(owner, row, host, check, runtime = {}) {
+  const now = (runtime.clock ?? Date.now)();
+  need(owner.machine === hash(hostname()) && Number.isSafeInteger(owner.progress_at) && owner.progress_at <= now &&
+    Number.isSafeInteger(owner.sequence) && owner.sequence >= 0 && Number.isSafeInteger(owner.deadline) &&
+    owner.deadline <= owner.progress_at + 86430000 && Object.hasOwn(owner, "child"), "Unknown lease");
+  if (live(owner, runtime.inspect ?? processIdentity)) {
+    const proof = hash(JSON.stringify(owner));
+    if (owner.deadline >= now) {
+      delete row.suspect;
+      return "live";
+    }
+    if (row.suspect !== proof) {
+      row.suspect = proof;
+      return "suspect";
+    }
+    await stop(owner, false, check, runtime);
+  }
+  const child = owner.child;
+  if (child !== null) {
+    need(child && !child.pending, "Unknown child custody");
+    if (child.adapter === "codex") await core(child, host.watch, check);
+    else {
+      need(["codex-direct", "codex-app-server"].includes(child.adapter), "Unknown Driver");
+      await stop(child, true, check, runtime);
+      if (process.platform === "win32" && !runtime.absent) {
+        need(await bounded(() => host.watch.treeExited(child)) === true, "Unverified Windows tree exit");
+      }
+    }
+  }
+  delete row.suspect;
+  return "recovered";
+}
+
+function launch(args, root) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { cwd: root, detached: true, windowsHide: true, stdio: "ignore" });
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+function eventLedger(root, grant, events) {
+  const file = path.join(root, "watchdog.events.json");
+  const prior = readPrivateJson(file, 262144);
+  need(prior === undefined || (sha(prior?.grant) && Array.isArray(prior.done) && prior.done.every(sha)),
+    "Invalid observation ledger");
+  const key = event => hash(JSON.stringify(event));
+  const observed = new Set(events.map(key));
+  const done = prior?.grant === grant ? prior.done.filter(id => observed.has(id)) : [];
+  const save = () => put(file, { grant, done }, true);
+  return { fresh: events.filter(event => !done.includes(key(event))), save,
+    acknowledge(event) {
+      done.push(key(event));
+      save();
+    } };
+}
+
+async function projectPass(row, save, runtime) {
+  const { root, project } = row;
+  const ctx = await bind(row);
+  const lock = path.join(root, "runner.lock");
+  const pending = path.join(root, "watchdog.pending.json");
+  const guard = path.join(root, "runner.acquire");
+  const ownerFile = path.join(lock, "owner.json");
+  const ticket = randomUUID();
+  const result = await exclusive(guard, async () => {
+    need(!exists(pending), "Outstanding launch");
+    const now = Date.now();
+    need(row.restarts.every(time => time <= now), "Clock drift");
+    row.restarts = row.restarts.filter(time => now - time < 900000);
+    if (row.restarts.length >= 3) return "backoff";
+    if (ctx.host.watch?.issues?.length || ctx.host.watch?.pulls?.length) await permit(row, ctx, "watchdog-poll");
+    const events = await observations(ctx.host, runtime.transport);
+    const briefs = queued(path.join(row.vault, "projects", project, "briefs", "next"), "");
+    const bus = row.bus && queued(path.join(row.bus, "inbox", "incoming"), ".json");
+    if (exists(lock)) {
+      const identity = verifyPrivateDirectory(lock);
+      const bytes = readBytes(ownerFile, 65536, { ownerOnly: true });
+      const check = async () => {
+        await permit(row, ctx, "watchdog-recover");
+        need(sameNode(identity, verifyPrivateDirectory(lock)) && readBytes(ownerFile, 65536).equals(bytes),
+          "Runner advanced");
+      };
+      const owner = parseRecordJson(bytes);
+      need(owner.project === project && owner.host_sha256 === row.host_sha256 && owner.grant === row.grant_sha256 &&
+        (owner.child === null || (ctx.state && owner.wave === ctx.wave && sha(owner.child.operation) &&
+          Object.hasOwn(ctx.state.effects, owner.child.operation))), "Unbound lease");
+      const state = await recover(owner, row, ctx.host, check, runtime);
+      if (state !== "recovered") return state;
+      await check();
+      unlinkSync(ownerFile);
+      rmdirSync(lock);
+    }
+    const ledger = eventLedger(root, row.grant_sha256, events);
+    if (ctx.host.watch?.pulls || ctx.host.watch?.issues) ledger.save();
+    if (!ctx.state && !briefs && !bus && !ledger.fresh.length) return "idle";
+    if (ledger.fresh.length || bus) need(typeof ctx.host.watch?.lifecycle === "function", "Missing lifecycle binding");
+    await permit(row, ctx, "watchdog-spawn");
+    row.restarts.push(Date.now());
+    row.status = "held";
+    save();
+    put(pending, { ticket, host: row.host_sha256, grant: row.grant_sha256, wave: ctx.wave,
+      events: hash(JSON.stringify(events)), bus: Boolean(bus) });
+    return "ready";
+  });
+  if (result !== "ready") return result;
+  controls(row);
+  await (runtime.launch ?? launch)([runner, "resume", "--records-root", root, "--host-sha256", row.host_sha256,
+    "--grant-sha256", row.grant_sha256, "--ticket", ticket, "--json"], root);
+  return "started";
+}
+
+// Called only after the runner has atomically exchanged its launch ticket for
+// the lease. A qualified host rechecks admission and the bound lane transition.
+export async function reconcileEvents(ctx, ticket) {
+  const { host, grant, root } = ctx;
+  assertDecisionAllowsWave(root, grant.project, Date.now(), ctx.state?.change);
+  readPipeline(root, grant.project, host.pipelines);
+  need(!ctx.stopped && !ctx.exhausted && grantDigest(grant) === ticket.grant &&
+    hash(readBytes(path.join(root, "runner-host.mjs"), 262144, { ownerOnly: true })) === ticket.host,
+  "Patrol authority changed");
+  const events = await observations(host);
+  need(ticket.wave === ctx.wave && hash(JSON.stringify(events)) === ticket.events, "Observation changed");
+  const ledger = eventLedger(root, ticket.grant, events);
+  if (ticket.bus) {
+    need(queued(path.join(host.watch.bus, "inbox", "incoming"), ".json"), "Bus changed");
+    ledger.fresh.push({ action: "intake" });
+  }
+  for (const event of ledger.fresh) {
+    const request = { operation: "watchdog-" + event.action, project: grant.project,
+      nonce: randomUUID(), wave: ctx.wave, grant_sha256: ticket.grant, event_sha256: hash(JSON.stringify(event)) };
+    const reply = await observe(ctx, request);
+    assertDecisionAllowsWave(root, grant.project, Date.now(), ctx.state?.change);
+    need(reply.wiki_write_authority === true && reply.evidence_verified === true &&
+      await host.watch.lifecycle(event, request) === true, "Unverified lifecycle");
+    if (event.action !== "intake") ledger.acknowledge(event);
+  }
+}
+
+export async function patrol(file, runtime = {}) {
+  return transaction(file, false, async (rows, save) => {
+    for (const row of rows) {
+      try { row.status = await projectPass(row, save, runtime); }
+      catch { row.status = "held"; }
+      save();
+    }
+    return summary(rows);
+  });
+}
+
+function summary(rows) {
+  return rows.map(({ project, status }) => ({
+    project: /(?:^sk-|token|password|secret|credential|[a-f0-9]{32})/i.test(project) ?
+      "project-" + hash(project).slice(0, 12) : project, status,
+  }));
+}
+
+export function statusServer(file, address, port = 0) {
+  need(["127.0.0.1", "::1"].includes(address) && Number.isInteger(port) && port >= 0 && port <= 65535,
+    "Loopback only");
+  registryRoot(file);
+  return createServer((request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    if (request.method !== "GET") return response.writeHead(405).end();
+    if (request.url !== "/api/v1/state") return response.writeHead(404).end();
+    try {
+      const body = JSON.stringify(summary(readRegistry(file)));
+      response.writeHead(200, { "Content-Type": "application/json" }).end(body);
+    } catch { response.writeHead(503).end(); }
+  }).listen(port, address);
+}
+
+export function templates() {
+  const command = "NODE WATCHDOG --registry STATE_ROOT/registry.json --once --json";
+  return {
+    instructions: "Replace placeholders with platform-quoted absolute paths. Review installation separately.",
+    systemdUser: { service: "[Service]\nType=oneshot\nExecStart=" + command,
+      timer: "[Timer]\nOnStartupSec=1min\nOnUnitInactiveSec=1min\nUnit=wave-train.service\n[Install]\nWantedBy=timers.target" },
+    cron: "* * * * * " + command,
+    taskScheduler: { trigger: "Repeat every minute as the enrolled user, skip overlapping instances",
+      program: "NODE", arguments: command.slice(5) },
+    herdrOrOrca: "In the qualified Supervisor session schedule one pass per minute under separate authority: " + command,
+  };
+}
+
+export async function watchdog(args) {
+  const string = { type: "string" };
+  const flag = { type: "boolean" };
+  const { values, tokens } = parseArgs({ args, tokens: true, options: {
+    registry: string, enroll: flag, unenroll: flag, once: flag, json: flag, "install-service": flag,
+    project: string, vault: string, "records-root": string, bus: string, "host-sha256": string,
+    "grant-sha256": string, listen: string, port: string,
+  } });
+  need(tokens.length === Object.keys(values).length &&
+    [values.once, values.enroll, values.unenroll, values["install-service"], values.listen].filter(Boolean).length === 1,
+  "Choose one watchdog operation");
+  if (values["install-service"]) return templates();
+  const file = values.registry ?? path.join(process.env.STATE_ROOT, "registry.json");
+  if (values.once) return patrol(file);
+  if (values.listen) {
+    const server = statusServer(file, values.listen, Number(values.port ?? 8787));
+    server.on("error", () => { process.exitCode = 1; });
+    return { listening: values.listen };
+  }
+  return enroll(file, { project: values.project, root: values["records-root"], vault: values.vault,
+    bus: values.bus, host_sha256: values["host-sha256"], grant_sha256: values["grant-sha256"] }, values.unenroll);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === script) {
+  watchdog(process.argv.slice(2)).then(result => console.log(JSON.stringify(result))).catch(() => {
+    console.error("Watchdog held. Verify private bindings, authority, custody and pending updates.");
+    process.exitCode = 1;
+  });
+}

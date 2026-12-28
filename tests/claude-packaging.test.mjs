@@ -36,7 +36,7 @@ const operationsFiles = {
     "scripts/driver-retirement.mjs", "scripts/effort-profiles.mjs", "scripts/evaluate-contribution.mjs", "scripts/feedback-loop.mjs", "scripts/handover-write.mjs", "scripts/harness-usage.mjs", "scripts/herdr-core-launch.mjs",
     "scripts/herdr-windows-run.mjs",
     "scripts/orca-driver-adapter.mjs", "scripts/pipeline-schema.mjs", "scripts/pr-watch-snapshot.mjs", "scripts/record-io.mjs", "scripts/triage-recovery.mjs", "scripts/wave-close.mjs", "scripts/wave-live.mjs", "scripts/wave-recap-proof.mjs",
-      "scripts/wave-train-extensions.mjs", "scripts/wave-train-lifecycle.mjs", "scripts/wave-train-runner-stages.mjs", "scripts/wave-train-runner.mjs", "scripts/wave-train.mjs", "templates/brief-checkpoint.md",
+      "scripts/wave-train-extensions.mjs", "scripts/wave-train-lifecycle.mjs", "scripts/wave-train-pipeline.mjs", "scripts/wave-train-runner-stages.mjs", "scripts/wave-train-runner.mjs", "scripts/wave-train-watchdog.mjs", "scripts/wave-train.mjs", "templates/brief-checkpoint.md",
     "templates/decision-card.md", "templates/hot.md",
   ],
   "wiki-delivery-sync": [
@@ -58,7 +58,7 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.53.0");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.54.0");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));

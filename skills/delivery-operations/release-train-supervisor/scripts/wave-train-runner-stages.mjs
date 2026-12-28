@@ -181,9 +181,18 @@ async function runStep(ctx, original, inputs, signal) {
     if (repair) need(proof.repair_authorized === true, "No repair grant");
     try {
       signal.throwIfAborted();
-      const result = await runtime.invoke({ cwd, promptFile, readOnly: step.readOnly, model: step.model,
+      const track = !step.readOnly && !host.runtime;
+      const child = receipt => {
+        need(receipt, "Missing Driver custody");
+        ctx.progress({ transition: "child", child: { adapter: step.adapter, operation: request.id, ...receipt } });
+      };
+      ctx.progress?.({ transition: "begin", begin: step, ...(track && {
+        child: { adapter: step.adapter, operation: request.id, pending: true },
+      }) });
+      const result = await runtime.invoke({ cwd, ...(track && { custody: child }), promptFile, readOnly: step.readOnly, model: step.model,
         effort: step.effort, schema: step.role, timeout: step.timeout,
         stallTimeoutMs: ctx.pipeline.stall_timeout_ms, signal });
+      ctx.progress?.({ transition: "end", end: step.id, ...(track && { child: null }) });
       if (canceled()) return { canceled: true };
       signal.throwIfAborted();
       need(!result?.hold, "Unqualified runtime");
@@ -197,6 +206,8 @@ async function runStep(ctx, original, inputs, signal) {
       return stepReceipt(step, result);
     } catch (error) {
       if (authorityFailure(error)) throw error;
+      if (!step.readOnly && !host.runtime) throw new Error("Unconfirmed Driver custody", { cause: error });
+      ctx.progress?.({ transition: "end", end: step.id });
       if (!step.readOnly && (signal.aborted || interruptedWrite(error))) {
         throw new Error("Unconfirmed process tree cancellation", { cause: error });
       }

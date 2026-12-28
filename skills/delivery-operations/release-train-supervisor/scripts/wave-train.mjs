@@ -754,7 +754,10 @@ function canonicalEntry(file) {
 if (process.argv[1] && canonicalEntry(process.argv[1]) === canonicalEntry(fileURLToPath(import.meta.url))) {
   try {
     const args = process.argv.slice(2);
-    if (["claim-wave", "close-wave"].includes(args[0])) {
+    if (args[0] === "watchdog") {
+      const { watchdog } = await import("./wave-train-watchdog.mjs");
+      console.log(JSON.stringify(await watchdog(args.slice(1))));
+    } else if (["claim-wave", "close-wave"].includes(args[0])) {
       const { lifecycleCommand } = await import("./wave-close.mjs");
       console.log(JSON.stringify(await lifecycleCommand(args, installedWiki)));
     } else if (args[0] === "--preflight") await printTrainPreflight(args.slice(1));
