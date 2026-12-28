@@ -138,6 +138,14 @@ const macosHotspots = [
   ["review-incremental.test.mjs", "delivery-runtime.test.mjs"],
 ];
 const splitSuites = new Set([...Object.keys(supervisorSplit.fixtureTotalsMs), ...Object.keys(briefsSplit.fixtureTotalsMs)]);
+const splitSixShardSiblings = new Set([...splitSuites].filter(name =>
+  !Object.hasOwn(windowsSixShardSplitSpansMs.blacksmithWindows, name)));
+const unsplitReplay = { hosted: sixShardHosted, windows: sixShardWindows, durations: sixShardDurations };
+const splitReplay = {
+  hosted: windowsSpansMs,
+  windows: blacksmithWindows.spansMs,
+  durations: blacksmithWindowsFileDurations,
+};
 const windowsAnchors = [...splitSuites, lineageSuites[0], lowTouchSuite, "openspec-integration.test.mjs"];
 const hotspotGroups = new Map([
   ["win32/12", [windowsAnchors, wave55Hotspots, wave48WindowsHotspots, lineageSuites, reviewSuites,
@@ -341,7 +349,7 @@ function placeJobs(jobs, bins, separate, together, layout) {
   }
 }
 
-function partitionWindowsJobs(jobs, total, separate, blacksmithWeights) {
+function partitionWindowsJobs(jobs, total, separate, blacksmithWeights, replay) {
   const layout = `win32/${total}`;
   const durations = new Map(jobs.map(({ name, duration }) => [name, duration]));
   const seeds = durations.has(supervisorSuites[1]) ? blacksmithWindowsSeedGroups : unsplitWindowsSeedGroups;
@@ -352,7 +360,7 @@ function partitionWindowsJobs(jobs, total, separate, blacksmithWeights) {
   const seedNames = new Set(seeds.flat());
   const useReplaySeeds = total === 6 && [...seedNames].every(name => durations.has(name));
   if (useReplaySeeds && jobs.length === seedNames.size &&
-      jobs.every(({ name }) => blacksmithWeights.get(name) === sixShardDurations.get(name))) {
+      jobs.every(({ name }) => blacksmithWeights.get(name) === replay.durations.get(name))) {
     return seeds.map(group => group.toSorted());
   }
   const seededShards = useReplaySeeds
@@ -381,11 +389,11 @@ function partitionWindowsJobs(jobs, total, separate, blacksmithWeights) {
 
   function scoreBlacksmithBin({ files }) {
     const hostedExcess = Math.max(...hostedWindowsSixShardCeilings.map((ceiling, wave) => {
-      const weights = replayWeights(files, sixShardHosted, wave, hostedWindowsFileDurations);
+      const weights = replayWeights(files, replay.hosted, wave, hostedWindowsFileDurations);
       return replayExcess(weights, ceiling);
     }));
     const live = blacksmithWindows.runs.map((_, wave) =>
-      replayWeights(files, sixShardWindows, wave, blacksmithWeights));
+      replayWeights(files, replay.windows, wave, blacksmithWeights));
     const liveExcess = Math.max(...live.map((weights, wave) => replayExcess(weights, blacksmithWindowsReplayCeilings[wave])));
     const medians = files.map(name => blacksmithWeights.get(name) ?? estimateShardFileDuration(name, "win32", 6));
     const medianPeakExcess = Math.max(0, twoLanePeak(medians) - 90_000);
@@ -493,7 +501,7 @@ function partitionWindowsJobs(jobs, total, separate, blacksmithWeights) {
   return result.map(bin => bin.files.sort());
 }
 
-function placementDuration(name, platform, total, nativeWeight) {
+function placementDuration(name, platform, total, hostedSpans, nativeWeight) {
   if (platform !== "win32") return nativeWeight;
   if (total === 12) {
     // Budget the slowest fixture worker or observed Blacksmith span, whichever
@@ -504,18 +512,18 @@ function placementDuration(name, platform, total, nativeWeight) {
   if (total !== 6) return nativeWeight;
   // Hosted spans are roughly twice as long. Blend comparable weights for the
   // initial placement, then evaluate the original spans during replay.
-  const weightedSum = sixShardHosted[name]?.reduce((sum, span, i) => sum + (i + 1) * span, 0);
+  const weightedSum = hostedSpans[name]?.reduce((sum, span, i) => sum + (i + 1) * span, 0);
   if (weightedSum === undefined) return nativeWeight;
   const hostedWeight = Math.ceil(weightedSum / 600) * 100;
   return Math.round(0.56 * hostedWeight + 0.9 * nativeWeight);
 }
 
-function mergeBlacksmithWindowsWeights(overrides) {
+function mergeBlacksmithWindowsWeights(defaults, overrides) {
   const entryError = "blacksmithWindowsWeights must be a Map or iterable of [non-empty string, number] entries";
   if (typeof overrides === "string" || typeof overrides?.[Symbol.iterator] !== "function") {
     throw new TypeError(entryError);
   }
-  const weights = new Map(sixShardDurations);
+  const weights = new Map(defaults);
   for (const entry of overrides) {
     if (!Array.isArray(entry) || entry.length !== 2) {
       throw new TypeError(entryError);
@@ -545,12 +553,14 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     throw new TypeError("blacksmithWindowsHotspots must be an array of arrays of strings");
   }
   const layout = `${platform}/${total}`;
+  const usesUnsplitSixShard = layout === "win32/6" && !filenames.some(file => splitSixShardSiblings.has(file));
+  const replay = usesUnsplitSixShard ? unsplitReplay : splitReplay;
   const blacksmithWeights = blacksmithWindowsWeights === undefined
-    ? sixShardDurations
-    : mergeBlacksmithWindowsWeights(blacksmithWindowsWeights);
+    ? replay.durations
+    : mergeBlacksmithWindowsWeights(replay.durations, blacksmithWindowsWeights);
   const jobs = [...filenames].sort().map(name => ({
     name,
-    duration: placementDuration(name, platform, total,
+    duration: placementDuration(name, platform, total, replay.hosted,
       (layout === "win32/6" ? blacksmithWeights.get(name) : undefined) ?? estimateShardFileDuration(name, platform, total)),
   }));
   // Stable sorting breaks equal-duration ties by filename. The least-loaded
@@ -568,7 +578,9 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   jobs.sort((a, b) => priority(b.name) - priority(a.name) || b.duration - a.duration);
   const builtInHotspots = hotspotGroups.get(layout) ?? [];
   const separate = layout === "win32/6" ? [...builtInHotspots, ...blacksmithWindowsHotspots] : builtInHotspots;
-  if (layout === "win32/6" || layout === "win32/8") return partitionWindowsJobs(jobs, total, separate, blacksmithWeights);
+  if (layout === "win32/6" || layout === "win32/8") {
+    return partitionWindowsJobs(jobs, total, separate, blacksmithWeights, replay);
+  }
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const together = colocatedGroups.get(layout) ?? [];
   if (layout === "win32/12" && jobs.length > total && filenames.includes(supervisorSuites[1])) {

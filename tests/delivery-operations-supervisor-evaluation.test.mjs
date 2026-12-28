@@ -11,7 +11,7 @@ import { release as osRelease, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  cloneFixture, commitFixture, date, digest, exampleId, gitIn, loadWiki, markdown, privateFixtureDirectory,
+  cloneFixture, commitFixture, digest, exampleId, gitIn, loadWiki, privateFixtureDirectory,
   read, removeScratch, run, scratch, skills, write,
 } from "./delivery-operations-fixture.mjs";
 import { loadSupervisor } from "./delivery-operations-supervisor-helpers.mjs";

@@ -3,17 +3,15 @@ import fixtureDurations from "./fixture-durations.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
 import shardWeights from "../scripts/shard-weights.json" with { type: "json" };
 import childProcess from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import { retainRecap } from "./delivery-operations-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note,
+  boot, commitFixture, digest, exampleId, exists, gitIn, loadWiki, markdown, note,
   privateFixtureDirectory, read, removeScratch, run, scratch, skills, write,
 } from "./delivery-operations-fixture.mjs";
 import {

@@ -484,6 +484,15 @@ test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights 
   deepEqual(windowsLayout(), baseline);
 });
 
+test("win32/6 uses split weights and replay spans for the live inventory", () => {
+  equal(inventory.length, 84);
+  const shards = partitionTestFiles(inventory, 6, "win32");
+  deepEqual(shards.flat().sort(), inventory);
+  // Reference layout with both historical span overlays removed and live weights supplied.
+  equal(createHash("sha256").update(JSON.stringify(shards)).digest("hex"),
+    "2ae800ce3a0338eb3e03adcdbdaeaf50f4570220d7315f6c9363cdb5e361553b");
+});
+
 // Fingerprints of the ordered assignments after the delivery operations split.
 for (const [platform, total, expected] of [
   ["win32", 6, "ae1d374b4f106674adca00fedbf39e6b0f77183edc2ebc915f58b7c13f2ad13f"],
@@ -877,6 +886,20 @@ for (const file of calibratedSuites) {
     }
   });
 }
+
+test("the seven Supervisor suites register all 149 titles exactly once", () => {
+  equal(supervisorFiles.length, 7);
+  const urls = supervisorFiles.map(file => testUrl(file).href);
+  const stdout = runFixtureCode(`
+    globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };
+    for (const url of ${JSON.stringify(urls)}) await import(url);
+    console.log(JSON.stringify(runner.fixtureNames()));`);
+  const names = JSON.parse(stdout);
+  equal(names.length, 149);
+  equal(new Set(names).size, names.length);
+  equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"),
+    "f57d60a43c75d75e6e1d23aaddc3e41fdac10f64cd794fa8e6432d817c952012");
+});
 
 const balancedFixtureSuites = [...calibratedSuites, lowTouch];
 for (const file of [workflow, incremental, ...balancedFixtureSuites]) {
