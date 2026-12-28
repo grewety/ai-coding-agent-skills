@@ -57,7 +57,7 @@ export function anonymousProposals(reviews, {
     "grok", "minimax", "antigravity", "opencode", "sonnet", "opus", "haiku"];
   const known = alternatives([...distinctive, ...models, "agy", "pi", "kilo", ...clients, ...providers]);
   const attribution = new RegExp(String.raw`\b(?:vendor|provider|reviewer|reviewed by|model|client|configuration)\s*[:=]\s*["'\x60]?(@[\w-]+|(?:${known})(?!\w))`, "i");
-  const email = /(?<![\/\w@.%+-])[a-z0-9._%+-]+@(?!v?\d+\.\d+)(?:[a-z0-9-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)(?![\w-]|\.\w)/i;
+  const email = /(?<![\/\w@.%+-])[a-z0-9._%+-]+@(?!(?:v?\d+\.\d+(?:\.\d+)?(?:[-+][a-z0-9.-]+)?|v\d+\.\d+\.beta)(?![a-z0-9.-]))(?:[a-z0-9-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)(?!\w|\.\w)/i;
   const shortModel = name => text(name) && name.normalize("NFKC").length < 4;
   const embedded = alternatives([...distinctive, ...models.filter(name => !shortModel(name)), ...sessions.filter(uuid), ...digests]);
   const names = alternatives(["agy", ...models.filter(shortModel), ...clients, ...providers]);

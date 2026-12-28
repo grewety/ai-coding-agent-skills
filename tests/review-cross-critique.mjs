@@ -384,7 +384,7 @@ test("projection preserves package pins and rejects email addresses", () => {
   const impact = "lodash@4.17.21 npm@12.2.0 next@15.0.0-canary.1 pkg@v1.2.beta";
   const [clean] = anonymousProposals([{ findings: [{ ...finding, impact }] }]);
   assert.equal(clean.findings[0].impact, impact);
-  for (const impact of ["user@example.org", "user@example.xn--p1ai"]) {
+  for (const impact of ["user@example.org", "user@example.org-reported", "user@1.2.example.com", "user@example.xn--p1ai"]) {
     assert.throws(() => anonymousProposals([{ findings: [{ ...finding, impact }] }]), /identity/);
   }
 });
