@@ -23,6 +23,69 @@ import {
 import { testWaveTrain, testBeforeClaim, testRunnerSettlement } from "./delivery-operations-wave-train.mjs";
 
 fixtureTest("Supervisor worker loads cover every runner case without fallback estimates", async t => {
+  await t.test("patrol distinguishes progress, PID reuse and orphan custody", async () => {
+    const { recover } = await loadSupervisor("wave-train-watchdog");
+    const { hostname } = await import("node:os");
+    const child = { pid: 900002, group: 900002, start: digest("child"), adapter: "codex-direct" };
+    const owner = { machine: digest(hostname()), pid: 900001, group: 900001, start: digest("runner"),
+      sequence: 3, progress_at: 20, deadline: 100, child };
+    const active = new Map([[owner.pid, owner], [child.pid, child]]);
+    const calls = [];
+    let now = 90;
+    const runtime = { clock: () => now, inspect: pid => active.get(pid) ?? null,
+      kill(identity, tree) { calls.push(tree); active.delete(identity.pid); }, absent: () => true };
+    const row = {};
+    const run = () => recover(owner, row, {}, () => {}, runtime);
+    assert.equal(await run(), "live");
+    now = 101;
+    assert.equal(await run(), "suspect");
+    owner.sequence++;
+    assert.equal(await run(), "suspect");
+    assert.deepEqual(calls, []);
+    assert.equal(await run(), "recovered");
+    assert.deepEqual(calls, [false, true]);
+    if (process.platform !== "win32") {
+      let gone = false;
+      assert.equal(await recover(owner, row, {}, () => calls.push("checked"), {
+        ...runtime, absent: () => gone, kill(identity, tree) {
+          assert.equal(identity, child);
+          assert.equal(tree, true);
+          assert.equal(calls.pop(), "checked");
+          gone = true;
+        },
+      }), "recovered");
+      assert.ok(gone);
+    }
+    active.set(child.pid, { ...child, start: digest("reused") });
+    await assert.rejects(run(), /PID reuse/);
+    active.set(child.pid, child);
+    assert.equal(await run(), "recovered");
+    assert.deepEqual(calls, [false, true, true]);
+    owner.child = { adapter: "codex", attempt: "a".repeat(36), cwd: process.cwd(), id: "owned",
+      space: "test", address: "t1" };
+    const terminal = { ...owner.child, state: "live", labels: { attempt: owner.child.attempt, "herdr.space": "test" } };
+    const watch = { terminals: () => [terminal], terminateTerminal: () => false };
+    const cleanup = () => recover(owner, row, { watch }, () => {}, runtime);
+    await assert.rejects(cleanup(), /Cleanup failed/);
+    watch.terminateTerminal = () => { terminal.state = "exited"; return true; };
+    assert.equal(await cleanup(), "recovered");
+  });
+  await t.test("identity lookup treats disappearance and Linux zombies as exited", async () => {
+    const { processIdentity } = await loadSupervisor("agent-adapters");
+    const pid = 2147483647;
+    let probes = 0;
+    const probe = () => {
+      if (++probes > 1) throw Object.assign(new Error("gone"), { code: "ESRCH" });
+    };
+    assert.equal(processIdentity(pid, { probe }), null);
+    if (process.platform === "linux") {
+      const stat = state => pid + " (worker) " + state + " 1 77 " + "0 ".repeat(18);
+      const lookup = read => processIdentity(pid, { probe() {}, read });
+      assert.equal(lookup(() => stat("Z")), null);
+      assert.equal(lookup(() => stat("S")).group, 77);
+      assert.throws(() => lookup(() => { throw new Error("denied"); }), /denied/);
+    } else assert.equal(probes, 2);
+  });
   const { cancelWindowsTree } = await loadSupervisor("agent-adapters");
   for (const [outcome, exited] of [["ESRCH", true], ["live", false], ["EPERM", false]]) {
     await t.test("failed Windows taskkill with " + outcome + " probe", () => {

@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.53.0, wiki sync
-  is 1.42.0, and Supervisor is 1.31.19. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.54.0, wiki sync
+  is 1.42.0, and Supervisor is 1.31.20. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1322,3 +1322,7 @@ Supervisor can summarize selected local Claude, Codex, AgY and Pi logs in a priv
 ## Supervisor snapshot classification
 
 - The Supervisor owns the read-only PR snapshot. Active exact-head checks can keep a snapshot running while an aggregate has yet to appear. Require terminal Actions runs and jobs before classifying a runner outage. When stopped jobs need outage verification, reconcile stale active rollup entries by exact terminal job URL. A single failed or zero-step cancelled job named exactly `verify` requires verified runner-acquisition evidence from a sibling in the same run. Fetch runner annotations only after ruling out unresolved threads and other active work. Require every terminal failure to be accounted for before offering rerun advice. Retain running details while work remains active and measured CI step failures when outage evidence is incomplete. Reject ambiguous required check names before classification. Keep GitHub and status-page transports injectable, treat external text as display data, and require separate authority for recovery actions.
+
+## Watchdog and pipeline previews
+
+Follow [private patrol and pipeline prompts](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#private-patrol) and [host custody](../skills/delivery-operations/release-train-supervisor/references/handover.md#watchdog-custody). Set STATE_ROOT for authorized automatic enrollment. Keep registry.json outside Git. Use a single --once pass for patrol. Service generation grants no installation or launch authority. Reconcile uncertain Drivers before replacement. Restart backoff blocks launches while custody checks continue. After final or failed settlement, patrol can repair the signed close receipt and release a dead runner’s lease without starting another wave. Preview pipeline.json edits and rollback while idle, then bind explicit apply to the preview and obtain independent pipeline approval.

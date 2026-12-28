@@ -491,3 +491,43 @@ export async function main(args, transport, { stdout, stderr, waitForRetry } = p
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   process.exitCode = await main(process.argv.slice(2));
 }
+
+// Observe terminal PR states separately. Never turn a closed PR into a clean
+// integration snapshot, or infer admission from the text of an issue comment.
+export async function watchPull(target, transport = liveTransport()) {
+  const { repository, number, head } = target;
+  const args = ["--repo", repository, "--pr", String(number), "--merge-authority", "external"];
+  parseArgs(args);
+  const read = async () => {
+    const row = await transport.gh(["api", "--hostname", "github.com", "--method", "GET",
+      "repos/" + repository + "/pulls/" + number]);
+    requireEvidence(row.number === number && row.base?.repo?.full_name === repository &&
+      row.head?.sha === head && /^[a-f0-9]{40}$/.test(head) && typeof row.merged === "boolean" &&
+      ["open", "closed"].includes(row.state) && (!row.merged || row.state === "closed"), "PR binding drift");
+    return row.state === "open" ? "open" : row.merged ? "ship" : "park";
+  };
+  const state = await read();
+  if (state !== "open") {
+    requireEvidence(await read() === state, "PR changed");
+    return state;
+  }
+  const result = await snapshot(args, transport);
+  requireEvidence(result.head === head, "PR changed");
+  return result.reviewDecision === "CHANGES_REQUESTED" || ["DIRTY", "BEHIND"].includes(result.mergeStateStatus) ||
+    ["AIKIDO_THREAD", "REAL_CI_FAILURE"].includes(result.state) ? "resume" : null;
+}
+
+export async function watchIssue(target, transport = liveTransport()) {
+  const { repository, number } = target;
+  parseArgs(["--repo", repository, "--pr", String(number)]);
+  const get = suffix => transport.gh(["api", "--hostname", "github.com", "--method", "GET",
+    "repos/" + repository + "/issues/" + number + suffix]);
+  const issue = await get("");
+  requireEvidence(issue.number === number && !issue.pull_request && issue.state === "open" &&
+    Number.isSafeInteger(issue.comments) && issue.comments <= 100, "Incomplete issue");
+  const rows = inventory(await get("/comments?per_page=100"), issue.comments, 100);
+  const current = await get("");
+  requireEvidence(current.updated_at === issue.updated_at && current.comments === issue.comments &&
+    current.state === issue.state, "Issue changed");
+  return rows.filter(row => typeof row.body === "string" && /^\/(wave-admit|hold)\b/.test(row.body.trimStart()));
+}

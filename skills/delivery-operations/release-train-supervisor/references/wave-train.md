@@ -801,3 +801,30 @@ For `merge_authority: external`, bypass Refinery. An explicit `refinery acquire 
 After [fork submission checks](driver-safeguards.md#fork-submission), call `handoffContribution` in `scripts/wave-train.mjs` with the verified project, resolved branch, changeId, head, passing gateHead, accepted reviewHead and fresh external snapshot. Supply authorized moveBrief and retireTimers adapters. The writer moves Now → Contributed and returns the persisted frontmatter. Only then retire that Driver's timers. A failed readback or uncertain timer settlement requires reconciliation. Active monitoring and lease custody remain separate.
 
 Check the UTC `observedAt` timestamp on the external snapshot. The default window is 15 minutes. Missing, invalid, future or stale timestamps block handoff. Accept `CLEAN` or `RUNNING` with an explicit maintainer wait or evidence of active or pending checks. Failed required checks block both states. Do not poll until CLEAN. Resume Contributed → Now after requested changes, rebase or failed required checks on the submitted SHA. Reverify before resubmission. Use Parked for closed unmerged or superseded PRs. Ship only after verified upstream integration, immutable receipt and external-store archive. Stop if a rewritten merge breaks custody.
+
+## Private patrol
+
+Use the installed Supervisor scripts with an existing qualified [host](handover.md#watchdog-custody). Prepare a canonical owner-private STATE_ROOT directory outside Git (0700 on POSIX). Keep all ancestors free of symlinks. Pin the approved host bytes and native validated grant digest independently. Never derive approval during a patrol.
+
+```sh
+node wave-train-watchdog.mjs --registry "$STATE_ROOT/registry.json" --enroll --project alpha --records-root "$RECORDS_ROOT" --vault "$VAULT" --host-sha256 "$HOST_PIN" --grant-sha256 "$GRANT_PIN"
+node wave-train-watchdog.mjs --registry "$STATE_ROOT/registry.json" --once --json
+node wave-train-watchdog.mjs --install-service
+node wave-train-watchdog.mjs --registry "$STATE_ROOT/registry.json" --unenroll --project alpha --records-root "$RECORDS_ROOT"
+```
+
+Include `--bus "$BUS_ROOT"` for a bound Target-Hosted Bus. Authorized runner start or resume automatically enrolls the host. Pass --registry or set STATE_ROOT. Otherwise the private records root serves as the project state root. Explicitly re-enroll changed pins. Unenroll before rebinding roots. The service option only prints templates for user systemd, cron, Task Scheduler and Herdr or Orca. Review service installation, external polling and launch authority separately. For local observation run a separate process with --registry and `--listen 127.0.0.1 --port 8787` or ::1. Only GET /api/v1/state returns project keys and status.
+
+Patrol checks projects/PROJECT/briefs/next, optional inbox/incoming JSON, active waves and configured GitHub targets. Verify live custody, grant ceilings, expiry, wave-train.pause, the grant pause file and Decision Cards before recovery and launch. Unknown evidence holds. Three starts within fifteen minutes block further restarts. A live overdue runner must have unchanged progress on a second pass. Verify the exact orphan's exit even when the runner is already gone. Treat pending launches, interrupted update guards and missing receipts as reconciliation work. Never clear a guard or reservation until all owners and effects have been accounted for.
+
+## Pipeline prompts
+
+Use `node wave-train-pipeline.mjs --records-root "$RECORDS_ROOT" --prompt 'remove extra_review' --json` on a private pipeline.json (0600). Supply exactly one case-sensitive instruction.
+
+- `add STAGE STEP_JSON` appends one complete single-line step object. For example, `add preflight {"id":"format","role":"gate","adapter":"shell","timeout":60000,"readOnly":true,"depends_on":[]}` requires a qualified host binding.
+- `remove ID` removes a redundant review only. Required roles and dependencies must remain valid.
+- `move ID before OTHER_ID` reorders siblings in one stage or parallel group. Parallel order never overrides dependencies.
+
+The compiler fixes preflight, implement, verify_and_review, fix, integrate, recap and relay. Post-ship deploy requires separately approved schema and authority. Review both graphs, exact replacement bytes and the spend delta privately. Repeat the same request with --apply PREVIEW_SHA256 and add --confirm for expansion. Confirmation grants no write, deployment or spending rights. Approve the new pipeline_sha256 independently before use.
+
+For rollback replace --prompt with --rollback SNAPSHOT_SHA256 from the successful apply. Review and repeat with the new --apply digest and any required --confirm. Keep pipeline.history private. Both operations require an idle project. A lease, active checkpoint or concurrent acquisition blocks publication. Resolve conflicts and preview again. Revocation stays immediate.

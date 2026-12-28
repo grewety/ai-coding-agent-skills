@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promis
 import { syncBuiltinESMExports } from "node:module";
 import { generateKeyPairSync, sign } from "node:crypto";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test, testChildEnvironment } from "./test-shards.mjs";
 import {
@@ -1119,6 +1120,23 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
   });
 }
 
+function runnerOwner(root) {
+  return JSON.parse(fs.readFileSync(path.join(root, "runner.lock", "owner.json"), "utf8"));
+}
+
+// A separate patrol process can inspect the runner's real PID without tripping
+// the self-termination guard. Advance only the watchdog clock.
+function assertLive(owner, elapsed) {
+  const watchdog = new URL("release-train-supervisor/scripts/wave-train-watchdog.mjs", skills);
+  const program = [
+    "import { recover } from " + JSON.stringify(watchdog.href) + ";",
+    "const owner = JSON.parse(process.argv[2]);",
+    "const runtime = {clock: () => owner.progress_at + " + elapsed + ", kill() { throw Error('kill'); }};",
+    "console.log(await recover(owner, {}, {}, () => {}, runtime));",
+  ];
+  assert.equal(run(process.execPath, ["--input-type=module", "-e", program.join("\n"), process.execPath, JSON.stringify(owner)]), "live");
+}
+
 function runnerTools(loadWiki) {
   const loadTrain = () => import(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
 
@@ -1271,10 +1289,10 @@ function runnerTools(loadWiki) {
     // Reuse this test's private root for its first scenario. Only multi-ledger
     // cases need another scratch directory and Windows ACL setup.
     let first = true;
-    async function scenario(label, graph = pipeline) {
+    async function scenario(label, graph = pipeline, maxWaves = 1) {
       const directory = first ? root : privateFixtureDirectory(await scratch(t));
       first = false;
-      const selected = { ...grant, max_waves: 1, grant_id: label, expires_at_ms: Date.now() + 18000000 };
+      const selected = { ...grant, max_waves: maxWaves, grant_id: label, expires_at_ms: Date.now() + 18000000 };
       await write(directory, "grant.json", JSON.stringify(selected));
       await write(directory, "pipeline.json", JSON.stringify(graph));
       progress.wave = 1;
@@ -1317,6 +1335,24 @@ export function testRunnerExit() {
       assert.deepEqual(result, { stalled: true, neverStarted: true });
     });
     const vault = await scratch(t);
+    await t.test("direct spawn publishes process identity before input and app-server refuses unknown custody", async () => {
+      const { processIdentity } = await load("agent-adapters");
+      let receipt;
+      await execute(process.execPath, ["-e", "process.stdin.resume()"], { cwd: vault, input: "synthetic",
+        timeout: 10000, onSpawn(identity) {
+          receipt = identity;
+          assert.equal(identity.group, identity.pid);
+          assert.deepEqual(processIdentity(identity.pid), identity);
+        } });
+      assert.match(receipt.start, /^[0-9a-f]{64}$/);
+      const turn = () => assert.fail("Unverified turn");
+      const app = adapter("codex-app-server", { qualified: true, readOnly: false, turn });
+      const invoke = () => app.invoke({ cwd: vault, schema: "driver", readOnly: false, timeout: 5000,
+        custody: () => assert.fail("Unverified receipt") });
+      await assert.rejects(invoke(), /custody/);
+      turn.custody = () => processIdentity(process.pid);
+      await assert.rejects(invoke(), /custody/);
+    });
     const run = (input, code) => execute(process.execPath, ["-e", "process.exit(" + code + ")"],
       { cwd: vault, input, timeout: 5000 });
     const inputs = ["", "x".repeat(65536)];
@@ -1332,7 +1368,7 @@ export function testRunnerExit() {
 export function testRunnerPipeline() {
   const { load, runnerFixture } = runnerTools(loadWiki);
   test("runner: pipeline schema compiles and previews dry-run status", async t => {
-    const { pipeline, root, grant, save } = await runnerFixture(t);
+    const { pipeline, root, grant, save, scenario, live } = await runnerFixture(t);
     const { compilePipeline } = await load("pipeline-schema");
     assert.deepEqual(compilePipeline(pipeline), pipeline);
     for (const [edit, reason] of [[{ readOnly: false }, /Invalid pipeline/],
@@ -1364,6 +1400,304 @@ export function testRunnerPipeline() {
     assert.equal(preview("dry-run").pipeline_sha256, digest(JSON.stringify(pipeline) + "\n"));
     assert.equal(preview("status").stage, "idle");
     assert.deepEqual((await readdir(root)).sort(), ["grant.json", "pipeline.json"]);
+    await t.test("pipeline publication binds preview, authority, guard and exact rollback bytes", async () => {
+      const { configure } = await load("wave-train-pipeline");
+      const file = path.join(root, "pipeline.json");
+      const original = fs.readFileSync(file);
+      const edit = prompt => configure(root, { prompt });
+      for (const prompt of ["post-ship deploy", "add deploy {}", "remove lint", "remove second and lint",
+        "remove primary", "add preflight " + JSON.stringify({ ...pipeline.stages[0].steps[0], id: "x", depends_on: ["x"] })]) {
+        assert.throws(() => edit(prompt));
+      }
+      assert.equal(edit("move e2e before second").after.stages[2].steps[0].parallel[1].id, "e2e");
+      assert.equal(edit("remove second").after.stages[2].steps[0].parallel.length, 2);
+      const prompt = "add preflight " + JSON.stringify({ ...pipeline.stages[0].steps[0], id: "format" });
+      const preview = edit(prompt);
+      assert.deepEqual(edit(prompt), preview);
+      assert.equal(preview.authority.confirmation_required, true);
+      const options = { prompt, apply: preview.preview_sha256 };
+      assert.throws(() => configure(root, options), /confirmation/);
+      options.confirm = true;
+      assert.throws(() => configure(root, options, () => { throw new Error("fault"); }), /fault/);
+      assert.deepEqual(fs.readFileSync(file), original);
+      const contend = () => assert.throws(() => fs.mkdirSync(path.join(root, "runner.acquire")), /EEXIST/);
+      configure(root, options, contend);
+      const rollback = { rollback: preview.snapshot };
+      rollback.apply = configure(root, rollback).preview_sha256;
+      for (const name of ["runner.lock", "bounded-wave-1"]) {
+        const directory = path.join(root, name);
+        await mkdir(directory, { mode: 0o700 });
+        if (name !== "runner.lock") save(name + "/state.json", { stage: "IMPLEMENT" });
+        for (const request of [options, rollback]) assert.throws(() => configure(root, request), /Conflict/);
+        await removeScratch(directory);
+      }
+      configure(root, rollback, contend);
+      assert.deepEqual(fs.readFileSync(file), original);
+      const removal = edit("remove second");
+      configure(root, { prompt: "remove second", apply: removal.preview_sha256 });
+      const reverse = { rollback: removal.snapshot };
+      reverse.apply = configure(root, reverse).preview_sha256;
+      assert.throws(() => configure(root, reverse), /confirmation/);
+      configure(root, { ...reverse, confirm: true });
+      assert.deepEqual(fs.readFileSync(file), original);
+      fs.appendFileSync(file, " ");
+      assert.throws(() => configure(root, options), /Conflict/);
+      assert.equal(fs.readFileSync(file, "utf8"), original + " ");
+      save("pipeline.json", pipeline);
+    });
+    await t.test("add, remove, add and rollback reuse the same verified history edge", async () => {
+      const { configure } = await load("wave-train-pipeline");
+      const apply = options => {
+        const preview = configure(root, options);
+        configure(root, { ...options, apply: preview.preview_sha256, confirm: true });
+        return preview.snapshot;
+      };
+      const extra = { ...pipeline.stages[2].steps[0].parallel[1], id: "extra" };
+      const add = { prompt: "add verify_and_review " + JSON.stringify(extra) };
+      apply(add);
+      apply({ prompt: "remove extra" });
+      const snapshot = apply(add);
+      apply({ rollback: snapshot });
+      assert.equal(digest(await read(root, "pipeline.json")), snapshot);
+    });
+    await t.test("slow CLAIM and post-CI merge actions retain their own live deadlines", async () => {
+      const { directory, site, runSite, folder, readState } = await scenario("operator", {
+        ...pipeline, stall_timeout_ms: 10, integration_timeout_ms: 10000,
+      });
+      site.inspect = () => ({ intake: "local", merge_authority: "operator", scope: digest("scope") });
+      const seen = [];
+      site.observe = request => {
+        if (request.operation === "claim-wave" && "receipt_sha256" in request && !seen.length) {
+          const owner = runnerOwner(directory);
+          assert.equal(owner.stage, "CLAIM");
+          assert.ok(owner.active["lifecycle:claim-wave"]);
+          assertLive(owner, 110000);
+          seen.push("claim");
+        }
+        return live(request);
+      };
+      const action = site.action;
+      site.action = request => {
+        if (request.name.endsWith("-refinery")) return { claim: "fixture" };
+        if (request.name.endsWith("-protected-merge")) {
+          const owner = runnerOwner(directory);
+          assert.equal(owner.stage, "INTEGRATE");
+          assert.ok(owner.active["host:" + request.name] > owner.ci_until + 30000);
+          assertLive(owner, 110000);
+          seen.push("merge");
+          throw new Error("Stop after merge probe");
+        }
+        return action(request);
+      };
+      site.faultPoint = (when, name) => {
+        if (when === "before" && name.endsWith("-merge-check")) throw new Error("Interrupt admission");
+      };
+      await assert.rejects(runSite(), /Interrupt admission/);
+      const state = await readState();
+      state.integrationDeadline = Date.now() - 60000;
+      await write(folder, "state.json", JSON.stringify(state));
+      site.reconcile = () => ({ status: "verified", output: {
+        merge_ready: true, record: { checklist: [{ proof: { head: state.head } }] },
+      } });
+      await assert.rejects(runSite(), /Stop after merge probe/);
+      assert.deepEqual(seen, ["claim", "merge"]);
+    });
+    await t.test("Core attempt precedes launch and uncertain Driver custody survives the stage", async () => {
+      const { directory, site, runSite, readState } = await scenario("core", { ...pipeline, stall_timeout_ms: 20 });
+      delete site.runtime;
+      const { default: processes } = await import("node:child_process");
+      const spawn = processes.spawn;
+      let terminal, stage, attempt, sent;
+      site.checkpoint = state => {
+        if (!stage && state.stage === "CLAIM") stage = runnerOwner(directory);
+      };
+      site.bind = ({ step }) => ({
+        qualified: true, isolated: true, readOnly: step.readOnly, file: process.execPath, argv: ["-e", ""],
+        send() {
+          sent = runnerOwner(directory);
+          terminal.state = "finished";
+          throw new Error("Driver timeout");
+        },
+      });
+      processes.spawn = (file, args, options) => {
+        if (args[1] === "--runner-attempt") {
+          attempt = runnerOwner(directory);
+          terminal = { address: "t2", id: "owned", state: "live", cwd: site.vault,
+            labels: { attempt: args[2], "herdr.space": "alpha" } };
+          args = ["-e", "console.log(process.argv[1])", JSON.stringify({ ...terminal, space: "alpha", attempt: args[2] })];
+        } else if (args[0] === "ls") {
+          args = ["-e", "console.log(process.argv[1])", JSON.stringify([terminal])];
+        }
+        return spawn(file, args, options);
+      };
+      syncBuiltinESMExports();
+      try { await assert.rejects(runSite(), /Unconfirmed Driver custody/); }
+      finally {
+        processes.spawn = spawn;
+        syncBuiltinESMExports();
+      }
+      assert.equal(stage.transition, "stage");
+      assert.ok(stage.deadline >= stage.progress_at + 180000);
+      assert.equal(stage.child, null);
+      assert.deepEqual(stage.active, {});
+      assert.ok(stage.sequence < attempt.sequence && attempt.sequence < sent.sequence);
+      assert.equal(attempt.child.attempt, terminal.labels.attempt);
+      assert.equal(attempt.child.id, undefined);
+      assert.equal(sent.child.id, terminal.id);
+      assert.equal(sent.child.address, terminal.address);
+      assert.ok(sent.active.driver);
+      assertLive(stage, 170000);
+      assertLive(attempt, 1000);
+      assertLive(sent, 3000);
+      const { recover } = await load("wave-train-watchdog");
+      let status = "live";
+      const watch = {
+        terminals(uuid) {
+          assert.equal(uuid, attempt.child.attempt);
+          return [{ ...terminal, state: status }];
+        },
+        terminateTerminal(target) {
+          assert.deepEqual(target, { attempt: attempt.child.attempt, id: terminal.id,
+            address: terminal.address, space: "alpha" });
+          status = "killed";
+          return true;
+        },
+      };
+      const dead = { ...attempt, pid: 900001 };
+      assert.equal(await recover(dead, {}, { watch }, () => {}, { inspect: () => null }), "recovered");
+      assert.equal(status, "killed");
+      assert.equal((await readState()).hold, "Unconfirmed Driver custody");
+      assert.deepEqual(runnerOwner(directory).child, sent.child);
+    });
+    async function settlementCrash(label, maxWaves) {
+      const { enroll, patrol } = await load("wave-train-watchdog");
+      const { configure } = await load("wave-train-pipeline");
+      const { runTrain } = await load("wave-train-runner");
+      const { directory, site, readState } = await scenario(label, pipeline, maxWaves);
+      const next = path.join(site.vault, "projects", site.project, "briefs", "next");
+      await mkdir(next, { recursive: true });
+      assert.deepEqual(await readdir(next), []);
+      const registry = path.join(directory, "registry.json");
+      const module = "export default { ..." + JSON.stringify(site) + ", observe: request => ({ ..." +
+        JSON.stringify(live({})) + ", ...request, observed_at: Date.now() }) }";
+      await writeFile(path.join(directory, "runner-host.mjs"), module, { mode: 0o600 });
+      const pin = digest(module);
+      await enroll(registry, { project: site.project, root: directory, vault: site.vault,
+        grant_sha256: site.grant, host_sha256: pin });
+      let owner;
+      site.faultPoint = (when, name) => {
+        if (when === "after" && name === "close-wave") {
+          owner = runnerOwner(directory);
+          throw new Error("Lost close response");
+        }
+      };
+      await assert.rejects(runTrain(directory, site, undefined, pin), /Lost close response/);
+      assert.equal((await readState()).stage, "SETTLE");
+      const lock = path.join(directory, "runner.lock");
+      await mkdir(lock, { mode: 0o700 });
+      await writeFile(path.join(lock, "owner.json"), JSON.stringify({ ...owner, pid: 900001 }), { mode: 0o600 });
+      let launches = 0;
+      const pass = inspect => patrol(registry, { inspect, launch: () => launches++ });
+      assert.equal((await pass(pid => ({ ...owner, pid })))[0].status, "live");
+      assert.equal((await readState()).stage, "SETTLE");
+      assert.equal((await pass(() => null))[0].status, maxWaves === 1 ? "held" : "idle");
+      assert.equal(launches, 0);
+      assert.equal(await exists(lock), false);
+      assert.equal((await readState()).stage, "LOOP");
+      fs.chmodSync(path.join(directory, "pipeline.json"), 0o600);
+      const prompt = "remove second";
+      configure(directory, { prompt, apply: configure(directory, { prompt }).preview_sha256 });
+    }
+    await t.test("patrol repairs a final settlement crash and releases pipeline edits", () => settlementCrash("final", 1));
+    await t.test("patrol repairs a non-final settlement crash with an empty queue", () => settlementCrash("idle", 2));
+    await t.test("private patrol pins approvals, checks stops and serializes restarts", async () => {
+      const { enroll, patrol, statusServer } = await load("wave-train-watchdog");
+      const { host, live, vault, root: directory, save: writeJson, grant: selected } = await runnerFixture(t);
+      const { createDecisionCard } = await load("decision-gate-bridge");
+      const { decisionInput } = await import("./delivery-operations-supervisor-helpers.mjs");
+      const next = path.join(vault, "projects", "alpha", "briefs", "next");
+      await mkdir(next, { recursive: true });
+      await writeFile(path.join(next, "fixture.md"), "synthetic");
+      const registry = path.join(root, "registry.json");
+      const wiki = path.join(directory, "fixture-wiki.mjs");
+      await writeFile(wiki, 'console.log(JSON.stringify({ok:true,project:"alpha",recommendation:{mode:"empty",briefs:[]}}))');
+      const module = "export default { ..." + JSON.stringify({ ...host, wiki }) + ", empty: () => true, observe: request => ({ ..." +
+        JSON.stringify(live({})) + ", ...request, observed_at: Date.now() }) }";
+      const file = path.join(directory, "runner-host.mjs");
+      await writeFile(file, module, { mode: 0o600 });
+      writeJson("grant.json", selected);
+      writeJson("pipeline.json", pipeline);
+      const binding = { project: "alpha", root: directory, vault, host_sha256: digest(module), grant_sha256: host.grant };
+      const start = [runner, "start", "--registry", registry, "--records-root", directory,
+        "--host-sha256", binding.host_sha256, "--json"];
+      assert.deepEqual(JSON.parse(run(process.execPath, start)), { reason: "empty" });
+      assert.equal(JSON.parse(await read(root, "registry.json"))[0].grant_sha256, host.grant);
+      await enroll(registry, binding);
+      const launches = [];
+      const pass = async () => (await patrol(registry, { launch: args => launches.push(args) }))[0].status;
+      writeJson("wave-train.pause", {});
+      assert.equal(await pass(), "held");
+      await rm(path.join(directory, "wave-train.pause"));
+      await writeFile(file, module + " ");
+      assert.equal(await pass(), "held");
+      await writeFile(file, module);
+      writeJson("grant.json", { ...selected, max_waves: 1 });
+      assert.equal(await pass(), "held");
+      writeJson("grant.json", selected);
+      assert.equal(launches.length, 0);
+      for (let count = 0; count < 3; count++) {
+        assert.equal(await pass(), "started");
+        assert.ok(launches[count].includes(binding.host_sha256));
+        if (!count) {
+          assert.equal(await pass(), "held");
+          assert.deepEqual(JSON.parse(run(process.execPath, launches[count])), { reason: "empty" });
+        } else await rm(path.join(directory, "watchdog.pending.json"));
+      }
+      assert.equal(await pass(), "backoff");
+      const { runTrain } = await load("wave-train-runner");
+      let owner, operation;
+      await assert.rejects(runTrain(directory, { ...host, faultPoint(when, name, id) {
+        if (when === "before" && name === "round-1-driver-invoke") {
+          owner = runnerOwner(directory);
+          operation = id;
+          throw new Error("Third launch");
+        }
+      } }, undefined, binding.host_sha256), /Third launch/);
+      const child = { pid: 900002, group: 900002, start: digest("driver"), adapter: "codex-direct", operation };
+      Object.assign(owner, { pid: 900001, child });
+      const lock = path.join(directory, "runner.lock");
+      await mkdir(lock, { mode: 0o700 });
+      writeJson("runner.lock/owner.json", owner);
+      const active = new Map([[owner.pid, owner], [child.pid, child]]);
+      const inspect = pid => active.get(pid) ?? null;
+      const kills = [];
+      let clock = owner.progress_at;
+      const inspectPass = async () => (await patrol(registry, {
+        inspect, clock: () => clock, absent: () => !active.has(child.pid),
+        kill(identity, tree) { active.delete(identity.pid); kills.push(tree); },
+        launch: args => launches.push(args),
+      }))[0].status;
+      assert.equal(await inspectPass(), "live");
+      clock = owner.deadline + 1;
+      assert.equal(await inspectPass(), "suspect");
+      assert.equal(await inspectPass(), "backoff");
+      assert.deepEqual(kills, [false, true]);
+      assert.equal(await exists(lock), false);
+      createDecisionCard({ recordsRoot: directory, project: "alpha", clock: Date.now }, decisionInput());
+      assert.equal(await pass(), "held");
+      assert.equal(launches.length, 3);
+      assert.throws(() => statusServer(registry, "0.0.0.0"), /Loopback/);
+      const server = statusServer(registry, "127.0.0.1");
+      try {
+        await new Promise(resolve => server.once("listening", resolve));
+        const url = "http://127.0.0.1:" + server.address().port + "/api/v1/state";
+        assert.deepEqual(await (await fetch(url)).json(), [{ project: "alpha", status: "held" }]);
+        assert.equal((await fetch(url, { method: "POST" })).status, 405);
+        assert.equal((await fetch(url + "?token=private")).status, 404);
+      } finally { server.close(); }
+      await enroll(registry, binding, true);
+      assert.deepEqual(await patrol(registry), []);
+    });
   });
 }
 
@@ -1517,7 +1851,6 @@ export function testRunnerCancellation() {
     ].join("\n");
     const slow = adapter("shell", { ...gate, argv: ["-e", program, marker] });
     const waiting = slow.invoke({ ...requestGate, signal: controller.signal, timeout: 15000 });
-    const { setTimeout: delay } = await import("node:timers/promises");
     for (let i = 0; i < 250 && !fs.existsSync(marker); i++) await delay(20);
     const pids = JSON.parse(await readFile(marker, "utf8"));
     controller.abort();
@@ -1636,9 +1969,15 @@ export function testTrustedAdmission() {
 
 export function testBeforeClaim(groups) {
   const { runnerFixture } = runnerTools(loadWiki);
-  runnerCases("before claim", groups, async (t, mode) => {
+  runnerCases("before claim", groups, async function runCase(t, mode) {
+    if (mode === "rollback") {
+      await t.test("lock acquisition times out before updates", child => runCase(child, "unavailable"));
+      await t.test("stalled lock release stops the wave after claim", child => runCase(child, "release"));
+      await t.test("apply timeout restores the baseline under the lock", child => runCase(child, "timeout"));
+      await t.test("individually bounded steps can exceed one lock timeout", child => runCase(child, "cumulative"));
+    }
     const { scenario, pipeline, live, incoming, vault } = await runnerFixture(t);
-    const { site, runSite, readState, folder } = await scenario("update-" + mode, { ...pipeline, update_policy: "auto" });
+    const { directory, site, runSite, readState, folder } = await scenario("update-" + mode, { ...pipeline, update_policy: "auto" });
     site.hubBus = vault;
     site.incoming = incoming;
     const notice = { schema_version: 1, version: "2.0.0", git_sha: "a".repeat(40),
@@ -1650,15 +1989,44 @@ export function testBeforeClaim(groups) {
     await mkdir(path.join(vault, "broadcast"), { mode: 0o700 });
     if (mode !== "offline") await write(vault, "broadcast/release.json",
       JSON.stringify(mode === "malformed" ? { ...notice, command: "untrusted" } : notice));
-    site.observe = req => ({ ...live(req), hubBus: vault, update_authorized: true });
+    let applyOwner, applySignal, betweenOwner, lockSignal, started, claimElapsed;
+    const restoration = [];
+    if (mode === "timeout") {
+      site.claimLockTimeoutMs = 1500;
+      site.updateTimeoutMs = 400;
+    }
+    if (mode === "cumulative") {
+      site.claimLockTimeoutMs = site.updateTimeoutMs = 1200;
+    }
+    site.observe = req => {
+      if (req.operation === "framework-update") betweenOwner = runnerOwner(directory);
+      return { ...live(req), hubBus: vault, update_authorized: true };
+    };
     let locked = false, checks = 0, cards = 0;
     const events = [];
-    site.faultPoint = (when, name) => { if (when === "before" && name === "claim-wave") events.push("claim"); };
-    site.withClaimLock = async (root, run) => {
+    site.faultPoint = (when, name) => {
+      if (when === "before" && name === "claim-wave") {
+        claimElapsed = performance.now() - started;
+        if (mode === "cumulative") {
+          assert.equal(locked, true);
+          assert.equal(runnerOwner(directory).active["host:withClaimLock"], undefined);
+        }
+        events.push("claim");
+      }
+    };
+    site.withClaimLock = async (root, run, signal) => {
+      lockSignal = signal;
+      if (mode === "unavailable") await delay(2500, undefined, { signal });
+      started = performance.now();
+      if (mode === "cumulative") await delay(150, undefined, { signal });
       assert.equal(root, vault);
       locked = true;
       try { await run("exclusive"); }
       finally { locked = false; }
+      if (mode === "release") {
+        events.push("release");
+        return new Promise(() => {});
+      }
     };
     const action = site.action;
     site.action = req => {
@@ -1674,14 +2042,54 @@ export function testBeforeClaim(groups) {
         return { authorized: true, verified: true, clean: mode !== "dirty", siblingLock: mode === "locked",
           waveMutation: mode === "race" && checks === 2, exclusive: locked, version: "1.9.9", git_sha: "b".repeat(40) };
       },
-      snapshot: () => digest("baseline"),
-      apply() { events.push("apply"); return locked; },
-      doctor() { events.push("doctor"); return true; },
-      strictCheck() { events.push("strict"); return mode === "apply"; },
+      snapshot() { return digest("baseline"); },
+      async apply({ signal }) {
+        events.push("apply");
+        if (mode === "timeout") {
+          applySignal = signal;
+          await delay(2500, undefined, { signal });
+        }
+        if (mode === "cumulative") await delay(650, undefined, { signal });
+        if (mode === "apply") {
+          applyOwner = runnerOwner(directory);
+          applySignal = signal;
+        }
+        return locked;
+      },
+      async doctor({ signal }) {
+        events.push("doctor");
+        if (mode === "cumulative") await delay(650, undefined, { signal });
+        return true;
+      },
+      strictCheck() { events.push("strict"); return ["apply", "cumulative", "release"].includes(mode); },
       verify: () => true,
-      rollback({ baseline }) { events.push("rollback"); return baseline === digest("baseline"); },
-      verifyBaseline() { events.push("verify"); return mode !== "unknown"; },
+      rollback({ baseline, signal }) {
+        events.push("rollback");
+        restoration.push({ signal, locked, aborted: signal.aborted });
+        return baseline === digest("baseline");
+      },
+      verifyBaseline({ signal }) {
+        events.push("verify");
+        restoration.push({ signal, locked, aborted: signal.aborted });
+        return mode !== "unknown";
+      },
     };
+    if (mode === "release") {
+      site.claimLockTimeoutMs = 500;
+      await assert.rejects(runSite(), { name: "TimeoutError" });
+      assert.equal(lockSignal.reason.name, "TimeoutError");
+      assert.deepEqual(events, ["apply", "doctor", "strict", "claim", "release"]);
+      assert.equal((await readState()).stage, "IMPLEMENT");
+      return;
+    }
+    if (mode === "unavailable") {
+      site.claimLockTimeoutMs = 400;
+      await assert.rejects(runSite(), { name: "TimeoutError" });
+      assert.equal(lockSignal.aborted, true);
+      assert.equal(checks, 0);
+      assert.deepEqual(events, []);
+      return;
+    }
     if (mode === "unknown") {
       await assert.rejects(runSite(), /Unverified framework baseline/);
       await assert.rejects(runSite(), /Unverified framework baseline/);
@@ -1691,9 +2099,37 @@ export function testBeforeClaim(groups) {
     }
     assert.equal((await runSite()).reason, "exhausted");
     const state = await readState();
+    if (mode === "timeout") {
+      assert.equal(applySignal.reason.name, "TimeoutError");
+      assert.deepEqual(events, ["apply", "rollback", "verify", "claim"]);
+      assert.equal(new Set([applySignal, ...restoration.map(step => step.signal)]).size, 3);
+      assert.ok(restoration.every(step => step.locked && !step.aborted));
+      assert.equal(state.updateStatus, "restored");
+      return;
+    }
+    if (mode === "cumulative") {
+      assert.ok(claimElapsed > site.claimLockTimeoutMs);
+      assert.equal(lockSignal.aborted, false);
+      assert.deepEqual(events, ["apply", "doctor", "strict", "claim"]);
+      assert.equal(state.updateStatus, "updated");
+      return;
+    }
     assert.equal(state.updateStatus, { apply: "updated", rollback: "restored", offline: "warning", dirty: "skipped",
       locked: "skipped", malformed: "held", race: "held" }[mode]);
     if (mode === "apply") {
+      await t.test("acquisition ends before updates and preserves the between-step floor", () => {
+        assert.equal(betweenOwner.active.claim, undefined);
+        assert.equal(betweenOwner.active["host:withClaimLock"], undefined);
+        assert.equal(betweenOwner.active["host:update:snapshot"], undefined);
+        assert.ok(betweenOwner.deadline >= betweenOwner.progress_at + 180000);
+        assertLive(betweenOwner, 170000);
+      });
+      await t.test("slow update.apply retains a live runner under the claim lock", () => {
+        assert.ok(applySignal instanceof AbortSignal);
+        assert.equal(applyOwner.active["host:withClaimLock"], undefined);
+        assert.ok(applyOwner.active["host:update:apply"]);
+        assertLive(applyOwner, 110000);
+      });
       assert.deepEqual(events, ["apply", "doctor", "strict", "claim"]);
       assert.equal(state.updateAck, "acknowledged");
       assert.equal((await readdir(acks)).length, 1);
@@ -1972,7 +2408,13 @@ export function testBoundedRecovery(groups) {
       return host.runtime(step, binding).invoke(request);
     } });
     site.gitStatus = () => "M " + path.posix.join("/", "private", "alice", "file");
-    site.triage = ({ diagnostic, actions, fresh, readOnly }) => {
+    site.triage = ({ diagnostic, actions, fresh, readOnly, profile }) => {
+      if (mode === "recover") {
+        const owner = runnerOwner(path.dirname(folder));
+        assert.equal(owner.stage, "TRIAGE_RECOVER");
+        assert.ok(owner.active["host:triage-" + (repairs + 1) + "-diagnose"]);
+        assertLive(owner, profile.timeoutMs - 1);
+      }
       assert.ok(fresh && readOnly);
       assert.equal(diagnostic.exitCode, 17);
       assert.doesNotMatch(JSON.stringify(diagnostic), /alice|synthetic-value/);
@@ -1982,6 +2424,7 @@ export function testBoundedRecovery(groups) {
           reproduction: "Retry as @alice", prevention_proposal: "Refresh cache token=synthetic-value" } });
     };
     site.recover = ({ scope }) => {
+      if (mode === "recover") assertLive(runnerOwner(path.dirname(folder)), 110000);
       repairs++;
       return { scope, gates_unchanged: true, tests_unchanged: true, isolated: true, recovered: true };
     };

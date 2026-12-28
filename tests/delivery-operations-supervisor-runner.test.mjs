@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { date, exists, gitIn, loadWiki, note, read, run, skills, write } from "./delivery-operations-fixture.mjs";
-import { waveFixture, recommendedIds, blockersFor, loadBootstrappedWiki } from "./delivery-operations-supervisor-helpers.mjs";
+import { loadSupervisor, waveFixture, recommendedIds, blockersFor, loadBootstrappedWiki } from "./delivery-operations-supervisor-helpers.mjs";
 import {
   testWaveReadiness, testRunnerExit, testReviewRejection, testTerminalRecap, testRejectionDrains,
   testCorrectionRounds, testEffectReconciliation,
@@ -53,7 +53,49 @@ async function checkBriefHints({ invoke, vault }) {
   assert.equal(note(saved).data.lane, "next");
 }
 
-fixtureTest("Supervisor heartbeat wiring preserves authority and requires comparable ROI evidence", async () => {
+fixtureTest("Supervisor heartbeat wiring preserves authority and requires comparable ROI evidence", async t => {
+  await t.test("only trusted read-only GitHub observations can wake the runner", async () => {
+    const { observations } = await loadSupervisor("wave-train-watchdog");
+    const target = { repository: "team/demo", number: 12, trusted_approvers: [{ login: "owner", id: 8 }] };
+    const watch = { issues: [target], admission: () => false };
+    const sha = "a".repeat(64);
+    const directive = (verb, rev) => "/" + verb + " evidence=" + sha + " brief=" + sha + " policy=" + sha + " rev=" + rev;
+    const comment = { id: 4, body: directive("wave-admit", 1), user: { login: "owner", id: 9 }, author_association: "OWNER",
+      created_at: date, updated_at: date };
+    const comments = [comment];
+    const transport = { gh(args) {
+      assert.ok(args.includes("GET"));
+      return args.at(-1).includes("comments") ? comments :
+        { state: "open", number: 12, comments: comments.length, updated_at: date };
+    } };
+    assert.deepEqual(await observations({ watch }, transport), []);
+    comment.user.id = 8;
+    await assert.rejects(observations({ watch }, transport), /admission/);
+    watch.admission = () => true;
+    assert.equal((await observations({ watch }, transport))[0].action, "resume");
+    const calls = [];
+    watch.admission = (_, id) => { calls.push(id); return true; };
+    const later = "2026-01-13";
+    comments.unshift({ ...comment, id: 5, body: directive("wave-admit", 2), created_at: later, updated_at: later });
+    assert.equal((await observations({ watch }, transport))[0].comment, 5);
+    comment.body = directive("hold", 1);
+    assert.equal((await observations({ watch }, transport))[0].comment, 5);
+    comment.body = directive("hold", 2);
+    await assert.rejects(observations({ watch }, transport), /admission/);
+    comment.body = directive("hold", 1);
+    comment.created_at = comment.updated_at = later;
+    await assert.rejects(observations({ watch }, transport), /admission/);
+    assert.deepEqual(calls, [5, 5]);
+    comment.body = " /hold";
+    await assert.rejects(observations({ watch }, transport), /admission/);
+    const head = "b".repeat(40);
+    for (const merged of [true, false]) {
+      const pulls = [{ repository: target.repository, number: 12, head }];
+      const gh = () => ({ number: 12, base: { repo: { full_name: target.repository } },
+        head: { sha: head }, state: "closed", merged });
+      assert.equal((await observations({ watch: { pulls } }, { gh }))[0].action, merged ? "ship" : "park");
+    }
+  });
   const reference = (name) => readFile(new URL(`release-train-supervisor/references/${name}.md`, skills), "utf8");
   const [loop, train] = await Promise.all([reference("self-improvement-loop"), reference("wave-train")]);
   const section = (source, heading) => {

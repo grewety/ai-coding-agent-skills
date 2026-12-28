@@ -6,7 +6,7 @@ import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { assertDecisionAllowsWave } from "./decision-gate-bridge.mjs";
-import { execute, internalEnvironment, SecretInPatch } from "./agent-adapters.mjs";
+import { custodyFailure, hostTurn, withProgress, execute, internalEnvironment, processIdentity, SecretInPatch } from "./agent-adapters.mjs";
 import { compilePipeline, requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, parseRecordJson,
   verifyPrivateDirectory, sameNode } from "./record-io.mjs";
@@ -23,7 +23,7 @@ const exists = file => lstatSync(file, { throwIfNoEntry: false });
 const max = 2097152;
 const digest = value => hash(encode(value));
 
-function put(file, value, replace = false) {
+export function put(file, value, replace = false) {
   const bytes = encode(value);
   need(bytes.length <= max, "Oversized checkpoint");
   if (replace || !exists(file)) publishBytes(file, bytes, { replace });
@@ -32,7 +32,7 @@ function put(file, value, replace = false) {
   return hash(bytes);
 }
 
-function loadGrant(root) {
+export function loadGrant(root) {
   const raw = readPrivateJson(path.join(root, "grant.json"), 65536);
   const grant = validatedGrant(raw);
   need(Object.keys(raw).every(key => Object.hasOwn(grant, key)) &&
@@ -40,7 +40,7 @@ function loadGrant(root) {
   return grant;
 }
 
-function readPipeline(root, project, approved) {
+export function readPipeline(root, project, approved) {
   const file = path.join(root, "pipeline.json");
   const fallback = path.join(root, "pipeline.validated.json");
   let value;
@@ -149,6 +149,9 @@ function journal(ctx, lease) {
     need((previous?.generation ?? 0) === state.generation, "Stale writer");
     Object.assign(state, changes, { generation: state.generation + 1 });
     put(file, state, true);
+    if (previous?.stage !== state.stage || previous?.integrationDeadline !== state.integrationDeadline) {
+      ctx.progress?.({ transition: "stage", stage: state.stage, integrationDeadline: state.integrationDeadline });
+    }
     host.checkpoint?.(structuredClone(state));
   };
   ctx.check = async (operation, extra = {}) => {
@@ -171,7 +174,9 @@ function journal(ctx, lease) {
     }
   };
   ctx.cachedEffect = name => cachedEffect(name, effectId(name));
-  ctx.effect = async (name, run) => {
+  ctx.effect = (name, run, timeout = 120000) => withProgress(ctx, "effect:" + name, timeout,
+    () => performEffect(name, run));
+  async function performEffect(name, run) {
     const id = effectId(name);
     const receipt = id + ".json";
     const prior = state.effects[id];
@@ -180,7 +185,7 @@ function journal(ctx, lease) {
     await ctx.check(name, { operation_id: id });
     let outcome;
     if (prior) {
-      const recovered = await host.reconcile(request);
+      const recovered = await hostTurn(ctx, "reconcile:" + name, signal => host.reconcile({ ...request, signal }));
       need(recovered?.status === "verified" || recovered?.status === "never-started", "Uncertain effect requires reconciliation");
       if (recovered.status === "verified") {
         need(recovered.output !== undefined, "Missing recovered receipt");
@@ -202,13 +207,14 @@ function journal(ctx, lease) {
     state.effects[id] = { name, digest: proof };
     ctx.save({});
     return outcome;
-  };
-  ctx.action = (name, data = {}) => ctx.effect(name, request => host.action({ ...request, data }));
+  }
+  ctx.action = (name, data = {}) => ctx.effect(name, request =>
+    hostTurn(ctx, name, signal => host.action({ ...request, data, signal })));
 }
 
 // The native ledger decides whether a wave is closed. No mutable cursor can
 // skip a prior claim or make a damaged signed receipt look complete.
-function locate(root, grant, lease) {
+export function locate(root, grant, lease) {
   const sha = grantDigest(grant);
   const bounds = effectiveBounds(root, grant, sha);
   for (let wave = 1; wave <= bounds.max_waves; wave++) {
@@ -241,7 +247,8 @@ function locate(root, grant, lease) {
       closed.effects[id].digest = proof;
       ctx.save({ hold: null, stage: "LOOP", recap_disposition: "complete" });
     }
-    if (closed?.terminalReason) return { stopped: true, wave, state: closed };
+    if (closed?.terminalReason) return { stopped: true, wave, folder, state: closed };
+    if (wave === bounds.max_waves) return { exhausted: true, wave, folder, state: closed };
   }
   return { exhausted: true };
 }
@@ -249,7 +256,9 @@ function locate(root, grant, lease) {
 export function status(directory) {
   const root = privateRecordsRoot(directory);
   const grant = loadGrant(root);
-  const { wave, state, exhausted, stopped } = locate(root, grant);
+  const next = locate(root, grant);
+  const { exhausted, stopped } = next;
+  const { wave, state } = exhausted ? {} : next;
   const paused = [grant.pause_file, "wave-train.pause"].some(name => exists(path.join(root, name)));
   return { project: grant.project, wave, max_waves: effectiveBounds(root, grant, grantDigest(grant)).max_waves,
     stage: stopped ? "failed" : exhausted ? "exhausted" : state?.stage ?? "idle", round: state?.round, paused,
@@ -261,8 +270,9 @@ async function runOne(ctx, lease) {
   const sha = grantDigest(grant);
   checkGrant(root, grant, receipt);
   const pipeline = readPipeline(root, grant.project, host.pipelines);
-  ctx.lifecycle = operation => lifecycle(ctx, operation);
-  ctx.preflight = operation => observe(ctx, { operation, nonce: randomUUID(), project: grant.project, wave, grant_sha256: sha });
+  ctx.lifecycle = operation => withProgress(ctx, "lifecycle:" + operation, 120000, () => lifecycle(ctx, operation));
+  ctx.preflight = operation => withProgress(ctx, "preflight:" + operation, 4400,
+    () => observe(ctx, { operation, nonce: randomUUID(), project: grant.project, wave, grant_sha256: sha }));
   if (!ctx.state) {
     const brief = await selectBrief(ctx);
     if (!brief) return "empty";
@@ -292,6 +302,8 @@ async function runOne(ctx, lease) {
     const native = verifiedClaim(folder + ".claim.json", sha, wave);
     need(digest(native) === digest(state.claim) && native.handover_sha256 === state.handover, "Claim drift");
   } else need(["PREFLIGHT", "CLAIM"].includes(state.stage), "Missing claim");
+  ctx.progress?.({ transition: "resume", wave, stage: state.stage, integrationDeadline: state.integrationDeadline,
+    stall_timeout_ms: ctx.pipeline.stall_timeout_ms ?? 180000, integration_timeout_ms: ctx.pipeline.integration_timeout_ms ?? 1800000 });
   syncFriction(ctx);
   ctx.save({ hold: null });
   let checking;
@@ -306,7 +318,7 @@ async function runOne(ctx, lease) {
     ctx.signal.throwIfAborted();
     return state.terminalReason ? "failed" : "settled";
   } catch (error) {
-    const uncertain = error.message === "Unconfirmed process tree cancellation";
+    const uncertain = custodyFailure(error);
     const hold = uncertain || error instanceof SecretInPatch ? error.message :
       ctx.signal.aborted ? "CanceledByReconciliation" : "Evidence or authority required";
     const incomplete = state.claim && !exists(folder + ".settled.json");
@@ -315,55 +327,99 @@ async function runOne(ctx, lease) {
   } finally { clearInterval(timer); }
 }
 
-function acquireLease(root, lock) {
+function acquireLease(root, lock, ticket, host, approved) {
   const guard = path.join(root, "runner.acquire");
   mkdirSync(guard, { mode: 0o700 });
   try {
+    const reservation = path.join(root, "watchdog.pending.json");
+    const pending = readPrivateJson(reservation, 1024);
+    need(ticket ? pending?.ticket === ticket.id && pending.host === ticket.host && pending.grant === ticket.grant :
+      pending === undefined, "Unverified watchdog reservation");
     const file = path.join(lock, "owner.json");
     if (exists(lock)) {
       verifyPrivateDirectory(lock);
-      const owner = readPrivateJson(file, 1024);
+      const owner = readPrivateJson(file, 65536);
       need(owner?.machine === hash(hostname()) && Number.isSafeInteger(owner.pid) && owner.pid > 0,
         "Unverifiable runner lease");
       let absent = false;
       try { process.kill(owner.pid, 0); }
       catch (error) { absent = error.code === "ESRCH"; }
       need(absent, "Outstanding runner lease");
+      need(!owner.start && !owner.child, "Watchdog custody reconciliation required");
       unlinkSync(file);
       rmdirSync(lock);
     }
     mkdirSync(lock, { mode: 0o700 });
     const identity = verifyPrivateDirectory(lock);
-    put(file, { pid: process.pid, machine: hash(hostname()) });
+    const now = Date.now();
+    put(file, { ...processIdentity(process.pid), machine: hash(hostname()), stage: "START",
+      project: host.project, grant: host.grant, host_sha256: approved,
+      sequence: 0, progress_at: now, deadline: now + 180000, stall_timeout_ms: 180000, active: {}, child: null });
+    if (ticket) {
+      Object.assign(ticket, pending);
+      unlinkSync(reservation);
+    }
     return identity;
   } finally { rmdirSync(guard); }
 }
 
-export async function runTrain(directory, host) {
+function progressWriter(lock, lease) {
+  const file = path.join(lock, "owner.json");
+  const owner = readPrivateJson(file, 65536);
+  return changes => {
+    need(sameNode(lease, verifyPrivateDirectory(lock)), "Runner lease lost");
+    const now = Date.now();
+    const { begin, end, ...update } = changes;
+    Object.assign(owner, update, { sequence: owner.sequence + 1, progress_at: now });
+    if (begin) owner.active[begin.id] = now + begin.timeout + 30000;
+    if (end) delete owner.active[end];
+    const deadlines = Object.values(owner.active);
+    const hasLiveTurn = deadlines.some(deadline => deadline > now);
+    if (owner.stage === "INTEGRATE") {
+      owner.ci_until = owner.integrationDeadline ?? owner.ci_until ?? now + owner.integration_timeout_ms;
+      deadlines.push(owner.ci_until + 30000);
+    } else delete owner.ci_until;
+    const between = now + Math.max(180000, owner.stall_timeout_ms);
+    owner.deadline = hasLiveTurn ? Math.max(...deadlines) : Math.max(between, ...deadlines);
+    put(file, owner, true);
+  };
+}
+
+export async function runTrain(directory, host, ticket, approved) {
   const root = privateRecordsRoot(directory);
   const lock = path.join(root, "runner.lock");
-  const lease = acquireLease(root, lock);
+  const lease = acquireLease(root, lock, ticket, host, approved);
+  const progress = progressWriter(lock, lease);
   try {
     const grant = loadGrant(root);
     need(grant.project === host.project && grant.project !== "wiki" && host.grant === grantDigest(grant) &&
       realpathSync.native(host.vault) === host.vault, "Host binding mismatch");
+    if (ticket) {
+      const { reconcileEvents } = await import("./wave-train-watchdog.mjs");
+      const context = { root, grant, host, progress, ...locate(root, grant) };
+      await withProgress(context, "events", 120000, () => reconcileEvents(context, ticket));
+    }
     for (;;) {
       const next = locate(root, grant, lease);
       if (next.stopped) return { reason: "failed" };
       if (next.exhausted) return { reason: "exhausted" };
       const controller = new AbortController();
-      const reason = await runOne({ ...next, root, grant, host, controller, signal: controller.signal }, lease);
+      const reason = await runOne({ ...next, root, grant, host, progress, controller, signal: controller.signal }, lease);
       if (reason !== "settled") return { reason };
     }
   } finally {
     need(sameNode(lease, verifyPrivateDirectory(lock)), "Runner lease lost");
-    unlinkSync(path.join(lock, "owner.json"));
-    rmdirSync(lock);
+    const file = path.join(lock, "owner.json");
+    if (!readPrivateJson(file, 65536).child) {
+      unlinkSync(file);
+      rmdirSync(lock);
+    }
   }
 }
 
 async function main([command, ...args]) {
   const { values, tokens } = parseArgs({ args, tokens: true, options: {
+    registry: { type: "string" }, ticket: { type: "string" }, "grant-sha256": { type: "string" },
     "records-root": { type: "string" }, "host-sha256": { type: "string" }, json: { type: "boolean" },
   } });
   need(tokens.length === Object.keys(values).length && values.json, "Use --json and unique arguments");
@@ -374,11 +430,25 @@ async function main([command, ...args]) {
     return { project: pipeline.project, pipeline_sha256: digest(pipeline) };
   }
   need(["start", "resume"].includes(command), "Unknown runner command");
+  const host = await verifiedHost(root, values["host-sha256"]);
+  const registry = values.registry ?? path.join(process.env.STATE_ROOT ?? root, "registry.json");
+  if (values.ticket) {
+    need(command === "resume" && values["grant-sha256"] === host.grant, "Invalid patrol launch");
+    checkGrant(root, loadGrant(root));
+  } else {
+    const { enroll } = await import("./wave-train-watchdog.mjs");
+    await enroll(registry, { root, project: host.project, vault: host.vault, bus: host.watch?.bus,
+      host_sha256: values["host-sha256"], grant_sha256: host.grant }, false, true);
+  }
+  return runTrain(root, host, values.ticket && { id: values.ticket, host: values["host-sha256"], grant: host.grant }, values["host-sha256"]);
+}
+
+export async function verifiedHost(root, approved) {
   const bytes = readBytes(path.join(root, "runner-host.mjs"), 262144, { ownerOnly: true });
-  need(hash(bytes) === values["host-sha256"], "Unverified operator host");
+  need(hash(bytes) === approved, "Unverified operator host");
   const { default: host } = await import("data:text/javascript;base64," + bytes.toString("base64"));
   need(!host.command && !host.checkpoint && !host.faultPoint && !host.runtime && !host.wait, "Test overrides are unavailable in the CLI");
-  return runTrain(root, host);
+  return host;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === script) {
