@@ -739,7 +739,8 @@ async function analysisValidationCases() {
 
 function checkAdmissionPagination(t, inspect, gh, source, pr) {
   const preview = () => inspect({ preview: true, gh: undefined }).payload.decision_revision;
-  const first = Array.from({ length: 100 }, (_, id) => comment("ordinary", { id: id + 1 }));
+  const ordinary = Array.from({ length: 104 }, (_, id) => comment("ordinary", { id: id + 1 }));
+  const first = ordinary.slice(0, 100);
   const outputs = {
     timeline: JSON.stringify(first) + "[]",
     comments: JSON.stringify(first) + JSON.stringify(source.comments),
@@ -768,6 +769,20 @@ function checkAdmissionPagination(t, inspect, gh, source, pr) {
   try {
     assert.equal(preview(), 1);
     assert.deepEqual(seen, routes);
+    const merged = [...ordinary, ...source.comments];
+    count = merged.length;
+    for (const route of routes) outputs[route] = JSON.stringify(merged);
+    assert.equal(preview(), 1);
+    count--;
+    assert.throws(preview, pr ? /Incomplete PR approval history/ : /Incomplete issue comments/);
+    count++;
+    for (const route of routes) {
+      outputs[route] = JSON.stringify(merged.with(103, first[0]));
+      assert.throws(preview, /Repeated GitHub issue entry/);
+      outputs[route] = JSON.stringify(first) + JSON.stringify(merged);
+      assert.throws(preview, /Incomplete GitHub issue pagination/);
+      outputs[route] = JSON.stringify(merged);
+    }
     if (pr) count = 0;
     for (const route of routes) {
       const original = outputs[route];

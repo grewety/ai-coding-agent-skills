@@ -37,6 +37,9 @@ async function testGitHubPages(t) {
       ["gh", ["api", "--hostname", "github.com", "--method", "GET", "--paginate", endpoint]]);
     response.stdout = '[{"id":2}][{"id":1}]';
     assert.deepEqual(read(), { data: [{ id: 2 }, { id: 1 }], time: null });
+    const merged = Array.from({ length: 105 }, (_, index) => ({ id: index + 1 }));
+    response.stdout = JSON.stringify(merged);
+    assert.deepEqual(read(), { data: merged, time: null });
     for (const stdout of ["", "  ", "{}", "[,]", "[] [", "[]{}", "[] trailing"]) {
       response.stdout = stdout;
       assert.throws(read, { result: "pending-unverifiable" });
