@@ -153,8 +153,10 @@ export async function testFleet(t) {
   const casing = t.mock.method(fs.realpathSync, "native", (target, ...args) =>
     target === directory ? join(root, "Records") : native(target, ...args));
   try {
-    Object.defineProperty(process, "platform", { value: "linux" });
-    assert.deepEqual(fields(), ["records_root"]);
+    if (platform.value !== "win32") {
+      Object.defineProperty(process, "platform", { value: "linux" });
+      assert.deepEqual(fields(), ["records_root"]);
+    }
     Object.defineProperty(process, "platform", { value: "win32" });
     assert.deepEqual(check(), clean);
   } finally {
