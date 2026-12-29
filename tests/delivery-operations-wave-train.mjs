@@ -2497,8 +2497,13 @@ export function testDrainHistory() {
   test("runner: live drain handles long publication history", async t => {
     const { scenario, host, pipeline, vault } = await runnerFixture(t);
     const tracked = makeTracked({ scenario, host, pipeline, vault });
-    await t.test("live drain waits for publication and advances past four batches", async () => {
+    await t.test("live drain waits for publication and advances past four batches", async t => {
       const { site, runSite, readState, terminal } = await tracked("long-history", "codex-direct");
+      const realNow = performance.now;
+      const base = realNow.call(performance);
+      let tick = 0;
+      t.after(() => { performance.now = realNow; });
+      performance.now = () => base + ++tick;
       const seen = [];
       site.watch.childEvents = (id, after) => {
         seen.push(after);
