@@ -197,7 +197,7 @@ function journal(ctx, lease) {
       "Stale writer");
     if (changes.stage === "LOOP") ctx.teardown();
     Object.assign(state, changes, { generation: state.generation + 1 });
-    cursors(state);
+    cursors(state, folder);
     saved = put(file, state, true);
     if (previous?.stage !== state.stage || previous?.integrationDeadline !== state.integrationDeadline) {
       ctx.progress?.({ transition: "stage", stage: state.stage, integrationDeadline: state.integrationDeadline });
@@ -499,8 +499,8 @@ export async function runTrain(directory, host, ticket, approved) {
     progress.verify();
     const file = path.join(lock, "owner.json");
     const owner = readOwner(root);
-    if (!owner.child && childWaves(root, grant, owner).every(({ state }) =>
-      cursors(state).every(child => complete(state, child)))) {
+    if (!owner.child && childWaves(root, grant, owner).every(({ state, folder }) =>
+      cursors(state, folder).every(child => complete(state, child)))) {
       unlinkSync(file);
       rmdirSync(lock);
     }
@@ -642,10 +642,10 @@ function teardown(ctx) {
   const owner = readOwner(ctx.root);
   const stored = readPrivateJson(path.join(ctx.folder, "state.json"), max);
   need(stored?.generation === ctx.state.generation && stored.parentRunId === ctx.state.parentRunId &&
-    digest(cursors(stored)) === digest(cursors(ctx.state)) &&
-    cursors(stored).every(child => complete(stored, child)), "Outstanding child checkpoint");
+    digest(cursors(stored, ctx.folder)) === digest(cursors(ctx.state, ctx.folder)) &&
+    cursors(stored, ctx.folder).every(child => complete(stored, child)), "Outstanding child checkpoint");
   need(owner.child === null, "Outstanding child custody");
-  for (const child of cursors(ctx.state)) {
+  for (const child of cursors(ctx.state, ctx.folder)) {
     need(complete(ctx.state, child), "Incomplete child events");
     verifyReceipt(ctx, child);
   }
@@ -681,7 +681,7 @@ async function drain(ctx, child, check, live = false) {
   let idleDeadline;
   for (let turn = 0; live || turn < 4; turn++) {
     await check();
-    const remaining = Math.ceil(Math.min(deadline, idleDeadline ?? deadline) - performance.now());
+    const remaining = Math.ceil(deadline - performance.now());
     if (remaining <= 0) break;
     const rows = await hostTurn(ctx, "child-events", () =>
       host.watch.childEvents({ ...identity }, child.lastAckSeq), Math.min(10000, remaining));
@@ -711,8 +711,11 @@ async function drain(ctx, child, check, live = false) {
     }
     if (events.length) idleDeadline = undefined;
     else {
-      if (!live) break;
-      idleDeadline ??= performance.now() + 2000;
+      // Decide whether to re-poll only after an empty batch. Once scheduled,
+      // the poll gets its full timeout within the overall drain deadline.
+      const now = performance.now();
+      if (!live || (idleDeadline !== undefined && now >= idleDeadline)) break;
+      idleDeadline ??= now + 2000;
       await wait(50, undefined, { signal: ctx.signal });
     }
   }

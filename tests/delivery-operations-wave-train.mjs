@@ -2381,6 +2381,41 @@ export function testPreclaimRecovery() {
         else assert.equal((await runSite()).reason, "exhausted");
       });
     }
+    await t.test("legacy SETTLE repairs a lost close response with a pending read-only review", async () => {
+      const { site, runSite, readState, folder, directory } = await scenario("legacy-settle");
+      site.faultPoint = (phase, name) => {
+        if (phase === "after" && name === "close-wave") throw Error("close lost");
+      };
+      await assert.rejects(runSite(), /close lost/);
+      const state = await readState();
+      assert.equal(state.stage, "SETTLE");
+      assert.deepEqual(state.children, []);
+      delete state.children;
+      delete state.parentRunId;
+      const review = Object.values(state.effects).find(effect => effect.name === "round-1-primary-invoke");
+      assert.ok(review.digest);
+      delete review.digest;
+      await write(folder, "state.json", JSON.stringify(state));
+      assert.equal((await runSite()).reason, "exhausted");
+      assert.equal((await readState()).stage, "LOOP");
+      assert.equal(fs.existsSync(path.join(directory, "runner.lock")), false);
+    });
+    await t.test("live drain re-polls after a slow custody observation", async () => {
+      const { site, runSite, readState, terminal } = await tracked("slow-poll", "codex-direct");
+      let polls = 0, checks = 0;
+      site.watch.childEvents = async id => {
+        if (++polls === 1) return [];
+        await delay(2100);
+        return [terminal(id)];
+      };
+      site.observe = async request => {
+        if (request.operation === "child-events" && polls === 1 && ++checks === 2) await delay(2100);
+        return live(request);
+      };
+      assert.equal((await runSite()).reason, "exhausted");
+      assert.equal(polls, 2);
+      assert.equal((await readState()).children[0].terminalState, "succeeded");
+    });
     await t.test("live drain waits for publication and advances past four batches", async () => {
       const { site, runSite, readState, terminal } = await tracked("long-history", "codex-direct");
       const seen = [];
