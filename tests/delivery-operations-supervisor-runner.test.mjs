@@ -7,8 +7,8 @@ import path from "node:path";
 import { date, exists, gitIn, loadWiki, note, read, run, skills, write } from "./delivery-operations-fixture.mjs";
 import { loadSupervisor, waveFixture, recommendedIds, blockersFor, loadBootstrappedWiki } from "./delivery-operations-supervisor-helpers.mjs";
 import {
-  testWaveReadiness, testRunnerExit, testReviewRejection, testTerminalRecap, testRejectionDrains,
-  testCorrectionRounds, testEffectReconciliation,
+  testWaveReadiness, testRunnerExit, testTerminalRecap, testPipelineDeadlines, testDiscovery,
+  testEffectReconciliation, testBoundedRecovery, testBeforeClaim, testRejectionDrains,
 } from "./delivery-operations-wave-train.mjs";
 
 async function checkBriefHints({ invoke, vault }) {
@@ -256,12 +256,11 @@ testWaveReadiness({
 
 testRunnerExit();
 
-testReviewRejection([["oversized", "agy-protocol"]]);
-
 testTerminalRecap();
 
-testRejectionDrains();
-
-testCorrectionRounds();
-
-testEffectReconciliation();
+testPipelineDeadlines();
+testDiscovery();
+testEffectReconciliation("execution");
+testBoundedRecovery([["stop", "forbidden"]]);
+testBeforeClaim([["unknown", "offline"]]);
+testRejectionDrains(["nonzero"]);

@@ -20,7 +20,10 @@ import {
 import {
   loadSupervisor, decisionInput, waveFixture, recommendedIds, blockersFor, loadBootstrappedWiki,
 } from "./delivery-operations-supervisor-helpers.mjs";
-import { testWaveTrain, testBeforeClaim, testRunnerSettlement } from "./delivery-operations-wave-train.mjs";
+import {
+  testWaveTrain, testBeforeClaim, testRunnerSettlement, testEffectReconciliation,
+  testBoundedRecovery,
+} from "./delivery-operations-wave-train.mjs";
 
 fixtureTest("Supervisor worker loads cover every runner case without fallback estimates", async t => {
   await t.test("patrol distinguishes progress, PID reuse and orphan custody", async () => {
@@ -321,26 +324,26 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
   }
   const inventory = new Map([
     ["delivery-operations-supervisor-evaluation.test.mjs",
-      "2c8157f5a647f185308422f125bd9430ab33b89b26fc77aec68b869d25a6f792"],
+      "1041abd5d3067962724e073ecd702b3b3fd763b309b64c3e43c9dc5cec843ff8"],
     ["delivery-operations-supervisor-lifecycle.test.mjs",
-      "ba6cfb1359fe97a9dd93925cf4edc6f8217930680b6158a1c22330d6dac3cc4e"],
+      "b3cf5f4d2c934a7f7ee0b250455243007b2bc2a07737786c499cc45d7aa06ef9"],
     ["delivery-operations-supervisor-runner-boundary.test.mjs",
-      "a0594f6f4a4780d264bb401d5b8a9c6f32b8a0770aa46c9831fde78f6f8005cd"],
+      "6f9bed49183915b1b9504819014f55cca0f13cf0f8b03d9952045e4b88b54f13"],
     ["delivery-operations-supervisor-runner-preclaim.test.mjs",
-      "ff3f224c99b9843a07a8b554e0e64950bbf5d327c7350925c7dfdcadddab280d"],
+      "7793116f4304b534cd4e0169170b09e2e740b8e8839eb45f1b4246241d2a4c98"],
     ["delivery-operations-supervisor-runner-recovery.test.mjs",
-      "56457c3b5375ae32132888f4dc54afdab03aaecbc0e51e1e4ba988fce3070ae9"],
+      "2429ab559d2f1c6b47769e94a5ad886fc072f17f0b40f8b49a11f0eea06243a9"],
     [runner,
-      "ece05664d00222aced6a18e204b786467f3d0ed81bd66ce15ca8dcd642f1c727"],
+      "dd9107caa57acf6aff65ec87454c373225ef860b50714339b78ff1939bf7626d"],
     [supervisor,
-      "b8a5c79c2ab6bc1dd6e8b517210384451d982e6a1ebd0a6282b32daecfd34345"],
+      "245caa9ff69211366e6ceac22c26bb88e2fe14584a575d00ecaaf6f9cf02e7ce"],
   ]);
   const suites = new Map([...inventory.keys()].map(file => [file, registrations(file)]));
   const names = [...suites.values()].flat();
   assert.equal(new Set(names).size, names.length, "Duplicate Supervisor registration");
-  assert.equal(names.length, 149);
+  assert.equal(names.length, 160);
   assert.equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"),
-    "f57d60a43c75d75e6e1d23aaddc3e41fdac10f64cd794fa8e6432d817c952012");
+    "abdfce48d448ba456a12c04800bed54c59b665effce371482c27570533444f3c");
   const preclaim = [
     "runner: before claim apply",
     "runner: before claim rollback",
@@ -392,7 +395,18 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     "runner: webhook grace is bounded by the CI deadline and stays expired on resume",
     "runner: external correction with 1 allowed rounds",
     "runner: external correction with 2 allowed rounds",
-    "runner: every effect reconciles pre-call, lost acknowledgement and unknown outcomes exactly once",
+    "runner: pipeline deadlines and uncertain Driver custody",
+    "runner: patrol repairs final and idle settlement crashes",
+    "runner: preclaim discovery and challenge identity",
+    "runner: preclaim readiness stalls and lost response",
+    "runner: preclaim resume and legacy custody",
+    "runner: live drain waits for exit and enforces polling deadlines",
+    "runner: live drain handles long publication history",
+    "runner: adapter checkpoints before spawn",
+    "runner: offline event recovery and retained leases",
+    "runner: manual restart and patrol settlement",
+    "runner: reconcile pre-call, lost acknowledgement and unknown outcomes during execution",
+    "runner: reconcile pre-call, lost acknowledgement and unknown outcomes during settlement",
   ];
   assert.deepEqual(names.filter(name => name.startsWith("runner: ") || name.startsWith("deterministic runner")).sort(),
     expected.sort());
@@ -417,17 +431,15 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     peaks.set(suite, Math.max(...totals));
   }
 
-  // The two original titles retain the residual time after subtracting their
-  // nested cases. Preserve the full measured workload across the split.
+  // Current estimates preserve total work. The original replay cohorts
+  // predate the new custody cases and retain their measured totals.
   const latest = shardWeights.calibration.blacksmithWindowsReplay52203744383;
   assert.deepEqual(latest.jobIntervalsUtc.map(([start, end]) => Date.parse(end) - Date.parse(start)),
     latest.jobDurationsMs);
   const duration = titles => titles.reduce((sum, name) => sum + fixtureDurations[name], 0);
   assert.equal(duration(names), 2_730_057);
-  assert.equal(duration(preclaim), latest.preclaimRunnerMs);
-  assert.equal(duration(credential), latest.credentialRunnerMs);
-  assert.equal(duration([...preclaim, ...credential]),
-    latest.preclaimRunnerMs + latest.credentialRunnerMs);
+  assert.equal(latest.preclaimRunnerMs, 379_620);
+  assert.equal(latest.credentialRunnerMs, 733_340);
 
   // Coarse regression bound: keep each replay's recorded per-shard job duration
   // (ignoring companion-suite reshuffles across win32/6 seeds) and apply only
@@ -1570,3 +1582,6 @@ fixtureTest("evaluation rejects stale comparisons, package drift and oversized G
     assert.throws(() => api.sourceObject("blob", comparison.commit_sha, { ...tools, command }), /object-limit/);
   }
 });
+
+testEffectReconciliation("settlement");
+testBoundedRecovery([["repeat", "stall"]]);

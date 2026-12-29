@@ -16,8 +16,8 @@ import {
 } from "./delivery-operations-fixture.mjs";
 import { loadSupervisor } from "./delivery-operations-supervisor-helpers.mjs";
 import {
-  offlineOpenSpec, testRunnerAdapterFrames, testBeforeClaim, testWebhookGrace, testClaimExtension,
-  testIntegrationDeadline,
+  offlineOpenSpec, testRunnerAdapterFrames, testBeforeClaim, testWebhookGrace,
+  testClaimExtension, testIntegrationDeadline, testRejectionDrains, testCorrectionRounds,
 } from "./delivery-operations-wave-train.mjs";
 
 // The main Supervisor suite imports only the shared evaluation fixtures.
@@ -1431,4 +1431,6 @@ if (!helpersOnly) {
   testWebhookGrace();
   testClaimExtension();
   testIntegrationDeadline();
+  testRejectionDrains(["abort-error"]);
+  testCorrectionRounds([2]);
 }

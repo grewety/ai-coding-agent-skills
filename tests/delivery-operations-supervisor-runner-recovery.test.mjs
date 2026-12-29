@@ -11,7 +11,9 @@ import {
   read, run, scratch, setupProviderProbe, skills, snapshotFiles, write,
 } from "./delivery-operations-fixture.mjs";
 import { loadSupervisor, waveFixture, recommendedIds, blockersFor } from "./delivery-operations-supervisor-helpers.mjs";
-import { offlineOpenSpec, testReviewRejection, testBoundedRecovery } from "./delivery-operations-wave-train.mjs";
+import {
+  offlineOpenSpec, testReviewRejection, testBoundedRecovery, testLiveDrain, testDrainHistory,
+} from "./delivery-operations-wave-train.mjs";
 
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
 
@@ -801,3 +803,6 @@ fixtureTest("Driver handover reports only to the same qualified Herdr pane and p
 testReviewRejection([["nonzero"], ["stdout-only"]]);
 
 testBoundedRecovery([["recover"], ["exhaust"]]);
+
+testLiveDrain();
+testDrainHistory();

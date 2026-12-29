@@ -13,7 +13,10 @@ import {
   removeScratch, repoPair, run, scratch, skills, write,
 } from "./delivery-operations-fixture.mjs";
 import { loadSupervisor, decisionInput } from "./delivery-operations-supervisor-helpers.mjs";
-import { testRunnerPipeline, testTrustedAdmission, testBeforeClaim, testTerminalBoundary } from "./delivery-operations-wave-train.mjs";
+import {
+  testRunnerPipeline, testTrustedAdmission, testTerminalBoundary, testSettlementCrashes,
+  testEventCustody, testRestartCustody,
+} from "./delivery-operations-wave-train.mjs";
 
 fixtureTest("Hindsight pairing locks verified banks and rejects unsafe local setup", async t => {
   const { root, vault, repo } = await repoPair(t);
@@ -674,6 +677,8 @@ testRunnerPipeline();
 
 testTrustedAdmission();
 
-testBeforeClaim([["malformed", "race"]]);
-
 testTerminalBoundary();
+
+testSettlementCrashes();
+testEventCustody();
+testRestartCustody();
