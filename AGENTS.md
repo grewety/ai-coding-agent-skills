@@ -63,7 +63,7 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 - When the verified integrated plan parent contains this contract, use Goal-First for eligible reversible local work and Task-Guided for prescribed methods, ordered dependencies and staged authority. Apply pre-execution-review, charter-v1 and continuous-goal under the workflow. Existing frozen approvals and authority stay bound to their integrated parent.
 - Follow [identity metadata](docs/openspec-metadata.md). Bind one verified proposal-time `github_issue` before approval. Offline drafts remain pending. Preserve full names, frozen plans and post-merge receipts.
 - Preserve optional annotated diff replay and legacy review evidence.
-- Follow [Direct-CLI review](docs/claude-reviewer.md). Supervisor owns `scripts/run-readonly-review.mjs --host-auth` for authorized read-only Claude host OAuth review. `review-candidate.mjs` with `budget.mode: "tokens"` still requires exact `tokenQualification` runtime digest checks.
+- Follow [Direct-CLI review](docs/claude-reviewer.md). Test Linux mounts. Supervisor owns `scripts/run-readonly-review.mjs --host-auth` for authorized read-only Claude host OAuth. `review-candidate.mjs` with `budget.mode: "tokens"` requires the exact `tokenQualification` runtime digest.
 - Apply the [review and spend policy](docs/openspec-review-configuration.md#repository-review-and-spend-policy), [operator runbook](docs/openspec-operator-runbook.md#repository-custody-and-closeout) and [records and scratch retention](docs/openspec-operator-runbook.md#records-and-scratch-retention). Verify exact evidence before advancing. Hold unverified usage.
 
 ## Work Guidance

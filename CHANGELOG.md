@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support standalone Codex package executables in worktree review while denying access to private profile data in `autonomous-implementation-review` 0.41.1 (`autonomous-orchestration` 1.31.1) (#1199).
+
 - Read paginated open PRs without `gh api --slurp` during online reconciliation and overlap checks in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.42.2 in `delivery-operations` 1.56.1 (#1200).
 
 - Bind Wave-Train approvals to host policy, optional templates and execution settings in `release-train-supervisor` 1.31.22 in `delivery-operations` 1.56.0 (#1193).

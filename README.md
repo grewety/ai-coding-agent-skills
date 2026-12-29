@@ -45,7 +45,7 @@ Start with `openspec-development`. See the [host guide](docs/harnesses.md) for s
 
 ## Install with Claude Desktop
 
-Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and install **openspec-development**. Install `autonomous-orchestration` separately if needed.
+Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and install **openspec-development**. Install `autonomous-orchestration` 1.31.1 (core 0.41.1) separately if needed.
 
 Or upload a [plugin or skill ZIP](https://grewety.github.io/ai-coding-agent-skills/downloads/index.html). Check the new chat picker and verify shell access separately. See [Claude installation](docs/claude-installation.md) for plan limits, account sync and [Anthropic's plugin instructions](https://claude.com/docs/plugins/overview).
 

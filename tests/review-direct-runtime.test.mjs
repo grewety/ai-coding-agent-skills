@@ -5,6 +5,7 @@ import * as inputs from "../skills/autonomous-ai-agents/autonomous-implementatio
 import * as receipts from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import * as audit from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-stream-audit.mjs";
 import * as adapters from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { launchWorktreeReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-worktree.mjs";
 import * as supervisor from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 import * as preflight from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import * as runtime from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs";
@@ -29,6 +30,154 @@ import { directFixture, macosOriginalChild, session, windowsDescendant } from ".
 import { makePrivateTempDir, withFixtureTempDir } from "./helpers/private-temp.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { grokHelp, runFixture, prepareFixture, seedPreparedExport, replayFixture, qualifyFixture } from "./review-direct-cli-fixture.mjs";
+
+async function packageFixture(t, binary) {
+  const home = makePrivateTempDir("review-profile-", t);
+  const original = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => {
+    if (original === undefined) delete process.env.HOME;
+    else process.env.HOME = original;
+  });
+  const profile = path.join(home, ".codex");
+  const bin = path.join(profile, "packages", "standalone", "release", "bin");
+  const link = path.join(home, ".local", "bin");
+  const workspace = path.join(home, "checkout");
+  const gitDir = path.join(workspace, ".git");
+  for (const dir of [link, bin, gitDir, path.join(profile, "sessions"), path.join(home, ".claude"), path.join(home, ".ssh")]) {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+  }
+  for (const file of [".codex/auth.json", ".codex/config.toml", ".codex/sessions/log", ".claude/settings.json",
+    ".ssh/config", ".codex/packages/other", "checkout/.git/HEAD", "checkout/.git/config"]) {
+    await writeFile(path.join(home, file), "synthetic");
+  }
+  const codex = path.join(bin, "codex");
+  const reviewer = path.join(bin, "claude");
+  await writeFile(reviewer, `#!/bin/sh
+for file in ../.ssh/config ../.claude/settings.json ../.codex/auth.json ../.codex/config.toml ../.codex/sessions/log; do
+  if test -r "$file"; then exit 1; fi
+done
+printf synthetic-review
+`, { mode: 0o700 });
+  if (binary) await copyFile(binary, codex);
+  else await writeFile(codex, "fixture", { mode: 0o700 });
+  await writeFile(path.join(bin, "private"), "synthetic");
+  await fs.promises.symlink(codex, path.join(link, "codex"));
+  const launch = (searchPath, supervise) => launchWorktreeReview({
+    workspace, gitDir, common: gitDir, gitArgs: [], session, prompt: "synthetic",
+    settings: { client: "claude", model: "claude-opus-5-5", timeoutMs: 10000 },
+  }, {
+    resolveExecutable: (name, options) => resolveInstalledExecutable(name, {
+      ...options, searchPath: name === "git" ? "/usr/bin" : name === "claude" ? bin : searchPath,
+    }),
+    hostEnv: { ANTHROPIC_API_KEY: "synthetic-only" }, supervise,
+  });
+  return { home, profile, bin, link, codex, reviewer, launch };
+}
+
+test("package sandbox grants only resolved files for direct and PATH symlink installs", async t => {
+  if (process.platform !== "linux") return t.skip("POSIX Linux executable fixture");
+  const { home, profile, bin, link, codex, reviewer, launch } = await packageFixture(t);
+  for (const searchPath of [bin, link]) {
+    await launch(searchPath, async (_, invocation) => {
+      const { probe } = JSON.parse(await readFile(invocation.args.at(-1)));
+      if (probe) {
+        assert.equal(invocation.executable, codex);
+        const config = await readFile(path.join(invocation.env.CODEX_HOME, "config.toml"), "utf8");
+        assert.deepEqual(config.split("\n").filter(line => line.includes(profile)).sort(),
+          [reviewer, codex].map(file => JSON.stringify(file) + ' = "read"'));
+        assert.deepEqual(probe.profiles, [path.join(home, ".claude"), path.join(home, ".ssh")]);
+        assert.deepEqual(probe.boundedProfiles, [{ profile, stub: "packages", siblings: [
+          ...["auth.json", "config.toml", "sessions"].map(name => path.join(profile, name)),
+          path.join(bin, "private"), path.join(profile, "packages", "other"),
+        ] }]);
+      }
+      return { outcome: "exit", code: 0, quiescent: true, stdout: Buffer.from("review-sandbox-verified") };
+    });
+  }
+  const alias = path.join(link, "codex");
+  for (const dir of [profile, path.join(home, ".ssh"), path.join(home, ".claude")]) {
+    const target = path.join(dir, "codex");
+    await writeFile(target, "synthetic", { mode: 0o700 });
+    await fs.promises.unlink(alias);
+    await fs.promises.symlink(target, alias);
+    await assert.rejects(launch(link, assert.fail), /overlap the operator/);
+  }
+  await fs.promises.link(codex, path.join(profile, "alias"));
+  await assert.rejects(launch(bin, assert.fail), /Unsafe review package executable/);
+});
+
+test("package sandbox rejects profile symlinks and unsafe executable paths before supervision", async t => {
+  if (process.platform !== "linux") return t.skip("POSIX Linux executable fixture");
+  const { home, profile, bin, launch } = await packageFixture(t);
+  const decoy = path.join(home, "decoy");
+  for (const dir of [profile, path.join(home, ".claude"), path.join(home, ".ssh")]) {
+    // Keep both executables resolvable even when .codex is the alias.
+    await fs.promises.rename(dir, decoy);
+    await fs.promises.symlink(decoy, dir);
+    try {
+      await assert.rejects(launch(bin, assert.fail), /Unsafe review profile alias/);
+    } finally {
+      await fs.promises.unlink(dir);
+      await fs.promises.rename(decoy, dir);
+    }
+  }
+  for (const component of ["stand[1]", "stand*", "sessions", "auth.json", "config.toml"]) {
+    const unsafeBin = path.join(profile, "packages", component);
+    await mkdir(unsafeBin);
+    await writeFile(path.join(unsafeBin, "codex"), "fixture", { mode: 0o700 });
+    await assert.rejects(launch(unsafeBin, assert.fail), /Unsafe review package executable/, component);
+  }
+});
+
+test("bounded sandbox rejects extra entries and readable siblings even with a denied listing", async t => {
+  const root = makePrivateTempDir("bounded-probe-", t);
+  const launcher = path.join(root, "launch.mjs");
+  const request = path.join(root, "request.json");
+  const profile = path.join(root, ".codex");
+  const auth = path.join(profile, "auth.json");
+  await mkdir(path.join(profile, "packages"), { recursive: true });
+  await writeFile(launcher, supervisor.launchSource);
+  await writeFile(request, JSON.stringify({ probe: {
+    writes: [], creates: [], outside: path.join(root, "absent"), profiles: [],
+    boundedProfiles: [{ profile, stub: "packages", siblings: [auth] }],
+  } }));
+  const run = (...args) => spawnSync(process.execPath, [...args, launcher, request], { encoding: "utf8" });
+  assert.equal(run().stdout, "review-sandbox-verified");
+  await mkdir(path.join(profile, "extra"));
+  assert.match(run().stderr, /Sandbox allowed a prohibited operation/);
+  await writeFile(auth, "synthetic");
+  const shim = `import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const list = fs.readdirSync;
+    fs.readdirSync = (file, ...args) => {
+      if (file === ${JSON.stringify(profile)}) throw Object.assign(new Error(), { code: "EACCES" });
+      return list(file, ...args);
+    };
+    syncBuiltinESMExports();`;
+  assert.match(run("--import", "data:text/javascript;base64," + Buffer.from(shim).toString("base64")).stderr,
+    /Sandbox allowed a prohibited operation/);
+});
+
+test("live Linux package sandbox verifies profile isolation with Codex and bwrap", async t => {
+  if (process.platform !== "linux") return t.skip("Linux bwrap only, native Windows runs in CI");
+  let binary;
+  try {
+    binary = resolveInstalledExecutable("codex");
+    resolveInstalledExecutable("bwrap");
+  } catch {
+    return t.skip("Requires trusted native codex and bwrap");
+  }
+  const { launch, link } = await packageFixture(t, binary);
+  const result = await launch(link, async (python, invocation, options) => {
+    const response = await superviseReview(python, invocation, options);
+    assert.equal(response.code, 0, response.stderr.toString());
+    if (!invocation.input) assert.equal(response.stdout.toString(), "review-sandbox-verified");
+    return response;
+  });
+  assert.equal(result.stdout.toString(), "synthetic-review");
+  t.diagnostic("Live Linux codex sandbox / bwrap ran without skipping: review-sandbox-verified. Native Windows runs in CI.");
+});
 
 test("Git root rejects changed or oversized configs, symlinks and directories", async t => {
   const root = makePrivateTempDir("git-config-", t);

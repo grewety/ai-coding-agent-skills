@@ -749,7 +749,12 @@ the reviewer executable from the trusted host PATH, starts its own writable
 profile in an owner-private scratch directory, and verifies that the sandbox
 denies writes and new files in the worktree and Git directories. It also checks
 that a separate private sentinel outside the allowed read roots cannot be opened
-and that existing operator profile directories cannot be listed.
+and that the sandbox denies listings of existing operator profile directories.
+The sole exception is a `.codex` stub listing exactly `["packages"]` when the
+sandbox or reviewer resolves to a file under `.codex/packages/`. Only the exact
+executable receives a read rule. Even if listing fails, the probe requires
+denial of read, stat and listing operations on credentials (`auth.json`),
+configuration (`config.toml`), sessions and unmounted package siblings.
 The read profile permits the checkout, Git metadata, runtime files, and scratch.
 A failed sandbox or
 process settlement stops the review. The macOS packet path has its own

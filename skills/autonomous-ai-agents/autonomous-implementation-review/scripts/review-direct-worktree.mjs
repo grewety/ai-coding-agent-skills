@@ -1,12 +1,12 @@
 import { constants, lstatSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, open, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { checkRetryIdentity, checkRetryPackets } from "./review-schemas.mjs";
-import { absolute, checkExport, digest, equal, git, hash, jsonBytes, need, parseStrictJson, relative, separate, totalLimit, utf8, validateReviewRequest, verifiedGitRoot } from "./review-inputs.mjs";
+import { absolute, checkExport, digest, equal, git, hash, jsonBytes, need, parseStrictJson, relative, separate, totalLimit, utf8, validateReviewRequest, verifiedGitRoot, within } from "./review-inputs.mjs";
 import { readClosed, safePath } from "./worker-handoff.mjs";
 import { privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
@@ -109,6 +109,39 @@ export async function observeWorktree(workspace, readGit = git) {
     contentSha256: hashJson({ symbolic: before.symbolic, stage: before.stage, index, files }) };
 }
 
+async function packageMounts(profile, tools, readable) {
+  const packages = path.join(profile, "packages");
+  const files = [];
+  const mounted = new Map();
+  for (const file of new Set(tools)) {
+    if (!within(packages, file)) {
+      readable.push(path.dirname(file));
+      continue;
+    }
+    const info = await lstat(file);
+    const rule = file.split(path.sep).join("/");
+    need(file.startsWith(packages + path.sep) && await realpath(file) === file && info.isFile() && info.nlink === 1 &&
+      !/[\\*?\[\]{}]/.test(rule) && !/(?:^|\/)(?:auth\.json|config\.toml|sessions)(?:\/|$)/i.test(rule),
+      "Unsafe review package executable");
+    await access(file, constants.X_OK);
+    files.push(file);
+    // Collect the union before checking siblings, since both tools may share a release.
+    for (let child = file; child !== packages; child = path.dirname(child)) {
+      const parent = path.dirname(child);
+      if (!mounted.has(parent)) mounted.set(parent, new Set());
+      mounted.get(parent).add(path.basename(child));
+    }
+  }
+  if (!files.length) return { files };
+  const siblings = ["auth.json", "config.toml", "sessions"].map(name => path.join(profile, name));
+  for (const [directory, allowed] of mounted) {
+    for (const name of await readdir(directory)) {
+      if (!allowed.has(name)) siblings.push(path.join(directory, name));
+    }
+  }
+  return { files, boundedProfiles: [{ profile, stub: "packages", siblings }] };
+}
+
 const reviewCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const cleanStatus = hash("");
 const promptLimit = 1024 * 1024;
@@ -133,18 +166,22 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
     const stateTemp = path.join(state, "tmp");
     await Promise.all([sandboxHome, sandboxTemp, stateTemp].map(privateDirectory));
     const roots = reviewerEnvironmentRoots(executable, python);
-    const readable = [...excluded, scratch, ...[executable, sandbox, gitTool, process.execPath].map(path.dirname)];
+    const readable = [...excluded, scratch, ...[gitTool, process.execPath].map(path.dirname)];
     const gitBin = path.dirname(gitTool);
     if (process.platform === "win32" && path.basename(gitBin).toLowerCase() === "cmd") {
       readable.push(path.dirname(gitBin));
     }
     const operatorHome = await realpath(homedir());
     const profiles = [".codex", ".claude", ".ssh"].map((name) => path.join(operatorHome, name));
+    for (const profile of profiles) {
+      need(!lstatSync(profile, { throwIfNoEntry: false })?.isSymbolicLink(), "Unsafe review profile alias");
+    }
+    const mounts = await packageMounts(profiles[0], [executable, sandbox], readable);
     need(readable.every((root) => profiles.every((profile) => separate(root, profile))),
       "Review read roots overlap the operator's private profiles");
     // Keep launch inputs outside the writable profile root.
     const key = (file) => JSON.stringify(file.replaceAll("\\", "/"));
-    const readRules = [...new Set(readable.map(key))].map((root) => `${root} = "read"`);
+    const readRules = [...new Set([...readable, ...mounts.files].map(key))].map((root) => `${root} = "read"`);
     await writePrivate(path.join(sandboxHome, "config.toml"), [
       'default_permissions = "review"', ...(process.platform === "win32" ? ['windows.sandbox = "elevated"'] : []),
       "[permissions.review.filesystem]",
@@ -181,7 +218,9 @@ export async function launchWorktreeReview({ workspace, gitDir, common, gitArgs,
     if (sample) writes.push(sample);
     const creates = [...new Set(excluded)].map((dir) => path.join(dir, `.review-write-probe-${randomUUID()}`));
     const probe = { writes, creates, outside: sentinel,
-      profiles: profiles.filter((profile) => lstatSync(profile, { throwIfNoEntry: false })) };
+      profiles: profiles.filter(profile => (!mounts.boundedProfiles || profile !== profiles[0]) &&
+        lstatSync(profile, { throwIfNoEntry: false })) };
+    if (mounts.boundedProfiles) probe.boundedProfiles = mounts.boundedProfiles;
     await writePrivate(request, JSON.stringify({ probe }));
     need(utf8(await run("sandbox probe", "", 10000)) === "review-sandbox-verified", "Sandbox read and write denial could not be verified");
     for (const [file, value] of Object.entries(adapter.config ?? {})) {
