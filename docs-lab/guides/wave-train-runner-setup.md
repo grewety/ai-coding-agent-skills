@@ -82,7 +82,7 @@ Dry-run loads the pinned host with your privileges. Inspect its code first. Use 
 ```sh
 node wave-train-runner.mjs dry-run --records-root "$RECORDS_ROOT" --host-sha256 "$HOST_PIN" --global-config-root "$CONFIG_ROOT" --json
 node wave-train-runner.mjs status --records-root "$RECORDS_ROOT" --json
-node wave-train.mjs --preflight --project "$PROJECT" --root "$VAULT" --records-root "$RECORDS_ROOT" --json
+node wave-train.mjs --preflight --project "$PROJECT" --root "$VAULT" --records-root "$RECORDS_ROOT" --global-config-root "$CONFIG_ROOT" --json
 node "$WIKI" doctor --root "$VAULT" --json
 ```
 

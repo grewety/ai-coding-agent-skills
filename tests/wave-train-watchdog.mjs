@@ -92,9 +92,44 @@ test("scaffold refuses collisions and unsafe custody without loading host code",
   }
 });
 
+test("interrupted scaffold rolls back only its own files and reports foreign entries", t => {
+  const root = fixture(t);
+  const { files, preview_sha256 } = scaffold(root);
+  writeFileSync(path.join(root, "existing"), "keep");
+  // Intercept only this child process, immediately before the third exclusive link.
+  const interrupt = `
+    import fs from "node:fs";
+    import path from "node:path";
+    import { syncBuiltinESMExports } from "node:module";
+    const link = fs.linkSync;
+    fs.linkSync = (stage, target) => {
+      if (path.basename(target) === "runner-host.mjs") {
+        const pipeline = path.join(path.dirname(target), "pipeline.json");
+        // Keep the original inode alive while replacing it with identical bytes.
+        fs.renameSync(pipeline, pipeline + ".original");
+        fs.writeFileSync(pipeline, fs.readFileSync(pipeline + ".original"), { flag: "wx", mode: 0o600 });
+        fs.writeFileSync(target, "foreign host", { flag: "wx", mode: 0o600 });
+      }
+      link(stage, target);
+    };
+    syncBuiltinESMExports();
+  `;
+  const result = spawnSync(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(interrupt),
+    path.join(scripts, "wave-train-pipeline.mjs"), "scaffold", "--records-root", root, "--apply", preview_sha256],
+  { encoding: "utf8" });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(JSON.parse(result.stderr).reason, "Inspect unresolved starter files: runner-host.mjs, pipeline.json");
+  assert.deepEqual(readdirSync(root).sort(), ["existing", "pipeline.json", "pipeline.json.original", "runner-host.mjs"]);
+  const read = name => readFileSync(path.join(root, name), "utf8");
+  assert.equal(read("existing"), "keep");
+  assert.equal(read("runner-host.mjs"), "foreign host");
+  assert.equal(read("pipeline.json"), files["pipeline.json"]);
+  assert.equal(read("pipeline.json.original"), files["pipeline.json"]);
+});
+
 test("watchdog previews escaped single-pass timer arguments and preserves detached workers", async () => {
   const registry = "/srv/Test & Co/100% $cash/registry.json";
-  const result = templates(registry, "/opt/node bin/node", "/opt/a'b/watchdog.mjs");
+  const result = templates(registry, "/opt/node $bin 100%/node", "/opt/a'b/watchdog.mjs");
   const { plist, bootstrap, bootout } = result.launchd;
   assert.match(plist, /<key>StartInterval<\/key>\s*<integer>60<\/integer>/);
   for (const key of ["RunAtLoad", "AbandonProcessGroup"]) {
@@ -102,12 +137,12 @@ test("watchdog previews escaped single-pass timer arguments and preserves detach
   }
   const argv = [...plist.split("<array>")[1].split("</array>")[0].matchAll(/<string>(.*?)<\/string>/g)]
     .map(match => match[1].replaceAll("&amp;", "&").replaceAll("&apos;", "'"));
-  assert.deepEqual(argv, ["/opt/node bin/node", "/opt/a'b/watchdog.mjs", "--registry", registry, "--once", "--json"]);
+  assert.deepEqual(argv, ["/opt/node $bin 100%/node", "/opt/a'b/watchdog.mjs", "--registry", registry, "--once", "--json"]);
   assert.ok(plist.includes("Test &amp; Co"));
   assert.match(bootstrap, /launchctl bootstrap/);
   assert.match(bootout, /launchctl bootout/);
   assert.match(result.systemdUser.service, /KillMode=process/);
-  assert.ok(result.systemdUser.service.includes('"/opt/node bin/node"'));
+  assert.ok(result.systemdUser.service.includes('ExecStart="/opt/node $bin 100%%/node"'));
   assert.ok(result.systemdUser.service.includes("100%% $$cash"));
   assert.ok(result.cron.includes("100\\%"));
   assert.match(result.taskScheduler.trigger, /skip overlapping/);
@@ -129,6 +164,8 @@ test("runner guide is linked and covers setup through recovery", () => {
     assert.ok(read(file).includes(guide + ")"), file);
   }
   const source = read("docs-lab/guides/" + guide);
+  const checks = source.split("## 4. ")[1].split("## 5. ")[0];
+  assert.match(checks, /^node wave-train\.mjs --preflight .* --global-config-root "\$CONFIG_ROOT"(?: |$)/m);
   assert.equal(source.match(/^## [1-6]\. /gm)?.length, 6);
   for (const term of ["ext4", "_meta/local.md", "0700", "NTFS", "--apply", "--preflight", "doctor",
     "--enroll", "--once", "launchctl", "enable-linger", "Task Scheduler", "wave-train.pause", "--rollback"]) {

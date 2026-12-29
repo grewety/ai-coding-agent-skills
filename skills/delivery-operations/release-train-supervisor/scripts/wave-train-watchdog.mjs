@@ -601,7 +601,11 @@ export function templates(registry, node = process.execPath, watchdogPath = scri
   const task = windows ? args : [path.win32.join(drive, "REPLACE", "node.exe"),
     path.win32.join(drive, "REPLACE", "wave-train-watchdog.mjs"), "--registry", windowsRegistry, "--once", "--json"];
   const shell = value => "'" + value.replaceAll("'", "'\\''") + "'";
-  const systemd = value => '"' + value.replace(/["\\]/g, "\\$&").replace(/[%$]/g, "$&$&") + '"';
+  const systemd = (value, index) => {
+    // ExecStart expands environment variables only after the executable word.
+    const escaped = value.replace(/["\\]/g, "\\$&").replaceAll("%", "%%");
+    return '"' + (index === 0 ? escaped : escaped.replaceAll("$", "$&$&")) + '"';
+  };
   const xml = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;").replaceAll("'", "&apos;");
   const label = "com.openspec-delivery.wave-train-watchdog";
