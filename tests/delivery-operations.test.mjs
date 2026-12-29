@@ -228,7 +228,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.42.3");
+  assert.equal(upgraded.recorded.skill_version, "1.42.4");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -500,6 +500,12 @@ fixtureTest("project registration rejects nested verified roots and allows sibli
   const opts = { project: "alpha", repository: "team/alpha", confirm: true };
   assert.throws(() => addProject(childVault, { ...opts, repositoryRoot: elsewhere }), /cannot be nested/);
   await registerProject(root, vault, () => addProject(vault, { ...opts, repositoryRoot: elsewhere }));
+  for (const project of ["wiki", "alpha"]) {
+    for (const lane of ["now", "next", "later", "parked", "contributed", "shipped"]) {
+      const marker = path.join(vault, "projects", project, "briefs", lane, ".gitkeep");
+      assert.equal((await readFile(marker)).length, 0, marker);
+    }
+  }
   await mkdir(nested);
   gitIn(nested, "init", "-q");
   gitIn(nested, "remote", "add", "origin", "https://github.com/team/alpha.git");
