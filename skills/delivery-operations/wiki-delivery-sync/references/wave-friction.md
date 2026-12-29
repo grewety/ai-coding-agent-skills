@@ -113,6 +113,10 @@ reason and null counts. Operational candidates enter `provisional_hints[]`.
 Governance candidates retain `status: observation` and
 `gate: human-required`. All candidates originate in Later.
 
+Follow [vault lock requirements](brief-custody.md) for all three write flags,
+including `--prune-pitfalls`. WSL2 DrvFs and explicit `VAULT_STATE` allow
+lock-free previews only.
+
 The default audit writes no files. The authorized writer can add
 `--write-recap` for `logs/wave-recaps/<project>/<wave_id>.json` and
 `--write-briefs` for the generated `projects/<project>/briefs/later/` notes.

@@ -11,7 +11,7 @@ import path from "node:path";
 import {
   boot, cloneFixture, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, note,
   privateNote, privateFixtureDirectory, read, registerProject, repoPair, run, scratch, seedExistingBrief,
-  testWaveScopes, wikiCli, write,
+  snapshotFiles, testWaveScopes, wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 import { openSpecReports, offlineOpenSpec, protectClaimFixture, claimFixtureProvider } from "./delivery-operations-supervisor-helpers.mjs";
 
@@ -523,7 +523,15 @@ async function busFixture(t) {
     pid: 2147483647, created: Date.now() - 60000, started: 1, token: "a".repeat(36) }));
   fs.mkdirSync(lock + ".recovery", { mode: 0o700 });
   fs.copyFileSync(path.join(lock, "owner.json"), path.join(lock + ".recovery", "owner.json"));
-  withVaultLock(vault, () => assert.equal(fs.existsSync(lock), true));
+  withVaultLock(vault, () => {
+    assert.equal(fs.existsSync(lock), true);
+    if (process.platform !== "win32") {
+      for (const dir of [state, lock]) assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+      for (const file of [path.join(lock, "owner.json"), path.join(state, "vault.json"), path.join(state, "state.json")]) {
+        assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      }
+    }
+  });
   assert.equal(fs.existsSync(lock + ".recovery"), false);
   const flush = fs.fsyncSync;
   try {
@@ -780,6 +788,47 @@ async function busFixture(t) {
 }
 
 fixtureTest("parallel wiki lane commits rebase disjoint moves and shipments with stale brief detection", async (t) => {
+  await t.test("WSL2 DrvFs allows previews but rejects brief and recap writes before mutation",
+    { skip: process.platform === "win32" }, async t => {
+      const { root, vault } = await repoPair(t);
+      boot((await loadWiki("scaffold")).initVault, vault);
+      const id = await seedExistingBrief(vault, "wiki", "sample", "Sample");
+      gitIn(vault, "add", "--all");
+      commitFixture(vault);
+      const evidence = path.join(root, "records");
+      await mkdir(evidence, { mode: 0o700 });
+      await write(evidence, "record.json", JSON.stringify({
+        schema_version: 1, project: "wiki", wave_id: "wave", date, state: "completed",
+        friction_log: { source: "log.json", sha256: "a".repeat(64) },
+      }));
+      // Keep ordinary path validation and Git on the real scratch filesystem.
+      const preload = `
+        import { realpathSync } from "node:fs";
+        const native = realpathSync.native;
+        realpathSync.native = (...args) => new Error().stack.includes("at vaultState (")
+          ? "/mnt/c/fixture/vault" : native(...args);
+      `;
+      const env = { ...process.env, WSL_DISTRO_NAME: "fixture" };
+      delete env.VAULT_STATE;
+      const invoke = (command, ...flags) => childProcess.spawnSync(process.execPath, [
+        "--import", "data:text/javascript," + encodeURIComponent(preload), wikiCli, command,
+        "--root", vault, "--project", "wiki", ...flags,
+      ], { env, encoding: "utf8" });
+      const before = await snapshotFiles(root);
+      const recap = ["wave-recap", "--evidence-root", evidence, "--wave-record", "record.json"];
+      const move = ["brief-move", "--change-id", id, "--lane", "later"];
+      const ship = ["brief-ship", "--change-id", id, "--summary", "Done", "--shipped-commit", "a".repeat(40)];
+      for (const args of [[...move, "--dry-run"], [...ship, "--dry-run"], recap]) {
+        const result = invoke(...args);
+        assert.equal(result.status, 0, result.stderr);
+      }
+      for (const args of [move, ship, ...["--write-recap", "--write-briefs", "--prune-pitfalls"].map(flag => [...recap, flag])]) {
+        const result = invoke(...args);
+        assert.equal(result.status, 1, args.join(" "));
+        assert.match(result.stderr, /WSL2.*DrvFs.*native Windows.*node scripts\/wiki.mjs/);
+      }
+      assert.deepEqual(await snapshotFiles(root), before);
+    });
   await t.test("serialized native writes, inbox replay, all lanes and release broadcast", busFixture);
   await t.test("doctor retains staged and HEAD rosters after project removal", async t => {
     const { vault, root } = await repoPair(t);

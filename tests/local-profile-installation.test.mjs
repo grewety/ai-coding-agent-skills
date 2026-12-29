@@ -834,6 +834,76 @@ test("updates refresh provenance, preserve unrelated entries, and dry-run leaves
 });
 
 test("malformed, unsupported and conflicting hub records fail before any profile is changed", async (t) => {
+  await t.test("default update with purge explains a retired Hub conflict before any writes", async (t) => {
+    const f = await homeIsolationFixture(t);
+    const { plan } = await installLocalSkills(installOptions(f, { clients: ["claude-code", "codex"] }));
+    const name = "phased-plan-next";
+    const retired = path.join(f.hermesHome, "profiles/named/skills/software-development", name);
+    await mkdir(retired, { recursive: true });
+    await writeFile(path.join(retired, "SKILL.md"), "Historical.");
+    const { file, raw } = await seedNamedLock(f, {
+      [name]: legacyEntry(name, { source: "github" }),
+      personal: { source: "github", identifier: "other/personal" },
+    });
+    for (const { destination } of plan) await writeFile(path.join(destination, "local.md"), "edited");
+
+    for (const dryRun of [true, false]) {
+      await assert.rejects(installLocalSkills(installOptions(f, { update: true, purge: true, dryRun })), error => {
+        assert.match(error.message, /Conflicting Hermes hub registration for phased-plan-next in profile 'named'/);
+        assert.match(error.message, /no writes occurred/i);
+        assert.match(error.message, /--update --client claude-code --client codex/);
+        assert.match(error.message, /review.*[.]hub.*source.*identifier.*path/i);
+        return true;
+      });
+      assert.equal(await readFile(file, "utf8"), raw);
+      assert.equal(await readFile(path.join(retired, "SKILL.md"), "utf8"), "Historical.");
+      await assert.rejects(stat(path.join(f.hermesHome, "skills")), { code: "ENOENT" });
+      for (const { destination, target } of plan) {
+        assert.equal(await readFile(path.join(destination, "local.md"), "utf8"), "edited");
+        await assert.rejects(stat(target.backupDirectory), { code: "ENOENT" });
+      }
+    }
+  });
+
+  await t.test("default updates explain a named Hub conflict and allow backed-up native updates", async t => {
+    const f = await homeIsolationFixture(t);
+    await mkdir(path.join(f.userHome, ".gemini"));
+    const clients = ["claude-code", "codex"];
+    const native = installOptions(f, { clients });
+    const { plan } = await installLocalSkills(native);
+    for (const { destination } of plan) await writeFile(path.join(destination, "local.md"), "edited");
+    const hub = path.join(f.hermesHome, "profiles/named/skills/.hub");
+    await mkdir(hub, { recursive: true });
+    const file = path.join(hub, "lock.json");
+    const bytes = JSON.stringify({ version: 1, installed: {
+      demo: { source: "github", identifier: "other/demo", install_path: "software-development/demo" },
+      personal: { source: "github", identifier: "other/personal" },
+    } });
+    await writeFile(file, bytes);
+    for (const dryRun of [true, false]) {
+      await assert.rejects(installLocalSkills(installOptions(f, { update: true, dryRun })), error => {
+        assert.match(error.message, /Conflicting Hermes hub registration for demo/);
+        assert.match(error.message, /profile 'named'/);
+        assert.match(error.message, /no writes/i);
+        assert.match(error.message, /--client claude-code --client codex/);
+        assert.match(error.message, /review.*source.*path/i);
+        return true;
+      });
+      assert.equal(await readFile(file, "utf8"), bytes);
+      assert.deepEqual((await readdir(f.hermesHome)).sort(), ["config.yaml", "profiles"]);
+      for (const { destination, target } of plan) {
+        assert.equal(await readFile(path.join(destination, "local.md"), "utf8"), "edited");
+        await assert.rejects(stat(target.backupDirectory), { code: "ENOENT" });
+      }
+    }
+    const result = await installLocalSkills({ ...native, update: true });
+    assert.equal(result.updated, 2);
+    assert.equal(result.backups.length, 2);
+    for (const backup of result.backups) assert.equal(await readFile(path.join(backup.path, "local.md"), "utf8"), "edited");
+    assert.equal(await readFile(file, "utf8"), bytes);
+    assert.deepEqual(await readdir(path.join(f.userHome, ".gemini")), []);
+  });
+
   for (const [name, raw] of [
     ["malformed", "not json"],
     ["unsupported", JSON.stringify({ version: 2, installed: {} })],

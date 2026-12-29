@@ -228,7 +228,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.42.0");
+  assert.equal(upgraded.recorded.skill_version, "1.42.1");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -1140,6 +1140,60 @@ fixtureTest("portable wiki frontmatter rejects duplicate identity keys", async t
     assert.equal(formatYamlScalar(null), "null");
     assert.equal(parseFrontmatter("---\ntitle: 'it''s \\fine'\n---\n").data.title, "it's \\fine");
     assert.equal(upsertField("---\nx: null\n---\ntitle: body", "title", "new"), "---\nx: null\ntitle: new\n---\ntitle: body");
+  });
+
+  await t.test("explicit VAULT_STATE permits recap previews only, even at the default path", async t => {
+    const { vault, root } = await repoPair(t);
+    boot((await loadWiki("scaffold")).initVault, vault);
+    const { nativePathKey } = await loadWiki("lib");
+    const canonical = fs.realpathSync.native(vault);
+    const locator = path.join(path.dirname(canonical), ".vault-state-" + digest(nativePathKey(canonical)));
+    const evidence = path.join(root, "records");
+    await mkdir(evidence, { mode: 0o700 });
+    await write(evidence, "record.json", JSON.stringify({
+      schema_version: 1, project: "wiki", wave_id: "wave", date, state: "completed",
+      friction_log: { source: "log.json", sha256: "a".repeat(64) },
+    }));
+    const before = await snapshotFiles(root);
+    for (const state of [path.join(root, "shared"), locator, ""]) {
+      const invoke = (...flags) => childProcess.spawnSync(process.execPath, [wikiCli, "wave-recap",
+        "--root", vault, "--project", "wiki", "--evidence-root", evidence, "--wave-record", "record.json",
+        ...flags], { env: { ...process.env, VAULT_STATE: state }, encoding: "utf8" });
+      const preview = invoke();
+      assert.equal(preview.status, 0, preview.stderr);
+      for (const flag of ["--write-recap", "--write-briefs", "--prune-pitfalls"]) {
+        const result = invoke(flag);
+        assert.equal(result.status, 1, flag);
+        assert.match(result.stderr, /VAULT_STATE.*--commit.*non-default.*preview/i);
+        assert.doesNotMatch(result.stderr, /unset|edit.*binding/i);
+      }
+    }
+    assert.deepEqual(await snapshotFiles(root), before);
+    assert.equal(await exists(locator), false);
+  });
+
+  await t.test("recap writes honor the canonical state binding and reject linked records", async t => {
+    const { vault } = await repoPair(t);
+    boot((await loadWiki("scaffold")).initVault, vault);
+    const { writeWaveRecap } = await loadWiki("wiki-wave-recap");
+    const { vaultState } = await loadWiki("wiki-vault-lock");
+    const state = vaultState(vault);
+    const binding = path.join(state, "state.json");
+    const original = await readFile(binding);
+    const recap = () => writeWaveRecap(vault, { project: "wiki", wave_id: "wave" }, { writeRecap: true });
+    await writeFile(binding, JSON.stringify({ ...JSON.parse(original), host: "different-host" }));
+    assert.throws(recap, /Conflicting VAULT_STATE/);
+    if (process.platform !== "win32") {
+      const target = path.join(state, "saved.json");
+      await rename(binding, target);
+      await symlink(target, binding);
+      assert.throws(recap, /regular file|symbolic link/i);
+      await rm(binding);
+    }
+    assert.equal(await exists(path.join(vault, "logs/wave-recaps/wiki/wave.json")), false);
+    await writeFile(binding, original, { mode: 0o600 });
+    recap();
+    assert.equal(await exists(path.join(state, "vault-git.lock")), false);
   });
 
   await t.test("YAML writers quote complete log, claim and brief fields", async t => {

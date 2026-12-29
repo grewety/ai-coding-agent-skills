@@ -358,9 +358,21 @@ export async function installLocalSkills({
     return canonical;
   }
 
+  function checkProfileRegistration(profile, lock, skill, { allowLegacy }) {
+    try {
+      checkRegistration(lock, skill, { allowLegacy });
+    } catch (error) {
+      if (!update || hasSelectors || !error.message.startsWith("Conflicting Hermes hub registration for ")) throw error;
+      throw new Error(`Conflicting Hermes hub registration for ${skill.name} in profile '${profile.name}'. No writes occurred. ` +
+        "To update only selected native clients, use --update --client claude-code --client codex. " +
+        "Review the Hermes .hub registration source, identifier and install path before resolving ownership and retrying.",
+        { cause: error });
+    }
+  }
+
   async function addInstall(target, skill) {
     const lock = target.profile && locks.get(target.profile.name);
-    if (lock) checkRegistration(lock, skill, { allowLegacy: update });
+    if (lock) checkProfileRegistration(target.profile, lock, skill, { allowLegacy: update });
     const relativePath = target.profile ? skill.relativePath : skill.name;
     const destination = path.join(target.skillsDirectory, relativePath);
     const canonical = await checkedPath(target, destination, "Installation");
@@ -422,7 +434,7 @@ export async function installLocalSkills({
         const canonical = await checkedPath(target, destination, "Retirement");
         if (!(await existing(destination))) continue;
         const registration = lock?.data.installed[legacy.name];
-        if (registration) checkRegistration(lock, legacy, { allowLegacy: true });
+        if (registration) checkProfileRegistration(target.profile, lock, legacy, { allowLegacy: true });
         const backup = path.join(target.backupDirectory, batch, relativePath);
         await checkedPath(target, backup, "Backup");
         const registrationBackup = registration

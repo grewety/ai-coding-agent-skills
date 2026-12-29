@@ -177,6 +177,15 @@ npm run install:local -- --update --dry-run
 npm run install:local -- --update
 ```
 
+If a Hermes Hub registration conflicts during default `--update`, preflight
+names the profile and skill and stops with no writes to any target, including
+backups. Review the source, identifier and install path in that profile’s
+`skills/.hub/lock.json` against the installed package. Confirm ownership and
+resolve the registration through Hermes before retrying. Preserve unfamiliar
+entries. To update only Claude Code and Codex with the usual backups, preview
+`npm run install:local -- --update --client claude-code --client codex --dry-run`
+and repeat without `--dry-run` after review.
+
 Use `--profile <name>` or `--client <name>` (both repeatable) to limit updates,
 just as for installation. Existing package destinations and stale off-route
 copies block a live run without `--update`. For example, a former Grok copy in

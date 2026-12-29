@@ -61,6 +61,17 @@ locator are a private sibling named `.vault-state-<sha256>` using the
 canonical vault path. Secure the parent and state with owner-only permissions
 or Windows ACLs. A host or path mismatch requires manual reconciliation.
 
+WSL2 cannot safely coordinate vault locks with Windows on DrvFs. For writes
+to a Windows-mounted vault, open native Windows PowerShell at the vault root
+and run `node scripts/wiki.mjs <command> <options>` with Windows paths.
+Keep the same vault binding. Brief moves and shipments allow `--dry-run`.
+
+`wave-recap` takes the same vault and wiki locks for `--write-recap`,
+`--write-briefs` and `--prune-pitfalls`. An explicit `VAULT_STATE`, even the
+default sibling path, requires committed writes. Recap has no `--commit`,
+so vaults bound to non-default state support previews only. Omit all three
+write flags for a lock-free preview.
+
 On the shared primary, set that variable and supply explicit `--commit`
 authority. The native CLI serializes brief creation, moves and shipment with
 `vault-git.lock` before the existing wiki lock. Keep network work outside

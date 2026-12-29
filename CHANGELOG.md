@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Explain Hermes Hub conflicts during default local updates. Require the vault lock for recap writes and direct WSL2 DrvFs writers to native Windows in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.42.1 in `delivery-operations` 1.55.1 (#1189).
+
 - Persist Driver event cursors and publish private loopback discovery in `release-train-supervisor` 1.31.21 in `delivery-operations` 1.55.0 (#1185).
 
 - Add private Wave-Train patrol, custody recovery and previewed pipeline edits in `release-train-supervisor` 1.31.20 in `delivery-operations` 1.54.0 (#1182).
