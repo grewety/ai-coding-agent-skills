@@ -266,8 +266,12 @@ allowed_adapters replace, stage limits overlay by name and mandatory_steps
 merge by ID. Explicit remove_steps lists inherited IDs. Reserve policy_ for
 mandatory review and gate checks in verify_and_review. They can depend only
 on each other and must pass on the final head. Numeric ceilings are positive
-integers. Stall stays below every timeout. Effort escalation respects model
-and task limits. Provide a qualified independent host.secondOpinion returning
+integers. A configured stall stays below every agent step’s effective timeout.
+Shell gates do not constrain it. If neither pipeline nor policy sets a stall,
+the runner adds none. When the runner reduces a stall to meet this bound,
+it reports `source: "runner"` and `rule_id: "below_agent_timeout"`.
+
+Effort escalation respects model and task limits. Provide a qualified independent host.secondOpinion returning
 approved and independent booleans for escalation beyond automatic effort.
 Review or triage exhaustion under policy holds the claim. Inspect the reason,
 retain approval and use runner resume with `--settle-policy-hold PIN_SHA256:CLAIM_ID`

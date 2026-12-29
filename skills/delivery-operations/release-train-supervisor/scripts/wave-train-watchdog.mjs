@@ -348,7 +348,6 @@ async function projectPass(row, save, runtime) {
   const { root, project } = row;
   const envRoot = process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT || undefined;
   const selected = runtime.global_config_root ?? envRoot;
-  need(!envRoot || selected === envRoot, "Patrol root drift");
   need(!selected || !row.global_config_root || globalRoot(selected) === row.global_config_root, "Patrol root drift");
   const ctx = await bind({ ...row, global_config_root: row.global_config_root ?? selected,
     explicit_root: selected !== undefined ? true : row.explicit_root }, true);

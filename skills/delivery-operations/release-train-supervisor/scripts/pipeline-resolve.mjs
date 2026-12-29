@@ -409,24 +409,44 @@ foreach ($item in (ConvertFrom-Json -InputObject $env:SUPERVISOR_CUSTODY_PATHS))
 }
 `;
 
-function custodyStamp(file) {
+class ReplacedFile extends Error {}
+
+function custodyEntry(file, directory) {
   const stat = lstatSync(file, { bigint: true });
-  return [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size, stat.nlink, stat.mode].join("/");
+  need(directory ? stat.isDirectory() : stat.isFile(), "Custody changed");
+  const identity = [stat.dev, stat.ino, directory].join("/");
+  const stamp = [identity, stat.ctimeNs, stat.mtimeNs, stat.size, stat.nlink, stat.mode].join("/");
+  return { path: file, directory, identity, stamp };
+}
+
+function compareCustody(before, after) {
+  if (before.directory) {
+    need(before.identity === after.identity, "Custody changed");
+  } else {
+    if (before.identity !== after.identity) throw new ReplacedFile("Custody changed");
+    need(before.stamp === after.stamp, "Custody changed");
+  }
 }
 
 function windowsBatch(previous) {
   const entries = new Map();
   function track(file, directory) {
-    const stamp = custodyStamp(file);
-    need(!entries.has(file) || entries.get(file).stamp === stamp, "Custody changed");
-    entries.set(file, { path: file, directory, stamp });
+    const current = custodyEntry(file, directory);
+    if (entries.has(file)) compareCustody(entries.get(file), current);
+    entries.set(file, current);
     return true;
   }
   return {
     verify: directory => verifyPrivateDirectory(directory, file => track(file, true)),
     read(file) {
       track(file, false);
-      return readBytes(file, 262144);
+      try {
+        return readBytes(file, 262144);
+      } catch (error) {
+        // An atomic replacement can also race the descriptor checks inside readBytes.
+        compareCustody(entries.get(file), custodyEntry(file, false));
+        throw error;
+      }
     },
     finish() {
       const paths = [...entries.values()];
@@ -442,17 +462,24 @@ function windowsBatch(previous) {
             timeout: 15000, stdio: "ignore", windowsHide: true,
           });
       }
-      for (const item of paths) need(custodyStamp(item.path) === item.stamp, "Custody changed");
+      for (const item of paths) compareCustody(item, custodyEntry(item.path, item.directory));
       for (const item of paths) previous?.set(item.path, item.stamp);
     },
   };
 }
 
 export function checkPipeline(ctx, challenge) {
-  const batch = process.platform === "win32" ? windowsBatch(challenge) : undefined;
-  const result = verifyPipeline(ctx, batch?.read, batch?.verify);
-  batch?.finish();
-  return result;
+  if (process.platform !== "win32") return verifyPipeline(ctx);
+  for (let attempt = 1; ; attempt++) {
+    const batch = windowsBatch(challenge);
+    try {
+      const result = verifyPipeline(ctx, batch.read, batch.verify);
+      batch.finish();
+      return result;
+    } catch (error) {
+      if (!(error instanceof ReplacedFile) || attempt >= 3) throw error;
+    }
+  }
 }
 
 function verifyPipeline({ root, folder, host, state }, load = read, verify) {

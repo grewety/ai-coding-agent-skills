@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import childProcess, { spawnSync } from "node:child_process";
 import path from "node:path";
 import { digest, loadWiki, privateFixtureDirectory, scratch } from "./delivery-operations-fixture.mjs";
 import { runnerTools } from "./delivery-operations-wave-train.mjs";
@@ -419,6 +420,59 @@ export async function testPolicy(t) {
     assert.equal(opinions, 1);
   });
 
+  await t.test("Windows custody tolerates sibling writes and rechecks replaced approvals", async () => {
+    const { site, directory, root, update } = await setup("batch");
+    update();
+    const ctx = { host: site, root: directory };
+    const store = path.join(root, "approvals.json");
+    const replace = projects => {
+      const pending = store + ".pending";
+      save(pending, { schema_version: 1, projects });
+      fs.renameSync(pending, store);
+    };
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    const { SystemRoot, APPDATA } = process.env;
+    const { execFileSync } = childProcess;
+    const { win32 } = path;
+    let inspections = 0;
+    let inspect;
+    try {
+      // Exercise the Windows batch with native fixture paths and a synchronous ACL probe.
+      Object.defineProperty(process, "platform", { value: "win32" });
+      path.win32 = path;
+      process.env.SystemRoot = directory;
+      process.env.APPDATA = directory;
+      childProcess.execFileSync = (command, args, { env }) => {
+        assert.equal(path.basename(command), "powershell.exe");
+        const items = JSON.parse(env.SUPERVISOR_CUSTODY_PATHS);
+        assert.ok(items.some(item => item.path === root && item.directory));
+        inspect(++inspections);
+      };
+      syncBuiltinESMExports();
+      inspect = count => {
+        save(path.join(root, "sibling-" + count), {});
+        if (count === 1) replace({ ...read(store).projects, beta: ["b".repeat(64)] });
+      };
+      assert.equal(api.checkPipeline(ctx).pin.pipeline_sha256, read(store).projects.alpha[0]);
+      assert.equal(inspections, 2);
+      inspect = () => replace(read(store).projects);
+      assert.throws(() => api.checkPipeline(ctx), /Custody changed/);
+      assert.equal(inspections, 5);
+      inspect = () => replace({ beta: read(store).projects.beta });
+      assert.throws(() => api.checkPipeline(ctx), /revoked/);
+      assert.equal(inspections, 6);
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+      path.win32 = win32;
+      childProcess.execFileSync = execFileSync;
+      syncBuiltinESMExports();
+      for (const [name, value] of Object.entries({ SystemRoot, APPDATA })) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+
   await t.test("runner and patrol check live approvals and pinned evidence on recovery", async () => {
     const { site, directory, folder, root, readState, update, live, explain, policyFile } = await setup("patrol");
     const { runTrain } = await load("wave-train-runner");
@@ -454,11 +508,20 @@ export async function testPolicy(t) {
     await assert.rejects(run(), /revoked/);
     assert.equal((await readState()).stage, "IMPLEMENT");
     let argv;
-    const pass = async () => (await patrol(registry, { launch: args => { argv = args; } }))[0].status;
+    const pass = async global_config_root => (await patrol(registry, { global_config_root,
+      launch: args => { argv = args; } }))[0].status;
     assert.equal(await pass(), "held");
     update();
     save(policyFile, policy({ max_review_rounds: 1 }));
-    assert.equal(await pass(), "started");
+    const other = await dir();
+    assert.equal(await pass(other), "held");
+    process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT = other;
+    try {
+      assert.equal(await pass(), "held");
+      assert.equal(await pass(root), "started");
+    } finally {
+      delete process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT;
+    }
     assert.equal(argv[argv.indexOf("--global-config-root") + 1], root);
     const resumed = spawnSync(process.execPath, argv, { encoding: "utf8", timeout: 90000 });
     assert.equal(resumed.status, 1, resumed.stderr);
