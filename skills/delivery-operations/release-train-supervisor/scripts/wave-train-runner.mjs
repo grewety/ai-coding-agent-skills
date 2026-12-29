@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { assertDecisionAllowsWave } from "./decision-gate-bridge.mjs";
 import { groupAbsent, uuidPattern, custodyFailure, hostTurn, withProgress, execute, internalEnvironment, processIdentity, SecretInPatch } from "./agent-adapters.mjs";
-import { compilePipeline, requireValid as need } from "./pipeline-schema.mjs";
+import { checkPipeline, executionPipeline, explain, globalRoot, startPipeline } from "./pipeline-resolve.mjs";
+import { requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, parseRecordJson,
   verifyPrivateDirectory, sameNode } from "./record-io.mjs";
 import { grantDigest, syncDirectory, validatedGrant, verifiedClaim, verifiedRecordedSettlement } from "./wave-train-lifecycle.mjs";
@@ -39,20 +40,6 @@ export function loadGrant(root) {
   need(Object.keys(raw).every(key => Object.hasOwn(grant, key)) &&
     (!grant.decisionRecordsRoot || grant.decisionRecordsRoot === root), "Unrecognized grant controls");
   return grant;
-}
-
-export function readPipeline(root, project, approved) {
-  const file = path.join(root, "pipeline.json");
-  const fallback = path.join(root, "pipeline.validated.json");
-  let value;
-  try { value = compilePipeline(readBytes(file, 262144)); }
-  catch (error) {
-    if (/^Unsupported (client|effort)/.test(error.message)) throw error;
-    need(exists(fallback), "Invalid pipeline without validated fallback");
-    value = compilePipeline(readBytes(fallback, 262144));
-  }
-  need(value.project === project && approved.includes(digest(value)), "Unapproved pipeline");
-  return value;
 }
 
 function checkGrant(root, grant, receipt) {
@@ -102,6 +89,11 @@ export async function lifecycle(ctx, operation) {
   const closing = operation === "close-wave";
   if (closing) args.push("--root", host.vault, "--wave", String(state.wave), "--claim-id", state.claim.claim_id,
     "--launch-evidence", path.join(folder, "launch.json"), "--recap", path.join(folder, "recap.json"));
+  const env = internalEnvironment(root);
+  if (state.pin?.strict) {
+    args.push("--global-config-root", state.global_config_root);
+    env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT = state.global_config_root;
+  }
   const seen = new Set();
   const respond = async request => {
     need(request.operation === operation && request.project === grant.project && request.change_id === state.change &&
@@ -116,7 +108,10 @@ export async function lifecycle(ctx, operation) {
     }
     if (closing) need(request.claim_id === state.claim.claim_id && request.evidence_sha256 === state.launch &&
       request.recap_sha256 === state.recap, "Close proof mismatch");
+    const custody = new Map();
+    checkPipeline(ctx, custody);
     const reply = await observe(ctx, request);
+    checkPipeline(ctx, custody);
     return { ...request, adapter: host.adapter, revoked: reply.revoked, phase_authority: reply.phase_authority,
       live_scope_verified: reply.live_scope_verified, adapter_qualified: reply.adapter_qualified,
       goal_drift: reply.goal_drift, scope_drift: reply.scope_drift, invariant_drift: reply.invariant_drift,
@@ -125,7 +120,7 @@ export async function lifecycle(ctx, operation) {
       wiki_write_authority: reply.wiki_write_authority, root: reply.root };
   };
   return parseRecordJson(Buffer.from(await execute(process.execPath, args, {
-    cwd: root, env: internalEnvironment(root), timeout: 120000, signal, respond,
+    cwd: root, env, timeout: 120000, signal, respond,
   })));
 }
 
@@ -206,10 +201,9 @@ function journal(ctx, lease) {
   };
   ctx.check = async (operation, extra = {}) => {
     signal.throwIfAborted();
-    readPipeline(root, ctx.grant.project, host.pipelines);
-    need(host.pipelines.includes(state.pipeline), "Pipeline approval revoked");
+    checkPipeline(ctx);
     const reply = await observe(ctx, { operation, nonce: randomUUID(), project: ctx.grant.project,
-      change_id: state.change, grant_sha256: state.grant, pipeline_sha256: state.pipeline,
+      change_id: state.change, grant_sha256: state.grant, pipeline_sha256: state.pin?.pipeline_sha256 ?? state.pipeline,
       wave: state.wave, round: state.round, scope: state.scope, merge_authority: state.merge_authority,
       head: state.head ?? null, ...extra });
     signal.throwIfAborted();
@@ -325,30 +319,34 @@ async function runOne(ctx, lease) {
   const { root, grant, host, folder, wave, receipt } = ctx;
   const sha = grantDigest(grant);
   checkGrant(root, grant, receipt);
-  const pipeline = readPipeline(root, grant.project, host.pipelines);
+
   ctx.lifecycle = operation => withProgress(ctx, "lifecycle:" + operation, 120000, () => lifecycle(ctx, operation));
   ctx.preflight = operation => withProgress(ctx, "preflight:" + operation, 4400,
     () => observe(ctx, { operation, nonce: randomUUID(), project: grant.project, wave, grant_sha256: sha }));
   if (!ctx.state) {
+    const { pipeline, pin, pin_sha256 } = startPipeline(root, host);
     const brief = await selectBrief(ctx);
     if (!brief) return "empty";
     if (!exists(folder)) mkdirSync(folder, { mode: 0o700 });
     verifyPrivateDirectory(folder);
-    put(path.join(root, "pipeline.validated.json"), pipeline, true);
     put(path.join(root, "grant.validated.json"), grant, true);
     need(!exists(folder + ".claim.json") && !exists(path.join(folder, "state.json")), "Preclaim collision");
     const handover = put(path.join(folder, "handover.json"), { grant_sha256: sha, planned: [brief.change],
-      ...brief, wave }, true);
+      ...brief, wave, pin_sha256 }, true);
     ctx.state = { schema_version: 1, generation: 0, grant: sha, wave, stage: "PREFLIGHT", round: 1,
+      pin, pin_sha256, global_config_root: pin.global_config_root,
       pipeline: put(path.join(folder, "pipeline.json"), pipeline, true), effects: {}, handover, extension: receipt, ...brief };
     host.faultPoint?.("before", "initial-state");
   }
   const { state } = ctx;
   need(state.schema_version === 1 && state.grant === sha && state.wave === wave &&
-    host.pipelines.includes(state.pipeline) && Number.isSafeInteger(state.generation), "Invalid or unapproved checkpoint");
+    Number.isSafeInteger(state.generation), "Invalid or unapproved checkpoint");
   if (state.extension) effectiveBounds(root, grant, sha, state.extension);
   journal(ctx, lease);
-  ctx.pipeline = compilePipeline(ctx.read("pipeline.json", state.pipeline));
+  checkPipeline(ctx);
+  ctx.pipeline = executionPipeline(ctx.read("pipeline.json", state.pipeline), state.pin);
+  ctx.policy = state.pin?.effectivePolicy;
+  ctx.policyEnabled = Boolean(state.pin?.policy_sha256);
   const plan = ctx.read("handover.json", state.handover);
   need(plan.planned.length === 1 && plan.planned[0] === state.change && plan.wave === wave &&
     ["source", "change", "merge_authority", "scope", "intake"].every(k => plan[k] === state[k]) &&
@@ -362,6 +360,11 @@ async function runOne(ctx, lease) {
     stall_timeout_ms: ctx.pipeline.stall_timeout_ms ?? 180000, integration_timeout_ms: ctx.pipeline.integration_timeout_ms ?? 1800000 });
   if (!state.parentRunId) ctx.save({ parentRunId: randomUUID(), children: [] });
   syncFriction(ctx);
+  if (state.policyHold) {
+    need(ctx.policyEnabled && state.claim && host.settlePolicyHold === state.pin_sha256 + ":" + state.claim.claim_id,
+      "Operator settlement required");
+    ctx.save({ stage: "TERMINAL", terminalReason: state.policyHold, triageHalt: true, policyHold: null });
+  }
   ctx.save({ hold: null });
   let checking;
   const timer = setInterval(() => {
@@ -379,7 +382,7 @@ async function runOne(ctx, lease) {
     const hold = uncertain || error instanceof SecretInPatch ? error.message :
       ctx.signal.aborted ? "CanceledByReconciliation" : "Evidence or authority required";
     const incomplete = state.claim && !exists(folder + ".settled.json");
-    ctx.save({ hold, ...(incomplete && { recap_disposition: "incomplete" }) });
+    ctx.save({ hold: state.policyHold || hold, ...(incomplete && { recap_disposition: "incomplete" }) });
     throw uncertain ? error : ctx.signal.reason ?? error;
   } finally { clearInterval(timer); }
 }
@@ -402,10 +405,18 @@ async function acquireLease(root, lock, ticket, host, approved, grant) {
   try {
     const reservation = path.join(root, "watchdog.pending.json");
     const pending = readPrivateJson(reservation, 1024);
-    need(ticket ? pending?.ticket === ticket.id && pending.host === ticket.host && pending.grant === ticket.grant :
+    if (ticket && pending?.strict === false && !host.global_config_root && !process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT) {
+      need(typeof pending.global_config_root === "string" && path.resolve(pending.global_config_root) === pending.global_config_root,
+        "Invalid enrolled root");
+      host.enrolledRoot = pending.global_config_root;
+    }
+    need(ticket ? pending?.ticket === ticket.id && pending.host === ticket.host && pending.grant === ticket.grant &&
+      (pending.global_config_root === undefined ? !host.policy_required :
+        pending.global_config_root === (host.enrolledRoot ?? globalRoot(host.global_config_root))) :
       pending === undefined, "Unverified watchdog reservation");
     const file = path.join(lock, "owner.json");
     if (exists(lock)) {
+      checkPipeline({ root, host, ...locate(root, grant) });
       const lease = verifyPrivateDirectory(lock);
       const owner = readPrivateJson(file, 65536);
       need(owner?.machine === hash(hostname()) && Number.isSafeInteger(owner.pid) && owner.pid > 0,
@@ -472,7 +483,9 @@ function progressWriter(lock, lease) {
   return Object.assign(progress, { verify });
 }
 
-export async function runTrain(directory, host, ticket, approved) {
+export async function runTrain(directory, host, ticket, approved, options = {}) {
+  host = { ...host, enrolledRoot: undefined, global_config_root: options.global_config_root ?? host.global_config_root,
+    settlePolicyHold: options.settlePolicyHold ?? host.settlePolicyHold, host_sha256: approved };
   const root = privateRecordsRoot(directory);
   const lock = path.join(root, "runner.lock");
   const grant = loadGrant(root);
@@ -509,15 +522,20 @@ export async function runTrain(directory, host, ticket, approved) {
 
 async function main([command, ...args]) {
   const { values, tokens } = parseArgs({ args, tokens: true, options: {
+    "global-config-root": { type: "string" }, "settle-policy-hold": { type: "string" },
     registry: { type: "string" }, ticket: { type: "string" }, "grant-sha256": { type: "string" },
     "records-root": { type: "string" }, "host-sha256": { type: "string" }, json: { type: "boolean" },
   } });
   need(tokens.length === Object.keys(values).length && values.json, "Use --json and unique arguments");
   const root = privateRecordsRoot(values["records-root"]);
   if (command === "status") return status(root);
+  const global_config_root = values["global-config-root"];
   if (command === "dry-run") {
-    const pipeline = compilePipeline(readBytes(path.join(root, "pipeline.json"), 262144));
-    return { project: pipeline.project, pipeline_sha256: digest(pipeline) };
+    const host = values["host-sha256"] ? await verifiedHost(root, values["host-sha256"]) : loadGrant(root);
+    need(values["host-sha256"] || !exists(path.join(root, "runner-host.mjs")), "Pin the host for dry-run");
+    const result = explain(root, { ...host, global_config_root });
+    return { project: host.project, pipeline_sha256: result.pipeline_sha256, global_config_root: result.global_config_root,
+      policy_sha256: result.policy_sha256, matched: result.matched, warnings: result.warnings };
   }
   need(["start", "resume"].includes(command), "Unknown runner command");
   const host = await verifiedHost(root, values["host-sha256"]);
@@ -527,10 +545,11 @@ async function main([command, ...args]) {
     checkGrant(root, loadGrant(root));
   } else {
     const { enroll } = await import("./wave-train-watchdog.mjs");
-    await enroll(registry, { root, project: host.project, vault: host.vault, bus: host.watch?.bus,
+    await enroll(registry, { root, global_config_root, project: host.project, vault: host.vault, bus: host.watch?.bus,
       host_sha256: values["host-sha256"], grant_sha256: host.grant }, false, true);
   }
-  return runTrain(root, host, values.ticket && { id: values.ticket, host: values["host-sha256"], grant: host.grant }, values["host-sha256"]);
+  return runTrain(root, host, values.ticket && { id: values.ticket, host: values["host-sha256"], grant: host.grant },
+    values["host-sha256"], { global_config_root, settlePolicyHold: values["settle-policy-hold"] });
 }
 
 export async function verifiedHost(root, approved) {
@@ -568,7 +587,7 @@ function legacyReaders(state, folder, pending) {
   if (!pending.length) return true;
   const bytes = readBytes(path.join(folder, "pipeline.json"), 262144);
   need(hash(bytes) === state.pipeline, "Unverified legacy custody");
-  const steps = compilePipeline(bytes).stages.flatMap(stage => stage.steps.flatMap(entry => entry.parallel ?? [entry]));
+  const steps = executionPipeline(parseRecordJson(bytes), state.pin).stages.flatMap(stage => stage.steps.flatMap(entry => entry.parallel ?? [entry]));
   return pending.every(({ name }) => {
     const match = /^round-[1-9]\d*-([a-z][a-z0-9_-]*)(?:@triage-[1-9]\d*)?-invoke(?:-backoff)?$/.exec(name);
     return match && steps.some(step => step.id === match[1] && step.readOnly);
@@ -778,7 +797,8 @@ export async function reconcileChildren(waves, host, lease, progress, verify = (
     const ctx = { ...wave, host, progress, signal: new AbortController().signal };
     journal(ctx, lease);
     const { state } = ctx;
-    need(sha(state.handover) && sha(state.pipeline) && host.pipelines.includes(state.pipeline), "Revoked pipeline");
+    need(sha(state.handover) && sha(state.pipeline), "Invalid checkpoint");
+    checkPipeline(ctx);
     ctx.read("handover.json", state.handover);
     ctx.read("pipeline.json", state.pipeline);
     for (const child of state.children) {

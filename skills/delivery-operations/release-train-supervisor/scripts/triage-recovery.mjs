@@ -100,13 +100,29 @@ export function eligibleStage(stage) {
   return ["IMPLEMENT", "VERIFY_AND_REVIEW", "FIX"].includes(stage);
 }
 
-export function triageProfile(pipeline, failedStep, retry) {
+export function policyHold(ctx, reason) {
+  ctx.save({ hold: reason, policyHold: reason, recap_disposition: "incomplete" });
+  throw new Error(reason);
+}
+
+export async function secondOpinion(ctx, name, profile) {
+  if (!ctx.policyEnabled || !profile?.secondOpinion) return;
+  if (typeof ctx.host.secondOpinion !== "function") policyHold(ctx, "Required second opinion unavailable");
+  const result = await ctx.effect(name + "-second-opinion", async request => {
+    const reply = await hostTurn(ctx, name + "-opinion", signal =>
+      ctx.host.secondOpinion({ ...request, signal, profile, readOnly: true }), profile.timeoutMs);
+    return { approved: reply?.approved === true && reply.independent === true };
+  }, profile.timeoutMs);
+  if (!result.approved) policyHold(ctx, "Required second opinion blocked");
+}
+
+export function triageProfile(pipeline, failedStep, retry, policy) {
   const members = stage => stage.steps.flatMap(job => job.parallel ?? [job]);
   const implementation = pipeline.stages.find(stage => stage.name === "implement");
   const agent = (implementation && members(implementation).find(step => step.role !== "gate")) ??
     pipeline.stages.flatMap(members).find(step => step.id === failedStep && step.role !== "gate");
   need(agent, "Missing triage agent");
-  const profile = stepEffort({ adapter: agent.adapter, model: agent.model, role: "triage" }, retry);
+  const profile = stepEffort({ adapter: agent.adapter, model: agent.model, role: "triage" }, retry, policy);
   profile.timeoutMs = Math.min(profile.timeoutMs, agent.timeout);
   return profile;
 }
@@ -177,11 +193,13 @@ export async function recover(ctx) {
   const diagnostic = ctx.read("diagnostic-" + triageAttempts + ".json", diagnosticDigest);
   checkDiagnostic(diagnostic, failedStage, failedStep, priorActions);
   if (triageAttempts >= state.maxTriageAttempts) {
+    if (ctx.policyEnabled) policyHold(ctx, "Triage exhausted");
     return halt(ctx, "Triage exhausted", { attempt: triageAttempts });
   }
   const attempt = triageAttempts + 1;
-  const profile = triageProfile(pipeline, failedStep, triageAttempts);
+  const profile = triageProfile(pipeline, failedStep, triageAttempts, ctx.policy);
   const prefix = "triage-" + attempt;
+  await secondOpinion(ctx, prefix, profile);
   const result = await ctx.effect(prefix + "-diagnose", async request => {
     const live = await ctx.check("triage", { diagnosticDigest, attempt, ...profile });
     need(live.triage_authorized === true, "Triage not granted");

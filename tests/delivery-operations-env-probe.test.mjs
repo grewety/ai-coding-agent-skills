@@ -480,7 +480,7 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     const { vault, repo } = await repoPair(t, "https://github.com/example/app.git");
     const cli = fileURLToPath(new URL("../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs", import.meta.url));
     const env = { ...process.env, RECORDS_ROOT: undefined, OPENSPEC_DELIVERY_CONFIG_ROOT: undefined,
-      XDG_CONFIG_HOME: path.join(vault, "absent") };
+      XDG_CONFIG_HOME: path.join(await scratch(t), "absent") };
     const runAt = (root, ...args) => childProcess.spawnSync(process.execPath,
       [cli, "--preflight", ...(root === undefined ? [] : ["--root", root]), "--project", "app", ...args],
       { env, encoding: "utf8" });
@@ -539,6 +539,9 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     const before = await snapshotFiles(vault);
     const success = ready();
     assert.equal(success.status, 0, success.stdout);
+    if (process.platform !== "win32") {
+      assert.equal(JSON.parse(success.stdout).global_config_root, path.join(env.XDG_CONFIG_HOME, "openspec-delivery"));
+    }
     const nonVault = await scratch(t);
     for (const root of [path.join(vault, "absent"), path.join(records, "grant.json"), undefined, nonVault]) {
       const result = runAt(root, "--records-root", records, "--json");

@@ -41,8 +41,20 @@ export function selectEffort({ client, model, effort, task, retry = 0, operatorG
     reason: secondOpinion ? "second-opinion-required" : retry ? "retry" : "initial" };
 }
 
-export function stepEffort(step, retry = 0) {
+export const effortLevels = ["low", "medium", "high", "xhigh", "max"];
+
+export function stepEffort(step, retry = 0, policy = {}) {
   const client = ["codex-direct", "codex-app-server"].includes(step.adapter) ? "codex" : step.adapter;
-  return selectEffort({ client, model: step.model, effort: step.effort, retry,
-    task: step.role === "recap" ? "closure" : step.role });
+  const task = step.role === "recap" ? "closure" : step.role;
+  const selection = selectEffort({ client, model: step.model, effort: step.effort, retry, task });
+  if (!policy.effort_max) return selection;
+  const permitted = effortLevels.slice(0, effortLevels.indexOf(policy.effort_max) + 1);
+  if (permitted.includes(selection.effort)) return selection;
+  const { supportedEfforts, maxAutoEffort } = effortProfile(client, step.model);
+  const effort = supportedEfforts.slice(0, supportedEfforts.indexOf(maxAutoEffort) + 1)
+    .findLast(level => permitted.includes(level));
+  if (!effort) throw new Error("No permitted effort");
+  const limited = selectEffort({ client, model: step.model, effort, task });
+  return { ...limited, secondOpinion: selection.secondOpinion, reason: "policy_clamped",
+    requested: selection.effort, effective: effort, source: "policy.json", rule_id: "effort_max" };
 }

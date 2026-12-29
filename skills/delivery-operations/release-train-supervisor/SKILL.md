@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.31.21
+version: 1.31.22
 ---
 
 # Supervise a release train
@@ -83,7 +83,7 @@ One authorized request runs eligible waves continuously within the grant.
 For a qualified project pipeline, follow the [runner binding and recovery procedure](references/handover.md#project-pipeline-runner).
 Keep updates manual unless separately authorized before claim. Require qualified effort profiles, bounded triage and private friction evidence. Hold uncertain effects and unverifiable restoration for reconciliation.
 Use `wave-train-runner.mjs status --json` with the private records root for read-only inspection.
-For [private patrol and pipeline changes](references/wave-train.md#private-patrol), use `wave-train-watchdog.mjs` and `wave-train-pipeline.mjs`. Verify custody before restart and preview before publication.
+For [private patrol and pipeline changes](references/wave-train.md#private-patrol), use `wave-train-watchdog.mjs` and `wave-train-pipeline.mjs`. Use `pipeline-resolve.mjs` for policy and template resolution. Verify pinned custody and live approval before restart. Preview edits and approve separately.
 Keep the native claim and settlement checks and all phase grants in force.
 
 At startup and clean halt show the [live capability report](references/wave-train.md#capability-report).

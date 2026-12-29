@@ -728,6 +728,7 @@ async function printTrainPreflight(args) {
   let parsed;
   try {
     parsed = parseArgs({ args, tokens: true, options: {
+      "global-config-root": { type: "string" },
       project: { type: "string" }, root: { type: "string" }, "records-root": { type: "string" }, json: { type: "boolean" },
     } });
   } catch {
@@ -740,6 +741,9 @@ async function printTrainPreflight(args) {
   }
   const report = await trainPreflight({ project: values.project, root: values.root && path.resolve(values.root),
     recordsRoot: values["records-root"], ambient: process.env.RECORDS_ROOT });
+  const { preflightConfig } = await import("./pipeline-resolve.mjs");
+  Object.assign(report, preflightConfig(values["global-config-root"], values.project));
+  if (!values.json) console.log(report.global_config_root, report.policy_sha256);
   console.log(values.json ? JSON.stringify(report) : report.checks.map(({ id, status, reason, remedy }) =>
     [id, status, reason, remedy].filter(Boolean).join(" ")).join("\n"));
   if (!report.ok) process.exitCode = 1;
@@ -759,7 +763,8 @@ if (process.argv[1] && canonicalEntry(process.argv[1]) === canonicalEntry(fileUR
       console.log(JSON.stringify(await watchdog(args.slice(1))));
     } else if (["claim-wave", "close-wave"].includes(args[0])) {
       const { lifecycleCommand } = await import("./wave-close.mjs");
-      console.log(JSON.stringify(await lifecycleCommand(args, installedWiki)));
+      const { lifecycleArguments } = await import("./pipeline-resolve.mjs");
+      console.log(JSON.stringify(await lifecycleCommand(lifecycleArguments(args), installedWiki)));
     } else if (args[0] === "--preflight") await printTrainPreflight(args.slice(1));
     else if (args[0] === "decision-gate") await printDecisionGateResult(args.slice(1));
     else if (args[0] === "refinery") console.log(JSON.stringify(refinery(refineryRequest(args.slice(1)))));

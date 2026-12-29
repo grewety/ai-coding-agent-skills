@@ -1137,7 +1137,7 @@ function assertLive(owner, elapsed) {
   assert.equal(run(process.execPath, ["--input-type=module", "-e", program.join("\n"), process.execPath, JSON.stringify(owner)]), "live");
 }
 
-function runnerTools(loadWiki) {
+export function runnerTools(loadWiki) {
   const loadTrain = () => import(new URL("release-train-supervisor/scripts/wave-train.mjs", skills));
 
   const load = name => import(new URL("release-train-supervisor/scripts/" + name + ".mjs", skills));
@@ -1460,7 +1460,7 @@ export function testRunnerPipeline() {
       apply({ rollback: snapshot });
       assert.equal(digest(await read(root, "pipeline.json")), snapshot);
     });
-    await t.test("private patrol pins approvals, checks stops and serializes restarts", async () => {
+    await t.test("private patrol pins approvals, checks stops and serializes restarts", async t => {
       const { enroll, patrol, statusServer } = await load("wave-train-watchdog");
       const { host, live, vault, root: directory, save: writeJson, grant: selected } = await runnerFixture(t);
       const { createDecisionCard } = await load("decision-gate-bridge");
@@ -1484,7 +1484,15 @@ export function testRunnerPipeline() {
         "--host-sha256", binding.host_sha256, "--json"];
       assert.deepEqual(JSON.parse(run(process.execPath, start)), { reason: "empty" });
       assert.equal(JSON.parse(await read(root, "registry.json"))[0].grant_sha256, host.grant);
+      const originalXdg = process.env.XDG_CONFIG_HOME;
+      t.after(() => {
+        if (originalXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+        else process.env.XDG_CONFIG_HOME = originalXdg;
+      });
+      const enrollmentHome = path.join(directory, "enrollment");
+      process.env.XDG_CONFIG_HOME = enrollmentHome;
       await enroll(registry, binding);
+      delete process.env.XDG_CONFIG_HOME;
       const launches = [];
       const pass = async () => (await patrol(registry, { launch: args => launches.push(args) }))[0].status;
       writeJson("wave-train.pause", {});
@@ -1506,6 +1514,7 @@ export function testRunnerPipeline() {
         } else await rm(path.join(directory, "watchdog.pending.json"));
       }
       assert.equal(await pass(), "backoff");
+      process.env.XDG_CONFIG_HOME = enrollmentHome;
       const { runTrain } = await load("wave-train-runner");
       let owner, operation;
       await assert.rejects(runTrain(directory, { ...host, faultPoint(when, name, id) {
@@ -1927,9 +1936,11 @@ export function testRunnerSettlement() {
     assert.equal(await exists(path.join(root, "bounded-wave-2.claim.json")), false);
     progress.pause = false;
     await rm(path.join(root, grant.pause_file));
+    await assert.rejects(runTrain(root, host), /Invalid pipeline without validated fallback/);
+    save("pipeline.json", pipeline);
     assert.deepEqual(await runTrain(root, host), { reason: "empty" });
     assert.equal(progress.launches, 3);
-    // The previously validated graph remains approved for the next wave of this train.
+    // The next wave needs a fresh valid source and approval.
     assert.equal(JSON.parse(await read(root, "bounded-wave-2/state.json")).pipeline, host.pipelines[0]);
     assert.equal(progress.repairs, 2);
     assert.equal((await readdir(incoming)).length, 2);
