@@ -16,7 +16,7 @@ import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 import { boundedTurn, hostTurn, withProgress, groupAbsent, processIdentity, processStartMs, uuidPattern, cancelWindowsTree } from "./agent-adapters.mjs";
-import { childWaves, createLease, reconcileChildren, loadGrant, locate, observe, put, readPipeline, verifiedHost } from "./wave-train-runner.mjs";
+import { childWaves, recoveryOwner, createLease, reconcileChildren, loadGrant, locate, observe, put, readPipeline, verifiedHost } from "./wave-train-runner.mjs";
 import { watchIssue, watchPull } from "./pr-watch-snapshot.mjs";
 
 const bounded = action => boundedTurn(AbortSignal.timeout(10000), action);
@@ -370,7 +370,7 @@ async function projectPass(row, save, runtime) {
       for (const wave of waves) if (wave.wave === ctx.wave) ctx.state = wave.state;
       if (recovering) {
         if (terminal && live(owner, runtime.inspect ?? processIdentity)) return "live";
-        const state = await recover(owner, row, ctx.host, check, runtime);
+        const state = await recover(recoveryOwner(owner, waves), row, ctx.host, check, runtime);
         if (state !== "recovered") return state;
       } else need(owner.pid === process.pid && owner.child === null, "Lease changed");
       await check();

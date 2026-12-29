@@ -173,7 +173,7 @@ async function runStep(ctx, original, inputs, signal) {
     signal.throwIfAborted();
     await checkWorkspace();
     const track = !step.readOnly && (!host.runtime || host.watch?.childEvents);
-    const identity = track && ctx.beginChild(request.id, step.adapter);
+    const identity = track && ctx.childIdentity(request.id);
     const binding = await hostTurn(ctx, "bind:" + step.id,
       () => host.bind({ step, ...request, ...identity, repair, cwd, profile }));
     const runtime = host.runtime ? host.runtime(step, binding) : adapter(step.adapter, binding);
@@ -190,20 +190,25 @@ async function runStep(ctx, original, inputs, signal) {
     try {
       signal.throwIfAborted();
       const custody = { ...identity, adapter: step.adapter, operation: request.id };
-      let confirmed = false;
+      let confirmed = false, published = false;
       const child = receipt => {
         need(receipt, "Missing Driver custody");
+        published = true;
         confirmed = step.adapter !== "codex" || Boolean(receipt.id);
         ctx.progress({ transition: "child", child: { ...receipt, ...custody, pending: !confirmed } });
       };
+      if (track) ctx.beginChild(identity, step.adapter);
       ctx.progress?.({ transition: "begin", begin: step, ...(track && {
         child: { ...custody, pending: true },
       }) });
       const result = await runtime.invoke({ cwd, ...(track && { ...identity, custody: child }), promptFile, readOnly: step.readOnly, model: step.model,
         effort: step.effort, schema: step.role, timeout: step.timeout,
         stallTimeoutMs: ctx.pipeline.stall_timeout_ms, signal });
-      if (track) {
-        need(confirmed && !result?.hold && !interruptedWrite(result), "Unverified Driver receipt");
+      const stalled = ctx.pipeline.stall_timeout_ms && result?.stalled === true && result.neverStarted === true;
+      if (track && stalled && !published && !confirmed && !result.hold && !result.ok && !interruptedWrite(result)) {
+        ctx.neverStarted(identity);
+      } else if (track) {
+        need(!stalled && confirmed && !result?.hold && !interruptedWrite(result), "Unverified Driver receipt");
         const terminal = await ctx.drainChild(identity);
         need((terminal === "succeeded") === (result?.ok === true), "Driver outcome mismatch");
       }
@@ -215,7 +220,7 @@ async function runStep(ctx, original, inputs, signal) {
       if (!step.readOnly && result?.ok !== true && interruptedWrite(result)) {
         throw new Error("Unconfirmed process tree cancellation");
       }
-      if (ctx.pipeline.stall_timeout_ms && result?.stalled === true && result.neverStarted === true) {
+      if (stalled) {
         return { stalled: true };
       }
       return stepReceipt(step, result);

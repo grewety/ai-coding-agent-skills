@@ -2248,8 +2248,9 @@ export function testPreclaimRecovery() {
       await new Promise(resolve => second.close(resolve));
       assert.ok(fs.existsSync(changed));
     });
-    const tracked = async (label, adapter, waves = 1) => {
+    const tracked = async (label, adapter, waves = 1, stallTimeout) => {
       const graph = structuredClone(pipeline);
+      if (stallTimeout) graph.stall_timeout_ms = stallTimeout;
       graph.stages[1].steps[0].adapter = adapter;
       const fixture = await scenario(label, graph, waves);
       const { site, directory, readState } = fixture;
@@ -2262,7 +2263,7 @@ export function testPreclaimRecovery() {
           assert.equal(owner.pending, true);
           assert.equal(owner.operation, binding.id);
           assert.equal(state.parentRunId, request.parentRunId);
-          assert.equal(state.children[0].attemptUuid, request.attemptUuid);
+          assert.equal(state.children.at(-1).attemptUuid, request.attemptUuid);
           assert.equal(binding.attemptUuid, owner.attemptUuid);
           assert.equal(owner.childId, binding.id);
           const pid = findUnusedPid();
@@ -2273,6 +2274,127 @@ export function testPreclaimRecovery() {
       };
       return { ...fixture, terminal };
     };
+    for (const stalls of [1, 2]) {
+      await t.test("tracked readiness stalls before custody: " + stalls, async () => {
+        const { adapter } = await load("agent-adapters");
+        const { site, directory, runSite, readState } = await tracked("ready-" + stalls, "codex-direct", 1, 5);
+        const { runtime, action } = site;
+        let calls = 0, cards = 0;
+        site.runtime = (step, binding) => {
+          if (step.readOnly || ++calls > stalls) return runtime(step, binding);
+          return adapter(step.adapter, { ready: () => delay(50) }, () => assert.fail("Unexpected spawn"));
+        };
+        site.action = request => {
+          if (request.name !== "decision-card") return action(request);
+          cards++;
+          return { number: request.data.number, emitted: true };
+        };
+        assert.equal((await runSite()).reason, stalls === 1 ? "exhausted" : "failed");
+        const state = await readState();
+        assert.equal(calls, 2);
+        assert.equal(cards, stalls - 1);
+        assert.deepEqual(state.children.map(row => row.terminalState),
+          ["never-started", stalls === 1 ? "succeeded" : "never-started"]);
+        assert.match(state.effects[state.children[1].childId].name, /-invoke-backoff$/);
+        assert.equal(fs.existsSync(path.join(directory, "runner.lock")), false);
+      });
+    }
+    await t.test("lost stall response needs the exact proof before backoff", async () => {
+      const { site, directory, folder, runSite, readState } = await tracked("lost-ready", "codex-direct", 1, 5);
+      const { runtime } = site;
+      site.runtime = (step, binding) => step.readOnly ? runtime(step, binding) :
+        { invoke: () => ({ stalled: true, neverStarted: true }) };
+      site.checkpoint = state => {
+        if (!state.hold && state.children[0]?.terminalState === "never-started") throw Error("lost stall");
+      };
+      await assert.rejects(runSite(), /custody/);
+      const owner = runnerOwner(directory);
+      assert.equal(owner.child.pending, true);
+      fs.writeFileSync(path.join(directory, "runner.lock", "owner.json"),
+        JSON.stringify({ ...owner, pid: findUnusedPid() }));
+      const state = await readState();
+      const effect = state.effects[owner.child.childId];
+      const proof = effect.eventReceipt;
+      effect.eventReceipt = digest("wrong");
+      await write(folder, "state.json", JSON.stringify(state));
+      await assert.rejects(runSite(), /Invalid child binding/);
+      effect.eventReceipt = proof;
+      await write(folder, "state.json", JSON.stringify(state));
+      delete site.checkpoint;
+      site.runtime = runtime;
+      site.reconcile = request => {
+        assert.equal(request.attemptUuid, owner.child.attemptUuid);
+        return { status: "never-started" };
+      };
+      assert.equal((await runSite()).reason, "exhausted");
+      assert.equal((await readState()).children.length, 2);
+    });
+    await t.test("app-server waits for the dedicated process to exit", async t => {
+      const { spawn } = await import("node:child_process");
+      const { site, runSite, terminal } = await tracked("exit-grace", "codex-app-server");
+      let server;
+      t.after(() => server?.kill());
+      site.runtime = (step, binding) => step.readOnly ? host.runtime(step, binding) : {
+        invoke(request) {
+          server = spawn(process.execPath, ["-e", "process.stdin.resume()"], {
+            detached: true, windowsHide: true, stdio: ["pipe", "ignore", "ignore"],
+          });
+          request.custody({ pid: server.pid, group: server.pid, start: digest("server") });
+          return host.runtime(step, binding).invoke(request);
+        },
+      };
+      site.watch.childEvents = id => {
+        setTimeout(() => server.stdin.end(), 250);
+        return [terminal(id)];
+      };
+      assert.equal((await runSite()).reason, "exhausted");
+      assert.equal(server.exitCode, 0);
+    });
+    for (const mode of ["bind", "pause", "legacy-driver", "legacy-review"]) {
+      await t.test("resume before launch: " + mode, async () => {
+        const { site, runSite, readState, folder, directory } = await tracked(mode, "codex-direct");
+        const target = mode === "legacy-review" ? "primary" : "driver";
+        site.bind = request => {
+          if (request.step.id === target) {
+            if (mode !== "pause") throw Error("bind failed");
+            assert.ok(request.attemptUuid);
+            fs.writeFileSync(path.join(directory, "wave-train.pause"), "{}");
+          }
+          return request;
+        };
+        await assert.rejects(runSite(), mode === "pause" ? /pause/i : /bind failed/);
+        const state = await readState();
+        assert.ok(state.children.every(child => child.terminalState === "succeeded"));
+        if (mode === "pause") fs.unlinkSync(path.join(directory, "wave-train.pause"));
+        if (mode.startsWith("legacy")) {
+          for (const effect of Object.values(state.effects)) {
+            delete effect.attemptUuid;
+            delete effect.eventReceipt;
+          }
+          delete state.parentRunId;
+          delete state.children;
+          await write(folder, "state.json", JSON.stringify(state));
+        }
+        site.bind = host.bind;
+        site.reconcile = () => ({ status: "never-started" });
+        if (mode === "legacy-driver") await assert.rejects(runSite(), /Unverified legacy custody/);
+        else assert.equal((await runSite()).reason, "exhausted");
+      });
+    }
+    await t.test("live drain waits for publication and advances past four batches", async () => {
+      const { site, runSite, readState, terminal } = await tracked("long-history", "codex-direct");
+      const seen = [];
+      site.watch.childEvents = (id, after) => {
+        seen.push(after);
+        if (after === 300) return seen.length < 8 ? [] : [terminal(id, 301)];
+        return Array.from({ length: 60 }, (_, index) => ({
+          ...id, seq: after + index + 1, type: "progress", terminalState: null,
+        }));
+      };
+      assert.equal((await runSite()).reason, "exhausted");
+      assert.deepEqual(seen, [0, 60, 120, 180, 240, 300, 300, 300]);
+      assert.equal((await readState()).children[0].lastAckSeq, 301);
+    });
     for (const adapter of ["codex", "codex-direct", "codex-app-server"]) {
       await t.test(adapter + " checkpoints before owner publication and spawn", async () => {
         for (const point of ["checkpoint", "pending"]) {
