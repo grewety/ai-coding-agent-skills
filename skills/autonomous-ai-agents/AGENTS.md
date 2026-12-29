@@ -44,7 +44,8 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 ## Verification
 
-Keep the reviewer’s discovery and setup CLI guards byte-identical with OpenSpec Delivery and verify direct invocation through a symlink or junction.
+Probe exact mounts and sibling denial in a synthetic home.
+Keep discovery and setup CLI guards byte-identical with OpenSpec Delivery. Test direct invocation via symlink or junction.
 Run `npm test` and `npm run build`. Verify inventory, script sizes and reviewer character count.
 
 Confirm the generated package advertises
@@ -58,11 +59,10 @@ Confirm the generated package advertises
 `scripts/detect-agents.mjs`, `scripts/role-config.mjs`,
 `scripts/runtime-version.mjs`, and `scripts/setup.mjs`.
 
-Verify the implementer CLI, runtime helpers and references alongside the
-Direct-CLI reviewer. They must be byte-identical in the individual skill
-and optional orchestration bundle,
-with nine skills and four bundles advertised. Synthetic tests cover
-offline admission and containment checks. Packaged live qualification
-requires a separate grant for the exact runtime, authority and export inputs.
+Verify nine skills and four bundles. Compare the implementer CLI, runtime
+helpers, references and Direct-CLI reviewer byte for byte across the skill
+and orchestration bundle. Test offline admission and containment with
+fixtures. Live package qualification requires a separate grant for the
+exact runtime, authority and export inputs.
 
 Parent contract: `../AGENTS.md`.

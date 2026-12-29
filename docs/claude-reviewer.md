@@ -7,6 +7,12 @@ and stdin or a private prompt file. It can select Claude Code, Codex, Grok,
 AgY, OpenCode or Kilo for a separately authorized cross-family review of a
 clean exact candidate.
 
+For a sandbox or reviewer installed under `~/.codex/packages/`, the runner grants
+read access only to each resolved executable, including through a PATH symlink.
+The sandbox may list only `packages` in the resulting `.codex` directory.
+The probe checks that credentials, configuration, sessions and unmounted package
+siblings stay inaccessible even when listing the directory fails.
+
 The packaged [CLI efficiency playbooks](../skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md) cover bound phase briefs, targeted verification, and qualified client controls.
 
 ## Repository worktree review
@@ -37,7 +43,7 @@ The runner checks the worktree before and after launch and accepts only a strict
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.41.0 from the optional `autonomous-orchestration` 1.31.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.41.1 from the optional `autonomous-orchestration` 1.31.1 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Windows native help probes recheck incomplete Job membership snapshots within
 the existing deadline. Help requires a zero exit and confirmed settlement.

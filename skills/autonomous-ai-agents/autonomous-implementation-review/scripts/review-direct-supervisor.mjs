@@ -325,12 +325,14 @@ export function worktreeGitArgs(workspace, platform = process.platform, readPoin
 }
 
 export const launchSource = `import { spawn } from "node:child_process";
-import { closeSync, openSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 const { executable, args, cwd, environment, probe } = JSON.parse(readFileSync(process.argv[2], "utf8"));
 if (probe) {
-  const denied = (operation, hidden = false) => {
-    try { operation(); }
-    catch (error) {
+  const denied = (operation, hidden = false, allowed) => {
+    try {
+      const result = operation();
+      if (allowed?.(result)) return;
+    } catch (error) {
       if (["EACCES", "EPERM", "EROFS"].includes(error.code) || hidden && error.code === "ENOENT") return;
       throw error;
     }
@@ -352,6 +354,15 @@ if (probe) {
   }
   denied(() => closeSync(openSync(probe.outside, "r")), true);
   for (const profile of probe.profiles) denied(() => readdirSync(profile), true);
+  for (const { profile, stub, siblings } of probe.boundedProfiles ?? []) {
+    denied(() => readdirSync(profile), true, entries =>
+      stub === "packages" && entries.length === 1 && entries[0] === stub);
+    for (const sibling of siblings) {
+      denied(() => closeSync(openSync(sibling, "r")), true);
+      denied(() => statSync(sibling), true);
+      denied(() => readdirSync(sibling), true);
+    }
+  }
   process.stdout.write("review-sandbox-verified");
 } else {
   const child = spawn(executable, args, { cwd, env: { ...process.env, ...environment }, shell: false,
