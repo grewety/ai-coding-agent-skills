@@ -1,95 +1,45 @@
 # Changelog
 
-## Unreleased
+## v1.42.2
 
-- Support standalone Codex package executables in worktree review while denying access to private profile data in `autonomous-implementation-review` 0.41.1 (`autonomous-orchestration` 1.31.1) (#1199).
+This milestone release rolls up **113 commits** since `v1.37.1`, advancing `@grewety/delivery-wiki` / `wiki-delivery-sync` to `1.42.2`, `release-train-supervisor` to `1.31.22` (`delivery-operations` `1.56.1`), `openspec-delivery` / `openspec-development` to `1.31.0`, and `autonomous-implementation-review` to `0.41.1` (`autonomous-orchestration` `1.31.1`). It adds read-only multi-vault `fleet-status` discovery, grant-aware session rotation, private Wave-Train pipelines and watchdog supervision, native usage telemetry, OSS PR readiness lifecycles, offline skill grading, annotated-diff review grounding, and cross-family second opinions.
 
-- Read paginated open PRs without `gh api --slurp` during online reconciliation and overlap checks in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.42.2 in `delivery-operations` 1.56.1 (#1200).
+> **Upgrade highlights:** OpenSpec **2.4.2+** on Node **22.20.0+** remains required. Existing managed vaults should preview and upgrade with `delivery-wiki upgrade --root <vault> --dry-run` (or `wiki.mjs upgrade`), and install or update `@grewety/delivery-wiki` (`1.42.2`) so `delivery-wiki fleet-status` and updated runtime scripts match the release.
 
-- Bind Wave-Train approvals to host policy, optional templates and execution settings in `release-train-supervisor` 1.31.22 in `delivery-operations` 1.56.0 (#1193).
+### Features
 
-- Explain Hermes Hub conflicts during default local updates. Require the vault lock for recap writes and direct WSL2 DrvFs writers to native Windows in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.42.1 in `delivery-operations` 1.55.1 (#1189).
+- **Fleet discovery, Herdr Core rotation & Wave-Train orchestration:**
+  - Add read-only fleet discovery (`delivery-wiki fleet-status`) and grant-aware rotation in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.42.0 (`delivery-operations` 1.52.0) (#1173).
+  - Launch Drivers and rotating Supervisors directly in Herdr Core, carry the caller's verified Herdr/Ovis space, prove successor activity before retirement, and budget per-project readiness calls (`wiki-delivery-sync` / `@grewety/delivery-wiki` 1.38.0, `release-train-supervisor` 1.29.0, `delivery-operations` 1.46.0) (#1039).
+  - Run bounded Wave-Trains from private project pipelines (`1.31.12` / `1.49.18`, #1114), continue authorized Wave-Trains across eligible waves (`1.31.10` / `1.49.16`, #1103), add private Wave-Train patrol, custody recovery and previewed pipeline edits (`1.31.20` / `1.54.0`, #1182), bind Wave-Train approvals to host policy and execution settings (`1.31.22` / `1.56.0`, #1193), and persist Driver event cursors and private loopback discovery (`1.31.21` / `1.55.0`, #1185).
+  - Add optional private native usage telemetry for Claude, Codex, AgY and Pi (`release-train-supervisor` 1.31.19, `delivery-operations` 1.53.0) (#1177).
+  - Carry private retrospective observations across mid-wave rotations (`wiki-delivery-sync` / `@grewety/delivery-wiki` 1.39.15, `delivery-operations` 1.49.20) (#1117), relay sanitized framework findings with live Herdr pane notifications (#1076), and preserve brief links when shipping into monthly folders (`1.39.0` / `1.29.0`, #1042).
+- **OSS intake, grading & independent review:**
+  - Add authenticated OSS readiness labels, bounded re-review and read-only stale PR plans (`wiki-delivery-sync` / `@grewety/delivery-wiki` 1.41.0, `delivery-operations` 1.51.0) (#1168).
+  - Add offline skill grading and private observation drafts (`wiki-delivery-sync` / `@grewety/delivery-wiki` 1.40.0, `delivery-operations` 1.50.0) (#1159).
+  - Add optional cross-family second opinions with replayable paired receipts and stdin AgY streaming (`autonomous-implementation-review` 0.39.0, `openspec-delivery` 1.30.0, `release-train-supervisor` 1.31.0, `delivery-operations` 1.49.0) (#1049), optional bounded cross-critique (`0.41.0` / `1.31.0`, #1160), and annotated-diff grounding with a V0 review rubric (`0.40.0` / `1.30.0`, #1149).
+  - Validate local skill specializations during preflight and summarize candidate merge risk in `openspec-delivery` / `openspec-development` 1.31.0 (#1150).
+  - Split sandbox checks from host browser gates before integration and compare CI failures against pinned base (`release-train-supervisor` 1.30.0, `delivery-operations` 1.48.0) (#1043).
 
-- Persist Driver event cursors and publish private loopback discovery in `release-train-supervisor` 1.31.21 in `delivery-operations` 1.55.0 (#1185).
+### Fixes
 
-- Add private Wave-Train patrol, custody recovery and previewed pipeline edits in `release-train-supervisor` 1.31.20 in `delivery-operations` 1.54.0 (#1182).
+- Read paginated open PRs without `gh api --slurp` during online reconciliation and overlap checks (`wiki-delivery-sync` / `@grewety/delivery-wiki` 1.42.2, `delivery-operations` 1.56.1) (#1200).
+- Support standalone Codex package executables in worktree review while denying access to private profile data (`autonomous-implementation-review` 0.41.1, `autonomous-orchestration` 1.31.1) (#1199).
+- Explain Hermes Hub conflicts during default local updates, require the vault lock for recap writes, and direct WSL2 DrvFs writers to native Windows (`wiki-delivery-sync` / `@grewety/delivery-wiki` 1.42.1, `delivery-operations` 1.55.1) (#1189).
+- Verify grant-bound vault shadow stores and OpenSpec stores during Wave-Train preflight (#1144, #1167), guard shadow specs across planning/dispatch/integration (#1094), audit shadow specs and retirements at clean vault HEAD while exempting planning artifacts from orphan warnings (#1138), and check declared capabilities in the verified store (#1097).
+- Serialize native vault writes and require signed wave recaps before continuation (#1111), preview private `inbox/` notes before legacy `feedback/` without duplicates (#1134), and bound Wave-Train recovery with verified optional framework updates and rollback on failure (#1122).
+- Allow 15 seconds per offline OpenSpec JSON readiness check on slow filesystems (#1036), allow 60 seconds for candidate metadata validation and verify POSIX state/cache permissions (#1072), inline Stage 2 AgY review evidence (#1069), rebalance 12 Blacksmith Windows CI shards and preserve original child-exit cancellation failure (#1137), and isolate the shell installer confirmation test (#1143).
 
-- Add optional private native usage telemetry for Claude, Codex, AgY and Pi to `release-train-supervisor` 1.31.19 in `delivery-operations` 1.53.0 (#1177).
+### Documentation
 
-- Add read-only fleet discovery and grant-aware rotation to `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.42.0 in `delivery-operations` 1.52.0 (#1173).
+- Move brief custody and wave selection instructions into linked references and split wiki onboarding and Herdr supervision into dedicated specifications (`wiki-delivery-sync` / `@grewety/delivery-wiki` 1.39.4, `delivery-operations` 1.49.3) (#1060).
+- Clarify sandboxed Git handoff, AgY stream input/results, closeout commands, live CLI authority, Herdr Core space placement and Driver retirement (#1057, #1088, #1098, #1144), and clarify `next`/Later/`Contributed` lane rules and owner vs. external shipment receipt digests (#1075, #1081, #1085, #1143).
+- Package session rotation with a dedicated terminal adapter and split delivery-operations tests by domain (#1048), preview cross-wiki feedback and managed runtime upgrades (#1091), and diagnose wave evidence by field (#1054).
 
-- Add authenticated OSS readiness labels, bounded re-review and read-only stale PR plans to `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.41.0 in `delivery-operations` 1.51.0 (#1168).
-- Verify grant-bound vault shadow stores at the canonical project root during Wave-Train preflight in `release-train-supervisor` 1.31.18 (`delivery-operations` 1.50.1) (#1167).
+### Operations and governance
 
-- Add optional bounded cross-critique for independent sealed reviews in `autonomous-implementation-review` 0.41.0 (`autonomous-orchestration` 1.31.0) (#1160).
-- Add offline skill grading and private observation drafts to `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.40.0 in `delivery-operations` 1.50.0 (#1159).
-
-- Ground candidate findings in optional annotated diffs and add a V0 review rubric and bounded local conventions in `autonomous-implementation-review` 0.40.0 (`autonomous-orchestration` 1.30.0) (#1149).
-- Validate local skill specializations during preflight and summarize candidate merge risk without changing finish decisions in `openspec-delivery` and `openspec-development` 1.31.0 (#1150).
-
-- Check bound OpenSpec stores during Wave-Train preflight and clarify sandboxed Driver handoffs and live CLI authority in `release-train-supervisor` 1.31.17 in `delivery-operations` 1.49.26 (#1144).
-
-- Clarify when new Later briefs can be marked Ready and isolate the shell installer confirmation test from the controlling terminal. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.17 in `delivery-operations` 1.49.25 (#1143).
-
-- Audit shadow specs and retirements at clean vault HEAD and exempt planning artifacts from orphan warnings while retaining link and hygiene checks. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.16 in `delivery-operations` 1.49.24 (#1138).
-
-- Rebalance twelve Blacksmith Windows shards using two measured runs. Preserve the original cancellation failure when Windows reports that the child exited during taskkill. This ships in `release-train-supervisor` 1.31.16 in `delivery-operations` 1.49.23 (#1137).
-
-- Preview private `inbox/` notes before legacy `feedback/` and suppress duplicates across both directories. This ships in `release-train-supervisor` 1.31.15 in `delivery-operations` 1.49.22 (#1134).
-
-- Bound Wave-Train recovery, record model effort and verify optional framework updates before claim with rollback on failure. This ships in `release-train-supervisor` 1.31.14 in `delivery-operations` 1.49.21 (#1122).
-
-- Carry private retrospective observations across mid-wave rotations and merge them into the final recap. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.15 in `delivery-operations` 1.49.20 (#1117).
-
-- Audit hosted CI timings at wave closeout, settle verified PR threads under existing grants and distribute Wave-Train runner scenarios across fixture workers. This ships in `release-train-supervisor` 1.31.13 in `delivery-operations` 1.49.19 (#1118).
-
-- Run bounded Wave-Trains from private project pipelines with cancellable reviews, resumable checkpoints and verified recap and relay receipts. This ships in `release-train-supervisor` 1.31.12 in `delivery-operations` 1.49.18 (#1114).
-
-- Serialize native vault writes, deliver target-hosted feedback and release notices, and require signed wave recaps before continuation. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.14 with `release-train-supervisor` 1.31.11 in `delivery-operations` 1.49.17 (#1111).
-
-- Continue authorized Wave-Trains through eligible waves, retain every recap and report which upstream feedback actions are enabled or held. This ships in `release-train-supervisor` 1.31.10 in `delivery-operations` 1.49.16 (#1103).
-
-- Check declared capabilities in the project's verified store and report unrelated sibling edits without blocking read-only project wave plans. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.13 in `delivery-operations` 1.49.15 (#1097).
-
-- Clarify Herdr Core Driver retirement and cancel superseded host E2E before the fix turn after independent review rejects a candidate. This ships in `release-train-supervisor` 1.31.9 in `delivery-operations` 1.49.14 (#1098).
-
-- Guard shadow specs during wave planning, Driver dispatch and integration. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.12 with `release-train-supervisor` 1.31.8 in `delivery-operations` 1.49.13 (#1094).
-
-- Preview cross-wiki feedback and managed runtime upgrades and audit bounded Wave-Train extensions. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.11 with `release-train-supervisor` 1.31.7 in `delivery-operations` 1.49.12 (#1091).
-
-- Require verified space placement for interactive Herdr Core Drivers on POSIX and Windows. This ships in `release-train-supervisor` 1.31.6 in `delivery-operations` 1.49.11 (#1088).
-
-- Clarify which lanes accept new briefs and when Contributed requires upstream submission evidence. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.10 in `delivery-operations` 1.49.10 (#1085).
-
-- Clarify when operator-owned wiki shipments can record `receipt_sha256: none` and require verified receipt digests for external-authority shipments. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.9 in `delivery-operations` 1.49.9 (#1081).
-
-- Relay sanitized framework findings to an authorized upstream Later backlog and notify a live Herdr pane without delaying local waves. This ships in `release-train-supervisor` 1.31.5 in `delivery-operations` 1.49.8 (#1076).
-
-- Include stage, PRs, next action and worktree head in new wiki briefs. Contributed briefs prompt operators to monitor upstream PR feedback. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.8 in `delivery-operations` 1.49.7 (#1075).
-
-- Check configured POSIX state and cache permissions before dispatch, document linked archive dependencies and allow 60 seconds by default for candidate metadata validation. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.7 with `release-train-supervisor` 1.31.4 in `delivery-operations` 1.49.6 (#1072).
-
-- Inline Stage 2 AgY review evidence and resolve verified shadow archive links before shipping briefs. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.6 with `release-train-supervisor` 1.31.3 in `delivery-operations` 1.49.5 (#1069).
-
-- Default recap, heartbeat, intake and starter briefs to `scope_specs: none` so shipped briefs pass recap validation. Drift briefs retain their capability. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.5 in `delivery-operations` 1.49.4 (#1066).
-
-- Move brief custody and wave selection instructions into linked references and split wiki onboarding and Herdr supervision into dedicated specifications. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.4 in `delivery-operations` 1.49.3 (#1060).
-
-- Document sandboxed Git handoff, AgY stream input and results, closeout commands and finished Driver retirement. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.3 with `release-train-supervisor` 1.31.2 in `delivery-operations` 1.49.2 (#1057).
-
-- Diagnose wave evidence by field, preview matching record templates, default briefs to empty spec scope and check Wave-Train startup in one pass. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.2 with `release-train-supervisor` 1.31.1 in `delivery-operations` 1.49.1 (#1054).
-
-- Add optional cross-family second opinions with replayable paired receipts and stream static AgY packets over stdin. This ships in `autonomous-implementation-review` 0.39.0 (`autonomous-orchestration` 1.29.0), `openspec-delivery` and `openspec-development` 1.30.0, and `release-train-supervisor` 1.31.0 (`delivery-operations` 1.49.0) (#1049).
-
-- Package session rotation with a separate terminal adapter and split the delivery operations tests by domain. Existing vaults can upgrade without changing rotation commands. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.1 in `delivery-operations` 1.48.1 (#1048).
-
-- Split sandbox checks from host browser gates before integration. Compare CI failures against the pinned base so an existing defect cannot hide a new regression. This ships in `release-train-supervisor` 1.30.0 in `delivery-operations` 1.48.0 (#1043).
-
-- Preserve brief links when shipping into monthly folders. Preview automatic rewrites and flag links that need manual repair before dispatch. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.39.0 alongside `release-train-supervisor` 1.29.0 in `delivery-operations` 1.47.0 (#1042).
-
-- Launch Drivers and rotating Supervisors directly in Herdr Core and carry the caller's verified Herdr/Ovis space. Rotation proves successor activity before retirement, scopes stale cleanup to the wiki and space, and budgets all three wave-plan calls for per-project readiness. This ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.38.0, with `release-train-supervisor` 1.29.0 in `delivery-operations` 1.46.0 (#1039).
-
-- Allow 15 seconds per offline OpenSpec JSON readiness check on slow filesystems. Timeouts now identify the command and budget. Discovery and explicit online checks retain their three-second limit. This fix ships in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.37.2, bundled in `delivery-operations` 1.45.2 (#1036).
+- Enforce signed wave recaps before train continuation, audit hosted CI timings at closeout, settle verified PR threads under existing grants (#1118), default recap/heartbeat/intake/starter briefs to `scope_specs: none` (#1066), and group all updates cleanly into `delivery-operations` `1.56.1` (`wiki-delivery-sync` / `@grewety/delivery-wiki` `1.42.2`, `release-train-supervisor` `1.31.22`).
+- Release packaging targets `@grewety/delivery-wiki` `1.42.2`, `openspec-delivery` / `openspec-development` `1.31.0`, and `autonomous-implementation-review` `0.41.1` (`autonomous-orchestration` `1.31.1`).
 
 ## v1.37.1
 
