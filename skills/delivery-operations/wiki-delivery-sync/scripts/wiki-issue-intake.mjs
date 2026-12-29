@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  git, gitCheckoutPaths, validChangeId, formatYamlScalar, generateChangeId, githubIdentity, issueBodyHashPattern, lanes, parseFrontmatter,
+  decodePages, git, gitCheckoutPaths, validChangeId, formatYamlScalar, generateChangeId, githubIdentity, issueBodyHashPattern, lanes, parseFrontmatter,
   parseTrustedApprovers, projectRepository, safeVaultPath, sha256Hex, todayUtc, withLock,
 } from "./lib.mjs";
 import { readBytes, readPrivateJson, publishBytes } from "./record-io.mjs";
@@ -168,7 +168,10 @@ function ghJson(args) {
     output = execFileSync("gh", args, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8",
       timeout: 30_000, maxBuffer: bufferLimit, windowsHide: true,
       env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" } });
-    return JSON.parse(output);
+    if (!args.includes("--paginate")) return JSON.parse(output);
+    const pages = decodePages(output);
+    if (!pages.length) throw new Error("Missing GitHub pages");
+    return pages;
   } catch {
     throw new Error("GitHub issue evidence could not be read");
   }
@@ -190,7 +193,7 @@ function issueProvider(repository, gh = ghJson) {
   const base = "repos/" + repository + "/issues";
   const api = (suffix, pages = false) => {
     const data = gh(["api", "--hostname", "github.com", "--method", "GET",
-      ...(pages ? ["--paginate", "--slurp"] : []), base + suffix]);
+      ...(pages ? ["--paginate"] : []), base + suffix]);
     if (!pages) return data;
     // The provider transport bounds total bytes and elapsed time. Timeline
     // events and comments can legitimately share the same numeric ID.
@@ -600,7 +603,7 @@ function liveSource(root, project, brief, options) {
       throw new Error("Admission drift: evidence." + (field ?? "source"));
     }
     const route = "repos/" + repository + "/issues/" + stored.number;
-    const pages = gh(["api", "--hostname", "github.com", "--method", "GET", "--paginate", "--slurp",
+    const pages = gh(["api", "--hostname", "github.com", "--method", "GET", "--paginate",
       route + "/comments?per_page=100"]);
     const state = gh(["api", "--hostname", "github.com", "--method", "GET", route]);
     if (state.number !== stored.number || state.state !== "open" || !state.pull_request ||

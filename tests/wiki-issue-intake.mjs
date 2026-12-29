@@ -1,3 +1,5 @@
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 import { access, mkdir, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -735,6 +737,58 @@ async function analysisValidationCases() {
   }
 }
 
+function checkAdmissionPagination(t, inspect, gh, source, pr) {
+  const preview = () => inspect({ preview: true, gh: undefined }).payload.decision_revision;
+  const first = Array.from({ length: 100 }, (_, id) => comment("ordinary", { id: id + 1 }));
+  const outputs = {
+    timeline: JSON.stringify(first) + "[]",
+    comments: JSON.stringify(first) + JSON.stringify(source.comments),
+  };
+  let count = first.length + source.comments.length;
+  const routes = pr ? ["comments"] : ["timeline", "comments"];
+  const seen = [];
+  const { execFileSync } = childProcess;
+  const mock = t.mock.method(childProcess, "execFileSync", (command, args, options) => {
+    if (command !== "gh") return execFileSync(command, args, options);
+    const route = args.at(-1);
+    const match = /\/(timeline|comments)\?per_page=100$/.exec(route);
+    if (match) {
+      assert.ok(args.includes("--paginate"));
+      assert.ok(!args.includes("--slurp"));
+      seen.push(match[1]);
+      const output = outputs[match[1]];
+      if (output instanceof Error) throw output;
+      return output;
+    }
+    const result = gh(args);
+    if (route.endsWith("/issues/" + source.number)) result.comments = count;
+    return JSON.stringify(result);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(preview(), 1);
+    assert.deepEqual(seen, routes);
+    if (pr) count = 0;
+    for (const route of routes) {
+      const original = outputs[route];
+      if (pr || route === "timeline") {
+        outputs[route] = "[]";
+        assert.equal(preview(), 1);
+      }
+      for (const invalid of ["", " ", "[,]", "[] [", "[]{}", "[] trailing",
+        Object.assign(new Error("exit"), { status: 1, stdout: "[]" }),
+        Object.assign(new Error("spawn"), { code: "ENOENT" })]) {
+        outputs[route] = invalid;
+        assert.throws(preview, /GitHub issue evidence could not be read/);
+      }
+      outputs[route] = original;
+    }
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
 async function githubAdmissionCases(t) {
   const { cp, readFile } = await import("node:fs/promises");
   const { pathToFileURL } = await import("node:url");
@@ -800,6 +854,7 @@ async function githubAdmissionCases(t) {
         process.stdout.isTTY = original.stdout;
       }
     };
+    checkAdmissionPagination(t, inspect, gh, source, pr);
     if (pr) {
       for (const changed of ["base", "head", "merge_base"]) {
         assert.throws(() => inspect(pullProvider({ count: 1, changed })), { message: "Admission drift: evidence." + changed });

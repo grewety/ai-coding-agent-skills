@@ -484,16 +484,51 @@ export function discoverWorktrees(repoRoot) {
   return parseWorktrees(res.stdout);
 }
 
+export function decodePages(stdout) {
+  const pages = [];
+  let start, depth = 0, quoted = false;
+  for (let i = 0; i < stdout.length; i++) {
+    const char = stdout[i];
+    if (!depth) {
+      if (" \t\r\n".includes(char)) continue;
+      if (char !== "[") throw new SyntaxError("Expected a GitHub page array");
+      start = i;
+    }
+    if (quoted && char === "\\") i++;
+    else if (char === '"') quoted = !quoted;
+    else if (!quoted && char === "[") depth++;
+    else if (!quoted && char === "]" && --depth === 0) {
+      pages.push(JSON.parse(stdout.slice(start, i + 1)));
+    }
+  }
+  if (depth) throw new SyntaxError("Incomplete GitHub page");
+  // A lone [] is one empty page. Only unwrap a nonempty collection of pages.
+  if (pages.length === 1 && pages[0].some(Array.isArray)) {
+    if (!pages[0].every(Array.isArray)) throw new SyntaxError("Invalid GitHub page collection");
+    return pages[0];
+  }
+  return pages;
+}
+
 export function apiResponse(host, endpoint, { pages = false, missing = false } = {}) {
   requireEvidence(wikiGitHubHost.test(host), "Unsupported GitHub host");
   const args = ["api", "--hostname", host, "--method", "GET"];
-  if (pages) args.push("--paginate", "--slurp");
+  if (pages) args.push("--paginate");
   else args.push("--include");
   const response = spawnSync("gh", [...args, endpoint], {
     encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
     env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
   });
-  return parseApiResponse(response, pages, missing);
+  if (!pages) return parseApiResponse(response, false, missing);
+  requireEvidence(!response.error && response.status === 0, "GitHub evidence is unavailable");
+  let decoded;
+  try {
+    decoded = decodePages(response.stdout);
+  } catch {
+    refuse("pending-unverifiable", "GitHub returned incomplete evidence");
+  }
+  requireEvidence(decoded.length > 0, "GitHub returned no evidence pages");
+  return { data: decoded.flat(), time: null };
 }
 
 export function githubClaimProtection({ host, repository }, api = apiResponse) {
