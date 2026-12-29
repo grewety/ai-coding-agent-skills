@@ -63,6 +63,7 @@ scope_paths:
   - docs/delivery-operations.md
   - docs/environment-preparation.md
   - docs/openspec-workflow.md
+  - tests/delivery-operations-env-probe.test.mjs
   - tests/delivery-operations-pipeline-policy.mjs
   - tests/delivery-operations-supervisor-runner.test.mjs
   - tests/delivery-operations-supervisor-runner-boundary.test.mjs
@@ -112,6 +113,7 @@ scope_paths:
     "docs/delivery-operations.md",
     "docs/environment-preparation.md",
     "docs/openspec-workflow.md",
+    "tests/delivery-operations-env-probe.test.mjs",
     "tests/delivery-operations-pipeline-policy.mjs",
     "tests/delivery-operations-supervisor-runner.test.mjs",
     "tests/delivery-operations-supervisor-runner-boundary.test.mjs",
@@ -144,6 +146,7 @@ scope_paths:
     [
       "node",
       "--test",
+      "tests/delivery-operations-env-probe.test.mjs",
       "tests/delivery-operations-supervisor-runner.test.mjs",
       "tests/delivery-operations-supervisor-runner-boundary.test.mjs",
       "tests/delivery-operations-supervisor-runner-preclaim.test.mjs",
