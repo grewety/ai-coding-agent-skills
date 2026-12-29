@@ -13,10 +13,8 @@ const policy = global => ({ schema_version: 1, min_runner_version: "1.31.22", gl
 const gate = { id: "policy_test", stage: "verify_and_review", role: "gate", adapter: "shell",
   timeout: 5000, depends_on: [], readOnly: true };
 
-export async function testPolicy(t) {
+async function policyFixture(t) {
   const api = await load("pipeline-resolve");
-  const { stepEffort } = await load("effort-profiles");
-  const { triageProfile, secondOpinion } = await load("triage-recovery");
   const { pipeline, step } = await runnerFixture(t);
   const local = { schema_version: 1, project: "alpha", extends: "base" };
   const resolve = (rules = {}, operations = [], template = pipeline) =>
@@ -33,6 +31,32 @@ export async function testPolicy(t) {
   }
   process.env.XDG_CONFIG_HOME = await dir();
 
+  async function setup(label, rules = {}, graph = pipeline) {
+    const { scenario, live } = await runnerFixture(t);
+    const fixture = await scenario(label, graph);
+    const { site, directory } = fixture;
+    fs.chmodSync(path.join(directory, "pipeline.json"), 0o600);
+    const root = await dir();
+    const policyFile = path.join(root, "policy.json");
+    if (rules) save(policyFile, policy(rules));
+    else save(path.join(root, "templates.json"), { schema_version: 1, templates: {} });
+    Object.assign(site, { global_config_root: root, policy_required: Boolean(rules), pipelines: [] });
+    const explain = () => api.explain(directory, site);
+    const update = (id = explain().pipeline_sha256, revoke = false) => {
+      const options = { selections: ["alpha=" + id], revoke };
+      const preview = api.approve(directory, site, options);
+      assert.equal(preview.authoritative, false);
+      return api.approve(directory, site, { ...options, apply: preview.preview_sha256 });
+    };
+    return { ...fixture, live, root, policyFile, explain, update };
+  }
+  return { api, pipeline, step, dir, resolve, local, setup };
+}
+
+export async function testPolicyConfiguration(t) {
+  const { api, pipeline, step, dir, resolve } = await policyFixture(t);
+  const { stepEffort } = await load("effort-profiles");
+  const { triageProfile, secondOpinion } = await load("triage-recovery");
   await t.test("legacy IDs, digest and structured step prompts survive standalone configuration", async () => {
     const { configure } = await load("wave-train-pipeline");
     const graph = structuredClone(pipeline);
@@ -154,7 +178,10 @@ export async function testPolicy(t) {
     await secondOpinion(ctx, "retry", profile);
     assert.equal(calls, 1);
   });
+}
 
+export async function testPolicyRoots(t) {
+  const { api, pipeline, dir } = await policyFixture(t);
   await t.test("root precedence, custody and unused legacy default", async () => {
     assert.equal(api.globalRoot("/a", { OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT: "/b" }, "linux"), "/a");
     assert.equal(api.globalRoot(undefined, { OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT: "/b" }, "darwin"), "/b");
@@ -210,27 +237,10 @@ export async function testPolicy(t) {
     assert.throws(() => api.explain(directory, site), /migration/);
     delete process.env.OPENSPEC_DELIVERY_CONFIG_ROOT;
   });
+}
 
-  async function setup(label, rules = {}, graph = pipeline) {
-    const { scenario, live } = await runnerFixture(t);
-    const fixture = await scenario(label, graph);
-    const { site, directory } = fixture;
-    fs.chmodSync(path.join(directory, "pipeline.json"), 0o600);
-    const root = await dir();
-    const policyFile = path.join(root, "policy.json");
-    if (rules) save(policyFile, policy(rules));
-    else save(path.join(root, "templates.json"), { schema_version: 1, templates: {} });
-    Object.assign(site, { global_config_root: root, policy_required: Boolean(rules), pipelines: [] });
-    const explain = () => api.explain(directory, site);
-    const update = (id = explain().pipeline_sha256, revoke = false) => {
-      const options = { selections: ["alpha=" + id], revoke };
-      const preview = api.approve(directory, site, options);
-      assert.equal(preview.authoritative, false);
-      return api.approve(directory, site, { ...options, apply: preview.preview_sha256 });
-    };
-    return { ...fixture, live, root, policyFile, explain, update };
-  }
-
+export async function testPolicyMigration(t) {
+  const { api, pipeline, setup } = await policyFixture(t);
   await t.test("migration, composite approval, fingerprints and guarded rollback", async () => {
     const { directory, site, root, policyFile, explain, update } = await setup("adopt");
     const legacy = path.join(directory, "pipeline.json");
@@ -294,7 +304,10 @@ export async function testPolicy(t) {
     fs.unlinkSync(policyFile);
     assert.throws(explain, /required policy/);
   });
+}
 
+export async function testPolicyTemplates(t) {
+  const { api, pipeline, local, setup } = await policyFixture(t);
   await t.test("templates-only preferred file and preservation of unused future fields", async () => {
     const { directory, root, site, explain } = await setup("templates", null);
     const future = { future: true };
@@ -314,7 +327,10 @@ export async function testPolicy(t) {
     save(preferred, { ...local, extends: "future" });
     assert.throws(explain);
   });
+}
 
+export async function testPolicyCorrection(t) {
+  const { dir, setup } = await policyFixture(t);
   await t.test("pinned root, mandatory checks and correction survive a policy edit", async () => {
     const { site, root, runSite, readState, update, policyFile } = await setup("locked", {
       mandatory_steps: [gate], effort_max: "medium", max_concurrent_by_stage: { verify_and_review: 1 },
@@ -345,7 +361,10 @@ export async function testPolicy(t) {
     assert.ok(Object.values(state.efforts).some(profile => profile.reason === "policy_clamped"));
     assert.equal(state.recap_disposition, "complete");
   });
+}
 
+export async function testPolicyTimeout(t) {
+  const { setup } = await policyFixture(t);
   await t.test("a timed out mandatory gate cannot publish even with a passing payload", async () => {
     const { site, runSite, readState, update } = await setup("mandatory-timeout", { mandatory_steps: [gate] });
     update();
@@ -358,7 +377,10 @@ export async function testPolicy(t) {
     assert.equal(state.terminalReason, "gate failed");
     assert.equal(state.reviewed, undefined);
   });
+}
 
+export async function testPolicySettlement(t) {
+  const { pipeline, setup } = await policyFixture(t);
   await t.test("templates alone keep failed review settlement", async () => {
     const { site, runSite, readState, update } = await setup("template-exhaust", null,
       { ...pipeline, max_review_rounds: 1 });
@@ -369,7 +391,10 @@ export async function testPolicy(t) {
     assert.equal((await runSite()).reason, "failed");
     assert.equal((await readState()).recap_disposition, "complete");
   });
+}
 
+export async function testPolicyExhaustion(t) {
+  const { setup } = await policyFixture(t);
   await t.test("policy exhaustion retains claim until explicit failed settlement", async () => {
     const { site, runSite, readState, update, policyFile, folder } = await setup("holding", { max_review_rounds: 1 });
     update();
@@ -388,7 +413,10 @@ export async function testPolicy(t) {
     assert.equal((await readState()).recap_disposition, "complete");
     assert.equal((await readState()).pin_sha256, state.pin_sha256);
   });
+}
 
+export async function testPolicyTriage(t) {
+  const { setup } = await policyFixture(t);
   await t.test("triage repeats at the ceiling and holds on exhaustion", async () => {
     const { site, runSite, readState, live, update } = await setup("limited", {
       effort_max: "medium", max_triage_attempts: 2, timeout: 4500,
@@ -419,7 +447,10 @@ export async function testPolicy(t) {
     assert.deepEqual(levels, Array(3).fill(["medium", 4500]));
     assert.equal(opinions, 1);
   });
+}
 
+export async function testPolicyCustody(t) {
+  const { api, setup } = await policyFixture(t);
   await t.test("Windows custody tolerates sibling writes and rechecks replaced approvals", async () => {
     const { site, directory, root, update } = await setup("batch");
     update();
@@ -472,7 +503,10 @@ export async function testPolicy(t) {
       }
     }
   });
+}
 
+export async function testPolicyRecovery(t) {
+  const { dir, setup } = await policyFixture(t);
   await t.test("runner and patrol check live approvals and pinned evidence on recovery", async () => {
     const { site, directory, folder, root, readState, update, live, explain, policyFile } = await setup("patrol");
     const { runTrain } = await load("wave-train-runner");

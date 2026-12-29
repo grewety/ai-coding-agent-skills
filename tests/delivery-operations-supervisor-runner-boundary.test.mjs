@@ -1,3 +1,4 @@
+import { testPolicyTimeout, testPolicyCustody } from "./delivery-operations-pipeline-policy.mjs";
 import { fixtureTest } from "./test-shards.mjs";
 import childProcess from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -682,3 +683,6 @@ testTerminalBoundary();
 testSettlementCrashes();
 testEventCustody();
 testRestartCustody();
+
+fixtureTest("pipeline policy: mandatory gate timeout", testPolicyTimeout);
+fixtureTest("pipeline policy: Windows approval replacement", testPolicyCustody);

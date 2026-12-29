@@ -1,3 +1,4 @@
+import { testPolicyExhaustion, testPolicyTriage } from "./delivery-operations-pipeline-policy.mjs";
 import { fixtureTest } from "./test-shards.mjs";
 import childProcess from "node:child_process";
 import fs from "node:fs";
@@ -806,3 +807,6 @@ testBoundedRecovery([["recover"], ["exhaust"]]);
 
 testLiveDrain();
 testDrainHistory();
+
+fixtureTest("pipeline policy: claim retention on exhaustion", testPolicyExhaustion);
+fixtureTest("pipeline policy: triage exhaustion", testPolicyTriage);

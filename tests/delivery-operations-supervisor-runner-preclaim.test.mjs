@@ -1,3 +1,4 @@
+import { testPolicyRoots } from "./delivery-operations-pipeline-policy.mjs";
 import "./feedback-loop.mjs";
 import { fixtureTest } from "./test-shards.mjs";
 import assert from "node:assert/strict";
@@ -283,3 +284,5 @@ testPreclaimRecovery();
 testAdapterCheckpoints();
 testBeforeClaim([["malformed", "race"]]);
 testCredentialLiterals();
+
+fixtureTest("pipeline policy: root precedence and legacy custody", testPolicyRoots);

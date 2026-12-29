@@ -939,7 +939,7 @@
   "POSIX handovers bind a legacy records-root alias to its private canonical directory": 1,
   "Refinery serializes one origin and requires bound rebase, gates, merge and main CI": 13036,
   "Supervisor audits hosted CI and settles verified review threads within grants": 1,
-  "Supervisor heartbeat wiring preserves authority and requires comparable ROI evidence": 7,
+  "Supervisor heartbeat wiring preserves authority and requires comparable ROI evidence": 2,
   "Supervisor holds untrusted lifecycle actions within the phase grant": 418,
   "Supervisor lifecycle digest matches wiki inspection with and without preset links": 9,
   "Supervisor worker loads cover every runner case without fallback estimates": 508,
@@ -1034,5 +1034,16 @@
   "runner: live drain handles long publication history": 72228,
   "runner: adapter checkpoints before spawn": 62701,
   "runner: offline event recovery and retained leases": 32304,
-  "runner: manual restart and patrol settlement": 44091
+  "runner: manual restart and patrol settlement": 44091,
+  "pipeline policy: configuration, templates and effort ceilings": 232,
+  "pipeline policy: root precedence and legacy custody": 236,
+  "pipeline policy: migration and composite approvals": 11658,
+  "pipeline policy: templates and future fields": 1934,
+  "pipeline policy: pinned checks and correction": 40818,
+  "pipeline policy: mandatory gate timeout": 31091,
+  "pipeline policy: template review settlement": 32257,
+  "pipeline policy: claim retention on exhaustion": 27849,
+  "pipeline policy: triage exhaustion": 22621,
+  "pipeline policy: Windows approval replacement": 818,
+  "pipeline policy: patrol and runner evidence": 20385
 }

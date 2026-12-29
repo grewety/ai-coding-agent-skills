@@ -368,11 +368,13 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
     testFile("delivery-operations-supervisor-lifecycle"), lowTouch, ...briefsFiles,
   ];
   deepEqual(anchors.map(file => shardIndex(shards, file)), Array.from({ length: 12 }, (_, i) => i));
-  for (const [file, index] of [[candidateReview, 9], [protectedFinish, 2], [deliveryRuntime, 1], [directRuntime, 0],
-    [portfolio, 5], [taskGuided, 11], [readOnly, 10], [incremental, 7]]) {
+  // With a heavier runner, Portfolio fits its remaining budget and Direct
+  // Runtime goes to Boundary, the lightest eligible bin at that step.
+  for (const [file, index] of [[candidateReview, 9], [protectedFinish, 2], [deliveryRuntime, 1], [directRuntime, 6],
+    [portfolio, 0], [taskGuided, 11], [readOnly, 10], [incremental, 7]]) {
     equal(shardIndex(shards, file), index, file);
   }
-  equal(max(fixtureShards[supervisorRunner]), 93_835);
+  equal(max(fixtureShards[supervisorRunner]), 101_575);
   const observed = calibration.blacksmithWindowsTwelve;
   deepEqual(observed.runs, ["52266799586", "52274185213"]);
   equal(observed.runner, "blacksmith-4vcpu-windows-2025");
@@ -415,8 +417,42 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
   deepEqual(placement.shards.map(({ spansMs }, i) => spansMs[0] + overhead[i]),
     [451_000, 255_000, 199_000, 393_000, 325_000, 904_000, 518_000, 237_000, 563_000, 216_000, 212_000, 215_000]);
   equal(placement.fixtureWorkMs, 7_379_731);
+  const historicalSupervisorWork = 2_730_057;
+  const rate = placement.fixtureWorkMs / historicalSupervisorWork;
+  const { policyMs, heartbeatMs, runnerMs, tapMs, wallSeconds, caseMs } = calibration.pipelinePolicy;
+  const heartbeat = "Supervisor heartbeat wiring preserves authority and requires comparable ROI evidence";
+  equal(fixtureDurations[heartbeat], Math.round((heartbeatMs - policyMs) / rate));
+  equal(caseMs.length, 15);
+  equal(policyMs - sum(caseMs), 500);
+  const policyWeights = Object.entries(fixtureDurations)
+    .filter(([name]) => name.startsWith("pipeline policy: ")).map(([, ms]) => ms);
+  const normalized = [sum(caseMs.slice(0, 5)), ...caseMs.slice(5)].map(ms => Math.round(ms / rate));
+  // Charge shared setup and rounding to the longest group exactly once.
+  normalized[normalized.indexOf(max(normalized))] += Math.round(policyMs / rate) - sum(normalized);
+  deepEqual(policyWeights.sort((a, b) => a - b), normalized.sort((a, b) => a - b));
+  const fixtureWorkMs = Math.round(placement.fixtureWorkMs - 7 * rate + policyMs);
+  equal(fixtureWorkMs, 7_893_036);
+  const supervisorWork = sum(Object.values(calibration.supervisorSplit.fixtureTotalsMs));
+  equal(supervisorWork, historicalSupervisorWork - 7 + Math.round(policyMs / rate) + fixtureDurations[heartbeat]);
+
+  // Replay the old runner before the 7 ms heartbeat and final 1 ms fixture.
+  // The actual lane was the lightest. The busiest gives a conservative upper bound.
+  const runnerNames = JSON.parse(runFixtureCode(`
+    globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };
+    await import(${JSON.stringify(testUrl(supervisorRunner).href)});
+    console.log(JSON.stringify(runner.fixtureNames()));`));
+  const previous = runnerNames.filter(name => !name.startsWith("pipeline policy: "));
+  equal(previous.length, 15);
+  const lanes = scheduleLanes(previous.map(name => fixtureDurations[name]).filter(ms => ms > 7), 4);
+  deepEqual(lanes, [91_689, 91_324, 93_835, 90_430]);
+  const stacked = lanes.map(ms => Math.round(ms * rate) + policyMs);
+  ok(Math.min(...stacked) <= runnerMs && runnerMs <= max(stacked));
+  ok(max(Object.values(calibration.pipelinePolicy.companionsMs)) < runnerMs);
+  equal(tapMs - runnerMs, 35);
+  equal(wallSeconds * 1_000 - tapMs, 26_045);
+
   for (const file of supervisorFiles) {
-    live.set(file, Math.round(max(fixtureShards[file]) * placement.fixtureWorkMs / 2_730_057));
+    live.set(file, Math.round(max(fixtureShards[file]) * fixtureWorkMs / supervisorWork));
   }
   const estimate = file => live.get(file);
   const companions = files => sum(files.filter(file => !anchors.includes(file)).map(estimate));
@@ -424,13 +460,13 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
   // Intake already had 177 s of overlapping companions across the two
   // runs. Trim that budget to fit the same conservative band.
   ok(companions(shards[11]) < companions(original[11]));
-  // Budget all companion spans without assuming any overlap. With 349 s
+  // Budget all companion spans without assuming any overlap. With 359 s
   // mean work, allow 5% either side and separately bound the actual spread.
   const loads = shards.map(files => sum(files.map(estimate)));
-  ok(loads.every(ms => ms >= 332_000 && ms <= 367_000), loads.join(", "));
+  ok(loads.every(ms => ms >= 341_000 && ms <= 377_000), loads.join(", "));
   ok(max(loads) <= 1.05 * Math.min(...loads), loads.join(", "));
   const sorted = overhead.toSorted((a, b) => a - b);
-  equal(max(loads) + (sorted[5] + sorted[6]) / 2, 386_700);
+  equal(max(loads) + (sorted[5] + sorted[6]) / 2, 386_699);
 });
 
 test("six Blacksmith Windows shards cover the pinned inventory and keep hotspot cohorts apart", () => {
@@ -555,16 +591,18 @@ test("win32/6 uses split weights and replay spans for the live inventory", () =>
   deepEqual(shards.flat().sort(), inventory);
   // Reference layout with both historical span overlays removed and live weights supplied.
   equal(createHash("sha256").update(JSON.stringify(shards)).digest("hex"),
-    "6207f2179500e1529e79436d9c13cedcffb7c5863ce8d2dce9979a1e2af42446");
+    "27a1921c7aef1eeac30a0377eb8c2ae2b9fa7929c9c1d8382ee7e84a5c1f4a91");
 });
 
-// Fingerprints of the ordered assignments after the delivery operations split.
+// Reapportioned Supervisor spans change both macOS layouts, hosted Windows
+// and live win32/6. Only win32/12 converts the new peaks directly. The
+// pinned win32/6 inventory predates these fixtures and retains its fingerprint.
 for (const [platform, total, expected] of [
   ["win32", 6, "ae1d374b4f106674adca00fedbf39e6b0f77183edc2ebc915f58b7c13f2ad13f"],
-  ["win32", 12, "3acb19ad3093ad7262312040a09d92cfbef489cf8b9c99af30ea8c38fbda9aa5"],
-  ["win32", 8, "e9df4af4cbac382b78d91de95cb200201bfade3db1d68bd5dcf0d29c01d55a10"],
-  ["darwin", 2, "b1cdbf3b994a67cb237917ffdce9b0cdb02d8dd2431131abd4414af60ff6c5bc"],
-  ["darwin", 4, "5baefebf1221f7ff7daeab88b9e8544d947363c9d0d8440b434322f13024ae7d"],
+  ["win32", 12, "97b1a77e736e24b4b847f9f91ef9d82287992b22b4cff4c958b8e19725097aac"],
+  ["win32", 8, "bd0ba9e20ab048e30ff3c33b79f78a3b29f4495299e73b42a5e9a041d9eacccf"],
+  ["darwin", 2, "f9899dff50b94b4288136b660a04f4f3e3793b1fe41cbe9f61036b1922f847fa"],
+  ["darwin", 4, "274df527a0418f2cf18373931bcca995792c577303d9c76c053931c6b702f80c"],
 ]) {
   test(`${platform}/${total} preserves its ordered shard assignments`, () => {
     const shards = shardsFor(total, platform);
@@ -695,7 +733,7 @@ function assertSplit(split, residual, count, expectedTotal, originals) {
 }
 
 test("Supervisor and Briefs estimates apportion each unsplit span without changing replay totals", () => {
-  assertSplit(calibration.supervisorSplit, supervisor, 7, 2_730_057, {
+  assertSplit(calibration.supervisorSplit, supervisor, 7, 2_919_951, {
     windowsSpansMs: [136766, 169244, 149045],
     macosSpansMs: [30644, 54286, 23565],
     blacksmithWindows: [77315, 70069, 74153],
@@ -850,12 +888,12 @@ test("both Blacksmith macOS shards stay within the median and five historical re
   const shards = shardsFor(2, "darwin");
   // Each pair records summed work and two-lane peak in milliseconds.
   const expected = [
-    [[246_600, 123_300], [246_500, 123_300]],
-    [[256_155, 128_087], [266_257, 133_129]],
-    [[223_010, 111_518], [228_863, 114_443]],
-    [[237_141, 118_584], [237_480, 118_753]],
-    [[243_282, 121_653], [227_455, 113_738]],
-    [[277_238, 138_634], [277_237, 138_620]],
+    [[246_600, 123_300], [246_600, 123_300]],
+    [[257_414, 128_710], [264_998, 132_513]],
+    [[222_491, 111_247], [229_382, 114_697]],
+    [[236_860, 118_431], [237_761, 118_882]],
+    [[240_394, 120_208], [230_343, 115_176]],
+    [[277_238, 138_633], [277_237, 138_621]],
   ];
   // Run 48723594760 totals 554,475 ms, so one shard needs at least 277,238 ms.
   const ceilings = [[255_000, 125_000], ...Array(4).fill([270_000, 135_000]), [277_300, 139_000]];
@@ -969,10 +1007,60 @@ test("the two Briefs suites register all 49 titles exactly once", () => {
     "962be6494cbe333293cc2553a31f812e69f81591af1b4cd3c66564b9a3426602");
 });
 
-test("the seven Supervisor suites register all 160 titles exactly once", () => {
+test("the seven Supervisor suites register all 171 titles exactly once", () => {
   equal(supervisorFiles.length, 7);
-  assertFixtureInventory(supervisorFiles, 160,
-    "abdfce48d448ba456a12c04800bed54c59b665effce371482c27570533444f3c");
+  assertFixtureInventory(supervisorFiles, 171,
+    "5c38c6597881832ddb3a9eb8c6c9717cf5859d321b71efe8661c4d36e2da83f6");
+});
+
+test("direct Node execution runs the policy configuration group once", () => {
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const output = successfulOutput(runNode(["--test", "--test-reporter=tap", "--test-name-pattern=^pipeline policy:",
+    fileURLToPath(testUrl(supervisor))], env));
+  equal(output.match(/^ok \d+ - pipeline policy: configuration,/gm)?.length, 1, output);
+  match(output, /^# pass 6\r?$/m);
+});
+
+test("pipeline policy groups register directly with isolated config roots and restore the environment", () => {
+  // Probe the group callbacks without replaying live policy work in the shard suite.
+  const result = runFixtureCode(`
+    const { default: assert } = await import("node:assert/strict");
+    const { existsSync } = await import("node:fs");
+    const groups = await import(${JSON.stringify(testUrl("delivery-operations-pipeline-policy.mjs").href)});
+    const keys = ["XDG_CONFIG_HOME", "OPENSPEC_DELIVERY_CONFIG_ROOT", "OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT"];
+    const roots = new Set();
+    const titles = [];
+    for (const key of keys) process.env[key] = "ambient-" + key;
+    for (const group of Object.values(groups)) {
+      const cleanup = [];
+      let root;
+      try {
+        await group({
+          after: fn => cleanup.push(fn),
+          test(title) {
+            titles.push(title);
+            root = process.env.XDG_CONFIG_HOME;
+            assert.ok(existsSync(root));
+            for (const key of keys.slice(1)) assert.equal(process.env[key], undefined);
+          },
+        });
+        assert.ok(!roots.has(root));
+        roots.add(root);
+      } finally {
+        for (const fn of cleanup) await fn();
+      }
+      assert.ok(!existsSync(root));
+      for (const key of keys) assert.equal(process.env[key], "ambient-" + key);
+    }
+    console.log(JSON.stringify({ groups: roots.size, titles }));
+  `);
+  const { groups, titles } = JSON.parse(result);
+  equal(groups, 11);
+  equal(titles.length, 15);
+  equal(new Set(titles).size, 15);
+  equal(createHash("sha256").update(JSON.stringify(titles.sort())).digest("hex"),
+    "073d0b64c2695079bad308881ed2bc1dd1086afd174088fd2216e686087ebf60");
 });
 
 const balancedFixtureSuites = [...calibratedSuites, lowTouch];

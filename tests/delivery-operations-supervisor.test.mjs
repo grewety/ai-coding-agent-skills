@@ -1,3 +1,4 @@
+import { testPolicyConfiguration } from "./delivery-operations-pipeline-policy.mjs";
 import { testHarnessUsage } from "./harness-usage.mjs";
 import { estimateFixtureDuration, fixtureTest } from "./test-shards.mjs";
 import fixtureDurations from "./fixture-durations.json" with { type: "json" };
@@ -324,26 +325,26 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
   }
   const inventory = new Map([
     ["delivery-operations-supervisor-evaluation.test.mjs",
-      "1041abd5d3067962724e073ecd702b3b3fd763b309b64c3e43c9dc5cec843ff8"],
+      "95c21bcf45a5a0742b2b9e3b31290bff16c3e2eff954a4e5cc10a224604de216"],
     ["delivery-operations-supervisor-lifecycle.test.mjs",
-      "b3cf5f4d2c934a7f7ee0b250455243007b2bc2a07737786c499cc45d7aa06ef9"],
+      "4e2d576ab2203ba638d26f39ee049735922a7b69eb9c5781d2994b9d687c61de"],
     ["delivery-operations-supervisor-runner-boundary.test.mjs",
-      "6f9bed49183915b1b9504819014f55cca0f13cf0f8b03d9952045e4b88b54f13"],
+      "7e7546829284a14307cc2bb8eac72f9e8b4a268b8e42a5a12391c572974f8638"],
     ["delivery-operations-supervisor-runner-preclaim.test.mjs",
-      "7793116f4304b534cd4e0169170b09e2e740b8e8839eb45f1b4246241d2a4c98"],
+      "b2b3c7bdac88f2d05516246746522fc5de0617cdf3e558e8885f704d798e4014"],
     ["delivery-operations-supervisor-runner-recovery.test.mjs",
-      "2429ab559d2f1c6b47769e94a5ad886fc072f17f0b40f8b49a11f0eea06243a9"],
+      "0b04aa1dc860a78d9cf260a5b400b2789abe02d32c06502d4c878305afdcb420"],
     [runner,
-      "dd9107caa57acf6aff65ec87454c373225ef860b50714339b78ff1939bf7626d"],
+      "73f63fe034a55f755901f00c068d0b609db4032cfd66ca495b7aa7a91754987d"],
     [supervisor,
-      "245caa9ff69211366e6ceac22c26bb88e2fe14584a575d00ecaaf6f9cf02e7ce"],
+      "fe4d1f4269b601102ac7f437406f4ac6897eb231b668575015094f95b75a74ed"],
   ]);
   const suites = new Map([...inventory.keys()].map(file => [file, registrations(file)]));
   const names = [...suites.values()].flat();
   assert.equal(new Set(names).size, names.length, "Duplicate Supervisor registration");
-  assert.equal(names.length, 160);
+  assert.equal(names.length, 171);
   assert.equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"),
-    "abdfce48d448ba456a12c04800bed54c59b665effce371482c27570533444f3c");
+    "5c38c6597881832ddb3a9eb8c6c9717cf5859d321b71efe8661c4d36e2da83f6");
   const preclaim = [
     "runner: before claim apply",
     "runner: before claim rollback",
@@ -431,13 +432,13 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     peaks.set(suite, Math.max(...totals));
   }
 
-  // Current estimates preserve total work. The original replay cohorts
+  // Current estimates include normalized policy work. The original replay cohorts
   // predate the new custody cases and retain their measured totals.
   const latest = shardWeights.calibration.blacksmithWindowsReplay52203744383;
   assert.deepEqual(latest.jobIntervalsUtc.map(([start, end]) => Date.parse(end) - Date.parse(start)),
     latest.jobDurationsMs);
   const duration = titles => titles.reduce((sum, name) => sum + fixtureDurations[name], 0);
-  assert.equal(duration(names), 2_730_057);
+  assert.equal(duration(names), 2_919_951);
   assert.equal(latest.preclaimRunnerMs, 379_620);
   assert.equal(latest.credentialRunnerMs, 733_340);
 
@@ -1585,3 +1586,5 @@ fixtureTest("evaluation rejects stale comparisons, package drift and oversized G
 
 testEffectReconciliation("settlement");
 testBoundedRecovery([["repeat", "stall"]]);
+
+fixtureTest("pipeline policy: configuration, templates and effort ceilings", testPolicyConfiguration);
