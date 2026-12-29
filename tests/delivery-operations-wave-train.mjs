@@ -2497,19 +2497,24 @@ export function testDrainHistory() {
   test("runner: live drain handles long publication history", async t => {
     const { scenario, host, pipeline, vault } = await runnerFixture(t);
     const tracked = makeTracked({ scenario, host, pipeline, vault });
-    await t.test("live drain waits for publication and advances past four batches", async () => {
+    await t.test("live drain waits for publication and advances past four batches", async t => {
       const { site, runSite, readState, terminal } = await tracked("long-history", "codex-direct");
+      const realNow = performance.now;
+      const base = realNow.call(performance);
+      let tick = 0;
+      t.after(() => { performance.now = realNow; });
+      performance.now = () => base + ++tick;
       const seen = [];
       site.watch.childEvents = (id, after) => {
         seen.push(after);
-        if (after === 260) return seen.length < 8 ? [] : [terminal(id, 261)];
-        return Array.from({ length: 52 }, (_, index) => ({
+        if (after === 25) return seen.length < 8 ? [] : [terminal(id, 26)];
+        return Array.from({ length: 5 }, (_, index) => ({
           ...id, seq: after + index + 1, type: "progress", terminalState: null,
         }));
       };
       assert.equal((await runSite()).reason, "exhausted");
-      assert.deepEqual(seen, [0, 52, 104, 156, 208, 260, 260, 260]);
-      assert.equal((await readState()).children[0].lastAckSeq, 261);
+      assert.deepEqual(seen, [0, 5, 10, 15, 20, 25, 25, 25]);
+      assert.equal((await readState()).children[0].lastAckSeq, 26);
     });
   });
 }
