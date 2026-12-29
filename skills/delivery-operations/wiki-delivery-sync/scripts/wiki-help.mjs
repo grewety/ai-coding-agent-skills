@@ -418,6 +418,9 @@ recorded main CI signal in place. RECORDS_ROOT supplies the default path.`,
 Including shipped_change_ids automatically enables the drift audit without a flag.
 Preview drift requests first. Add --all-specs only for a full sweep.
 Return --findings <relative-json> under the evidence root to complete the audit.
+Preview without write flags. All writes (including --prune-pitfalls) take the vault lock.
+WSL2 DrvFs requires a native Windows writer. Explicit VAULT_STATE permits only
+previews because wave-recap has no --commit option.
 The write flags separately persist the recap and later briefs.`,
 
   "fleet-status": `Usage:

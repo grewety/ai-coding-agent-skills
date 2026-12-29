@@ -360,7 +360,17 @@ export async function installLocalSkills({
 
   async function addInstall(target, skill) {
     const lock = target.profile && locks.get(target.profile.name);
-    if (lock) checkRegistration(lock, skill, { allowLegacy: update });
+    if (lock) {
+      try {
+        checkRegistration(lock, skill, { allowLegacy: update });
+      } catch (error) {
+        if (!update || hasSelectors || !error.message.startsWith("Conflicting Hermes hub registration for ")) throw error;
+        throw new Error(`Conflicting Hermes hub registration for ${skill.name} in profile '${target.profile.name}'. No writes occurred. ` +
+          "To update only selected native clients, use --update --client claude-code --client codex. " +
+          "Review the Hermes .hub registration source, identifier and install path before resolving ownership and retrying.",
+          { cause: error });
+      }
+    }
     const relativePath = target.profile ? skill.relativePath : skill.name;
     const destination = path.join(target.skillsDirectory, relativePath);
     const canonical = await checkedPath(target, destination, "Installation");

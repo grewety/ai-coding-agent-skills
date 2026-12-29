@@ -23,7 +23,7 @@ export function vaultState(root) {
     throw new Error("Select an absolute VAULT_STATE outside the vault");
   }
   if (process.platform !== "win32" && process.env.WSL_DISTRO_NAME && /^\/mnt\/[a-z]\//i.test(vault)) {
-    throw new Error("Use the native Windows vault writer");
+    throw new Error("WSL2 DrvFs cannot safely lock this vault. From the vault root in native Windows PowerShell, run node scripts/wiki.mjs with the same command and Windows paths.");
   }
   if (process.platform === "win32" && vault.startsWith("\\\\")) throw new Error("Use a native vault checkout");
   // A single canonical locator prevents two projects from selecting disjoint locks.

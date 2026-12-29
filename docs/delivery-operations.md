@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.55.0, wiki sync
-  is 1.42.0, and Supervisor is 1.31.21. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.55.1, wiki sync
+  is 1.42.1, and Supervisor is 1.31.21. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -280,6 +280,10 @@ its effective budget.
 Use [private wave observations](../skills/delivery-operations/wiki-delivery-sync/references/wave-friction.md#mid-wave-rotation)
 to carry Q1–Q7 context across sessions. Only explicit `--mid-wave` resumes
 verified Now work with bound linked worktrees and an empty Next lane.
+
+All three recap write flags use the [vault lock](../skills/delivery-operations/wiki-delivery-sync/references/brief-custody.md).
+Use native Windows for Windows-mounted vault writes. With explicit `VAULT_STATE`,
+only lock-free previews are available because recap lacks `--commit`.
 
 Supply all seven text answers in the wave record's `retrospective` or via
 `--retrospective <json-file>`. With answers, `--write-recap` writes Markdown

@@ -131,7 +131,7 @@ Prepare a private external STATE_ROOT and qualify process identity and exit veri
 Current source versions are delivery 1.31.0 and its affected
 `openspec-development` plugin 1.31.0; `openspec-next` is 0.11.6 and
 `autonomous-orchestration` is 1.31.0 (core skill 0.41.0). The `delivery-operations`
-bundle is 1.55.0, wiki sync is 1.42.0, and Supervisor is 1.31.21. For automatic Wave-Trains, qualify the [private runner host](delivery-operations.md#bounded-project-pipelines) separately. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
+bundle is 1.55.1, wiki sync is 1.42.1, and Supervisor is 1.31.21. For automatic Wave-Trains, qualify the [private runner host](delivery-operations.md#bounded-project-pipelines) separately. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Delivery and orchestration ship the same

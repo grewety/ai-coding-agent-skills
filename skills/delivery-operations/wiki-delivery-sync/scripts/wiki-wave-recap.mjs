@@ -2,6 +2,7 @@ import { RETROSPECTIVE_KEYS, discoveryRecordsRoot, retrospectiveContext } from "
 export { RETROSPECTIVE_KEYS };
 import { readGateRecords } from "./wiki-review-gates.mjs";
 import { storeOwnership } from "./wiki-overlap.mjs";
+import { withVaultLock } from "./wiki-vault-lock.mjs";
 import { validSpecKey } from "./wiki-briefs.mjs";
 import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -692,8 +693,12 @@ export function renderWaveRecap(recap) {
 
 export function writeWaveRecap(root, recap, { writeRecap, writeBriefs, prune }) {
   if (!writeRecap && !writeBriefs && !prune) return;
+  if (process.env.VAULT_STATE !== undefined) {
+    throw new Error("Explicit VAULT_STATE requires committed writes, but wave-recap has no --commit option. " +
+      "Vaults bound to non-default state support previews only. Run wave-recap without write flags.");
+  }
   if (recap.drift && !recap.drift.complete) throw new Error("Incomplete drift coverage");
-  withLock(root, () => {
+  withVaultLock(root, () => {
     const { project, wave_id: wave } = recap;
     const pending = new Map();
     const add = (relative, content) => {
