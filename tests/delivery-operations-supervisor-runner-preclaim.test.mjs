@@ -9,7 +9,8 @@ import {
 } from "./delivery-operations-fixture.mjs";
 import { loadSupervisor } from "./delivery-operations-supervisor-helpers.mjs";
 import {
-  testRunnerCancellation, testBeforeClaim, testPreclaimRecovery, testBoundedRecovery,
+  testRunnerCancellation, testReadinessStalls, testResumeCustody, testPreclaimRecovery,
+  testAdapterCheckpoints, testBeforeClaim, testCredentialLiterals,
 } from "./delivery-operations-wave-train.mjs";
 
 const waveArchiveCli = process.env.OPENSPEC_WAVE_TEST_CLI;
@@ -276,8 +277,9 @@ fixtureTest("CI attribution binds exact observations, reports mixed regressions 
 
 testRunnerCancellation();
 
-testBeforeClaim([["dirty", "locked"]]);
-
+testReadinessStalls();
+testResumeCustody();
 testPreclaimRecovery();
-
-testBoundedRecovery([["stop", "forbidden"], ["repeat", "stall"]]);
+testAdapterCheckpoints();
+testBeforeClaim([["malformed", "race"]]);
+testCredentialLiterals();

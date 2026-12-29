@@ -1368,7 +1368,7 @@ export function testRunnerExit() {
 export function testRunnerPipeline() {
   const { load, runnerFixture } = runnerTools(loadWiki);
   test("runner: pipeline schema compiles and previews dry-run status", async t => {
-    const { pipeline, root, grant, save, scenario, live } = await runnerFixture(t);
+    const { pipeline, root, grant, save } = await runnerFixture(t);
     const { compilePipeline } = await load("pipeline-schema");
     assert.deepEqual(compilePipeline(pipeline), pipeline);
     for (const [edit, reason] of [[{ readOnly: false }, /Invalid pipeline/],
@@ -1460,6 +1460,110 @@ export function testRunnerPipeline() {
       apply({ rollback: snapshot });
       assert.equal(digest(await read(root, "pipeline.json")), snapshot);
     });
+    await t.test("private patrol pins approvals, checks stops and serializes restarts", async () => {
+      const { enroll, patrol, statusServer } = await load("wave-train-watchdog");
+      const { host, live, vault, root: directory, save: writeJson, grant: selected } = await runnerFixture(t);
+      const { createDecisionCard } = await load("decision-gate-bridge");
+      const { decisionInput } = await import("./delivery-operations-supervisor-helpers.mjs");
+      const next = path.join(vault, "projects", "alpha", "briefs", "next");
+      await mkdir(next, { recursive: true });
+      await writeFile(path.join(next, "fixture.md"), "synthetic");
+      const registry = path.join(root, "registry.json");
+      const wiki = path.join(directory, "fixture-wiki.mjs");
+      await writeFile(wiki, 'console.log(JSON.stringify({ok:true,project:"alpha",recommendation:{mode:"empty",briefs:[]}}))');
+      const module = "export default { ..." + JSON.stringify({ ...host, wiki }) + ", empty: () => true, " +
+        "watch: { childEvents: id => [{ ...id, seq: 1, type: 'terminal', terminalState: 'cancelled' }] }, " +
+        "observe: request => ({ ..." +
+        JSON.stringify(live({})) + ", ...request, observed_at: Date.now() }) }";
+      const file = path.join(directory, "runner-host.mjs");
+      await writeFile(file, module, { mode: 0o600 });
+      writeJson("grant.json", selected);
+      writeJson("pipeline.json", pipeline);
+      const binding = { project: "alpha", root: directory, vault, host_sha256: digest(module), grant_sha256: host.grant };
+      const start = [runner, "start", "--registry", registry, "--records-root", directory,
+        "--host-sha256", binding.host_sha256, "--json"];
+      assert.deepEqual(JSON.parse(run(process.execPath, start)), { reason: "empty" });
+      assert.equal(JSON.parse(await read(root, "registry.json"))[0].grant_sha256, host.grant);
+      await enroll(registry, binding);
+      const launches = [];
+      const pass = async () => (await patrol(registry, { launch: args => launches.push(args) }))[0].status;
+      writeJson("wave-train.pause", {});
+      assert.equal(await pass(), "held");
+      await rm(path.join(directory, "wave-train.pause"));
+      await writeFile(file, module + " ");
+      assert.equal(await pass(), "held");
+      await writeFile(file, module);
+      writeJson("grant.json", { ...selected, max_waves: 1 });
+      assert.equal(await pass(), "held");
+      writeJson("grant.json", selected);
+      assert.equal(launches.length, 0);
+      for (let count = 0; count < 3; count++) {
+        assert.equal(await pass(), "started");
+        assert.ok(launches[count].includes(binding.host_sha256));
+        if (!count) {
+          assert.equal(await pass(), "held");
+          assert.deepEqual(JSON.parse(run(process.execPath, launches[count])), { reason: "empty" });
+        } else await rm(path.join(directory, "watchdog.pending.json"));
+      }
+      assert.equal(await pass(), "backoff");
+      const { runTrain } = await load("wave-train-runner");
+      let owner, operation;
+      await assert.rejects(runTrain(directory, { ...host, faultPoint(when, name, id) {
+        if (when === "before" && name === "round-1-driver-invoke") {
+          owner = runnerOwner(directory);
+          operation = id;
+          throw new Error("Third launch");
+        }
+      } }, undefined, binding.host_sha256), /Third launch/);
+      const child = { pid: 900002, group: 900002, start: digest("driver"), adapter: "codex-direct", operation };
+      const checkpoint = selected.grant_id + "-wave-1/state.json";
+      const state = JSON.parse(await read(directory, checkpoint));
+      const attemptUuid = randomUUID();
+      Object.assign(child, { parentRunId: state.parentRunId, childId: operation, attemptUuid });
+      Object.assign(state.effects[operation], { adapter: child.adapter, attemptUuid });
+      state.children.push({ childId: operation, attemptUuid, lastAckSeq: 0, terminalState: null });
+      writeJson(checkpoint, state);
+      Object.assign(owner, { pid: 900001, child });
+      const lock = path.join(directory, "runner.lock");
+      await mkdir(lock, { mode: 0o700 });
+      writeJson("runner.lock/owner.json", owner);
+      const active = new Map([[owner.pid, owner], [child.pid, child]]);
+      const inspect = pid => active.get(pid) ?? null;
+      const kills = [];
+      let clock = owner.progress_at;
+      const inspectPass = async () => (await patrol(registry, {
+        inspect, clock: () => clock, absent: () => !active.has(child.pid),
+        kill(identity, tree) { active.delete(identity.pid); kills.push(tree); },
+        launch: args => launches.push(args),
+      }))[0].status;
+      assert.equal(await inspectPass(), "live");
+      clock = owner.deadline + 1;
+      assert.equal(await inspectPass(), "suspect");
+      assert.equal(await inspectPass(), "backoff");
+      assert.deepEqual(kills, [false, true]);
+      assert.equal(await exists(lock), false);
+      createDecisionCard({ recordsRoot: directory, project: "alpha", clock: Date.now }, decisionInput());
+      assert.equal(await pass(), "held");
+      assert.equal(launches.length, 3);
+      assert.throws(() => statusServer(registry, "0.0.0.0"), /Loopback/);
+      const server = statusServer(registry, "127.0.0.1");
+      try {
+        await new Promise(resolve => server.once("listening", resolve));
+        const url = "http://127.0.0.1:" + server.address().port + "/api/v1/state";
+        assert.deepEqual(await (await fetch(url)).json(), [{ project: "alpha", status: "held" }]);
+        assert.equal((await fetch(url, { method: "POST" })).status, 405);
+        assert.equal((await fetch(url + "?token=private")).status, 404);
+      } finally { server.close(); }
+      await enroll(registry, binding, true);
+      assert.deepEqual(await patrol(registry), []);
+    });
+  });
+}
+
+export function testPipelineDeadlines() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  test("runner: pipeline deadlines and uncertain Driver custody", async t => {
+    const { scenario, pipeline, live } = await runnerFixture(t);
     await t.test("slow CLAIM and post-CI merge actions retain their own live deadlines", async () => {
       const { directory, site, runSite, folder, readState } = await scenario("operator", {
         ...pipeline, stall_timeout_ms: 10, integration_timeout_ms: 10000,
@@ -1570,6 +1674,13 @@ export function testRunnerPipeline() {
       assert.equal((await readState()).hold, "Unconfirmed Driver custody");
       assert.deepEqual(runnerOwner(directory).child, sent.child);
     });
+  });
+}
+
+export function testSettlementCrashes() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  test("runner: patrol repairs final and idle settlement crashes", async t => {
+    const { scenario, pipeline, live } = await runnerFixture(t);
     async function settlementCrash(label, maxWaves) {
       const { enroll, patrol } = await load("wave-train-watchdog");
       const { configure } = await load("wave-train-pipeline");
@@ -1611,103 +1722,6 @@ export function testRunnerPipeline() {
     }
     await t.test("patrol repairs a final settlement crash and releases pipeline edits", () => settlementCrash("final", 1));
     await t.test("patrol repairs a non-final settlement crash with an empty queue", () => settlementCrash("idle", 2));
-    await t.test("private patrol pins approvals, checks stops and serializes restarts", async () => {
-      const { enroll, patrol, statusServer } = await load("wave-train-watchdog");
-      const { host, live, vault, root: directory, save: writeJson, grant: selected } = await runnerFixture(t);
-      const { createDecisionCard } = await load("decision-gate-bridge");
-      const { decisionInput } = await import("./delivery-operations-supervisor-helpers.mjs");
-      const next = path.join(vault, "projects", "alpha", "briefs", "next");
-      await mkdir(next, { recursive: true });
-      await writeFile(path.join(next, "fixture.md"), "synthetic");
-      const registry = path.join(root, "registry.json");
-      const wiki = path.join(directory, "fixture-wiki.mjs");
-      await writeFile(wiki, 'console.log(JSON.stringify({ok:true,project:"alpha",recommendation:{mode:"empty",briefs:[]}}))');
-      const module = "export default { ..." + JSON.stringify({ ...host, wiki }) + ", empty: () => true, " +
-        "watch: { childEvents: id => [{ ...id, seq: 1, type: 'terminal', terminalState: 'cancelled' }] }, " +
-        "observe: request => ({ ..." +
-        JSON.stringify(live({})) + ", ...request, observed_at: Date.now() }) }";
-      const file = path.join(directory, "runner-host.mjs");
-      await writeFile(file, module, { mode: 0o600 });
-      writeJson("grant.json", selected);
-      writeJson("pipeline.json", pipeline);
-      const binding = { project: "alpha", root: directory, vault, host_sha256: digest(module), grant_sha256: host.grant };
-      const start = [runner, "start", "--registry", registry, "--records-root", directory,
-        "--host-sha256", binding.host_sha256, "--json"];
-      assert.deepEqual(JSON.parse(run(process.execPath, start)), { reason: "empty" });
-      assert.equal(JSON.parse(await read(root, "registry.json"))[0].grant_sha256, host.grant);
-      await enroll(registry, binding);
-      const launches = [];
-      const pass = async () => (await patrol(registry, { launch: args => launches.push(args) }))[0].status;
-      writeJson("wave-train.pause", {});
-      assert.equal(await pass(), "held");
-      await rm(path.join(directory, "wave-train.pause"));
-      await writeFile(file, module + " ");
-      assert.equal(await pass(), "held");
-      await writeFile(file, module);
-      writeJson("grant.json", { ...selected, max_waves: 1 });
-      assert.equal(await pass(), "held");
-      writeJson("grant.json", selected);
-      assert.equal(launches.length, 0);
-      for (let count = 0; count < 3; count++) {
-        assert.equal(await pass(), "started");
-        assert.ok(launches[count].includes(binding.host_sha256));
-        if (!count) {
-          assert.equal(await pass(), "held");
-          assert.deepEqual(JSON.parse(run(process.execPath, launches[count])), { reason: "empty" });
-        } else await rm(path.join(directory, "watchdog.pending.json"));
-      }
-      assert.equal(await pass(), "backoff");
-      const { runTrain } = await load("wave-train-runner");
-      let owner, operation;
-      await assert.rejects(runTrain(directory, { ...host, faultPoint(when, name, id) {
-        if (when === "before" && name === "round-1-driver-invoke") {
-          owner = runnerOwner(directory);
-          operation = id;
-          throw new Error("Third launch");
-        }
-      } }, undefined, binding.host_sha256), /Third launch/);
-      const child = { pid: 900002, group: 900002, start: digest("driver"), adapter: "codex-direct", operation };
-      const checkpoint = selected.grant_id + "-wave-1/state.json";
-      const state = JSON.parse(await read(directory, checkpoint));
-      const attemptUuid = randomUUID();
-      Object.assign(child, { parentRunId: state.parentRunId, childId: operation, attemptUuid });
-      Object.assign(state.effects[operation], { adapter: child.adapter, attemptUuid });
-      state.children.push({ childId: operation, attemptUuid, lastAckSeq: 0, terminalState: null });
-      writeJson(checkpoint, state);
-      Object.assign(owner, { pid: 900001, child });
-      const lock = path.join(directory, "runner.lock");
-      await mkdir(lock, { mode: 0o700 });
-      writeJson("runner.lock/owner.json", owner);
-      const active = new Map([[owner.pid, owner], [child.pid, child]]);
-      const inspect = pid => active.get(pid) ?? null;
-      const kills = [];
-      let clock = owner.progress_at;
-      const inspectPass = async () => (await patrol(registry, {
-        inspect, clock: () => clock, absent: () => !active.has(child.pid),
-        kill(identity, tree) { active.delete(identity.pid); kills.push(tree); },
-        launch: args => launches.push(args),
-      }))[0].status;
-      assert.equal(await inspectPass(), "live");
-      clock = owner.deadline + 1;
-      assert.equal(await inspectPass(), "suspect");
-      assert.equal(await inspectPass(), "backoff");
-      assert.deepEqual(kills, [false, true]);
-      assert.equal(await exists(lock), false);
-      createDecisionCard({ recordsRoot: directory, project: "alpha", clock: Date.now }, decisionInput());
-      assert.equal(await pass(), "held");
-      assert.equal(launches.length, 3);
-      assert.throws(() => statusServer(registry, "0.0.0.0"), /Loopback/);
-      const server = statusServer(registry, "127.0.0.1");
-      try {
-        await new Promise(resolve => server.once("listening", resolve));
-        const url = "http://127.0.0.1:" + server.address().port + "/api/v1/state";
-        assert.deepEqual(await (await fetch(url)).json(), [{ project: "alpha", status: "held" }]);
-        assert.equal((await fetch(url, { method: "POST" })).status, 405);
-        assert.equal((await fetch(url + "?token=private")).status, 404);
-      } finally { server.close(); }
-      await enroll(registry, binding, true);
-      assert.deepEqual(await patrol(registry), []);
-    });
   });
 }
 
@@ -2195,10 +2209,10 @@ function makeTracked({ scenario, host, pipeline, vault }) {
   };
 }
 
-export function testPreclaimRecovery() {
+export function testDiscovery() {
   const { load, runnerFixture } = runnerTools(loadWiki);
-  test("runner: preclaim recovery, lease, writer and challenge identity", async t => {
-    const { scenario, progress, host, live, pipeline, vault } = await runnerFixture(t);
+  test("runner: preclaim discovery and challenge identity", async t => {
+    await runnerFixture(t);
     await t.test("discovery is private, exact and conservative across clock steps", async t => {
       const { readDiscovery, statusServer } = await load("wave-train-watchdog");
       const { processStartMs } = await load("agent-adapters");
@@ -2277,6 +2291,13 @@ export function testPreclaimRecovery() {
       await new Promise(resolve => second.close(resolve));
       assert.ok(fs.existsSync(changed));
     });
+  });
+}
+
+export function testReadinessStalls() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  test("runner: preclaim readiness stalls and lost response", async t => {
+    const { scenario, host, pipeline, vault } = await runnerFixture(t);
     const tracked = makeTracked({ scenario, host, pipeline, vault });
     for (const stalls of [1, 2]) {
       await t.test("tracked readiness stalls before custody: " + stalls, async () => {
@@ -2333,27 +2354,14 @@ export function testPreclaimRecovery() {
       assert.equal((await runSite()).reason, "exhausted");
       assert.equal((await readState()).children.length, 2);
     });
-    await t.test("app-server waits for the dedicated process to exit", async t => {
-      const { spawn } = await import("node:child_process");
-      const { site, runSite, terminal } = await tracked("exit-grace", "codex-app-server");
-      let server;
-      t.after(() => server?.kill());
-      site.runtime = (step, binding) => step.readOnly ? host.runtime(step, binding) : {
-        invoke(request) {
-          server = spawn(process.execPath, ["-e", "process.stdin.resume()"], {
-            detached: true, windowsHide: true, stdio: ["pipe", "ignore", "ignore"],
-          });
-          request.custody({ pid: server.pid, group: server.pid, start: digest("server") });
-          return host.runtime(step, binding).invoke(request);
-        },
-      };
-      site.watch.childEvents = id => {
-        setTimeout(() => server.stdin.end(), 250);
-        return [terminal(id)];
-      };
-      assert.equal((await runSite()).reason, "exhausted");
-      assert.equal(server.exitCode, 0);
-    });
+  });
+}
+
+export function testResumeCustody() {
+  const { runnerFixture } = runnerTools(loadWiki);
+  test("runner: preclaim resume and legacy custody", async t => {
+    const { scenario, host, pipeline, vault } = await runnerFixture(t);
+    const tracked = makeTracked({ scenario, host, pipeline, vault });
     for (const mode of ["bind", "pause", "legacy-driver", "legacy-review"]) {
       await t.test("resume before launch: " + mode, async () => {
         const { site, runSite, readState, folder, directory } = await tracked(mode, "codex-direct");
@@ -2404,6 +2412,35 @@ export function testPreclaimRecovery() {
       assert.equal((await readState()).stage, "LOOP");
       assert.equal(fs.existsSync(path.join(directory, "runner.lock")), false);
     });
+  });
+}
+
+export function testLiveDrain() {
+  const { runnerFixture } = runnerTools(loadWiki);
+  test("runner: live drain waits for exit and enforces polling deadlines", async t => {
+    const { scenario, host, pipeline, vault, live } = await runnerFixture(t);
+    const tracked = makeTracked({ scenario, host, pipeline, vault });
+    await t.test("app-server waits for the dedicated process to exit", async t => {
+      const { spawn } = await import("node:child_process");
+      const { site, runSite, terminal } = await tracked("exit-grace", "codex-app-server");
+      let server;
+      t.after(() => server?.kill());
+      site.runtime = (step, binding) => step.readOnly ? host.runtime(step, binding) : {
+        invoke(request) {
+          server = spawn(process.execPath, ["-e", "process.stdin.resume()"], {
+            detached: true, windowsHide: true, stdio: ["pipe", "ignore", "ignore"],
+          });
+          request.custody({ pid: server.pid, group: server.pid, start: digest("server") });
+          return host.runtime(step, binding).invoke(request);
+        },
+      };
+      site.watch.childEvents = id => {
+        setTimeout(() => server.stdin.end(), 250);
+        return [terminal(id)];
+      };
+      assert.equal((await runSite()).reason, "exhausted");
+      assert.equal(server.exitCode, 0);
+    });
     await t.test("live drain re-polls after a slow custody observation", async () => {
       const { site, runSite, readState, terminal } = await tracked("slow-poll", "codex-direct");
       let polls = 0, checks = 0;
@@ -2419,20 +2456,6 @@ export function testPreclaimRecovery() {
       assert.equal((await runSite()).reason, "exhausted");
       assert.equal(polls, 2);
       assert.equal((await readState()).children[0].terminalState, "succeeded");
-    });
-    await t.test("live drain waits for publication and advances past four batches", async () => {
-      const { site, runSite, readState, terminal } = await tracked("long-history", "codex-direct");
-      const seen = [];
-      site.watch.childEvents = (id, after) => {
-        seen.push(after);
-        if (after === 260) return seen.length < 8 ? [] : [terminal(id, 261)];
-        return Array.from({ length: 52 }, (_, index) => ({
-          ...id, seq: after + index + 1, type: "progress", terminalState: null,
-        }));
-      };
-      assert.equal((await runSite()).reason, "exhausted");
-      assert.deepEqual(seen, [0, 52, 104, 156, 208, 260, 260, 260]);
-      assert.equal((await readState()).children[0].lastAckSeq, 261);
     });
     await t.test("live drain advances past 60 seconds and stops at the 300-second overall cap", async t => {
       const { site, runSite, readState, directory } = await tracked("drain-cap", "codex-direct");
@@ -2455,6 +2478,35 @@ export function testPreclaimRecovery() {
       assert.equal(state.children[0].terminalState, null);
       assert.ok(runnerOwner(directory).child);
     });
+  });
+}
+
+export function testDrainHistory() {
+  const { runnerFixture } = runnerTools(loadWiki);
+  test("runner: live drain handles long publication history", async t => {
+    const { scenario, host, pipeline, vault } = await runnerFixture(t);
+    const tracked = makeTracked({ scenario, host, pipeline, vault });
+    await t.test("live drain waits for publication and advances past four batches", async () => {
+      const { site, runSite, readState, terminal } = await tracked("long-history", "codex-direct");
+      const seen = [];
+      site.watch.childEvents = (id, after) => {
+        seen.push(after);
+        if (after === 260) return seen.length < 8 ? [] : [terminal(id, 261)];
+        return Array.from({ length: 52 }, (_, index) => ({
+          ...id, seq: after + index + 1, type: "progress", terminalState: null,
+        }));
+      };
+      assert.equal((await runSite()).reason, "exhausted");
+      assert.deepEqual(seen, [0, 52, 104, 156, 208, 260, 260, 260]);
+      assert.equal((await readState()).children[0].lastAckSeq, 261);
+    });
+  });
+}
+
+export function testPreclaimRecovery() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  test("runner: preclaim recovery, lease, writer and challenge identity", async t => {
+    const { scenario, progress, pipeline, vault, live } = await runnerFixture(t);
     const { directory, folder, site, runSite } = await scenario("preclaim");
     site.faultPoint = (_, name) => { if (name === "initial-state") throw new Error("Initial crash"); };
     await assert.rejects(runSite(), /Initial crash/);
@@ -2528,10 +2580,10 @@ export function testReviewRejection(groups) {
   });
 }
 
-export function testParallelFailure() {
-  const { load, runnerFixture } = runnerTools(loadWiki);
-  test("runner: parallel failure replay retains the recorded failing peer and digest", async t => {
-    const { scenario, host, live, pipeline, vault, progress } = await runnerFixture(t);
+export function testAdapterCheckpoints() {
+  const { runnerFixture } = runnerTools(loadWiki);
+  test("runner: adapter checkpoints before spawn", async t => {
+    const { scenario, host, pipeline, vault } = await runnerFixture(t);
     const tracked = makeTracked({ scenario, host, pipeline, vault });
     for (const adapter of ["codex", "codex-direct", "codex-app-server"]) {
       await t.test(adapter + " checkpoints before owner publication and spawn", async () => {
@@ -2557,6 +2609,14 @@ export function testParallelFailure() {
         }
       });
     }
+  });
+}
+
+export function testEventCustody() {
+  const { runnerFixture } = runnerTools(loadWiki);
+  test("runner: offline event recovery and retained leases", async t => {
+    const { scenario, host, pipeline, vault, progress } = await runnerFixture(t);
+    const tracked = makeTracked({ scenario, host, pipeline, vault });
     await t.test("event intents survive crashes, reject conflicts and recover offline without another launch", async () => {
       const { site, directory, runSite, readState, terminal, folder } = await tracked("offline", "codex-direct");
       const ownerFile = path.join(directory, "runner.lock", "owner.json");
@@ -2624,6 +2684,14 @@ export function testParallelFailure() {
       await assert.rejects(runSite(), /Conflicting effect receipt/);
       assert.equal(progress.launches, 6);
     });
+  });
+}
+
+export function testRestartCustody() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  test("runner: manual restart and patrol settlement", async t => {
+    const { scenario, host, pipeline, vault, progress, live } = await runnerFixture(t);
+    const tracked = makeTracked({ scenario, host, pipeline, vault });
     await t.test("manual restart drains before clearing custody and repairs a prior settled wave", async () => {
       const { site, runSite, directory, readState, terminal } = await tracked("manual", "codex", 2);
       const seen = [];
@@ -2679,6 +2747,14 @@ export function testParallelFailure() {
       assert.equal((await readState()).stage, "LOOP");
       assert.equal(fs.existsSync(lock), false);
     });
+  });
+}
+
+export function testParallelFailure() {
+  const { runnerFixture } = runnerTools(loadWiki);
+  test("runner: parallel failure replay retains the recorded failing peer and digest", async t => {
+    const { scenario, host, pipeline, vault, live } = await runnerFixture(t);
+    const tracked = makeTracked({ scenario, host, pipeline, vault });
     await t.test("incomplete evidence prevents close and holds siblings independently", async () => {
       const { site, runSite, directory, folder, readState, terminal } = await tracked("siblings", "codex-direct");
       let closes = 0;
@@ -3131,9 +3207,9 @@ export function testTerminalRecap() {
   });
 }
 
-export function testRejectionDrains() {
+export function testRejectionDrains(modes) {
   const { runnerFixture } = runnerTools(loadWiki);
-  for (const mode of ["abort-error", "nonzero"]) {
+  for (const mode of modes) {
     test("runner: required rejection drains " + mode + " gate and always runs after hook", async t => {
       const { scenario, progress, host, uninterrupted, pipeline } = await runnerFixture(t);
       const graph = structuredClone(pipeline);
@@ -3254,9 +3330,9 @@ export function testWebhookGrace() {
   });
 }
 
-export function testCorrectionRounds() {
+export function testCorrectionRounds(limits) {
   const { load, runnerFixture } = runnerTools(loadWiki);
-  for (const rounds of [1, 2]) {
+  for (const rounds of limits) {
     test("runner: external correction with " + rounds + " allowed rounds", async t => {
       const { scenario, host, live, pipeline } = await runnerFixture(t);
       const { site, runSite } = await scenario("resume-" + rounds, { ...pipeline, max_review_rounds: rounds });
@@ -3305,9 +3381,11 @@ export function testCorrectionRounds() {
   }
 }
 
-export function testEffectReconciliation() {
+export function testEffectReconciliation(stage) {
   const { runnerFixture } = runnerTools(loadWiki);
-  test("runner: every effect reconciles pre-call, lost acknowledgement and unknown outcomes exactly once", async t => {
+  // Keep all three interruptions for each effect on the same ledger. Both
+  // fixtures run the complete workflow and verify every effect exactly once.
+  test("runner: reconcile pre-call, lost acknowledgement and unknown outcomes during " + stage, async t => {
     const { scenario, progress, pipeline, incoming } = await runnerFixture(t);
     const graph = structuredClone(pipeline);
     graph.max_concurrent_by_stage.verify_and_review = 1;
@@ -3326,7 +3404,10 @@ export function testEffectReconciliation() {
         completed.set(id, result);
         names.add(group);
       }
-      throw new Error("Interrupted " + phase + " " + group);
+      const late = /^(integration-|round-1-retro|retrospective-|relay|close-wave)/.test(group);
+      if (stage === (late ? "settlement" : "execution")) {
+        throw new Error("Interrupted " + phase + " " + group);
+      }
     };
     const unknown = new Set();
     site.reconcile = ({ id }) => {

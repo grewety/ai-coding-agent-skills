@@ -362,24 +362,17 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
     [supervisorRunner, candidateReview], [evaluation, deliveryRuntime],
     [briefsFiles[1], protectedFinish], [preclaim, directRuntime],
   ]);
-  for (const [file, index] of [[candidateReview, 1], [protectedFinish, 1], [deliveryRuntime, 2], [directRuntime, 7],
-    [portfolio, 9], [evaluation, 7]]) {
+  const anchors = [
+    supervisorRunner, integration, goalFirst, supervisor, testFile("delivery-operations-supervisor-runner-recovery"),
+    preclaim, testFile("delivery-operations-supervisor-runner-boundary"), evaluation,
+    testFile("delivery-operations-supervisor-lifecycle"), lowTouch, ...briefsFiles,
+  ];
+  deepEqual(anchors.map(file => shardIndex(shards, file)), Array.from({ length: 12 }, (_, i) => i));
+  for (const [file, index] of [[candidateReview, 9], [protectedFinish, 2], [deliveryRuntime, 1], [directRuntime, 0],
+    [portfolio, 5], [taskGuided, 11], [readOnly, 10], [incremental, 7]]) {
     equal(shardIndex(shards, file), index, file);
   }
-  equal(max(fixtureShards[supervisorRunner]), 148_514);
-  const previous = calibration.blacksmithWindowsReplay52139924260.spansMs;
-  // Reproduce run 52264121143 companion weights independently of the scheduler.
-  const live = new Map([
-    [candidateReview, 37_800], [deliveryRuntime, 107_600], [protectedFinish, 74_600],
-    [directRuntime, 124_600], [workflow, 50_200], [taskGuided, 90_800], [readOnly, 92_000],
-    [portfolio, 53_100], [documentation, 26_400], [lowTouch, 81_100],
-    [briefs, 148_517], [briefsFiles[1], 114_441],
-    [testFile("delivery-operations-supervisor-runner-boundary"), 125_727],
-  ]);
-  const estimate = file => live.get(file) ?? Math.max(
-    blacksmithWindows.weightsMs[file], ...blacksmithWindows.spansMs[file], ...(fixtureShards[file] ?? []),
-    splitFiles.includes(file) ? 0 : previous[file] ?? 0,
-  );
+  equal(max(fixtureShards[supervisorRunner]), 93_835);
   const observed = calibration.blacksmithWindowsTwelve;
   deepEqual(observed.runs, ["52266799586", "52274185213"]);
   equal(observed.runner, "blacksmith-4vcpu-windows-2025");
@@ -392,32 +385,52 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
     [257293, 253261, 285, 283], [339880, 287902, 369, 310], [208091, 189083, 236, 219],
     [141249, 156452, 170, 187], [202750, 219356, 233, 247], [182876, 185291, 215, 209],
   ]);
-  for (const index of [6, 10, 11]) {
-    equal(sum(baseline[index].map(estimate)), max(observed.shards[index].spansMs));
+  const placement = calibration.blacksmithWindowsPlacement;
+  deepEqual(placement.runs, ["52442292922", "52399320030"]);
+  equal(createHash("sha256").update(JSON.stringify(placement.shards)).digest("hex"),
+    "34ec6caf78eb578b01a225ea550ebc231979c47b57cfbf339172dcf440bd54bf");
+  const live = new Map();
+  // Freeze the non-test residuals from the latest run independently of
+  // placement so reshuffling files cannot change the baseline.
+  const overhead = [26_362, 27_511, 32_271, 28_642, 24_300, 26_767, 26_975, 27_432, 25_197, 26_649, 25_716, 27_187];
+  const original = placement.shards.map(({ filesMs, spansMs, wallSeconds }, index) => {
+    const files = Object.keys(filesMs);
+    ok(files.includes(anchors[index]));
+    for (const [file, spans] of Object.entries(filesMs)) {
+      equal(spans.length, 2);
+      ok(spans.every(positiveDuration));
+      live.set(file, Math.round(sum(spans) / spans.length));
+    }
+    // File spans overlap. The original job includes setup and build time
+    // outside the measured shard interval.
+    for (const [i, elapsed] of spansMs.entries()) {
+      const times = Object.values(filesMs).map(pair => pair[i]);
+      ok(max(times) <= elapsed && elapsed <= sum(times) + 1_000);
+      ok(elapsed < wallSeconds[i] * 1_000);
+    }
+    equal(spansMs[0] + overhead[index], wallSeconds[0] * 1_000);
+    return files;
+  });
+  deepEqual(original.flat().sort(), inventory);
+  deepEqual(placement.shards.map(({ spansMs }, i) => spansMs[0] + overhead[i]),
+    [451_000, 255_000, 199_000, 393_000, 325_000, 904_000, 518_000, 237_000, 563_000, 216_000, 212_000, 215_000]);
+  equal(placement.fixtureWorkMs, 7_379_731);
+  for (const file of supervisorFiles) {
+    live.set(file, Math.round(max(fixtureShards[file]) * placement.fixtureWorkMs / 2_730_057));
   }
-  const companions = files => files.filter(file => !splitFiles.includes(file));
-  ok(sum(companions(shards[6]).map(estimate)) < sum(companions(baseline[6]).map(estimate)));
-  // A suite that consumed more than a full shared slot under contention
-  // reserves that slot. Charge its companion separately, even on reserved shards.
-  const reserved = new Map([
-    [supervisorRunner, max(observed.shards[0].spansMs)],
-    [supervisor, max(observed.shards[7].spansMs)], // settlement moved from evaluation
-  ]);
-  const shared = shards.filter(files => !files.some(file => reserved.has(file)));
-  equal(shared.length, 10);
-  const slot = Math.ceil(sum(shared.flat().map(estimate)) / shared.length);
-  for (const [anchor, index] of [[supervisorRunner, 0], [supervisor, 3]]) {
-    const files = shards[index];
-    equal(files.length, 2);
-    ok(files.includes(anchor));
-    ok(reserved.get(anchor) > slot);
-    ok(estimate(files.find(file => file !== anchor)) < 2_000);
-  }
-  const loads = shards.map(files => sum(files.map(file =>
-    reserved.has(file) ? Math.max(slot, estimate(file)) : estimate(file))));
-  // This balances modeled slots; reserved shards do not project wall time.
-  ok(loads.every(ms => ms >= 180_000 && ms <= 240_000), loads.join(", "));
+  const estimate = file => live.get(file);
+  const companions = files => sum(files.filter(file => !anchors.includes(file)).map(estimate));
+  for (const i of [1, 2, 7, 9, 10]) ok(companions(shards[i]) > companions(original[i]), anchors[i]);
+  // Intake already had 177 s of overlapping companions across the two
+  // runs. Trim that budget to fit the same conservative band.
+  ok(companions(shards[11]) < companions(original[11]));
+  // Budget all companion spans without assuming any overlap. With 349 s
+  // mean work, allow 5% either side and separately bound the actual spread.
+  const loads = shards.map(files => sum(files.map(estimate)));
+  ok(loads.every(ms => ms >= 332_000 && ms <= 367_000), loads.join(", "));
   ok(max(loads) <= 1.05 * Math.min(...loads), loads.join(", "));
+  const sorted = overhead.toSorted((a, b) => a - b);
+  equal(max(loads) + (sorted[5] + sorted[6]) / 2, 386_700);
 });
 
 test("six Blacksmith Windows shards cover the pinned inventory and keep hotspot cohorts apart", () => {
@@ -542,16 +555,16 @@ test("win32/6 uses split weights and replay spans for the live inventory", () =>
   deepEqual(shards.flat().sort(), inventory);
   // Reference layout with both historical span overlays removed and live weights supplied.
   equal(createHash("sha256").update(JSON.stringify(shards)).digest("hex"),
-    "6a748fb72817ebcac06d8f20a61825ce4443c58795520a12258afd4315d604bb");
+    "6207f2179500e1529e79436d9c13cedcffb7c5863ce8d2dce9979a1e2af42446");
 });
 
 // Fingerprints of the ordered assignments after the delivery operations split.
 for (const [platform, total, expected] of [
   ["win32", 6, "ae1d374b4f106674adca00fedbf39e6b0f77183edc2ebc915f58b7c13f2ad13f"],
-  ["win32", 12, "b5b3c2467920453c1ea366022e970b71724e0d505551a9470134f581ab0c375a"],
-  ["win32", 8, "cc996396801802017b77f0588a2b42e1f71795fa1b71c39a3d3f5dcf4326d3a8"],
-  ["darwin", 2, "cfb2bf86ea560a46df09e8758171b67797770afd64bc606e051185205d85206e"],
-  ["darwin", 4, "f3a1b32103c0e1fbf02eda52c148ae5fc21815eded0933ca963568ef27d35fba"],
+  ["win32", 12, "3acb19ad3093ad7262312040a09d92cfbef489cf8b9c99af30ea8c38fbda9aa5"],
+  ["win32", 8, "e9df4af4cbac382b78d91de95cb200201bfade3db1d68bd5dcf0d29c01d55a10"],
+  ["darwin", 2, "b1cdbf3b994a67cb237917ffdce9b0cdb02d8dd2431131abd4414af60ff6c5bc"],
+  ["darwin", 4, "5baefebf1221f7ff7daeab88b9e8544d947363c9d0d8440b434322f13024ae7d"],
 ]) {
   test(`${platform}/${total} preserves its ordered shard assignments`, () => {
     const shards = shardsFor(total, platform);
@@ -838,11 +851,11 @@ test("both Blacksmith macOS shards stay within the median and five historical re
   // Each pair records summed work and two-lane peak in milliseconds.
   const expected = [
     [[246_600, 123_300], [246_500, 123_300]],
-    [[259_697, 129_850], [262_715, 131_361]],
-    [[223_048, 111_526], [228_825, 114_420]],
-    [[237_982, 118_992], [236_639, 118_323]],
-    [[239_346, 119_685], [231_391, 115_697]],
-    [[277_238, 138_622], [277_237, 138_628]],
+    [[256_155, 128_087], [266_257, 133_129]],
+    [[223_010, 111_518], [228_863, 114_443]],
+    [[237_141, 118_584], [237_480, 118_753]],
+    [[243_282, 121_653], [227_455, 113_738]],
+    [[277_238, 138_634], [277_237, 138_620]],
   ];
   // Run 48723594760 totals 554,475 ms, so one shard needs at least 277,238 ms.
   const ceilings = [[255_000, 125_000], ...Array(4).fill([270_000, 135_000]), [277_300, 139_000]];
@@ -956,10 +969,10 @@ test("the two Briefs suites register all 49 titles exactly once", () => {
     "962be6494cbe333293cc2553a31f812e69f81591af1b4cd3c66564b9a3426602");
 });
 
-test("the seven Supervisor suites register all 149 titles exactly once", () => {
+test("the seven Supervisor suites register all 160 titles exactly once", () => {
   equal(supervisorFiles.length, 7);
-  assertFixtureInventory(supervisorFiles, 149,
-    "f57d60a43c75d75e6e1d23aaddc3e41fdac10f64cd794fa8e6432d817c952012");
+  assertFixtureInventory(supervisorFiles, 160,
+    "abdfce48d448ba456a12c04800bed54c59b665effce371482c27570533444f3c");
 });
 
 const balancedFixtureSuites = [...calibratedSuites, lowTouch];
