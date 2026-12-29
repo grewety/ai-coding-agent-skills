@@ -73,16 +73,16 @@
     18827
   ],
   "delivery-operations-supervisor-runner.test.mjs": [
-    91689,
-    91324,
-    93835,
-    90438
+    101283,
+    98267,
+    101575,
+    98199
   ],
   "delivery-operations-supervisor.test.mjs": [
-    132934,
-    132916,
+    133025,
+    132987,
     133115,
-    132916
+    132986
   ],
   "delivery-operations-env-probe.test.mjs": [
     7631,
@@ -116,32 +116,32 @@
   ],
   "delivery-operations-supervisor-evaluation.test.mjs": [
     90076,
-    86189,
-    86908,
-    86135
+    87047,
+    87047,
+    87072
   ],
   "delivery-operations-supervisor-lifecycle.test.mjs": [
-    87443,
-    87400,
-    91300,
-    87456
+    106183,
+    108073,
+    106177,
+    106241
   ],
   "delivery-operations-supervisor-runner-boundary.test.mjs": [
-    94214,
-    97947,
-    94228,
-    94497
+    104194,
+    102822,
+    102962,
+    102817
   ],
   "delivery-operations-supervisor-runner-preclaim.test.mjs": [
     92413,
-    89925,
-    89854,
+    90016,
+    89999,
     90491
   ],
   "delivery-operations-supervisor-runner-recovery.test.mjs": [
-    95245,
-    95080,
-    98508,
-    95581
+    109932,
+    107821,
+    108272,
+    108859
   ]
 }

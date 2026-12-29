@@ -292,14 +292,14 @@
         73222
       ],
       "delivery-operations-supervisor-runner.test.mjs": [
-        18400,
-        22769,
-        20052
+        18704,
+        23145,
+        20383
       ],
       "delivery-operations-supervisor.test.mjs": [
-        26645,
-        32972,
-        29038
+        24922,
+        30843,
+        27160
       ],
       "delivery-operations-env-probe.test.mjs": [
         3159,
@@ -637,29 +637,29 @@
         229
       ],
       "delivery-operations-supervisor-lifecycle.test.mjs": [
-        17714,
-        21921,
-        19304
+        19985,
+        24731,
+        21779
       ],
       "delivery-operations-supervisor-evaluation.test.mjs": [
-        17499,
-        21655,
-        19070
+        16452,
+        20358,
+        17929
       ],
       "delivery-operations-supervisor-runner-boundary.test.mjs": [
-        19081,
-        23612,
-        20794
+        19335,
+        23926,
+        21071
       ],
       "delivery-operations-supervisor-runner-preclaim.test.mjs": [
-        18169,
-        22484,
-        19800
+        16999,
+        21035,
+        18525
       ],
       "delivery-operations-supervisor-runner-recovery.test.mjs": [
-        19258,
-        23831,
-        20987
+        20369,
+        25206,
+        22198
       ],
       "delivery-operations-briefs-intake.test.mjs": [
         48220,
@@ -714,14 +714,14 @@
         24421
       ],
       "delivery-operations-supervisor-runner.test.mjs": [
-        4123,
-        7303,
-        3170
+        4191,
+        7424,
+        3223
       ],
       "delivery-operations-supervisor.test.mjs": [
-        5970,
-        10576,
-        4591
+        5584,
+        9894,
+        4294
       ],
       "delivery-operations-env-probe.test.mjs": [
         914,
@@ -1059,29 +1059,29 @@
         5949
       ],
       "delivery-operations-supervisor-lifecycle.test.mjs": [
-        3969,
-        7031,
-        3052
+        4478,
+        7932,
+        3443
       ],
       "delivery-operations-supervisor-evaluation.test.mjs": [
-        3921,
-        6946,
-        3015
+        3686,
+        6530,
+        2835
       ],
       "delivery-operations-supervisor-runner-boundary.test.mjs": [
-        4275,
-        7574,
-        3288
+        4332,
+        7674,
+        3331
       ],
       "delivery-operations-supervisor-runner-preclaim.test.mjs": [
-        4071,
-        7212,
-        3131
+        3809,
+        6747,
+        2929
       ],
       "delivery-operations-supervisor-runner-recovery.test.mjs": [
-        4315,
-        7644,
-        3318
+        4564,
+        8085,
+        3510
       ],
       "delivery-operations-briefs-intake.test.mjs": [
         8714,
@@ -1165,18 +1165,18 @@
           7074
         ],
         "delivery-operations-supervisor-runner.test.mjs": [
-          1490,
-          1365,
-          1400,
-          1694,
-          1684
+          1514,
+          1387,
+          1423,
+          1722,
+          1712
         ],
         "delivery-operations-supervisor.test.mjs": [
-          2158,
-          1976,
-          2027,
-          2455,
-          2439
+          2019,
+          1849,
+          1896,
+          2296,
+          2280
         ],
         "delivery-operations-env-probe.test.mjs": [
           399,
@@ -1648,39 +1648,39 @@
           4702
         ],
         "delivery-operations-supervisor-lifecycle.test.mjs": [
-          1434,
-          1314,
-          1347,
-          1631,
-          1621
+          1618,
+          1482,
+          1520,
+          1840,
+          1829
         ],
         "delivery-operations-supervisor-evaluation.test.mjs": [
-          1417,
-          1298,
-          1331,
-          1611,
-          1601
+          1332,
+          1220,
+          1251,
+          1515,
+          1506
         ],
         "delivery-operations-supervisor-runner-boundary.test.mjs": [
-          1545,
-          1415,
-          1451,
-          1757,
-          1746
+          1566,
+          1434,
+          1471,
+          1780,
+          1769
         ],
         "delivery-operations-supervisor-runner-preclaim.test.mjs": [
-          1471,
-          1348,
-          1382,
-          1673,
-          1663
+          1376,
+          1261,
+          1293,
+          1565,
+          1556
         ],
         "delivery-operations-supervisor-runner-recovery.test.mjs": [
-          1559,
-          1428,
-          1465,
-          1773,
-          1762
+          1649,
+          1511,
+          1549,
+          1876,
+          1864
         ],
         "delivery-operations-briefs-intake.test.mjs": [
           4202,
@@ -1700,8 +1700,8 @@
         "ci-supply-chain.test.mjs": 1500,
         "claude-packaging.test.mjs": 3600,
         "delivery-operations-briefs.test.mjs": 7100,
-        "delivery-operations-supervisor-runner.test.mjs": 1500,
-        "delivery-operations-supervisor.test.mjs": 2200,
+        "delivery-operations-supervisor-runner.test.mjs": 1600,
+        "delivery-operations-supervisor.test.mjs": 2100,
         "delivery-operations-env-probe.test.mjs": 400,
         "delivery-operations-portfolio.test.mjs": 10800,
         "delivery-operations.test.mjs": 5100,
@@ -1769,11 +1769,11 @@
         "workflow-hardening.test.mjs": 200,
         "worktree-lifecycle.test.mjs": 12600,
         "xdg-records.test.mjs": 4100,
-        "delivery-operations-supervisor-lifecycle.test.mjs": 1500,
-        "delivery-operations-supervisor-evaluation.test.mjs": 1500,
+        "delivery-operations-supervisor-lifecycle.test.mjs": 1700,
+        "delivery-operations-supervisor-evaluation.test.mjs": 1400,
         "delivery-operations-supervisor-runner-boundary.test.mjs": 1600,
-        "delivery-operations-supervisor-runner-preclaim.test.mjs": 1500,
-        "delivery-operations-supervisor-runner-recovery.test.mjs": 1600,
+        "delivery-operations-supervisor-runner-preclaim.test.mjs": 1400,
+        "delivery-operations-supervisor-runner-recovery.test.mjs": 1700,
         "delivery-operations-briefs-intake.test.mjs": 4200
       }
     },
@@ -1833,14 +1833,14 @@
           28984
         ],
         "delivery-operations-supervisor-runner.test.mjs": [
-          10402,
-          9427,
-          9976
+          10573,
+          9582,
+          10141
         ],
         "delivery-operations-supervisor.test.mjs": [
-          15062,
-          13651,
-          14447
+          14090,
+          12768,
+          13513
         ],
         "delivery-operations-env-probe.test.mjs": [
           1338,
@@ -2178,29 +2178,29 @@
           75
         ],
         "delivery-operations-supervisor-lifecycle.test.mjs": [
-          10014,
-          9075,
-          9604
+          11298,
+          10239,
+          10836
         ],
         "delivery-operations-supervisor-evaluation.test.mjs": [
-          9892,
-          8965,
-          9488
+          9300,
+          8429,
+          8920
         ],
         "delivery-operations-supervisor-runner-boundary.test.mjs": [
-          10787,
-          9776,
-          10346
+          10930,
+          9906,
+          10483
         ],
         "delivery-operations-supervisor-runner-preclaim.test.mjs": [
-          10271,
-          9309,
-          9851
+          9609,
+          8709,
+          9216
         ],
         "delivery-operations-supervisor-runner-recovery.test.mjs": [
-          10887,
-          9866,
-          10441
+          11515,
+          10436,
+          11044
         ],
         "delivery-operations-briefs-intake.test.mjs": [
           16474,
@@ -2218,8 +2218,8 @@
         "ci-supply-chain.test.mjs": 4300,
         "claude-packaging.test.mjs": 8300,
         "delivery-operations-briefs.test.mjs": 27900,
-        "delivery-operations-supervisor-runner.test.mjs": 10000,
-        "delivery-operations-supervisor.test.mjs": 14500,
+        "delivery-operations-supervisor-runner.test.mjs": 10200,
+        "delivery-operations-supervisor.test.mjs": 13600,
         "delivery-operations-env-probe.test.mjs": 1400,
         "delivery-operations-portfolio.test.mjs": 36000,
         "delivery-operations.test.mjs": 17000,
@@ -2287,11 +2287,11 @@
         "workflow-hardening.test.mjs": 300,
         "worktree-lifecycle.test.mjs": 35300,
         "xdg-records.test.mjs": 100,
-        "delivery-operations-supervisor-lifecycle.test.mjs": 9700,
-        "delivery-operations-supervisor-evaluation.test.mjs": 9500,
-        "delivery-operations-supervisor-runner-boundary.test.mjs": 10400,
-        "delivery-operations-supervisor-runner-preclaim.test.mjs": 9900,
-        "delivery-operations-supervisor-runner-recovery.test.mjs": 10500,
+        "delivery-operations-supervisor-lifecycle.test.mjs": 10900,
+        "delivery-operations-supervisor-evaluation.test.mjs": 9000,
+        "delivery-operations-supervisor-runner-boundary.test.mjs": 10500,
+        "delivery-operations-supervisor-runner-preclaim.test.mjs": 9300,
+        "delivery-operations-supervisor-runner-recovery.test.mjs": 11100,
         "delivery-operations-briefs-intake.test.mjs": 16500
       }
     },
@@ -2547,13 +2547,13 @@
     "supervisorSplit": {
       "source": "Round each proportional fixture share to milliseconds and assign the residual to delivery-operations-supervisor.test.mjs.",
       "fixtureTotalsMs": {
-        "delivery-operations-supervisor.test.mjs": 531881,
-        "delivery-operations-supervisor-runner.test.mjs": 367286,
-        "delivery-operations-supervisor-lifecycle.test.mjs": 353599,
-        "delivery-operations-supervisor-evaluation.test.mjs": 349308,
-        "delivery-operations-supervisor-runner-boundary.test.mjs": 380886,
-        "delivery-operations-supervisor-runner-preclaim.test.mjs": 362683,
-        "delivery-operations-supervisor-runner-recovery.test.mjs": 384414
+        "delivery-operations-supervisor.test.mjs": 532113,
+        "delivery-operations-supervisor-runner.test.mjs": 399324,
+        "delivery-operations-supervisor-lifecycle.test.mjs": 426674,
+        "delivery-operations-supervisor-evaluation.test.mjs": 351242,
+        "delivery-operations-supervisor-runner-boundary.test.mjs": 412795,
+        "delivery-operations-supervisor-runner-preclaim.test.mjs": 362919,
+        "delivery-operations-supervisor-runner-recovery.test.mjs": 434884
       },
       "originalSpansMs": {
         "windowsSpansMs": [
@@ -3284,6 +3284,42 @@
           }
         }
       ]
+    },
+    "pipelinePolicy": {
+      "run": "52464123191",
+      "job": "162299932798",
+      "source": "Blacksmith Windows shard 1/12. Rounded nested case times in original order. Normalize by 7379731 / 2730057, grouping cases 1–5. Assign parent setup and rounding residual to the longest case. Retain the heartbeat remainder separately. Companion file spans overlap the runner.",
+      "caseMs": [
+        614,
+        2,
+        2,
+        7,
+        1,
+        637,
+        31513,
+        5228,
+        109840,
+        84043,
+        87195,
+        75280,
+        61147,
+        2212,
+        55103
+      ],
+      "policyMs": 513324,
+      "heartbeatMs": 513330,
+      "runnerMs": 759920,
+      "tapMs": 759955,
+      "wallSeconds": 786,
+      "companionsMs": {
+        "review-direct-runtime.test.mjs": 58846,
+        "openspec-delivery.test.mjs": 27615,
+        "release-notes.test.mjs": 4945,
+        "implementer-claims.test.mjs": 2182,
+        "workflow-hardening.test.mjs": 350,
+        "herdr-lifecycle-watch.test.mjs": 120,
+        "openspec-worker-continuation.test.mjs": 53
+      }
     }
   },
   "win32": {
@@ -3296,8 +3332,8 @@
     "ci-supply-chain.test.mjs": 8300,
     "claude-packaging.test.mjs": 23400,
     "delivery-operations-briefs.test.mjs": 66500,
-    "delivery-operations-supervisor-runner.test.mjs": 20700,
-    "delivery-operations-supervisor.test.mjs": 30000,
+    "delivery-operations-supervisor-runner.test.mjs": 21100,
+    "delivery-operations-supervisor.test.mjs": 28100,
     "delivery-operations-env-probe.test.mjs": 4200,
     "delivery-operations-portfolio.test.mjs": 110400,
     "delivery-operations.test.mjs": 52000,
@@ -3365,11 +3401,11 @@
     "workflow-hardening.test.mjs": 300,
     "worktree-lifecycle.test.mjs": 49400,
     "xdg-records.test.mjs": 300,
-    "delivery-operations-supervisor-lifecycle.test.mjs": 20000,
-    "delivery-operations-supervisor-evaluation.test.mjs": 19700,
-    "delivery-operations-supervisor-runner-boundary.test.mjs": 21500,
-    "delivery-operations-supervisor-runner-preclaim.test.mjs": 20500,
-    "delivery-operations-supervisor-runner-recovery.test.mjs": 21700,
+    "delivery-operations-supervisor-lifecycle.test.mjs": 22500,
+    "delivery-operations-supervisor-evaluation.test.mjs": 18500,
+    "delivery-operations-supervisor-runner-boundary.test.mjs": 21800,
+    "delivery-operations-supervisor-runner-preclaim.test.mjs": 19200,
+    "delivery-operations-supervisor-runner-recovery.test.mjs": 22900,
     "delivery-operations-briefs-intake.test.mjs": 39400
   },
   "darwin": {
@@ -3383,7 +3419,7 @@
     "claude-packaging.test.mjs": 8900,
     "delivery-operations-briefs.test.mjs": 21900,
     "delivery-operations-supervisor-runner.test.mjs": 4800,
-    "delivery-operations-supervisor.test.mjs": 6900,
+    "delivery-operations-supervisor.test.mjs": 6400,
     "delivery-operations-env-probe.test.mjs": 1100,
     "delivery-operations-portfolio.test.mjs": 29100,
     "delivery-operations.test.mjs": 13700,
@@ -3451,11 +3487,11 @@
     "workflow-hardening.test.mjs": 300,
     "worktree-lifecycle.test.mjs": 23300,
     "xdg-records.test.mjs": 6900,
-    "delivery-operations-supervisor-lifecycle.test.mjs": 4600,
-    "delivery-operations-supervisor-evaluation.test.mjs": 4500,
-    "delivery-operations-supervisor-runner-boundary.test.mjs": 4900,
-    "delivery-operations-supervisor-runner-preclaim.test.mjs": 4700,
-    "delivery-operations-supervisor-runner-recovery.test.mjs": 5000,
+    "delivery-operations-supervisor-lifecycle.test.mjs": 5200,
+    "delivery-operations-supervisor-evaluation.test.mjs": 4300,
+    "delivery-operations-supervisor-runner-boundary.test.mjs": 5000,
+    "delivery-operations-supervisor-runner-preclaim.test.mjs": 4400,
+    "delivery-operations-supervisor-runner-recovery.test.mjs": 5300,
     "delivery-operations-briefs-intake.test.mjs": 13000
   }
 }

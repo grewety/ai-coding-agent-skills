@@ -1,3 +1,4 @@
+import { testPolicyTemplates } from "./delivery-operations-pipeline-policy.mjs";
 import { fixtureTest as registerFixture } from "./test-shards.mjs";
 import { inspectPlanning } from "../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-briefs.mjs";
 import childProcess from "node:child_process";
@@ -1434,3 +1435,5 @@ if (!helpersOnly) {
   testRejectionDrains(["abort-error"]);
   testCorrectionRounds([2]);
 }
+
+fixtureTest("pipeline policy: templates and future fields", testPolicyTemplates);

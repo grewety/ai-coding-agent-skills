@@ -1,4 +1,4 @@
-import { testPolicy } from "./delivery-operations-pipeline-policy.mjs";
+import { testPolicyMigration, testPolicyRecovery } from "./delivery-operations-pipeline-policy.mjs";
 import { fixtureTest } from "./test-shards.mjs";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
@@ -55,7 +55,6 @@ async function checkBriefHints({ invoke, vault }) {
 }
 
 fixtureTest("Supervisor heartbeat wiring preserves authority and requires comparable ROI evidence", async t => {
-  await t.test("global pipeline policy, templates and live custody", testPolicy);
   await t.test("only trusted read-only GitHub observations can wake the runner", async () => {
     const { observations } = await loadSupervisor("wave-train-watchdog");
     const target = { repository: "team/demo", number: 12, trusted_approvers: [{ login: "owner", id: 8 }] };
@@ -266,3 +265,6 @@ testEffectReconciliation("execution");
 testBoundedRecovery([["stop", "forbidden"]]);
 testBeforeClaim([["unknown", "offline"]]);
 testRejectionDrains(["nonzero"]);
+
+fixtureTest("pipeline policy: migration and composite approvals", testPolicyMigration);
+fixtureTest("pipeline policy: patrol and runner evidence", testPolicyRecovery);

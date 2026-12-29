@@ -165,10 +165,15 @@ for (const { filesMs } of blacksmithWindowsPlacement.shards) {
     windowsPlacementMs.set(file, Math.round((latest + prior) / 2));
   }
 }
+const { policyMs } = shardWeights.calibration.pipelinePolicy;
+const historicalSupervisorWork = 2_730_057;
+const historicalRate = blacksmithWindowsPlacement.fixtureWorkMs / historicalSupervisorWork;
+// Replace the obsolete heartbeat estimate once, before converting live worker peaks.
+const fixtureWorkMs = Math.round(blacksmithWindowsPlacement.fixtureWorkMs - 7 * historicalRate + policyMs);
 const supervisorWork = Object.values(supervisorSplit.fixtureTotalsMs).reduce((a, b) => a + b);
 for (const file of Object.keys(supervisorSplit.fixtureTotalsMs)) {
   const peak = Math.max(...fixtureShards[file]);
-  windowsPlacementMs.set(file, Math.round(peak * blacksmithWindowsPlacement.fixtureWorkMs / supervisorWork));
+  windowsPlacementMs.set(file, Math.round(peak * fixtureWorkMs / supervisorWork));
 }
 const hotspotGroups = new Map([
   ["win32/12", [windowsAnchors, wave55Hotspots, wave48WindowsHotspots, lineageSuites, reviewSuites,
