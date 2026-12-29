@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Read claim evidence, issue timelines and comments, and PR approval history with GitHub CLI 2.45.0+ without requiring `--slurp`. Reject missing or malformed pages in `wiki-delivery-sync` / `@grewety/delivery-wiki` 1.42.3 (`delivery-operations` 1.56.2) (#1211).
+
 ## v1.42.2
 
 This milestone release rolls up **113 commits** since `v1.37.1`, advancing `@grewety/delivery-wiki` / `wiki-delivery-sync` to `1.42.2`, `release-train-supervisor` to `1.31.22` (`delivery-operations` `1.56.1`), `openspec-delivery` / `openspec-development` to `1.31.0`, and `autonomous-implementation-review` to `0.41.1` (`autonomous-orchestration` `1.31.1`). It adds read-only multi-vault `fleet-status` discovery, grant-aware session rotation, private Wave-Train pipelines and watchdog supervision, native usage telemetry, OSS PR readiness lifecycles, offline skill grading, annotated-diff review grounding, and cross-family second opinions.

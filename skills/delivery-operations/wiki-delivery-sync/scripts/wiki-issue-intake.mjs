@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  git, gitCheckoutPaths, validChangeId, formatYamlScalar, generateChangeId, githubIdentity, issueBodyHashPattern, lanes, parseFrontmatter,
+  decodePages, git, gitCheckoutPaths, validChangeId, formatYamlScalar, generateChangeId, githubIdentity, issueBodyHashPattern, lanes, parseFrontmatter,
   parseTrustedApprovers, projectRepository, safeVaultPath, sha256Hex, todayUtc, withLock,
 } from "./lib.mjs";
 import { readBytes, readPrivateJson, publishBytes } from "./record-io.mjs";
@@ -168,7 +168,10 @@ function ghJson(args) {
     output = execFileSync("gh", args, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8",
       timeout: 30_000, maxBuffer: bufferLimit, windowsHide: true,
       env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" } });
-    return JSON.parse(output);
+    if (!args.includes("--paginate")) return JSON.parse(output);
+    const pages = decodePages(output);
+    if (!pages.length) throw new Error("Missing GitHub pages");
+    return pages;
   } catch {
     throw new Error("GitHub issue evidence could not be read");
   }
@@ -186,32 +189,37 @@ function sameLabels(left, right) {
   return left?.length === right.length && right.every((name, index) => name === left[index]);
 }
 
+function issueEntries(data) {
+  // gh may merge all REST pages into one array. Only separate pages expose
+  // boundaries where we can enforce the requested per_page=100.
+  if (!Array.isArray(data) || !data.length || !data.every(Array.isArray) ||
+    (data.length > 1 && data.some((page, i) =>
+      i === data.length - 1 ? page.length > 100 : page.length !== 100))) {
+    throw new Error("Incomplete GitHub issue pagination");
+  }
+  // Timeline events and comments can legitimately share the same numeric ID.
+  const seen = new Set();
+  const pagesSeen = new Set();
+  for (const page of data) {
+    const digest = sha256Hex(JSON.stringify(page));
+    if (pagesSeen.has(digest)) throw new Error("Repeated GitHub issue page");
+    pagesSeen.add(digest);
+    for (const entry of page) {
+      if (entry?.id === undefined) continue;
+      const key = JSON.stringify([entry.event ?? "comment", entry.id]);
+      if (seen.has(key)) throw new Error("Repeated GitHub issue entry");
+      seen.add(key);
+    }
+  }
+  return data.flat();
+}
+
 function issueProvider(repository, gh = ghJson) {
   const base = "repos/" + repository + "/issues";
   const api = (suffix, pages = false) => {
     const data = gh(["api", "--hostname", "github.com", "--method", "GET",
-      ...(pages ? ["--paginate", "--slurp"] : []), base + suffix]);
-    if (!pages) return data;
-    // The provider transport bounds total bytes and elapsed time. Timeline
-    // events and comments can legitimately share the same numeric ID.
-    if (!Array.isArray(data) || !data.length || !data.every((page, i) =>
-      Array.isArray(page) && page.length <= 100 && (i === data.length - 1 || page.length === 100))) {
-      throw new Error("Incomplete GitHub issue pagination");
-    }
-    const seen = new Set();
-    const pagesSeen = new Set();
-    for (const page of data) {
-      const digest = sha256Hex(JSON.stringify(page));
-      if (pagesSeen.has(digest)) throw new Error("Repeated GitHub issue page");
-      pagesSeen.add(digest);
-      for (const entry of page) {
-        if (entry?.id === undefined) continue;
-        const key = JSON.stringify([entry.event ?? "comment", entry.id]);
-        if (seen.has(key)) throw new Error("Repeated GitHub issue entry");
-        seen.add(key);
-      }
-    }
-    return data.flat();
+      ...(pages ? ["--paginate"] : []), base + suffix]);
+    return pages ? issueEntries(data) : data;
   };
   const [owner, name] = repository.split("/");
   const revision = (number) => {
@@ -600,13 +608,12 @@ function liveSource(root, project, brief, options) {
       throw new Error("Admission drift: evidence." + (field ?? "source"));
     }
     const route = "repos/" + repository + "/issues/" + stored.number;
-    const pages = gh(["api", "--hostname", "github.com", "--method", "GET", "--paginate", "--slurp",
-      route + "/comments?per_page=100"]);
+    const comments = issueEntries(gh(["api", "--hostname", "github.com", "--method", "GET", "--paginate",
+      route + "/comments?per_page=100"]));
     const state = gh(["api", "--hostname", "github.com", "--method", "GET", route]);
     if (state.number !== stored.number || state.state !== "open" || !state.pull_request ||
-      !Array.isArray(state.labels) || !Array.isArray(pages) || !pages.every(Array.isArray) ||
-      pages.flat().length !== state.comments) throw new Error("Incomplete PR approval history");
-    source.comments = pages.flat();
+      !Array.isArray(state.labels) || comments.length !== state.comments) throw new Error("Incomplete PR approval history");
+    source.comments = comments;
     if (!options.revoke && (state.labels.some(label => label.name === "wave:hold") ||
       activeHold(source.comments, approvers, holds))) {
       throw new Error("held");

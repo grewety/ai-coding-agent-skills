@@ -7,7 +7,7 @@ import {
   briefLinks, changeMetadata, inspectPlanning, extractBriefDependencies, readGoalContract, extractMarkdownSection, extractBacktickSpans, resolveScopeToken,
   normalizeScopePath, validSpecKey, extractSpecNamesFromText, collapseRedundantPaths, pathsOverlap,
 } from "./wiki-briefs.mjs";
-import { mergeTarget, validateContribution, briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sameNativePath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
+import { decodePages, mergeTarget, validateContribution, briefIdClaims, fileSnapshot, git, lanes, matchesBriefIdentity, parseFrontmatter, projectRepository, projectPlaybook, readText, safeVaultPath, sameNativePath, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
 import { checkoutInventory } from "./wiki-runtime.mjs";
 import { readConfig, resolveStore, storeSettings } from "./scaffold-paths.mjs";
 import { boundRepositoryState, productStoreInventory, readBindings } from "./scaffold.mjs";
@@ -147,32 +147,6 @@ export function createOverlapCheck(root, project, { wave = false, online = false
     }
     return { ...result, ok: result.conflicts.length === 0 };
   };
-}
-
-function decodePages(stdout) {
-  const pages = [];
-  let start, depth = 0, quoted = false;
-  for (let i = 0; i < stdout.length; i++) {
-    const char = stdout[i];
-    if (!depth) {
-      if (" \t\r\n".includes(char)) continue;
-      if (char !== "[") throw new SyntaxError("Expected a GitHub page array");
-      start = i;
-    }
-    if (quoted && char === "\\") i++;
-    else if (char === '"') quoted = !quoted;
-    else if (!quoted && char === "[") depth++;
-    else if (!quoted && char === "]" && --depth === 0) {
-      pages.push(JSON.parse(stdout.slice(start, i + 1)));
-    }
-  }
-  if (depth) throw new SyntaxError("Incomplete GitHub page");
-  // A lone [] is one empty page. Only unwrap a nonempty collection of pages.
-  if (pages.length === 1 && pages[0].some(Array.isArray)) {
-    if (!pages[0].every(Array.isArray)) throw new SyntaxError("Invalid GitHub page collection");
-    return pages[0];
-  }
-  return pages;
 }
 
 export function requestGitHub(host, endpoint, paginate) {

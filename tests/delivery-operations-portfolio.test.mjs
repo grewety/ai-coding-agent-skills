@@ -29,6 +29,27 @@ async function testGitHubPages(t) {
     syncBuiltinESMExports();
   });
 
+  await t.test("claim evidence flattens complete pages and rejects unavailable output", async () => {
+    const { apiResponse } = await loadWiki("lib");
+    const read = () => apiResponse("github.com", endpoint, { pages: true });
+    assert.deepEqual(read(), { data: [], time: null });
+    assert.deepEqual(gh.mock.calls.at(-1).arguments.slice(0, 2),
+      ["gh", ["api", "--hostname", "github.com", "--method", "GET", "--paginate", endpoint]]);
+    response.stdout = '[{"id":2}][{"id":1}]';
+    assert.deepEqual(read(), { data: [{ id: 2 }, { id: 1 }], time: null });
+    const merged = Array.from({ length: 105 }, (_, index) => ({ id: index + 1 }));
+    response.stdout = JSON.stringify(merged);
+    assert.deepEqual(read(), { data: merged, time: null });
+    for (const stdout of ["", "  ", "{}", "[,]", "[] [", "[]{}", "[] trailing"]) {
+      response.stdout = stdout;
+      assert.throws(read, { result: "pending-unverifiable" });
+    }
+    for (const failure of [{ status: 1 }, { status: 0, error: new Error("spawn failed") }]) {
+      response = { ...failure, stdout: "[]" };
+      assert.throws(read, { result: "pending-unverifiable" });
+    }
+    response = { status: 0, stdout: "[]" };
+  });
   await t.test("only paginated requests collect pages", () => {
     const args = ["api", "--hostname", "github.com", "--method", "GET"];
     assert.deepEqual(verify().pulls, []);
@@ -95,7 +116,7 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   assert.doesNotThrow(() => reconcile(vault));
   assert.doesNotThrow(() => wavePlan(vault, { project: "alpha" }));
   const { inspectVaultBaseline } = await loadWiki("scaffold");
-  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.42.2");
+  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.42.3");
   const args = ["--all-projects"];
   const { heartbeat } = await loadWiki("wiki-heartbeat");
   const at = "2026-01-12T12:00:00Z";
