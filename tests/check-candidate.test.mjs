@@ -14,6 +14,7 @@ import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPath
   checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
 import { discoverSkillPackages } from "../scripts/build-well-known-skills.mjs";
+import { canonicalSkillVersion } from "../scripts/build-distribution.mjs";
 import { lintScriptSinks as directSinkLint } from "../scripts/check-candidate-sinks.mjs";
 import { filesBelow, inside, packageFileMaximum, safePath } from "../scripts/check-candidate-contracts.mjs";
 import { checkFixtureDurationParity } from "../scripts/fixture-duration-parity.mjs";
@@ -2236,20 +2237,35 @@ test("README headroom warns at 15200 UTF-8 bytes and fails only above 16000", as
   git("add", ".");
   git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
     "-c", "commit.gpgsign=false", "commit", "-qm", "Base");
-  // Keep the version pins required by checkCandidate, independent of README length and line endings.
-  const source = (await readFile(path.join(repo, "README.md"), "utf8"))
-    .split(/\r?\n/).find(line => line.includes("bundle is")) + "\n";
+  const skills = path.join(repo, "skills/delivery-operations");
+  const [catalog, wiki, supervisor] = await Promise.all([
+    readFile(path.join(repo, ".claude-plugin/marketplace.json"), "utf8"),
+    canonicalSkillVersion(path.join(skills, "wiki-delivery-sync")),
+    canonicalSkillVersion(path.join(skills, "release-train-supervisor")),
+  ]);
+  const { plugins } = JSON.parse(catalog);
+  const pluginVersion = name => plugins.find(plugin => plugin.name === name).version;
+  const source = `The bundle is ${pluginVersion("delivery-operations")}, wiki sync is ${wiki}, and Supervisor is ${supervisor}.\n`
+    + `Add \`intent-driven-testing\` ${pluginVersion("intent-driven-testing")}.\n`;
   const runCandidate = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
-  for (const bytes of [15199, 15200, 15500, 16000, 16001]) {
+  async function checkSize(bytes) {
     const padding = bytes - Buffer.byteLength(source);
-    await put("README.md", source + "é".repeat(Math.floor(padding / 2)) + "x".repeat(padding % 2));
+    const content = source + "é".repeat(Math.floor(padding / 2)) + "x".repeat(padding % 2);
+    await put("README.md", content);
     const result = await runCandidate();
     assert.equal(result.ok, bytes <= 16000, JSON.stringify(result.failures));
     assert.deepEqual(result.headroomAlerts.filter(({ message }) => message.startsWith("README.md:")),
       bytes < 15200 ? [] : [{ check: "byte_caps", message: `README.md: ${bytes} bytes (headroom warning at 15200)` }]);
     assert.deepEqual(result.failures, bytes <= 16000 ? [] :
       [{ check: "doc_test_paths", message: "README.md exceeds 16000 UTF-8 bytes" }]);
+    return { content, result };
   }
+  await t.test("README version pins pass when intent-driven-testing wraps onto a later line", async () => {
+    const { content, result } = await checkSize(15199);
+    assert.match(content, /bundle is .*\n.*`intent-driven-testing` /);
+    assert.equal(result.checks.find(check => check.name === "versions")?.status, "passed");
+  });
+  for (const bytes of [15200, 15500, 16000, 16001]) await checkSize(bytes);
   const readme = path.join(repo, "README.md");
   await rm(readme);
   for (const kind of ["missing", "directory"]) {
