@@ -4,7 +4,6 @@ import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementa
 import { discoverTestFiles, estimateTestFileDuration, regularFile, runTestFiles, testChildEnvironment } from "../tests/test-shards.mjs";
 import { scriptTokens, unquote } from "./matrix-parity.mjs";
 
-import fixtureShards from "../tests/fixture-shards.json" with { type: "json" };
 import shardWeights from "./shard-weights.json" with { type: "json" };
 
 // The Blacksmith layouts use runner-specific weights. Other native layouts use
@@ -27,7 +26,7 @@ export const blacksmithWindowsReplayCeilings = Object.freeze([
 const blacksmithWindowsFileDurations = new Map(Object.entries(blacksmithWindows.weightsMs));
 // The six-shard replay predates the seven-way Supervisor and two-way Briefs split.
 // Only the three affected files need their previous spans restored.
-const { windowsSixShardSplitSpansMs, supervisorSplit, briefsSplit, blacksmithWindowsPlacement } =
+const { windowsSixShardSplitSpansMs, supervisorSplit, briefsSplit, blacksmithWindowsRun52506583519 } =
   shardWeights.calibration;
 const sixShardHosted = { ...windowsSpansMs, ...windowsSixShardSplitSpansMs.windowsSpansMs };
 const sixShardWindows = { ...blacksmithWindows.spansMs, ...windowsSixShardSplitSpansMs.blacksmithWindows };
@@ -156,25 +155,9 @@ const windowsAnchors = [
   windowsEvaluation, "delivery-operations-supervisor-lifecycle.test.mjs",
   lowTouchSuite, ...Object.keys(briefsSplit.fixtureTotalsMs),
 ];
-// Budget companion files at their mean observed span. The seven changed
-// suites instead use the slowest of four workers, converted from normalized
-// fixture weights to Windows time. Do not charge the old unsplit tails again.
-const windowsPlacementMs = new Map();
-for (const { filesMs } of blacksmithWindowsPlacement.shards) {
-  for (const [file, [latest, prior]] of Object.entries(filesMs)) {
-    windowsPlacementMs.set(file, Math.round((latest + prior) / 2));
-  }
-}
-const { policyMs } = shardWeights.calibration.pipelinePolicy;
-const historicalSupervisorWork = 2_730_057;
-const historicalRate = blacksmithWindowsPlacement.fixtureWorkMs / historicalSupervisorWork;
-// Replace the obsolete heartbeat estimate once, before converting live worker peaks.
-const fixtureWorkMs = Math.round(blacksmithWindowsPlacement.fixtureWorkMs - 7 * historicalRate + policyMs);
-const supervisorWork = Object.values(supervisorSplit.fixtureTotalsMs).reduce((a, b) => a + b);
-for (const file of Object.keys(supervisorSplit.fixtureTotalsMs)) {
-  const peak = Math.max(...fixtureShards[file]);
-  windowsPlacementMs.set(file, Math.round(peak * fixtureWorkMs / supervisorWork));
-}
+// Use the same observed Windows run for anchors and companions. The spans
+// include queueing, so these placement costs do not predict job wall time.
+export const windowsPlacementMs = Object.freeze({ ...blacksmithWindowsRun52506583519.spansMs });
 const hotspotGroups = new Map([
   ["win32/12", [windowsAnchors, wave55Hotspots, wave48WindowsHotspots, lineageSuites, reviewSuites,
     [lowTouchSuite, "operator-workflow.test.mjs"],
@@ -535,7 +518,7 @@ function partitionWindowsJobs(jobs, total, separate, blacksmithWeights, replay) 
 
 function placementDuration(name, platform, total, hostedSpans, nativeWeight) {
   if (platform !== "win32") return nativeWeight;
-  if (total === 12) return windowsPlacementMs.get(name) ?? nativeWeight;
+  if (total === 12) return windowsPlacementMs[name] ?? nativeWeight;
   if (total !== 6) return nativeWeight;
   // Hosted spans are roughly twice as long. Blend comparable weights for the
   // initial placement, then evaluate the original spans during replay.

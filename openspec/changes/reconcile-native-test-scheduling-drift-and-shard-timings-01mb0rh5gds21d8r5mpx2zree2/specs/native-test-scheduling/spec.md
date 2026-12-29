@@ -2,7 +2,7 @@
 
 ### Requirement: Unchanged serial and unsharded paths
 
-The runner SHALL use one fixture process with `--serial` and cap unsplit native runs at min(4, available parallelism). Both SHALL ignore overrides. Overrides SHALL NOT change CI shard counts, total file duration estimates or fixture isolation.
+The runner SHALL use one fixture process with `--serial` and cap unsplit native runs at min(4, available parallelism). Both SHALL ignore overrides. Overrides SHALL affect only sharded native runs and SHALL NOT change CI shard counts, total file duration estimates or fixture isolation.
 
 #### Scenario: Serial inventory
 
