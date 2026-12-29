@@ -12,6 +12,7 @@ Find the one page responsible for a reader’s question before adding a new expl
 | Plan or resume local work | [Planning](guides/planning-and-delivery.md) |
 | Obtain an independent verdict | [Review](guides/independent-review.md) |
 | Run examples as tests | [Testing](guides/tdd-and-executable-specs.md) |
+| Set up a private runner and timer | [Runner setup](guides/wave-train-runner-setup.md) |
 | Supervise a bounded wave | [Supervision](guides/release-train-supervision.md) |
 | Define project rules | [Project config](customize/project-config.md) |
 | Select a reviewer or worker | [Host config](customize/reviewer-and-worker-backends.md) |

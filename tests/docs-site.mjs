@@ -35,7 +35,8 @@ test("all guides and anchors resolve from source and published routes", async (t
   await buildDistribution({ root, output });
   const inventory = await hashes(output);
   const pages = Object.keys(inventory).filter(file => file.startsWith("docs/") && file.endsWith(".md"));
-  assert.equal(pages.length, 21);
+  assert.equal(pages.length, 22);
+  assert.ok(pages.includes("docs/guides/wave-train-runner-setup.md"));
   const index = await read(output, "llms.txt");
   const home = await read(output, "index.html");
   assert.match(home, /href="docs\/index.html"/);

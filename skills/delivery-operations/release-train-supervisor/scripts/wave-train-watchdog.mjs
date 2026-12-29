@@ -584,16 +584,64 @@ export function statusServer(file, address, port = 0) {
   return server.listen(port, address);
 }
 
-export function templates() {
-  const command = "NODE WATCHDOG --registry STATE_ROOT/registry.json --once --json";
+export function templates(registry, node = process.execPath, watchdogPath = script) {
+  const windows = path.win32.isAbsolute(node) && !path.posix.isAbsolute(node);
+  const native = windows ? path.win32 : path.posix;
+  const drive = windows ? native.parse(node).root : "C:";
+  const windowsRegistry = path.win32.join(drive, "REPLACE_STATE_ROOT", "registry.json");
+  const example = windows ? windowsRegistry : "/REPLACE_STATE_ROOT/registry.json";
+  const file = registry ?? (process.env.STATE_ROOT ? native.join(process.env.STATE_ROOT, "registry.json") : example);
+  for (const value of [node, watchdogPath, file]) {
+    need(native.isAbsolute(value) && !/[\x00-\x1f]/.test(value), "Expected absolute timer paths");
+  }
+  need(native.basename(file) === "registry.json", "Expected registry.json");
+  const args = [node, watchdogPath, "--registry", file, "--once", "--json"];
+  const unix = windows ? ["/REPLACE/node", "/REPLACE/wave-train-watchdog.mjs", "--registry",
+    "/REPLACE_STATE_ROOT/registry.json", "--once", "--json"] : args;
+  const task = windows ? args : [path.win32.join(drive, "REPLACE", "node.exe"),
+    path.win32.join(drive, "REPLACE", "wave-train-watchdog.mjs"), "--registry", windowsRegistry, "--once", "--json"];
+  const shell = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  const systemd = (value, index) => {
+    // ExecStart expands environment variables only after the executable word.
+    const escaped = value.replace(/["\\]/g, "\\$&").replaceAll("%", "%%");
+    return '"' + (index === 0 ? escaped : escaped.replaceAll("$", "$&$&")) + '"';
+  };
+  const xml = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&apos;");
+  const label = "com.openspec-delivery.wave-train-watchdog";
+  const relative = "Library/LaunchAgents/" + label + ".plist";
+  const domain = '"gui/$(id -u)" "$HOME/' + relative + '"';
+  const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${label}</string>
+  <key>ProgramArguments</key>
+  <array>
+${unix.map(value => "    <string>" + xml(value) + "</string>").join("\n")}
+  </array>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>AbandonProcessGroup</key>
+  <true/>
+</dict>
+</plist>
+`;
+  const winArg = value => '"' + value.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, "$&$&") + '"';
   return {
-    instructions: "Replace placeholders with platform-quoted absolute paths. Review installation separately.",
-    systemdUser: { service: "[Service]\nType=oneshot\nExecStart=" + command,
+    instructions: "Preview only. Regenerate on the target OS with --registry and review absolute paths. " +
+      "Replace every REPLACE path before separately authorizing installation.",
+    launchd: { path: "~/" + relative, plist, bootstrap: "launchctl bootstrap " + domain, bootout: "launchctl bootout " + domain },
+    systemdUser: { service: "[Service]\nType=oneshot\nKillMode=process\nExecStart=" + unix.map(systemd).join(" "),
       timer: "[Timer]\nOnStartupSec=1min\nOnUnitInactiveSec=1min\nUnit=wave-train.service\n[Install]\nWantedBy=timers.target" },
-    cron: "* * * * * " + command,
-    taskScheduler: { trigger: "Repeat every minute as the enrolled user, skip overlapping instances",
-      program: "NODE", arguments: command.slice(5) },
-    herdrOrOrca: "In the qualified Supervisor session schedule one pass per minute under separate authority: " + command,
+    cron: "* * * * * " + unix.map(shell).join(" ").replaceAll("%", "\\%"),
+    taskScheduler: { trigger: "Repeat every minute as the enrolled user, skip overlapping instances (IgnoreNew)",
+      program: task[0], arguments: task.slice(1).map(winArg).join(" ") },
+    herdrOrOrca: "In the qualified Supervisor session schedule one pass per minute under separate authority: " +
+      (windows ? "& " + args.map(value => "'" + value.replaceAll("'", "''") + "'").join(" ") : args.map(shell).join(" ")),
   };
 }
 
@@ -608,7 +656,7 @@ export async function watchdog(args) {
   need(tokens.length === Object.keys(values).length &&
     [values.once, values.enroll, values.unenroll, values["install-service"], values.listen].filter(Boolean).length === 1,
   "Choose one watchdog operation");
-  if (values["install-service"]) return templates();
+  if (values["install-service"]) return templates(values.registry);
   const file = values.registry ?? path.join(process.env.STATE_ROOT, "registry.json");
   if (values.once) return patrol(file, { global_config_root: values["global-config-root"] });
   if (values.listen) {

@@ -4,6 +4,8 @@ Coordinate independent changes without losing track of who may write each checko
 
 Before admitting public requests, [screen incoming issues](#screen-public-issues). For periodic checks, [schedule a read-only heartbeat](../multi-repo/delivery-wiki-and-skills.md#schedule-a-read-only-check).
 
+For scheduled patrol, [set up the Wave-Train runner](wave-train-runner-setup.md) before enrollment.
+
 ## Admit a wave
 
 Run wiki `doctor` and `wave-plan --readiness-lint` on the Supervisor host before claiming work. Resolve [OpenSpec installation](../start/environment-preparation.md#check-openspec), skill drift and personal workset conflicts before dispatch.
