@@ -5,7 +5,7 @@ const base = "https://grewety.github.io/ai-coding-agent-skills/";
 const areas = {
   ".": ["Library", "README", "message-map"],
   start: ["Start here", "overview", "environment-preparation", "installation", "quickstart"],
-  guides: ["Guides", "planning-and-delivery", "independent-review", "tdd-and-executable-specs", "release-train-supervision"],
+  guides: ["Guides", "planning-and-delivery", "independent-review", "tdd-and-executable-specs", "release-train-supervision", "wave-train-runner-setup"],
   customize: ["Customize", "project-config", "reviewer-and-worker-backends"],
   "multi-repo": ["Multiple repositories", "delivery-wiki-and-skills", "stores-and-pointers", "zero-footprint-fork-contributions"],
   reference: ["Reference", "skills", "cli", "supported-tools", "glossary"],

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- Guide Windows, Linux, WSL2 and macOS operators through private Wave-Train setup. Preview starter files, apply reviewed bytes and render user timers including launchd with `release-train-supervisor` 1.31.23 (`delivery-operations` 1.56.3) (#1223).
+
 ### Fixes
 
 - Read claim evidence, issue timelines and comments, and PR approval history with GitHub CLI 2.45.0+ without requiring `--slurp`. Reject missing or malformed pages in `wiki-delivery-sync` / `@grewety/delivery-wiki` 1.42.3 (`delivery-operations` 1.56.2) (#1211).

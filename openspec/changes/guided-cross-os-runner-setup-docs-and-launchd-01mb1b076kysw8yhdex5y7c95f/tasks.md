@@ -7,7 +7,7 @@ change: guided-cross-os-runner-setup-docs-and-launchd-01mb1b076kysw8yhdex5y7c95f
 
 ## 1. Verify guided Wave-Train setup
 
-- [ ] 1.1 Deliver the offline scaffold preview and explicit `--apply <PREVIEW_SHA256>`, safe timer templates including launchd and linked six-step guide for Windows, Linux, WSL2 and macOS. Verify the acceptance criteria below, synchronize package versions and companions, run the Goal Contract gates and obtain independent exact-candidate review within separately granted authority.
+- [x] 1.1 Deliver the offline scaffold preview and explicit `--apply <PREVIEW_SHA256>`, safe timer templates including launchd and linked six-step guide for Windows, Linux, WSL2 and macOS. Verify the acceptance criteria below, synchronize package versions and companions, run the Goal Contract gates and obtain independent exact-candidate review within separately granted authority.
 
 ## Acceptance checks
 

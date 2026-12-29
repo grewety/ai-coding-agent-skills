@@ -804,6 +804,12 @@ Check the UTC `observedAt` timestamp on the external snapshot. The default windo
 
 ## Private patrol
 
+The commands below use POSIX shell paths. In PowerShell use `Join-Path $STATE_ROOT registry.json` for the canonical registry argument.
+
+From the installed scripts directory, preview offline with `node wave-train-pipeline.mjs scaffold --records-root "$RECORDS_ROOT" --dry-run`. Omitting `--dry-run` also previews. Review exact bytes and repeat with `--apply PREVIEW_SHA256` in place of `--dry-run` only with local creation authority. The private root must already exist outside Git. Any existing target or digest mismatch blocks creation.
+
+The starter pipeline, expired grant template and disabled host need operator values and qualified callbacks. Review the printed grant command, bind the validated digest and separately approved pipeline, then hash the final host. Scaffolding never approves, enrolls, installs timers or authorizes operations.
+
 Use the installed Supervisor scripts with an existing qualified [host](handover.md#watchdog-custody). Prepare a canonical owner-private STATE_ROOT directory outside Git (0700 on POSIX). Keep all ancestors free of symlinks. Pin the approved host bytes and native validated grant digest independently. Never derive approval during a patrol.
 
 ```sh
@@ -813,7 +819,7 @@ node wave-train-watchdog.mjs --install-service
 node wave-train-watchdog.mjs --registry "$STATE_ROOT/registry.json" --unenroll --project alpha --records-root "$RECORDS_ROOT"
 ```
 
-Include `--bus "$BUS_ROOT"` for a bound Target-Hosted Bus. Authorized runner start or resume automatically enrolls the host. Pass --registry or set STATE_ROOT. Otherwise the private records root serves as the project state root. Explicitly re-enroll changed pins. Unenroll before rebinding roots. The service option only prints templates for user systemd, cron, Task Scheduler and Herdr or Orca. Review service installation, external polling and launch authority separately. For local observation run a separate process with --registry and `--listen 127.0.0.1 --port 8787` or ::1. Only GET /api/v1/state returns project keys and status.
+Include `--bus "$BUS_ROOT"` for a bound Target-Hosted Bus. Authorized runner start or resume automatically enrolls the host. Pass --registry or set STATE_ROOT. Otherwise the private records root serves as the project state root. Explicitly re-enroll changed pins. Unenroll before rebinding roots. The service option only prints templates for user systemd, cron, launchd, Task Scheduler and Herdr or Orca. Include `--registry "$STATE_ROOT/registry.json"` to render native paths. Keep KillMode=process and AbandonProcessGroup for detached workers and skip overlapping Windows runs. Review service installation, external polling and launch authority separately. For local observation run a separate process with --registry and `--listen 127.0.0.1 --port 8787` or ::1. Only GET /api/v1/state returns project keys and status.
 
 Patrol checks projects/PROJECT/briefs/next, optional inbox/incoming JSON, active waves and configured GitHub targets. Verify live custody, grant ceilings, expiry, wave-train.pause, the grant pause file and Decision Cards before recovery and launch. Unknown evidence holds. Three starts within fifteen minutes block further restarts. A live overdue runner must have unchanged progress on a second pass. Verify the exact orphan's exit even when the runner is already gone. Treat pending launches, interrupted update guards and missing receipts as reconciliation work. Never clear a guard or reservation until all owners and effects have been accounted for.
 

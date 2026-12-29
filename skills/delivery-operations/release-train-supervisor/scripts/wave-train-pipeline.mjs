@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
+import { unlinkSync, lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
@@ -9,7 +9,7 @@ import { compilePipeline, requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, verifyPrivateDirectory, parseRecordJson, publishBytes, readBytes,
   readPrivateJson, sameNode } from "./record-io.mjs";
 import { hash } from "./wave-recap-proof.mjs";
-import { syncDirectory, verifiedRecordedSettlement, verifiedClaim } from "./wave-train-lifecycle.mjs";
+import { validatedGrant, syncDirectory, verifiedRecordedSettlement, verifiedClaim } from "./wave-train-lifecycle.mjs";
 
 const limit = 262144;
 const read = file => readBytes(file, limit, { ownerOnly: true });
@@ -177,8 +177,154 @@ export function configure(directory, options, beforePublish) {
   }
 }
 
+function starterFiles() {
+  const project = "replace-project";
+  function step(id, role, prompt) {
+    const driver = role === "driver";
+    const base = { id, role, depends_on: [], timeout: 600000, readOnly: !driver };
+    if (role === "gate") return { ...base, adapter: "shell" };
+    return { ...base, adapter: driver ? "codex" : "claude",
+      model: driver ? "gpt-6.3-astra" : "claude-opus-5-6", effort: "medium", prompt };
+  }
+  const jobs = {
+    preflight: [step("readiness", "gate")],
+    implement: [step("implement", "driver", "Implement the authorized scope of {{change}} with {{inputs}}")],
+    verify_and_review: [step("verify", "gate"), step("review", "review", "Review {{candidate}} against {{inputs}}")],
+    fix: [step("fix", "driver", "Correct reviewed findings for {{change}} using {{inputs}}")],
+    integrate: [],
+    recap: [step("recap", "recap", "Report evidence for {{change}} from {{inputs}}")],
+    relay: [],
+  };
+  const pipeline = compilePipeline({ schema_version: 1, project, max_review_rounds: 2,
+    cancel_gates_on_reject: true, max_concurrent_by_stage: Object.fromEntries(Object.keys(jobs).map(key => [key, 1])),
+    stages: Object.entries(jobs).map(([name, steps]) => ({ name, steps })) });
+  const grant = validatedGrant({ schema_version: 1, project, grant_id: "replace-grant",
+    issued_at_ms: 1, expires_at_ms: 2, max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause",
+    auto_promote_loop_improvements: false });
+  const host = `// Replace these bindings only after independent host qualification.
+function hold() {
+  throw new Error("Unqualified runner host");
+}
+export default {
+  project: "replace-project",
+  vault: "REPLACE_ABSOLUTE_VAULT",
+  wiki: "REPLACE_ABSOLUTE_WIKI_CLI",
+  adapter: "REPLACE_QUALIFIED_ADAPTER",
+  grant: "REPLACE_REVIEWED_GRANT_DIGEST",
+  pipelines: [],
+  observe: hold,
+  inspect: hold,
+  empty: hold,
+  lane: hold,
+  workspace: hold,
+  candidate: hold,
+  diff: hold,
+  verifyCandidate: hold,
+  bind: hold,
+  action: hold,
+  reconcile: hold,
+};
+`;
+  return { "pipeline.json": encode(pipeline).toString(), "grant.json": encode(grant).toString(), "runner-host.mjs": host };
+}
+
+function starterCommands(root) {
+  const windows = process.platform === "win32";
+  const quote = value => "'" + value.replaceAll("'", windows ? "''" : "'\\''") + "'";
+  const directory = path.dirname(fileURLToPath(import.meta.url));
+  const node = (windows ? "& " : "") + quote(process.execPath);
+  const local = file => quote(path.join(directory, file));
+  const record = file => quote(path.join(root, file));
+  const runner = node + " " + local("wave-train-runner.mjs");
+  const records = " --records-root " + quote(root);
+  const registry = '"$STATE_ROOT' + path.sep + 'registry.json"';
+  const config = ' --global-config-root "$CONFIG_ROOT"';
+  const grantCode = "import {pathToFileURL} from 'node:url';" +
+    "const {loadGrant}=await import(pathToFileURL(process.argv[2]));" +
+    "const {grantDigest}=await import(pathToFileURL(process.argv[3]));" +
+    "console.log(grantDigest(loadGrant(process.argv[1])))";
+  const hostCode = "console.log(require('node:crypto').createHash('sha256')" +
+    ".update(require('node:fs').readFileSync(process.argv[1])).digest('hex'))";
+  return {
+    grant: node + " --input-type=module -e " + quote(grantCode) + " " + quote(root) +
+      " " + local("wave-train-runner.mjs") + " " + local("wave-train-lifecycle.mjs"),
+    host: node + " --input-type=commonjs -e " + quote(hostCode) + " " + record("runner-host.mjs"),
+    dryRun: runner + " dry-run" + records + ' --host-sha256 "$HOST_PIN"' + config + " --json",
+    status: runner + " status" + records + " --json",
+    enroll: node + " " + local("wave-train-watchdog.mjs") +
+      ' --registry ' + registry + ' --enroll --project "$PROJECT"' + records +
+      ' --vault "$VAULT" --host-sha256 "$HOST_PIN" --grant-sha256 "$GRANT_PIN"' + config,
+  };
+}
+
+function createStarters(root, files) {
+  const parent = verifyPrivateDirectory(root);
+  const verify = () => need(sameNode(parent, verifyPrivateDirectory(root)), "Records root changed");
+  const targets = Object.entries(files).map(([name, bytes]) => ({ file: path.join(root, name), bytes }));
+  for (const { file } of targets) need(!exists(file), "Starter already exists");
+  const created = [];
+  let pending;
+  try {
+    for (const { file, bytes } of targets) {
+      verify();
+      const expected = Buffer.from(bytes);
+      pending = file;
+      publishBytes(file, expected, { beforePublish: verify });
+      const identity = lstatSync(file, { bigint: true });
+      verify();
+      need(read(file).equals(expected), "Starter contents changed");
+      created.push({ file, identity, expected });
+      pending = undefined;
+    }
+    verify();
+    syncDirectory(root);
+  } catch (error) {
+    const residue = pending && exists(pending) ? [path.basename(pending)] : [];
+    for (const { file, identity, expected } of created.reverse()) {
+      try {
+        verify();
+        need(read(file).equals(expected) && sameNode(identity, lstatSync(file, { bigint: true })));
+        unlinkSync(file);
+      } catch {
+        residue.push(path.basename(file));
+      }
+    }
+    if (residue.length) throw new Error("Inspect unresolved starter files: " + residue.join(", "), { cause: error });
+    throw error;
+  }
+}
+
+function scaffold(args) {
+  const string = { type: "string" };
+  const flag = { type: "boolean" };
+  const { values, tokens } = parseArgs({ args, tokens: true, options: {
+    "records-root": string, "dry-run": flag, apply: string, json: flag,
+  } });
+  need(tokens.length === Object.keys(values).length && !(values["dry-run"] && values.apply !== undefined),
+    "Choose preview or apply with unique arguments");
+  const root = values["records-root"];
+  need(root && path.isAbsolute(root) && path.resolve(root) === root && !/[\x00-\x1f]/.test(root),
+    "Use a canonical absolute records root");
+  need(process.platform === "win32" ? !root.startsWith("\\\\") : !/^\/mnt\/[a-z](\/|$)/i.test(root),
+    "Use a native private records root");
+  const files = starterFiles();
+  const platform = process.platform;
+  const preview_sha256 = hash(encode(["scaffold", root, platform, files]));
+  if (values.apply !== undefined) {
+    need(values.apply === preview_sha256, "Conflict with scaffold preview");
+    createStarters(privateRecordsRoot(root), files);
+    return { created: Object.keys(files), preview_sha256 };
+  }
+  return { root, platform, files, preview_sha256,
+    instructions: "Replace project, grant ID, expired times and bounds under separate authority. Qualify host paths, " +
+      "adapter and callbacks. Review the grant digest, bind it and independent pipeline approvals, then hash final host bytes. " +
+      "Set PROJECT, VAULT, CONFIG_ROOT, STATE_ROOT, HOST_PIN and GRANT_PIN manually. Enrollment is a separate write.",
+    commands: starterCommands(root) };
+}
+
 async function pipelineCommand(args) {
   const command = args[0]?.startsWith("--") ? "configure" : args.shift();
+  if (command === "scaffold") return scaffold(args);
   const string = { type: "string" };
   const flag = { type: "boolean" };
   const { tokens, values } = parseArgs({ args, tokens: true, options: {
