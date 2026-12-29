@@ -51,6 +51,20 @@ async function testGitHubPages(t) {
     response.stdout = "[ ]";
     assert.deepEqual(query(), [[]]);
   });
+  await t.test("remote inventory sorts pulls and rejects duplicate numbers across pages", () => {
+    const repo = { full_name: "team/alpha", html_url: "https://github.com/team/alpha" };
+    const page = (number) => JSON.stringify([{
+      number,
+      state: "open",
+      html_url: `${repo.html_url}/pull/${number}`,
+      base: { repo, ref: "main", sha: "a".repeat(40) },
+      head: { repo, ref: `topic-${number}`, sha: "b".repeat(40) },
+    }]);
+    response.stdout = page(10) + page(2);
+    assert.deepEqual(verify().pulls.map((pull) => pull.number), [2, 10]);
+    response.stdout = page(10) + page(10);
+    assert.throws(verify, /Open pull request inventory changed/);
+  });
   await t.test("missing or invalid pages cannot verify an inventory", () => {
     for (const output of ["", " \n"]) {
       response.stdout = output;
