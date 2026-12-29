@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read paginated open PRs without `gh api --slurp` during online reconciliation and overlap checks in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.42.2 in `delivery-operations` 1.56.1 (#1200).
+
 - Bind Wave-Train approvals to host policy, optional templates and execution settings in `release-train-supervisor` 1.31.22 in `delivery-operations` 1.56.0 (#1193).
 
 - Explain Hermes Hub conflicts during default local updates. Require the vault lock for recap writes and direct WSL2 DrvFs writers to native Windows in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.42.1 in `delivery-operations` 1.55.1 (#1189).
