@@ -31,6 +31,20 @@ const inventory = readdirSync(testUrl(".")).filter(name => name.endsWith(testSuf
 const { calibration } = shardWeights;
 const { blacksmithMacos, blacksmithWindows, windowsSixShardSplitSpansMs } = calibration;
 const supervisorFiles = Object.keys(calibration.supervisorSplit.fixtureTotalsMs);
+// Calibration order, with the first five cases sharing the configuration fixture.
+const policyGroups = [
+  ["pipeline policy: configuration, templates and effort ceilings", "testPolicyConfiguration"],
+  ["pipeline policy: root precedence and legacy custody", "testPolicyRoots"],
+  ["pipeline policy: migration and composite approvals", "testPolicyMigration"],
+  ["pipeline policy: templates and future fields", "testPolicyTemplates"],
+  ["pipeline policy: pinned checks and correction", "testPolicyCorrection"],
+  ["pipeline policy: mandatory gate timeout", "testPolicyTimeout"],
+  ["pipeline policy: template review settlement", "testPolicySettlement"],
+  ["pipeline policy: claim retention on exhaustion", "testPolicyExhaustion"],
+  ["pipeline policy: triage exhaustion", "testPolicyTriage"],
+  ["pipeline policy: Windows approval replacement", "testPolicyCustody"],
+  ["pipeline policy: patrol and runner evidence", "testPolicyRecovery"],
+];
 const briefsFiles = Object.keys(calibration.briefsSplit.fixtureTotalsMs);
 const splitFiles = [...supervisorFiles, ...briefsFiles];
 const historicalWindows = inventory.filter(file =>
@@ -425,11 +439,13 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
   equal(caseMs.length, 15);
   equal(policyMs - sum(caseMs), 500);
   const policyWeights = Object.entries(fixtureDurations)
-    .filter(([name]) => name.startsWith("pipeline policy: ")).map(([, ms]) => ms);
+    .filter(([name]) => name.startsWith("pipeline policy: "));
   const normalized = [sum(caseMs.slice(0, 5)), ...caseMs.slice(5)].map(ms => Math.round(ms / rate));
-  // Charge shared setup and rounding to the longest group exactly once.
-  normalized[normalized.indexOf(max(normalized))] += Math.round(policyMs / rate) - sum(normalized);
-  deepEqual(policyWeights.sort((a, b) => a - b), normalized.sort((a, b) => a - b));
+  const residual = Math.round(policyMs / rate) - sum(normalized);
+  equal(residual, 184);
+  deepEqual(policyWeights, policyGroups.map(([title], index) => [
+    title, normalized[index] + (title === "pipeline policy: pinned checks and correction" ? residual : 0),
+  ]));
   const fixtureWorkMs = Math.round(placement.fixtureWorkMs - 7 * rate + policyMs);
   equal(fixtureWorkMs, 7_893_036);
   const supervisorWork = sum(Object.values(calibration.supervisorSplit.fixtureTotalsMs));
@@ -1024,10 +1040,33 @@ test("direct Node execution runs the policy configuration group once", () => {
 
 test("pipeline policy groups register directly with isolated config roots and restore the environment", () => {
   // Probe the group callbacks without replaying live policy work in the shard suite.
+  const shim = `export * from ${JSON.stringify(testUrl(runnerFile).href)};
+    export const fixtureTest = globalThis.captureFixture;`;
   const result = runFixtureCode(`
+    globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };
     const { default: assert } = await import("node:assert/strict");
     const { existsSync } = await import("node:fs");
     const groups = await import(${JSON.stringify(testUrl("delivery-operations-pipeline-policy.mjs").href)});
+    const { registerHooks } = await import("node:module");
+    const expected = new Map(${JSON.stringify(policyGroups)});
+    assert.deepEqual(Object.keys(groups).sort(), [...expected.values()].sort());
+    globalThis.captureFixture = (title, ...args) => {
+      if (!title.startsWith("pipeline policy: ")) return;
+      assert.ok(expected.has(title), title);
+      assert.equal(args.at(-1), groups[expected.get(title)], title);
+      expected.delete(title);
+    };
+    // Keep the runner helpers, capturing registrations without executing the suites.
+    const shim = ${JSON.stringify("data:text/javascript," + encodeURIComponent(shim))};
+    const hooks = registerHooks({
+      resolve(specifier, context, nextResolve) {
+        if (specifier === "./test-shards.mjs") return { url: shim, shortCircuit: true };
+        return nextResolve(specifier, context);
+      },
+    });
+    for (const url of ${JSON.stringify(supervisorFiles.map(file => testUrl(file).href))}) await import(url);
+    hooks.deregister();
+    assert.deepEqual([...expected.keys()], []);
     const keys = ["XDG_CONFIG_HOME", "OPENSPEC_DELIVERY_CONFIG_ROOT", "OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT"];
     const roots = new Set();
     const titles = [];
