@@ -558,6 +558,12 @@ function budgetAt(root, project, now) {
     weekly_usd: { used: usage.weekly.usd, cap: limits.weekly_usd } };
 }
 
+function matchesRealPath(file) {
+  const actual = nativePathKey(fs.realpathSync.native(file));
+  const expected = nativePathKey(file);
+  return process.platform === "win32" ? actual.toLowerCase() === expected.toLowerCase() : actual === expected;
+}
+
 // A missing leaf is conclusive only under the same accessible parent.
 // Never convert a failure during a nested operation into optional absence.
 function identity(file, directory, privateEntry, optional = false) {
@@ -565,7 +571,7 @@ function identity(file, directory, privateEntry, optional = false) {
   if (!info && optional) return null;
   requireValid(info && !info.isSymbolicLink() && (directory ? info.isDirectory() :
     info.isFile() && info.nlink === 1n) &&
-    nativePathKey(fs.realpathSync.native(file)) === nativePathKey(file) &&
+    matchesRealPath(file) &&
     sameNode(info, fs.statSync(file, { bigint: true })), "Unsafe evidence path");
   if (process.platform !== "win32") {
     requireValid((info.mode & 0o444n) !== 0n && (!directory || (info.mode & 0o111n) !== 0n),
@@ -581,7 +587,7 @@ function checkedDirectory(dir, privateEntry = false) {
   assertUnlinkedPath(dir, path, component => {
     const info = fs.lstatSync(component, { bigint: true });
     requireValid(info.isDirectory() && sameNode(info, fs.statSync(component, { bigint: true })) &&
-      nativePathKey(fs.realpathSync.native(component)) === nativePathKey(component), "Redirected directory");
+      matchesRealPath(component), "Redirected directory");
     return info;
   });
   return identity(dir, true, privateEntry);

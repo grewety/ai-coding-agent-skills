@@ -146,6 +146,22 @@ export async function testFleet(t) {
   fs.renameSync(notes, join(root, "saved-notes"));
   fs.renameSync(state, join(root, "saved-state"));
   assert.deepEqual(check(), clean);
+  // Keep the real filesystem identity while simulating Windows canonical casing.
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const native = fs.realpathSync.native;
+  put(local, note([{ ...binding, records_root_win32: directory, records_root_linux: directory }]));
+  const casing = t.mock.method(fs.realpathSync, "native", (target, ...args) =>
+    target === directory ? join(root, "Records") : native(target, ...args));
+  try {
+    Object.defineProperty(process, "platform", { value: "linux" });
+    assert.deepEqual(fields(), ["records_root"]);
+    Object.defineProperty(process, "platform", { value: "win32" });
+    assert.deepEqual(check(), clean);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    casing.mock.restore();
+    put(local, note([binding]));
+  }
   assert.deepEqual(fs.readdirSync(briefs), []);
   assert.equal(fs.existsSync(notes), false);
   assert.equal(fs.existsSync(state), false);
