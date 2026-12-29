@@ -108,9 +108,10 @@ export async function lifecycle(ctx, operation) {
     }
     if (closing) need(request.claim_id === state.claim.claim_id && request.evidence_sha256 === state.launch &&
       request.recap_sha256 === state.recap, "Close proof mismatch");
-    checkPipeline(ctx);
+    const custody = new Map();
+    checkPipeline(ctx, custody);
     const reply = await observe(ctx, request);
-    checkPipeline(ctx);
+    checkPipeline(ctx, custody);
     return { ...request, adapter: host.adapter, revoked: reply.revoked, phase_authority: reply.phase_authority,
       live_scope_verified: reply.live_scope_verified, adapter_qualified: reply.adapter_qualified,
       goal_drift: reply.goal_drift, scope_drift: reply.scope_drift, invariant_drift: reply.invariant_drift,
@@ -404,9 +405,14 @@ async function acquireLease(root, lock, ticket, host, approved, grant) {
   try {
     const reservation = path.join(root, "watchdog.pending.json");
     const pending = readPrivateJson(reservation, 1024);
+    if (ticket && pending?.strict === false && !host.global_config_root && !process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT) {
+      need(typeof pending.global_config_root === "string" && path.resolve(pending.global_config_root) === pending.global_config_root,
+        "Invalid enrolled root");
+      host.enrolledRoot = pending.global_config_root;
+    }
     need(ticket ? pending?.ticket === ticket.id && pending.host === ticket.host && pending.grant === ticket.grant &&
       (pending.global_config_root === undefined ? !host.policy_required :
-        pending.global_config_root === globalRoot(host.global_config_root)) :
+        pending.global_config_root === (host.enrolledRoot ?? globalRoot(host.global_config_root))) :
       pending === undefined, "Unverified watchdog reservation");
     const file = path.join(lock, "owner.json");
     if (exists(lock)) {
@@ -478,7 +484,7 @@ function progressWriter(lock, lease) {
 }
 
 export async function runTrain(directory, host, ticket, approved, options = {}) {
-  host = { ...host, global_config_root: options.global_config_root ?? host.global_config_root,
+  host = { ...host, enrolledRoot: undefined, global_config_root: options.global_config_root ?? host.global_config_root,
     settlePolicyHold: options.settlePolicyHold ?? host.settlePolicyHold, host_sha256: approved };
   const root = privateRecordsRoot(directory);
   const lock = path.join(root, "runner.lock");

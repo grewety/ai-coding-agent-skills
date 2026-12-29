@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -128,7 +129,7 @@ const options = ["max_review_rounds", "max_concurrent_by_stage", "max_triage_att
 function materialize(local, template, provenance) {
   const { metadata, ...graph } = structuredClone(template ?? local);
   if (metadata !== undefined) fields({ metadata }, ["metadata"]);
-  compilePipeline(graph);
+  compilePipeline(graph, new Set());
   const source = template ? "templates.json" : "pipeline.json";
   for (const name of Object.keys(graph)) provenance[name] = source;
   const ids = new Set();
@@ -174,7 +175,7 @@ function materialize(local, template, provenance) {
       });
     }
   }
-  return compilePipeline(graph);
+  return compilePipeline(graph, new Set());
 }
 
 export function resolvePipeline({ project, local, template, policy }) {
@@ -190,10 +191,10 @@ export function resolvePipeline({ project, local, template, policy }) {
   provenance.project = "runner-host.mjs";
   const mandatory = (rules.mandatory_steps ?? []).map(({ stage, ...step }) => structuredClone(step));
   if (mandatory.length) graph.stages.find(stage => stage.name === review).steps.push({ parallel: mandatory });
-  const clamp = (field, requested, maximum, rule_id = field) => {
+  const clamp = (field, requested, maximum, rule_id = field, source = "policy.json") => {
     if (maximum === undefined || requested <= maximum) return requested;
-    provenance[field] = "policy.json";
-    policy_clamped.push({ field, requested, effective: maximum, source: "policy.json", rule_id });
+    provenance[field] = source;
+    policy_clamped.push({ field, requested, effective: maximum, source, rule_id });
     return maximum;
   };
   graph.max_review_rounds = clamp("max_review_rounds", graph.max_review_rounds, rules.max_review_rounds);
@@ -212,10 +213,9 @@ export function resolvePipeline({ project, local, template, policy }) {
       if (step.id.startsWith("policy_")) for (const name of Object.keys(step)) provenance[prefix + name] = "policy.json";
       need(!rules.allowed_adapters || rules.allowed_adapters.includes(step.adapter), "Forbidden adapter");
       step.timeout = clamp(prefix + "timeout", step.timeout, rules.timeout, "timeout");
-      shortest = Math.min(shortest, step.timeout);
       if (step.role !== "gate") {
         const profile = stepEffort(step, 0, rules);
-        shortest = Math.min(shortest, profile.timeoutMs);
+        shortest = Math.min(shortest, step.timeout, profile.timeoutMs);
         if (profile.reason === "policy_clamped") {
           step.effort = profile.effort;
           provenance[prefix + "effort"] = "policy.json";
@@ -225,10 +225,10 @@ export function resolvePipeline({ project, local, template, policy }) {
       }
     }
   }
-  if (policy !== undefined) {
+  if (runtime.stall_timeout_ms !== undefined || rules.stall_timeout_ms !== undefined) {
     need(shortest > 1, "No positive stall interval");
-    runtime.stall_timeout_ms = clamp("stall_timeout_ms", runtime.stall_timeout_ms ?? 180000,
-      Math.min(shortest - 1, rules.stall_timeout_ms ?? Infinity));
+    const stall = clamp("stall_timeout_ms", runtime.stall_timeout_ms ?? 180000, rules.stall_timeout_ms);
+    runtime.stall_timeout_ms = clamp("stall_timeout_ms", stall, shortest - 1, "below_agent_timeout", "runner");
   }
   const pipeline = compilePipeline(graph, new Set(mandatory.map(step => step.id)));
   need(encode(pipeline).length <= 262144, "Oversized resolved pipeline");
@@ -238,22 +238,27 @@ export function resolvePipeline({ project, local, template, policy }) {
 export function globalRoot(explicit, env = process.env, platform = process.platform) {
   const windows = platform === "win32";
   const paths = windows ? path.win32 : path.posix;
-  const root = explicit ?? env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT ?? (windows ?
-    paths.join(env.LOCALAPPDATA || paths.join(env.USERPROFILE, "AppData", "Local"), "openspec-delivery", "config") :
+  const selected = explicit ?? (env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT || undefined);
+  const root = selected ?? (windows ?
+    paths.join(env.LOCALAPPDATA || paths.join(env.USERPROFILE || homedir(), "AppData", "Local"), "openspec-delivery", "config") :
     paths.join(env.XDG_CONFIG_HOME || paths.join(env.HOME || homedir(), ".config"), "openspec-delivery"));
-  need(typeof root === "string" && paths.isAbsolute(root) && paths.resolve(root) === root &&
-    !(windows ? root.startsWith("\\\\") : /^\/mnt\/[a-z](\/|$)/i.test(root)), "Noncanonical global config root");
+  if (selected !== undefined) {
+    need(typeof root === "string" && paths.isAbsolute(root) && paths.resolve(root) === root &&
+      !(windows ? root.startsWith("\\\\") : /^\/mnt\/[a-z](\/|$)/i.test(root)), "Noncanonical global config root");
+  }
   return root;
 }
 
-export function configuration(explicit, required = false) {
-  const root = globalRoot(explicit);
+export function configuration(explicit, required = false, enrolledRoot, verify = verifyPrivateDirectory) {
+  const override = explicit !== undefined || Boolean(process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT);
+  const root = override ? globalRoot(explicit) : enrolledRoot ?? globalRoot();
+  need(!enrolledRoot || enrolledRoot === root, "Enrolled root drift");
   const files = globalNames.filter(name => exists(path.join(root, name)));
   const active = files.length > 0 || required;
-  const strict = active || explicit !== undefined || process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT !== undefined;
-  if (strict) verifyPrivateDirectory(root);
+  const strict = active || override;
+  if (strict) verify(globalRoot(root));
   need(!required || files.includes("policy.json"), "Missing required policy");
-  return { root, active, strict, files };
+  return { root: path.resolve(root), active, strict, files };
 }
 
 export function lifecycleArguments(args, env = process.env) {
@@ -269,27 +274,30 @@ export function lifecycleArguments(args, env = process.env) {
   return args;
 }
 
-export function locations(records, host) {
+export function locations(records, host, verify = verifyPrivateDirectory) {
   const { project, policy_required = false } = host;
   need(key(project) && project !== "wiki" && typeof policy_required === "boolean", "Invalid host project");
-  const config = configuration(host.global_config_root, policy_required);
+  const config = configuration(host.global_config_root, policy_required, host.enrolledRoot, verify);
   need(!policy_required || host.pipelines?.length === 0, "Retire legacy host approvals first");
   const { root, active } = config;
   const directory = path.join(root, project);
   const preferred = path.join(directory, "pipeline.json");
   const legacy = path.join(records, "pipeline.json");
-  const custom = process.env.OPENSPEC_DELIVERY_CONFIG_ROOT;
+  const custom = process.env.OPENSPEC_DELIVERY_CONFIG_ROOT || undefined;
   const roaming = process.platform === "win32" &&
-    (process.env.APPDATA || path.join(process.env.USERPROFILE, "AppData", "Roaming"));
-  const prior = custom ?? (roaming ? path.join(roaming, "openspec-delivery", project) : directory);
-  need(path.isAbsolute(prior) && path.resolve(prior) === prior, "Invalid project config root");
+    (process.env.APPDATA || path.join(process.env.USERPROFILE || homedir(), "AppData", "Roaming"));
+  const legacyRoot = roaming ? path.join(roaming, "openspec-delivery", project) : directory;
+  const trailing = process.platform === "win32" ? /[\\/]+$/ : /\/+$/;
+  const prefix = custom && path.parse(custom).root;
+  const prior = custom ? prefix + custom.slice(prefix.length).replace(trailing, "") : legacyRoot;
+  if (active || custom) need(path.isAbsolute(prior) && path.resolve(prior) === prior, "Invalid project config root");
   const other = path.join(prior, "pipeline.json");
   const conflict = "Pipeline migration conflict";
   if (prior !== directory) need(!(custom !== undefined && active) &&
     !(exists(other) && (active || exists(preferred) || (other !== legacy && exists(legacy)))), conflict);
   if (active) {
     need(directory !== records && root !== records, conflict);
-    if (exists(directory)) verifyPrivateDirectory(directory);
+    if (exists(directory)) verify(directory);
     need(!(exists(preferred) && exists(legacy)), conflict);
   }
   const file = active && exists(preferred) ? preferred : legacy;
@@ -302,15 +310,19 @@ function templatesDocument(value) {
   return value.templates;
 }
 
-function source(config, name) {
+function source(config, name, load = read) {
   if (!config.files.includes(name)) return;
-  return read(path.join(config.root, name));
+  return load(path.join(config.root, name));
 }
 
 export function explain(records, host, replacement) {
-  const config = locations(records, host);
+  return resolveFiles(records, host, replacement);
+}
+
+function resolveFiles(records, host, replacement, load = read, verify) {
+  const config = locations(records, host, verify);
   const { root, file, active, strict } = config;
-  const bytes = replacement ?? (active ? read(file) : readBytes(file, 262144));
+  const bytes = replacement ?? (active ? load(file) : readBytes(file, 262144));
   const local = parseRecordJson(bytes);
   const fingerprints = { local: hash(bytes), host: host.host_sha256 ?? host.project };
   const common = { global_config_root: root, strict, fingerprints, active };
@@ -319,8 +331,8 @@ export function explain(records, host, replacement) {
     need(pipeline.project === host.project, "Pipeline project mismatch");
     return { ...common, pipeline, pipeline_sha256: hash(encode(pipeline)), policy_sha256: null };
   }
-  const policyBytes = source(config, "policy.json");
-  const templateBytes = source(config, "templates.json");
+  const policyBytes = source(config, "policy.json", load);
+  const templateBytes = source(config, "templates.json", load);
   const templates = templateBytes && templatesDocument(parseRecordJson(templateBytes));
   if (policyBytes) fingerprints.policy = hash(policyBytes);
   let template;
@@ -346,30 +358,108 @@ function approvals(bytes) {
   return value;
 }
 
-function liveApproval(host, pin) {
-  const store = approvals(read(path.join(pin.global_config_root, "approvals.json")));
+function liveApproval(host, pin, load = read) {
+  const store = approvals(load(path.join(pin.global_config_root, "approvals.json")));
   need(Object.hasOwn(store.projects, host.project) && store.projects[host.project].includes(pin.pipeline_sha256),
     "Unapproved pipeline or revoked approval");
 }
 
 export function startPipeline(records, host) {
+  return approvedPipeline(records, host);
+}
+
+function approvedPipeline(records, host, load, verify) {
   let result;
-  try { result = explain(records, host); }
+  try { result = resolveFiles(records, host, undefined, load, verify); }
   catch (error) {
     if (error.message === "Unexpected or missing schema field") throw new Error("Invalid pipeline without validated fallback");
     throw error;
   }
   const { pipeline, provenance, ...pin } = result;
-  if (pin.active) liveApproval(host, pin);
+  if (pin.active) liveApproval(host, pin, load);
   else need(host.pipelines.includes(pin.pipeline_sha256), "Unapproved pipeline");
   return { pipeline, pin, pin_sha256: hash(encode(pin)) };
 }
 
-export function checkPipeline({ root, folder, host, state }) {
-  if (host.host_sha256) need(hash(read(path.join(root, "runner-host.mjs"))) === host.host_sha256, "Host changed");
-  if (!state) return startPipeline(root, host);
+// One ACL inspection for the challenge. Paths travel as data, never as PowerShell source.
+const windowsCustody = String.raw`
+$ErrorActionPreference = 'Stop'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$owners = @($identity.User.Value, $identity.Owner.Value)
+$allowed = $owners + @('S-1-5-18', 'S-1-5-32-544')
+foreach ($item in (ConvertFrom-Json -InputObject $env:SUPERVISOR_CUSTODY_PATHS)) {
+  if ($item.directory) {
+    $target = [IO.DirectoryInfo]::new($item.path)
+    $parent = $target
+  } else {
+    $target = [IO.FileInfo]::new($item.path)
+    $parent = $target.Directory
+  }
+  if ($target.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected target' }
+  for (; $null -ne $parent; $parent = $parent.Parent) {
+    if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected ancestor' }
+  }
+  $acl = $target.GetAccessControl()
+  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $owners) { throw 'Unexpected owner' }
+  foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed) {
+      throw 'Unexpected principal'
+    }
+  }
+}
+`;
+
+function custodyStamp(file) {
+  const stat = lstatSync(file, { bigint: true });
+  return [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size, stat.nlink, stat.mode].join("/");
+}
+
+function windowsBatch(previous) {
+  const entries = new Map();
+  function track(file, directory) {
+    const stamp = custodyStamp(file);
+    need(!entries.has(file) || entries.get(file).stamp === stamp, "Custody changed");
+    entries.set(file, { path: file, directory, stamp });
+    return true;
+  }
+  return {
+    verify: directory => verifyPrivateDirectory(directory, file => track(file, true)),
+    read(file) {
+      track(file, false);
+      return readBytes(file, 262144);
+    },
+    finish() {
+      const paths = [...entries.values()];
+      const changed = paths.filter(item => previous?.get(item.path) !== item.stamp);
+      if (changed.length) {
+        const system = process.env.SystemRoot;
+        need(system && path.isAbsolute(system), "Windows system directory is unavailable");
+        const base = path.join(system, "System32", "WindowsPowerShell", "v1.0");
+        execFileSync(path.join(base, "powershell.exe"),
+          ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", windowsCustody], {
+            env: { ...process.env, PSModulePath: path.join(base, "Modules"),
+              SUPERVISOR_CUSTODY_PATHS: JSON.stringify(changed) },
+            timeout: 15000, stdio: "ignore", windowsHide: true,
+          });
+      }
+      for (const item of paths) need(custodyStamp(item.path) === item.stamp, "Custody changed");
+      for (const item of paths) previous?.set(item.path, item.stamp);
+    },
+  };
+}
+
+export function checkPipeline(ctx, challenge) {
+  const batch = process.platform === "win32" ? windowsBatch(challenge) : undefined;
+  const result = verifyPipeline(ctx, batch?.read, batch?.verify);
+  batch?.finish();
+  return result;
+}
+
+function verifyPipeline({ root, folder, host, state }, load = read, verify) {
+  if (host.host_sha256) need(hash(load(path.join(root, "runner-host.mjs"))) === host.host_sha256, "Host changed");
+  if (!state) return approvedPipeline(root, host, load, verify);
   const { pin } = state;
-  const config = locations(root, host);
+  const config = locations(root, host, verify);
   need(state.global_config_root === undefined || state.global_config_root === config.root, "Pinned root mismatch");
   const handover = readBytes(path.join(folder, "handover.json"), 2097152);
   need(hash(handover) === state.handover && parseRecordJson(handover).pin_sha256 === state.pin_sha256 &&
@@ -386,16 +476,16 @@ export function checkPipeline({ root, folder, host, state }) {
   need(config.active && (!pin.policy_sha256 || config.files.includes("policy.json")), "Required policy disappeared");
   need(!pin.fingerprints.template || config.files.includes("templates.json"), "Selected template store disappeared");
   // Check live custody only. Edited content cannot replace pinned execution inputs.
-  for (const name of ["policy.json", "templates.json"]) source(config, name);
-  read(config.file);
-  const bytes = read(path.join(folder, "pipeline.json"));
+  for (const name of ["policy.json", "templates.json"]) source(config, name, load);
+  load(config.file);
+  const bytes = load(path.join(folder, "pipeline.json"));
   need(hash(bytes) === state.pipeline && compositeDigest({ ...pin, pipeline: parseRecordJson(bytes) }) === pin.pipeline_sha256,
     "Composite approval mismatch");
-  liveApproval(host, pin);
+  liveApproval(host, pin, load);
 }
 
 export function executionPipeline(pipeline, pin) {
-  const locked = new Set(pin?.effectivePolicy?.mandatory_steps?.map(step => step.id));
+  const locked = pin?.active ? new Set(pin.effectivePolicy?.mandatory_steps?.map(step => step.id)) : undefined;
   const graph = compilePipeline(pipeline, locked);
   return pin?.active ? { ...graph, ...pin.runnerOptions } : graph;
 }

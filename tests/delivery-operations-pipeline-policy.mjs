@@ -32,6 +32,36 @@ export async function testPolicy(t) {
   }
   process.env.XDG_CONFIG_HOME = await dir();
 
+  await t.test("legacy IDs, digest and structured step prompts survive standalone configuration", async () => {
+    const { configure } = await load("wave-train-pipeline");
+    const graph = structuredClone(pipeline);
+    graph.stages[0].steps[0].id = "policy_legacy";
+    const directory = await dir();
+    save(path.join(directory, "pipeline.json"), graph);
+    const expected = digest(JSON.stringify(graph) + "\n");
+    const { pin } = api.startPipeline(directory, { project: "alpha", pipelines: [expected] });
+    assert.equal(pin.pipeline_sha256, expected);
+    assert.deepEqual(api.executionPipeline(graph, pin), graph);
+    assert.deepEqual(api.executionPipeline(graph), graph);
+    assert.throws(() => resolve({}, [], graph), /Reserved/);
+    const extra = { ...step("extra", "review", "claude"), prompt: "Read policy.json ".padEnd(5000, "x") };
+    const prompt = "add verify_and_review " + JSON.stringify(extra);
+    assert.deepEqual(configure(directory, { prompt }).after.stages[2].steps.at(-1), extra);
+    assert.throws(() => api.editTarget(prompt, true), /Invalid operator prompt/);
+  });
+
+  await t.test("only configured stalls and agent timeouts participate in readiness", () => {
+    assert.equal(resolve().runnerOptions.stall_timeout_ms, undefined);
+    const graph = { ...structuredClone(pipeline), stall_timeout_ms: 4000 };
+    graph.stages[0].steps[0].timeout = 1;
+    assert.equal(resolve({}, [], graph).runnerOptions.stall_timeout_ms, 4000);
+    graph.stages[1].steps[0].timeout = 3000;
+    const result = resolve({}, [], graph);
+    assert.equal(result.runnerOptions.stall_timeout_ms, 2999);
+    assert.deepEqual(result.policy_clamped, [{ field: "stall_timeout_ms", requested: 4000,
+      effective: 2999, source: "runner", rule_id: "below_agent_timeout" }]);
+  });
+
   await t.test("host identity and typed ceilings govern materialization and runtime", () => {
     const base = policy({ mandatory_steps: [gate, { ...gate, id: "policy_old" }],
       max_review_rounds: 2, max_triage_attempts: 2, allowed_adapters: ["shell"] });
@@ -45,7 +75,7 @@ export async function testPolicy(t) {
     assert.equal(result.pipeline.max_review_rounds, 1);
     assert.equal(result.pipeline.max_concurrent_by_stage.verify_and_review, 3);
     assert.equal(result.runnerOptions.max_concurrent_by_stage.verify_and_review, 1);
-    assert.equal(result.runnerOptions.stall_timeout_ms, 1999);
+    assert.equal(result.runnerOptions.stall_timeout_ms, 4999);
     assert.equal(result.runnerOptions.max_triage_attempts, 2);
     assert.equal(result.effectivePolicy.mandatory_steps.length, 1);
     assert.ok(result.policy_clamped.every(row => row.requested > row.effective && row.source && row.rule_id));
@@ -129,11 +159,12 @@ export async function testPolicy(t) {
     assert.equal(api.globalRoot(undefined, { OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT: "/b" }, "darwin"), "/b");
     assert.equal(api.globalRoot(undefined, { HOME: "/fixture/demo" }, "linux"), "/fixture/demo/.config/openspec-delivery");
     assert.equal(api.globalRoot(undefined, { XDG_CONFIG_HOME: "/config" }, "darwin"), "/config/openspec-delivery");
-    const profile = path.win32.join("C:", "fixture");
+    const profile = path.win32.join(["C", ":"].join(""), "fixture");
     const localData = path.win32.join(profile, "AppData", "Local");
     for (const input of [{ LOCALAPPDATA: localData }, { USERPROFILE: profile }]) {
       assert.equal(api.globalRoot(undefined, input, "win32"), path.win32.join(localData, "openspec-delivery", "config"));
     }
+    assert.doesNotThrow(() => api.globalRoot(undefined, {}, "win32"));
     assert.throws(() => api.globalRoot("relative"));
     assert.throws(() => api.globalRoot(path.posix.join("/", "mnt", "c", "shared"), {}, "linux"));
     const root = await dir();
@@ -147,13 +178,30 @@ export async function testPolicy(t) {
     assert.equal(api.configuration().strict, false);
     fs.mkdirSync(defaultRoot, { mode: 0o755 });
     fs.chmodSync(defaultRoot, 0o755);
-    assert.throws(() => api.configuration(defaultRoot), /private/);
+    assert.throws(() => api.configuration(defaultRoot), /owner-private directory/);
     const link = path.join(root, "alias");
     fs.symlinkSync(defaultRoot, link);
     assert.throws(() => api.configuration(link));
     const { scenario } = await runnerFixture(t);
     const { runSite, readState, site, directory } = await scenario("legacy-default");
-    process.env.OPENSPEC_DELIVERY_CONFIG_ROOT = root;
+    const previous = process.env.XDG_CONFIG_HOME;
+    const home = process.env.HOME;
+    try {
+      process.env.OPENSPEC_DELIVERY_CONFIG_ROOT = "";
+      process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT = "";
+      process.env.HOME = path.join("/", "mnt", "c", path.basename(root));
+      for (const xdg of ["", path.relative(process.cwd(), root)]) {
+        process.env.XDG_CONFIG_HOME = xdg;
+        assert.equal(api.explain(directory, site).pipeline_sha256, site.pipelines[0]);
+        assert.throws(() => api.configuration(undefined, true), /Noncanonical/);
+      }
+    } finally {
+      if (home === undefined) delete process.env.HOME;
+      else process.env.HOME = home;
+      process.env.XDG_CONFIG_HOME = previous;
+      delete process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT;
+    }
+    process.env.OPENSPEC_DELIVERY_CONFIG_ROOT = root + path.sep;
     assert.equal(api.explain(directory, site).pipeline_sha256, site.pipelines[0]);
     assert.equal((await runSite()).reason, "exhausted");
     assert.equal((await readState()).pin.strict, false);

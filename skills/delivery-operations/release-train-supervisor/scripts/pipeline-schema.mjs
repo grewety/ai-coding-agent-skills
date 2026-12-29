@@ -54,7 +54,7 @@ export function runnerOptions({ max_triage_attempts = 5, stall_timeout_ms, updat
   return { max_triage_attempts, stall_timeout_ms, update_policy };
 }
 
-export function compilePipeline(input, locked = new Set()) {
+export function compilePipeline(input, locked) {
   const value = Buffer.isBuffer(input) ? parseRecordJson(input) : structuredClone(input);
   shape(value, "schema_version project stages max_review_rounds max_concurrent_by_stage cancel_gates_on_reject",
     "integration_timeout_ms max_triage_attempts stall_timeout_ms update_policy");
@@ -82,7 +82,7 @@ export function compilePipeline(input, locked = new Set()) {
       const pending = new Set(members);
       for (const step of members) {
         validateStep(step, name);
-        if (step.id.startsWith("policy_")) {
+        if (locked != null && step.id.startsWith("policy_")) {
           requireValid(name === "verify_and_review" && locked.has(step.id) &&
             step.depends_on.every(id => locked.has(id)), "Reserved policy step");
         }

@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
-import { approve, configuration, editTarget, explain, migrate, patchConfig } from "./pipeline-resolve.mjs";
+import { approve, configuration, explain, migrate, patchConfig } from "./pipeline-resolve.mjs";
 import { parseArgs } from "node:util";
 import { compilePipeline, requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, verifyPrivateDirectory, parseRecordJson, publishBytes, readBytes,
@@ -158,7 +158,7 @@ function transact(root, { prompt, rollback, apply, confirm }, beforePublish) {
 
 export function configure(directory, options, beforePublish) {
   const root = privateRecordsRoot(directory);
-  need(editTarget(options.prompt ?? "", false) === "pipeline.json" && !configuration(options["global-config-root"]).active,
+  need(!configuration(options["global-config-root"]).active,
     "Use the bound edit command");
   if (options.apply === undefined) return transact(root, options);
   const guard = path.join(root, "runner.acquire");

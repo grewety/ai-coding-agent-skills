@@ -47,7 +47,7 @@ function validate(entries) {
     need(row && typeof row.project === "string" && waveProjectKey.test(row.project) && row.project !== "wiki" &&
       !projects.has(row.project) && !roots.has(row.root) && sha(row.host_sha256) && sha(row.grant_sha256) &&
       (row.global_config_root === undefined || (typeof row.global_config_root === "string" &&
-        globalRoot(row.global_config_root) === row.global_config_root)) &&
+        (row.explicit_root === false ? path.resolve(row.global_config_root) : globalRoot(row.global_config_root)) === row.global_config_root)) &&
       (row.explicit_root === undefined || typeof row.explicit_root === "boolean") &&
       [row.root, row.vault, ...(row.bus === undefined ? [] : [row.bus])].every(value =>
         typeof value === "string" && path.isAbsolute(value) && path.resolve(value) === value) &&
@@ -122,9 +122,10 @@ async function bind(row, reconciliation = false) {
     host.pipelines.every(sha) && host.project === row.project && host.vault === row.vault && host.watch?.bus === row.bus &&
     host.grant === row.grant_sha256, "Project binding changed");
   const global_config_root = row.explicit_root === false ? undefined : row.global_config_root;
-  const config = configuration(global_config_root, host.policy_required);
+  const enrolledRoot = row.global_config_root;
+  const config = configuration(global_config_root, host.policy_required, enrolledRoot);
   need(!row.global_config_root || row.global_config_root === config.root, "Enrolled root drift");
-  const ctx = { ...context, root: row.root, config, host: { ...host, global_config_root, host_sha256: row.host_sha256 } };
+  const ctx = { ...context, root: row.root, config, host: { ...host, global_config_root, enrolledRoot, host_sha256: row.host_sha256 } };
   checkPipeline(ctx);
   return ctx;
 }
@@ -137,8 +138,8 @@ export async function enroll(file, binding, remove = false, automatic = false) {
       need(previous && previous.root === binding.root, "Unknown enrollment");
       rows.splice(index, 1);
     } else {
-      const row = { ...binding, global_config_root: globalRoot(binding.global_config_root),
-        explicit_root: binding.global_config_root !== undefined || process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT !== undefined,
+      const row = { ...binding, global_config_root: configuration(binding.global_config_root).root,
+        explicit_root: binding.global_config_root !== undefined || Boolean(process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT),
         restarts: previous?.restarts ?? [], status: "idle" };
       validate([row]);
       if (previous) {
@@ -345,9 +346,12 @@ function eventLedger(root, grant, events) {
 
 async function projectPass(row, save, runtime) {
   const { root, project } = row;
-  const selected = runtime.global_config_root ?? process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT;
+  const envRoot = process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT || undefined;
+  const selected = runtime.global_config_root ?? envRoot;
+  need(!envRoot || selected === envRoot, "Patrol root drift");
   need(!selected || !row.global_config_root || globalRoot(selected) === row.global_config_root, "Patrol root drift");
-  const ctx = await bind({ ...row, global_config_root: row.global_config_root ?? selected }, true);
+  const ctx = await bind({ ...row, global_config_root: row.global_config_root ?? selected,
+    explicit_root: selected !== undefined ? true : row.explicit_root }, true);
   need(!ctx.state?.policyHold, "Operator settlement required");
   const terminal = ctx.exhausted || ctx.stopped;
   const lock = path.join(root, "runner.lock");
@@ -418,7 +422,7 @@ async function projectPass(row, save, runtime) {
     row.restarts.push(Date.now());
     row.status = "held";
     save();
-    put(pending, { ticket, global_config_root: ctx.config.root, host: row.host_sha256, grant: row.grant_sha256, wave: ctx.wave,
+    put(pending, { ticket, global_config_root: ctx.config.root, strict: ctx.config.strict, host: row.host_sha256, grant: row.grant_sha256, wave: ctx.wave,
       events: hash(JSON.stringify(events)), bus: Boolean(bus) });
     return "ready";
   });
