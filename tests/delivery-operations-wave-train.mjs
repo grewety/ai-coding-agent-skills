@@ -2434,6 +2434,27 @@ export function testPreclaimRecovery() {
       assert.deepEqual(seen, [0, 52, 104, 156, 208, 260, 260, 260]);
       assert.equal((await readState()).children[0].lastAckSeq, 261);
     });
+    await t.test("live drain advances past 60 seconds and stops at the 300-second overall cap", async t => {
+      const { site, runSite, readState, directory } = await tracked("drain-cap", "codex-direct");
+      const realNow = performance.now;
+      let offset = 0;
+      t.after(() => { performance.now = realNow; });
+      performance.now = () => realNow.call(performance) + offset;
+      let polls = 0;
+      site.watch.childEvents = (id, after) => {
+        polls++;
+        if (polls === 1) offset += 50_000;
+        else if (polls === 2) offset += 50_000;
+        else if (polls >= 3) offset += 205_000;
+        return [{ ...id, seq: after + 1, type: "progress", terminalState: null }];
+      };
+      await assert.rejects(runSite(), /custody/);
+      assert.equal(polls, 3);
+      const state = await readState();
+      assert.equal(state.children[0].lastAckSeq, 2);
+      assert.equal(state.children[0].terminalState, null);
+      assert.ok(runnerOwner(directory).child);
+    });
     const { directory, folder, site, runSite } = await scenario("preclaim");
     site.faultPoint = (_, name) => { if (name === "initial-state") throw new Error("Initial crash"); };
     await assert.rejects(runSite(), /Initial crash/);
