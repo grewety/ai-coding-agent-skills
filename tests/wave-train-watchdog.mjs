@@ -88,7 +88,7 @@ test("scaffold refuses collisions and unsafe custody without loading host code",
     assert.throws(() => scaffold(root, ...apply), /exists/);
     assert.deepEqual(readdirSync(root), ["runner-host.mjs"]);
     chmodSync(root, 0o755);
-    assert.throws(() => scaffold(root, ...apply), /private/);
+    assert.throws(() => scaffold(root, ...apply), /owner-private directory/);
   }
 });
 
