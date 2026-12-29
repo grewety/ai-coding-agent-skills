@@ -149,13 +149,39 @@ export function createOverlapCheck(root, project, { wave = false, online = false
   };
 }
 
+function decodePages(stdout) {
+  const pages = [];
+  let start, depth = 0, quoted = false;
+  for (let i = 0; i < stdout.length; i++) {
+    const char = stdout[i];
+    if (!depth) {
+      if (" \t\r\n".includes(char)) continue;
+      if (char !== "[") throw new SyntaxError("Expected a GitHub page array");
+      start = i;
+    }
+    if (quoted && char === "\\") i++;
+    else if (char === '"') quoted = !quoted;
+    else if (!quoted && char === "[") depth++;
+    else if (!quoted && char === "]" && --depth === 0) {
+      pages.push(JSON.parse(stdout.slice(start, i + 1)));
+    }
+  }
+  if (depth) throw new SyntaxError("Incomplete GitHub page");
+  // A lone [] is one empty page. Only unwrap a nonempty collection of pages.
+  if (pages.length === 1 && pages[0].some(Array.isArray)) {
+    if (!pages[0].every(Array.isArray)) throw new SyntaxError("Invalid GitHub page collection");
+    return pages[0];
+  }
+  return pages;
+}
+
 export function requestGitHub(host, endpoint, paginate) {
   const command = spawnSync("gh", ["api", "--hostname", host, "--method", "GET",
-    ...(paginate ? ["--paginate", "--slurp"] : []), endpoint], {
+    ...(paginate ? ["--paginate"] : []), endpoint], {
     encoding: "utf8", timeout: 45_000, maxBuffer: 32 * 1024 * 1024,
   });
   if (command.error || command.status !== 0) throw new Error(`GitHub query unavailable for ${endpoint}`, { cause: command.error });
-  return JSON.parse(command.stdout);
+  return paginate ? decodePages(command.stdout) : JSON.parse(command.stdout);
 }
 
 export function verifyProjectClaims(host, repository, profile, active, api) {

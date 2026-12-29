@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.56.0, wiki sync
-  is 1.42.1, and Supervisor is 1.31.22. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.56.1, wiki sync
+  is 1.42.2, and Supervisor is 1.31.22. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -305,6 +305,9 @@ the shared view of active work. `--online` verifies declared GitHub issues
 and PRs and reports unlinked open PRs on claimed branches. The branch claim
 uses the target repository by default and can specify `head_repository`
 and `head_branch` for a fork or a custom branch.
+Online reconciliation and overlap checks read open PRs with `gh api --paginate`
+without requiring `--slurp` for that query. An empty array confirms no open PRs.
+Missing or malformed output leaves verification incomplete.
 
 For remote scope preflight, run `node scripts/wiki.mjs overlap-check --project <project> <id> --online`.
 It checks open PRs against commit-pinned diffs, including both names of a

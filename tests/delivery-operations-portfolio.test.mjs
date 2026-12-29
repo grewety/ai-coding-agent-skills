@@ -1,5 +1,7 @@
 import { testFleet } from "./wiki-fleet-status.mjs";
 import { fixtureTest } from "./test-shards.mjs";
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { mkdir, readdir, rm } from "node:fs/promises";
@@ -14,7 +16,75 @@ const scheduled = (plan) => plan.recommendation.briefs.map(({ changeId }) => cha
 const excludedBy = (plan, project, type) => plan.excluded.some(({ brief, blockers }) =>
   brief.project === project && blockers.some((blocker) => blocker.type === type));
 
+async function testGitHubPages(t) {
+  const { requestGitHub, verifyRemoteClaims } = await loadWiki("wiki-overlap");
+  const endpoint = "repos/team/alpha/pulls?state=open&per_page=100";
+  const query = (paginate = true) => requestGitHub("github.com", endpoint, paginate);
+  const verify = () => verifyRemoteClaims("github.com", "team/alpha", []);
+  let response = { status: 0, stdout: "[]" };
+  const gh = t.mock.method(childProcess, "spawnSync", () => response);
+  syncBuiltinESMExports();
+  t.after(() => {
+    gh.mock.restore();
+    syncBuiltinESMExports();
+  });
+
+  await t.test("only paginated requests collect pages", () => {
+    const args = ["api", "--hostname", "github.com", "--method", "GET"];
+    assert.deepEqual(verify().pulls, []);
+    assert.deepEqual(gh.mock.calls.at(-1).arguments.slice(0, 2), ["gh", [...args, "--paginate", endpoint]]);
+    response.stdout = '{"number":1}';
+    assert.deepEqual(query(false), { number: 1 });
+    assert.deepEqual(gh.mock.calls.at(-1).arguments.slice(0, 2), ["gh", [...args, endpoint]]);
+  });
+  await t.test("single, concatenated and wrapped pages preserve nested data and order", () => {
+    const first = [{ title: '][ \\" ] [', labels: [{ name: "end\\" }] }];
+    const second = [{ number: 2 }];
+    response.stdout = JSON.stringify(first);
+    assert.deepEqual(query(), [first]);
+    for (const gap of ["", " \r\n\t"]) {
+      response.stdout = JSON.stringify(first) + gap + JSON.stringify(second);
+      assert.deepEqual(query(), [first, second]);
+    }
+    response.stdout = JSON.stringify([first, second]);
+    assert.deepEqual(query(), [first, second]);
+    response.stdout = "[ ]";
+    assert.deepEqual(query(), [[]]);
+  });
+  await t.test("remote inventory sorts pulls and rejects duplicate numbers across pages", () => {
+    const repo = { full_name: "team/alpha", html_url: "https://github.com/team/alpha" };
+    const page = (number) => JSON.stringify([{
+      number,
+      state: "open",
+      html_url: `${repo.html_url}/pull/${number}`,
+      base: { repo, ref: "main", sha: "a".repeat(40) },
+      head: { repo, ref: `topic-${number}`, sha: "b".repeat(40) },
+    }]);
+    response.stdout = page(10) + page(2);
+    assert.deepEqual(verify().pulls.map((pull) => pull.number), [2, 10]);
+    response.stdout = page(10) + page(10);
+    assert.throws(verify, /Open pull request inventory changed/);
+  });
+  await t.test("missing or invalid pages cannot verify an inventory", () => {
+    for (const output of ["", " \n"]) {
+      response.stdout = output;
+      assert.deepEqual(query(), []);
+      assert.throws(verify, /Open pull request pagination incomplete/);
+    }
+    for (const output of ["{}", "[]{}", "[[],{}]", "[,]", "[] [", '[]["unterminated]', "[] trailing"]) {
+      response.stdout = output;
+      assert.throws(query, SyntaxError, output);
+      assert.throws(verify, SyntaxError, output);
+    }
+    for (const failure of [{ status: 1 }, { status: 0, error: new Error("spawn failed") }]) {
+      response = { ...failure, stdout: "[]" };
+      assert.throws(verify, /GitHub query unavailable/);
+    }
+  });
+}
+
 fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligible work", async (t) => {
+  await t.test("GitHub pull inventory pagination", testGitHubPages);
   await t.test("read-only fleet and grant-aligned rotation", testFleet);
   const { put, records, vault, primary, repositories, portfolio, budget, outcome } = await portfolioFixture(t);
   const local = await read(primary, privateNote);
@@ -25,7 +95,7 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   assert.doesNotThrow(() => reconcile(vault));
   assert.doesNotThrow(() => wavePlan(vault, { project: "alpha" }));
   const { inspectVaultBaseline } = await loadWiki("scaffold");
-  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.42.1");
+  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.42.2");
   const args = ["--all-projects"];
   const { heartbeat } = await loadWiki("wiki-heartbeat");
   const at = "2026-01-12T12:00:00Z";
