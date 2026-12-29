@@ -21,7 +21,7 @@ Supervisor and wiki run independently in `delivery-operations`. The adopter cont
 
 ## Supervisor dispatch and closeout
 
-- Supervisor owns [private runner scaffolding, timer previews, watchdog enrollment, recovery, host policy, templates and pipeline approvals](release-train-supervisor/references/wave-train.md#private-patrol). Preserve verified custody, stop precedence and exclusive publication.
+- Supervisor owns [watchdog enrollment, recovery, host policy, templates and pipeline approvals](release-train-supervisor/references/wave-train.md#private-patrol). Preserve verified custody, stop precedence and exclusive publication.
 
 `release-train-supervisor` owns [portable dispatch](release-train-supervisor/references/dispatch.md), verified direct interactive Driver launch, Core space inheritance, one-shot monitoring and private handover CLI and schema.
 
