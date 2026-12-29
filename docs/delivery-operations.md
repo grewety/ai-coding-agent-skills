@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.55.1, wiki sync
-  is 1.42.1, and Supervisor is 1.31.21. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.56.0, wiki sync
+  is 1.42.1, and Supervisor is 1.31.22. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1313,7 +1313,9 @@ never authorizes dispatch, rotation or recovery.
 
 ## Bounded project pipelines
 
-The optional [Wave-Train runner](../skills/delivery-operations/release-train-supervisor/references/handover.md#project-pipeline-runner) uses one private project pipeline and a separately qualified host. Start with read-only dry-run and status. Reconcile any pending effect before resuming. A pipeline cannot supply grants, waive required gates or select a global template. Signed settlement follows the retrospective and relay disposition. Only an eligible fresh recommendation can start another wave.
+Follow [host policy and templates](../skills/delivery-operations/release-train-supervisor/references/handover.md#host-policy-and-templates) before adoption. Bind the private global root at enrollment. Verify live composite approval separately from file edits.
+
+The optional [Wave-Train runner](../skills/delivery-operations/release-train-supervisor/references/handover.md#project-pipeline-runner) uses one private project pipeline and a separately qualified host. Start with read-only dry-run and status. Reconcile any pending effect before resuming. A pipeline cannot supply grants, waive required gates or activate a template implicitly. Signed settlement follows the retrospective and relay disposition. Only an eligible fresh recommendation can start another wave.
 
 If Windows taskkill fails, the Supervisor probes the child PID with signal zero. Only `ESRCH` preserves the original failure. A live child or inconclusive probe triggers a direct kill attempt and reports `Unconfirmed process tree cancellation`. Child exit alone does not establish descendant cleanup.
 

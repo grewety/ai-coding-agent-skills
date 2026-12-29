@@ -2,6 +2,8 @@
 import { lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline/promises";
+import { approve, configuration, editTarget, explain, migrate, patchConfig } from "./pipeline-resolve.mjs";
 import { parseArgs } from "node:util";
 import { compilePipeline, requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, verifyPrivateDirectory, parseRecordJson, publishBytes, readBytes,
@@ -156,6 +158,8 @@ function transact(root, { prompt, rollback, apply, confirm }, beforePublish) {
 
 export function configure(directory, options, beforePublish) {
   const root = privateRecordsRoot(directory);
+  need(editTarget(options.prompt ?? "", false) === "pipeline.json" && !configuration(options["global-config-root"]).active,
+    "Use the bound edit command");
   if (options.apply === undefined) return transact(root, options);
   const guard = path.join(root, "runner.acquire");
   need(!exists(guard), "Conflict with runner acquisition");
@@ -173,15 +177,52 @@ export function configure(directory, options, beforePublish) {
   }
 }
 
+async function pipelineCommand(args) {
+  const command = args[0]?.startsWith("--") ? "configure" : args.shift();
+  const string = { type: "string" };
+  const flag = { type: "boolean" };
+  const { tokens, values } = parseArgs({ args, tokens: true, options: {
+    "records-root": string, prompt: string, rollback: string, apply: string,
+    confirm: flag, json: flag, "global-config-root": string, "host-sha256": string,
+    select: { ...string, multiple: true }, revoke: flag, patch: string,
+  } });
+  need(tokens.every(token => token.name === "select" ||
+    tokens.filter(other => other.name === token.name).length === 1), unsupported);
+  const root = privateRecordsRoot(values["records-root"]);
+  if (command === "configure") return configure(root, values);
+  const { verifiedHost } = await import("./wave-train-runner.mjs");
+  const host_sha256 = values["host-sha256"];
+  const host = { ...await verifiedHost(root, host_sha256), host_sha256, global_config_root: values["global-config-root"] };
+  const { apply, rollback } = values;
+  if (command === "explain") return explain(root, host);
+  if (command === "approve") return approve(root, host, { selections: values.select, revoke: values.revoke, apply });
+  if (command === "migrate") {
+    if (!apply) return migrate(root, host, apply, idle);
+    const guard = path.join(root, "runner.acquire");
+    mkdirSync(guard, { mode: 0o700 });
+    try { return migrate(root, host, apply, idle); }
+    finally { rmdirSync(guard); }
+  }
+  need(command === "edit" && process.stdin.isTTY && process.stderr.isTTY && values.prompt === undefined,
+    "Use an interactive operator terminal for edit");
+  const terminal = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    const prompt = await terminal.question("Describe the edit and name the intended configuration file: ");
+    const patch = values.patch === undefined ? undefined : parseRecordJson(Buffer.from(values.patch));
+    const request = { prompt, interactive: true, patch, rollback, apply };
+    if (!apply) return patchConfig(root, host, request);
+    const guard = path.join(root, "runner.acquire");
+    mkdirSync(guard, { mode: 0o700 });
+    try {
+      idle(root);
+      return patchConfig(root, host, request, () => idle(root));
+    } finally { rmdirSync(guard); }
+  } finally { terminal.close(); }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const string = { type: "string" };
-    const { tokens, values } = parseArgs({ tokens: true, options: {
-      "records-root": string, prompt: string, rollback: string, apply: string,
-      confirm: { type: "boolean" }, json: { type: "boolean" },
-    } });
-    need(tokens.length === Object.keys(values).length, unsupported);
-    console.log(JSON.stringify(configure(values["records-root"], values)));
+    console.log(JSON.stringify(await pipelineCommand(process.argv.slice(2))));
   } catch (error) {
     console.error(JSON.stringify({ patch: null, reason: error.message }));
     process.exitCode = 1;

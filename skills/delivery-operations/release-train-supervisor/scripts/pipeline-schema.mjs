@@ -5,7 +5,7 @@ export function requireValid(condition, reason = "Invalid pipeline") {
   if (!condition) throw new Error(reason);
 }
 
-const stages = ["preflight", "implement", "verify_and_review", "fix", "integrate", "recap", "relay"];
+export const stages = ["preflight", "implement", "verify_and_review", "fix", "integrate", "recap", "relay"];
 const roles = {
   preflight: ["gate"], implement: ["driver"], verify_and_review: ["gate", "review"],
   fix: ["driver"], integrate: [], recap: ["recap"], relay: [],
@@ -22,7 +22,7 @@ function shape(value, required, optional = "") {
   "Unexpected or missing schema field");
 }
 
-function validateStep(step, stage) {
+export function validateStep(step, stage) {
   shape(step, "id role adapter timeout readOnly depends_on", "prompt model effort cwd hooks");
   requireValid(label(step.id) && roles[stage].includes(step.role) && bound(step.timeout, 7200000) &&
     step.readOnly === (step.role !== "driver") && array(step.depends_on) && step.depends_on.every(label) &&
@@ -54,7 +54,7 @@ export function runnerOptions({ max_triage_attempts = 5, stall_timeout_ms, updat
   return { max_triage_attempts, stall_timeout_ms, update_policy };
 }
 
-export function compilePipeline(input) {
+export function compilePipeline(input, locked = new Set()) {
   const value = Buffer.isBuffer(input) ? parseRecordJson(input) : structuredClone(input);
   shape(value, "schema_version project stages max_review_rounds max_concurrent_by_stage cancel_gates_on_reject",
     "integration_timeout_ms max_triage_attempts stall_timeout_ms update_policy");
@@ -80,7 +80,13 @@ export function compilePipeline(input) {
       const members = group ? entry.parallel : [entry];
       requireValid(array(members) && members.length);
       const pending = new Set(members);
-      for (const step of members) validateStep(step, name);
+      for (const step of members) {
+        validateStep(step, name);
+        if (step.id.startsWith("policy_")) {
+          requireValid(name === "verify_and_review" && locked.has(step.id) &&
+            step.depends_on.every(id => locked.has(id)), "Reserved policy step");
+        }
+      }
       while (pending.size) {
         const ready = [...pending].find(step => step.depends_on.every(id => seen.has(id)));
         requireValid(ready && !seen.has(ready.id), "Duplicate, cyclic or unresolved step");

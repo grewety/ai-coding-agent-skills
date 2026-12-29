@@ -3,7 +3,7 @@ import path from "node:path";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
-import { decisionCard, eligibleStage, enterTriage, failureDetails, logEvent, recover, stepEffectName } from "./triage-recovery.mjs";
+import { policyHold, secondOpinion, decisionCard, eligibleStage, enterTriage, failureDetails, logEvent, recover, stepEffectName } from "./triage-recovery.mjs";
 import { stepEffort } from "./effort-profiles.mjs";
 import { adapter, boundedTurn, custodyFailure, withProgress, hostTurn, authorityFailure, interruptedWrite,
   checkDiff, execute, internalEnvironment, scrub } from "./agent-adapters.mjs";
@@ -22,6 +22,10 @@ const sha = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
 async function command(ctx, file, args, timeout = 120000) {
   const options = { cwd: ctx.host.vault, timeout, signal: ctx.signal, env: internalEnvironment(ctx.root) };
+  const pinned = ctx.state?.global_config_root ?? ctx.host.global_config_root;
+  if (pinned && (ctx.state?.pin?.strict || ctx.host.global_config_root)) {
+    options.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT = pinned;
+  }
   const name = file === ctx.host.wiki ? args[0] : path.basename(file);
   return withProgress(ctx, "command:" + name, timeout, async () => {
     if (ctx.host.command) return ctx.host.command(file, args, options);
@@ -132,7 +136,8 @@ function promptFor(step, state, inputs, repair) {
 // Never retain malformed model text. A repair receives the original trusted
 // instructions and evidence again, without any opaque previous response.
 function stepReceipt(step, result) {
-  if (result?.ok !== true || result.exitCode !== 0 || typeof result.output !== "string" ||
+  if (result?.timedOut || result?.timeout === true || result?.canceled || result?.skipped ||
+      result?.ok !== true || result.exitCode !== 0 || typeof result.output !== "string" ||
       Buffer.byteLength(result.output) >= 262144) {
     const rejection = step.role === "review" && (result?.rejection === true ||
       [result?.output, result?.stdout].some(text => typeof text === "string" && text.includes("REQUEST_CHANGES")));
@@ -152,7 +157,7 @@ async function runStep(ctx, original, inputs, signal) {
   const retry = state.retries?.[key];
   const name = stepEffectName(state, original.id);
   const correction = ["FIX", "VERIFY_AND_REVIEW"].includes(state.stage) ? state.round - 1 : 0;
-  const profile = original.role === "gate" ? null : stepEffort(original, correction + (retry?.count ?? 0));
+  const profile = original.role === "gate" ? null : stepEffort(original, correction + (retry?.count ?? 0), ctx.policy);
   if (profile) profile.timeoutMs = Math.min(original.timeout, profile.timeoutMs);
   const step = profile ? { ...original, effort: profile.effort, timeout: profile.timeoutMs } : original;
   if (profile && !state.efforts?.[name]) {
@@ -160,6 +165,7 @@ async function runStep(ctx, original, inputs, signal) {
     if (profile.reason === "initial") ctx.save({ efforts });
     else logEvent(ctx, { step: name, ...profile }, { efforts });
   }
+  await secondOpinion(ctx, name, profile);
   const base = state.workspace ?? host.vault;
   const cwd = step.cwd ? assertContainedPath(base, step.cwd) : base;
   const checkWorkspace = async () => {
@@ -346,9 +352,14 @@ async function stage(ctx, name, inputs = {}) {
   return { rejected, results };
 }
 
+function exhausted(ctx) {
+  if (ctx.policyEnabled) policyHold(ctx, "Review rounds exhausted");
+  throw new TerminalFailure("Review rounds exhausted");
+}
+
 function reject(ctx, findings) {
   const { state, pipeline } = ctx;
-  if (state.round >= pipeline.max_review_rounds) throw new TerminalFailure("Review rounds exhausted");
+  if (state.round >= pipeline.max_review_rounds) exhausted(ctx);
   ctx.save({ stage: "FIX", findings, round: state.round + 1 });
 }
 
@@ -432,6 +443,11 @@ async function integrate(ctx) {
     need(await candidate(ctx, state.head) === true, "Unreviewed head");
   }
   need(state.reviewed === state.head, "Unreviewed head");
+  for (const step of ctx.policy?.mandatory_steps ?? []) {
+    const output = state.outputs?.[step.id];
+    need(state.reviewRound === state.round && (step.role === "gate" ? output?.passed === true :
+      output?.verdict === "APPROVE"), "Missing final mandatory check");
+  }
   const published = checkpoint ? checkpoint.published : await ctx.action(prefix + "-driver-pr", { external });
   need(published.head === state.head && published.submitted === true &&
     typeof published.repository === "string" &&
@@ -444,7 +460,7 @@ async function integrate(ctx) {
   need(snapshot.head === state.head && snapshot.repository === published.repository &&
     snapshot.pr === published.number, "Integration checkpoint drift");
   if (["AIKIDO_THREAD", "REAL_CI_FAILURE"].includes(snapshot.state) || snapshot.mergeStateStatus === "DIRTY") {
-    if (state.round >= ctx.pipeline.max_review_rounds) throw new TerminalFailure("Review rounds exhausted");
+    if (state.round >= ctx.pipeline.max_review_rounds) exhausted(ctx);
     if (external && (await host.lane(state.change, "contributed"))?.lane === "contributed") {
       await move(ctx, "now", prefix + "-resume");
     }

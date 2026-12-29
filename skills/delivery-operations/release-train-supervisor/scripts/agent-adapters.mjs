@@ -88,7 +88,7 @@ export function scrub(value) {
       part.replace(file, "[path]").replace(posix, "$1[path]").replace(drive, "[path]")).join("");
 }
 
-const locations = /^(APPDATA|LOCALAPPDATA|XDG_CONFIG_HOME|OPENSPEC_DELIVERY_CONFIG_ROOT|GH_CONFIG_DIR)$/i;
+const locations = /^(APPDATA|LOCALAPPDATA|XDG_CONFIG_HOME|OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT|OPENSPEC_DELIVERY_CONFIG_ROOT|GH_CONFIG_DIR)$/i;
 export function internalEnvironment(root) {
   const values = Object.entries(process.env).filter(([key]) => locations.test(key));
   return { ...Object.fromEntries(values), RECORDS_ROOT: root };

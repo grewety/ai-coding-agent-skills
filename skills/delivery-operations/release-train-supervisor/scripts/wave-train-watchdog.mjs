@@ -16,7 +16,8 @@ import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 import { boundedTurn, hostTurn, withProgress, groupAbsent, processIdentity, processStartMs, uuidPattern, cancelWindowsTree } from "./agent-adapters.mjs";
-import { childWaves, recoveryOwner, createLease, reconcileChildren, loadGrant, locate, observe, put, readPipeline, verifiedHost } from "./wave-train-runner.mjs";
+import { childWaves, recoveryOwner, createLease, reconcileChildren, loadGrant, locate, observe, put, verifiedHost } from "./wave-train-runner.mjs";
+import { checkPipeline, configuration, globalRoot } from "./pipeline-resolve.mjs";
 import { watchIssue, watchPull } from "./pr-watch-snapshot.mjs";
 
 const bounded = action => boundedTurn(AbortSignal.timeout(10000), action);
@@ -45,13 +46,16 @@ function validate(entries) {
   for (const row of entries) {
     need(row && typeof row.project === "string" && waveProjectKey.test(row.project) && row.project !== "wiki" &&
       !projects.has(row.project) && !roots.has(row.root) && sha(row.host_sha256) && sha(row.grant_sha256) &&
+      (row.global_config_root === undefined || (typeof row.global_config_root === "string" &&
+        globalRoot(row.global_config_root) === row.global_config_root)) &&
+      (row.explicit_root === undefined || typeof row.explicit_root === "boolean") &&
       [row.root, row.vault, ...(row.bus === undefined ? [] : [row.bus])].every(value =>
         typeof value === "string" && path.isAbsolute(value) && path.resolve(value) === value) &&
       statuses.includes(row.status) && Array.isArray(row.restarts) && row.restarts.length <= 3 &&
       row.restarts.every(time => Number.isSafeInteger(time) && time > 0) &&
       (row.suspect === undefined || sha(row.suspect)) &&
       Object.keys(row).every(key => ["project", "root", "vault", "bus", "host_sha256", "grant_sha256",
-        "status", "restarts", "suspect"].includes(key)), "Invalid enrollment");
+        "status", "restarts", "suspect", "global_config_root", "explicit_root"].includes(key)), "Invalid enrollment");
     projects.add(row.project);
     roots.add(row.root);
   }
@@ -117,9 +121,12 @@ async function bind(row, reconciliation = false) {
   need(["herdr", "orca", "antigravity"].includes(host.adapter) && Array.isArray(host.pipelines) &&
     host.pipelines.every(sha) && host.project === row.project && host.vault === row.vault && host.watch?.bus === row.bus &&
     host.grant === row.grant_sha256, "Project binding changed");
-  readPipeline(row.root, row.project, host.pipelines);
-  if (context.state) need(host.pipelines.includes(context.state.pipeline), "Revoked pipeline");
-  return { ...context, root: row.root, host };
+  const global_config_root = row.explicit_root === false ? undefined : row.global_config_root;
+  const config = configuration(global_config_root, host.policy_required);
+  need(!row.global_config_root || row.global_config_root === config.root, "Enrolled root drift");
+  const ctx = { ...context, root: row.root, config, host: { ...host, global_config_root, host_sha256: row.host_sha256 } };
+  checkPipeline(ctx);
+  return ctx;
 }
 
 export async function enroll(file, binding, remove = false, automatic = false) {
@@ -130,11 +137,14 @@ export async function enroll(file, binding, remove = false, automatic = false) {
       need(previous && previous.root === binding.root, "Unknown enrollment");
       rows.splice(index, 1);
     } else {
-      const row = { ...binding, restarts: previous?.restarts ?? [], status: "idle" };
+      const row = { ...binding, global_config_root: globalRoot(binding.global_config_root),
+        explicit_root: binding.global_config_root !== undefined || process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT !== undefined,
+        restarts: previous?.restarts ?? [], status: "idle" };
       validate([row]);
       if (previous) {
         need(previous.root === row.root && previous.vault === row.vault && previous.bus === row.bus &&
-          (!automatic || (previous.host_sha256 === row.host_sha256 && previous.grant_sha256 === row.grant_sha256)),
+          (!automatic || (previous.host_sha256 === row.host_sha256 && previous.grant_sha256 === row.grant_sha256 &&
+            (previous.global_config_root ?? globalRoot()) === row.global_config_root)),
         "Explicit re-enrollment required");
         if (automatic && exists(path.join(row.root, "runner.lock"))) {
           await bind(previous, true);
@@ -209,7 +219,7 @@ async function permit(row, ctx, operation) {
   const fresh = controls(row, operation === "watchdog-recover");
   need(fresh.stopped === ctx.stopped && fresh.exhausted === ctx.exhausted && fresh.wave === ctx.wave &&
     fresh.state?.generation === ctx.state?.generation && reply.evidence_verified === true, "Stale patrol evidence");
-  readPipeline(row.root, row.project, ctx.host.pipelines);
+  checkPipeline({ ...ctx, ...fresh });
 }
 
 function live(identity, inspect) {
@@ -335,7 +345,10 @@ function eventLedger(root, grant, events) {
 
 async function projectPass(row, save, runtime) {
   const { root, project } = row;
-  const ctx = await bind(row, true);
+  const selected = runtime.global_config_root ?? process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT;
+  need(!selected || !row.global_config_root || globalRoot(selected) === row.global_config_root, "Patrol root drift");
+  const ctx = await bind({ ...row, global_config_root: row.global_config_root ?? selected }, true);
+  need(!ctx.state?.policyHold, "Operator settlement required");
   const terminal = ctx.exhausted || ctx.stopped;
   const lock = path.join(root, "runner.lock");
   const pending = path.join(root, "watchdog.pending.json");
@@ -405,13 +418,14 @@ async function projectPass(row, save, runtime) {
     row.restarts.push(Date.now());
     row.status = "held";
     save();
-    put(pending, { ticket, host: row.host_sha256, grant: row.grant_sha256, wave: ctx.wave,
+    put(pending, { ticket, global_config_root: ctx.config.root, host: row.host_sha256, grant: row.grant_sha256, wave: ctx.wave,
       events: hash(JSON.stringify(events)), bus: Boolean(bus) });
     return "ready";
   });
   if (result !== "ready") return result;
   controls(row);
   await (runtime.launch ?? launch)([runner, "resume", "--records-root", root, "--host-sha256", row.host_sha256,
+    ...(ctx.config.strict ? ["--global-config-root", ctx.config.root] : []),
     "--grant-sha256", row.grant_sha256, "--ticket", ticket, "--json"], root);
   return "started";
 }
@@ -421,7 +435,7 @@ async function projectPass(row, save, runtime) {
 export async function reconcileEvents(ctx, ticket) {
   const { host, grant, root } = ctx;
   assertDecisionAllowsWave(root, grant.project, Date.now(), ctx.state?.change);
-  readPipeline(root, grant.project, host.pipelines);
+  checkPipeline(ctx);
   need(!ctx.stopped && !ctx.exhausted && grantDigest(grant) === ticket.grant &&
     hash(readBytes(path.join(root, "runner-host.mjs"), 262144, { ownerOnly: true })) === ticket.host,
   "Patrol authority changed");
@@ -437,6 +451,7 @@ export async function reconcileEvents(ctx, ticket) {
       nonce: randomUUID(), wave: ctx.wave, grant_sha256: ticket.grant, event_sha256: hash(JSON.stringify(event)) };
     const reply = await withProgress(ctx, "watch:observe", 4400, () => observe(ctx, request));
     assertDecisionAllowsWave(root, grant.project, Date.now(), ctx.state?.change);
+    checkPipeline(ctx);
     need(reply.wiki_write_authority === true && reply.evidence_verified === true &&
       await hostTurn(ctx, "watch:lifecycle", signal => host.watch.lifecycle(event, request, signal)) === true,
     "Unverified lifecycle");
@@ -583,7 +598,7 @@ export async function watchdog(args) {
   const string = { type: "string" };
   const flag = { type: "boolean" };
   const { values, tokens } = parseArgs({ args, tokens: true, options: {
-    registry: string, enroll: flag, unenroll: flag, once: flag, json: flag, "install-service": flag,
+    "global-config-root": string, registry: string, enroll: flag, unenroll: flag, once: flag, json: flag, "install-service": flag,
     project: string, vault: string, "records-root": string, bus: string, "host-sha256": string,
     "grant-sha256": string, listen: string, port: string,
   } });
@@ -592,7 +607,7 @@ export async function watchdog(args) {
   "Choose one watchdog operation");
   if (values["install-service"]) return templates();
   const file = values.registry ?? path.join(process.env.STATE_ROOT, "registry.json");
-  if (values.once) return patrol(file);
+  if (values.once) return patrol(file, { global_config_root: values["global-config-root"] });
   if (values.listen) {
     const server = statusServer(file, values.listen, Number(values.port ?? 8787));
     await new Promise((resolve, reject) => {
@@ -603,7 +618,7 @@ export async function watchdog(args) {
     for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, close);
     return { listening: values.listen };
   }
-  return enroll(file, { project: values.project, root: values["records-root"], vault: values.vault,
+  return enroll(file, { global_config_root: values["global-config-root"], project: values.project, root: values["records-root"], vault: values.vault,
     bus: values.bus, host_sha256: values["host-sha256"], grant_sha256: values["grant-sha256"] }, values.unenroll);
 }
 
