@@ -1,0 +1,5 @@
+schema: spec-driven
+created: 2026-12-29
+x-repository:
+  github_issue: 1223
+skip_specs: false
