@@ -107,6 +107,29 @@ test("package sandbox grants only resolved files for direct and PATH symlink ins
   await assert.rejects(launch(bin, assert.fail), /Unsafe review package executable/);
 });
 
+test("package sandbox rejects profile symlinks and unsafe executable paths before supervision", async t => {
+  if (process.platform !== "linux") return t.skip("POSIX Linux executable fixture");
+  const { home, profile, bin, launch } = await packageFixture(t);
+  const decoy = path.join(home, "decoy");
+  for (const dir of [profile, path.join(home, ".claude"), path.join(home, ".ssh")]) {
+    // Keep both executables resolvable even when .codex is the alias.
+    await fs.promises.rename(dir, decoy);
+    await fs.promises.symlink(decoy, dir);
+    try {
+      await assert.rejects(launch(bin, assert.fail), /Unsafe review profile alias/);
+    } finally {
+      await fs.promises.unlink(dir);
+      await fs.promises.rename(decoy, dir);
+    }
+  }
+  for (const component of ["stand[1]", "stand*", "sessions", "auth.json", "config.toml"]) {
+    const unsafeBin = path.join(profile, "packages", component);
+    await mkdir(unsafeBin);
+    await writeFile(path.join(unsafeBin, "codex"), "fixture", { mode: 0o700 });
+    await assert.rejects(launch(unsafeBin, assert.fail), /Unsafe review package executable/, component);
+  }
+});
+
 test("bounded sandbox rejects extra entries and readable siblings even with a denied listing", async t => {
   const root = makePrivateTempDir("bounded-probe-", t);
   const launcher = path.join(root, "launch.mjs");
