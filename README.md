@@ -76,7 +76,9 @@ For [two-stage review](docs/openspec-review-configuration.md#optional-second-opi
 | `intent-driven-testing` | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Extract executable scenarios from specs. |
 | `intent-driven-testing` | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Build one tested behavior at a time. |
 
-For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), set `merge_authority: external` and `upstream_repository`. Move reviewed PRs from Now to `briefs/contributed/` pending maintainer review. Only verified shipment releases dependencies. OpenSpec Delivery 1.31.0 in `openspec-development` 1.31.0 supports `--integration-mode external-upstream` with a separate store for [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions). Local specialization and merge risk are opt-in.
+For executable specs and TDD, add `intent-driven-testing` 1.0.0.
+
+For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), use a separate store and `--integration-mode external-upstream`. See [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions) for OpenSpec Delivery 1.31.0 in `openspec-development` 1.31.0.
 
 For [private snapshots](docs/delivery-operations.md#external-contribution-evidence), issues are previewed by default. Inbound PRs require opt-in.
 
@@ -84,8 +86,8 @@ Use `release-train-supervisor next [<project>]` for read-only status. See the [s
 
 Use `npx @grewety/delivery-wiki fleet-status --root <dir> --json` for a read-only [fleet snapshot](docs/delivery-operations.md#fleet-status). It runs no vault code and grants no authority.
 
-The `delivery-operations` bundle is 1.56.2, wiki sync is 1.42.3, and Supervisor is 1.31.22. Optional private usage telemetry is advisory and requires explicitly selected logs. Wave-Train preflight checks bound OpenSpec stores. Supervisor reads private `inbox/` before legacy `feedback/` for [Later previews](docs/delivery-operations.md#cross-wiki-feedback). Herdr Core launch and rotation use the verified space. [Project pipelines and templates](docs/delivery-operations.md#bounded-project-pipelines) are opt-in. Choose `intent-driven-testing` 1.0.0 separately for executable specs and TDD.
-See [watchdog enrollment and pipeline previews](docs/delivery-operations.md#watchdog-and-pipeline-previews) before unattended use.
+The `delivery-operations` bundle is 1.56.2, wiki sync is 1.42.3, and Supervisor is 1.31.22. See [Later previews](docs/delivery-operations.md#cross-wiki-feedback) and opt-in [pipelines and templates](docs/delivery-operations.md#bounded-project-pipelines).
+Review [watchdog enrollment and pipeline previews](docs/delivery-operations.md#watchdog-and-pipeline-previews) before unattended use.
 
 One authorized `wave-train` request covers eligible waves within its limits. Supervisor keeps every recap. Automatic relay of reusable findings requires a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
 
