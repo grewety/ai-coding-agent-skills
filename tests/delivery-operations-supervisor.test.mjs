@@ -1,6 +1,6 @@
 import { testPolicyConfiguration } from "./delivery-operations-pipeline-policy.mjs";
 import { testHarnessUsage } from "./harness-usage.mjs";
-import { estimateFixtureDuration, fixtureTest } from "./test-shards.mjs";
+import { discoverFixtureNames, estimateFixtureDuration, fixtureTest } from "./test-shards.mjs";
 import fixtureDurations from "./fixture-durations.json" with { type: "json" };
 import fixtureShards from "./fixture-shards.json" with { type: "json" };
 import shardWeights from "../scripts/shard-weights.json" with { type: "json" };
@@ -314,14 +314,7 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
   const supervisor = "delivery-operations-supervisor.test.mjs";
   const runner = "delivery-operations-supervisor-runner.test.mjs";
   function registrations(suite) {
-    const source = `
-      globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };
-      await import(${JSON.stringify(new URL(suite, import.meta.url).href)});
-      const { fixtureNames } = await import(${JSON.stringify(new URL("./test-shards.mjs", import.meta.url).href)});
-      console.log(JSON.stringify(fixtureNames()));
-    `;
-    return JSON.parse(childProcess.execFileSync(process.execPath, ["--input-type=module", "-e", source],
-      { encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined } }));
+    return discoverFixtureNames([suite]);
   }
   const inventory = new Map([
     ["delivery-operations-supervisor-evaluation.test.mjs",
