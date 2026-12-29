@@ -172,8 +172,10 @@ async function runStep(ctx, original, inputs, signal) {
     if (canceled()) return { canceled: true };
     signal.throwIfAborted();
     await checkWorkspace();
+    const track = !step.readOnly && (!host.runtime || host.watch?.childEvents);
+    const identity = track && ctx.beginChild(request.id, step.adapter);
     const binding = await hostTurn(ctx, "bind:" + step.id,
-      () => host.bind({ step, ...request, repair, cwd, profile }));
+      () => host.bind({ step, ...request, ...identity, repair, cwd, profile }));
     const runtime = host.runtime ? host.runtime(step, binding) : adapter(step.adapter, binding);
     let promptFile;
     if (step.role !== "gate") {
@@ -187,17 +189,24 @@ async function runStep(ctx, original, inputs, signal) {
     if (repair) need(proof.repair_authorized === true, "No repair grant");
     try {
       signal.throwIfAborted();
-      const track = !step.readOnly && !host.runtime;
+      const custody = { ...identity, adapter: step.adapter, operation: request.id };
+      let confirmed = false;
       const child = receipt => {
         need(receipt, "Missing Driver custody");
-        ctx.progress({ transition: "child", child: { adapter: step.adapter, operation: request.id, ...receipt } });
+        confirmed = step.adapter !== "codex" || Boolean(receipt.id);
+        ctx.progress({ transition: "child", child: { ...receipt, ...custody, pending: !confirmed } });
       };
       ctx.progress?.({ transition: "begin", begin: step, ...(track && {
-        child: { adapter: step.adapter, operation: request.id, pending: true },
+        child: { ...custody, pending: true },
       }) });
-      const result = await runtime.invoke({ cwd, ...(track && { custody: child }), promptFile, readOnly: step.readOnly, model: step.model,
+      const result = await runtime.invoke({ cwd, ...(track && { ...identity, custody: child }), promptFile, readOnly: step.readOnly, model: step.model,
         effort: step.effort, schema: step.role, timeout: step.timeout,
         stallTimeoutMs: ctx.pipeline.stall_timeout_ms, signal });
+      if (track) {
+        need(confirmed && !result?.hold && !interruptedWrite(result), "Unverified Driver receipt");
+        const terminal = await ctx.drainChild(identity);
+        need((terminal === "succeeded") === (result?.ok === true), "Driver outcome mismatch");
+      }
       ctx.progress?.({ transition: "end", end: step.id, ...(track && { child: null }) });
       if (canceled()) return { canceled: true };
       signal.throwIfAborted();
@@ -212,7 +221,7 @@ async function runStep(ctx, original, inputs, signal) {
       return stepReceipt(step, result);
     } catch (error) {
       if (authorityFailure(error)) throw error;
-      if (!step.readOnly && !host.runtime) throw new Error("Unconfirmed Driver custody", { cause: error });
+      if (track) throw new Error("Unconfirmed Driver custody", { cause: error });
       ctx.progress?.({ transition: "end", end: step.id });
       if (!step.readOnly && (signal.aborted || interruptedWrite(error))) {
         throw new Error("Unconfirmed process tree cancellation", { cause: error });
@@ -703,6 +712,7 @@ async function advance(ctx) {
         break;
       }
       case "SETTLE": {
+        ctx.teardown();
         const record = await ctx.effect("close-wave", () => ctx.lifecycle("close-wave"));
         need(record.status === "settled" && record.claim_id === state.claim.claim_id && record.wave === state.wave,
           "Unconfirmed settlement");

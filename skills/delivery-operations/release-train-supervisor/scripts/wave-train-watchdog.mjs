@@ -11,12 +11,12 @@ import { parseArgs } from "node:util";
 import { assertDecisionAllowsWave, waveProjectKey } from "./decision-gate-bridge.mjs";
 import { requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, readBytes, parseRecordJson, readPrivateJson,
-  verifyPrivateDirectory, sameNode } from "./record-io.mjs";
+  verifyPrivateDirectory, publishBytes, sameNode } from "./record-io.mjs";
 import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { hash } from "./wave-recap-proof.mjs";
-import { boundedTurn, hostTurn, withProgress, processIdentity, cancelWindowsTree } from "./agent-adapters.mjs";
-import { loadGrant, locate, observe, put, readPipeline, verifiedHost } from "./wave-train-runner.mjs";
+import { boundedTurn, hostTurn, withProgress, groupAbsent, processIdentity, processStartMs, uuidPattern, cancelWindowsTree } from "./agent-adapters.mjs";
+import { childWaves, createLease, reconcileChildren, loadGrant, locate, observe, put, readPipeline, verifiedHost } from "./wave-train-runner.mjs";
 import { watchIssue, watchPull } from "./pr-watch-snapshot.mjs";
 
 const bounded = action => boundedTurn(AbortSignal.timeout(10000), action);
@@ -102,8 +102,8 @@ function controls(row, reconciliation = false) {
     verifyTimeAndPause(root, grant, row.grant_sha256, Date.now, state.extension);
   }
   if (next.exhausted || next.stopped) {
-    need(reconciliation && exists(path.join(root, "runner.lock")) &&
-      ["SETTLE", "LOOP"].includes(next.state?.stage), "Inactive train");
+    need(reconciliation && (next.state?.stage === "SETTLE" ||
+      (next.state?.stage === "LOOP" && exists(path.join(root, "runner.lock")))), "Inactive train");
   }
   need(!next.state ||
     (next.state.grant === row.grant_sha256 && next.state.wave === next.wave && next.state.change), "Inactive wave");
@@ -136,10 +136,14 @@ export async function enroll(file, binding, remove = false, automatic = false) {
         need(previous.root === row.root && previous.vault === row.vault && previous.bus === row.bus &&
           (!automatic || (previous.host_sha256 === row.host_sha256 && previous.grant_sha256 === row.grant_sha256)),
         "Explicit re-enrollment required");
+        if (automatic && exists(path.join(row.root, "runner.lock"))) {
+          await bind(previous, true);
+          return { project: binding.project, enrolled: true };
+        }
         need(!exists(path.join(row.root, "runner.lock")) && !exists(path.join(row.root, "watchdog.pending.json")),
           "Outstanding custody");
       }
-      await bind(row);
+      await bind(row, automatic);
       rows.splice(index < 0 ? rows.length : index, previous ? 1 : 0, row);
     }
     save();
@@ -217,13 +221,6 @@ function live(identity, inspect) {
   return true;
 }
 
-function groupAbsent(group) {
-  if (process.platform === "win32") return true; // Dedicated tree exit also needs host proof below.
-  try { process.kill(-group, 0); }
-  catch (error) { if (error.code === "ESRCH") return true; }
-  return false;
-}
-
 function terminate(identity, tree) {
   if (tree && process.platform === "win32") {
     const marker = new Error("terminated");
@@ -295,7 +292,7 @@ export async function recover(owner, row, host, check, runtime = {}) {
   }
   const child = owner.child;
   if (child !== null) {
-    need(child && !child.pending, "Unknown child custody");
+    need(child && (!child.pending || (child.adapter === "codex" && child.attempt && child.cwd)), "Unknown child custody");
     if (child.adapter === "codex") await core(child, host.watch, check);
     else {
       need(["codex-direct", "codex-app-server"].includes(child.adapter), "Unknown Driver");
@@ -350,31 +347,50 @@ async function projectPass(row, save, runtime) {
     const now = Date.now();
     need(row.restarts.every(time => time <= now), "Clock drift");
     row.restarts = row.restarts.filter(time => now - time < 900000);
+    const recovering = Boolean(exists(lock));
+    if (!recovering && childWaves(root, ctx.grant).length) {
+      await permit(row, ctx, "watchdog-recover");
+      createLease(lock, ctx.host, row.host_sha256);
+    }
     if (exists(lock)) {
       const identity = verifyPrivateDirectory(lock);
-      const bytes = readBytes(ownerFile, 65536, { ownerOnly: true });
+      let bytes = readBytes(ownerFile, 65536, { ownerOnly: true });
+      const verify = () => {
+        need(sameNode(identity, verifyPrivateDirectory(lock)) && readBytes(ownerFile, 65536, { ownerOnly: true }).equals(bytes),
+          "Runner advanced");
+      };
       const check = async () => {
         await permit(row, ctx, "watchdog-recover");
-        need(sameNode(identity, verifyPrivateDirectory(lock)) && readBytes(ownerFile, 65536).equals(bytes),
-          "Runner advanced");
+        verify();
       };
       const owner = parseRecordJson(bytes);
       need(owner.machine === hash(hostname()) && owner.project === project &&
-        owner.host_sha256 === row.host_sha256 && owner.grant === row.grant_sha256 &&
-        (owner.child === null || (ctx.state && owner.wave === ctx.wave && sha(owner.child.operation) &&
-          Object.hasOwn(ctx.state.effects, owner.child.operation))), "Unbound lease");
-      if (terminal && live(owner, runtime.inspect ?? processIdentity)) return "live";
-      const state = await recover(owner, row, ctx.host, check, runtime);
-      if (state !== "recovered") return state;
+        owner.host_sha256 === row.host_sha256 && owner.grant === row.grant_sha256, "Unbound lease");
+      const waves = childWaves(root, ctx.grant, owner);
+      for (const wave of waves) if (wave.wave === ctx.wave) ctx.state = wave.state;
+      if (recovering) {
+        if (terminal && live(owner, runtime.inspect ?? processIdentity)) return "live";
+        const state = await recover(owner, row, ctx.host, check, runtime);
+        if (state !== "recovered") return state;
+      } else need(owner.pid === process.pid && owner.child === null, "Lease changed");
       await check();
+      await reconcileChildren(waves, ctx.host, identity, undefined, verify);
+      await check();
+      if (owner.child) {
+        const released = { ...owner, child: null };
+        put(ownerFile, released, true);
+        bytes = Buffer.from(JSON.stringify(released) + "\n");
+      }
       const repaired = locate(root, ctx.grant, identity);
       if (terminal) {
         need((repaired.stopped || repaired.exhausted) && repaired.state.stage === "LOOP" &&
           repaired.state.recap_disposition === "complete", "Incomplete terminal settlement");
       }
+      verify();
       unlinkSync(ownerFile);
       rmdirSync(lock);
     }
+    childWaves(root, ctx.grant);
     if (terminal) return "held";
     if (row.restarts.length >= 3) return "backoff";
     if (ctx.host.watch?.issues?.length || ctx.host.watch?.pulls?.length) await permit(row, ctx, "watchdog-poll");
@@ -446,11 +462,92 @@ function summary(rows) {
   }));
 }
 
+function discoveryPaths(file, id, create = false) {
+  need(typeof id === "string" && uuidPattern.test(id), "Invalid instance");
+  const root = registryRoot(file);
+  const directory = path.join(root, "discovery");
+  if (create && !exists(directory)) mkdirSync(directory, { mode: 0o700, recursive: true });
+  const stat = verifyPrivateDirectory(directory);
+  if (process.platform !== "win32") need((stat.mode & 0o7777n) === 0o700n, "Unsafe discovery directory");
+  return { target: path.join(directory, id + ".json"), anchor: path.join(root, id + ".boot") };
+}
+
+function discoveryRecord(file, id) {
+  const { target, anchor } = discoveryPaths(file, id);
+  const stat = lstatSync(target, { bigint: true });
+  const bytes = readBytes(target, 1024, { ownerOnly: true });
+  need(sameNode(stat, lstatSync(target, { bigint: true })) &&
+    (process.platform === "win32" || (stat.mode & 0o7777n) === 0o600n), "Unsafe discovery file");
+  const row = parseRecordJson(bytes);
+  const port = typeof row?.address === "string" &&
+    /^http:\/\/(?:127\.0\.0\.1|\[::1\]|localhost):([1-9]\d{0,4})$/.exec(row.address);
+  need(Object.keys(row).length === 5 && row.instance_id === id && row.protocol_version === 1 &&
+    Number.isInteger(row.pid) && row.pid > 0 && row.pid <= 2147483647 &&
+    Number.isSafeInteger(row.process_start_ms) && row.process_start_ms > 0 &&
+    row.process_start_ms <= Date.now() && port && Number(port[1]) <= 65535, "Invalid discovery record");
+  return { row, target, anchor, stat, bytes };
+}
+
+function removeDiscovery(file, original) {
+  const current = discoveryRecord(file, original.row.instance_id);
+  need(sameNode(current.stat, original.stat) && current.bytes.equals(original.bytes), "Discovery changed");
+  unlinkSync(current.target);
+  if (original.boot && exists(current.anchor) &&
+      readBytes(current.anchor, 64, { ownerOnly: true }).equals(original.boot)) unlinkSync(current.anchor);
+}
+
+export function readDiscovery(file, id, { prune = false, inspect = processStartMs } = {}) {
+  const record = discoveryRecord(file, id);
+  const classify = () => {
+    try {
+      const current = inspect(record.row.pid);
+      if (current === null) {
+        if (exists(record.anchor)) record.boot = readBytes(record.anchor, 64, { ownerOnly: true });
+        return "stale";
+      }
+      const { process_start_ms: start, tolerance, anchor } = current;
+      if (!Number.isSafeInteger(start) || start <= 0 || start > Date.now() ||
+          !Number.isSafeInteger(tolerance) || tolerance <= 0) return "held";
+      if (Math.abs(start - record.row.process_start_ms) <= tolerance) return "live";
+      if (anchor !== undefined) {
+        record.boot = readBytes(record.anchor, 64, { ownerOnly: true });
+        if (!sha(anchor) || !record.boot.equals(Buffer.from(anchor))) return "held";
+      }
+      return "stale";
+    } catch { return "held"; }
+  };
+  const status = classify();
+  if (status === "live") return { status, ...record.row };
+  if (prune && status === "stale") {
+    if (classify() !== "stale") return { status: "held" };
+    removeDiscovery(file, record);
+  }
+  return { status };
+}
+
+function advertise(server, file, address) {
+  const id = randomUUID();
+  const { target, anchor } = discoveryPaths(file, id, true);
+  const { process_start_ms, anchor: stamp } = processStartMs(process.pid);
+  const origin = address === "::1" ? "[::1]" : address;
+  const bytes = Buffer.from(JSON.stringify({ instance_id: id, pid: process.pid, process_start_ms,
+    protocol_version: 1, address: "http://" + origin + ":" + server.address().port }));
+  const boot = stamp && Buffer.from(stamp);
+  if (boot) publishBytes(anchor, boot);
+  publishBytes(target, bytes);
+  const record = discoveryRecord(file, id);
+  need(record.bytes.equals(bytes), "Publication changed");
+  server.once("close", () => {
+    try { removeDiscovery(file, { ...record, boot }); }
+    catch { /* Leave unverifiable records for private inspection. */ }
+  });
+}
+
 export function statusServer(file, address, port = 0) {
   need(["127.0.0.1", "::1"].includes(address) && Number.isInteger(port) && port >= 0 && port <= 65535,
     "Loopback only");
   registryRoot(file);
-  return createServer((request, response) => {
+  const server = createServer((request, response) => {
     response.setHeader("Cache-Control", "no-store");
     if (request.method !== "GET") return response.writeHead(405).end();
     if (request.url !== "/api/v1/state") return response.writeHead(404).end();
@@ -458,7 +555,15 @@ export function statusServer(file, address, port = 0) {
       const body = JSON.stringify(summary(readRegistry(file)));
       response.writeHead(200, { "Content-Type": "application/json" }).end(body);
     } catch { response.writeHead(503).end(); }
-  }).listen(port, address);
+  });
+  server.once("listening", () => {
+    try { advertise(server, file, address); }
+    catch (error) {
+      server.close();
+      server.emit("error", error);
+    }
+  });
+  return server.listen(port, address);
 }
 
 export function templates() {
@@ -490,7 +595,12 @@ export async function watchdog(args) {
   if (values.once) return patrol(file);
   if (values.listen) {
     const server = statusServer(file, values.listen, Number(values.port ?? 8787));
-    server.on("error", () => { process.exitCode = 1; });
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.once("listening", resolve);
+    });
+    const close = () => server.close();
+    for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, close);
     return { listening: values.listen };
   }
   return enroll(file, { project: values.project, root: values["records-root"], vault: values.vault,

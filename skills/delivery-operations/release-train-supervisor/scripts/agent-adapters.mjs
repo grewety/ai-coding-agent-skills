@@ -250,7 +250,7 @@ export async function boundedTurn(signal, turn) {
 async function interactive(binding, request, run) {
   const launcher = fileURLToPath(new URL("./herdr-core-launch.mjs", import.meta.url));
   const options = { ...request, env: binding.env };
-  const attempt = randomUUID();
+  const attempt = request.attemptUuid ?? randomUUID();
   request.custody?.({ attempt, cwd: request.cwd });
   let terminal;
   const observe = async opts => {
@@ -293,7 +293,11 @@ async function interactive(binding, request, run) {
       const row = await observe(options);
       const result = await turn(() => binding.handover(row, request));
       if (result) {
-        if (row.state === "live" && await turn(() => binding.mayRetire(row, request)) === true) await cleanup();
+        if (row.state === "live") {
+          if (await turn(() => binding.mayRetire(row, request)) === true) await cleanup();
+          else need(["finished", "exited", "failed", "killed"].includes((await observe(options)).state),
+            "Unconfirmed Driver custody");
+        } else need(["finished", "exited", "failed", "killed"].includes(row.state), "Unknown terminal exit");
         request.signal.throwIfAborted();
         return JSON.stringify(result);
       }
@@ -301,7 +305,7 @@ async function interactive(binding, request, run) {
       await wait(500, undefined, { signal: request.signal });
     }
   } catch (error) {
-    if (error.message !== "Unconfirmed process tree cancellation") await cleanup();
+    if (!custodyFailure(error)) await cleanup();
     throw error;
   }
 }
@@ -454,9 +458,60 @@ function lookupIdentity(pid, read) {
   return { pid, group, start: hash(stamp) };
 }
 
+export function groupAbsent(group) {
+  if (process.platform === "win32") return true; // Dedicated tree exit also needs host proof below.
+  try { process.kill(-group, 0); }
+  catch (error) { if (error.code === "ESRCH") return true; }
+  return false;
+}
+
 export function verifyChild(receipt) {
   const actual = processIdentity(receipt?.pid);
   need(actual && actual.pid !== process.pid && actual.group === actual.pid &&
     actual.group === receipt.group && actual.start === receipt.start, "Unverified Driver custody");
   return actual;
+}
+
+export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export function processStartMs(pid, { platform = process.platform, read = readFileSync,
+  exec = execFileSync, probe = process.kill, now = Date.now } = {}) {
+  need(Number.isInteger(pid) && pid > 0 && pid <= 2147483647, "Invalid process");
+  try { probe(pid, 0); }
+  catch (error) {
+    if (error.code === "ESRCH") return null;
+    throw error;
+  }
+  const options = { encoding: "utf8", timeout: 5000, windowsHide: true,
+    env: { ...process.env, LC_ALL: "C", TZ: "UTC" } };
+  let start, tolerance, anchor;
+  if (platform === "linux") {
+    const stat = read("/proc/" + pid + "/stat", "utf8");
+    const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    const hz = Number(exec("getconf", ["CLK_TCK"], options));
+    const boot = Number(/^btime (\d+)$/m.exec(read("/proc/stat", "utf8"))?.[1]);
+    need(stat.startsWith(pid + " (") && /^\d+$/.test(ticks) && Number.isSafeInteger(Number(ticks)) &&
+      Number.isSafeInteger(hz) && hz > 0 && boot > 0, "Unknown Linux process start");
+    start = boot * 1000 + Math.floor(Number(ticks) * 1000 / hz);
+    tolerance = 1000 + Math.ceil(1000 / hz);
+    const bootId = read("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    need(uuidPattern.test(bootId), "Unknown Linux boot");
+    anchor = hash([bootId, boot, hz].join(":"));
+  } else if (platform === "darwin") {
+    const stamp = exec("/bin/ps", ["-p", String(pid), "-o", "lstart="], options).trim();
+    need(/^[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4}$/.test(stamp), "Invalid ps time");
+    start = Date.parse(stamp + " UTC");
+    tolerance = 1000;
+  } else {
+    need(platform === "win32", "Unsupported platform");
+    need(exec !== execFileSync || path.win32.isAbsolute(options.env.SystemRoot), "Unknown Windows system root");
+    const shell = path.win32.join(options.env.SystemRoot ?? "", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const stamp = exec(shell, ["-NoProfile", "-NonInteractive", "-Command",
+      "[DateTimeOffset]::new((Get-Process -Id " + pid + " -ErrorAction Stop).StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()"], options).trim();
+    need(/^\d+$/.test(stamp), "Invalid Windows time");
+    start = Number(stamp);
+    tolerance = 1;
+  }
+  need(Number.isSafeInteger(start) && start > 0 && start <= now(), "Invalid process time");
+  return { process_start_ms: start, tolerance, anchor };
 }
