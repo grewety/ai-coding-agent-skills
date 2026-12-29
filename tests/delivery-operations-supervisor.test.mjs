@@ -415,7 +415,7 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     assert.ok(Object.hasOwn(fixtureDurations, name) && Number.isSafeInteger(fixtureDurations[name]) &&
       fixtureDurations[name] > 0, "Missing positive Supervisor duration: " + name);
   }
-  const peaks = new Map();
+  const { blacksmithWindowsRun52506583519, pipelinePolicy } = shardWeights.calibration;
   for (const [suite, names] of suites) {
     assert.ok(names.length >= 15, suite);
     assert.equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"), inventory.get(suite), suite);
@@ -429,16 +429,17 @@ fixtureTest("Supervisor worker loads cover every runner case without fallback es
     for (const weight of weights.sort((a, b) => b - a)) totals[totals.indexOf(Math.min(...totals))] += weight;
     assert.deepEqual(fixtureShards[suite], totals);
     assert.ok(Math.max(...totals) <= 1.05 * Math.min(...totals), "Unbalanced Supervisor workers: " + totals);
-    peaks.set(suite, Math.max(...totals));
+    assert.equal(Math.max(...totals), blacksmithWindowsRun52506583519.spansMs[suite], suite);
   }
 
-  // Current estimates include normalized policy work. The original replay cohorts
-  // predate the new custody cases and retain their measured totals.
+  // Replay the six-shard projections in their original normalized units.
+  const peaks = new Map(Object.entries(pipelinePolicy.snapshot.workerPeaksMs));
+  assert.deepEqual([...peaks.keys()].sort(), [...suites.keys()].sort());
   const latest = shardWeights.calibration.blacksmithWindowsReplay52203744383;
   assert.deepEqual(latest.jobIntervalsUtc.map(([start, end]) => Date.parse(end) - Date.parse(start)),
     latest.jobDurationsMs);
   const duration = titles => titles.reduce((sum, name) => sum + fixtureDurations[name], 0);
-  assert.equal(duration(names), 2_919_951);
+  assert.equal(duration(names), 12_065_419);
   assert.equal(latest.preclaimRunnerMs, 379_620);
   assert.equal(latest.credentialRunnerMs, 733_340);
 

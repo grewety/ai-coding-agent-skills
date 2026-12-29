@@ -422,6 +422,19 @@ function unlockDirectory(dir) {
   }
 }
 
+export function shardedFixtureJobs(filenames, platform, concurrency) {
+  const jobs = filenames.flatMap(name => {
+    const count = fixtureWorkerCount(name, platform, concurrency);
+    const workers = estimates[name];
+    const estimate = recordedFileDuration(name, platform) ?? 0;
+    return Array.from({ length: count }, (_, shard) => ({
+      name, count, shard,
+      duration: count === workers?.length ? workers[shard] : estimate / count,
+    }));
+  });
+  return jobs.sort((a, b) => b.duration - a.duration || a.name.localeCompare(b.name) || a.shard - b.shard);
+}
+
 async function runNativeFixtures(filenames, args, { serial = false, sharded = false, timings, childEnvironment } = {}) {
   const root = privateTemporaryDirectory("st-");
   try {
@@ -435,15 +448,9 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
       fixtureCacheReady = await prepareWindowsFixtureCache(() => prewarmWindowsReviewFixture(templates));
     }
     const concurrency = nativeFixtureConcurrencyFromEnv({ sharded, serial });
-    const jobs = filenames.flatMap(name => {
-      // Each native suite is capped by the effective fixture concurrency.
-      // The unsharded path registers the whole file in one worker.
-      const count = sharded ? fixtureWorkerCount(name, process.platform, concurrency) : 1;
-      const estimate = recordedFileDuration(name, process.platform) ?? 0;
-      return Array.from({ length: count }, (_, shard) => ({ name, count, shard,
-        duration: count === estimates[name]?.length ? estimates[name][shard] : estimate / count }));
-    });
-    if (sharded) jobs.sort((a, b) => b.duration - a.duration || a.name.localeCompare(b.name) || a.shard - b.shard);
+    const jobs = sharded
+      ? shardedFixtureJobs(filenames, process.platform, concurrency)
+      : filenames.map(name => ({ name, count: 1, shard: 0 }));
     const wrappers = jobs.map(({ name, count, shard }, index) => {
       const ordinal = String(index).padStart(3, "0");
       const fixture = path.join(root, ordinal);
