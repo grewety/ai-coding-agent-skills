@@ -40,7 +40,7 @@ Without valid override, sharded native concurrency SHALL be 1 to available paral
 
 ### Requirement: Unchanged serial and unsharded paths
 
-The runner SHALL use one fixture process with `--serial` and cap unsharded native runs at min(4, available parallelism). Both SHALL ignore overrides. Overrides SHALL NOT change shard counts, duration estimates, job order or fixture isolation and SHALL affect only per-file shard concurrency.
+The runner SHALL use one fixture process with `--serial` and cap unsplit native runs at min(4, available parallelism). Both SHALL ignore overrides. Overrides SHALL NOT change shard counts, duration estimates, job order or fixture isolation and SHALL affect only per-file shard concurrency.
 
 #### Scenario: Serial inventory
 
@@ -49,12 +49,18 @@ The runner SHALL use one fixture process with `--serial` and cap unsharded nativ
 
 #### Scenario: Unsharded native run
 
-- **WHEN** running unsharded on 8 available CPUs
-- **THEN** use up to 4 concurrent fixture processes regardless of environment override
+- **WHEN** running without fixture splitting, such as with `--portable`, extra runner arguments, or fewer than 2 available CPUs
+- **THEN** use the unsplit native path capped at min(4, available parallelism), regardless of environment override
+
+#### Scenario: Default full npm test on macOS and Windows
+
+- **WHEN** running default full `npm test` on macOS or Windows with at least 2 available CPUs and no extra runner arguments
+- **THEN** use the sharded fixture path and, without a valid override, bound concurrency by available CPUs and 6 on macOS or 8 on Windows
+- **AND** apply a valid `AI_SKILLS_TEST_CONCURRENCY` override subject to the bounded concurrency override requirement
 
 ### Requirement: Bounded concurrency override
 
-Sharded native runs SHALL accept positive integer environment overrides capped at 32 processes and ignore other values. Overrides SHALL NOT affect serial or unsharded runs.
+Sharded native runs SHALL accept positive integer environment overrides capped at 32 processes and ignore other values. Overrides SHALL NOT affect serial or unsplit runs.
 
 #### Scenario: Valid override
 
@@ -520,7 +526,9 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 
 - **WHEN** splitting two macOS or twelve Windows Blacksmith jobs
 - **THEN** round same-OS Blacksmith median file spans up to 100 ms multiples for macOS and Windows
-- **AND** add Windows 12-shard placement observations from runs `52266799586` and `52274185213`, distinguishing shard spans from file estimates
+- **AND** derive Windows 12-shard companion placement estimates from mean file spans in runs `52442292922` and `52399320030`, and adjust supervisor worker-peak estimates using pipeline policy measurements from run `52464123191`
+- **AND** retain runs `52266799586` and `52274185213` as historical whole-shard observations, distinguished from file estimates
+- **AND** use the rounded same-OS Blacksmith median file weights as the fallback when a Windows 12-shard placement estimate is absent
 - **AND** keep Wave 57–59 hosted smoothing for four-shard macOS replay and eight-shard Windows
 
 #### Scenario: Current shard calibration coverage
