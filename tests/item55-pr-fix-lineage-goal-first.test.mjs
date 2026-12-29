@@ -151,7 +151,9 @@ fixtureTest("clean rebase requires a fresh delta review for the mechanical union
   withPrivateFixtureParent(t, () => checkMechanicalUnion(t)));
 fixtureTest("sealed Goal-First PR-fix lineage reaches finish readiness", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, true, "readiness")));
-fixtureTest("sealed Goal-First PR-fix lineage rejects stale evidence and replays the committed archive", (t) =>
+fixtureTest("sealed Goal-First PR-fix lineage rejects stale evidence", (t) =>
+  withPrivateFixtureParent(t, () => exerciseLineage(t, true, "stale-controls")));
+fixtureTest("sealed Goal-First PR-fix lineage replays the committed archive", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, true, "receipt")));
 fixtureTest("bounded PR remediation verifies regression and independent exact-head delta review", (t) =>
   withPrivateFixtureParent(t, () => exerciseLineage(t, true, "remediation")));

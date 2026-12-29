@@ -314,7 +314,7 @@ export async function exerciseLineage(t, goalFirst, part) {
     await rejectStaleLineage("waiver", { declaration: await save("waived", { ...declarationValue,
       findings: [{ ...declarationValue.findings[0], disposition: "waived" }] }) });
   }
-  if (part === "readiness-controls" || (goalFirst && part === "receipt")) {
+  if (part === "readiness-controls" || (goalFirst && part === "stale-controls")) {
     for (const [label, replacement] of [
       ["wrong-gate", { finalGate: ancestorGate.gateRun }],
       ["postimage", { declaration: await save("missing-image", { ...declarationValue, postimages: {} }) }],
@@ -324,7 +324,7 @@ export async function exerciseLineage(t, goalFirst, part) {
     ]) {
       await rejectStaleLineage(label, replacement);
     }
-    if (part === "readiness-controls") return;
+    return;
   }
   const readiness = (await f.run("finish-readiness", input)).value;
   assert.equal(readiness.ready, true, JSON.stringify(readiness));

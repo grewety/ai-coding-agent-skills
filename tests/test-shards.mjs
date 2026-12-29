@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
@@ -170,6 +170,33 @@ export function estimateTestFileDuration(name, platform = process.platform) {
   return recordedFileDuration(name, platform) ?? sourceDuration(readFileSync(path.join(directory, name), "utf8"));
 }
 export const fixtureNames = () => pendingFixtures.map(([name]) => name);
+
+const fixtureMarker = "FIXTURE_NAMES_JSON ";
+
+export function parseFixtureNames(stdout) {
+  const frames = stdout.split(/\r?\n/).filter(line => line.startsWith(fixtureMarker));
+  if (frames.length !== 1) throw new Error(`Expected one fixture inventory frame, received ${frames.length}`);
+  const names = JSON.parse(frames[0].slice(fixtureMarker.length));
+  if (!Array.isArray(names) || !names.length || names.some(name => typeof name !== "string" || !name.trim()) ||
+      new Set(names).size !== names.length) {
+    throw new Error("Expected unique, nonempty fixture names");
+  }
+  return names;
+}
+
+export function discoverFixtureNames(files, count = 4) {
+  const urls = files.map(file => new URL(file, import.meta.url).href);
+  const source = `
+    const { fixtureNames } = await import(${JSON.stringify(import.meta.url)});
+    globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index: 0, count })};
+    for (const url of ${JSON.stringify(urls)}) await import(url);
+    console.log(${JSON.stringify(fixtureMarker)} + JSON.stringify(fixtureNames()));`;
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  return parseFixtureNames(execFileSync(process.execPath, ["--input-type=module", "--eval", source],
+    { encoding: "utf8", env }));
+}
+
 export function fixtureTest(...args) {
   const shard = globalThis[shardKey];
   if (!shard) return test(...args);

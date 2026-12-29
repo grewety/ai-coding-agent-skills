@@ -11,8 +11,8 @@ import {
   blacksmithWindowsReplayCeilings, estimateShardFileDuration as shardDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
 import {
-  estimateTestFileDuration, fixtureWorkerCount, prepareWindowsFixtureCache, printTimings, regularFile,
-  runFixtureWorkers, runTestFiles, shardedFixtureJobs,
+  discoverFixtureNames, estimateTestFileDuration, fixtureWorkerCount, parseFixtureNames, prepareWindowsFixtureCache,
+  printTimings, regularFile, runFixtureWorkers, runTestFiles, shardedFixtureJobs,
 } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
 import { buildWindowsReviewFixture, prewarmWindowsReviewFixture, publishWindowsReviewFixture } from "./review-direct-fixture.mjs";
@@ -476,10 +476,7 @@ test("run 52464123191 replays the historical policy and runner weights", () => {
 
   // Replay the old runner before the 7 ms heartbeat and final 1 ms fixture.
   // The actual lane was the lightest. The busiest gives a conservative upper bound.
-  const runnerNames = JSON.parse(runFixtureCode(`
-    globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };
-    await import(${JSON.stringify(testUrl(supervisorRunner).href)});
-    console.log(JSON.stringify(runner.fixtureNames()));`));
+  const runnerNames = discoverFixtureNames([supervisorRunner]);
   const previous = runnerNames.filter(name => !name.startsWith("pipeline policy: "));
   equal(previous.length, 15);
   const lanes = scheduleLanes(previous.map(name => fixtureDurationsMs[name]).filter(ms => ms > 7), 4);
@@ -1033,13 +1030,19 @@ for (const file of calibratedSuites) {
   });
 }
 
+test("fixture discovery reads one inventory amid reporter output", () => {
+  const frame = 'FIXTURE_NAMES_JSON ["first","second"]';
+  deepEqual(parseFixtureNames(`TAP version 13\r\n${frame}\r\n1..0\n`), ["first", "second"]);
+  throws(() => parseFixtureNames('["unframed"]'), /received 0/);
+  throws(() => parseFixtureNames(`${frame}\n${frame}`), /received 2/);
+  throws(() => parseFixtureNames("FIXTURE_NAMES_JSON ["), SyntaxError);
+  for (const invalid of [null, {}, [], [1], [" "], ["same", "same"]]) {
+    throws(() => parseFixtureNames("FIXTURE_NAMES_JSON " + JSON.stringify(invalid)), /unique, nonempty/);
+  }
+});
+
 function assertFixtureInventory(files, count, digest) {
-  const urls = files.map(file => testUrl(file).href);
-  const stdout = runFixtureCode(`
-    globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: 4 };
-    for (const url of ${JSON.stringify(urls)}) await import(url);
-    console.log(JSON.stringify(runner.fixtureNames()));`);
-  const names = JSON.parse(stdout);
+  const names = discoverFixtureNames(files);
   equal(names.length, count);
   equal(new Set(names).size, names.length);
   equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"), digest);
@@ -1133,22 +1136,19 @@ const balancedFixtureSuites = [...calibratedSuites, lowTouch];
 for (const file of [workflow, incremental, ...balancedFixtureSuites]) {
   const count = file === incremental ? 3 : 4;
   test(`${file} worker estimates sum to its recorded per-test durations`, () => {
-    const marker = "FIXTURE_NAMES_JSON ";
-    const stdout = runFixtureCode(`
-      globalThis[Symbol.for("ai-coding-agent-skills fixture shard")] = { index: 0, count: ${count} };
-      await import(${JSON.stringify(testUrl(file).href)});
-      console.log(${JSON.stringify(marker)} + JSON.stringify(runner.fixtureNames()));`);
-    const frames = stdout.split(/\r?\n/).filter(line => line.startsWith(marker));
-    equal(frames.length, 1, stdout);
-    const names = JSON.parse(frames[0].slice(marker.length));
-    equal(new Set(names).size, names.length, `${file} has duplicate fixture registrations`);
+    const names = discoverFixtureNames([file], count);
     if (briefsFiles.includes(file)) {
       equal(names.length, file === briefs ? 25 : 24);
       equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"), file === briefs
         ? "02033a7028e4685d7f99a233b54dfe1f805fcfec1f16551495c490b7bbd32f54"
         : "c7a50d95327bfdfa9f55cad6cc4c95a6a69d8ea9434261ceb7b403680abb4cb9");
     }
-    if (lineage.includes(file)) equal(names.length, 7);
+    if (file === goalFirst) {
+      equal(names.length, 8);
+      equal(createHash("sha256").update(JSON.stringify(names.toSorted())).digest("hex"),
+        "46fe66644e5d2cab9dd4ee38cd7dcd2d19c922d00dd06b0cb071cfc37f38f6e3");
+    }
+    if (file === taskGuided) equal(names.length, 7);
     if (file === readOnly) equal(names.length, 23);
     if (file === operations) equal(names.length, 30);
     if (file === envProbe) equal(names.length, 5);
@@ -1166,6 +1166,7 @@ for (const file of [workflow, incremental, ...balancedFixtureSuites]) {
     ok(durations.length > count);
     const workers = fixtureShards[file];
     equal(workers.length, count);
+    if (file === goalFirst) ok(max(durations) < 95_298, file);
     if (file === protectedFinish) {
       ok(names.length >= 25, `Discovered ${names.length} Protected Finish fixtures`);
       for (const [estimate, cap, label] of [
