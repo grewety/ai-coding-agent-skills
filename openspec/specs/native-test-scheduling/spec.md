@@ -457,8 +457,9 @@ Scheduling tests SHALL require per-test timings for Briefs, Operator Workflow, i
 
 #### Scenario: Isolate fixture discovery output
 
-- **WHEN** the parent discovers fixtures via an evaluation child
-- **THEN** the child emits a framed fixture inventory without inherited Node test context
+- **WHEN** the parent discovers fixtures via an evaluation child, including inventory assertions, historical runner replay, supervisor registrations and worker estimates
+- **THEN** the child emits exactly one inventory framed with `FIXTURE_NAMES_JSON ` without inherited Node test context
+- **AND** the parent parses that frame and rejects missing, duplicate or invalid frames
 
 ### Requirement: Duration-weighted PR-fix lineage fixtures
 
@@ -472,10 +473,13 @@ Sharded runs SHALL assign Goal-First and Task-Guided PR-fix lineage tests once e
 - **AND** Goal-First readiness, stale-evidence controls, archive replay and mechanical union run as independent fixtures
 - **AND** Task-Guided readiness, stale-evidence controls, receipt replay, receipt custody and forged-gate controls run as independent fixtures
 - **AND** fixtures retain assertions and isolation
+- **AND** Goal-First readiness retains the waiver rejection, stale-evidence controls retain the wrong-gate, postimage, unrelated and tampered-review rejections, and archive replay retains committed receipt verification
 
 #### Scenario: Run the suite directly
 
-- **WHEN** Node directly runs either lineage test file
+- **WHEN** Node directly runs the Goal-First lineage test file
+- **THEN** all eight tests in that file register and run
+- **WHEN** Node directly runs the Task-Guided lineage test file
 - **THEN** all seven tests in that file register and run
 
 ### Requirement: Duration-weighted read-only review fixtures
