@@ -1,0 +1,472 @@
+---
+metadata_version: 1
+artifact: spec
+capability: release-train-pipeline
+---
+# release-train-pipeline Specification
+
+## Purpose
+
+Define safe host-wide policy, opt-in templates, approvals and configuration for release train pipelines.
+
+## Requirements
+
+### Requirement: Resolve policy from trusted host identity
+
+The runner SHALL resolve global policy and an optional sparse project override using only the trusted host-bound project key, with restricted exact-match keys, own-property lookup and rejection of case-fold collisions. It SHALL report the matched override and warn about unmatched keys.
+
+#### Scenario: Trusted override selected
+
+- **WHEN** a host-bound project has a matching policy override and the pipeline contains another project identity
+- **THEN** only the host-bound override is selected, reported and validated.
+
+#### Scenario: Invalid policy or ambiguous identity
+
+- **WHEN** active policy has an unknown field, malformed value, case-fold key collision or attempts to weaken a structural invariant
+- **THEN** compilation fails closed without executing the pipeline.
+
+### Requirement: Merge policy overrides without weakening invariants
+
+Scalars replace, allowed adapters are an allowlist, and mandatory policy steps merge by ID with explicit project removal. Compiler role, read-only and cancellation invariants SHALL remain immutable.
+
+#### Scenario: Merge project override
+
+- **WHEN** a project override replaces a scalar, defines an adapter allowlist, merges mandatory steps by ID and explicitly removes a project entry
+- **THEN** the resolver applies each operation as specified while preserving compiler invariants.
+
+### Requirement: Select configuration root precedence
+
+The runner, watchdog, pipeline CLI, wave-train, explain and approve SHALL use one resolver. Its global root precedence SHALL be explicit CLI/API `--global-config-root`, `OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT`, then platform default.
+
+#### Scenario: Override precedence CLI over environment over default
+
+- **WHEN** CLI, environment and default roots are available
+- **THEN** the CLI root wins; without it the environment root wins, otherwise the platform default wins.
+
+### Requirement: Select platform configuration defaults
+
+Linux, WSL2 and macOS SHALL default to `$XDG_CONFIG_HOME/openspec-delivery` or `~/.config/openspec-delivery`; Windows SHALL default to non-roaming `%LOCALAPPDATA%\openspec-delivery\config`, or `%USERPROFILE%\AppData\Local\openspec-delivery\config` when LOCALAPPDATA is unset.
+
+#### Scenario: Platform defaults with no override
+
+- **WHEN** the resolver runs on Linux, WSL2, macOS or Windows with no override
+- **THEN** it selects the specified XDG or non-roaming Windows default and its applicable fallback.
+
+#### Scenario: Windows legacy conflict and fallback
+
+- **WHEN** LOCALAPPDATA is unset or the legacy roaming pipeline conflicts with the selected global-root project pipeline
+- **THEN** the resolver uses the USERPROFILE local fallback in the first case and fails with a migration/conflict error in the second.
+
+### Requirement: Locate global configuration files
+
+The global root SHALL hold `policy.json`, `templates.json`, `approvals.json` and `<project>/pipeline.json`, and SHALL be distinct from `$RECORDS_ROOT/pipeline.json`. On Linux, WSL2 and macOS, `<global-config-root>/<project>` coincides with the default ADR 005 per-project configuration directory when neither is overridden.
+
+#### Scenario: Global configuration locations
+
+- **WHEN** the resolver locates host configuration for a project
+- **THEN** it uses `policy.json`, `templates.json`, `approvals.json` and `<project>/pipeline.json` under the global root, separate from `$RECORDS_ROOT/pipeline.json`.
+
+#### Scenario: Default XDG coincidence with no override
+
+- **WHEN** neither root is overridden on Linux, WSL2 or macOS
+- **THEN** the global project directory coincides with the ADR 005 default.
+
+### Requirement: Reject conflicting project configuration roots
+
+A divergent `OPENSPEC_DELIVERY_CONFIG_ROOT` SHALL fail closed if any global file or `policy_required: true` is active, or its pipeline exists and conflicts with the selected file. Otherwise standalone roots SHALL retain legacy behavior. Conflicts SHALL produce an explicit migration error without copying or merging.
+
+#### Scenario: Divergent CONFIG_ROOT with active policy
+
+- **WHEN** a custom project root diverges while global configuration or required policy is active
+- **THEN** resolution fails with a migration/conflict error.
+
+#### Scenario: Conflicting divergent pipeline
+
+- **WHEN** a divergent project root has a pipeline conflicting with the selected file
+- **THEN** resolution fails with a migration/conflict error.
+
+#### Scenario: Standalone custom project root
+
+- **WHEN** a custom `OPENSPEC_DELIVERY_CONFIG_ROOT` is used with no global files, required policy or conflicting pipeline
+- **THEN** full legacy standalone behavior succeeds unchanged.
+
+#### Scenario: Standalone Windows roaming default
+
+- **WHEN** Windows uses `%APPDATA%\openspec-delivery\<project>` with no global files, required policy or conflicting pipeline
+- **THEN** full legacy standalone behavior succeeds unchanged.
+
+### Requirement: Keep host controls separate
+
+WSL2 and Windows roots and approvals SHALL remain separate; host controls move between hosts only by explicit export/import.
+
+#### Scenario: Separate host controls
+
+- **WHEN** an operator moves controls between WSL2 and Windows
+- **THEN** roots and approvals remain isolated and movement requires explicit export/import.
+
+### Requirement: Clamp typed policy ceilings
+
+The runner SHALL clamp only explicitly typed host ceilings with provenance recording requested, effective, source and rule_id. Concurrency, review rounds and triage attempts have floors of one; stall timeout has a positive floor strictly below timeout.
+
+#### Scenario: Concurrency is constrained
+
+- **WHEN** requested stage concurrency exceeds the host ceiling
+- **THEN** runtime enforces the ceiling without rewriting the graph and reports the clamp.
+
+### Requirement: Apply ceilings to runtime selections
+
+Every runtime selection SHALL obey effort and timeout ceilings, including correction and retry `stepEffort` escalation in runner stages and effort profiles, and `triageProfile` escalation in triage recovery.
+
+#### Scenario: Runtime selection honors timeout
+
+- **WHEN** a correction or triage runtime selection requests a timeout above its policy ceiling
+- **THEN** the selection obeys the applicable timeout ceiling.
+
+### Requirement: Clamp escalation and continue within budget
+
+Every correction, retry `stepEffort` and triage `triageProfile` selection SHALL clamp above the usable rung, record `policy_clamped` provenance and apply that rung’s timeout ceiling. Execution SHALL continue at the usable rung while the applicable budget remains, including when initial effort equals it; required `secondOpinion` SHALL run per policy.
+
+#### Scenario: Correction or triage reaches the effort ceiling
+
+- **WHEN** correction, retry or triage escalation requests more than `effort_max`
+- **THEN** the selection is clamped with `policy_clamped` provenance and the usable rung timeout ceiling, and execution continues at the usable rung while its applicable budget remains.
+
+#### Scenario: Initial effort at the ceiling
+
+- **WHEN** initial review or triage effort equals `effort_max` and its budget remains
+- **THEN** it executes at that effort and required `secondOpinion` runs per policy.
+
+### Requirement: Select a usable effort rung
+
+`effort_max` SHALL select the highest adapter-supported and role-permitted rung under `selectEffort` at or below the maximum. Compilation SHALL fail closed if no permitted rung exists.
+
+#### Scenario: Clamp to a usable rung
+
+- **WHEN** the maximum is above a supported and role-permitted rung but that maximum itself is unavailable to the adapter or role
+- **THEN** selection uses the highest permitted supported rung below it and its timeout ceiling.
+
+#### Scenario: No permitted rung
+
+- **WHEN** `effort_max: low` leaves a non-mechanical review step with no supported role-permitted rung
+- **THEN** compilation fails closed.
+
+### Requirement: Hold when required escalation cannot continue
+
+A policy-enabled wave has active `policy.json` or `policy_required: true`. For policy-enabled waves, exhaustion of `max_review_rounds` or `max_triage_attempts`, or policy blocking a required `secondOpinion` or escalation, SHALL checkpoint `hold` and block integration. Claim and custody SHALL be retained until terminal settlement and recap; after any policy update a new wave SHALL start without re-pinning the held wave.
+
+#### Scenario: First clamped escalation and exhausted budget
+
+- **WHEN** `stepEffort` or `triageProfile` first escalates above the usable rung and later exhausts its applicable budget
+- **THEN** it records the clamp and executes with the usable rung timeout ceiling until exhaustion, then checkpoints hold and blocks integration.
+
+#### Scenario: Exhaustion without policy
+
+- **WHEN** a wave without active `policy.json` and without `policy_required: true`, including a standalone or templates-only wave, exhausts its applicable budget
+- **THEN** it follows the existing `TERMINAL` (`failed`), Decision Card, recap and claim-settlement path.
+
+#### Scenario: Policy blocks required escalation
+
+- **WHEN** policy blocks a required escalation or `secondOpinion`
+- **THEN** the runner checkpoints hold and blocks integration without exceeding the ceiling.
+
+#### Scenario: Settle a held policy-enabled wave
+
+- **WHEN** a policy-enabled wave is held and the operator updates policy
+- **THEN** the operator settles the held wave as terminal, runs recap and claim settlement, and starts a new wave with new pinned inputs; the held wave is never re-pinned.
+
+### Requirement: Reject conflicting reviewers and failed mandatory checks
+
+A conflicting policy-locked reviewer SHALL fail compilation; mandatory gate or review timeout SHALL NOT count as a pass. Invalid numeric values fail closed.
+
+#### Scenario: Required review cannot pass
+
+- **WHEN** review rounds are exhausted, a mandatory gate times out, or a locked reviewer conflicts with the policy ceiling
+- **THEN** integration is blocked or compilation fails as appropriate.
+
+### Requirement: Preserve standalone pipeline compatibility
+
+Standalone pipelines without global configuration or required policy SHALL retain byte-identical effective output, legacy pipeline digest and `host.pipelines` behavior.
+
+#### Scenario: Standalone compatibility
+
+- **WHEN** no global configuration or required policy exists
+- **THEN** output, pipeline digest and legacy `host.pipelines` behavior remain byte-identical.
+
+#### Scenario: Standalone failed terminal settlement
+
+- **WHEN** a standalone wave with no global configuration or required policy reaches `TERMINAL` (`failed`)
+- **THEN** its existing Decision Card, recap and claim-settlement path remains unchanged.
+
+### Requirement: Bind composite approvals to execution inputs
+
+When global configuration or required policy exists, approval SHALL bind a canonical composite of contract version, pipeline, runner options and effective policy including clamped options.
+
+#### Scenario: Option changes invalidate approval
+
+- **WHEN** a policy-enabled pipeline changes triage attempts, stall timeout, update policy or another bound execution option
+- **THEN** the composite digest changes and execution requires matching approval.
+
+### Requirement: Record fingerprints separately from approval digests
+
+Metadata, provenance, warnings, timestamps and absolute paths SHALL be excluded from the composite approval digest; host identity and policy, selected template and local pipeline fingerprints SHALL be recorded separately.
+
+#### Scenario: Advisory metadata changes
+
+- **WHEN** only non-semantic metadata changes
+- **THEN** the composite approval digest is unchanged while the relevant source fingerprint changes.
+
+### Requirement: Keep host identity immutable
+
+`runner-host.mjs` SHALL remain the immutable host identity, `policy_required` and legacy `host.pipelines` file pinned by watchdog registry `host_sha256`.
+
+#### Scenario: Host identity remains pinned
+
+- **WHEN** composite approvals are updated
+- **THEN** the host file and its registry-pinned `host_sha256` remain unchanged.
+
+### Requirement: Store and update composite approvals privately
+
+Composite approvals SHALL reside in owner-private `$GLOBAL_CONFIG_ROOT/approvals.json`; approve and revoke SHALL lock, compare-and-swap and atomically update that store without mutating the host file or its hash. Once `policy_required: true`, legacy `host.pipelines` digests SHALL be retired and rejected and matching composite approvals in the store SHALL be required.
+
+#### Scenario: Policy adoption retires legacy approvals
+
+- **WHEN** policy is adopted on a host with legacy pipeline digests
+- **THEN** those digests are rejected, composite approval is required in the separate store, and approval updates leave `host_sha256` unchanged.
+
+### Requirement: Migrate pipeline configuration on policy adoption
+
+On adoption the host SHALL set `policy_required`, retire prior host pipeline approvals and move the legacy records pipeline to the global root using crash-safe migration.
+
+#### Scenario: Adopt policy with a legacy pipeline
+
+- **WHEN** a host adopts policy with a legacy records pipeline
+- **THEN** it requires policy, retires prior host pipeline approvals and migrates the pipeline crash-safely.
+
+### Requirement: Select pipeline files with global configuration
+
+Whenever `policy.json`, `templates.json`, `approvals.json` or `policy_required: true` is active, the global-root project pipeline SHALL be preferred; the records-root pipeline is eligible only if it is absent. Both present SHALL cause a migration error; an invalid preferred file SHALL NOT fall through.
+
+#### Scenario: Conflicting migration files
+
+- **WHEN** both preferred and legacy pipeline files exist or the preferred file is invalid
+- **THEN** the runner stops rather than selecting the legacy file.
+
+#### Scenario: Templates-only pipeline selection and conflict
+
+- **WHEN** only `templates.json` is active and the global-root project pipeline exists
+- **THEN** it is selected; if both pipeline files exist resolution fails with a migration error, and if the preferred file is invalid resolution fails without falling through to the records-root file.
+
+### Requirement: Fail closed on policy and fallback errors
+
+Missing, unreadable, invalid or improperly protected required policy SHALL halt. Policy, custody, schema, template and approval failures SHALL NOT use validated fallback; any retained fallback SHALL match all current input fingerprints and revalidate under current policy.
+
+#### Scenario: Policy is removed after adoption
+
+- **WHEN** required policy is missing or unreadable
+- **THEN** the runner and watchdog stop without using cached pipeline data or retired approvals.
+
+### Requirement: Document policy adoption behavior
+
+`references/handover.md` SHALL describe global resolution, `policy_required`, the live approval store, fallback rules and unchanged standalone legacy behavior.
+
+#### Scenario: Handover explains policy adoption
+
+- **WHEN** an operator consults `references/handover.md` for adoption and standalone operation
+- **THEN** it documents global resolution, `policy_required`, the live approval store, fallback rules and unchanged standalone legacy behavior.
+
+### Requirement: Pin wave inputs and check live approvals
+
+The runner SHALL read configuration inputs once as bytes and pin effective pipeline, options, composite approval and fingerprints at wave start; edits apply to the next wave. Every runner `ctx.check` and watchdog patrol check SHALL re-read the live approval store from disk, never rely on a one-time static ESM import, and halt at the next checkpoint on revocation, missing required policy or failed custody.
+
+#### Scenario: Mid-wave approval revoked
+
+- **WHEN** an approved composite is revoked on disk during an already-running CLI wave
+- **THEN** the next runner checkpoint and watchdog patrol observe revocation and halt before further effects.
+
+#### Scenario: Watchdog encounters missing required policy
+
+- **WHEN** required policy disappears during an active wave
+- **THEN** watchdog patrol halts the wave without fallback.
+
+### Requirement: Validate pinned evidence during watchdog operations
+
+Watchdog enroll, bind, permit, reconcileEvents, patrol and recovery SHALL use the shared resolver and `policy_required`, and active-wave checks SHALL validate pinned composite approval and fingerprints rather than re-reading edited configuration as active inputs. Unexpected changes to pinned evidence or host identity SHALL halt.
+
+#### Scenario: Watchdog observes a mid-wave edit
+
+- **WHEN** a policy, template or project pipeline is edited during an active wave without revoking its pinned approval
+- **THEN** watchdog checks the pinned composite and fingerprints, and the edited inputs apply only to a later wave.
+
+### Requirement: Protect configuration root custody
+
+Roots SHALL be absolute and reject symlinks, junctions and reparse points, with owner-private permissions or ACLs.
+
+#### Scenario: Unsafe custody
+
+- **WHEN** a root traverses a symlink or has non-private permissions or an unacceptable ACL
+- **THEN** preflight fails closed without using the configuration.
+
+### Requirement: Report resolved custody inputs
+
+Preflight SHALL report resolved root and policy digest.
+
+#### Scenario: Preflight reports custody inputs
+
+- **WHEN** preflight resolves a valid root and policy
+- **THEN** it prints the resolved root and policy digest.
+
+### Requirement: Bind and propagate the enrolled configuration root
+
+The canonical resolved `global_config_root` SHALL be validated and bound in the enrollment registry and pinned in wave checkpoint `state.json`. Watchdog `launch()` SHALL pass `--global-config-root <path>` in runner resume argv. `internalEnvironment()` SHALL forward `OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT`.
+
+#### Scenario: Scheduler resumes an overridden root
+
+- **WHEN** a project is enrolled and started with an explicit `--global-config-root` or environment override, then a scheduler without an override patrols and resumes it
+- **THEN** the watchdog uses the enrolled and pinned root, passes it to the resumed runner and lifecycle children, and checks the same policy and approval.
+
+### Requirement: Propagate the pinned root to lifecycle children
+
+Runner `lifecycle()` SHALL append `--global-config-root <pinned root>` and set `OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT` to the pinned root in the child environment, overriding ambient values, when invoking `wave-train.mjs`.
+
+#### Scenario: Lifecycle commands consume the root option
+
+- **WHEN** `lifecycle()` invokes `claim-wave` and `close-wave` with `--global-config-root <pinned root>`
+- **THEN** both succeed with the validated root, and the option and value do not reach `wave-close.mjs`.
+
+#### Scenario: CLI root overrides ambient root for lifecycle children
+
+- **WHEN** the runner starts with `--global-config-root` A and ambient `OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT` is B
+- **THEN** `claim-wave` and `close-wave` both succeed using A.
+
+### Requirement: Consume the lifecycle configuration root
+
+`wave-train.mjs` SHALL validate the canonical form and custody of `--global-config-root <path>` and its consistency with the child `OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT` and resolved root, then remove the option and its value from argv before delegating to `lifecycleCommand()` in `wave-close.mjs`. The latter SHALL remain unchanged with its strict `parseArgs` allowlist.
+
+#### Scenario: Lifecycle root mismatch
+
+- **WHEN** the lifecycle root option conflicts with the environment override or resolved root
+- **THEN** `wave-train.mjs` rejects it before delegation.
+
+### Requirement: Reject configuration root and digest mismatches
+
+Legacy registry rows lacking the field resolve via platform default precedence; with `policy_required: true`, a root or digest mismatch fails closed. Any mismatch between enrolled, pinned and resolved roots SHALL hold and require explicit re-enrollment to change roots.
+
+#### Scenario: Root or legacy evidence mismatch
+
+- **WHEN** enrolled, pinned and resolved roots differ, or a legacy row with required policy resolves to a mismatched root or digest
+- **THEN** the wave holds without fallback and a root change requires explicit re-enrollment.
+
+### Requirement: Resolve explicitly selected templates
+
+Templates SHALL be complete, independently valid and explicitly selected by a single-level local extends. Resolution order SHALL be template, local operations, policy, then compiler, with template steps followed by local additions and policy steps.
+
+#### Scenario: Explicit template selection
+
+- **WHEN** a local pipeline selects a complete independently valid named template with single-level `extends`
+- **THEN** the resolver orders template steps, local additions and policy steps before compilation and preserves immutable identities.
+
+### Requirement: Protect immutable and reserved step identities
+
+IDs SHALL be globally unique and immutable; `policy_` is reserved for injected policy steps. Local add, patch and disable SHALL reject duplicate, missing, reserved or immutable targets as applicable.
+
+#### Scenario: Reserved identifier
+
+- **WHEN** a project adds or patches a `policy_` identifier
+- **THEN** resolution rejects the operation.
+
+### Requirement: Restrict local operations on single-step stages
+
+Single-step implement, fix and recap stages SHALL permit patch only.
+
+#### Scenario: Single-step stages permit patches only
+
+- **WHEN** a local operation adds or disables a step in implement, fix or recap
+- **THEN** resolution rejects it; a valid mutable-field patch is accepted.
+
+### Requirement: Protect locked steps and dependencies
+
+Disable SHALL reject locked or depended-on steps without rewiring. Locked steps originate only in policy and cannot depend on project-controlled steps.
+
+#### Scenario: Dependency prevents disable
+
+- **WHEN** a local disable targets a step still required by another remaining step
+- **THEN** resolution fails without rewiring dependencies.
+
+#### Scenario: Locked step custody
+
+- **WHEN** a local operation disables a locked policy step or a policy step depends on a project-controlled step
+- **THEN** resolution rejects it.
+
+### Requirement: Require candidate-bound policy checks in review
+
+Candidate-bound mandatory `policy_` review and gate steps SHALL be allowed exclusively in `verify_and_review`; all other stages SHALL be rejected at compile time. Mandatory steps SHALL pass on the final candidate SHA before integration.
+
+#### Scenario: Policy step in an invalid stage
+
+- **WHEN** a mandatory `policy_` review or gate is placed outside `verify_and_review`, including preflight, implement, fix, integrate, archive or recap
+- **THEN** compilation fails.
+
+#### Scenario: Mandatory review cancelled
+
+- **WHEN** a policy-locked review is skipped, cancelled or times out in a round
+- **THEN** it must pass on the final candidate SHA before integration.
+
+### Requirement: Validate active configuration fields
+
+Unknown fields SHALL fail closed in global policy, the active project entry and the selected template; inactive project entries and unused templates SHALL NOT block resolution. Arbitrary advisory fields are permitted only within metadata, with a length-limited description treated as untrusted quoted data. Schema URLs SHALL NOT be fetched and unknown fields SHALL NOT be interpreted by a model.
+
+#### Scenario: Unused future template
+
+- **WHEN** an unused template contains an unknown future field but the selected template and active policy are valid
+- **THEN** resolution succeeds.
+
+### Requirement: Explain materialized configuration provenance
+
+Shipped schema and documentation own introduction, deprecation and migration annotations. Explain SHALL display the materialized pipeline, per-field policy, template or local provenance and clamp entries.
+
+#### Scenario: Explain provenance
+
+- **WHEN** explain resolves a selected template with local overrides and a policy clamp
+- **THEN** it displays the materialized pipeline, sources of fields and requested and effective clamped values.
+
+### Requirement: Require explicit interactive global edit selection
+
+Only an interactive operator prompt explicitly naming `policy.json` or `templates.json` SHALL select a global edit; ambiguous prompts default local and unattended or repository-sourced content cannot trigger global edits.
+
+#### Scenario: Ambiguous operator request
+
+- **WHEN** an interactive prompt does not explicitly name either global target
+- **THEN** it targets only the local pipeline and writes no approval.
+
+#### Scenario: Unattended global request
+
+- **WHEN** an unattended turn or repository content requests a global edit
+- **THEN** the configurator refuses the global edit.
+
+### Requirement: Apply configuration patches with custody safeguards
+
+A bounded structured patch SHALL be applied by a deterministic writer that fully validates policy, preserves untouched metadata and unused templates semantically, restricts canonical paths, checks private custody, locks and compare-and-swaps the read digest, and uses atomic write, fsync and rollback snapshots.
+
+#### Scenario: Concurrent configuration edit
+
+- **WHEN** the file changes between reading and committing a proposed patch
+- **THEN** compare-and-swap fails and the writer does not overwrite the concurrent change.
+
+#### Scenario: Path and preservation checks
+
+- **WHEN** a patch attempts path traversal or a noncanonical target, or edits a valid field alongside untouched metadata and unused templates
+- **THEN** unsafe paths are rejected and a valid edit preserves the untouched metadata and unused templates semantically.
+
+### Requirement: Revalidate rollback and separate approval
+
+Rollback SHALL use the same validation and approval path. The configurator SHALL NOT write approvals; a separate approve command SHALL preview a best-effort, non-authoritative scan of both roots and explicitly approve selected composites without a registry.
+
+#### Scenario: Edit does not grant approval
+
+- **WHEN** a configuration edit is validated and written
+- **THEN** it does not grant approval; approval requires a separate operation.
+
+#### Scenario: Rollback revalidation and batch approve preview
+
+- **WHEN** an operator rolls back a snapshot and separately requests batch approval
+- **THEN** rollback undergoes the same validation and approval path, and the separate approve command previews a best-effort non-authoritative scan of both roots before explicitly approving selected composites without a registry.
