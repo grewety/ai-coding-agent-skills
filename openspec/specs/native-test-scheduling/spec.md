@@ -40,7 +40,7 @@ Without valid override, sharded native concurrency SHALL be 1 to available paral
 
 ### Requirement: Unchanged serial and unsharded paths
 
-The runner SHALL use one fixture process with `--serial` and cap unsplit native runs at min(4, available parallelism). Both SHALL ignore overrides. Overrides SHALL NOT change shard counts, duration estimates, job order or fixture isolation and SHALL affect only per-file shard concurrency.
+The runner SHALL use one fixture process with `--serial` and cap unsplit native runs at min(4, available parallelism). Both SHALL ignore overrides. Overrides SHALL affect only sharded native runs and SHALL NOT change CI shard counts, total file duration estimates or fixture isolation.
 
 #### Scenario: Serial inventory
 
@@ -60,12 +60,18 @@ The runner SHALL use one fixture process with `--serial` and cap unsplit native 
 
 ### Requirement: Bounded concurrency override
 
-Sharded native runs SHALL accept positive integer environment overrides capped at 32 processes and ignore other values. Overrides SHALL NOT affect serial or unsplit runs.
+Sharded native runs SHALL accept positive integer environment overrides capped at 32 processes and ignore other values. Overrides SHALL NOT affect serial or unsplit runs. Effective concurrency SHALL cap each split file's worker count; this MAY change job estimates and order while preserving total file estimates and isolation.
 
 #### Scenario: Valid override
 
 - **WHEN** sharded override is 6
 - **THEN** run up to 6 concurrent fixture processes
+
+#### Scenario: Override changes a split file's layout
+
+- **WHEN** a valid sharded override changes a file's effective worker count
+- **THEN** recompute job estimates using the recorded worker estimates if their count matches, or the total file estimate divided by the effective count otherwise
+- **AND** sort the resulting jobs by the specified ordering while retaining the same total file estimate, CI shard counts and fixture isolation
 
 #### Scenario: Malformed or non-positive override
 
@@ -526,7 +532,7 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 
 - **WHEN** splitting two macOS or twelve Windows Blacksmith jobs
 - **THEN** round same-OS Blacksmith median file spans up to 100 ms multiples for macOS and Windows
-- **AND** derive Windows 12-shard companion placement estimates from mean file spans in runs `52442292922` and `52399320030`, and adjust supervisor worker-peak estimates using pipeline policy measurements from run `52464123191`
+- **AND** derive Windows 12-shard companion placement and supervisor worker-peak estimates using post-#1206 run `52506583519`, retaining runs `52442292922`, `52399320030` and pipeline policy measurements from `52464123191` as historical calibration evidence
 - **AND** retain runs `52266799586` and `52274185213` as historical whole-shard observations, distinguished from file estimates
 - **AND** use the rounded same-OS Blacksmith median file weights as the fallback when a Windows 12-shard placement estimate is absent
 - **AND** keep Wave 57–59 hosted smoothing for four-shard macOS replay and eight-shard Windows
@@ -647,3 +653,18 @@ Only the Windows `taskkill` cancellation path SHALL treat `ESRCH` from `process.
 
 - **WHEN** Windows taskkill fails and the liveness probe throws `EPERM` or another error
 - **THEN** report `Unconfirmed process tree cancellation` and attempt to kill the child
+
+### Requirement: Sharded job layout estimates
+
+The runner SHALL use recorded worker estimates when their count matches the effective worker count; otherwise it SHALL divide the total recorded file estimate by that count. Sharded jobs SHALL sort by descending estimate, filename and shard index.
+
+#### Scenario: Worker count differs from recorded estimates
+
+- **WHEN** a sharded file's effective worker count differs from the number of recorded worker estimates
+- **THEN** each job uses the total file estimate divided by the effective count
+- **AND** the resulting jobs are sorted by descending estimate, filename and shard index
+
+#### Scenario: Worker count matches recorded estimates
+
+- **WHEN** a sharded file's effective worker count matches the number of recorded worker estimates
+- **THEN** its jobs use the recorded worker estimates
