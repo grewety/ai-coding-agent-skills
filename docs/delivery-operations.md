@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.54.0, wiki sync
-  is 1.42.0, and Supervisor is 1.31.20. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.55.0, wiki sync
+  is 1.42.0, and Supervisor is 1.31.21. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1326,3 +1326,9 @@ Supervisor can summarize selected local Claude, Codex, AgY and Pi logs in a priv
 ## Watchdog and pipeline previews
 
 Follow [private patrol and pipeline prompts](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#private-patrol) and [host custody](../skills/delivery-operations/release-train-supervisor/references/handover.md#watchdog-custody). Set STATE_ROOT for authorized automatic enrollment. Keep registry.json outside Git. Use a single --once pass for patrol. Service generation grants no installation or launch authority. Reconcile uncertain Drivers before replacement. Restart backoff blocks launches while custody checks continue. After final or failed settlement, patrol can repair the signed close receipt and release a dead runner’s lease without starting another wave. Preview pipeline.json edits and rollback while idle, then bind explicit apply to the preview and obtain independent pipeline approval.
+
+### Driver recovery and local status
+
+Qualified writable hosts implement [Driver event recovery](../skills/delivery-operations/release-train-supervisor/references/handover.md#driver-event-recovery) with read-only `host.watch.childEvents(childIdentity, afterSeq)`. Retain immutable, contiguous events through settlement. The runner persists each attempt before launch and checkpoints terminal disposition before releasing custody. Manual and watchdog recovery check every tracked child, including a prior wave awaiting settlement repair. Preserve the private lease and receipts on an uncertain exit, missing owner or event gap. Reconcile the original operation before continuing.
+
+Use [private status discovery](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#private-status-discovery) for a separately authorized loopback listener. The owner-private `$STATE_ROOT/discovery/<instance_id>.json` contains only instance UUID, PID, process start milliseconds, protocol version and HTTP origin. Hold unprovable identities and prune only confirmed stale records. The uncached `GET /api/v1/state` endpoint serves sanitized project and status pairs without queries, writes, credentials or terminal output.

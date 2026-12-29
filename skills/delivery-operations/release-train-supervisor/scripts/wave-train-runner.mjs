@@ -2,11 +2,12 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, lstatSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { assertDecisionAllowsWave } from "./decision-gate-bridge.mjs";
-import { custodyFailure, hostTurn, withProgress, execute, internalEnvironment, processIdentity, SecretInPatch } from "./agent-adapters.mjs";
+import { groupAbsent, uuidPattern, custodyFailure, hostTurn, withProgress, execute, internalEnvironment, processIdentity, SecretInPatch } from "./agent-adapters.mjs";
 import { compilePipeline, requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, parseRecordJson,
   verifyPrivateDirectory, sameNode } from "./record-io.mjs";
@@ -142,13 +143,62 @@ function journal(ctx, lease) {
     need(hash(bytes) === expected, "Evidence changed");
     return parseRecordJson(bytes);
   };
+  ctx.teardown = () => teardown(ctx);
+  ctx.childIdentity = childId => ({ parentRunId: state.parentRunId, childId, attemptUuid: randomUUID() });
+  ctx.beginChild = ({ childId: operation, attemptUuid }, adapter) => {
+    need(typeof host.watch?.childEvents === "function", "Missing child event custody");
+    const effect = state.effects[operation];
+    need(!effect.attemptUuid && state.children.every(child => complete(state, child)) &&
+      readOwner(root).child === null, "Attempt already checkpointed or outstanding");
+    const child = { childId: operation, attemptUuid, lastAckSeq: 0, terminalState: null };
+    Object.assign(effect, { attemptUuid: child.attemptUuid, adapter });
+    state.children.push(child);
+    ctx.save({});
+  };
+  ctx.neverStarted = identity => {
+    const child = state.children.find(row => row.childId === identity.childId);
+    const effect = state.effects[child.childId];
+    need(pendingOnly(readOwner(root).child, identity, effect.adapter), "Child custody changed");
+    effect.eventReceipt = ctx.put(eventId(identity, 0) + ".json", stallProof(identity));
+    child.terminalState = "never-started";
+    ctx.save({});
+  };
+  ctx.drainChild = async identity => {
+    const child = state.children.find(row => row.childId === identity.childId);
+    const check = async () => {
+      await ctx.check("child-events", { operation_id: identity.childId });
+      const receipt = readOwner(root).child;
+      need(receipt && !receipt.pending && receipt.operation === identity.childId &&
+        Object.keys(identity).every(key => receipt[key] === identity[key]), "Child custody changed");
+    };
+    await drain(ctx, child, check, true);
+    const receipt = readOwner(root).child;
+    if (receipt.adapter !== "codex") {
+      need(receipt.pid === receipt.group, "Unconfirmed Driver custody");
+      const deadline = performance.now() + 2000;
+      while (processIdentity(receipt.pid) !== null || !groupAbsent(receipt.group)) {
+        need(receipt.adapter === "codex-app-server" && performance.now() < deadline, "Unconfirmed Driver custody");
+        await wait(50, undefined, { signal });
+        await check();
+      }
+      if (process.platform === "win32") {
+        need(await hostTurn(ctx, "tree-exit", () => host.watch.treeExited(receipt), 10000) === true,
+          "Unverified Windows tree exit");
+      }
+    }
+    return child.terminalState;
+  };
+  let saved = state.generation ? digest(state) : undefined;
   ctx.save = changes => {
     need(sameNode(lease, verifyPrivateDirectory(path.join(root, "runner.lock"))), "Lease changed");
     verifyPrivateDirectory(folder);
     const previous = readPrivateJson(file, max);
-    need((previous?.generation ?? 0) === state.generation, "Stale writer");
+    need((previous?.generation ?? 0) === state.generation && (previous ? digest(previous) : undefined) === saved,
+      "Stale writer");
+    if (changes.stage === "LOOP") ctx.teardown();
     Object.assign(state, changes, { generation: state.generation + 1 });
-    put(file, state, true);
+    cursors(state, folder);
+    saved = put(file, state, true);
     if (previous?.stage !== state.stage || previous?.integrationDeadline !== state.integrationDeadline) {
       ctx.progress?.({ transition: "stage", stage: state.stage, integrationDeadline: state.integrationDeadline });
     }
@@ -182,16 +232,21 @@ function journal(ctx, lease) {
     const prior = state.effects[id];
     if (prior?.digest) return cachedEffect(name, id);
     const request = { name, id, change: state.change, wave: state.wave, folder, head: state.head, signal };
+    const child = prior?.attemptUuid && state.children.find(row => row.childId === id);
+    if (child) Object.assign(request, identityOf(state, child));
     await ctx.check(name, { operation_id: id });
     let outcome;
     if (prior) {
       const recovered = await hostTurn(ctx, "reconcile:" + name, signal => host.reconcile({ ...request, signal }));
       need(recovered?.status === "verified" || recovered?.status === "never-started", "Uncertain effect requires reconciliation");
-      if (recovered.status === "verified") {
+      if (child?.terminalState === "never-started") {
+        need(recovered.status === "never-started", "Conflicting effect receipt");
+        outcome = { stalled: true };
+      } else if (recovered.status === "verified") {
         need(recovered.output !== undefined, "Missing recovered receipt");
         outcome = recovered.output;
       }
-      else need(!exists(record(receipt)), "Conflicting effect receipt");
+      else need(!prior.attemptUuid && !exists(record(receipt)), "Conflicting effect receipt");
     } else {
       state.effects[id] = { name };
       ctx.save({});
@@ -199,12 +254,13 @@ function journal(ctx, lease) {
     if (outcome === undefined) {
       await ctx.check(name, { operation_id: id });
       host.faultPoint?.("before", name, id);
+      if (name === "close-wave") ctx.teardown();
       outcome = await run(request);
       host.faultPoint?.("after", name, id, structuredClone(outcome));
     }
     need(outcome !== undefined, "Missing effect receipt");
     const proof = ctx.put(receipt, outcome);
-    state.effects[id] = { name, digest: proof };
+    state.effects[id].digest = proof;
     ctx.save({});
     return outcome;
   }
@@ -304,6 +360,7 @@ async function runOne(ctx, lease) {
   } else need(["PREFLIGHT", "CLAIM"].includes(state.stage), "Missing claim");
   ctx.progress?.({ transition: "resume", wave, stage: state.stage, integrationDeadline: state.integrationDeadline,
     stall_timeout_ms: ctx.pipeline.stall_timeout_ms ?? 180000, integration_timeout_ms: ctx.pipeline.integration_timeout_ms ?? 1800000 });
+  if (!state.parentRunId) ctx.save({ parentRunId: randomUUID(), children: [] });
   syncFriction(ctx);
   ctx.save({ hold: null });
   let checking;
@@ -327,7 +384,19 @@ async function runOne(ctx, lease) {
   } finally { clearInterval(timer); }
 }
 
-function acquireLease(root, lock, ticket, host, approved) {
+// The caller holds runner.acquire and has checked for orphaned children.
+export function createLease(lock, host, approved) {
+  const file = path.join(lock, "owner.json");
+  mkdirSync(lock, { mode: 0o700 });
+  const identity = verifyPrivateDirectory(lock);
+  const now = Date.now();
+  put(file, { ...processIdentity(process.pid), machine: hash(hostname()), stage: "START",
+    project: host.project, grant: host.grant, host_sha256: approved,
+    sequence: 0, progress_at: now, deadline: now + 180000, stall_timeout_ms: 180000, active: {}, child: null });
+  return identity;
+}
+
+async function acquireLease(root, lock, ticket, host, approved, grant) {
   const guard = path.join(root, "runner.acquire");
   mkdirSync(guard, { mode: 0o700 });
   try {
@@ -337,7 +406,7 @@ function acquireLease(root, lock, ticket, host, approved) {
       pending === undefined, "Unverified watchdog reservation");
     const file = path.join(lock, "owner.json");
     if (exists(lock)) {
-      verifyPrivateDirectory(lock);
+      const lease = verifyPrivateDirectory(lock);
       const owner = readPrivateJson(file, 65536);
       need(owner?.machine === hash(hostname()) && Number.isSafeInteger(owner.pid) && owner.pid > 0,
         "Unverifiable runner lease");
@@ -345,16 +414,29 @@ function acquireLease(root, lock, ticket, host, approved) {
       try { process.kill(owner.pid, 0); }
       catch (error) { absent = error.code === "ESRCH"; }
       need(absent, "Outstanding runner lease");
-      need(!owner.start && !owner.child, "Watchdog custody reconciliation required");
+      const waves = childWaves(root, grant, owner);
+      if (owner.start || owner.child) {
+        const { recover } = await import("./wave-train-watchdog.mjs");
+        const bytes = readBytes(file, 65536, { ownerOnly: true });
+        const verify = () => {
+          need(sameNode(lease, verifyPrivateDirectory(lock)) && readBytes(file, 65536, { ownerOnly: true }).equals(bytes) &&
+            digest(parseRecordJson(bytes)) === digest(owner) &&
+            owner.project === host.project && owner.grant === host.grant && owner.host_sha256 === approved,
+          "Runner advanced");
+          checkGrant(root, grant);
+        };
+        verify();
+        const hold = () => { throw new Error("Watchdog custody reconciliation required"); };
+        need(await recover(recoveryOwner(owner, waves), {}, host, hold) === "recovered", "Outstanding runner lease");
+        verify();
+        await reconcileChildren(waves, host, lease, undefined, verify);
+        verify();
+      } else need(!waves.length, "Unverified legacy lease");
       unlinkSync(file);
       rmdirSync(lock);
     }
-    mkdirSync(lock, { mode: 0o700 });
-    const identity = verifyPrivateDirectory(lock);
-    const now = Date.now();
-    put(file, { ...processIdentity(process.pid), machine: hash(hostname()), stage: "START",
-      project: host.project, grant: host.grant, host_sha256: approved,
-      sequence: 0, progress_at: now, deadline: now + 180000, stall_timeout_ms: 180000, active: {}, child: null });
+    childWaves(root, grant);
+    const identity = createLease(lock, host, approved);
     if (ticket) {
       Object.assign(ticket, pending);
       unlinkSync(reservation);
@@ -365,9 +447,13 @@ function acquireLease(root, lock, ticket, host, approved) {
 
 function progressWriter(lock, lease) {
   const file = path.join(lock, "owner.json");
-  const owner = readPrivateJson(file, 65536);
-  return changes => {
-    need(sameNode(lease, verifyPrivateDirectory(lock)), "Runner lease lost");
+  const owner = parseRecordJson(readBytes(file, 65536, { ownerOnly: true }));
+  const verify = () => {
+    need(sameNode(lease, verifyPrivateDirectory(lock)) &&
+      digest(readPrivateJson(file, 65536)) === digest(owner), "Runner advanced");
+  };
+  const progress = changes => {
+    verify();
     const now = Date.now();
     const { begin, end, ...update } = changes;
     Object.assign(owner, update, { sequence: owner.sequence + 1, progress_at: now });
@@ -383,17 +469,19 @@ function progressWriter(lock, lease) {
     owner.deadline = hasLiveTurn ? Math.max(...deadlines) : Math.max(between, ...deadlines);
     put(file, owner, true);
   };
+  return Object.assign(progress, { verify });
 }
 
 export async function runTrain(directory, host, ticket, approved) {
   const root = privateRecordsRoot(directory);
   const lock = path.join(root, "runner.lock");
-  const lease = acquireLease(root, lock, ticket, host, approved);
+  const grant = loadGrant(root);
+  need(grant.project === host.project && grant.project !== "wiki" && host.grant === grantDigest(grant) &&
+    realpathSync.native(host.vault) === host.vault, "Host binding mismatch");
+  const lease = await acquireLease(root, lock, ticket, host, approved, grant);
   const progress = progressWriter(lock, lease);
   try {
-    const grant = loadGrant(root);
-    need(grant.project === host.project && grant.project !== "wiki" && host.grant === grantDigest(grant) &&
-      realpathSync.native(host.vault) === host.vault, "Host binding mismatch");
+    await reconcileChildren(childWaves(root, grant), host, lease, progress);
     if (ticket) {
       const { reconcileEvents } = await import("./wave-train-watchdog.mjs");
       const context = { root, grant, host, progress, ...locate(root, grant) };
@@ -408,9 +496,11 @@ export async function runTrain(directory, host, ticket, approved) {
       if (reason !== "settled") return { reason };
     }
   } finally {
-    need(sameNode(lease, verifyPrivateDirectory(lock)), "Runner lease lost");
+    progress.verify();
     const file = path.join(lock, "owner.json");
-    if (!readPrivateJson(file, 65536).child) {
+    const owner = readOwner(root);
+    if (!owner.child && childWaves(root, grant, owner).every(({ state, folder }) =>
+      cursors(state, folder).every(child => complete(state, child)))) {
       unlinkSync(file);
       rmdirSync(lock);
     }
@@ -456,4 +546,254 @@ if (process.argv[1] && path.resolve(process.argv[1]) === script) {
     console.error("Wave-Train held. Check private custody, pipeline, live authority and pending receipts.");
     process.exitCode = 1;
   });
+}
+
+const terminals = ["succeeded", "failed", "cancelled"];
+const validUuid = value => typeof value === "string" && uuidPattern.test(value);
+const sha = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const identityOf = (state, child) => ({
+  parentRunId: state.parentRunId, childId: child.childId, attemptUuid: child.attemptUuid,
+});
+const eventId = (identity, seq) => digest([...Object.values(identity), seq]);
+const eventRow = (identity, seq, terminalState) => ({
+  ...identity, seq, type: terminalState === null ? "progress" : "terminal", terminalState,
+});
+
+const stallProof = identity => ({ ...identity, stalled: true, neverStarted: true });
+function pendingOnly(receipt, identity, adapter) {
+  return digest(receipt) === digest({ ...identity, adapter, operation: identity.childId, pending: true });
+}
+
+function legacyReaders(state, folder, pending) {
+  if (!pending.length) return true;
+  const bytes = readBytes(path.join(folder, "pipeline.json"), 262144);
+  need(hash(bytes) === state.pipeline, "Unverified legacy custody");
+  const steps = compilePipeline(bytes).stages.flatMap(stage => stage.steps.flatMap(entry => entry.parallel ?? [entry]));
+  return pending.every(({ name }) => {
+    const match = /^round-[1-9]\d*-([a-z][a-z0-9_-]*)(?:@triage-[1-9]\d*)?-invoke(?:-backoff)?$/.exec(name);
+    return match && steps.some(step => step.id === match[1] && step.readOnly);
+  });
+}
+
+function verifiedStall(state, child) {
+  const effect = state.effects[child.childId];
+  return child.lastAckSeq === 0 && !effect.eventIntent && !effect.eventHold &&
+    (effect.digest === undefined || effect.digest === digest({ stalled: true })) &&
+    effect.eventReceipt === digest(stallProof(identityOf(state, child)));
+}
+
+function validDisposition(state, child) {
+  const { lastAckSeq, terminalState } = child;
+  const effect = state.effects[child.childId];
+  if (terminalState === "never-started") return verifiedStall(state, child);
+  if (!lastAckSeq) return terminalState === null && effect.eventReceipt === undefined;
+  return (terminalState === null || terminals.includes(terminalState)) &&
+    effect.eventReceipt === digest(eventRow(identityOf(state, child), lastAckSeq, terminalState));
+}
+
+function cursors(state, folder) {
+  const effects = Object.entries(state.effects);
+  const bound = effects.filter(([, effect]) => ["attemptUuid", "eventHold", "eventReceipt", "eventIntent"]
+    .some(field => Object.hasOwn(effect, field)));
+  if (!Object.hasOwn(state, "children") && !Object.hasOwn(state, "parentRunId")) {
+    const pending = Object.values(state.effects).filter(effect => !effect.digest && /-invoke(-backoff)?$/.test(effect.name));
+    need(!bound.length && legacyReaders(state, folder, pending), "Unverified legacy custody");
+    return [];
+  }
+  need(validUuid(state.parentRunId) && Array.isArray(state.children) && state.children.length <= 256 &&
+    state.children.length === bound.length, "Invalid child cursor");
+  const ids = new Set(), attempts = new Set();
+  for (const child of state.children) {
+    const { childId, attemptUuid, lastAckSeq, terminalState } = child;
+    const effect = state.effects[childId];
+    const stalled = terminalState === "never-started";
+    need(Object.keys(child).length === 4 && sha(childId) && validUuid(attemptUuid) &&
+      !ids.has(childId) && !attempts.has(attemptUuid) && effect?.attemptUuid === attemptUuid &&
+      ["codex", "codex-direct", "codex-app-server"].includes(effect.adapter) &&
+      digest([state.grant, state.handover, state.wave, effect.name]) === childId &&
+      Number.isSafeInteger(lastAckSeq) && lastAckSeq >= 0 &&
+      validDisposition(state, child) &&
+      (effect.eventHold === undefined || effect.eventHold === true) &&
+      (effect.eventIntent === undefined || (terminalState === null && sha(effect.eventIntent))),
+    "Invalid child binding");
+    if (stalled && folder) {
+      const file = path.join(folder, eventId(identityOf(state, child), 0) + ".json");
+      need(hash(readBytes(file, max)) === effect.eventReceipt, "Missing stall proof");
+    }
+    ids.add(childId);
+    attempts.add(attemptUuid);
+  }
+  return state.children;
+}
+
+function complete(state, child) {
+  const effect = state.effects[child.childId];
+  return child.terminalState !== null && !effect.eventIntent && !effect.eventHold &&
+    validDisposition(state, child);
+}
+
+function verifyReceipt(ctx, child) {
+  if (!child.lastAckSeq && child.terminalState !== "never-started") return;
+  const id = eventId(identityOf(ctx.state, child), child.lastAckSeq);
+  ctx.read(id + ".json", ctx.state.effects[child.childId].eventReceipt);
+}
+
+function teardown(ctx) {
+  const owner = readOwner(ctx.root);
+  const stored = readPrivateJson(path.join(ctx.folder, "state.json"), max);
+  need(stored?.generation === ctx.state.generation && stored.parentRunId === ctx.state.parentRunId &&
+    digest(cursors(stored, ctx.folder)) === digest(cursors(ctx.state, ctx.folder)) &&
+    cursors(stored, ctx.folder).every(child => complete(stored, child)), "Outstanding child checkpoint");
+  need(owner.child === null, "Outstanding child custody");
+  for (const child of cursors(ctx.state, ctx.folder)) {
+    need(complete(ctx.state, child), "Incomplete child events");
+    verifyReceipt(ctx, child);
+  }
+}
+
+function validateBatch(rows, identity, child) {
+  need(Array.isArray(rows) && rows.length <= 64 && encode(rows).length <= 32768, "Invalid child batch");
+  let seq = child.lastAckSeq, terminal = child.terminalState;
+  const events = [];
+  for (const [index, row] of rows.entries()) {
+    const duplicate = index === 0 && seq > 0 && row.seq === seq;
+    const expected = eventRow(identity, duplicate ? seq : seq + 1, duplicate ? terminal : row.terminalState);
+    need(Object.keys(row).length === 6 && Object.entries(expected).every(([key, value]) => row[key] === value) &&
+      Number.isSafeInteger(row.seq) && (duplicate || terminal === null) &&
+      (row.terminalState === null || terminals.includes(row.terminalState)), "Conflicting child history");
+    if (duplicate) continue;
+    events.push(expected);
+    seq = row.seq;
+    terminal = row.terminalState;
+  }
+  return events;
+}
+
+// The only event effect is exclusive publication of its canonical receipt.
+// An interrupted publication can be retried with exactly the same bytes.
+async function drain(ctx, child, check, live = false) {
+  const { host, state } = ctx;
+  const identity = identityOf(state, child);
+  const effect = state.effects[child.childId];
+  verifyReceipt(ctx, child);
+  if (child.terminalState === "never-started") return;
+  const overall = performance.now() + 300000;
+  let deadline = Math.min(overall, performance.now() + 60000);
+  let idleDeadline;
+  for (let turn = 0; live || turn < 4; turn++) {
+    await check();
+    const remaining = Math.ceil(deadline - performance.now());
+    if (remaining <= 0) break;
+    const rows = await hostTurn(ctx, "child-events", () =>
+      host.watch.childEvents({ ...identity }, child.lastAckSeq), Math.min(10000, remaining));
+    const events = validateBatch(rows, identity, child);
+    await check();
+    for (const event of events) {
+      need(performance.now() < overall, "Child drain deadline");
+      const id = eventId(identity, event.seq);
+      const proof = digest(event);
+      need(!effect.eventIntent || effect.eventIntent === proof, "Child event changed");
+      effect.eventIntent = proof;
+      ctx.save({});
+      host.faultPoint?.("before", "child-event", id);
+      need(ctx.put(id + ".json", event) === proof, "Unverified child event");
+      host.faultPoint?.("after", "child-event", id);
+      effect.eventReceipt = proof;
+      delete effect.eventIntent;
+      Object.assign(child, { lastAckSeq: event.seq, terminalState: event.terminalState });
+      ctx.save({});
+    }
+    if (child.terminalState !== null) {
+      if (effect.eventHold) {
+        delete effect.eventHold;
+        ctx.save({});
+      }
+      return;
+    }
+    if (events.length) {
+      idleDeadline = undefined;
+      deadline = Math.min(overall, performance.now() + 60000);
+    } else {
+      // Decide whether to re-poll only after an empty batch. Once scheduled,
+      // the poll gets its full timeout within the overall drain deadline.
+      const now = performance.now();
+      if (!live || (idleDeadline !== undefined && now >= idleDeadline)) break;
+      idleDeadline ??= now + 2000;
+      await wait(50, undefined, { signal: ctx.signal });
+    }
+  }
+  throw new Error("Missing child terminal");
+}
+
+function readOwner(root) {
+  return parseRecordJson(readBytes(path.join(root, "runner.lock", "owner.json"), 65536, { ownerOnly: true }));
+}
+
+export function childWaves(root, grant, owner) {
+  const next = locate(root, grant);
+  const waves = [];
+  for (let wave = 1; wave <= next.wave; wave++) {
+    const folder = wavePath(root, grant, wave);
+    const state = wave === next.wave ? next.state : readPrivateJson(path.join(folder, "state.json"), max);
+    if (!state) continue;
+    if (state.stage === "LOOP" && owner?.wave !== wave) {
+      need(cursors(state, folder).every(child => complete(state, child)), "Unsettled child");
+      continue;
+    }
+    need(state.wave === wave && state.grant === grantDigest(grant) && state.schema_version === 1 &&
+      Number.isSafeInteger(state.generation) && state.generation > 0, "Invalid wave checkpoint");
+    const children = cursors(state, folder);
+    if (children.length || (state.stage === "SETTLE" && exists(folder + ".settled.json"))) {
+      waves.push({ root, grant, state, wave, folder });
+    }
+    for (const child of children) {
+      if (!child.terminalState) need(owner?.wave === wave && owner.child?.childId === child.childId,
+        "Missing child owner");
+    }
+  }
+  if (owner?.child) {
+    const state = waves.find(item => item.wave === owner.wave)?.state;
+    const receipt = owner.child;
+    const child = state?.children.find(item => item.childId === receipt.operation);
+    need(child && receipt.childId === child.childId && receipt.attemptUuid === child.attemptUuid &&
+      receipt.parentRunId === state.parentRunId && receipt.adapter === state.effects[child.childId].adapter &&
+      (child.terminalState === "never-started" ? pendingOnly(receipt, identityOf(state, child), receipt.adapter) :
+        receipt.adapter !== "codex" || receipt.attempt === child.attemptUuid), "Unbound child custody");
+  }
+  return waves;
+}
+
+// Only a validated pending lease with a durable no-launch receipt can skip process recovery.
+export function recoveryOwner(owner, waves) {
+  const wave = waves.find(item => item.wave === owner.wave);
+  const child = wave?.state.children?.find(row => row.childId === owner.child?.childId);
+  return child?.terminalState === "never-started" ? { ...owner, child: null } : owner;
+}
+
+export async function reconcileChildren(waves, host, lease, progress, verify = () => {}) {
+  let failure;
+  for (const wave of waves) {
+    if (!wave.state.children?.length) continue;
+    verify();
+    const ctx = { ...wave, host, progress, signal: new AbortController().signal };
+    journal(ctx, lease);
+    const { state } = ctx;
+    need(sha(state.handover) && sha(state.pipeline) && host.pipelines.includes(state.pipeline), "Revoked pipeline");
+    ctx.read("handover.json", state.handover);
+    ctx.read("pipeline.json", state.pipeline);
+    for (const child of state.children) {
+      try {
+        await drain(ctx, child, async () => {
+          await ctx.check("child-events", { operation_id: child.childId });
+          verify();
+        });
+      } catch (error) {
+        verify();
+        state.effects[child.childId].eventHold = true;
+        ctx.save({});
+        failure ??= error;
+      }
+    }
+  }
+  if (failure) throw new Error("Unconfirmed Driver custody", { cause: failure });
 }
