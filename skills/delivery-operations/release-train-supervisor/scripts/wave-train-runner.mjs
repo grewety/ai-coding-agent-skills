@@ -677,7 +677,8 @@ async function drain(ctx, child, check, live = false) {
   const effect = state.effects[child.childId];
   verifyReceipt(ctx, child);
   if (child.terminalState === "never-started") return;
-  const deadline = performance.now() + 60000;
+  const overall = performance.now() + 300000;
+  let deadline = Math.min(overall, performance.now() + 60000);
   let idleDeadline;
   for (let turn = 0; live || turn < 4; turn++) {
     await check();
@@ -688,7 +689,7 @@ async function drain(ctx, child, check, live = false) {
     const events = validateBatch(rows, identity, child);
     await check();
     for (const event of events) {
-      need(performance.now() < deadline, "Child drain deadline");
+      need(performance.now() < overall, "Child drain deadline");
       const id = eventId(identity, event.seq);
       const proof = digest(event);
       need(!effect.eventIntent || effect.eventIntent === proof, "Child event changed");
@@ -709,8 +710,10 @@ async function drain(ctx, child, check, live = false) {
       }
       return;
     }
-    if (events.length) idleDeadline = undefined;
-    else {
+    if (events.length) {
+      idleDeadline = undefined;
+      deadline = Math.min(overall, performance.now() + 60000);
+    } else {
       // Decide whether to re-poll only after an empty batch. Once scheduled,
       // the poll gets its full timeout within the overall drain deadline.
       const now = performance.now();

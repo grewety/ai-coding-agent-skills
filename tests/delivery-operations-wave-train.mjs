@@ -2166,6 +2166,35 @@ function findUnusedPid() {
   throw new Error("No unused PID confirmed by ESRCH after 64 probes");
 }
 
+function makeTracked({ scenario, host, pipeline, vault }) {
+  return async (label, adapter, waves = 1, stallTimeout) => {
+    const graph = structuredClone(pipeline);
+    if (stallTimeout) graph.stall_timeout_ms = stallTimeout;
+    graph.stages[1].steps[0].adapter = adapter;
+    const fixture = await scenario(label, graph, waves);
+    const { site, directory, readState } = fixture;
+    const terminal = (id, seq = 1) => ({ ...id, seq, type: "terminal", terminalState: "succeeded" });
+    site.watch = { treeExited: () => true, childEvents: (id, after) => after ? [] : [terminal(id)] };
+    site.runtime = (step, binding) => step.readOnly ? host.runtime(step, binding) : {
+      async invoke(request) {
+        const state = await readState();
+        const owner = runnerOwner(directory).child;
+        assert.equal(owner.pending, true);
+        assert.equal(owner.operation, binding.id);
+        assert.equal(state.parentRunId, request.parentRunId);
+        assert.equal(state.children.at(-1).attemptUuid, request.attemptUuid);
+        assert.equal(binding.attemptUuid, owner.attemptUuid);
+        assert.equal(owner.childId, binding.id);
+        const pid = findUnusedPid();
+        request.custody(adapter === "codex" ? { attempt: request.attemptUuid, cwd: vault, id: "owned",
+          space: "alpha", address: "t2" } : { pid, group: pid, start: digest("child") });
+        return host.runtime(step, binding).invoke(request);
+      },
+    };
+    return { ...fixture, terminal };
+  };
+}
+
 export function testPreclaimRecovery() {
   const { load, runnerFixture } = runnerTools(loadWiki);
   test("runner: preclaim recovery, lease, writer and challenge identity", async t => {
@@ -2248,32 +2277,7 @@ export function testPreclaimRecovery() {
       await new Promise(resolve => second.close(resolve));
       assert.ok(fs.existsSync(changed));
     });
-    const tracked = async (label, adapter, waves = 1, stallTimeout) => {
-      const graph = structuredClone(pipeline);
-      if (stallTimeout) graph.stall_timeout_ms = stallTimeout;
-      graph.stages[1].steps[0].adapter = adapter;
-      const fixture = await scenario(label, graph, waves);
-      const { site, directory, readState } = fixture;
-      const terminal = (id, seq = 1) => ({ ...id, seq, type: "terminal", terminalState: "succeeded" });
-      site.watch = { treeExited: () => true, childEvents: (id, after) => after ? [] : [terminal(id)] };
-      site.runtime = (step, binding) => step.readOnly ? host.runtime(step, binding) : {
-        async invoke(request) {
-          const state = await readState();
-          const owner = runnerOwner(directory).child;
-          assert.equal(owner.pending, true);
-          assert.equal(owner.operation, binding.id);
-          assert.equal(state.parentRunId, request.parentRunId);
-          assert.equal(state.children.at(-1).attemptUuid, request.attemptUuid);
-          assert.equal(binding.attemptUuid, owner.attemptUuid);
-          assert.equal(owner.childId, binding.id);
-          const pid = findUnusedPid();
-          request.custody(adapter === "codex" ? { attempt: request.attemptUuid, cwd: vault, id: "owned",
-            space: "alpha", address: "t2" } : { pid, group: pid, start: digest("child") });
-          return host.runtime(step, binding).invoke(request);
-        },
-      };
-      return { ...fixture, terminal };
-    };
+    const tracked = makeTracked({ scenario, host, pipeline, vault });
     for (const stalls of [1, 2]) {
       await t.test("tracked readiness stalls before custody: " + stalls, async () => {
         const { adapter } = await load("agent-adapters");
@@ -2421,15 +2425,93 @@ export function testPreclaimRecovery() {
       const seen = [];
       site.watch.childEvents = (id, after) => {
         seen.push(after);
-        if (after === 300) return seen.length < 8 ? [] : [terminal(id, 301)];
-        return Array.from({ length: 60 }, (_, index) => ({
+        if (after === 260) return seen.length < 8 ? [] : [terminal(id, 261)];
+        return Array.from({ length: 52 }, (_, index) => ({
           ...id, seq: after + index + 1, type: "progress", terminalState: null,
         }));
       };
       assert.equal((await runSite()).reason, "exhausted");
-      assert.deepEqual(seen, [0, 60, 120, 180, 240, 300, 300, 300]);
-      assert.equal((await readState()).children[0].lastAckSeq, 301);
+      assert.deepEqual(seen, [0, 52, 104, 156, 208, 260, 260, 260]);
+      assert.equal((await readState()).children[0].lastAckSeq, 261);
     });
+    const { directory, folder, site, runSite } = await scenario("preclaim");
+    site.faultPoint = (_, name) => { if (name === "initial-state") throw new Error("Initial crash"); };
+    await assert.rejects(runSite(), /Initial crash/);
+    assert.equal(await exists(path.join(folder, "state.json")), false);
+    const old = await read(folder, "handover.json");
+    site.faultPoint = undefined;
+    progress.wave = 2;
+    const lock = path.join(directory, "runner.lock");
+    await mkdir(lock, { mode: 0o700 });
+    const machine = digest((await import("node:os")).hostname());
+    await write(lock, "owner.json", JSON.stringify({ machine, pid: process.pid }));
+    await assert.rejects(runSite(), /Outstanding runner lease/);
+    await write(lock, "owner.json", JSON.stringify({ machine, pid: findUnusedPid() }));
+    site.observe = req => req.operation === "claim-wave" && req.receipt_sha256 !== undefined ?
+      { ...live(req), handover_sha256: digest("wrong") } : live(req);
+    await assert.rejects(runSite(), /mismatched live reply/);
+    assert.notEqual(await read(folder, "handover.json"), old);
+    assert.equal(await exists(folder + ".claim.json"), false);
+    const { lifecycle } = await load("wave-train-runner");
+    const state = JSON.parse(await read(folder, "state.json"));
+    const selected = JSON.parse(await read(directory, "grant.json"));
+    await assert.rejects(lifecycle({ root: directory, folder, host: { ...site, observe: assert.fail },
+      grant: selected, state: { ...state, handover: digest("other") } }, "claim-wave"), /Live challenge mismatch/);
+    assert.equal(await exists(folder + ".claim.json"), false);
+    const stale = await scenario("stale");
+    stale.site.checkpoint = state => fs.writeFileSync(path.join(stale.folder, "state.json"),
+      JSON.stringify({ ...state, generation: state.generation + 1 }));
+    await assert.rejects(stale.runSite(), /Stale writer/);
+    assert.equal(await exists(stale.folder + ".claim.json"), false);
+    const escaped = structuredClone(pipeline);
+    escaped.stages[0].steps[0].cwd = "linked";
+    const other = await scratch(t);
+    await symlink(other, path.join(vault, "linked"), process.platform === "win32" ? "junction" : "dir");
+    const linked = await scenario("linked", escaped);
+    await assert.rejects(linked.runSite(), /Unverified workspace/);
+    assert.equal(await exists(linked.folder + ".claim.json"), false);
+  });
+}
+
+export function testReviewRejection(groups) {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  runnerCases("review rejection survives", groups, async (t, mode) => {
+    const { adapter, execute } = await load("agent-adapters");
+    const { scenario, host } = await runnerFixture(t);
+    const { site, runSite, readState, folder } = await scenario("rejection-" + mode);
+    const settings = path.join(folder, "settings.json");
+    let calls = 0;
+    site.triage = () => assert.fail("Rejected candidate entered triage");
+    site.runtime = (step, binding) => {
+      if (step.id !== (mode === "agy-protocol" ? "second" : "primary")) return host.runtime(step, binding);
+      fs.writeFileSync(settings, "{}", { mode: 0o600 });
+      const qualified = { qualified: true, readOnly: true, isolated: true, file: process.execPath,
+        toolsDenied: true, commandsDenied: true, stdinVerified: true, settings, settingsDigest: digest("{}") };
+      return adapter(step.adapter, qualified, (file, args, options) => {
+        calls++;
+        if (mode === "stdout-only") {
+          throw Object.assign(new Error("Reviewer failed"), { stdout: "REQUEST_CHANGES", exitCode: 7 });
+        }
+        if (mode === "agy-protocol") return '{"event":"result","response":"REQUEST_CHANGES"}';
+        const padding = mode === "oversized" ? 17000 : 0;
+        const code = 'console.log("REQUEST_CHANGES" + " ".repeat(' + padding + ')); process.exitCode = 7;';
+        return execute(file, ["-e", code], options);
+      });
+    };
+    assert.equal((await runSite()).reason, "failed");
+    assert.equal((await runSite()).reason, "failed");
+    assert.equal(calls, 1);
+    const state = await readState();
+    assert.equal(state.triageAttempts, undefined);
+    assert.equal(state.recap_disposition, "complete");
+  });
+}
+
+export function testParallelFailure() {
+  const { load, runnerFixture } = runnerTools(loadWiki);
+  test("runner: parallel failure replay retains the recorded failing peer and digest", async t => {
+    const { scenario, host, live, pipeline, vault, progress } = await runnerFixture(t);
+    const tracked = makeTracked({ scenario, host, pipeline, vault });
     for (const adapter of ["codex", "codex-direct", "codex-app-server"]) {
       await t.test(adapter + " checkpoints before owner publication and spawn", async () => {
         for (const point of ["checkpoint", "pending"]) {
@@ -2616,83 +2698,6 @@ export function testPreclaimRecovery() {
       assert.equal(runnerOwner(directory).child, null);
       assert.equal(closes, 0);
     });
-    const { directory, folder, site, runSite } = await scenario("preclaim");
-    site.faultPoint = (_, name) => { if (name === "initial-state") throw new Error("Initial crash"); };
-    await assert.rejects(runSite(), /Initial crash/);
-    assert.equal(await exists(path.join(folder, "state.json")), false);
-    const old = await read(folder, "handover.json");
-    site.faultPoint = undefined;
-    progress.wave = 2;
-    const lock = path.join(directory, "runner.lock");
-    await mkdir(lock, { mode: 0o700 });
-    const machine = digest((await import("node:os")).hostname());
-    await write(lock, "owner.json", JSON.stringify({ machine, pid: process.pid }));
-    await assert.rejects(runSite(), /Outstanding runner lease/);
-    await write(lock, "owner.json", JSON.stringify({ machine, pid: findUnusedPid() }));
-    site.observe = req => req.operation === "claim-wave" && req.receipt_sha256 !== undefined ?
-      { ...live(req), handover_sha256: digest("wrong") } : live(req);
-    await assert.rejects(runSite(), /mismatched live reply/);
-    assert.notEqual(await read(folder, "handover.json"), old);
-    assert.equal(await exists(folder + ".claim.json"), false);
-    const { lifecycle } = await load("wave-train-runner");
-    const state = JSON.parse(await read(folder, "state.json"));
-    const selected = JSON.parse(await read(directory, "grant.json"));
-    await assert.rejects(lifecycle({ root: directory, folder, host: { ...site, observe: assert.fail },
-      grant: selected, state: { ...state, handover: digest("other") } }, "claim-wave"), /Live challenge mismatch/);
-    assert.equal(await exists(folder + ".claim.json"), false);
-    const stale = await scenario("stale");
-    stale.site.checkpoint = state => fs.writeFileSync(path.join(stale.folder, "state.json"),
-      JSON.stringify({ ...state, generation: state.generation + 1 }));
-    await assert.rejects(stale.runSite(), /Stale writer/);
-    assert.equal(await exists(stale.folder + ".claim.json"), false);
-    const escaped = structuredClone(pipeline);
-    escaped.stages[0].steps[0].cwd = "linked";
-    const other = await scratch(t);
-    await symlink(other, path.join(vault, "linked"), process.platform === "win32" ? "junction" : "dir");
-    const linked = await scenario("linked", escaped);
-    await assert.rejects(linked.runSite(), /Unverified workspace/);
-    assert.equal(await exists(linked.folder + ".claim.json"), false);
-  });
-}
-
-export function testReviewRejection(groups) {
-  const { load, runnerFixture } = runnerTools(loadWiki);
-  runnerCases("review rejection survives", groups, async (t, mode) => {
-    const { adapter, execute } = await load("agent-adapters");
-    const { scenario, host } = await runnerFixture(t);
-    const { site, runSite, readState, folder } = await scenario("rejection-" + mode);
-    const settings = path.join(folder, "settings.json");
-    let calls = 0;
-    site.triage = () => assert.fail("Rejected candidate entered triage");
-    site.runtime = (step, binding) => {
-      if (step.id !== (mode === "agy-protocol" ? "second" : "primary")) return host.runtime(step, binding);
-      fs.writeFileSync(settings, "{}", { mode: 0o600 });
-      const qualified = { qualified: true, readOnly: true, isolated: true, file: process.execPath,
-        toolsDenied: true, commandsDenied: true, stdinVerified: true, settings, settingsDigest: digest("{}") };
-      return adapter(step.adapter, qualified, (file, args, options) => {
-        calls++;
-        if (mode === "stdout-only") {
-          throw Object.assign(new Error("Reviewer failed"), { stdout: "REQUEST_CHANGES", exitCode: 7 });
-        }
-        if (mode === "agy-protocol") return '{"event":"result","response":"REQUEST_CHANGES"}';
-        const padding = mode === "oversized" ? 17000 : 0;
-        const code = 'console.log("REQUEST_CHANGES" + " ".repeat(' + padding + ')); process.exitCode = 7;';
-        return execute(file, ["-e", code], options);
-      });
-    };
-    assert.equal((await runSite()).reason, "failed");
-    assert.equal((await runSite()).reason, "failed");
-    assert.equal(calls, 1);
-    const state = await readState();
-    assert.equal(state.triageAttempts, undefined);
-    assert.equal(state.recap_disposition, "complete");
-  });
-}
-
-export function testParallelFailure() {
-  const { runnerFixture } = runnerTools(loadWiki);
-  test("runner: parallel failure replay retains the recorded failing peer and digest", async t => {
-    const { scenario, host, live } = await runnerFixture(t);
     const { site, runSite, readState, folder } = await scenario("parallel-resume");
     let beforePublication, calls = 0, releaseGate;
     const gate = new Promise(resolve => { releaseGate = resolve; });
