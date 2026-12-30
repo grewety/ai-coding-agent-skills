@@ -223,7 +223,7 @@ export async function patrol(file, runtime = {}) {
         "--host-sha256", row.host_sha256, "--global-config-root", ctx.config.root];
       const env = { ...internalEnvironment(row.root), STATE_ROOT: path.dirname(file),
         OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT: ctx.config.root };
-      const data = await (runtime.execute ?? execute)(process.execPath, args, { cwd: row.root, env, timeout: 110000 });
+      const data = await (runtime.execute ?? execute)(process.execPath, args, { cwd: row.root, env, timeout: process.platform === "win32" ? 200000 : 110000 });
       const result = parseRecordJson(Buffer.from(data));
       if (["idle", "observed", "busy", "exhausted", "settled"].includes(result.status)) status = result.status;
     } catch { /* No fallback launch, ticket replay or silent registry edits. */ }

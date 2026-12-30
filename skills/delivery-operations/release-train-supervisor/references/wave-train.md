@@ -916,7 +916,7 @@ Drain open 1.33.0 ticks with the prior pinned runtime before upgrading. An activ
 
 Use a fresh grant without any legacy claim, state or settlement. Never switch a grant between tick and legacy start or resume. Validate the enrolled registry entry against the approved host and grant digests. Separately qualify [wrapper custody](handover.md#tick-host-contract) on each platform. Use private native storage and a single canonical STATE_ROOT for the portfolio. Initialize these files only after verifying no outstanding work.
 
-- Alongside registry.json, portfolio.json contains schema_version 1, registry (the canonical absolute registry.json path) and max_drivers (1 through 16). Four concurrent observers have 15 seconds per slot within a 60-second observation budget. Overdue work takes priority.
+- Alongside registry.json, portfolio.json contains schema_version 1, registry (the canonical absolute registry.json path) and max_drivers (1 through 16). Four concurrent observers have 15 seconds per slot within a 60-second observation budget on POSIX (45 seconds per slot within a 180-second budget on Windows). Overdue work takes priority.
 - driver-reservations.json starts with schema_version 1 and an empty reservations array. Never truncate this ledger to release capacity. Reconcile all projects, active scopes and interrupted reservations first.
 
 With explicit phase authority run once from the installed scripts directory.
