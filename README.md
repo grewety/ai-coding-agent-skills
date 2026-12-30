@@ -84,7 +84,7 @@ Use `release-train-supervisor next [<project>]` for read-only status. See the [s
 
 Use `npx @grewety/delivery-wiki fleet-status --root <dir> --json` for a read-only [fleet snapshot](docs/delivery-operations.md#fleet-status). It runs no vault code and grants no authority.
 
-The `delivery-operations` bundle is 1.56.3, wiki sync is 1.42.3, and Supervisor is 1.31.23. See [Later previews](docs/delivery-operations.md#cross-wiki-feedback) and opt-in [pipelines and templates](docs/delivery-operations.md#bounded-project-pipelines). For executable specs and TDD, add `intent-driven-testing` 1.0.0.
+The `delivery-operations` bundle is 1.56.4, wiki sync is 1.42.4, and Supervisor is 1.31.23. See [Later previews](docs/delivery-operations.md#cross-wiki-feedback) and opt-in [pipelines and templates](docs/delivery-operations.md#bounded-project-pipelines). For executable specs and TDD, add `intent-driven-testing` 1.0.0.
 [Set up the Wave-Train runner](docs-lab/guides/wave-train-runner-setup.md). Review [watchdog enrollment and pipeline previews](docs/delivery-operations.md#watchdog-and-pipeline-previews) before unattended use.
 
 One authorized `wave-train` request covers eligible waves within its limits. Supervisor keeps every recap. Automatic relay of reusable findings requires a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).

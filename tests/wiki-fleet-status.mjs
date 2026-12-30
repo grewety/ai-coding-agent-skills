@@ -11,7 +11,7 @@ const join = path.join;
 const mkdir = dir => fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 const put = (file, value = "") => {
   mkdir(path.dirname(file));
-  fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
+  fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value), { mode: 0o600 });
 };
 const supervisor = name => import(new URL("release-train-supervisor/scripts/" + name + ".mjs", skills));
 
@@ -122,14 +122,138 @@ export async function testFleet(t) {
   assert.deepEqual(await snapshotFiles(directory), before);
   fs.unlinkSync(budgetFile);
   golden.wikis[0].projects[0].budget = null;
-  golden.diagnostics.push({ vault, project: "alpha", field: "budget", reason: "Missing or oversized record" });
   assert.deepEqual(status(), golden);
-  put(budgetFile, {});
-  assert.equal(alpha().budget, null);
+  for (const invalid of ["", "private-canary", {}, { ...ledger, project: "beta" },
+    { ...ledger, entries: [null] }, "x".repeat(1024 * 1024 + 1)]) {
+    put(budgetFile, invalid);
+    const result = readOnly(t, status);
+    assert.equal(result.wikis[0].projects[0].budget, null);
+    assert.deepEqual(result.diagnostics.map(item => item.field), ["budget"]);
+    assert.doesNotMatch(JSON.stringify(result), /private-canary/);
+  }
+  fs.unlinkSync(budgetFile);
+  const briefs = join(vault, "projects/alpha/briefs");
+  const notes = join(directory, "inbox");
+  const clean = structuredClone(golden);
+  const empty = clean.wikis[0].projects[0];
+  empty.lanes = lanes;
+  empty.inbox = { incoming: null, pending: null, held: null, pending_notes: 0 };
+  const check = () => readOnly(t, status);
+  const fields = () => check().diagnostics.map(item => item.field);
+  fs.renameSync(briefs, join(root, "saved-briefs"));
+  assert.deepEqual(fields(), Object.keys(lanes));
+  mkdir(briefs);
+  fs.renameSync(notes, join(root, "saved-notes"));
+  fs.renameSync(state, join(root, "saved-state"));
+  assert.deepEqual(check(), clean);
+  // Keep the real filesystem identity while simulating Windows canonical casing.
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const native = fs.realpathSync.native;
+  put(local, note([{ ...binding, records_root_win32: directory, records_root_linux: directory }]));
+  const casing = t.mock.method(fs.realpathSync, "native", (target, ...args) =>
+    target === directory ? join(root, "Records") : native(target, ...args));
+  try {
+    if (platform.value !== "win32") {
+      Object.defineProperty(process, "platform", { value: "linux" });
+      assert.deepEqual(fields(), ["records_root"]);
+    }
+    Object.defineProperty(process, "platform", { value: "win32" });
+    assert.deepEqual(check(), clean);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    casing.mock.restore();
+    put(local, note([binding]));
+  }
+  assert.deepEqual(fs.readdirSync(briefs), []);
+  assert.equal(fs.existsSync(notes), false);
+  assert.equal(fs.existsSync(state), false);
+  process.env.VAULT_STATE = join(root, "saved-state");
+  assert.deepEqual(fields(), ["bus"]);
+  delete process.env.VAULT_STATE;
+  mkdir(state);
+  assert.deepEqual(fields(), ["bus"]);
+  put(join(state, "state.json"), { state, ...host });
+  assert.deepEqual(fields(), ["bus"]);
+  put(join(state, "vault.json"), { id, ...host });
+  assert.deepEqual(check(), clean);
+  mkdir(join(state, "bus"));
+  assert.deepEqual(check(), clean);
+  put(join(state, "bus/target.json"), { project: "unknown" });
+  assert.deepEqual(fields(), ["bus"]);
+  put(join(state, "bus/target.json"), { project: "alpha" });
+  assert.deepEqual(fields(), ["incoming", "pending", "held"]);
+  fs.rmSync(state, { recursive: true, maxRetries: 6, retryDelay: 50 });
+  fs.renameSync(join(root, "saved-state"), state);
+  fs.rmdirSync(briefs);
+  fs.renameSync(join(root, "saved-briefs"), briefs);
+  fs.renameSync(join(root, "saved-notes"), notes);
+  put(budgetFile, ledger);
+  const unavailable = field => {
+    const result = check();
+    assert.deepEqual(result.diagnostics.map(item => item.field), [field]);
+    const project = result.wikis[0].projects[0];
+    assert.equal(project.lanes.next, 1);
+    assert.equal(project.inbox.incoming, 1);
+    assert.equal(project.inbox.pending_notes, ["pending_notes", "records_root"].includes(field) ? null : 2);
+    assert.equal(project.budget === null, ["budget", "records_root"].includes(field));
+    assert.deepEqual(project.train, field === "records_root" ? null : idle);
+    assert.ok(!JSON.stringify(result).includes(JSON.stringify(directory).slice(1, -1)));
+  };
+  for (const [file, field] of [[directory, "records_root"], [budgetFile, "budget"],
+    [notes, "pending_notes"], [join(notes, "note.md"), "pending_notes"]]) {
+    const access = fs.accessSync;
+    const denied = t.mock.method(fs, "accessSync", (target, flags) => {
+      if (target === file) throw Object.assign(new Error("private-canary"), { code: "EACCES" });
+      return access(target, flags);
+    });
+    try { unavailable(field); } finally { denied.mock.restore(); }
+    if (process.platform !== "win32") {
+      const mode = fs.statSync(file).mode & 0o777;
+      for (const unsafe of [0, mode | 0o040]) {
+        fs.chmodSync(file, unsafe);
+        try { unavailable(field); } finally { fs.chmodSync(file, mode); }
+      }
+      const lstat = fs.lstatSync;
+      const wrongOwner = t.mock.method(fs, "lstatSync", (target, options) => {
+        const info = lstat(target, options);
+        if (target === file && options?.bigint) info.uid += 1n;
+        return info;
+      });
+      try { unavailable(field); } finally { wrongOwner.mock.restore(); }
+    }
+  }
+  // Model a reparse redirection that is not reported as a symbolic link.
+  const realpath = fs.realpathSync.native;
+  const redirected = t.mock.method(fs.realpathSync, "native", (target, ...args) =>
+    target === notes ? directory : realpath(target, ...args));
+  try { unavailable("pending_notes"); } finally { redirected.mock.restore(); }
+  const stat = fs.statSync;
+  const replaced = t.mock.method(fs, "statSync", (target, options) => {
+    const info = stat(target, options);
+    if (target === notes && options?.bigint) info.ino += 1n;
+    return info;
+  });
+  try { unavailable("pending_notes"); } finally { replaced.mock.restore(); }
+  for (const [file, field] of [[directory, "records_root"], [notes, "pending_notes"],
+    [budgetFile, "budget"], [join(briefs, "now"), "now"]]) {
+    const saved = join(root, "original");
+    fs.renameSync(file, saved);
+    if (file === directory) unavailable(field);
+    fs.symlinkSync(root, file, "junction");
+    unavailable(field);
+    fs.unlinkSync(file);
+    if (file === budgetFile) mkdir(file);
+    else put(file);
+    unavailable(field);
+    fs.rmSync(file, { recursive: true, maxRetries: 6, retryDelay: 50 });
+    fs.renameSync(saved, file);
+  }
+  fs.unlinkSync(budgetFile);
   fs.unlinkSync(held);
   assert.equal(alpha().inbox.held, 0);
   put(join(state, "state.json"), { state, ...host, host: "elsewhere" });
   assert.equal(alpha().inbox.pending, null);
+  assert.deepEqual(fields(), ["bus"]);
   put(join(state, "state.json"), { state, ...host });
   assert.equal(fleetStatus(["--root", root, "--max-depth", "0"]).wikis.length, 0);
   assert.equal(fleetStatus(["--root", root, "--filter", "store", "--vault", alias, "--vault", vault]).wikis.length, 1);
@@ -146,6 +270,36 @@ export async function testFleet(t) {
   assert.equal(train().state, "unverified");
   fs.unlinkSync(linkedWave);
   assert.deepEqual(train(), idle);
+  const wave = join(directory, "waves/wave-1");
+  const handover = join(wave, "handover.md");
+  put(handover, "private-canary");
+  const reason = "handover-without-grant";
+  const checkHandover = () => {
+    const result = check();
+    assert.deepEqual(result.wikis[0].projects[0].train, { ...idle, state: "unverified", reason });
+    assert.deepEqual(result.diagnostics, [{ vault, project: "alpha", field: "train", reason }]);
+    assert.doesNotMatch(JSON.stringify(result), /private-canary/);
+  };
+  checkHandover();
+  for (const name of ["rotation-prompt.md", "rotation.json", "retrospective-notes.jsonl"]) put(join(wave, name));
+  checkHandover();
+  const pause = join(directory, "wave-train.pause");
+  put(pause);
+  for (const conflict of ["waves/wave-2/state.json", "train-wave-1.claim.json", "train-wave-1.settled.json",
+    "wave-train-extensions.json", "wave-train-extensions.json.update", "wave-train-extension-receipt-1.json",
+    "runner.lock", "grant.json"]) {
+    const target = join(directory, conflict);
+    put(target, "{");
+    const result = check();
+    assert.deepEqual(result.wikis[0].projects[0].train,
+      { ...idle, state: "unverified", reason: "invalid-evidence", paused: true });
+    assert.ok(result.diagnostics.some(item => item.field === "train"));
+    fs.unlinkSync(target);
+  }
+  fs.unlinkSync(pause);
+  fs.unlinkSync(handover);
+  fs.rmSync(wave, { recursive: true, maxRetries: 6, retryDelay: 50 });
+  assert.deepEqual(train(), idle);
   for (const lane in lanes) mkdir(join(vault, "projects/wiki/briefs", lane));
   put(join(vault, "projects/wiki/briefs/now/current.md"));
   put(join(state, "bus/target.json"), { project: "wiki" });
@@ -160,7 +314,7 @@ export async function testFleet(t) {
   assert.equal(beta().train, null);
   assert.equal(beta().inbox.incoming, null);
   assert.equal(beta().lanes.now, 0);
-  assert.equal(beta().lanes.next, null);
+  assert.equal(beta().lanes.next, 0);
   const foreign = { project_key: "beta", project_path: "projects/beta", repository: "team/beta",
     repository_root: vault, records_root: process.platform === "win32" ? "/foreign" : windowsRoot };
   put(local, note([binding, foreign]));
@@ -172,7 +326,7 @@ export async function testFleet(t) {
   assert.deepEqual(train(), idle);
   const prompt = join(directory, "waves/wave-1/state.json");
   put(prompt);
-  assert.equal(train().state, "unverified");
+  assert.deepEqual(readOnly(t, train), { ...idle, state: "unverified", reason: "invalid-evidence" });
   fs.unlinkSync(prompt);
   const file = join(directory, "grant.json");
   const grant = { schema_version: 1, grant_id: "train", project: "alpha", max_waves: 1, max_wall_hours: 1,
@@ -276,6 +430,7 @@ export async function testFleet(t) {
     evidence_sha256: digest("evidence") };
   settleWave({ directory, grant, wave: 1, settlementKey,
     settlement: retainRecap({ directory, grant, wave: 1, settlement }) });
+  fs.chmodSync(join(directory, "train-wave-1/recap.json"), 0o600);
   assert.equal(train().state, "ended");
   assert.throws(() => attempt(false), /waves-remaining/);
   assert.throws(() => attempt(true), /open claim/);

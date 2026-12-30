@@ -4,7 +4,7 @@ import { hostname, homedir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { assertUnlinkedPath, lanes, nativePathKey, slugPattern, standaloneRoots, validCalendarDate } from "./lib.mjs";
-import { parseRecordJson, readBytes } from "./record-io.mjs";
+import { parseRecordJson, readBytes, sameNode } from "./record-io.mjs";
 import { bindingDeclarations } from "./scaffold-paths.mjs";
 import { validRecordsRoot } from "./wiki-runtime.mjs";
 import { subcommandHelp } from "./wiki-help.mjs";
@@ -104,8 +104,8 @@ function validatedGrant(grant) {
   };
 }
 
-function verifiedClaim(file, grantSha, wave) {
-  const claim = json(file);
+function verifiedClaim(file, grantSha, wave, read) {
+  const claim = parseRecordJson(read(file, 65536));
   if (![1, 2].includes(claim?.schema_version) || claim.wave !== wave || claim.grant_sha256 !== grantSha ||
       (claim.schema_version === 2 && !wavePublicKey(claim.settlement_public_key)) ||
       typeof claim.claim_id !== "string" || !/^[a-f0-9-]{36}$/.test(claim.claim_id) ||
@@ -298,8 +298,8 @@ function account(entries, grant, digest) {
   return { ids, deadline, max_waves: waves, previous };
 }
 
-function history(directory) {
-  const raw = readBytes(path.join(directory, ledger), limit, { missing: true });
+function history(directory, read) {
+  const raw = read(path.join(directory, ledger), limit, { missing: true });
   const names = new Set(fs.readdirSync(directory).filter(name => name.startsWith(prefix)));
   if (!raw && !names.size) return [];
   requireValid(raw, "Missing extension ledger");
@@ -317,19 +317,19 @@ function history(directory) {
     if (index) running.update(",");
     running.update(JSON.stringify(entry));
     const sha256 = running.copy().update("]}\n").digest("hex");
-    const actual = readBytes(path.join(directory, name), 1024);
+    const actual = read(path.join(directory, name), 1024);
     requireValid(actual.equals(bytes({ directory_sha256: directoryHash, count, sha256 })), "Extension receipt mismatch");
   });
   return entries;
 }
 
-function verifyClaims(root, grant, grantSha, maximum) {
+function verifyClaims(root, grant, grantSha, maximum, read) {
   const { claims, settlements } = waveInventory(root, { ...grant, max_waves: maximum });
   const handovers = new Set();
   const ids = new Set();
   let open = false;
   for (const [wave, file] of claims) {
-    const claim = verifiedClaim(file, grantSha, wave);
+    const claim = verifiedClaim(file, grantSha, wave, read);
     requireValid(!handovers.has(claim.handover_sha256) && !ids.has(claim.claim_id), "Duplicate wave claim");
     handovers.add(claim.handover_sha256);
     ids.add(claim.claim_id);
@@ -338,16 +338,16 @@ function verifyClaims(root, grant, grantSha, maximum) {
       open = true;
       continue;
     }
-    const record = json(settlements.get(wave));
+    const record = parseRecordJson(read(settlements.get(wave), 65536));
     requireValid(verifiedRecordedSettlement(record, claim, grant), "Invalid settlement");
-    const recap = readBytes(join(wavePath(root, grant, wave), "recap.json"), 65536);
+    const recap = read(join(wavePath(root, grant, wave), "recap.json"), 65536);
     requireProof(hash(recap) === record.recap_sha256);
     validateRecap(parseRecordJson(recap), grant, claim, record);
   }
   return { wave: claims.size, open };
 }
 
-function observeBounds(root, raw, project, now) {
+function observeBounds(root, raw, project, now, read) {
   const grant = validatedGrant(raw);
   requireValid(grant.project === project && Object.keys(raw).every(key => Object.hasOwn(grant, key)),
     "Grant project mismatch or unknown controls");
@@ -355,20 +355,20 @@ function observeBounds(root, raw, project, now) {
   const grantSha = hash(JSON.stringify(grant));
   const guard = join(root, ledger + ".update");
   requireValid(!exists(guard), "Extension writer busy");
-  const entries = history(root);
+  const entries = history(root, read);
   const { deadline, max_waves, previous } = account(entries, grant, grantSha);
   requireValid(previous <= now, "Extension in the future");
-  const { wave, open } = verifyClaims(root, grant, grantSha, max_waves);
+  const { wave, open } = verifyClaims(root, grant, grantSha, max_waves, read);
   requireValid(!exists(guard), "Extension writer busy");
   return { open, wave, max_waves, waves_remaining: max_waves - wave,
     deadline_ms: Math.min(deadline, grant.expires_at_ms) };
 }
 
-function stableBounds(root, raw, project, now) {
-  const first = observeBounds(root, raw, project, now);
-  const second = json(join(root, "grant.json"));
+function stableBounds(root, raw, project, now, read = readBytes) {
+  const first = observeBounds(root, raw, project, now, read);
+  const second = parseRecordJson(read(join(root, "grant.json"), 65536));
   requireValid(JSON.stringify(raw) === JSON.stringify(second) &&
-    JSON.stringify(first) === JSON.stringify(observeBounds(root, second, project, now)), "Train evidence changed");
+    JSON.stringify(first) === JSON.stringify(observeBounds(root, second, project, now, read)), "Train evidence changed");
   return first;
 }
 
@@ -396,8 +396,10 @@ export function rotationBounds(root, project, wikiRoot, midWave, now = Date.now(
 
 function lockState(root) {
   const lock = join(root, "runner.lock");
-  if (!exists(lock)) return null;
-  const { pid, machine } = json(join(lock, "owner.json"));
+  const owner = probe(lock, true, true, present => !present ? undefined :
+    parseRecordJson(recordBytes(join(lock, "owner.json"), 65536)));
+  if (owner === undefined) return null;
+  const { pid, machine } = owner;
   requireValid(machine === hash(hostname()) && positive(pid) && pid <= 2147483647, "Unverified lock owner");
   try {
     process.kill(pid, 0);
@@ -409,38 +411,53 @@ function lockState(root) {
   }
 }
 
-function activeWithoutGrant(root) {
-  if (fs.readdirSync(root).some(name => slotName.test(name) || name === ledger || name.startsWith(prefix))) return true;
+const handoverReason = "handover-without-grant";
+
+function handoverWithoutGrant(root) {
+  const active = fs.readdirSync(root).some(name => slotName.test(name) || name === ledger ||
+    name === ledger + ".update" || name.startsWith(prefix));
+  requireValid(!active, "Runner evidence without grant");
   const waves = join(root, "waves");
-  return exists(waves) && list(waves).some(entry => {
-    if (!entry.name.startsWith("wave-")) return false;
-    requireValid(!entry.isSymbolicLink(), "Linked wave entry");
-    if (!entry.isDirectory()) return false;
-    const dir = directoryAt(join(waves, entry.name));
-    return exists(join(dir, "handover.md")) || exists(join(dir, "state.json"));
+  return probe(waves, true, true, present => {
+    if (!present) return false;
+    let found = false;
+    for (const entry of list(waves)) {
+      if (!entry.name.startsWith("wave-") || entry.isFile()) continue;
+      const dir = join(waves, entry.name);
+      probe(dir, true, true, info => {
+        requireValid(info && !exists(join(dir, "state.json")), "Wave state without grant");
+        if (probe(join(dir, "handover.md"), false, true, Boolean)) found = true;
+      });
+    }
+    requireValid(!found || !exists(join(root, "runner.lock")), "Conflicting runner lock");
+    return found;
   });
 }
 
 function trainStatus(root, project, now, observe) {
   const grant = observe("grant", () => {
-    const file = join(root, "grant.json");
-    if (!exists(file)) return undefined;
-    const raw = json(file);
+    const bytes = recordBytes(join(root, "grant.json"), 65536, { missing: true });
+    if (bytes === null) return undefined;
+    const raw = parseRecordJson(bytes);
     requireValid(validatedGrant(raw).project === project, "Grant project mismatch");
     return raw;
   });
-  const paused = observe("paused", () => exists(join(root, "wave-train.pause")) ||
-    (grant === null ? null : Boolean(grant && exists(join(root, grant.pause_file)))));
+  const pause = name => probe(join(root, name), false, true, Boolean);
+  const paused = observe("paused", () => pause("wave-train.pause") ||
+    (grant === null ? null : Boolean(grant && pause(grant.pause_file))));
   const unknown = { wave: null, max_waves: null, waves_remaining: null, deadline_ms: null };
+  let handover = false;
   const bounds = observe("train", () => {
-    if (grant) return stableBounds(root, grant, project, now);
-    requireValid(grant !== null && !activeWithoutGrant(root), "Grant missing or invalid");
+    if (grant) return stableBounds(root, grant, project, now, recordBytes);
+    requireValid(grant !== null, "Invalid grant");
+    handover = handoverWithoutGrant(root);
+    requireValid(!handover, handoverReason);
     return unknown;
   });
   const { open, ...fields } = bounds ?? unknown;
   const lock = bounds && observe("runner.lock", () => lockState(root) ?? "absent");
   let state, reason;
-  if (!bounds) [state, reason] = ["unverified", "invalid-evidence"];
+  if (!bounds) [state, reason] = ["unverified", handover ? handoverReason : "invalid-evidence"];
   else if (!lock) [state, reason] = ["unverified", "unknown-owner"];
   else if (lock !== "absent") [state, reason] = [lock, "runner.lock"];
   else if (!grant) [state, reason] = ["idle", "no-grant"];
@@ -532,11 +549,67 @@ function budgetStatus(record, now, through = now) {
 }
 
 function budgetAt(root, project, now) {
-  const ledger = json(join(root, `portfolio-${project}-budget.json`), 1024 * 1024);
+  const raw = recordBytes(join(root, `portfolio-${project}-budget.json`), 1024 * 1024, { missing: true });
+  if (raw === null) return null;
+  const ledger = parseRecordJson(raw);
   const { usage, limits, signals, paused } = budgetStatus(validateLedger(ledger, project, now + 60000), now);
   return { paused, signals,
     daily_usd: { used: usage.daily.usd, cap: limits.daily_usd },
     weekly_usd: { used: usage.weekly.usd, cap: limits.weekly_usd } };
+}
+
+function matchesRealPath(file) {
+  const actual = nativePathKey(fs.realpathSync.native(file));
+  const expected = nativePathKey(file);
+  return process.platform === "win32" ? actual.toLowerCase() === expected.toLowerCase() : actual === expected;
+}
+
+// A missing leaf is conclusive only under the same accessible parent.
+// Never convert a failure during a nested operation into optional absence.
+function identity(file, directory, privateEntry, optional = false) {
+  const info = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  if (!info && optional) return null;
+  requireValid(info && !info.isSymbolicLink() && (directory ? info.isDirectory() :
+    info.isFile() && info.nlink === 1n) &&
+    matchesRealPath(file) &&
+    sameNode(info, fs.statSync(file, { bigint: true })), "Unsafe evidence path");
+  if (process.platform !== "win32") {
+    requireValid((info.mode & 0o444n) !== 0n && (!directory || (info.mode & 0o111n) !== 0n),
+      "Unreadable evidence");
+    if (privateEntry) requireValid(info.uid === BigInt(process.geteuid()) &&
+      (info.mode & 0o077n) === 0n, "Unsafe record permissions");
+  }
+  fs.accessSync(file, fs.constants.R_OK | (directory ? fs.constants.X_OK : 0));
+  return info;
+}
+
+function checkedDirectory(dir, privateEntry = false) {
+  assertUnlinkedPath(dir, path, component => {
+    const info = fs.lstatSync(component, { bigint: true });
+    requireValid(info.isDirectory() && sameNode(info, fs.statSync(component, { bigint: true })) &&
+      matchesRealPath(component), "Redirected directory");
+    return info;
+  });
+  return identity(dir, true, privateEntry);
+}
+
+function probe(file, directory, privateEntry, operation) {
+  const parent = path.dirname(file);
+  const before = checkedDirectory(parent, privateEntry);
+  const initial = identity(file, directory, privateEntry, true);
+  const result = operation(initial);
+  const after = identity(file, directory, privateEntry, true);
+  requireValid((initial ? sameNode(initial, after) : !after) &&
+    sameNode(before, checkedDirectory(parent, privateEntry)), "Evidence changed");
+  return result;
+}
+
+function recordBytes(file, limit, options) {
+  return probe(file, false, true, initial => {
+    const bytes = readBytes(file, limit, options);
+    requireValid(Boolean(initial) === (bytes !== null), "Record changed");
+    return bytes;
+  });
 }
 
 function busTarget(vault, projects) {
@@ -545,17 +618,45 @@ function busTarget(vault, projects) {
   const state = process.env.VAULT_STATE ?? fallback;
   const relative = path.relative(vault, state);
   const host = { host: hostname(), platform: process.platform };
-  requireValid(path.resolve(state) === state && (relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) &&
-    readBytes(join(fallback, "state.json"), 8192).equals(Buffer.from(JSON.stringify({ state, ...host }))) &&
-    readBytes(join(state, "vault.json"), 1024).equals(Buffer.from(JSON.stringify({ id, ...host }))),
-  "Conflicting vault state");
-  const { project } = json(join(state, "bus", "target.json"));
-  requireValid(projects.includes(project), "Unknown bus target");
-  return { project, inbox: join(state, "bus", "inbox") };
+  requireValid(path.resolve(state) === state && (relative.startsWith(".." + path.sep) || path.isAbsolute(relative)),
+    "Invalid state path");
+  return probe(fallback, true, false, locator => {
+    if (!locator) {
+      requireValid(state === fallback || !probe(state, true, false, Boolean), "Unbound vault state");
+      return null;
+    }
+    requireValid(readBytes(join(fallback, "state.json"), 8192).equals(Buffer.from(JSON.stringify({ state, ...host }))) &&
+      readBytes(join(state, "vault.json"), 1024).equals(Buffer.from(JSON.stringify({ id, ...host }))),
+    "Conflicting vault state");
+    const bus = join(state, "bus");
+    return probe(bus, true, false, present => {
+      if (!present) return null;
+      const target = join(bus, "target.json");
+      return probe(target, false, false, found => {
+        if (!found) return null;
+        const { project } = json(target);
+        requireValid(projects.includes(project) && slugPattern.test(project), "Unknown bus target");
+        return { project, inbox: join(bus, "inbox") };
+      });
+    });
+  });
 }
 
-function count(dir, pattern) {
-  return list(dir).filter(entry => entry.isFile() && pattern.test(entry.name)).length;
+function eligibleFiles(dir, pattern, { optional = false, privateEntry = false } = {}) {
+  return probe(dir, true, privateEntry, present => {
+    if (!present && optional) return [];
+    requireValid(present, "Missing intake directory");
+    const files = [];
+    for (const entry of list(dir)) {
+      if (!pattern.test(entry.name)) continue;
+      requireValid(!entry.isSymbolicLink(), "Linked entry");
+      if (entry.isDirectory()) continue;
+      requireValid(entry.isFile(), "Invalid entry");
+      if (privateEntry) probe(join(dir, entry.name), false, true, info => requireValid(info, "Missing note"));
+      files.push(entry.name);
+    }
+    return files;
+  });
 }
 
 function inboxAt(bus, project, observe) {
@@ -564,15 +665,13 @@ function inboxAt(bus, project, observe) {
     if (bus) observe("bus", () => { throw new Error("Other bus target"); });
     return counts;
   }
-  counts.incoming = observe("incoming", () => count(join(bus.inbox, "incoming"), /\.json$/));
-  const staged = observe("pending", () => list(join(bus.inbox, "pending"))
-    .filter(entry => entry.isFile() && entry.name.endsWith(".json"))
-    .map(({ name }) => {
+  counts.incoming = observe("incoming", () => eligibleFiles(join(bus.inbox, "incoming"), /\.json$/).length);
+  const staged = observe("pending", () => eligibleFiles(join(bus.inbox, "pending"), /\.json$/)
+    .map(name => {
       requireValid(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}-.+\.json$/i.test(name), "Invalid staged name");
       return name.slice(37);
     }));
-  const receipts = observe("held", () => new Set(list(join(bus.inbox, "held"))
-    .filter(entry => entry.isFile()).map(entry => entry.name)));
+  const receipts = observe("held", () => new Set(eligibleFiles(join(bus.inbox, "held"), /\.receipt$/)));
   if (staged && receipts) {
     counts.held = staged.filter(name => receipts.has(name + ".receipt")).length;
     counts.pending = staged.length - counts.held;
@@ -601,7 +700,8 @@ function recordsDirectory(declarations, project) {
     }).recordsRoot;
   }
   requireValid(validRecordsRoot(root), "Unavailable records root");
-  return directoryAt(path.resolve(root));
+  root = path.resolve(root);
+  return { root, initial: checkedDirectory(root, true) };
 }
 
 function observer(diagnostics, vault, project = null) {
@@ -635,13 +735,20 @@ function snapshot(vault, alias, now, diagnostics) {
       continue;
     }
     const briefs = join(vault, "projects", project, "briefs");
-    const counts = Object.fromEntries(lanes.map(lane => [lane, observe(lane, () => count(join(briefs, lane), /\.md$/))]));
-    const root = observe("records_root", () => recordsDirectory(bindings, project));
+    const counts = Object.fromEntries(lanes.map(lane => [lane, observe(lane, () =>
+      eligibleFiles(join(briefs, lane), /\.md$/, { optional: true }).length)]));
     const inbox = inboxAt(bus, project, observe);
-    inbox.pending_notes = root && observe("pending_notes", () => count(join(root, "inbox"), /\.(json|md)$/));
-    const train = root && trainStatus(root, project, now, observe);
-    const budget = root && observe("budget", () => budgetAt(root, project, now));
-    projects.push({ project, lanes: counts, inbox, train, budget });
+    const records = observe("records_root", () => {
+      const { root, initial } = recordsDirectory(bindings, project);
+      const pending_notes = observe("pending_notes", () =>
+        eligibleFiles(join(root, "inbox"), /\.(json|md)$/, { optional: true, privateEntry: true }).length);
+      const train = trainStatus(root, project, now, observe);
+      const budget = observe("budget", () => budgetAt(root, project, now));
+      requireValid(sameNode(initial, checkedDirectory(root, true)), "Records root changed");
+      return { pending_notes, train, budget };
+    });
+    inbox.pending_notes = records && records.pending_notes;
+    projects.push({ project, lanes: counts, inbox, train: records && records.train, budget: records && records.budget });
   }
   return { vault, alias, projects };
 }

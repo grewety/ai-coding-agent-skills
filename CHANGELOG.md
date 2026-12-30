@@ -8,6 +8,8 @@
 
 ### Fixes
 
+- Keep fleet diagnostics quiet for missing optional lanes, notes, budgets and unconfigured buses. Distinguish handovers without grants from invalid runner evidence in `wiki-delivery-sync` / `@grewety/delivery-wiki` 1.42.4 (`delivery-operations` 1.56.4) (#1228).
+
 - Read claim evidence, issue timelines and comments, and PR approval history with GitHub CLI 2.45.0+ without requiring `--slurp`. Reject missing or malformed pages in `wiki-delivery-sync` / `@grewety/delivery-wiki` 1.42.3 (`delivery-operations` 1.56.2) (#1211).
 
 ## v1.42.2

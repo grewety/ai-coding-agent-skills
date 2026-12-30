@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.56.3, wiki sync
-  is 1.42.3, and Supervisor is 1.31.23. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.56.4, wiki sync
+  is 1.42.4, and Supervisor is 1.31.23. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1288,6 +1288,18 @@ diagnostics (`diagnostics: []` in an otherwise healthy snapshot). Its `wave`,
 `max_waves`, `waves_remaining` and `deadline_ms` are null because no bounds
 apply. Zero means known empty, and a null daily or weekly USD cap means uncapped. Budget signals use
 rolling windows. Keep the report private because paths and project names are visible.
+
+Under verified parents, missing lanes and a missing notes inbox count as zero.
+A missing budget ledger leaves `budget` null. An unconfigured bus leaves its
+three counts null. These absences need no diagnostic. Missing required parents,
+unsafe entries and inconsistent state pins produce scoped diagnostics instead.
+Fleet checks record ownership and private modes on POSIX. On Windows it checks
+paths, identity and readability in process. Writers enforce NTFS ACLs.
+
+An interactive handover without a grant reports `unverified` and
+`handover-without-grant` in both the train reason and its diagnostic. Rotation
+companions do not change this result. A conflicting lock, wave state, claim,
+settlement, extension or invalid grant takes precedence as `invalid-evidence`.
 
 Train state gives invalid evidence priority over local runner liveness, open
 claims, expiry or exhaustion, unused grants and idle status. Pause is separate.
