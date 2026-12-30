@@ -24,6 +24,7 @@ import {
   wikiSubcommands,
   withLock,
 } from "./lib.mjs";
+import { runContext } from "./wiki-context.mjs";
 import { runFleet } from "./wiki-fleet-status.mjs";
 import { runSkillDoctor } from "./wiki-skill-doctor.mjs";
 import { doctor as localDoctor, renderDoctor } from "./wiki-check.mjs";
@@ -209,6 +210,7 @@ function checkClaimReadiness(root, project, probe) {
 }
 
 export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
+  if (argv[0] === "context") return runContext(argv.slice(1), { localWikiNote, reconcileProject }, subcommandHelp.context);
   if (argv[0] === "local-config") return runLocalConfig(argv.slice(1), acquireScaffoldLock, subcommandHelp["local-config"]);
   if (argv[0] === "fleet-status") return runFleet(argv.slice(1));
   if (argv[0] === "skill-doctor") return runSkillDoctor(argv.slice(1), subcommandHelp["skill-doctor"]);
@@ -228,6 +230,11 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
 
   const { positionals, values, tokens } = parsed;
   const command = positionals[0];
+  if (command === "context") {
+    console.error(subcommandHelp.context);
+    process.exitCode = 1;
+    return;
+  }
   const optionNames = tokens.filter(({ kind }) => kind === "option").map(({ name }) => name);
   const optionError = waveOptionError(command, values, optionNames);
   if (optionError) {
@@ -624,24 +631,26 @@ function reconcileProject(root, local, project, allRepoProjects, options = {}) {
     messages.push(`${project} checkout unavailable (${checkout})`);
   } else {
     verifiedCheckout = true;
-    const relationships = [];
-    let store;
-    try {
-      store = resolveStore(root, profile, binding, options.listStores);
-      if (options.relationships !== false) {
-        const { findings } = inspectPlanning(store.openspecStoreRoot ?? repoRoot, profile, binding);
-        messages.push(...findings.map(message => project + " " + message));
-        pending = findings.length > 0;
-        relationships.push(...inspectRelationshipHealth(root, binding, store, options.listStores));
+    if (!options.checkoutOnly) {
+      const relationships = [];
+      let store;
+      try {
+        store = resolveStore(root, profile, binding, options.listStores);
+        if (options.relationships !== false) {
+          const { findings } = inspectPlanning(store.openspecStoreRoot ?? repoRoot, profile, binding);
+          messages.push(...findings.map(message => project + " " + message));
+          pending = findings.length > 0;
+          relationships.push(...inspectRelationshipHealth(root, binding, store, options.listStores));
+        }
+      } catch (error) {
+        messages.push(project + " " + error.message);
+        return { drift: true, pending: true, messages };
       }
-    } catch (error) {
-      messages.push(project + " " + error.message);
-      return { drift: true, pending: true, messages };
+      for (const issue of relationships) messages.push(project + " " + issue.message);
+      pending ||= !store.externalStore;
+      messages.push(store.externalStore ? `${project} reciprocal pointer not-applicable (external-store)` :
+        `${project} reciprocal private pointer verification pending`);
     }
-    for (const issue of relationships) messages.push(project + " " + issue.message);
-    pending ||= !store.externalStore;
-    messages.push(store.externalStore ? `${project} reciprocal pointer not-applicable (external-store)` :
-      `${project} reciprocal private pointer verification pending`);
     const inventory = options.requireWikiPrimary ? checkoutInventory(repoRoot) : null;
     const primary = inventory?.worktrees.find(({ isPrimary }) => isPrimary);
     if (primary?.branch) primaryBranch = primary.branch;

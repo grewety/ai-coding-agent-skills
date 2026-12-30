@@ -21,7 +21,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.43.0";
+const skillVersion = "1.44.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -778,12 +778,14 @@ function registrationFiles(project, repository, store, topology = {}) {
     .map(([key, value]) => key + ": " + (value === "null" ? JSON.stringify(value) : value) + "\n").join("");
   const base = `projects/${project}`;
   const files = {
-    [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n${settings}${store ? `openspec_store: ${store === "null" ? JSON.stringify(store) : store}\n` : ""}---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)`),
+    [`${base}/PROJECT.md`]: text(`---\ntype: project\nrepo: ${repository}\nrepository: ${repository}\nproject_key: ${project}\n${settings}${store ? `openspec_store: ${store === "null" ? JSON.stringify(store) : store}\n` : ""}---\n# ${project}\n\n[Train](TRAIN.md) · [Vault home](../../index.md)\n\n## Project policy\n\nVerify repository identity, custody and the applicable contributor instructions before dispatch.`),
     [`${base}/TRAIN.md`]: text([
       `# ${project} release train`,
       "[Project](PROJECT.md)",
+      "## Train policy",
       resumeLine(project),
       `For a bounded train, explicitly request \`/release-train-supervisor wave-train ${project}\` or \`$release-train-supervisor wave-train ${project}\`. Plain Supervisor resume stays manual. This guidance grants no authority.`,
+      "## Lanes",
       `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/now"\n\`\`\``,
       `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/contributed"\n\`\`\``,
       `\`\`\`dataview\nLIST FROM "projects/${project}/briefs/shipped"\n\`\`\``,
