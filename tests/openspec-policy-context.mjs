@@ -6,7 +6,8 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { privateTemporaryDirectory } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
-import { reviewLedgerIdentity } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
+import { stableJson } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
+import { reviewLedgerAnchor, reviewLedgerIdentity } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
 
 const cli = fileURLToPath(new URL("../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs", import.meta.url));
 const change = "inspect-policy";
@@ -23,7 +24,7 @@ function snapshot(root) {
   });
 }
 
-function fixture(t, policy, { draft = false, unmerged = false } = {}) {
+function fixture(t, policy, { draft = false, unmerged = false, proposal = "# Proposal\n" } = {}) {
   const root = privateTemporaryDirectory("policy-context-");
   t.after(() => rmSync(root, { force: true, recursive: true, maxRetries: 5 }));
   const repo = path.join(root, "repo");
@@ -54,7 +55,7 @@ function fixture(t, policy, { draft = false, unmerged = false } = {}) {
   const parent = unmerged ? commit() : target;
   const dir = path.join(repo, "openspec/changes", change);
   write(path.join(dir, ".openspec.yaml"), "schema: spec-driven\n");
-  write(path.join(dir, "proposal.md"), "# Proposal\n");
+  write(path.join(dir, "proposal.md"), proposal);
   write(path.join(dir, "tasks.md"), "## 1. Policy\n- [ ] 1.1 Inspect\n");
   const plan = draft ? null : commit();
   const args = phase => ["--change", change, "--phase", phase];
@@ -65,16 +66,45 @@ function fixture(t, policy, { draft = false, unmerged = false } = {}) {
     assert.deepEqual(snapshot(root), before);
     return result.stdout;
   }
+  const ledgerRoot = path.join(root, "review-ledger");
+  const directory = path.join(ledgerRoot, change);
+  const hostSha256 = digest('{"private":"never-display"}');
+  const canonical = value => stableJson(value) + "\n";
+  const anchor = reviewLedgerAnchor(ledgerRoot, change);
+  const active = path.join(ledgerRoot, ".direct-review-" + digest(canonical(change)));
+  function reserve(phase, attempt, amount, settled = false) {
+    const versioned = Boolean(policy.budget);
+    const invocations = versioned ? amount / tokens.budget.maxInvocationTokens : 1;
+    const requestSha256 = digest(attempt);
+    const purpose = phase === "planning" ? "approach" : "candidate";
+    const reservation = { change, phase, purpose, attempt, requestSha256, invocations,
+      target: phase === "planning" ? digest("draft") : plan, mode: policy.mode ?? "auto-approved",
+      configurationSha256: hostSha256, scopeSha256: digest("scope"), exportSha256: digest("export"),
+      reservedAt: "2026-01-01T00:00:00.000Z", grantReference: null, retryReference: null,
+      ...(versioned ? { schemaVersion: 2, budget: policy.budget, citationPriorStatus: null,
+        tokenInvocations: { packets: Array.from({ length: invocations }, (_, i) => i + 1), fallback: false },
+        upperTokens: amount } : { schemaVersion: 1, upperUsdMicros: amount }) };
+    const name = digest(canonical([change, attempt])) + ".json";
+    write(path.join(directory, name), canonical(reservation));
+    const file = path.join(directory, "settlement-" + name);
+    if (settled) write(file, canonical({ attempt, requestSha256, statusSha256: digest("status"),
+      settledAt: "2026-01-01T00:01:00.000Z", ...(versioned ? { schemaVersion: 2, openCitations: false,
+        citationResolved: false, chargedTokens: amount, telemetry: [], launches: [] } :
+        { schemaVersion: 1, reservedUsdMicros: amount, settledUsdMicros: amount, telemetry: "reported" }) }));
+    return file;
+  }
   function retain(phase, data, overrides = {}) {
     write(path.join(config, "host.json"), '{"private":"never-display"}');
     mkdirSync(records, { recursive: true, mode: 0o700 });
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const ledgerIdentity = reviewLedgerIdentity(directory, lstatSync(directory, { bigint: true }));
+    if (policy.budget) write(anchor, canonical({ change, identity: ledgerIdentity }));
     const usage = JSON.stringify({ schemaVersion: 1, change, phase, parent, target, head: plan ?? parent, plan,
-      ledgerIdentity: reviewLedgerIdentity(records, lstatSync(records, { bigint: true })),
-      hostSha256: digest(readFileSync(path.join(config, "host.json"))), ...data, ...overrides });
+      ledgerRoot, ledgerIdentity, hostSha256, ...data, ...overrides });
     write(path.join(records, "review-spend.json"), usage);
     write(path.join(records, "policy-context.json"), JSON.stringify({ spendSha256: digest(usage) }));
   }
-  return { args, run, git, commit, write, agents, parent, target, plan, records, root, retain,
+  return { args, run, git, commit, write, agents, reserve, directory, anchor, active, parent, target, plan, records, root, retain,
     query: (phase, error = false, extra = []) => JSON.parse(run([...args(phase), "--json", ...extra], error)) };
 }
 
@@ -113,6 +143,8 @@ test("policy-context uses the historical explicit USD parent through target adva
     assert.equal(result.limits.maxTotalUsd, 18.5);
     assert.equal(result.limits.maxInvocationTokens, null);
   }
+  f.reserve("finish", "settled", 18000000, true);
+  f.reserve("finish", "held", 500000);
   f.retain("finish", { usage: { usdMicros: { settled: 18000000, held: 500000 } } }, { target: advanced });
   assert.equal(f.query("finish").remaining.usdMicros, 0);
 });
@@ -129,13 +161,16 @@ test("policy-context preserves unlimited count limits and optional packets", t =
 
 test("policy-context accounts once for pinned usage, holds and tighter caps and rejects stale observations", t => {
   const f = fixture(t, tokens);
-  const usage = { reviews: { settled: 2, held: 1 }, rounds: { settled: 1, held: 0 }, packets: { settled: 4, held: 1 },
+  f.reserve("planning", "prior", 2000000, true);
+  f.reserve("execution", "current", 3000000, true);
+  f.reserve("execution", "pending", 1000000);
+  const usage = { reviews: { settled: 2, held: 1 }, rounds: { settled: 1, held: 1 }, packets: { settled: 5, held: 1 },
     minutes: { settled: 45, held: 0 }, runTokens: { settled: 3000000, held: 1000000 },
     changeTokens: { settled: 5000000, held: 1000000 } };
   const data = { maxMinutes: 180, caps: { maxReviews: 9 }, budget: { ...tokens.budget, maxPackets: 16 }, usage };
   f.retain("execution", data);
   const result = f.query("execution");
-  assert.deepEqual(result.remaining, { reviews: 6, rounds: 3, packets: 11, minutes: 135,
+  assert.deepEqual(result.remaining, { reviews: 6, rounds: 2, packets: 10, minutes: 135,
     runTokens: 6000000, changeTokens: 14000000, usdMicros: null });
   assert.equal(result.provenance.hostSha256, digest('{"private":"never-display"}'));
   const human = f.run(f.args("execution"));
@@ -171,4 +206,46 @@ test("policy-context rejects unmerged parents, missing or ambiguous markers, exc
   assert.match(missing.query("execution", true).error, /Missing integrated/);
   assert.match(fixture(t, marker(tokens).repeat(2)).query("planning", true).error, /Ambiguous/);
   assert.match(fixture(t, { phases: ["planning"] }).query("finish", true).error, /allowlist/);
+});
+
+test("policy-context binds the anchored review ledger and refuses omitted holds, tampering and active writes", t => {
+  const f = fixture(t, tokens);
+  const file = f.reserve("execution", "one", 1000000, true);
+  const data = { usage: { changeTokens: { settled: 1000000, held: 0 } } };
+  f.retain("execution", data);
+  assert.equal(f.query("execution").remaining.changeTokens, 19000000);
+  const identity = reviewLedgerIdentity(f.records, lstatSync(f.records, { bigint: true }));
+  f.retain("execution", data, { ledgerIdentity: identity });
+  assert.match(f.query("execution", true).error, /ledger identity/);
+  f.retain("execution", data);
+  f.write(f.anchor, stableJson({ change, identity }) + "\n");
+  assert.match(f.query("execution", true).error, /anchor/);
+  f.retain("execution", data);
+  f.reserve("planning", "unreported", 1000000);
+  assert.match(f.query("execution", true).error, /totals/);
+  const settlement = JSON.parse(readFileSync(file, "utf8"));
+  f.write(file, stableJson({ ...settlement, chargedTokens: 0 }) + "\n");
+  assert.match(f.query("execution", true).error, /settlement/);
+  f.write(f.active, "busy");
+  assert.match(f.query("execution", true).error, /busy/);
+  rmSync(f.active);
+  mkdirSync(path.join(f.directory, "lock"));
+  assert.match(f.query("execution", true).error, /busy/);
+});
+
+test("policy-context keeps automatic legacy ceilings above defaults unless explicitly tightened", t => {
+  const f = fixture(t, { mode: "auto-approved", maxReviews: 15, maxTotalUsd: 40 });
+  const result = f.query("execution");
+  assert.equal(result.limits.maxReviews, 15);
+  assert.equal(result.limits.maxTotalUsd, 40);
+  f.retain("execution", { caps: { maxReviews: 13, maxTotalUsd: 35 } });
+  const narrowed = f.query("execution");
+  assert.equal(narrowed.limits.maxReviews, 13);
+  assert.equal(narrowed.limits.maxTotalUsd, 35);
+});
+
+test("policy-context ignores inline Goal Contract examples in Task-Guided proposals", t => {
+  const policy = "<!-- openspec-delivery-mode: goal-first -->\n" + marker(tokens);
+  const f = fixture(t, policy, { proposal: "Example opener: ```openspec-goal-contract in prose.\n" });
+  assert.equal(f.query("execution").limits.maxMinutes, null);
 });
