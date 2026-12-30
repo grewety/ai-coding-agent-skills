@@ -60,6 +60,7 @@ The repository uses token budget mode (1,000,000 per invocation, 10,000,000 per 
     "tests/well-known-skills.test.mjs",
     "tests/release-notes.test.mjs",
     "tests/wiki-bootstrap-installers.test.mjs",
+    "tests/wiki-oss-pr-lifecycle.mjs",
     "tests/documentation.test.mjs",
     "README.md",
     "AGENTS.md",
