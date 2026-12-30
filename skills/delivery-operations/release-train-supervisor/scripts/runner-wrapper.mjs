@@ -343,6 +343,7 @@ function monitorJob() {
     cwd: inspectRoot(process.cwd()), windowsHide: true, stdio: "ignore",
     env: { ...process.env, TICK_PROBE: "", PSModulePath: path.join(path.dirname(shell()), "Modules") },
   });
+  // Keep the child referenced so Node stays alive after IPC disconnect until PowerShell exits.
   child.once("spawn", () => process.send(child.pid, error => {
     if (error) process.exitCode = 1;
     if (process.connected) process.disconnect();
@@ -358,8 +359,13 @@ export async function nativeWorkload(directory, command, authorize) {
     { ...options, stdio: ["ignore", "ignore", "ignore", "ipc"] }) :
     spawn(python(), ["-I", "-c", supervise, directory], { ...options, stdio: "ignore" });
   let monitorPid = windows ? null : child.pid;
-  if (windows) child.once("message", pid => { monitorPid = pid; });
+  let badMessage = false;
+  if (windows) child.once("message", pid => {
+    if (Number.isSafeInteger(pid) && pid > 0) monitorPid = pid;
+    else badMessage = true;
+  });
   let ended = false;
+  // On Windows, done tracks the Node monitor's exit. containment.json identifies the PowerShell Job owner.
   const done = new Promise(resolve => {
     child.once("error", () => resolve(false));
     child.once("exit", code => resolve(code === 0));
@@ -367,7 +373,7 @@ export async function nativeWorkload(directory, command, authorize) {
   done.then(() => { ended = true; });
   const until = mono() + (windows ? 20000 : 10000);
   while (!monitorPid || !record(path.join(directory, "ready.json"))) {
-    check(!ended && mono() < until);
+    check(!badMessage && !ended && mono() < until);
     await wait(50);
   }
   check(record(path.join(directory, "ready.json")).pid === monitorPid);

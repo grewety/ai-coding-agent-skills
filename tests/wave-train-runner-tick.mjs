@@ -28,9 +28,12 @@ const head = "b".repeat(40);
 const wave = { wave_id: "demo-wave-1", grant_id: "demo" };
 const mkdir = folder => fs.mkdirSync(folder, { mode: 0o700 });
 const initial = key => newSlot(wave, { change_id: key, initial_head: head, stage: "brief" });
-function scratch(t) {
+function scratch(t, beforeRemove) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "tick-"));
-  t.after(() => fs.rmSync(root, { force: true, recursive: true, maxRetries: 5 }));
+  t.after(async () => {
+    try { await beforeRemove?.(root); }
+    finally { fs.rmSync(root, { force: true, recursive: true, maxRetries: 5 }); }
+  });
   if (process.platform === "win32") execFileSync("icacls", [root, "/inheritance:r", "/grant:r", process.env.USERNAME + ":(OI)(CI)F"]);
   return root;
 }
@@ -652,7 +655,14 @@ test("Windows job drains the whole native workload and reports its leader exit",
 test("Windows job monitor survives wrapper exit and preserves literal arguments", {
   skip: process.platform !== "win32" && "Windows Job Object",
 }, async t => {
-  const root = scratch(t);
+  const root = scratch(t, async directory => {
+    const proof = path.join(directory, "empty.json");
+    if (fs.existsSync(proof)) return;
+    const stop = path.join(directory, "stop.json");
+    if (!fs.existsSync(stop)) save(stop, { requested: true });
+    // Allow PowerShell to close stdin and work.log even if an assertion interrupted the test.
+    for (let n = 0; n < 100 && !fs.existsSync(proof); n++) await wait(50);
+  });
   const args = ["two words", 'embedded"quote', "trailing\\", "& echo unsafe", "$env:PATH", ""];
   const body = `
     const fs = require("node:fs");
@@ -669,7 +679,7 @@ test("Windows job monitor survives wrapper exit and preserves literal arguments"
     process.exit(1);
   `;
   const child = spawnSync(process.execPath, ["--input-type=module", "-e", wrapper],
-    { cwd: root, detached: true, windowsHide: true, stdio: "ignore", timeout: 45000 });
+    { cwd: root, windowsHide: true, stdio: "ignore", timeout: 45000 });
   assert.equal(child.status, 23);
   const proof = path.join(root, "empty.json");
   assert.equal(record(proof), null);
