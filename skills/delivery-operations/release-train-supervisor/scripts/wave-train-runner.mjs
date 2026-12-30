@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { inspectCommand } from "./runner-derivation.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, lstatSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
@@ -520,7 +521,21 @@ export async function runTrain(directory, host, ticket, approved, options = {}) 
   }
 }
 
+function inspectionSummary(root) {
+  const legacy = status(root);
+  const grant = loadGrant(root);
+  let active = false;
+  try {
+    verifyTimeAndPause(root, grant, grantDigest(grant), Date.now);
+    active = !legacy.hold && !["failed", "exhausted"].includes(legacy.stage);
+  } catch { /* Invalid time bounds and pauses hold inactive slots. */ }
+  return { legacy, grant: { grant_id: grant.grant_id, digest: grantDigest(grant), ordinal: legacy.wave, active } };
+}
+
 async function main([command, ...args]) {
+  if (["status", "explain-slot", "doctor"].includes(command)) {
+    return inspectCommand(command, args, inspectionSummary);
+  }
   const { values, tokens } = parseArgs({ args, tokens: true, options: {
     "global-config-root": { type: "string" }, "settle-policy-hold": { type: "string" },
     registry: { type: "string" }, ticket: { type: "string" }, "grant-sha256": { type: "string" },
@@ -528,7 +543,6 @@ async function main([command, ...args]) {
   } });
   need(tokens.length === Object.keys(values).length && values.json, "Use --json and unique arguments");
   const root = privateRecordsRoot(values["records-root"]);
-  if (command === "status") return status(root);
   const global_config_root = values["global-config-root"];
   if (command === "dry-run") {
     const host = values["host-sha256"] ? await verifiedHost(root, values["host-sha256"]) : loadGrant(root);
@@ -561,7 +575,7 @@ export async function verifiedHost(root, approved) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === script) {
-  main(process.argv.slice(2)).then(result => console.log(JSON.stringify(result))).catch(() => {
+  main(process.argv.slice(2)).then(result => console.log(typeof result === "string" ? result : JSON.stringify(result))).catch(() => {
     console.error("Wave-Train held. Check private custody, pipeline, live authority and pending receipts.");
     process.exitCode = 1;
   });
