@@ -73,54 +73,6 @@ Wiki/repo contributor templates SHALL route commit-bound product docs/cross-proj
 - WHEN unclear/conflicting intent
 - THEN explain trade-off; get decision pre-cross-scope
 
-### Requirement: Read-only wave recommendations
-Deterministic wave-plan SHALL offer project/cap/JSON/prompt/help and rank open Next by stable priority for maximal capped disjoint waves per deps/pairwise overlap/parallel companions
-#### Scenario: Safe parallel wave
-- WHEN complete disjoint eligible Next
-- THEN separate wave from promotable wiki Later notes
-#### Scenario: Unsafe or incomplete inputs
-- WHEN eligible but no safe pair/full scope/deps
-- THEN option 1 top eligible solo, exact clash/missing field, no guesses
-#### Scenario: No eligible brief
-- WHEN Next empty/blocked
-- THEN reason only
-#### Scenario: Unmet dependency
-- WHEN dependencies unmet even in-wave
-- THEN bar concurrency and cite blocker
-#### Scenario: Prompt
-- WHEN --emit-prompt
-- THEN pasteable parallel/solo prompt with verified IDs only after overlap-check incl. Now, else blockers. Missing runbook uses Supervisor skill
-#### Scenario: Read-only operation
-- WHEN any mode/help/error
-- THEN keep briefs/issues/authoritative Git, opt-in online refresh only private mirror/cache
-
-### Requirement: Priority-aware safe wave planning
-Favor eligible loop fixes in maximal dep/overlap-safe disjoint waves. Planner SHALL suggest concrete coarse-path splits, no grants
-#### Scenario: Improvement competes with feature
-- WHEN eligible loop fix vs feature
-- THEN favor fix if safely disjoint; show clash/split options
-
-### Requirement: Structured wave handover
-Planner SHALL emit compact structured IDs/proof/tentative advice; no dispatch/Git edits
-#### Scenario: Handover requested
-- WHEN requested
-- THEN hints; no grants/waivers
-
-### Requirement: Evidence-based wave recap
-Runtime SHALL audit saved checks/friction for structured recaps/scoped fixes; explicit recap/brief write flags
-#### Scenario: Friction audit without write flags
-- WHEN proved receipt retries/CLI/schema errors/shell startup races/near caps/overlaps
-- THEN link metrics/candidates to proof; no Git/wiki edits
-#### Scenario: Governance and operational observations
-- WHEN governance/ops findings
-- THEN human-required governance Later briefs; pair ops tips/Later candidates
-#### Scenario: Missing friction log distinguishes unavailable from zero
-- WHEN cited closed-wave log lost/unreadable
-- THEN cite log; retry count unknown
-#### Scenario: Complete friction log with zero retries
-- WHEN complete readable log: 0 retries
-- THEN measured 0 + source
-
 ### Requirement: Minimal train invocation guidance
 New trains SHALL link short Wave-Train call, keep manual resume/grants; edits need wiki authority
 #### Scenario: New project scaffold
@@ -223,30 +175,6 @@ Intake SHALL offer offline read-only replay/opt-in live; check project approver 
 - WHEN eligible issues exceed cap
 - THEN intake SHALL create <= cap new invariant-named brief files, keep existing issue bindings
 
-### Requirement: Offline wave drift audit
-Wiki SHALL request canonical capabilities deterministically in shipped wave brief scope, accept cited results without product edits and stage only confirmed drift with explicit brief authority.
-#### Scenario: Select a wave
-- WHEN wave has shipped_change_ids without audit flag
-- THEN request each shipped capability once, ignore `none`, include untouched specs only with explicit --all-specs
-#### Scenario: Cite missing behavior
-- WHEN implementation missing
-- THEN accept requirement citation with real line in intended tracked module
-#### Scenario: Reject unsafe evidence
-- WHEN any summary fails hygiene
-- THEN reject even in read-only preview, no recap/brief, redact errors
-#### Scenario: Reconcile results
-- WHEN writer gets confirmed cited findings
-- THEN retain in recap, quote checked summary linewise per new Later brief, deduplicate Now/Next/Later under writer lock
-#### Scenario: Fail closed
-- WHEN scope or product binding uncertain, responses incomplete or findings/citations invalid
-- THEN stop before staging drift briefs
-#### Scenario: Identify a malformed brief
-- WHEN drift writer cannot read or verify a Now/Next/Later brief
-- THEN stop before staging drift briefs, report vault-relative path
-#### Scenario: Clean audit
-- WHEN all requests clean
-- THEN no drift briefs
-
 ### Requirement: Operational vault runtime
 Preview-bound adoption/opt-in replacement SHALL keep unmanaged files, past inventories and default guards
 #### Scenario: Adopt a fork
@@ -300,38 +228,6 @@ The wiki SHALL derive a one-line `nextHint` from completed operations without ex
 #### Scenario: Plan inspection
 - WHEN wave-plan emits JSON
 - THEN its hint distinguishes parallel, single, empty and blocked selections without changing the recommendation
-
-### Requirement: Offline backlog audit
-
-The wiki SHALL report age, lane counts, wave order, dependencies, overlapping scope and possible supersession across Next, Later and Parked without writing. Prerequisites include both `depends_on` and links in dependency or prerequisite sections. Only verified Shipped evidence releases prerequisites.
-
-#### Scenario: Review candidates
-
-- **WHEN** a Later brief has all dependencies shipped and a Next brief has an unresolved prerequisite
-- **THEN** the audit identifies the promotion candidate and the blocked brief with its unmet IDs
-- **AND** it reports overlapping Next or Later pairs, shared supersession targets and identical paths in recent shipments for human verification
-
-#### Scenario: Checkout unavailable
-
-- **WHEN** the bound product lacks a clean checkout of its verified default branch
-- **THEN** the audit reports the unavailable comparison and retains the other findings
-- **AND** when available, comparison with the verified default branch reports missing declared paths
-
-### Requirement: Guarded backlog changes
-
-The wiki SHALL restrict drop and reprioritization to unique backlog identities, support SHA-256 preconditions, write-free previews and scoped local commits, and check vault invariants before success. The portable starter SHALL support upgrades from the previous complete inventory.
-
-#### Scenario: Delete on supersede
-
-- **WHEN** an operator drops a brief with an optional verified active or shipped replacement
-- **THEN** Git stages only its deletion without producing shipment evidence
-- **AND** active Now work, missing or ambiguous identities, open dependents and incoming wikilinks prevent removal with actionable diagnostics
-
-#### Scenario: Revise the queue
-
-- **WHEN** the operator changes priority or prerequisites
-- **THEN** the wiki rejects invalid integers, unknown dependencies, self references, cycles and stale digests
-- **AND** a valid edit atomically updates the selected fields and UTC date, preserves unrelated bytes and previews the refreshed ranking
 
 ### Requirement: Preserve verified destinations on shipment
 
@@ -408,17 +304,6 @@ The wiki skill, delivery operations plugin, npm CLI and starter vault SHALL supp
 
 - **WHEN** the direct successor proves an active turn in the verified space and all rotation guards still pass
 - **THEN** the caller receives the verified result and optional cleanup excludes the caller, successor and unrelated terminals
-
-### Requirement: Recap inputs
-The wiki SHALL print matching v1 templates without writes and default new briefs to `scope_specs: none`.
-
-#### Scenario: Empty scope
-- WHEN frontmatter or prose declares `none`
-- THEN overlap checks ignore it.
-
-#### Scenario: Bad evidence
-- WHEN verification, friction or shipped scope fails
-- THEN report bad fields, expected formats and fixes for missing `scope_specs` without values or private paths.
 
 ### Requirement: Explain archive dependencies at closeout
 
@@ -500,15 +385,6 @@ Intake SHALL scan private `inbox/` before legacy `feedback/` in filename-sorted 
 
 - **WHEN** retained identity exists under intake for a project and change
 - **THEN** continue using it for deduplication without treating that ledger as a note directory
-
-### Requirement: Shadow-store drift snapshots
-Wiki SHALL audit a verified shadow store from clean vault Git HEAD, projecting project OpenSpec paths as canonical paths and retaining product code evidence. Dirty or unverifiable vaults SHALL fail closed.
-
-#### Scenario: Audit shadow capabilities
-
-- WHEN a shadow project requests shipped capabilities or all specs
-- THEN requests SHALL use vault HEAD as store_head and validate spec and product code citations
-- AND archived retirement evidence SHALL be resolved from the same vault HEAD
 
 ### Requirement: Shadow-store orphan exemption
 Wiki SHALL limit the shadow-store orphan-page exemption to Markdown under `projects/<project>/openspec/specs/` and `projects/<project>/openspec/changes/` while retaining hygiene and broken-link checks.
@@ -615,43 +491,3 @@ Rotation SHALL select explicit --zero-touch first, then the stored zero_touch bo
 
 - **WHEN** neither a stored boolean nor an explicit mode is present
 - **THEN** rotation uses the legacy true setting without changing the grant requirement
-
-### Requirement: Supervisor context
-`wiki.mjs context --project <name|all> --stage <stage> [--change-id <id>] --json` SHALL return deterministic read-only JSON limited to the selected bindings, active and stage-relevant briefs, local reconciliation drift, holds, pause status, effective structured roles and policy references. Every projection SHALL include `complete`, `omitted`, `truncated`, `requiredReferences` and `missingInputs`. Recorded prose SHALL be labeled untrusted data and confer no authority.
-
-#### Scenario: Reject invalid requests before access
-- **WHEN** project, stage or JSON is missing, the stage is unknown, options are duplicate or malformed, or online or write flags such as `--online` or `--commit` are supplied
-- **THEN** fail before reading vault, records or Git state, without defaulting the project
-
-#### Scenario: Observe without side effects
-- **WHEN** a query succeeds or fails
-- **THEN** make no mutations, including vault, records or Git writes, take no locks, contact no network and issue no grants
-
-#### Scenario: Repeat an observation
-- **WHEN** identical requests observe unchanged inputs
-- **THEN** return byte-identical JSON with sorted keys, stable collection order and no generated timestamps
-
-#### Scenario: Boot without a change selector
-- **WHEN** boot selects a project or all projects
-- **THEN** include Now identities and status, list excluded contracts in omitted and point to their sources and mandatory policy in requiredReferences
-
-#### Scenario: Full contracts
-- **WHEN** a change is selected at any stage or plan, dispatch, monitor, review or finish selects Now briefs
-- **THEN** preserve every selected Goal, Hard Invariants and Non-Goals verbatim, regardless of length
-
-#### Scenario: Deferred reading
-- **WHEN** closeout or rotate summarizes briefs without a change selector
-- **THEN** identify each deferred contract in omitted and its source in requiredReferences
-
-#### Scenario: Exact change selection
-- **WHEN** exactly one brief in the requested scope matches the full `--change-id`
-- **THEN** return only that brief and its applicable context
-
-#### Scenario: Missing or ambiguous identity
-- **WHEN** no brief or multiple briefs match the full ID within scope
-- **THEN** set complete false, identify the problem in missingInputs and return no fallback brief
-
-#### Scenario: Distinguish exclusions from missing evidence
-- **WHEN** building a projection
-- **THEN** list deliberate exclusions in omitted, leave truncated empty and never clip mandatory policy or contracts
-- **AND** set complete true only when all required inputs and requiredReferences resolve, otherwise set it false and identify missing or invalid inputs, documents or anchors in missingInputs
