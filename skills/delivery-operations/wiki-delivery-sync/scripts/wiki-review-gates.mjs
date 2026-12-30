@@ -3,7 +3,8 @@ import path from "node:path";
 import { readPrivateJson } from "./record-io.mjs";
 import { gateTags } from "./wiki-markdown.mjs";
 import {
-  fileSnapshot, matchesBriefIdentity, parseFrontmatter, readText, safeVaultPath, sha256Hex, slugPattern, validCalendarDate, validChangeId,
+  assertFileSnapshot, atomicWrite, fileSnapshot, formatYamlScalar, matchesBriefIdentity, parseFrontmatter, readText,
+  rewriteHeader, safeVaultPath, sha256Hex, slugPattern, validCalendarDate, validChangeId,
 } from "./lib.mjs";
 
 function singleLine(value) {
@@ -32,9 +33,9 @@ function validateRubric(root, rubric, field = "brief_review_rubric") {
 export function briefReviewPolicy(root, project, profile) {
   const data = profile ?? parseFrontmatter(readText(safeVaultPath(root, `projects/${project}/PROJECT.md`))).data;
   const { brief_review_gate: gate = "none", brief_review_rubric: rubric } = data;
-  if (gate !== "none" && gate !== "required") throw new Error("brief_review_gate must be none or required");
+  if (!["none", "required", "dual"].includes(gate)) throw new Error("brief_review_gate must be none, required or dual");
   if (rubric !== undefined) validateRubric(root, rubric);
-  return { required: gate === "required", rubric };
+  return { required: gate !== "none", dual: gate === "dual", rubric };
 }
 
 export function briefReviewDigest({ data, body }) {
@@ -52,18 +53,101 @@ export function briefReviewHash(file, project, changeId) {
   return { project, change_id: changeId, brief_review_sha256: briefReviewDigest(brief) };
 }
 
+const prefixes = ["brief_review_", "brief_review_2_"];
+const suffixes = ["status", "by", "at", "family", "sha256"];
+export const reviewFields = prefixes.flatMap(prefix => suffixes.map(key => prefix + key));
+const outcomes = ["approved", "changes_requested", "rejected", "revoked"];
+const normalized = text => text.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+const validSha = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+
+function invalidField(slot, dual) {
+  if (!outcomes.includes(slot.status)) return "status";
+  if (!reviewText(slot.by) || dual && /[,;+&|\[\]{}]/u.test(normalized(slot.by))) return "by";
+  if (!validCalendarDate(slot.at) || slot.at.startsWith("0000-")) return "at";
+  if (dual && (!reviewText(slot.family) ||
+      !/^[\p{L}\p{N}]+(?:[._-][\p{L}\p{N}]+)*$/u.test(normalized(slot.family)))) return "family";
+  if (!validSha(slot.sha256)) return "sha256";
+}
+
+export function evaluateBriefReview(policy, brief) {
+  if (!policy?.required) return { problem: null };
+  const missing = reason => ({ problem: "brief_review_missing", reason });
+  const slots = [];
+  for (const prefix of policy.dual ? prefixes : [prefixes[0]]) {
+    const slot = Object.fromEntries(suffixes.map(key => [key, brief.data[prefix + key]]));
+    const bad = invalidField(slot, policy.dual);
+    if (bad) return missing("Missing or invalid " + prefix + bad);
+    if (slot.status !== "approved") return missing(prefix + "status must be approved");
+    slots.push(slot);
+  }
+  if (policy.dual) {
+    for (const key of ["by", "family"]) {
+      if (normalized(slots[0][key]) === normalized(slots[1][key])) {
+        return missing(prefixes[0] + key + " and " + prefixes[1] + key + " must differ");
+      }
+    }
+  }
+  const digest = briefReviewDigest(brief);
+  const stale = slots.findIndex(slot => slot.sha256 !== digest);
+  return stale < 0 ? { problem: null } :
+    { problem: "brief_review_stale", reason: "Refresh " + prefixes[stale] + "sha256 after review" };
+}
+
 export function briefReviewProblem(policy, brief) {
-  if (!policy?.required) return null;
-  const { brief_review_status: status, brief_review_by: reviewer,
-    brief_review_at: date, brief_review_sha256: hash } = brief.data;
-  if (status !== "approved" || !reviewText(reviewer) || !validCalendarDate(date) || date.startsWith("0000-") ||
-      typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return "brief_review_missing";
-  return hash === briefReviewDigest(brief) ? null : "brief_review_stale";
+  return evaluateBriefReview(policy, brief).problem;
 }
 
 export function reviewHint(policy) {
   return "Review the current brief and record approval using brief-review-hash" +
-    (policy.rubric ? " and the rubric " + policy.rubric : "") + ".";
+    (policy.rubric ? " and the rubric " + policy.rubric : "") + "." +
+    (policy.dual ? " Use brief-review-record with distinct reviewers and distinct required brief_review_family and brief_review_2_family." : "");
+}
+
+export function recordBriefReview(root, { positionals, values }, names, resolve, withBriefLock) {
+  const allowed = ["root", "project", "change-id", "slot", "by", "at", "family", "status",
+    "review-sha", "expected-sha", "dry-run", "json"];
+  if (positionals.length !== 1 || new Set(names).size !== names.length || names.some(name => !allowed.includes(name))) {
+    throw new Error("Unexpected or duplicate argument for brief-review-record");
+  }
+  const { slot, status, by, at, family, "review-sha": sha256, "expected-sha": expected } = values;
+  if (!["1", "2"].includes(slot)) throw new Error("Expected --slot 1 or 2");
+  if (!validSha(expected)) throw new Error("Expected full-file --expected-sha");
+  if (process.env.VAULT_STATE && !values["dry-run"]) {
+    throw new Error("brief-review-record with shared VAULT_STATE supports --dry-run only");
+  }
+  const prefix = prefixes[Number(slot) - 1];
+  function prepare() {
+    const { item, policy } = resolve(root, values);
+    const { file, source } = item;
+    if (source.digest !== expected) throw new Error("CAS conflict: refresh --expected-sha");
+    if (family === undefined && Object.hasOwn(item.data, prefix + "family")) {
+      throw new Error("Supply --family when replacing a review that already names a family");
+    }
+    const entry = { status, by, at, sha256 };
+    if (family !== undefined) entry.family = family;
+    const bad = invalidField(entry, policy.dual || family !== undefined || slot === "2");
+    if (bad) throw new Error("Missing or invalid " + prefix + bad);
+    if (briefReviewDigest(item) !== sha256) throw new Error("brief_review_stale: check --review-sha");
+    const fields = Object.fromEntries(Object.entries(entry).map(([key, value]) => [prefix + key, value]));
+    const bytes = rewriteHeader(source.bytes, fields, formatYamlScalar);
+    const updated = parseFrontmatter(bytes.toString("utf8"));
+    if (briefReviewDigest(updated) !== sha256 || Object.entries(fields).some(([k, v]) => updated.data[k] !== v)) {
+      throw new Error("Cannot preserve review fields and content");
+    }
+    const result = { project: values.project, change_id: item.id, fields, ...evaluateBriefReview(policy, updated) };
+    return { file, source, bytes, result };
+  }
+  const preview = prepare();
+  if (values["dry-run"]) return { ...preview.result, dryRun: true, sourceSha256: expected };
+  return withBriefLock(root, values, () => {
+    const { file, source, bytes, result } = prepare();
+    if (file !== preview.file || source.identity !== preview.source.identity) throw new Error("Brief identity changed");
+    const written = atomicWrite(file, bytes, { captureIdentity: true, beforeAttempt() {
+      if (resolve(root, values).item.file !== file) throw new Error("Brief path changed");
+      assertFileSnapshot(file, source);
+    } });
+    return { ...result, dryRun: false, sourceSha256: written.digest };
+  });
 }
 
 const phases = ["pre_plan", "pre_finish", "post_merge"];

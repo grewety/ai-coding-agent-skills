@@ -136,6 +136,7 @@ Commands:
   brief-new   Mint a new brief with a pre-allocated <slug>-<ulid> ID
   brief-claim Verify or update protected brief custody
   brief-review-hash    Print the current review digest without approving a brief
+  brief-review-record  Record one decision against reviewed content and exact file bytes
   brief-audit          Inspect stale scope, dependencies, overlaps and wave order
   brief-drop           Delete a reviewed backlog brief with Git
   brief-reprioritize   Revise priority or dependencies and preview wave order
@@ -247,13 +248,20 @@ Exit 1 with already-published marks a lifecycle refusal. Custody codes are claim
 foreign-claim (3), owner-mismatch (4), pending-unverifiable (5), dependency-blocked (6),
 ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`,
 
+  "brief-review-record": `Usage:
+  node scripts/wiki.mjs brief-review-record --project <name> --change-id <id> --slot <1|2> --status <outcome> --by <reviewer> --at YYYY-MM-DD [--family <id>] --review-sha <digest> --expected-sha <file-sha256> [--dry-run] [--json] [--root <dir>]
+
+Use approved, changes_requested, rejected or revoked. Dual requires distinct reviewers and self-reported
+family identifiers. Use brief-review-hash for --review-sha and the complete file SHA-256 for --expected-sha.
+Shared VAULT_STATE supports --dry-run only. Supply --family when replacing a slot with an existing family.
+Preview first. Refresh the file hash after each write. No lane change or commit.`,
   "brief-review-hash": `Usage:
   node scripts/wiki.mjs brief-review-hash --project <name> --change-id <id> [--json] [--root <dir>]
   Read-only SHA-256 of title, scope_paths, scope_specs, depends_on and the brief body. Record approval separately.`,
 
   "brief-audit": `Usage:
   node scripts/wiki.mjs brief-audit --project <name> [--json] [--root <dir>]
-  Read-only backlog and wave ranking. Verify possible supersession manually.`,
+  Read-only backlog and wave ranking. Verify possible supersession manually.\n  Dual review flags broad Later scopes, shared companions and possible duplicates for human review.`,
 
   "brief-drop": `Usage:
   node scripts/wiki.mjs brief-drop --project <name> --change-id <id> [--superseded-by <id>] [--reason <text>] [--dry-run | --commit] [--expected-sha <sha256>] [--root <dir>] [--json]
@@ -558,6 +566,9 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
     },
   };
   const preliminary = parseArgs({ ...config, strict: false });
+  if (preliminary.positionals[0] === "brief-review-record") {
+    for (const name of ["slot", "status", "by", "at", "family", "review-sha"]) config.options[name] = { type: "string" };
+  }
   if (preliminary.positionals[0] === "brief-ship") {
     for (const token of preliminary.tokens) {
       if (token.kind !== "option" || token.name !== "commit") continue;

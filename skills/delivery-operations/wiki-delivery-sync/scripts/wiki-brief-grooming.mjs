@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import {
   assertFileSnapshot, atomicWrite, briefIdClaims, git, lanes, matchesBriefIdentity,
-  mergeTarget, parseFrontmatter, projectNames, projectRepository, readText, safeVaultPath, todayUtc, validCalendarDate,
+  mergeTarget, rewriteHeader, projectPlaybook, projectNames, projectRepository, readText, safeVaultPath, todayUtc, validCalendarDate,
   validChangeId, withLock,
 } from "./lib.mjs";
 import { boundRepositoryState, readBindings } from "./scaffold.mjs";
@@ -11,19 +11,20 @@ import {
   extractBriefDependencies, normalizeScopePath, pathsOverlap, projectFile, readLaneBriefs, readShippedBriefs,
   requireChangeId, requireProject, verifyExpectedSha,
 } from "./wiki-briefs.mjs";
+import { admissionRoots, checkIntakeReviews, intakeSignal } from "./wiki-contribution-intake.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { claimProjectConfigured, dependencyIds } from "./wiki-claims.mjs";
 import { verifiedShipment } from "./wiki-overlap.mjs";
 import { checkoutInventory, primaryCheckoutProblems } from "./wiki-runtime.mjs";
 import { briefSummary, rank } from "./wiki-wave.mjs";
-import { briefReviewPolicy, briefReviewProblem } from "./wiki-review-gates.mjs";
+import { briefReviewPolicy, briefReviewProblem, evaluateBriefReview } from "./wiki-review-gates.mjs";
 
 const backlog = ["next", "later", "parked"];
 const recentDays = 30;
 const daysSince = (date, today) => validCalendarDate(date) ? (Date.parse(today) - Date.parse(date)) / 86400000 : null;
 
 function inventory(root, project) {
-  const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
+  const { data: profile, companions, missing } = projectPlaybook(readText(projectFile(root, project, "PROJECT.md")));
   const target = mergeTarget(profile);
   const items = [];
   const claims = new Map();
@@ -53,7 +54,19 @@ function inventory(root, project) {
     return verified.get(id);
   }
   const review = briefReviewPolicy(root, project, profile);
-  return { profile, project, review, items, verified, resolve };
+  return { profile, project, review, items, verified, resolve,
+    companions: new Set(companions.filter(file => !missing.includes(file))) };
+}
+
+export function resolveReviewBrief(root, values) {
+  const command = "brief-review-record";
+  const project = requireProject(root, values.project, command);
+  const id = requireChangeId(values["change-id"], command);
+  const index = inventory(root, project);
+  const item = index.resolve(id);
+  if (!item.source || item.lane === "contributed") throw new Error("Expected an active editable brief");
+  if (intakeSignal(item.data)) checkIntakeReviews(item.data, admissionRoots(project), true);
+  return { item, policy: index.review };
 }
 
 function primaryTree(repo, label, product) {
@@ -135,8 +148,9 @@ function rankedBriefs(index, today) {
     if (index.verified.get(id) !== item) row.problems.push("Invalid or ambiguous brief identity");
     else row.sourceSha256 = item.source.digest;
     if (lane !== "parked" && !item.invalid) {
-      const problem = briefReviewProblem(index.review, item);
+      const { problem, reason } = evaluateBriefReview(index.review, item);
       if (problem) row.problems.push(problem);
+      if (index.review.dual && reason) row.reviewReason = reason;
     }
     try {
       row.paths = declaredPaths(data.scope_paths);
@@ -163,6 +177,56 @@ function waveRanking(rows) {
   return rows.filter(row => row.lane === "next").map(row => ({
     changeId: briefLabel(row), priority: row.priority, unmet: row.unmet, problems: row.problems,
   }));
+}
+
+function reviewTerms({ data, body }) {
+  const goal = body.split(/^##[ \t]+(?:Goal|Outcome)[ \t]*$/im, 2)[1]?.split(/^#{1,2}[ \t]/m, 1)[0] ?? "";
+  const text = ((data.title ?? "") + " " + goal).normalize("NFKC").toLowerCase();
+  const ignore = new Set(["the", "and", "for", "with", "change", "brief", "this", "should", "from"]);
+  return new Set((text.match(/[\p{L}\p{N}]+/gu) ?? []).filter(term => term.length > 2 && !ignore.has(term)));
+}
+
+function laterSignals(rows, index) {
+  const broadScopes = [];
+  const overlaps = [];
+  const possibleDuplicates = [];
+  const later = [];
+  for (const row of rows) {
+    const item = index.verified.get(row.changeId);
+    if (!item || row.lane !== "later") continue;
+    const specs = new Set(typeof item.data.scope_specs === "string" ?
+      item.data.scope_specs.split(/[,\s]+/).filter(name => name && !/^none$/i.test(name)) : []);
+    const broad = new Set();
+    if (row.paths.length) {
+      for (const token of item.data.scope_paths.split(",")) {
+        if (token.trim() === "." || /[/\\]$/.test(token.trim())) broad.add(normalizeScopePath(token));
+      }
+    }
+    later.push({ id: item.id, paths: row.paths, terms: reviewTerms(item), specs, broad });
+  }
+  for (const [i, left] of later.entries()) {
+    for (const right of later.slice(i + 1)) {
+      const briefs = [left.id, right.id];
+      const companions = [];
+      for (const a of left.paths) {
+        for (const b of right.paths) {
+          if (a === b && index.companions.has(a)) companions.push(a);
+          if (a !== b && pathsOverlap(a, b)) {
+            if (a === "." || b.startsWith(a + "/")) left.broad.add(a);
+            else right.broad.add(b);
+          }
+        }
+      }
+      const specs = [...left.specs].filter(name => right.specs.has(name));
+      if (companions.length || specs.length) overlaps.push({ briefs, companions, specs });
+      const terms = [...left.terms].filter(term => right.terms.has(term)).sort();
+      if (terms.length < 3) continue;
+      const score = terms.length / (left.terms.size + right.terms.size - terms.length);
+      if (score >= 0.6) possibleDuplicates.push({ briefs, score, terms });
+    }
+    for (const path of left.broad) broadScopes.push({ changeId: left.id, path });
+  }
+  return { broadScopes, overlaps, possibleDuplicates };
 }
 
 function signals(rows, index, today) {
@@ -201,7 +265,8 @@ function signals(rows, index, today) {
   }
   const sharedSupersededBy = [...sharedTargets].filter(([, ids]) => ids.length > 1)
     .map(([target, briefs]) => ({ target, briefs }));
-  return { overlaps, sharedSupersededBy, possibleSupersedes };
+  return { overlaps, sharedSupersededBy, possibleSupersedes,
+    ...(index.review.dual && { reviewSignals: laterSignals(rows, index) }) };
 }
 
 function audit(root, index) {
@@ -274,28 +339,6 @@ function dropDetails(root, index, item, values) {
   const dependents = blockingDependents(root, index, item.id);
   if (dependents.length) throw new Error("Blocked by open dependents: " + dependents.join(", "));
   return { supersededBy, reason };
-}
-
-// Replace only the selected scalar lines. Preserve mixed line endings, BOM and the exact body.
-function rewriteHeader(bytes, fields) {
-  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  const lines = text.split(/(?<=\n)/);
-  let close = lines.findIndex((line, i) => i > 0 && /^---[ \t]*(?:\r?\n)?$/.test(line));
-  if (close < 0) throw new Error("Missing frontmatter");
-  const newline = lines[0].endsWith("\r\n") ? "\r\n" : "\n";
-  for (const [key, value] of Object.entries(fields)) {
-    const pos = lines.findIndex((line, i) => i < close && line.split(":", 1)[0].trimEnd() === key);
-    const line = key + ": " + value;
-    if (pos === -1) {
-      lines.splice(close, 0, line + newline);
-      close++;
-    } else {
-      lines[pos] = line + (lines[pos].endsWith("\r\n") ? "\r\n" : "\n");
-    }
-  }
-  const updated = lines.join("");
-  parseFrontmatter(updated);
-  return Buffer.from(updated);
 }
 
 function reprioritize(index, item, values, today) {
@@ -442,6 +485,7 @@ export function renderGrooming(result) {
       const age = row.ageDays === null ? "unknown age" : row.ageDays + " days since update";
       lines.push("- " + briefLabel(row) + " · " + age + " · priority " + row.priority);
       for (const problem of row.problems) lines.push("  " + problem);
+      if (row.reviewReason) lines.push("  " + row.reviewReason);
       if (row.unmet.length) lines.push("  Waiting for " + row.unmet.join(", "));
     }
   }
@@ -452,6 +496,17 @@ export function renderGrooming(result) {
   for (const id of result.promotionCandidates) lines.push("Promotion candidate " + id);
   for (const pair of result.overlaps) lines.push("Overlap " + pair.briefs.join(" and ") + " · " +
     pair.paths.map(paths => paths.join(" / ")).join(", "));
+  if (result.reviewSignals) {
+    for (const row of result.reviewSignals.broadScopes) lines.push("Broad scope " + row.changeId + " · " + row.path);
+    for (const pair of result.reviewSignals.overlaps) {
+      const ids = pair.briefs.join(" and ");
+      if (pair.companions.length) lines.push("Shared companions " + ids + " · " + pair.companions.join(", "));
+      if (pair.specs.length) lines.push("Shared specs " + ids + " · " + pair.specs.join(", "));
+    }
+    for (const pair of result.reviewSignals.possibleDuplicates) {
+      lines.push("Possible duplicate " + pair.briefs.join(" and ") + " · " + pair.score.toFixed(2) + " · " + pair.terms.join(", "));
+    }
+  }
   for (const group of result.sharedSupersededBy) lines.push(group.briefs.join(", ") + " share superseded_by " + group.target);
   for (const pair of result.possibleSupersedes) {
     lines.push(pair.signal + " · " + pair.changeId + " and " + pair.shipped + " · " + pair.paths.join(", "));

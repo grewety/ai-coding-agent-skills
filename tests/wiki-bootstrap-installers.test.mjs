@@ -276,7 +276,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.45\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.46\.0\s*$/);
   assert.match((await cli("fleet-status", "--help")).stdout, /--max-depth/);
   const snapshot = JSON.parse((await cli("fleet-status", "--vault", consumer, "--json")).stdout);
   assert.deepEqual(snapshot.wikis, []);
@@ -307,6 +307,9 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
   assert.match((await cli("portfolio-digest", "--help")).stdout, /--period daily\|weekly/);
   const reference = await referenceVault(path.join(scratch, "canonical"), env);
   assert.match((await cli("init", "npm-vault", "--yes")).stdout, /Configuration Overview Report[\s\S]*env-probe --report/);
+  const recordHelp = await run(process.execPath, ["scripts/wiki.mjs", "brief-review-record", "--help"],
+    { cwd: path.join(consumer, "npm-vault"), env });
+  assert.match(recordHelp.stdout, /brief-review-record --project .*--review-sha .*--expected-sha/);
   const report = JSON.parse((await cli("env-probe", "--root", "npm-vault", "--json")).stdout);
   assert.equal(report.schemaVersion, 1);
   assert.ok(["unknown", "standalone", "npm"].includes(report.tools.openspec.origin));

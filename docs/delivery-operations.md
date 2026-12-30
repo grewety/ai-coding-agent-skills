@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.62.0, wiki sync
-  is 1.45.0, and Supervisor is 1.35.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.63.0, wiki sync
+  is 1.46.0, and Supervisor is 1.35.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -462,10 +462,10 @@ brief_review_gate: required
 brief_review_rubric: projects/alpha/review.md
 ```
 
-Omit `brief_review_gate` or use `none` to leave enforcement off. Other values fail validation. The rubric is optional in either mode. Use a vault-relative path with forward slashes to an existing regular file. Absolute paths, traversal, symlinks, missing files, any `.git` segment and `_meta/local.md` fail validation. The last two exclusions ignore case. Keep the checklist in a project-owned note so `npx @grewety/delivery-wiki upgrade` preserves it. The project pointer counts as an incoming link for strict checks. The CLI never executes the rubric.
+Omit `brief_review_gate` or use `none` to leave enforcement off. Use `required` for one approval or `dual` for two. Unknown values fail validation. The rubric is optional in every mode. Use a vault-relative path with forward slashes to an existing regular file. Absolute paths, traversal, symlinks, missing files, any `.git` segment and `_meta/local.md` fail validation. The last two exclusions ignore case. Keep the checklist in a project-owned note so `npx @grewety/delivery-wiki upgrade` preserves it. The project pointer counts as an incoming link for strict checks. The CLI never executes the rubric.
 
 1. Read the entire brief and check it against the project's rubric. From the vault, run `node scripts/wiki.mjs brief-review-hash --project <name> --change-id <id>`. Use `--root <dir>` to select another vault. The command only prints the digest. With `--json` it returns `project`, `change_id` and `brief_review_sha256`.
-2. After approval, the authorized writer records all four fields in the brief frontmatter. Replace the placeholder with the 64 lowercase hexadecimal characters from the command. Use a nonblank reviewer handle or role and a real calendar date in YYYY-MM-DD format.
+2. For `required`, after approval, the authorized writer records all four fields in the brief frontmatter. Replace the placeholder with the 64 lowercase hexadecimal characters from the command. Use a nonblank reviewer handle or role and a real calendar date in YYYY-MM-DD format.
 3. Preview `brief-move` with `--dry-run`, apply the authorized move and run `node scripts/wiki-check.mjs --strict`. Review alone grants no claim, dispatch or publication authority.
 
 ```yaml
@@ -475,13 +475,21 @@ brief_review_at: 2026-12-25
 brief_review_sha256: <paste-digest-here>
 ```
 
-Use scalar values for all four fields in every lane, even when the gate is off. Reviewer names and rubric paths must be single-line text without control or Unicode format characters. Recording or refreshing these four fields preserves an existing intake admission. The intake check still binds the brief content and evidence.
+For dual review, slot 1 uses the four fields above plus `brief_review_family`. Slot 2 uses `brief_review_2_status`, `brief_review_2_by`, `brief_review_2_at`, `brief_review_2_family` and `brief_review_2_sha256`. Both slots must say `approved` for the same current digest. Use one reviewer per slot. Compare names and families after Unicode NFKC normalization, trimming, collapsing whitespace and lowercasing. Family identifiers use letters or digits with optional internal dots, hyphens or underscores. Family is optional for single review.
+
+Upgrade all readers before enabling `brief_review_gate: dual`. Older readers reject it. Obtain independent approvals for the same content. After intake admission, preview each decision with `node scripts/wiki.mjs brief-review-record --project <name> --change-id <id> --slot <1|2> --status approved --by <reviewer> --at YYYY-MM-DD --family <id> --review-sha <review-digest> --expected-sha <full-file-sha256> --dry-run`. Recheck both hashes, remove `--dry-run` only with write authority and inspect the resulting diff. Refresh the full-file hash between writers. Shared VAULT_STATE allows preview only. Record `changes_requested`, `rejected` or `revoked` when applicable. Each blocks dual admission.
+
+Both reviewer identities and self-reported family labels must differ after normalization. The CLI cannot verify model provenance. In dual mode `brief-audit` highlights broad Later scopes, declared shared companions, common specs and similar goals. Inspect each pair manually and retain path and spec conflicts.
+
+The audit compares title and Goal terms offline. At least three shared terms and 60% intersection over union trigger a suggestion. These hints never affect ranking or promotion.
+
+Use scalar values for all review fields in every lane, even when the gate is off. Reviewer names and rubric paths must be single-line text without control or Unicode format characters. Contributor-supplied fields are refused. Recording or refreshing either slot preserves an existing intake admission. The intake check still binds the brief content and evidence.
 
 The digest is SHA-256 of compact UTF-8 JSON with keys in order `title`, `scope_paths`, `scope_specs`, `depends_on`, `body`. Missing fields use JSON null. The complete Markdown body uses LF line endings and trims outer whitespace. Changes to these values require fresh review. Lane, status, stage, updated, PRs, worktree head, next action, GitHub issue, owner, priority and all `brief_review_*` fields are excluded. The digest cannot authenticate the reviewer or detect rubric edits. Keep using the separate whole-file `sourceSha256` for `--expected-sha`.
 
 Missing or malformed approval produces `brief_review_missing`. A different digest produces `brief_review_stale`. Both block Next and Now promotion and appear in wiki-check for those lanes. Wave planning excludes affected Next briefs. `brief-audit` reports both conditions in Next and Later and omits affected Later briefs from `promotionCandidates`. You can still move a brief to Later or Parked for revision.
 
-When a dependency edit would invalidate a required Next approval, the command refuses the edit. Use `brief-move --lane later`, run `brief-reprioritize --depends-on` with the revised prerequisites, then re-review the brief. Record the new `brief-review-hash` output in `brief_review_sha256` with the current reviewer and date before using `brief-move --lane next`.
+When a dependency edit would invalidate a required Next approval, the command refuses the edit. Use `brief-move --lane later`, run `brief-reprioritize --depends-on` with the revised prerequisites, then re-review the brief. Record the new `brief-review-hash` output with reviewer and date in each required slot before using `brief-move --lane next`.
 
 ### Custom review gates
 
@@ -1277,7 +1285,7 @@ A timeout or invalid reply fails the check and retires the reader.
 
 ### Supervisor context
 
-From a vault with wiki sync 1.45.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
+From a vault with wiki sync 1.46.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
 
 For copied runtime scripts, set `WIKI_SKILL` and `SUPERVISOR_SKILL` to trusted absolute installation directories outside the vault. Verify the Project policy and Train policy headings on existing projects. The linked stage guide explains how to resolve package references.
 

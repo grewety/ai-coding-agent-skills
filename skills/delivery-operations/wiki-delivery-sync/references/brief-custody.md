@@ -9,6 +9,10 @@ For approved ownerless items, preview each command with `--project <name> --chan
 When `PROJECT.md` sets `brief_review_gate: required`, review the brief against any `brief_review_rubric` before Next or Now.
 Use read-only `brief-review-hash` and record approval separately per `docs/delivery-operations.md` (Optional brief review).
 
+Upgrade all readers before enabling `brief_review_gate: dual`. Older readers reject it. Obtain independent approvals for the same content. After intake admission, preview each decision with `node scripts/wiki.mjs brief-review-record --project <name> --change-id <id> --slot <1|2> --status approved --by <reviewer> --at YYYY-MM-DD --family <id> --review-sha <review-digest> --expected-sha <full-file-sha256> --dry-run`. Recheck both hashes, remove `--dry-run` only with write authority and inspect the resulting diff. Refresh the full-file hash between writers. Shared VAULT_STATE allows preview only. Record `changes_requested`, `rejected` or `revoked` when applicable. Each blocks dual admission.
+
+Both reviewer identities and self-reported family labels must differ after normalization. The CLI cannot verify model provenance. In dual mode `brief-audit` highlights broad Later scopes, declared shared companions, common specs and similar goals. Inspect each pair manually and retain path and spec conflicts.
+
 See `docs/delivery-operations.md` (Custom review gates) for `custom_review_gates`, brief `review_gates` and evidence examples.
 Pass `wave-plan --json` matches to reviewers. End directory scopes with `/`. Never execute Markdown.
 Supply `--records-root` at shipment for required pre-ship proof. After integration, run

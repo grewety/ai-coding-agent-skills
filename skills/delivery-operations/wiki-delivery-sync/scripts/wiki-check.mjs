@@ -18,12 +18,12 @@ import { supervisorReadiness } from "./wiki-env-probe.mjs";
 import { checkOwnerEdits, claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
 import { validChangeId } from "./lib.mjs";
 import {
-  admissionRoots, admissionTuple, boundSnapshot, decisionAuth, intakeSignal, legacyAbsence, outcome,
+  admissionRoots, admissionTuple, boundSnapshot, checkIntakeReviews, decisionAuth, intakeSignal, legacyAbsence, outcome,
   recordState, verifyRetainedDecision,
 } from "./wiki-contribution-intake.mjs";
 import { isIntakeBriefSlug } from "./wiki-issue-intake.mjs";
 import {
-  briefReviewPolicy, briefReviewProblem, reviewHint, customReviewPolicy, resolveReviewGates,
+  briefReviewPolicy, evaluateBriefReview, reviewFields, reviewHint, customReviewPolicy, resolveReviewGates,
   shippedReviewGates, checkGateEvidence,
 } from "./wiki-review-gates.mjs";
 import {
@@ -504,8 +504,8 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
       findings.push(fail(file, 1, "custom-review-gates", error.message));
     }
     if (parts[0] === "next" || parts[0] === "now") {
-      const problem = briefReviewProblem(review, { data, body });
-      if (problem) findings.push(fail(file, 1, "brief-review", problem + ". " + reviewHint(review)));
+      const { problem, reason } = evaluateBriefReview(review, { data, body });
+      if (problem) findings.push(fail(file, 1, "brief-review", [problem, reason, reviewHint(review)].join(". ")));
     }
     if (lanes.includes(parts[0]) && validChangeId(data.change_id)) {
       try {
@@ -526,6 +526,7 @@ function checkBriefs(root, options, project, markdown, today, staleDays, finding
 
 const intakeMessages = new Set([
   "records-root-ambiguous", "config-root-ambiguous", "Missing intake markers",
+  "Review fields require prior intake approval",
   "Missing or conflicting intake pins", "Mismatched local evidence", "Live intake verification required",
   "Unverified admission runtime", "Invalid operator signature", "Invalid operator proof",
   "Invalid bridge pairing", "Invalid gateway pairing", "Invalid gateway session binding",
@@ -590,7 +591,12 @@ function inspectLocalIntake(root, project, data, body, options) {
     throw new Error("Missing or conflicting intake pins");
   }
   if (data.reviewed_outcome !== undefined) outcome(data);
-  if (!local || !bound) return;
+  // Unbound readers can check structure only. Intake approval always requires a reviewed outcome.
+  if (!local || !bound) {
+    if (data.reviewed_outcome === undefined) checkIntakeReviews(data);
+    return;
+  }
+  checkIntakeReviews(data, roots);
   const snapshot = boundSnapshot(root, project, data, roots);
   if (snapshot.kind === "manual" && data.source_ref !== undefined && snapshot.source_ref !== data.source_ref ||
     issue && data.slug !== "github-issue-" + snapshot.number) throw new Error("Mismatched local evidence");
@@ -614,7 +620,7 @@ const scalarBriefFields = [
   "drift_key", "roi_result", "fixes_main_ci", "intake_origin", "source_ref", "source_issue_sha256",
   "evidence_sha256", "analysis_sha256", "reviewed_outcome", "review_revoked", "reviewer",
   "review_gates", "review_gates_required", "review_gate_key",
-  "brief_review_status", "brief_review_by", "brief_review_at", "brief_review_sha256",
+  ...reviewFields,
 ];
 
 function dependsOnSelf(value, changeId) {
@@ -627,7 +633,8 @@ function dependsOnSelf(value, changeId) {
 
 function validateBrief(file, project, parts, data, today, staleDays, findings) {
   for (const key of scalarBriefFields) {
-    if (Object.hasOwn(data, key) && data[key] !== null && typeof data[key] !== "string") {
+    if (Object.hasOwn(data, key) && data[key] !== null && (typeof data[key] !== "string" ||
+        reviewFields.includes(key) && /^[\[{]/.test(data[key].trimStart()))) {
       findings.push(fail(file, 1, "brief-scalar", key + " must be a scalar"));
     }
   }

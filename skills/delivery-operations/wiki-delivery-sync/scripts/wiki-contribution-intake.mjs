@@ -1,5 +1,6 @@
 import { checkIssueIntakeAdmission, githubDecision, decisionHistory, previewDetails } from "./wiki-issue-intake.mjs";
 export { githubDecision };
+import { reviewFields } from "./wiki-review-gates.mjs";
 import { evaluateReadiness } from "./wiki-oss-pr-lifecycle.mjs";
 export { evaluateReadiness, evaluateReReview, evaluateStalePr, parseTrustedActors } from "./wiki-oss-pr-lifecycle.mjs";
 
@@ -457,6 +458,15 @@ function fingerprints(groups) {
   return result;
 }
 
+// Review metadata belongs to the operator only after a bound intake decision.
+export function checkIntakeReviews(brief, options, recording = false) {
+  if (!recording && !reviewFields.some(key => Object.hasOwn(brief, key))) return;
+  const { record } = options ? recordState({ tuple: brief }, options) : {};
+  const eligible = record?.status === "approved" || (!recording && record?.status === "revoked");
+  requireEvidence(eligible && record.project === brief.project &&
+    record.evidence_sha256 === brief.evidence_sha256, "Review fields require prior intake approval");
+}
+
 export function admissionTuple(root, project, brief, source, options) {
   const { profile, repository, pin } = runtime(root, project, options);
   const { auth, verifier, key } = anchor(profile, { ...options, project });
@@ -471,8 +481,9 @@ export function admissionTuple(root, project, brief, source, options) {
   requireEvidence(scope.length, "Missing scope paths");
   const { sensitive, ...paths } = classifyAdmissionPaths([...scope, ...source.paths]);
   const reviewed = outcome(brief);
-  const { lane, status, stage, updated, next_action, worktree_head, prs, review_revoked,
-    brief_review_status, brief_review_by, brief_review_at, brief_review_sha256, ...stable } = brief;
+  checkIntakeReviews(brief, options);
+  const { lane, status, stage, updated, next_action, worktree_head, prs, review_revoked, ...stable } = brief;
+  for (const key of reviewFields) delete stable[key];
   const review = { ...stable, ...reviewed, source_ref, analysis_sha256, body: source.body, scope };
   const policy = { trusted_approvers: [...parseTrustedApprovers(profile)].sort(),
     trusted_lifecycle_sha256: profile.trusted_lifecycle_sha256 ?? null,
