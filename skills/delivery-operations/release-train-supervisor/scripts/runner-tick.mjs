@@ -71,9 +71,14 @@ def transition():
 print(transition())
 `;
 
+export function windowsLockOptions(tool, input) {
+  const PSModulePath = path.win32.join(path.win32.dirname(tool), "Modules");
+  return { timeout: 30000, env: { PSModulePath, TICK_TRANSITION: input } };
+}
+
 const nt = String.raw`
 $ErrorActionPreference='Stop'
-$r=[Console]::In.ReadToEnd() | ConvertFrom-Json
+$r=$env:TICK_TRANSITION | ConvertFrom-Json
 $guard=[IO.File]::Open($r.guard,'Open','ReadWrite','ReadWrite')
 try {
   try { $guard.Lock(0,1) } catch [IO.IOException] { 'busy'; return }
@@ -141,9 +146,8 @@ export async function acquireTick(root, name = "tick", fault = "") {
   const transition = async (before, stage) => {
     const input = JSON.stringify({ guard, target, expected: before?.toString("base64") ?? null, stage, fault });
     const output = await execute(windows ? shell() : python(), windows ?
-      ["-NoProfile", "-NonInteractive", "-Command", nt] : ["-I", "-c", posix],
-    { input, cwd: root, timeout: windows ? 15000 : 5000,
-      env: windows ? { PSModulePath: path.join(path.dirname(shell()), "Modules") } : {} });
+      ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", nt] : ["-I", "-c", posix],
+    { cwd: root, ...windows ? windowsLockOptions(shell(), input) : { input, timeout: 5000 } });
     check(["ok", "busy"].includes(output.trim()));
     return output.trim() === "ok";
   };
@@ -275,7 +279,7 @@ export function supervisorExited(handle, proof, inspect = processIdentity) {
     typeof proof.stopped === "boolean" && inspect(handle.pid)?.start !== handle.start);
 }
 
-export async function reap(root, slot, here, project, getHost, signal = AbortSignal.timeout(15000)) {
+export async function reap(root, slot, here, project, getHost, signal = AbortSignal.timeout(observationMs)) {
   if (!slot.tick) {
     check(["new", "exited"].includes(slot.state));
     if (slot.state === "new") {
@@ -859,7 +863,7 @@ export async function runTick(root, pin, state, selected) {
     let grant;
     try { grant = loadGrant(root); } catch { /* Reap even without a readable grant. */ }
     let reaper;
-    const getReaper = () => reaper ??= boundedTurn(AbortSignal.timeout(5000),
+    const getReaper = () => reaper ??= boundedTurn(AbortSignal.timeout(windows ? observationMs : 5000),
       () => reapHost(root, pin, state, selected, grant));
     let failed = false;
     const slots = [];
@@ -885,7 +889,8 @@ export async function runTick(root, pin, state, selected) {
     finally { await guard.release(); }
     check(!failed && observed && grant);
     verifyTimeAndPause(root, grant, grantDigest(grant), Date.now);
-    const host = await boundedTurn(AbortSignal.timeout(5000), () => enrolledHost(root, pin, state, selected));
+    const host = await boundedTurn(AbortSignal.timeout(windows ? 30000 : 5000),
+      () => enrolledHost(root, pin, state, selected));
     check(host.grant === grantDigest(grant));
     return await act({ root, grant, host, lease, state, pin, signal, selected });
   } catch {

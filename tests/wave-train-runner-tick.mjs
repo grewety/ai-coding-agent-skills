@@ -13,7 +13,7 @@ import { adapterWorkload, containment, validCore, claimLaunch, launchDir, native
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-wrapper.mjs";
 import { assertDecisionAllowsWave, assertTickAllowed, createDecisionCard, inspectDecisionCard, verifyDecisionReply }
   from "../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs";
-import { processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
+import { boundedTurn, processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
 import { ownerObservation, inSlotScope, readCheckpoint, writeCheckpoint } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
 
 import { enroll, patrol, observations, statusServer } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
@@ -567,6 +567,36 @@ test("an OS guard holder yields busy and release retries transient contention", 
   await lease.release();
   clearTimeout(timer);
   assert.ok(!fs.existsSync(path.join(root, "tick.lock")));
+});
+
+test("Windows lock transitions allow slow PowerShell startup without waiting for stdin", async () => {
+  const { windowsLockOptions } = await import(new URL("runner-tick.mjs", scripts));
+  const input = JSON.stringify({ target: "lock with spaces", expected: "exact bytes", stage: null });
+  const options = windowsLockOptions(path.win32.join("fixture", "powershell.exe"), input);
+  assert.equal(options.env.PSModulePath, path.win32.join("fixture", "Modules"));
+  assert.equal(options.input, undefined);
+  assert.equal(options.env.TICK_TRANSITION, input);
+  assert.equal(options.timeout, 30000);
+});
+
+test("bounded turns reject synchronous cancellation even when the host returns or throws", async () => {
+  for (const throws of [false, true]) {
+    const controller = new AbortController();
+    const reason = new Error("custody deadline");
+    await assert.rejects(boundedTurn(controller.signal, () => {
+      controller.abort(reason);
+      if (throws) throw new Error("late host error");
+      return "late success";
+    }), error => error === reason);
+    await assert.rejects(boundedTurn(controller.signal, assert.fail), error => error === reason);
+  }
+});
+
+test("a slow host cannot settle a timed-out turn or leak a later rejection", async () => {
+  const signal = AbortSignal.timeout(10);
+  const late = wait(50).then(() => { throw new Error("late host failure"); });
+  await assert.rejects(boundedTurn(signal, () => late), error => error === signal.reason);
+  await wait(60);
 });
 
 test("bounded observation batches give overdue work priority and retain each timeout", async () => {

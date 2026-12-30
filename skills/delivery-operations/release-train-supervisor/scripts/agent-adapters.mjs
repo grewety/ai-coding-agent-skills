@@ -243,7 +243,9 @@ export async function boundedTurn(signal, turn) {
     abort = () => reject(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
   });
-  try { return await Promise.race([turn(), canceled]); }
+  // Capture synchronous throws and give an abort during the call precedence.
+  const invoke = async () => turn();
+  try { return await Promise.race([canceled, invoke()]); }
   finally { signal.removeEventListener("abort", abort); }
 }
 

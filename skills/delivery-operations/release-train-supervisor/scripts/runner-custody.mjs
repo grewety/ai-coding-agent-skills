@@ -273,7 +273,7 @@ function run(tool, args, probe) {
     env.GIT_CONFIG_NOSYSTEM = "1";
     env.GIT_CONFIG_GLOBAL = process.platform === "win32" ? "NUL" : os.devNull;
   }
-  const result = spawnSync(tool, args, { windowsHide: true, timeout: probe?.PSModulePath ? 15_000 : 8000, maxBuffer: maximum,
+  const result = spawnSync(tool, args, { windowsHide: true, timeout: probe?.PSModulePath ? 30_000 : 8000, maxBuffer: maximum,
     stdio: ["ignore", "pipe", "pipe"], env: { ...env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0",
       GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "", GH_PROMPT_DISABLED: "1",
       GH_NO_UPDATE_NOTIFIER: "1", GH_NO_EXTENSION_UPDATE_NOTIFIER: "1", SSH_ASKPASS_REQUIRE: "never" } });
