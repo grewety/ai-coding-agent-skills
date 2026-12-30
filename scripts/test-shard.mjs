@@ -160,6 +160,8 @@ const measuredRun = shardWeights.calibration.blacksmithRun52749950330;
 export const windowsPlacementMs = Object.freeze({ ...blacksmithWindowsRun52506583519.spansMs });
 const hotspotGroups = new Map([
   ["win32/12", [windowsAnchors, wave55Hotspots, wave48WindowsHotspots, lineageSuites, reviewSuites,
+    // These four pairs keep refineMeasuredShards from breaking the separations
+    // already required by tests/test-shard.test.mjs.
     [supervisorSuites[1], "review-candidate.test.mjs"],
     [windowsEvaluation, "delivery-runtime.test.mjs"],
     ["delivery-operations-briefs-intake.test.mjs", "protected-finish.test.mjs"],
@@ -553,6 +555,11 @@ function withinMacosReplay(shards) {
 // Start from the observed jobs. Only a transfer from a busiest shard can
 // lower the peak. Try every eligible move and swap, retaining replay limits.
 function refineMeasuredShards(original, jobs, separate, windows) {
+  // The 488,000 ms replay rule looks up each anchor by shard index.
+  if (windows && (original.length !== windowsAnchors.length ||
+    windowsAnchors.some((anchor, index) => !original[index].includes(anchor)))) {
+    throw new Error("Recorded win32/12 shards must contain their Windows anchors at matching indices");
+  }
   const anchors = windows ? new Set(windowsAnchors) : blacksmithMacosAnchors;
   const valid = windows ? withinWindowsReplay : withinMacosReplay;
   const costs = new Map(jobs.map(job => [job.name, job.duration]));
@@ -675,6 +682,8 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   const separate = layout === "win32/6" ? [...builtInHotspots, ...blacksmithWindowsHotspots] : builtInHotspots;
   const measured = measuredRun[layout];
   if (measured) {
+    // Inventory drift disables measured refinement until recalibration.
+    // Unmatched inventories fall through to greedy placement below.
     const original = measured.shards.flat().sort();
     if (original.length === selected.length && original.every((name, i) => name === selected[i])) {
       return refineMeasuredShards(measured.shards, jobs, separate, platform === "win32");

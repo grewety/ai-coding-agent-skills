@@ -701,7 +701,7 @@ test("win32/6 uses split weights and replay spans for the live inventory", () =>
     "8a0c1e51692a8f82467e6dbf644c23190462cecb23231c98abb30110ba214b4c");
 });
 
-// Keep the pre-calibration assignments pinned independently of the scheduler.
+// Pin current ordered assignments. The win32/6, win32/8 and darwin/4 hashes are unchanged.
 for (const [platform, total, expected] of [
   ["win32", 6, "ae1d374b4f106674adca00fedbf39e6b0f77183edc2ebc915f58b7c13f2ad13f"],
   ["win32", 12, "ae86bd226caf88c937e3c92ff719b69a0da0bd264a6e1e3b8a4c27614c68a6d4"],
