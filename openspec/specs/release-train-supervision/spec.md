@@ -174,10 +174,21 @@ For N≥2 Supervisor SHALL publish in order & reconcile one protected archive af
 - THEN rebase on proved target; renew exact-head gates/review; publish with `Refs #<issue>`; verify merge pre-advance. Need batch authority, fresh independent read-only Direct-CLI worktree review of exact closure SHA, per-member acceptance
 
 ### Requirement: Serialized repository integration
-Refinery SHALL hold one private claim/repo; normal release needs clean rebase with approved companions, exact-head gates/merge evidence/green main CI. Claimant/authorized operator may abandon active claim with logged reason
+
+Refinery SHALL hold one private claim per canonical repository through clean rebase with approved companions, exact-head gates, merge proof and green main CI. Claimant or authorized operator may abandon with logged reason.
+
 #### Scenario: A candidate tries to advance
-- WHEN another candidate holds claim or evidence missing/invalid
-- THEN bar advance/normal release; keep claim
+- **WHEN** another owns the claim or evidence is invalid or missing
+- **THEN** retain custody and block advancement and normal release
+
+#### Scenario: Queue front
+- **WHEN** refreshing PR identity, head, base, checks, reviews, threads and governance under lock
+- **THEN** require CLEAN, green required checks, satisfied reviews, zero unresolved threads and PR head matching worktree HEAD, gates and independent APPROVE for frozen plan and actual scope. Merge with --match-head-commit <sha>
+- **AND** for BEHIND reserve one authorized rebase durably before acting. Recheck gates, independent review and all evidence afterward. Hold on conflict, drift or repeated lag
+
+#### Scenario: External ownership
+- **WHEN** merge_authority is external
+- **THEN** verify clean upstream handoff, exact cross-fork PR and contributed/ move before retiring timers. Never merge or ship
 
 ### Requirement: Measured improvement admission
 Heartbeat advice SHALL pass existing grant/custody/governance/dispatch. Supervisor SHALL bind metric/baseline/target pre-promotion; recommend merge only on comparable measurement/passing regression gates
@@ -530,67 +541,69 @@ The Supervisor SHALL preserve store custody for shadow and external projects. It
 
 ### Requirement: Private patrol
 
-The Supervisor SHALL support private enrollment and idempotent single-pass patrol without expanding grants or trust. Records SHALL be owner-private, symlink-free, outside Git, validated and serialized.
+Enrollment and single-pass patrol SHALL be idempotent and preserve trust and grants. Serialize and validate owner-private, link-free records outside Git.
 
 #### Scenario: Patrol
 
-- **WHEN** authorized launch, enrollment or unenrollment
-- **THEN** update validated project/vault/records/optional bus bindings; persist operator-approved `runner-host.mjs` `host_sha256` and `grant_sha256` in `$STATE_ROOT/registry.json`; offer Linux timer, cron, Windows Task Scheduler and Herdr/Orca templates without installation or launch
-- **WHEN** briefs/bus entries or read-only issue/PR polling observes changes requested, behind/failed checks, merger or closure
-- **THEN** resume, ship or park after grant, custody and trusted admission checks; comments grant no authority
-- **AND** hold without spawning when paused, grant expired/exhausted, a Decision Card is pending, or evidence unavailable
-- **AND** keep patrol blocked even for slot-scoped cards. Only direct tick dispatch within an already claimed wave may apply the slot exception
+- **WHEN** authorized to launch, enroll or unenroll
+- **THEN** validate project, vault, records and optional bus bindings and persist approved host_sha256 and grant_sha256 in $STATE_ROOT/registry.json. Preview Linux, cron, Windows and Herdr/Orca schedules without launch or installation
+- **WHEN** briefs, bus or read-only issue and PR polling signal changes
+- **THEN** require trusted admission, custody and live grant before tick. Comments grant no authority
+- **AND** pause, expired or exhausted grant, missing evidence or any pending card blocks launch. Only direct tick in a claimed wave may isolate slot cards
 
-### Requirement: Custody-safe recovery
-
-The runner SHALL persist heartbeat, identity, stage, stall timeout and Driver custody. Recovery SHALL be serialized, bounded and fail closed. The watchdog SHALL optionally expose sanitized read-only loopback HTTP status. Persist `hc` attempt UUID before launch and terminal ID/address after; persist PID, process group and start identity at `codex-direct` spawn or from `codex-app-server` host. Hold without verifiable custody.
-
-#### Scenario: Recovery
-
-- **WHEN** runner PID and start identity are verified live and progress advances or a Driver/CI step is within its effective timeout
-- **THEN** do not treat work as abandoned
-- **WHEN** a runner exits or is confirmed wedged past its stall timeout with an active checkpoint
-- **THEN** verify start identity, terminate a wedged runner if needed, reconcile or terminate its exact orphaned Driver and verify both exited before replacement; live Drivers of exited or wedged runners are orphans; unknown identity or failed verification holds
-- **AND** pass stored `host_sha256` and verify `runner-host.mjs` before respawn; hold on mismatch or absence; never recompute approval
-- **AND** three restarts in 15 minutes trigger a hold or Decision Card; no restart in that window
-
-- **AND** GET `/api/v1/state` returns safe project keys/status only; reject secrets, paths, non-loopback binding and writes
+#### Scenario: Lost supervisor
+- **WHEN** reconciling live observations without event replay or journal respawn
+- **THEN** preserve live work. Verify host pin, PID, start and containment before signaling overdue work. Require full exit before replacement. Hold on uncertainty or three restarts in 15 minutes
+- **AND** retain hc attempt UUID before launch and terminal identity afterward, process group and start evidence for direct and app-server Drivers
+- **AND** optional loopback GET /api/v1/state exposes only safe project keys and status. Reject writes and nonlocal binding
 
 ### Requirement: Pipeline configuration
 
-The Supervisor SHALL provide deterministic private prompt-to-patch configuration with compiler validation, preview, explicit atomic apply and snapshot rollback. Unsupported or ambiguous requests SHALL fail closed.
+Private pipeline edits SHALL require deterministic compilation, preview, explicit atomic apply and snapshot rollback. Reject ambiguity and unsupported requests.
 
 #### Scenario: Pipeline
 
-- **WHEN** an addition, removal or reorder is requested
-- **THEN** validate graph, adapters, roles, read-only constraints, effort, model, timeouts and invariants; show before/after graphs, exact diff and authority delta before apply
-- **AND** reject dropped gates/roles, weakened hard invariants or rejection cancellation, and remote write/deploy/spend expansion without explicit confirmation; confirmation grants no authority and approval bindings remain effective
-- **AND** post-ship deploy or a stage outside the fixed seven-stage schema returns no patch, leaves `pipeline.json` unchanged and explains that separately approved schema and authority are required
-
-- **AND** apply or rollback with `runner.lock` or an active uncommitted wave checkpoint returns conflict without touching `pipeline.json`; revocation remains immediate without canceling the wave
-- **AND** rollback requires preview, explicit request, snapshot and authority delta revalidation, concurrency checks, and atomic restore or unchanged configuration on failure
+- **WHEN** adding, removing or reordering steps
+- **THEN** validate graph, adapters, roles, read-only constraints, effort, model, timeouts and invariants. Show both graphs, exact diff and authority delta
+- **AND** reject lost gates, roles, rejection cancellation or safeguards. Require explicit confirmation for broader remote writes, deploy or spend without granting authority or relaxing approvals
+- **AND** explain missing schema and authority for post-ship deploy or stages beyond the fixed seven. Produce no patch or write
+- **AND** refuse apply or rollback during runner.lock, tick lock or unclosed wave. Revocation remains immediate without cancellation
+- **AND** rollback requires preview, explicit request, snapshot and authority delta revalidation and concurrency checks. Leave pipeline.json intact on failure
 
 ### Requirement: Govern frozen parallel tick dispatch
 
-Each tick SHALL separate mandatory observation and reaping from authorized action. The Supervisor SHALL recheck both pause files, grant identity, expiry, wave and wall bounds, phase authority and pending decisions immediately before each action mutation or dispatch.
+Tick SHALL observe and reap even under holds. Before each mutation or dispatch recheck both pauses, grant identity, expiry, wave and wall limits, phase authority and decisions.
 
 #### Scenario: Exclusive engine per grant
-- **WHEN** tick and legacy start or resume compete under shared claim exclusion
-- **THEN** hold tick admission and dispatch on any legacy claim, state or settlement for the grant
-- **AND** hold legacy start and resume on any waves/<wave_id>.json for that grant. Only one engine may establish first custody
+- **WHEN** admitting or dispatching under shared claim exclusion
+- **THEN** allow only one engine. Block on active legacy state.json, runner.lock, unresolved change or grant claims or uncertain custody
+- **AND** require full exit plus verified finish or explicit authorized abandonment. Preserve settlements and costs. Reject legacy starts and resumes after cutover
 
 #### Scenario: Governance changes mid-tick
-- **WHEN** a pending card names one slot with slot scope
-- **THEN** block that slot and allow only independently eligible peers in the already claimed wave
-- **AND** block the whole wave for wave or omitted scope, invalid governance, pause or expired authority without disabling reaping
+- **WHEN** a card targets one slot
+- **THEN** allow only eligible peers in the claimed wave
+- **AND** hold all for wave or omitted scope, invalid governance, pause or expiry
 
 #### Scenario: Interrupted admission
-- **WHEN** admitting one or more eligible disjoint briefs
-- **THEN** require verified terminal closeout evidence for every earlier wave of that grant before publishing a new ordinal. Resume the unclosed wave or hold until Phase 3 closeout evidence exists
-- **AND** freeze grant_id, wave_ordinal, ordered members and started_at in `waves/<wave_id>.json` before any move to now/
-- **AND** count each grant wave file once against max_waves, resume partial moves from that same list without backfill and serialize shared wiki checkout writes
+- **WHEN** admitting disjoint briefs
+- **THEN** verify all earlier grant closeouts or resume the open wave or hold
+- **AND** freeze grant_id, wave_ordinal, ordered members and started_at in waves/<wave_id>.json before now/ moves
+- **AND** count each file once against max_waves, resume without backfill and serialize wiki writes
 
 #### Scenario: Competing work
-- **WHEN** reserving or dispatching a member
-- **THEN** enforce portfolio-wide max_drivers and reject case-normalized path overlap with peers and all active or recovering slots on the same origin
-- **AND** verify the actual Git diff against scope_paths before review and hold on ambiguity or escape
+- **WHEN** reserving or dispatching
+- **THEN** enforce portfolio max_drivers and exclude case-normalized path overlaps with peers and active or recovering slots on the same origin
+- **AND** verify actual Git diff against scope_paths before review. Hold on ambiguity or escape
+
+### Requirement: Settle and close each frozen wave once
+
+Tick SHALL verify settlement and closeout by wave_id before another claim.
+
+#### Scenario: Terminal membership
+- **WHEN** settling frozen members
+- **THEN** require merged PR state and merge commit for shipped including squash, never ancestry alone, verified handoff for contributed-external or explicit operator decision for parked
+
+#### Scenario: Lost closeout acknowledgement
+- **WHEN** all members settle
+- **THEN** verify archive and brief-ship for shipped members, mandatory wave-recap Q1 through Q7 with hosted CI timings, pitfalls audit and friction-key deduplicated inbox relay
+- **AND** skip verified outputs, resume only proven missing authorized work and hold on conflicting or incomplete evidence
