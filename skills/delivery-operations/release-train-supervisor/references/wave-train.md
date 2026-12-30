@@ -865,3 +865,47 @@ effort and non-authoritative. Verify each project and digest independently,
 preview with repeated `--select alpha=DIGEST` arguments, then apply those
 exact selections. Include `--revoke` on preview and apply for withdrawal.
 Never change runner-host.mjs to update composite approvals.
+
+## Read-only inspection
+
+Run from the installed scripts directory under the timer account.
+
+```sh
+node wave-train-runner.mjs doctor --timer-context --records-root "$RECORDS_ROOT"
+node wave-train-runner.mjs status --records-root "$RECORDS_ROOT"
+node wave-train-runner.mjs explain-slot "$CHANGE_ID" --records-root "$RECORDS_ROOT"
+```
+
+Append `--json` for equivalent evidence. Doctor checks Node, Git, gh, GitHub authentication,
+Git credentials and native private storage. It reports an SSH agent identity (`ssh_agent`)
+and a configured noninteractive HTTPS credential helper for GitHub (`https_credentials`)
+separately. Either satisfies `git_credentials = ssh_agent || https_credentials`.
+The command exits unsuccessfully when `ready` is `false`.
+None of these commands loads a host, repairs a record or authorizes work.
+Legacy status retains its summary. Only enrolled waves have slots.
+
+The exclusive runner owns version 1 records under the private root. Preserve 0700 directories,
+0600 files or private NTFS ACLs. Use native filesystems, including ext4 inside WSL2.
+Never hand-edit, follow links, move live roots or retry uncertain publication.
+On hold, reconcile the original runner, grant, checkpoint identities and receipts first.
+Keep the existing lease, state, settlement and recap procedures.
+
+- `waves/<grant_id>-wave-<ordinal>.json` freezes grant, ordinal, start time and ordered members.
+  Each pins change_id, absolute worktree and brief, lane, stage, GitHub repository (owner/name),
+  base, initial_head, max_attempts, max_spend in grant units, required checks and reviewer.
+  Closeout values are immutable evidence digests.
+- `<change_id>/runner-slot.json` records new, launching, running or exited custody.
+  Capture hostname, boot identity and OS process start token. On Linux use boot_id and
+  process start ticks, on macOS bootsessionuuid and C-locale ps lstart, on Windows UTC
+  ticks for boot and creation. Never infer exit from a timeout, missing PID or PID reuse.
+- Bind supervisor-decision.json approval to the plan commit and digest. Compare frozen
+  artifacts and task checkboxes at HEAD. Runner gates and review explicitly awaiting
+  work use `"awaiting"`. Each receipt binds change_id, planCommit, planDigest, head,
+  identity, verdict and evidence digest. Ignore [Driver claims](handover.md#inspection-evidence).
+
+Check the pinned brief's comma-separated scope paths against every dirty path.
+Only scoped work after verified exit qualifies for manual inspection and recovery.
+Require complete all-state PR discovery on change/<change_id> and a stable checkout.
+Check failures and requested changes precede branch updates, pending checks and merge readiness.
+A legitimate other-slot Refinery claim means wait. Uncertain claims hold.
+Closeout needs verified merged state and merge commit. All suggestions remain advisory.

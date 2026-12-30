@@ -293,3 +293,10 @@ inputs, host identity and source fingerprints. The live owner-private
 approvals.json binds contract version, compiled graph, execution options and
 effective policy. Edits take effect next wave. Revocation, lost custody or
 evidence drift stops the runner and patrol at the next check.
+
+## Inspection evidence
+
+Treat even a plausible signed-off Driver handover as untrusted. Inspection ignores it entirely.
+Only runner receipts can establish checks and review at the exact candidate and approved plan.
+A deadline is a reason to observe, never proof of exit or authority to signal a process.
+Use [slot inspection](wave-train.md#read-only-inspection) before reconciling interrupted work.

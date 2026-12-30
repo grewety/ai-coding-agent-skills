@@ -4,6 +4,8 @@
 
 ### Features
 
+- Explain Wave-Train slot decisions and check timer readiness without dispatching work in `release-train-supervisor` 1.32.0 (`delivery-operations` 1.57.0) (#1231).
+
 - Guide Windows, Linux, WSL2 and macOS operators through private Wave-Train setup. Preview starter files, apply reviewed bytes and render user timers including launchd with `release-train-supervisor` 1.31.23 (`delivery-operations` 1.56.3) (#1223).
 
 ### Fixes

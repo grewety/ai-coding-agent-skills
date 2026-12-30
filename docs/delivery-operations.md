@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.56.4, wiki sync
-  is 1.42.4, and Supervisor is 1.31.23. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.57.0, wiki sync
+  is 1.42.4, and Supervisor is 1.32.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1355,3 +1355,9 @@ Follow [private patrol and pipeline prompts](../skills/delivery-operations/relea
 Qualified writable hosts implement [Driver event recovery](../skills/delivery-operations/release-train-supervisor/references/handover.md#driver-event-recovery) with read-only `host.watch.childEvents(childIdentity, afterSeq)`. Retain immutable, contiguous events through settlement. The runner persists each attempt before launch and checkpoints terminal disposition before releasing custody. Manual and watchdog recovery check every tracked child, including a prior wave awaiting settlement repair. Preserve the private lease and receipts on an uncertain exit, missing owner or event gap. Reconcile the original operation before continuing.
 
 Use [private status discovery](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#private-status-discovery) for a separately authorized loopback listener. The owner-private `$STATE_ROOT/discovery/<instance_id>.json` contains only instance UUID, PID, process start milliseconds, protocol version and HTTP origin. Hold unprovable identities and prune only confirmed stale records. The uncached `GET /api/v1/state` endpoint serves sanitized project and status pairs without queries, writes, credentials or terminal output.
+
+## Read-only runner diagnostics
+
+Use [slot inspection](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#read-only-inspection)
+to check timer readiness, list frozen members or explain one decision. Hold on incomplete
+evidence and reconcile custody before acting. These commands grant no launch or merge authority.
