@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs, isDeepStrictEqual as equal } from "node:util";
 import { candidate, count, doctor, github, gitObservation, id, inspectRoot, lockObservation,
-  oid, ownerObservation, readBrief, readCheckpoint, requireEvidence, safePath, scopes, validateSlot, validateWave } from "./runner-custody.mjs";
+  oid, ownerObservation, resolveBrief, readCheckpoint, requireEvidence, safePath, scopes, validateSlot, validateWave } from "./runner-custody.mjs";
 
 const failed = ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"];
 const pending = ["PENDING", "RUNNING", "EXPECTED"];
@@ -80,7 +80,8 @@ export function derive(o, clock = Date.now) {
     const now = clock();
     const m = wave.members.find(item => item.change_id === slot.change_id);
     const paths = scopes(brief.scope_paths);
-    const shipped = brief.lane === "shipped" && brief.stage === "merged" && discovery.pr?.state === "MERGED";
+    const shipped = brief.lane === "shipped" && (brief.status === "shipped" || brief.stage === "merged") &&
+      discovery.pr?.state === "MERGED";
     requireEvidence(stages.includes(slot.stage) && (slot.state === "new" ?
       m.lane === brief.lane && m.stage === brief.stage && slot.stage === brief.stage :
       stages.indexOf(brief.stage) >= stages.indexOf(slot.stage) &&
@@ -128,7 +129,9 @@ export function inspectMember(root, wave, m, grant, probes = {}) {
     slot = read(root, "slot", m.change_id);
     requireEvidence(slot.wave_id === wave.wave_id && slot.change_id === m.change_id);
     source = "wiki brief";
-    const brief = (probes.brief ?? readBrief)(m.brief);
+    const snapshot = () => probes.brief ? { file: m.brief, brief: probes.brief(m.brief) } : resolveBrief(m);
+    const initial = snapshot();
+    const brief = initial.brief;
     source = "owner";
     const owner = (probes.owner ?? ownerObservation)(slot);
     source = "Git worktree";
@@ -150,7 +153,7 @@ export function inspectMember(root, wave, m, grant, probes = {}) {
     source = "snapshot stability";
     const { git: ignored, ...after } = observe(m);
     requireEvidence(equal(before, after) && equal(slot, read(root, "slot", m.change_id)) &&
-      equal(wave, read(root, "wave", wave.wave_id)) && equal(brief, (probes.brief ?? readBrief)(m.brief)) &&
+      equal(wave, read(root, "wave", wave.wave_id)) && equal(initial, snapshot()) &&
       owner === (probes.owner ?? ownerObservation)(slot));
     if (observations.plan) {
       requireEvidence(equal(observations.plan, (probes.candidate ?? candidate)(root, slot, git)));

@@ -350,7 +350,7 @@ test("Refinery wait requires the matching other worktree, slot and exact initial
   const root = rootFor(t);
   const hash = value => createHash("sha256").update(value).digest("hex");
   const repository = hash("network:github.com/owner/repo");
-  const other = { ...member, change_id: "second", worktree: path.join(root, "second-work") };
+  const other = { ...member, repository: "Owner/Repo", change_id: "second", worktree: path.join(root, "second-work") };
   fs.mkdirSync(path.join(root, "second"), { mode: 0o700 });
   writeCheckpoint(root, { ...fresh, change_id: "second" });
   const claim = { candidate: "second", repository, worktree: hash(other.worktree), acquired_at: 1,
@@ -470,6 +470,51 @@ test("admission freezes the starting brief while live stage progress is monotoni
   expect("hold", { slot: working, brief: shipped });
   expect("closeout", { slot: working, brief: shipped,
     discovery: { complete: true, pr: { ...pr, state: "MERGED", merged: true, commit: plan.planCommit } } });
+});
+
+test("inspection follows unique wiki moves and holds on ambiguous or unstable shipment", t => {
+  const root = rootFor(t);
+  const briefs = path.join(root, "project", "briefs");
+  const file = lane => path.join(briefs, lane, change_id + ".md");
+  const next = file("next");
+  const current = file("now");
+  const shipped = file("shipped/2026-12");
+  const duplicate = file("shipped/2026-11");
+  for (const target of [next, current, shipped, duplicate]) fs.mkdirSync(path.dirname(target), { recursive: true });
+  const frozen = { ...member, lane: "next", brief: next };
+  const enrolled = { ...wave, members: [frozen] };
+  const inspect = (pull, during = () => {}) => inspectMember(root, enrolled, frozen, grant, {
+    clock, read: (_, kind) => kind === "slot" ? slot : enrolled,
+    owner: () => "exited", git: () => git, lock: () => "clear",
+    github: () => {
+      during();
+      return { complete: true, pr: pull };
+    },
+  }).state;
+  const merged = { ...pr, state: "MERGED", merged: true, commit: plan.planCommit };
+  const write = (target, lane, stage, status) => fs.writeFileSync(target,
+    `---\nchange_id: ${change_id}\nlane: ${lane}\nstage: ${stage}\nstatus: ${status}\nscope_paths: src\n---\n`);
+  write(next, "next", "brief", "ready");
+  fs.renameSync(next, current);
+  assert.equal(inspect(pr), "hold");
+  write(current, "now", "pr-open", "active");
+  assert.equal(inspect(pr), "merge-ready");
+  fs.renameSync(current, shipped);
+  write(shipped, "shipped", "pr-open", "shipped");
+  assert.equal(inspect(pr), "hold");
+  assert.equal(inspect(merged), "closeout");
+  fs.copyFileSync(shipped, duplicate);
+  assert.equal(inspect(merged), "hold");
+  fs.unlinkSync(duplicate);
+  assert.equal(inspect(merged, () => fs.appendFileSync(shipped, "changed body")), "hold");
+  assert.equal(inspect(merged, () => fs.renameSync(shipped, duplicate)), "hold");
+  fs.unlinkSync(duplicate);
+  assert.equal(inspect(merged), "hold");
+  if (process.platform !== "win32") {
+    fs.symlinkSync(path.dirname(duplicate), path.join(briefs, "shipped", "2026-10"));
+    write(duplicate, "shipped", "pr-open", "shipped");
+    assert.equal(inspect(merged), "hold");
+  }
 });
 
 test("Darwin ps rejects dead process states with matching start tokens", () => {

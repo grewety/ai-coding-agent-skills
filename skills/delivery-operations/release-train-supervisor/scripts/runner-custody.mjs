@@ -370,9 +370,57 @@ function yamlValue(text, block = false) {
   return scalar(text);
 }
 
+function briefDirectory(folder) {
+  const node = info(folder);
+  if (!node) return false;
+  requireEvidence(node.isDirectory() && samePath(fs.realpathSync.native(folder), folder) && mount(folder));
+  return true;
+}
+
+function movedBrief(m) {
+  const original = path.dirname(m.brief);
+  const root = path.dirname(original);
+  const name = m.change_id + ".md";
+  requireEvidence(path.basename(root) === "briefs" && path.basename(original) === m.lane &&
+    ["next", "now"].includes(m.lane) && path.basename(m.brief) === name && briefDirectory(root));
+  const matches = [];
+  function check(folder, lane) {
+    const file = path.join(folder, name);
+    if (briefDirectory(folder) && info(file)) matches.push({ file, lane });
+  }
+  check(path.join(root, "now"), "now");
+  const shipped = path.join(root, "shipped");
+  if (briefDirectory(shipped)) {
+    for (const month of fs.readdirSync(shipped)) {
+      if (/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) check(path.join(shipped, month), "shipped");
+    }
+  }
+  requireEvidence(matches.length === 1);
+  return matches[0];
+}
+
+export function resolveBrief(m) {
+  requireEvidence(canonical(m.brief) && id(m.change_id));
+  const folder = path.dirname(m.brief);
+  const { file, lane } = briefDirectory(folder) && info(m.brief) ?
+    { file: m.brief, lane: m.lane } : movedBrief(m);
+  const snapshot = briefSnapshot(file);
+  requireEvidence(snapshot.brief.change_id === m.change_id && snapshot.brief.lane === lane);
+  return snapshot;
+}
+
 export function readBrief(file) {
+  return briefSnapshot(file).brief;
+}
+
+function briefSnapshot(file) {
   requireEvidence(canonical(file) && mount(file));
-  const source = new TextDecoder("utf8", { fatal: true }).decode(readBytes(file, maximum));
+  const bytes = readBytes(file, maximum);
+  const source = new TextDecoder("utf8", { fatal: true }).decode(bytes);
+  return { file, digest: sha256(bytes), brief: parseBrief(source) };
+}
+
+function parseBrief(source) {
   const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source)?.[1];
   requireEvidence(header);
   const values = Object.create(null);
@@ -494,7 +542,7 @@ export function lockObservation(root, m, wave, inspect = refinery) {
     return "clear";
   }
   const other = wave.members.find(item => item.change_id === claim.candidate);
-  if (!other || other.change_id === m.change_id || other.repository !== m.repository ||
+  if (!other || other.change_id === m.change_id || other.repository.toLowerCase() !== m.repository.toLowerCase() ||
     sha256(other.worktree) !== claim.worktree || claim.acquired_at > Date.now()) return "held";
   const slot = readCheckpoint(root, "slot", other.change_id);
   return slot.wave_id === wave.wave_id && slot.head === claim.initial_head ? "other" : "held";

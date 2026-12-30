@@ -877,7 +877,10 @@ node wave-train-runner.mjs explain-slot "$CHANGE_ID" --records-root "$RECORDS_RO
 ```
 
 Append `--json` for equivalent evidence. Doctor checks Node, Git, gh, GitHub authentication,
-SSH agent identities and native private storage. A failed check exits unsuccessfully.
+Git credentials and native private storage. It reports an SSH agent identity (`ssh_agent`)
+and a configured noninteractive HTTPS credential helper for GitHub (`https_credentials`)
+separately. Either satisfies `git_credentials = ssh_agent || https_credentials`.
+The command exits unsuccessfully when `ready` is `false`.
 None of these commands loads a host, repairs a record or authorizes work.
 Legacy status retains its summary. Only enrolled waves have slots.
 
