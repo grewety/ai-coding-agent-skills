@@ -4,6 +4,8 @@
 
 ### Features
 
+- Inspect read-only Supervisor context by project, stage and change with `wiki.mjs context` in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.44.0 (`delivery-operations` 1.60.0) (#1245).
+
 - Reap overdue workloads and dispatch disjoint frozen Wave-Train slots with opt-in `tick --once` in `release-train-supervisor` 1.33.0 (`delivery-operations` 1.59.0) (#1234).
 
 - Inspect integrated review limits, provenance and pinned balances without launching a review using `policy-context` in `openspec-delivery` 1.32.0 (`openspec-development` 1.32.0) (#1236).

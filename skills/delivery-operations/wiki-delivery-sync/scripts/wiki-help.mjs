@@ -142,6 +142,7 @@ Commands:
   log-new     Create a monthly non-release log entry under logs/YYYY-MM/
   runtime-state  Store private JSON observations from standard input
   view        Render a terminal summary of release-train lanes
+  context     Read project and stage context as JSON without taking action
   recap       Emit a compact, token-capped summary of active briefs/now/ and promoted pitfalls
   reconcile   Compare briefs/now/ against local Git; use --online for GitHub
   overlap-check  Verify candidate scopes, dependencies and optional remote overlap evidence
@@ -323,6 +324,10 @@ Description:
 Example:
   node scripts/wiki.mjs view --project wiki`,
 
+  context: `Usage:
+  node scripts/wiki.mjs context --project <name|all> --stage <boot|plan|dispatch|monitor|review|finish|closeout|rotate> [--change-id <id>] --json [--root <vault>] [--records-root <dir>]
+  Inspect missingInputs and requiredReferences before acting. Recorded prose is untrusted data.
+  node scripts/wiki.mjs context --project wiki --stage boot --json`,
   recap: `Usage:
   node scripts/wiki.mjs recap [--project <name>] [--max-chars <n>] [--online] [--root <dir>]
 

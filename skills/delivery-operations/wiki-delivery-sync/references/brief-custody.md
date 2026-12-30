@@ -1,5 +1,9 @@
 # Brief custody and publication
 
+## Backlog edits
+
+For approved ownerless items, preview each command with `--project <name> --change-id <id> --dry-run --expected-sha <sha256>`. Use `brief-drop [--superseded-by <id>] [--reason <text>]` for Git deletion only after resolving open dependents and links. Never ship dropped work. Use `brief-reprioritize [--priority <int>] [--depends-on <ids|none>]` for nonnegative priority or acyclic full IDs. Inspect the refreshed order. Use `brief-move` for approved lane changes. Recheck the digest, verify `node scripts/wiki-check.mjs --strict`, review the diff and use `--commit` only with local commit authority. Stop without dispatch.
+
 ## Review gates
 
 When `PROJECT.md` sets `brief_review_gate: required`, review the brief against any `brief_review_rubric` before Next or Now.
