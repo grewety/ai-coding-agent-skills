@@ -2,8 +2,8 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import {
-  fileSnapshot, lanes, markdownOutsideCode, matchesBriefIdentity, parseFrontmatter,
-  projectNames, projectRepository, safeVaultPath, slugPattern, vaultRoot,
+  assertUnlinkedPath, fileSnapshot, lanes, markdownOutsideCode, matchesBriefIdentity, parseFrontmatter,
+  projectNames, projectRepository, safeVaultPath, sameNativePath, slugPattern, vaultRoot,
 } from "./lib.mjs";
 import { extractMarkdownSection, readGoalContract, readLaneBriefs, requireChangeId } from "./wiki-briefs.mjs";
 import { claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
@@ -80,11 +80,14 @@ function document(root, relative) {
 // A copied vault runtime has no implicit package roots. Resolve only operator
 // selections or the executing package and its installed sibling.
 function packageDirectory(name, root) {
-  const installed = vaultRoot();
-  const packaged = path.basename(installed) === wiki && installed !== root;
+  const installed = canonicalCheckoutRoot(vaultRoot());
+  const packaged = path.basename(installed) === wiki && !sameNativePath(installed, root);
   const explicit = name === wiki ? process.env.WIKI_SKILL : process.env.SUPERVISOR_SKILL;
-  const directory = explicit ?? (packaged ? path.join(path.dirname(installed), name) : undefined);
-  if (!directory || !path.isAbsolute(directory)) throw new Error("Missing skill directory");
+  const selected = explicit ?? (packaged ? path.join(path.dirname(installed), name) : undefined);
+  if (!selected || !path.isAbsolute(selected)) throw new Error("Missing skill directory");
+  assertUnlinkedPath(selected);
+  const directory = canonicalCheckoutRoot(selected);
+  if (!lstatSync(directory).isDirectory()) throw new Error("Invalid skill directory");
   const relative = path.relative(root, directory);
   if (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..") throw new Error("Vault is not a trusted package source");
   const manifest = document(directory, "SKILL.md");
@@ -202,14 +205,16 @@ const reasons = [
   "worktree drift: Active Worktree present", "worktree drift",
 ];
 
-function blockers(label, messages) {
+function blockers(label, messages, drift = messages.length > 0) {
   const codes = new Set();
   for (const message of messages) {
+    if (!drift || message.startsWith(label + " live worktree ")) continue;
     const reason = reasons.find(prefix => message.startsWith(label + " " + prefix));
     if (reason === "primary checkout must be on") codes.add("wrong primary branch or missing commit");
     else if (reason === "worktree drift") codes.add("worktree revision mismatch");
-    else if (reason) codes.add(reason);
+    else codes.add(reason ?? "unclassified blocker");
   }
+  if (drift && !codes.size) codes.add("unclassified blocker");
   return { label: "untrusted data", reasons: [...codes].sort() };
 }
 
@@ -266,36 +271,64 @@ function projectView(options, readers, report, project, items, local) {
   } catch {
     report.missingInputs.add(project + "/wave-train.pause");
   }
+  function unavailable(reason, input) {
+    if (input) report.missingInputs.add(project + "/" + input);
+    view.blockers = { label: "untrusted data", reasons: [reason] };
+    return view;
+  }
+  if (!profile) return unavailable("project policy unavailable");
+  let repo;
   try {
-    const repo = projectRepository(parseFrontmatter(profile).data, project);
-    const claimLost = observeClaims(root, view, report);
-    if (!repo && project === "wiki") {
-      view.drift = claimLost || report.wikiDrift;
-      view.blockers = report.wikiBlockers;
-      return view;
+    repo = projectRepository(parseFrontmatter(profile).data, project);
+  } catch {
+    return unavailable("project profile invalid", "profile");
+  }
+  let claimLost;
+  try {
+    claimLost = observeClaims(root, view, report);
+  } catch {
+    return unavailable("claim evidence unavailable", "claim-mirror");
+  }
+  if (!repo && project === "wiki") {
+    view.drift = claimLost || report.wikiDrift;
+    view.blockers = report.wikiBlockers && { ...report.wikiBlockers, reasons: [...report.wikiBlockers.reasons] };
+    if (claimLost) {
+      view.blockers ??= blockers(project, []);
+      view.blockers.reasons.unshift("claim lost");
     }
+    return view;
+  }
+  try {
     if (!repo || repo !== binding?.repository ||
         boundRepositoryState(binding.repository_root, repo, binding.repository_host) !== "verified") {
-      throw new Error("Unverified binding");
+      return unavailable("binding unverified", "binding");
     }
-    view.binding = { repository: repo, repository_host: binding.repository_host ?? "github.com",
-      repository_root: binding.repository_root, openspec_store: binding.openspec_store };
-    const shared = items.filter(item => item.data.lane === "now");
-    const active = shared.filter(item => !changeId || item.data.change_id === changeId);
-    const runtime = Object.create(null);
-    if (view.paused !== null) {
+  } catch {
+    return unavailable("binding unverified", "binding");
+  }
+  view.binding = { repository: repo, repository_host: binding.repository_host ?? "github.com",
+    repository_root: binding.repository_root, openspec_store: binding.openspec_store };
+  const shared = items.filter(item => item.data.lane === "now");
+  const active = shared.filter(item => !changeId || item.data.change_id === changeId);
+  const runtime = Object.create(null);
+  if (view.paused !== null) {
+    try {
       for (const { data } of active) runtime[data.change_id] = readRuntime(records, project, data.change_id);
+    } catch {
+      return unavailable("runtime record invalid", "runtime");
     }
+  }
+  try {
     const result = readers.reconcileProject(root, local.contents, project, local.allRepoProjects, {
       bindings: [binding], checkoutOnly: true, requireWikiPrimary: true, runtime,
       active, shared, scoped: Boolean(changeId),
     });
     view.drift = claimLost || result.drift;
-    view.blockers = blockers(project, result.messages);
+    view.blockers = blockers(project, result.messages, result.drift);
+    if (claimLost) view.blockers.reasons.unshift("claim lost");
     if (result.pending) report.missingInputs.add(project + "/reconcile");
   } catch {
-    view.blockers = blockers(project, [project + " checkout unavailable"]);
-    report.missingInputs.add(project + "/binding-or-reconcile");
+    return unavailable("reconciliation unavailable", "reconcile");
   }
   return view;
 }

@@ -2264,7 +2264,10 @@ async function testContext(t) {
         return open(file, flags, ...rest);
       };
       for (const name of ["writeFileSync", "mkdirSync", "renameSync", "unlinkSync", "linkSync",
-        "rmSync", "rmdirSync", "appendFileSync", "copyFileSync", "symlinkSync", "mkdtempSync"]) fs[name] = fail;
+        "rmSync", "rmdirSync", "appendFileSync", "copyFileSync", "symlinkSync", "mkdtempSync",
+        "chmodSync", "truncateSync", "utimesSync", "cpSync"]) fs[name] = fail;
+      const write = fs.writeSync;
+      fs.writeSync = (fd, ...args) => fd === 1 || fd === 2 ? write(fd, ...args) : fail();
       const exec = child.execFileSync;
       child.execFileSync = (cmd, args, opts) => {
         if (cmd !== "git" || JSON.stringify(args) !== JSON.stringify(["-C", process.argv[process.argv.indexOf("--records-root") + 1],
@@ -2327,14 +2330,62 @@ async function testContext(t) {
       assert.deepEqual(result.projects, []);
     }
     assert.deepEqual(await snapshotFiles(root), before);
+    const linked = path.join(root, "linked");
+    const nested = path.join(vault, "wiki-delivery-sync");
+    await fs.promises.cp(env.WIKI_SKILL, nested, { recursive: true });
+    const kind = process.platform === "win32" ? "junction" : "dir";
+    await symlink(nested, linked, kind);
+    await symlink(vault, linked + "-parent", kind);
+    const originalSkill = env.WIKI_SKILL;
+    for (const directory of [linked, path.join(linked + "-parent", "wiki-delivery-sync"), nested]) {
+      env.WIKI_SKILL = directory;
+      const rejected = query("boot");
+      assert.equal(rejected.complete, false);
+      assert.ok(rejected.missingInputs.includes("wiki-delivery-sync/SKILL.md"));
+    }
+    env.WIKI_SKILL = originalSkill;
+    const probe = path.join(vault, "probe.mjs");
+    await writeFile(probe, `
+      import { runContext } from "./scripts/wiki-context.mjs";
+      import { readFileSync } from "node:fs";
+      import path from "node:path";
+      runContext(process.argv.slice(2), {
+        localWikiNote(root) {
+          const file = path.join(root, "_meta/local.md");
+          return { file, contents: readFileSync(file, "utf8") };
+        },
+        reconcileProject() { return { drift: true, messages: ["alpha unknown private-sentinel"] }; }
+      });
+    `);
+    const unrecognized = JSON.parse(run(process.execPath, [probe, "--root", vault, "--records-root", records, ...bootArgs], { env }));
+    assert.deepEqual(unrecognized.projects[0].blockers.reasons, ["unclassified blocker"]);
+    const origin = gitIn(repo, "remote", "get-url", "origin").trim();
+    gitIn(repo, "remote", "set-url", "origin", "https://github.com/team/other.git");
+    const unbound = query("boot");
+    assert.ok(unbound.missingInputs.includes("alpha/binding"));
+    assert.deepEqual(unbound.projects[0].blockers.reasons, ["binding unverified"]);
+    gitIn(repo, "remote", "set-url", "origin", origin);
+    const state = path.join(records, "changes", exampleId);
+    await mkdir(state, { recursive: true, mode: 0o700 });
+    await writeFile(path.join(state, "runtime-state.json"), "{");
+    const invalid = query("boot");
+    assert.ok(invalid.missingInputs.includes("alpha/runtime"));
+    assert.deepEqual(invalid.projects[0].blockers.reasons, ["runtime record invalid"]);
+    await rm(path.join(state, "runtime-state.json"));
     for (const [ref, stage] of references) {
       const file = referencePath(env, vault, ref);
       const original = await readFile(file);
       try {
-        await writeFile(file, "# Changed policy\n");
+        await writeFile(file, ref.endsWith("PROJECT.md#project-policy")
+          ? original.toString().replace("## Project policy", "## Changed policy") : "# Changed policy\n");
         const drift = query(stage);
         assert.equal(drift.complete, false, ref);
         assert.ok(drift.missingInputs.includes(ref), ref);
+        if (ref.endsWith("PROJECT.md#project-policy")) {
+          assert.deepEqual(drift.missingInputs, [ref]);
+          assert.equal(drift.projects[0].drift, null);
+          assert.deepEqual(drift.projects[0].blockers.reasons, ["project policy unavailable"]);
+        }
       } finally {
         await writeFile(file, original);
       }
@@ -2485,6 +2536,7 @@ async function testContext(t) {
     assert.equal(report.wikiDrift, false);
     assert.deepEqual(report.projects.map(p => p.project), [...projects].sort());
     assert.ok(report.projects.every(p => p.drift === false));
+    assert.ok(report.projects.every(p => p.blockers.reasons.length === 0));
     const sections = [];
     for (const target of report.requiredReferences) {
       const [, anchor] = target.split("#");
