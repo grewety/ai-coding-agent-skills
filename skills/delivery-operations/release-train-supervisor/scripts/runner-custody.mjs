@@ -1,3 +1,5 @@
+import { machine } from "./runner-wrapper.mjs";
+import { processIdentity } from "./agent-adapters.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -33,6 +35,10 @@ function canonical(file) {
 }
 
 function member(m) {
+  if (Object.hasOwn(m, "scope_paths")) {
+    const { scope_paths, ...base } = m;
+    return equal(scopes(scope_paths), scope_paths) && member(base);
+  }
   return fields(m, "change_id worktree brief lane stage repository base initial_head max_attempts max_spend checks reviewer") &&
     id(m.change_id) && canonical(m.worktree) && canonical(m.brief) && ["next", "now"].includes(m.lane) &&
     id(m.stage) && typeof m.repository === "string" && /^[\w.-]+\/[\w.-]+$/.test(m.repository) &&
@@ -56,6 +62,19 @@ function receipt(r, slot, verdicts) {
 }
 
 export function validateSlot(s) {
+  if (s?.schema_version === 2) {
+    const { tick, ...base } = s;
+    requireEvidence(fields(tick, "operation cost timeout_ms recovered elapsed grace hold card consumed") &&
+      ["phase1-propose", "phase2-apply", "run-gates", "dispatch-review", "review-fix"].includes(tick.operation) &&
+      count(tick.cost) && tick.cost > 0 && tick.cost <= base.spend && count(tick.elapsed) &&
+      count(tick.timeout_ms) && tick.timeout_ms > 0 && tick.timeout_ms <= 86400000 &&
+      Date.parse(base.deadline_at) - Date.parse(base.launched_at) === tick.timeout_ms + (tick.grace ? 30000 : 0) &&
+      [tick.recovered, tick.grace, tick.consumed].every(v => typeof v === "boolean") &&
+      (tick.hold === null || id(tick.hold)) && (tick.card === null || id(tick.card)) &&
+      (base.state === "exited") === tick.consumed && base.state !== "new");
+    validateSlot({ ...base, schema_version: 1 });
+    return s;
+  }
   requireEvidence(fields(s, "schema_version change_id wave_id host_id boot_id pid start_token launch_id state stage head launched_at deadline_at last_tick_at attempts spend planCommit planDigest gates review") &&
     s.schema_version === 1 && id(s.change_id) && id(s.wave_id) && id(s.stage) && oid(s.head) &&
     stamp(s.last_tick_at) && count(s.attempts) && count(s.spend));
@@ -277,6 +296,13 @@ export function doctor(root, execute = run, storage = inspectRoot, mounted = mou
 export function ownerObservation(slot, execute = run, platform = process.platform) {
   validateSlot(slot);
   if (slot.state === "new") return "none";
+  if (slot.tick) {
+    const here = machine();
+    if (slot.host_id !== here.host_id || slot.boot_id !== here.boot_id || slot.state === "launching") return "unknown";
+    const current = processIdentity(slot.pid);
+    if (!current && slot.tick.consumed) return "exited";
+    return current?.start === slot.start_token ? "live" : "unknown";
+  }
   if (slot.host_id !== os.hostname() || slot.state === "launching") return "unknown";
   let boot, token;
   if (platform === "linux") {

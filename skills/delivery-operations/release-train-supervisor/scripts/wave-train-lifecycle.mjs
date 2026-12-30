@@ -2,7 +2,7 @@ import { createHash, createPublicKey, generateKeyPairSync, randomUUID, sign, ver
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { assertDecisionAllowsWave, wallDeadline, waveProjectKey } from "./decision-gate-bridge.mjs";
-import { privateRecordsRoot, publishBytes, readBytes, recoverPublishedStage, verifyPrivateDirectory } from "./record-io.mjs";
+import { withPrivateRecordUpdate, privateRecordsRoot, publishBytes, readBytes, recoverPublishedStage, verifyPrivateDirectory } from "./record-io.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { verifyRecap } from "./wave-recap-proof.mjs";
 
@@ -95,10 +95,10 @@ export function syncDirectory(directory) {
   }
 }
 
-function publishOnce(directory, name, value) {
+function publishOnce(directory, name, value, exclusive = publish => publish()) {
   const file = path.join(directory, name);
   if (recoverPublishedStage(file)) syncDirectory(directory);
-  publishBytes(file, Buffer.from(JSON.stringify(value) + "\n"));
+  exclusive(() => publishBytes(file, Buffer.from(JSON.stringify(value) + "\n")));
   syncDirectory(directory);
 }
 
@@ -252,7 +252,19 @@ export function claimWave({
   if (nodeInfo(settlementFile)) throw new Error("New wave settlement slot is already occupied");
   checkGate();
   beforePublication?.();
-  publishOnce(directory, `${prefix}${wave}.claim.json`, claim);
+  const engine = path.join(directory, "engine-" + verified.grant_id);
+  const exclusive = publish => withPrivateRecordUpdate(engine, () => {
+    const waves = path.join(directory, "waves");
+    if (nodeInfo(waves)) {
+      privateDirectory(waves);
+      if (readdirSync(waves).some(name => name.startsWith(prefix) && /^\d+\.json$/.test(name.slice(prefix.length)))) {
+        throw new Error("Grant belongs to the tick engine");
+      }
+    }
+    checkGate();
+    publish();
+  });
+  publishOnce(directory, `${prefix}${wave}.claim.json`, claim, exclusive);
   syncDirectory(directory);
   // A pause, expiry or revocation at the claim boundary leaves an unresolved claim.
   if (checkSafety(claim) !== adapter) {

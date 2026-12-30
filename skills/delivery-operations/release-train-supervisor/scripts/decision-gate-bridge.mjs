@@ -133,10 +133,11 @@ function projectFile(directory, project) {
 }
 
 function validateCard(card, project, name, now, letter) {
-  need(fields(card, ["schemaVersion", "cardId", "project", "changeId", "gateType", "dangerTag", "summary",
+  need(fields(card, ["schemaVersion", "cardId", "project", "scope", "changeId", "gateType", "dangerTag", "summary",
     "options", "stateFile", "status", "createdAt", "expiresAt", "transport", "channel", "selectedOption",
     "selectedLabel", "recommended", "resolvedAt", "cancelledAt"]) && card.schemaVersion === 1 && card.project === project &&
     card.stateFile === name && matches(cardID, card.cardId) && matches(identity, card.changeId) &&
+    (card.scope === undefined || ["slot", "wave"].includes(card.scope)) &&
     gateTypes.includes(card.gateType) && statuses.includes(card.status) && transports.includes(card.transport) &&
     displayText(card.dangerTag, 300) && /^Door: (two-way|one-way) · Blast radius: .+$/u.test(card.dangerTag) &&
     displayText(card.summary, 800), "invalid-card");
@@ -234,17 +235,29 @@ function update(context, apply) {
   }
 }
 
-export function createDecisionCard(context, input) {
-  need(fields(input, ["changeId", "gateType", "dangerTag", "summary", "options", "expiresAt",
+export function createSlotHold(context, changeId) {
+  return createDecisionCard(context, { changeId, scope: "slot", gateType: "governance-stop",
+    dangerTag: "Door: two-way · Blast radius: one frozen slot",
+    summary: "Check private workload custody, exit evidence and worktree scope before continuing.",
+    options: [] }, true);
+}
+
+export function createDecisionCard(context, input, slotHold = false) {
+  need(fields(input, ["scope", "changeId", "gateType", "dangerTag", "summary", "options", "expiresAt",
     "transport", "channel"]), "invalid-card-input");
   return update(context, (cards, now, stateFile) => {
     need(cards.at(-1)?.status !== "pending", "pending-decision-card");
-    const { changeId, gateType, dangerTag, summary, options, expiresAt, transport = "terminal",
+    const { changeId, gateType, dangerTag, summary, options: supplied, expiresAt, transport = "terminal",
       channel = { kind: transport } } = input;
     const count = cards.filter(card => card.changeId === changeId).length;
     need(count < 26, "decision-option-letters-exhausted");
     const letter = String.fromCharCode(65 + count);
+    const options = slotHold === true ? [
+      { code: letter + "1", label: "Keep on hold", recommended: true, outcome: "halt" },
+      { code: letter + "2", label: "Recheck custody", recommended: false, outcome: "proceed" },
+    ] : supplied;
     const card = { schemaVersion: 1, cardId: `card-${randomUUID()}`, project: context.project,
+      ...(input.scope !== undefined && { scope: input.scope }),
       changeId, gateType, dangerTag, summary, options, stateFile, status: "pending",
       createdAt: new Date(now).toISOString(), transport, channel,
       ...(expiresAt !== undefined && { expiresAt }) };
@@ -267,15 +280,27 @@ export function inspectDecisionCard(context, cardId) {
 // The caller supplies the verified private decision root. A change-specific
 // lookup can add a stop but cannot bypass a project-wide pending card or halt.
 export function assertDecisionAllowsWave(directory, project, now, changeId, { requireChangeId = false } = {}) {
+  return checkDecisions(directory, project, now, changeId, requireChangeId);
+}
+
+export function assertTickAllowed(directory, project, changeId, members) {
+  need(members.includes(changeId), "unknown-tick-member");
+  return checkDecisions(directory, project, Date.now(), changeId, true, members);
+}
+
+function checkDecisions(directory, project, now, changeId, requireChangeId, members) {
   need((!requireChangeId && changeId === undefined) || matches(identity, changeId), "invalid-change-id");
   const { file, name } = projectFile(directory, project);
   const guard = assertContainedPath(directory, name + ".update");
   try { need(readPrivateJson(guard, 0) === undefined, "unsettled-decision-update"); }
   catch { need(false, "unsettled-decision-update"); }
   const { cards } = readLedger(file, name, project, now, claimLedgerLimit);
-  need(cards.at(-1)?.status !== "pending", "pending-decision-card");
+  for (const card of cards.filter(item => item.status === "pending")) {
+    need(members && card.scope === "slot" && members.includes(card.changeId) &&
+      card.changeId !== changeId, "pending-decision-card");
+  }
   const resolved = cards.filter(card => card.status === "resolved");
-  const projectDecision = resolved.at(-1);
+  const projectDecision = resolved.findLast(card => card.scope !== "slot");
   const changeDecision = changeId === undefined ? undefined : resolved.findLast(card => card.changeId === changeId);
   for (const card of new Set([projectDecision, changeDecision])) {
     if (!card) continue;

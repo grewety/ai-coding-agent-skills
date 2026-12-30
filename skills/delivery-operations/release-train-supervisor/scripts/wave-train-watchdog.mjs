@@ -69,7 +69,7 @@ function registryRoot(file) {
   return root;
 }
 
-function readRegistry(file, missing = false) {
+export function readRegistry(file, missing = false) {
   registryRoot(file);
   const bytes = readBytes(file, 2097152, { missing, ownerOnly: true });
   return validate(bytes ? parseRecordJson(bytes) : []);

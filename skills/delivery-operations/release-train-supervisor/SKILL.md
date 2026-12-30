@@ -2,12 +2,14 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.32.0
+version: 1.33.0
 ---
 
 # Supervise a release train
 
 Use the [portable dispatch protocol and request templates](references/dispatch.md) for parallel or sequential choices, monitoring and escalation.
+
+Use [one bounded tick](references/wave-train.md#one-bounded-tick) only with a pinned host, exclusive grant and private portfolio. Continue observing and reaping during pauses. Require full workload exit before replacement.
 
 Inspect with `wave-train-runner.mjs status`, `explain-slot <change_id>` or `doctor --timer-context`. See [read-only inspection](references/wave-train.md#read-only-inspection) and [handover trust](references/handover.md#inspection-evidence).
 

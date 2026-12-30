@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runTick, assertLegacy, statusPosition } from "./runner-tick.mjs";
 import { inspectCommand } from "./runner-derivation.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, lstatSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
@@ -307,11 +308,11 @@ export function locate(root, grant, lease) {
 export function status(directory) {
   const root = privateRecordsRoot(directory);
   const grant = loadGrant(root);
-  const next = locate(root, grant);
+  const next = statusPosition(root, grant, effectiveBounds(root, grant, grantDigest(grant)).max_waves) ?? locate(root, grant);
   const { exhausted, stopped } = next;
   const { wave, state } = exhausted ? {} : next;
   const paused = [grant.pause_file, "wave-train.pause"].some(name => exists(path.join(root, name)));
-  return { project: grant.project, wave, max_waves: effectiveBounds(root, grant, grantDigest(grant)).max_waves,
+  return { project: grant.project, wave, ...(next.unpublished && { unpublished: true }), max_waves: effectiveBounds(root, grant, grantDigest(grant)).max_waves,
     stage: stopped ? "failed" : exhausted ? "exhausted" : state?.stage ?? "idle", round: state?.round, paused,
     hold: state?.hold, pending: Object.values(state?.effects ?? {}).filter(x => !x.digest).length };
 }
@@ -404,6 +405,7 @@ async function acquireLease(root, lock, ticket, host, approved, grant) {
   const guard = path.join(root, "runner.acquire");
   mkdirSync(guard, { mode: 0o700 });
   try {
+    assertLegacy(root, grant);
     const reservation = path.join(root, "watchdog.pending.json");
     const pending = readPrivateJson(reservation, 1024);
     if (ticket && pending?.strict === false && !host.global_config_root && !process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT) {
@@ -539,11 +541,21 @@ async function main([command, ...args]) {
   }
   const { values, tokens } = parseArgs({ args, tokens: true, options: {
     "global-config-root": { type: "string" }, "settle-policy-hold": { type: "string" },
-    registry: { type: "string" }, ticket: { type: "string" }, "grant-sha256": { type: "string" },
+    once: { type: "boolean" }, registry: { type: "string" }, ticket: { type: "string" }, "grant-sha256": { type: "string" },
     "records-root": { type: "string" }, "host-sha256": { type: "string" }, json: { type: "boolean" },
   } });
-  need(tokens.length === Object.keys(values).length && values.json, "Use --json and unique arguments");
+  need(tokens.length === Object.keys(values).length && (values.json || command === "tick"), "Use --json and unique arguments");
   const root = privateRecordsRoot(values["records-root"]);
+  if (command === "tick") {
+    need(values.once && Object.keys(values).every(k => ["once", "records-root", "host-sha256", "json"].includes(k)),
+      "Use tick --once");
+    // Bound a host that ignores cancellation. Process death leaves the lock
+    // and launch receipts for the next contender to reconcile.
+    const expiry = setTimeout(() => process.exit(1), 105000);
+    try { return await runTick(root, values["host-sha256"], process.env.STATE_ROOT); }
+    finally { clearTimeout(expiry); }
+  }
+  need(!values.once, "Unexpected --once");
   const global_config_root = values["global-config-root"];
   if (command === "dry-run") {
     const host = values["host-sha256"] ? await verifiedHost(root, values["host-sha256"]) : loadGrant(root);
@@ -553,6 +565,7 @@ async function main([command, ...args]) {
       policy_sha256: result.policy_sha256, matched: result.matched, warnings: result.warnings };
   }
   need(["start", "resume"].includes(command), "Unknown runner command");
+  assertLegacy(root, loadGrant(root));
   const host = await verifiedHost(root, values["host-sha256"]);
   const registry = values.registry ?? path.join(process.env.STATE_ROOT ?? root, "registry.json");
   if (values.ticket) {

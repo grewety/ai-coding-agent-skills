@@ -12,6 +12,11 @@ import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const tag = "v1.43.0";
 
+test("Wave-Train tick release records both package versions", async () => {
+  const notes = await readFile(path.join(root, "CHANGELOG.md"), "utf8");
+  assert.match(notes, /tick --once.*release-train-supervisor. 1\.33\.0 .*delivery-operations. 1\.59\.0.*#1234/);
+});
+
 async function releaseSource(directory, source = root) {
   await mkdir(directory);
   for (const relative of ["skills", ".claude-plugin", "packages", "scripts/installers", "LICENSE", "CHANGELOG.md"]) {
@@ -46,8 +51,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /OpenSpec 2\.4\.2 on Node 22\.20\.0\+/);
   assert.match(first, /\| capability-wireframes \| 1\.5\.2 \|/);
   assert.match(first, /\| openspec-next \| 0\.11\.6 \|/);
-  assert.match(first, /\| release-train-supervisor \| 1\.32\.0 \| 48 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.58\.0 \| 2 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.33\.0 \| 50 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.59\.0 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.43\.0 \| 56 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.32\.0 \| 50 \|/);
   assert.match(first, /\| openspec-development \| 1\.32\.0 \| 4 \|/);

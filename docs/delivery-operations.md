@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.58.0, wiki sync
-  is 1.43.0, and Supervisor is 1.32.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.59.0, wiki sync
+  is 1.43.0, and Supervisor is 1.33.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1333,6 +1333,10 @@ never authorizes dispatch, rotation or recovery.
 - Keep doctor Git inspection local and report skipped GitHub authentication as a distinct status. Readiness lint groups skill directories and preserves capability overlap reporting when briefs share a category contract file.
 
 ## Bounded project pipelines
+
+For an opt-in parallel wave, follow [one bounded tick](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#one-bounded-tick).
+Qualify the pinned host and initialize the private portfolio before admission. Do not mix engines on a grant.
+Pause stops new actions while ticks continue checking owners and terminating overdue workloads.
 
 Follow [host policy and templates](../skills/delivery-operations/release-train-supervisor/references/handover.md#host-policy-and-templates) before adoption. Bind the private global root at enrollment. Verify live composite approval separately from file edits.
 

@@ -3,7 +3,7 @@
 Before review follow [parent checks](../AGENTS.md), [versions](../../.claude-plugin/marketplace.json) and [limits](../../scripts/limits.json).
 For relevant edits always read [wiki responsibilities](../../docs/delivery-operations.md#wiki-runtime-responsibilities) and [snapshot classification](../../docs/delivery-operations.md#supervisor-snapshot-classification).
 
-Supervisor and wiki run independently in `delivery-operations`. The adopter controls phase admission, grants, task state and protected integration. Ask first at governance gates. Preserve ADR 001 Direct-CLI review.
+Supervisor and wiki are independent in `delivery-operations`. The adopter controls phase admission, grants, task state and protected integration. Ask first at governance gates. Preserve ADR 001 Direct-CLI review.
 
 ## Wiki custody and planning
 
@@ -21,7 +21,7 @@ Supervisor and wiki run independently in `delivery-operations`. The adopter cont
 
 ## Supervisor dispatch and closeout
 
-- Supervisor owns [watchdog enrollment, recovery, host policy, templates and pipeline approvals](release-train-supervisor/references/wave-train.md#private-patrol). Preserve verified custody, stop precedence and exclusive publication.
+- Supervisor owns [tick and wrapper custody, watchdog, hosts, templates and pipeline approvals](release-train-supervisor/references/wave-train.md#private-patrol). Preserve verified custody, stop precedence and exclusive publication.
 
 `release-train-supervisor` owns [portable dispatch](release-train-supervisor/references/dispatch.md), verified direct interactive Driver launch, Core space inheritance, one-shot monitoring and private handover CLI and schema.
 

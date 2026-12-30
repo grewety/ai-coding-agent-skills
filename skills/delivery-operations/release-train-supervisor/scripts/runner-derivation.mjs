@@ -83,7 +83,7 @@ export function derive(o, clock = Date.now) {
     const shipped = brief.lane === "shipped" && (brief.status === "shipped" || brief.stage === "merged") &&
       discovery.pr?.state === "MERGED";
     requireEvidence(stages.includes(slot.stage) && (slot.state === "new" ?
-      m.lane === brief.lane && m.stage === brief.stage && slot.stage === brief.stage :
+      (m.lane === brief.lane || m.lane === "next" && brief.lane === "now" && o.moved === true) && m.stage === brief.stage && slot.stage === brief.stage :
       stages.indexOf(brief.stage) >= stages.indexOf(slot.stage) &&
         (shipped || brief.lane === "now" && brief.stage !== "merged")));
     requireEvidence(o.custody === true && count(now) && wave.wave_id === slot.wave_id &&
@@ -94,6 +94,7 @@ export function derive(o, clock = Date.now) {
       git.head === slot.head && git.after === git.head && typeof git.busy === "boolean" &&
       Array.isArray(git.dirty) && discovery.complete === true && (discovery.pr === null ||
         discovery.pr.head === slot.head && ["OPEN", "CLOSED", "MERGED"].includes(discovery.pr.state)));
+    if (slot.tick?.hold) return hold("pending custody decision");
     if (shipped && (owner !== "exited" || git.dirty.length)) return hold("inconsistent shipment");
     if (owner === "live" && slot.state === "running") return decision("running", "matching live owner");
     if (!(owner === "exited" && slot.state === "exited" || owner === "none" && slot.state === "new")) {
@@ -140,7 +141,7 @@ export function inspectMember(root, wave, m, grant, probes = {}) {
     requireEvidence(before.head === slot.head);
     source = "PR discovery";
     const discovery = (probes.github ?? github)(m, slot.head);
-    const observations = { slot, wave, brief, owner, grant, discovery, custody: true,
+    const observations = { slot, wave, brief, owner, grant, discovery, custody: true, moved: initial.file !== m.brief,
       git: { ...before, after: before.head } };
     if (discovery.pr === null && !before.busy && !before.dirty.length && ["none", "exited"].includes(owner)) {
       source = "candidate plan";
@@ -166,6 +167,10 @@ export function inspectMember(root, wave, m, grant, probes = {}) {
 
 export function inspection(root, key, legacy, grant, probes = {}) {
   const folder = path.join(root, "waves");
+  if (legacy.unpublished) {
+    requireEvidence(!key);
+    return legacy;
+  }
   if (!key && legacy.stage === "exhausted" && legacy.wave === undefined) return legacy;
   if (!exists(folder)) {
     requireEvidence(!key && !fs.readdirSync(root, { withFileTypes: true }).some(entry =>

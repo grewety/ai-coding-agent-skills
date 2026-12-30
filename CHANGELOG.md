@@ -4,6 +4,8 @@
 
 ### Features
 
+- Reap overdue workloads and dispatch disjoint frozen Wave-Train slots with opt-in `tick --once` in `release-train-supervisor` 1.33.0 (`delivery-operations` 1.59.0) (#1234).
+
 - Inspect integrated review limits, provenance and pinned balances without launching a review using `policy-context` in `openspec-delivery` 1.32.0 (`openspec-development` 1.32.0) (#1236).
 
 - Configure private role preferences and select Supervisor launch settings for one rotation in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.43.0 (`delivery-operations` 1.58.0). Upgrade every reader before adding the optional sections (#1235).
