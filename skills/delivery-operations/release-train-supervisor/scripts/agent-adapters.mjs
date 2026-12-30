@@ -125,14 +125,14 @@ function terminate(child, failure) {
 }
 
 // Only trusted bindings supply executable paths, fixed argv and extra environment.
-export async function execute(file, args, { cwd, input = "", signal, timeout, env = {}, respond, onSpawn } = {}) {
+export async function execute(file, args, { cwd, input = "", signal, timeout, env = {}, inherit = true, respond, onSpawn } = {}) {
   need(path.isAbsolute(file) && realpathSync.native(cwd) === cwd && args.every(x => typeof x === "string"),
     "Unqualified command");
   const bounded = AbortSignal.any([AbortSignal.timeout(timeout), ...(signal ? [signal] : [])]);
   bounded.throwIfAborted();
   const inherited = Object.entries(process.env).filter(([k]) => /^(PATH|HOME|USERPROFILE|SystemRoot|TEMP|TMP|LANG)$/i.test(k));
   const hasInput = typeof input === "string" ? input.length > 0 : Boolean(input);
-  const child = spawn(file, args, { cwd, env: { ...Object.fromEntries(inherited), ...env },
+  const child = spawn(file, args, { cwd, shell: false, env: { ...(inherit && Object.fromEntries(inherited)), ...env },
     windowsHide: true, detached: !windows,
     stdio: [hasInput ? "pipe" : "ignore", "pipe", "pipe", ...(respond ? ["pipe"] : [])] });
   let failure;

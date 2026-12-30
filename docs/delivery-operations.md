@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.60.0, wiki sync
-  is 1.44.0, and Supervisor is 1.33.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.61.0, wiki sync
+  is 1.44.0, and Supervisor is 1.34.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1343,7 +1343,7 @@ never authorizes dispatch, rotation or recovery.
 ## Bounded project pipelines
 
 For an opt-in parallel wave, follow [one bounded tick](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#one-bounded-tick).
-Qualify the pinned host and initialize the private portfolio before admission. Do not mix engines on a grant.
+Qualify the pinned host and initialize the private portfolio before admission. Finish or explicitly abandon legacy work and verify exit before using a fresh grant. Follow the [JSON and custom host contract](../skills/delivery-operations/release-train-supervisor/references/handover.md#operator-binding) for SHA-256 pins, fixed argv and private custody.
 Pause stops new actions while ticks continue checking owners, terminating overdue workloads and releasing verified exits.
 Linux uses subreaper containment and Windows uses native Job Objects. macOS requires a separately qualified Core adapter that proves descendant exit across session changes. Unsupported hosts hold before spending an attempt.
 
@@ -1367,11 +1367,11 @@ Supervisor can summarize selected local Claude, Codex, AgY and Pi logs in a priv
 
 [Set up the Wave-Train runner](../docs-lab/guides/wave-train-runner-setup.md) for private starter files, pin verification and user timers.
 
-Follow [private patrol and pipeline prompts](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#private-patrol) and [host custody](../skills/delivery-operations/release-train-supervisor/references/handover.md#watchdog-custody). Set STATE_ROOT for authorized automatic enrollment. Keep registry.json outside Git. Use a single --once pass for patrol. Service generation grants no installation or launch authority. Reconcile uncertain Drivers before replacement. Restart backoff blocks launches while custody checks continue. After final or failed settlement, patrol can repair the signed close receipt and release a dead runner’s lease without starting another wave. Preview pipeline.json edits and rollback while idle, then bind explicit apply to the preview and obtain independent pipeline approval.
+Follow [private patrol and pipeline prompts](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#private-patrol) and [host custody](../skills/delivery-operations/release-train-supervisor/references/handover.md#watchdog-custody). Set STATE_ROOT and explicitly enroll each approved project. Keep registry.json outside Git. Use a single --once pass for patrol. Service generation grants no installation or launch authority. Reconcile uncertain Drivers before replacement. Restart backoff blocks launches while custody checks continue. Require exact-HEAD publication and conditional integration or verified external handoff. Reconcile shipment, seven-answer recap, pitfalls and deduplicated relay before signed closeout permits another claim. Preview pipeline.json edits and rollback while idle, then bind explicit apply to the preview and obtain independent pipeline approval.
 
 ### Driver recovery and local status
 
-Qualified writable hosts implement [Driver event recovery](../skills/delivery-operations/release-train-supervisor/references/handover.md#driver-event-recovery) with read-only `host.watch.childEvents(childIdentity, afterSeq)`. Retain immutable, contiguous events through settlement. The runner persists each attempt before launch and checkpoints terminal disposition before releasing custody. Manual and watchdog recovery check every tracked child, including a prior wave awaiting settlement repair. Preserve the private lease and receipts on an uncertain exit, missing owner or event gap. Reconcile the original operation before continuing.
+Use [Driver recovery](../skills/delivery-operations/release-train-supervisor/references/handover.md#driver-event-recovery) with fenced launch receipts and full descendant exit proof. Legacy start, resume and event cursors are retired. Preserve private evidence on uncertainty.
 
 Use [private status discovery](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#private-status-discovery) for a separately authorized loopback listener. The owner-private `$STATE_ROOT/discovery/<instance_id>.json` contains only instance UUID, PID, process start milliseconds, protocol version and HTTP origin. Hold unprovable identities and prune only confirmed stale records. The uncached `GET /api/v1/state` endpoint serves sanitized project and status pairs without queries, writes, credentials or terminal output.
 

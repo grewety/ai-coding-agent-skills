@@ -4,6 +4,7 @@
 
 ### Features
 
+- Reconcile reviewed PRs and signed wave closeout with pinned JSON hosts through `tick --once` in `release-train-supervisor` 1.34.0 (`delivery-operations` 1.61.0). Drain or explicitly abandon legacy work before switching timers (#1244).
 - Inspect read-only Supervisor context by project, stage and change with `wiki.mjs context` in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.44.0 (`delivery-operations` 1.60.0) (#1245).
 
 - Reap overdue workloads and dispatch disjoint frozen Wave-Train slots with opt-in `tick --once` in `release-train-supervisor` 1.33.0 (`delivery-operations` 1.59.0) (#1234).

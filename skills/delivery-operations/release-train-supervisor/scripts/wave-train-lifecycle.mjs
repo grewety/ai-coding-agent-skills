@@ -52,6 +52,11 @@ export function validatedGrant(grant) {
       (grant.decisionRecordsRoot !== undefined &&
         (typeof grant.decisionRecordsRoot !== "string" || !path.isAbsolute(grant.decisionRecordsRoot))) ||
       (grant.recovery_public_key !== undefined && !wavePublicKey(grant.recovery_public_key))) throw new Error("Missing or invalid Wave-Train grant");
+  if (grant.host_sha256 !== undefined || grant.pipeline_sha256 !== undefined) {
+    for (const pin of [grant.host_sha256, grant.pipeline_sha256]) {
+      if (typeof pin !== "string" || !digest.test(pin)) throw new Error("Missing host or pipeline pin");
+    }
+  }
   if (grant.requirePinnedDecisionRoot && grant.decisionRecordsRoot === undefined) {
     throw new Error(missingDecisionPin);
   }
@@ -60,6 +65,7 @@ export function validatedGrant(grant) {
     issued_at_ms: grant.issued_at_ms, expires_at_ms: grant.expires_at_ms, max_waves: grant.max_waves,
     max_wall_hours: grant.max_wall_hours, pause_file: grant.pause_file,
     auto_promote_loop_improvements: grant.auto_promote_loop_improvements,
+    ...(grant.host_sha256 && { host_sha256: grant.host_sha256, pipeline_sha256: grant.pipeline_sha256 }),
     ...(grant.store_id !== undefined && { store_id: grant.store_id }),
     ...(grant.recovery_public_key && {recovery_public_key: grant.recovery_public_key}),
     ...(grant.decisionRecordsRoot !== undefined && { decisionRecordsRoot: path.normalize(grant.decisionRecordsRoot) }),

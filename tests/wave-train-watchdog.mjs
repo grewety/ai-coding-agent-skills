@@ -39,6 +39,9 @@ test("scaffold previews an inert pipeline and exclusively applies reviewed bytes
   const pipeline = compilePipeline(Buffer.from(files["pipeline.json"]));
   const grant = validatedGrant(JSON.parse(files["grant.json"]));
   assert.equal(grant.project, pipeline.project);
+  for (const [field, file] of [["host_sha256", "runner-host.mjs"], ["pipeline_sha256", "pipeline.json"]]) {
+    assert.equal(grant[field], createHash("sha256").update(files[file]).digest("hex"));
+  }
   assert.ok(grant.expires_at_ms < Date.now());
   const host = (await import("data:text/javascript," + encodeURIComponent(files["runner-host.mjs"]))).default;
   assert.deepEqual(host.pipelines, []);

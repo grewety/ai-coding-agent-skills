@@ -35,6 +35,13 @@ function canonical(file) {
 }
 
 function member(m) {
+  if (Object.hasOwn(m, "merge_authority")) {
+    const { merge_authority, upstream_repository, ...rest } = m;
+    return (merge_authority === "operator" && upstream_repository === undefined ||
+      merge_authority === "external" && typeof upstream_repository === "string" &&
+      /^[\w.-]+\/[\w.-]+$/.test(upstream_repository) &&
+      upstream_repository.toLowerCase() !== m.repository.toLowerCase()) && member(rest);
+  }
   if (Object.hasOwn(m, "scope_paths")) {
     const { scope_paths, ...base } = m;
     return equal(scopes(scope_paths), scope_paths) && member(base);
@@ -428,6 +435,7 @@ function movedBrief(m) {
     if (briefDirectory(folder) && info(file)) matches.push({ file, lane });
   }
   check(path.join(root, "now"), "now");
+  for (const lane of ["contributed", "parked"]) check(path.join(root, lane), lane);
   const shipped = path.join(root, "shipped");
   if (briefDirectory(shipped)) {
     for (const month of fs.readdirSync(shipped)) {
@@ -551,7 +559,13 @@ export function candidate(root, slot, git) {
     ["approve", "approve-and-run"].includes(decision.action) && decision.planCommit === slot.planCommit &&
     decision.planDigest === slot.planDigest && stamp(decision.issued_at) && Date.parse(decision.issued_at) <= Date.now() &&
     (!Object.hasOwn(decision, "candidate") || decision.candidate === slot.head));
-  git("merge-base", "--is-ancestor", slot.planCommit, slot.head);
+  const revision = decision.rebasedPlanCommit ?? slot.planCommit;
+  if (revision !== slot.planCommit) {
+    requireEvidence(oid(revision) && decision.candidate === slot.head && oid(decision.rebaseBase));
+    git("merge-base", "--is-ancestor", decision.rebaseBase, revision);
+    requireEvidence(git("rev-parse", revision + ":" + folder) === git("rev-parse", slot.planCommit + ":" + folder));
+  }
+  git("merge-base", "--is-ancestor", revision, slot.head);
   const files = sha => git("ls-tree", "-r", sha + ":" + folder).split("\n")
     .filter(line => !line.endsWith("\ttasks.md"));
   const tasks = sha => git("cat-file", "blob", sha + ":" + folder + "/tasks.md");
@@ -559,7 +573,8 @@ export function candidate(root, slot, git) {
   const normalized = text => text.replace(/^(\s*[-*+]\s+)\[[xX]\]/gm, "$1[ ]");
   requireEvidence(equal(files(slot.planCommit), files(slot.head)) &&
     normalized(source) === normalized(tasks(slot.planCommit)));
-  return { approved: true, head: slot.head, tasks: source };
+  return { approved: true, head: slot.head, tasks: source,
+    ...(revision !== slot.planCommit && { base: decision.rebaseBase }) };
 }
 
 export function lockObservation(root, m, wave, inspect = refinery) {
@@ -614,20 +629,21 @@ export function pages(fetch) {
 
 export function github(m, head, execute = run) {
   requireEvidence(member(m) && oid(head));
-  const [owner, name] = m.repository.split("/");
+  const repository = m.upstream_repository ?? m.repository;
+  const [owner, name] = repository.split("/");
   const branch = "change/" + m.change_id;
   const query = selection => {
     const source = 'query { repository(owner:' + JSON.stringify(owner) + ',name:' + JSON.stringify(name) +
       ') { nameWithOwner ' + selection + ' } }';
     const response = parseRecordJson(Buffer.from(execute("gh", ["api", "--hostname", "github.com", "graphql",
       "-f", "query=" + source])));
-    requireEvidence(!response.errors && response.data.repository.nameWithOwner.toLowerCase() === m.repository.toLowerCase());
+    requireEvidence(!response.errors && response.data.repository.nameWithOwner.toLowerCase() === repository.toLowerCase());
     return response.data.repository;
   };
   const page = cursor => "first:100,after:" + JSON.stringify(cursor);
   const meta = "totalCount pageInfo { hasNextPage endCursor }";
   const identity = "id number state merged mergedAt mergeCommit { oid } headRefName headRefOid " +
-    "headRepository { nameWithOwner } baseRefName isDraft mergeable mergeStateStatus reviewDecision";
+    "headRepository { nameWithOwner } baseRefName baseRefOid isDraft mergeable mergeStateStatus reviewDecision";
   const matches = pages(cursor => query("pullRequests(" + page(cursor) +
     ",states:[OPEN,CLOSED,MERGED],headRefName:" + JSON.stringify(branch) + ") { " + meta +
     " nodes { " + identity + " } }").pullRequests);
@@ -641,7 +657,7 @@ export function github(m, head, execute = run) {
     requireEvidence(Object.keys(pr).every(key => equal(pr[key], pullRequest[key])));
     return pullRequest;
   };
-  const snapshot = { state: pr.state, head, merged: pr.merged, draft: pr.isDraft,
+  const snapshot = { number: pr.number, base: pr.baseRefOid, state: pr.state, head, merged: pr.merged, draft: pr.isDraft,
     merge: pr.mergeStateStatus, mergeable: pr.mergeable, review: pr.reviewDecision };
   if (pr.state === "MERGED") {
     snapshot.commit = select("").mergeCommit?.oid;
@@ -671,4 +687,16 @@ export function github(m, head, execute = run) {
     select("");
   }
   return { complete: true, pr: snapshot };
+}
+
+export function remoteTip(repository, branch, execute = run) {
+  const [owner, name] = repository.split("/");
+  const query = "query { repository(owner:" + JSON.stringify(owner) + ",name:" + JSON.stringify(name) +
+    ") { nameWithOwner ref(qualifiedName:" + JSON.stringify("refs/heads/" + branch) + ") { target { oid } } } }";
+  const result = parseRecordJson(Buffer.from(execute("gh", ["api", "--hostname", "github.com", "graphql",
+    "-f", "query=" + query])));
+  const repo = result.data.repository;
+  requireEvidence(!result.errors && repo.nameWithOwner.toLowerCase() === repository.toLowerCase() &&
+    (repo.ref === null || oid(repo.ref.target.oid)));
+  return repo.ref === null ? null : repo.ref.target.oid;
 }

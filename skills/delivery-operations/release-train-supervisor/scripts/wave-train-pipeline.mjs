@@ -8,6 +8,8 @@ import { parseArgs } from "node:util";
 import { compilePipeline, requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, verifyPrivateDirectory, parseRecordJson, publishBytes, readBytes,
   readPrivateJson, sameNode } from "./record-io.mjs";
+import { verifyCloseout } from "./runner-integration.mjs";
+import { readCheckpoint } from "./runner-custody.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 import { validatedGrant, syncDirectory, verifiedRecordedSettlement, verifiedClaim } from "./wave-train-lifecycle.mjs";
 
@@ -66,6 +68,16 @@ function authority(before, after) {
 }
 
 function idle(root) {
+  need(!exists(path.join(root, "tick.lock")), "Conflict with active tick");
+  const waves = path.join(root, "waves");
+  if (exists(waves)) {
+    verifyPrivateDirectory(waves);
+    for (const name of readdirSync(waves).filter(name => name.endsWith(".json"))) {
+      const wave = readCheckpoint(root, "wave", name.slice(0, -5));
+      need(wave?.closeout?.terminal && exists(path.join(root, wave.wave_id + ".terminal.json")), "Unclosed wave");
+      verifyCloseout(root, wave, validatedGrant(readPrivateJson(path.join(root, "grant.json"), 65536)));
+    }
+  }
   need(!exists(path.join(root, "runner.lock")) && !exists(path.join(root, "watchdog.pending.json")),
     "Conflict with runner lease or pending launch");
   for (const name of readdirSync(root)) {
@@ -198,9 +210,6 @@ function starterFiles() {
   const pipeline = compilePipeline({ schema_version: 1, project, max_review_rounds: 2,
     cancel_gates_on_reject: true, max_concurrent_by_stage: Object.fromEntries(Object.keys(jobs).map(key => [key, 1])),
     stages: Object.entries(jobs).map(([name, steps]) => ({ name, steps })) });
-  const grant = validatedGrant({ schema_version: 1, project, grant_id: "replace-grant",
-    issued_at_ms: 1, expires_at_ms: 2, max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause",
-    auto_promote_loop_improvements: false });
   const host = `// Replace these bindings only after independent host qualification.
 function hold() {
   throw new Error("Unqualified runner host");
@@ -210,21 +219,18 @@ export default {
   vault: "REPLACE_ABSOLUTE_VAULT",
   wiki: "REPLACE_ABSOLUTE_WIKI_CLI",
   adapter: "REPLACE_QUALIFIED_ADAPTER",
-  grant: "REPLACE_REVIEWED_GRANT_DIGEST",
+  policy_required: false,
   pipelines: [],
   observe: hold,
-  inspect: hold,
-  empty: hold,
-  lane: hold,
-  workspace: hold,
-  candidate: hold,
-  diff: hold,
-  verifyCandidate: hold,
-  bind: hold,
-  action: hold,
-  reconcile: hold,
+  moveTick: hold,
+  prepareTick: hold,
+  captureTick: hold,
+  effect: hold,
 };
 `;
+  const grant = validatedGrant({ schema_version: 1, project, grant_id: "replace-grant",
+    issued_at_ms: 1, expires_at_ms: 2, max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause",
+    auto_promote_loop_improvements: false, host_sha256: hash(host), pipeline_sha256: hash(encode(pipeline)) });
   return { "pipeline.json": encode(pipeline).toString(), "grant.json": encode(grant).toString(), "runner-host.mjs": host };
 }
 
@@ -317,7 +323,7 @@ function scaffold(args) {
   }
   return { root, platform, files, preview_sha256,
     instructions: "Replace project, grant ID, expired times and bounds under separate authority. Qualify host paths, " +
-      "adapter and callbacks. Review the grant digest, bind it and independent pipeline approvals, then hash final host bytes. " +
+      "adapter and callbacks. Pin the final host and pipeline bytes in the grant, then review the validated grant digest. " +
       "Set PROJECT, VAULT, CONFIG_ROOT, STATE_ROOT, HOST_PIN and GRANT_PIN manually. Enrollment is a separate write.",
     commands: starterCommands(root) };
 }
