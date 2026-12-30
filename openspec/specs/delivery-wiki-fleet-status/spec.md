@@ -27,15 +27,36 @@ Fleet status SHALL emit schema_version 1, observed_at_ms, wikis with projects an
 
 #### Scenario: Available counts
 - **WHEN** lane and intake directories are readable
-- **THEN** report eligible Markdown counts for now, next, later, parked and contributed, including zero for known empty directories. Resolve bus state read-only from `VAULT_STATE` or the sibling `.vault-state-<sha256>` directory using the existing vault lock path rules, without calling `vaultState()` or publishing state. Attribute bus counts strictly to the project in `bus/target.json`: count incoming `.json` files. Staged `bus/inbox/pending` filenames are `<uuid>-<name>` with a 37-character UUID-hyphen prefix; strip that prefix to look up `bus/inbox/held/<name>.receipt`. Count staged pending messages with a matching receipt as held and those without one as pending. Ignore orphaned held receipts after a commit or reject drain, or emit an advisory diagnostic. A held-then-committed fixture asserts `held === 0`. If Supervisor notes are counted, report `$RECORDS_ROOT/inbox/` separately as `inbox.pending_notes`. Missing, conflicting, or foreign-host state yields null and a diagnostic.
+- **THEN** report eligible Markdown counts for now, next, later, parked and contributed, including zero for known empty directories. Resolve bus state read-only from `VAULT_STATE` or the sibling `.vault-state-<sha256>` directory using the existing vault lock path rules, without calling `vaultState()` or publishing state. Attribute bus counts strictly to the project in `bus/target.json`: count incoming `.json` files. Staged `bus/inbox/pending` filenames are `<uuid>-<name>` with a 37-character UUID-hyphen prefix; strip that prefix to look up `bus/inbox/held/<name>.receipt`. Count staged pending messages with a matching receipt as held and those without one as pending. Ignore orphaned held receipts after a commit or reject drain, or emit an advisory diagnostic. A held-then-committed fixture asserts `held === 0`. If Supervisor notes are counted, report `$RECORDS_ROOT/inbox/` separately as `inbox.pending_notes`. Conflicting or foreign-host state yields null and a diagnostic.
+
+#### Scenario: Clean optional absence
+- **WHEN** a records root that passes the platform checks below lacks both `portfolio-<project>-budget.json` and `inbox/`, a real readable `briefs/` lacks any of the five active lanes, and the bus is unconfigured
+- **THEN** report `budget: null`, `inbox.pending_notes: 0`, zero for each absent lane and null incoming, pending and held counts. Each absence independently contributes no diagnostic. Pin the complete schema 1 snapshot with empty diagnostics when all remaining evidence is healthy.
+
+#### Scenario: Platform-specific records custody
+- **WHEN** fleet status observes records on either platform
+- **THEN** Check the records root and each present entry in process for readability, expected type (real directory or regular file), stable `realpath` and filesystem identity. Reject symlinks, junctions, reparse points and wrong types at the entry or anywhere in its ancestry. On POSIX (`process.platform !== "win32"`), additionally require `uid === process.geteuid()` and `(mode & 0o077) === 0` on the records root and each present records entry.
+- **AND** On Windows (`process.platform === "win32"`), private-record writers in `record-io.mjs` enforce NTFS ACL privacy. Fleet status performs the structural and readability checks without calling `verifyWindowsAcl` or spawning any subprocess. A healthy vault receives no diagnostic for the absence of an ACL probe.
+
+#### Scenario: Platform failures
+- **WHEN** a records root or entry fails a required platform check
+- **THEN** treat the affected evidence as unavailable. Cover POSIX denied reads, owner mismatch and unsafe permissions even under elevated test users. Pair a healthy Windows fixture with unreadable, wrong-type, junction and other reparse-point fixtures. Assert scoped diagnostics for failures and trap subprocess calls on both platforms.
+
+#### Scenario: Unconfigured bus
+- **WHEN** the sibling locator is cleanly absent without conflicting state, or valid local state lacks the bus directory or its target file
+- **THEN** treat the bus as unconfigured without creating state or emitting a bus diagnostic. Preserve independently observed notes.
+
+#### Scenario: Unsafe bus state
+- **WHEN** an existing locator or state has a missing or inconsistent required pin, a redirected path, foreign host, corrupt record or invalid target project
+- **THEN** return null bus counts with a structured diagnostic even if the target is missing. A configured target still requires readable intake directories.
 
 #### Scenario: Unavailable evidence
-- **WHEN** a records root, directory, JSON record or dependent evidence is unreadable, invalid or otherwise unavailable
-- **THEN** report the affected value as null with a structured reason, never fabricate zero, and retain independently available observations.
+- **WHEN** a required parent is missing, the applicable POSIX or Windows records checks fail, or an observed entry is linked, redirected through a junction or reparse point, unreadable, of the wrong type, oversized, malformed, mismatched or otherwise invalid
+- **THEN** report the affected value as null with a structured reason, never fabricate zero, and retain independently available observations. Do not expose private paths or record contents. Missing or unsafe records roots invalidate train, budget and notes. Missing or unsafe briefs parents invalidate lane counts.
 
 #### Scenario: Train and budget output
 - **WHEN** evidence is available
-- **THEN** report train state, paused, wave, max_waves, waves_remaining, deadline_ms and reason. `train.wave` is the ordinal of the open claim if present, otherwise the number of consumed claims (zero before any claim); ambiguous or invalid claims yield null and a diagnostic. Report budget paused, signals, and daily_usd and weekly_usd as `{ used, cap }` in USD. A valid ledger with no configured limit uses `cap: null` within `{ used, cap }` to mean uncapped without an unavailable-evidence diagnostic. A missing or invalid budget ledger yields `budget: null` and a diagnostic, never fabricated zero defaults. Cover both cases and pin the complete JSON schema in a golden fixture; report other unavailable fields or objects as null with diagnostics.
+- **THEN** report train state, paused, wave, max_waves, waves_remaining, deadline_ms and reason. `train.wave` is the ordinal of the open claim if present, otherwise the number of consumed claims (zero before any claim); ambiguous or invalid claims yield null and a diagnostic. Report budget paused, signals, and daily_usd and weekly_usd as `{ used, cap }` in USD. A valid ledger with no configured limit uses `cap: null` within `{ used, cap }` to mean uncapped without an unavailable-evidence diagnostic. An absent budget ledger under verified records yields silent `budget: null`. A present invalid ledger yields `budget: null` with a diagnostic. Never fabricate zero usage. Cover all three cases and pin the complete JSON schema in a golden fixture; report other unavailable fields or objects as null with diagnostics.
 
 ### Requirement: Private records binding
 Project bindings SHALL accept an optional absolute `records_root` and platform-specific `records_root_win32`, `records_root_linux`, and `records_root_darwin` in private _meta/local.md with portable POSIX and Win32 path validation and reject control characters and backticks.
@@ -61,7 +82,15 @@ The snapshot SHALL derive bounds from the existing grant, validated extension hi
 
 #### Scenario: No grant
 - **WHEN** no grant exists and there are no active wave artifacts
-- **THEN** report idle; an active `waves/wave-*/` directory with `handover.md` or `state.json` but no `grant.json`, or a malformed grant, yields unverified with a diagnostic.
+- **THEN** report idle with reason `no-grant` in the absence of a lock.
+
+#### Scenario: Interactive handover without a grant
+- **WHEN** `grant.json` is absent and the only active evidence is readable regular `waves/wave-*/handover.md` from interactive work or rotation
+- **THEN** Report `unverified` with `train.reason: "handover-without-grant"`, null wave and bounds, and the diagnostic `{ vault, project, field: "train", reason: "handover-without-grant" }`. The rotation companions `rotation-prompt.md` and the rotation ledger (for example `rotation.json`) under `waves/<wave>/` do not count as active runner evidence or change the reason to `invalid-evidence`. Assert the train fields and exact diagnostic in fixtures for `handover.md` alone and alongside both companions. Infer no runner authority.
+
+#### Scenario: Invalid evidence takes priority
+- **WHEN** a grant is unreadable, corrupt or mismatched, or a handover without a grant accompanies wave state, claim, settlement, extension or conflicting lock evidence
+- **THEN** report `unverified` with reason `invalid-evidence`, null wave and bounds and a diagnostic for the failure, even when a handover exists. Retain independent pause observations.
 
 #### Scenario: Pause is separate
 - **WHEN** wave-train.pause or the grant pause file exists
