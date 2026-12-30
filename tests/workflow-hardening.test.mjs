@@ -285,6 +285,7 @@ test("the native workflow schedules the full test inventory on each OS", async (
     const entries = table.filter(entry => entry.os === os);
     assert.equal(entries.length, count, os);
     const shards = partitionTestFiles(files, count, platform);
+    assert.deepEqual(partitionTestFiles(files.toReversed(), count, platform), shards, os);
     assert.deepEqual(entries.flatMap(({ shard, total_shards }) => {
       assert.equal(total_shards, count);
       assert.ok(shards[shard - 1]);

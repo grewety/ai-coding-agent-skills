@@ -361,6 +361,93 @@ test("the two-shard Blacksmith macOS layout covers the full inventory and keeps 
   ], 1.005, 125_000);
 });
 
+const measuredRun = calibration.blacksmithRun52749950330;
+
+const windowsComparison = {
+  originalHash: "3d67854c0a9e8adbed007c6636cff0595bbdf00ac5dc08dbaf6250524e38c73b",
+  runner: "blacksmith-4vcpu-windows-2025",
+  wallSeconds: [390, 265, 1018, 601, 364, 417, 469, 353, 431, 327, 244, 252],
+  before: [449_604, 424_871, 1_061_439, 570_484, 365_514, 391_350, 440_568, 373_766, 404_866, 407_231, 381_738, 344_851],
+  after: [449_604, 424_871, 976_825, 570_484, 367_427, 391_350, 440_568, 402_955, 404_866, 439_263, 381_738, 366_331],
+  peaks: [1_061_439, 976_825],
+  moves: [
+    ["agent-setup.test.mjs", 3, 12],
+    ["agy-implementer.test.mjs", 3, 12],
+    ["bounded-worker.test.mjs", 3, 12],
+    ["evidence-retention.test.mjs", 3, 5],
+    ["implementer-observations.test.mjs", 3, 12],
+    ["intent-driven-adr.test.mjs", 3, 10],
+    ["native-test-scheduling.test.mjs", 3, 12],
+    ["openspec-metadata.test.mjs", 10, 12],
+    ["pr-watch.test.mjs", 3, 12],
+    ["protected-finish.test.mjs", 3, 8],
+    ["run-readonly-review.test.mjs", 8, 3],
+  ],
+};
+
+const macosComparison = {
+  originalHash: "a90375b33959d9135f5971788cb25cbb6c5c743c524bb179d6664eceb141d11e",
+  runner: "blacksmith-6vcpu-macos-latest",
+  wallSeconds: [359, 265],
+  before: [749_237, 671_398],
+  after: [741_384, 679_251],
+  peaks: [749_237, 741_384],
+  moves: [
+    ["ci-supply-chain.test.mjs", 1, 2],
+    ["delivery-status.test.mjs", 1, 2],
+    ["external-verification.test.mjs", 2, 1],
+    ["generator-safety.test.mjs", 2, 1],
+    ["herdr-lifecycle-watch.test.mjs", 2, 1],
+    ["herdr-selection.test.mjs", 2, 1],
+    ["implementer-observations.test.mjs", 2, 1],
+    ["implementer-sandbox.test.mjs", 2, 1],
+    ["openspec-naming.test.mjs", 2, 1],
+    ["openspec-policy.test.mjs", 2, 1],
+    ["pr-watch-snapshot.test.mjs", 1, 2],
+    ["publishing.test.mjs", 1, 2],
+    ["record-io-containment.test.mjs", 1, 2],
+    ["release-notes.test.mjs", 1, 2],
+    ["skills.test.mjs", 1, 2],
+    ["worker-handoff.test.mjs", 1, 2],
+  ],
+};
+
+test("Blacksmith placement uses complete measured spans and improves both original layouts", () => {
+  equal(measuredRun.run, "52749950330");
+  for (const [platform, total, digest] of [
+    ["win32", 12, "ebc1f0e909cf109348c2f31365889e9cad4be940483ccfaf6b4976b9a219bcb2"],
+    ["darwin", 2, "fea3bf6dfdbcff9143827e13aa7d10aa4bebb9d4aae328f460a3b4e991f3be19"],
+  ]) {
+    const { shards: original, spansMs } = measuredRun[`${platform}/${total}`];
+    deepEqual(Object.keys(spansMs).sort(), inventory);
+    deepEqual(original.flat().sort(), inventory);
+    equal(createHash("sha256").update(JSON.stringify(spansMs, inventory)).digest("hex"), digest);
+    const shards = shardsFor(total, platform);
+    assertInventory(shards, total, platform);
+    const loads = groups => groups.map(files => sum(files.map(file => spansMs[file])));
+    const before = loads(original);
+    const after = loads(shards);
+    const expected = platform === "win32" ? windowsComparison : macosComparison;
+    equal(createHash("sha256").update(JSON.stringify(original)).digest("hex"), expected.originalHash);
+    equal(measuredRun[`${platform}/${total}`].runner, expected.runner);
+    deepEqual(measuredRun[`${platform}/${total}`].wallSeconds, expected.wallSeconds);
+    deepEqual(before, expected.before);
+    deepEqual(after, expected.after);
+    deepEqual([max(before), max(after)], expected.peaks);
+    const moves = inventory.map(file => [file, shardIndex(original, file) + 1, shardIndex(shards, file) + 1])
+      .filter(([, from, to]) => from !== to);
+    deepEqual(moves, expected.moves);
+    if (platform === "win32") {
+      const companions = shards[shardIndex(shards, documentation)].filter(file => file !== documentation);
+      ok(companions.length < 12);
+      ok(sum(companions.map(file => spansMs[file])) < 249_629);
+      ok(after[2] < 1_061_439 && max(after) <= max(before));
+    } else {
+      ok(Math.abs(after[0] - after[1]) < 77_839);
+    }
+  }
+});
+
 test("twelve Blacksmith Windows shards separate split suites and bound projected work", () => {
   const shards = shardsFor(12, "win32");
   equal(inventory.length, 84);
@@ -614,14 +701,12 @@ test("win32/6 uses split weights and replay spans for the live inventory", () =>
     "8a0c1e51692a8f82467e6dbf644c23190462cecb23231c98abb30110ba214b4c");
 });
 
-// Reapportioned Supervisor spans change both macOS layouts, hosted Windows
-// and live win32/6. Windows/12 uses the observed file spans directly. The
-// pinned win32/6 inventory predates these fixtures and retains its fingerprint.
+// Pin current ordered assignments. The win32/6, win32/8 and darwin/4 hashes are unchanged.
 for (const [platform, total, expected] of [
   ["win32", 6, "ae1d374b4f106674adca00fedbf39e6b0f77183edc2ebc915f58b7c13f2ad13f"],
-  ["win32", 12, "3d67854c0a9e8adbed007c6636cff0595bbdf00ac5dc08dbaf6250524e38c73b"],
+  ["win32", 12, "ae86bd226caf88c937e3c92ff719b69a0da0bd264a6e1e3b8a4c27614c68a6d4"],
   ["win32", 8, "7df70906b91227a9bdbc51f218af54d2a7b84b9e9f874ff3afb79151403c2cac"],
-  ["darwin", 2, "a90375b33959d9135f5971788cb25cbb6c5c743c524bb179d6664eceb141d11e"],
+  ["darwin", 2, "a08a8e3279424181f9fbbfaa60e3289cd0ca4ea62a71c9841a7f9dba72c09715"],
   ["darwin", 4, "bb77fe6a9ce8412f28d6add08cacd9c0da627408a5a05c3fe7b19c9d121f03b3"],
 ]) {
   test(`${platform}/${total} preserves its ordered shard assignments`, () => {
@@ -904,10 +989,52 @@ test("the partitioner reads each getter-backed Blacksmith Windows weight index o
   deepEqual(actual, expected);
 });
 
+const macosCeilings = [[255_000, 125_000], ...Array(4).fill([270_000, 135_000]), [277_300, 139_000]];
+
+function macosReplays(shards) {
+  return [
+    ["Medians", shardLoads(shards, estimatedDuration("darwin", 2))],
+    ...replayLoads(shards, blacksmithMacosRuns, blacksmithMacos.spansMs),
+  ];
+}
+
+test("all macOS companion moves and swaps leave no further legal gap reduction", () => {
+  const { shards: original, spansMs } = measuredRun["darwin/2"];
+  const anchors = new Set([
+    ...splitFiles.filter(file => file !== testFile("delivery-operations-supervisor-runner-boundary")),
+    ...lineage, ...directReview, operations, protectedFinish, lowTouch,
+  ]);
+  const shards = shardsFor(2, "darwin");
+  for (const file of anchors) equal(shardIndex(shards, file), shardIndex(original, file), file);
+  const gap = groups => Math.abs(groups.reduce((diff, files) => sum(files.map(file => spansMs[file])) - diff, 0));
+  const improving = groups => {
+    const current = gap(groups);
+    const choices = groups.map(files => [null, ...files.filter(file => !anchors.has(file))]);
+    let count = 0;
+    for (const left of choices[0]) {
+      for (const right of choices[1]) {
+        const candidate = [
+          [...groups[0].filter(file => file !== left), right].filter(Boolean),
+          [...groups[1].filter(file => file !== right), left].filter(Boolean),
+        ];
+        if (gap(candidate) >= current) continue;
+        const runs = macosReplays(candidate);
+        const sums = runs[0][1].map(load => load.sum);
+        if (max(sums) > 1.005 * Math.min(...sums)) continue;
+        if (runs.every(([, loads], i) => loads.every(load =>
+          load.sum <= macosCeilings[i][0] && load.peak <= macosCeilings[i][1]))) count++;
+      }
+    }
+    return count;
+  };
+  deepEqual([gap(original), gap(shards)], [77_839, 62_133]);
+  deepEqual([improving(original), improving(shards)], [37, 0]);
+});
+
 test("both Blacksmith macOS shards stay within the median and five historical replay ceilings", () => {
   const shards = shardsFor(2, "darwin");
   // Each pair records summed work and two-lane peak in milliseconds.
-  const expected = [
+  const original = [
     [[246_600, 123_300], [246_600, 123_300]],
     [[257_024, 128_521], [265_388, 132_708]],
     [[224_188, 112_099], [227_685, 113_861]],
@@ -915,15 +1042,21 @@ test("both Blacksmith macOS shards stay within the median and five historical re
     [[241_261, 120_644], [229_476, 114_759]],
     [[277_238, 138_634], [277_237, 138_623]],
   ];
-  // Run 48723594760 totals 554,475 ms, so one shard needs at least 277,238 ms.
-  const ceilings = [[255_000, 125_000], ...Array(4).fill([270_000, 135_000]), [277_300, 139_000]];
-  const runs = [
-    ["Medians", shardLoads(shards, estimatedDuration("darwin", 2))],
-    ...replayLoads(shards, blacksmithMacosRuns, blacksmithMacos.spansMs),
+  const expected = [
+    [[246_500, 123_300], [246_700, 123_400]],
+    [[256_855, 128_431], [265_557, 132_791]],
+    [[224_549, 112_286], [227_324, 113_680]],
+    [[238_047, 119_026], [236_574, 118_291]],
+    [[241_217, 120_609], [229_520, 114_765]],
+    [[277_182, 138_606], [277_293, 138_654]],
   ];
+  const baseline = macosReplays(measuredRun["darwin/2"].shards);
+  deepEqual(baseline.map(([, loads]) => loads.map(({ sum, peak }) => [sum, peak])), original);
+  // Run 48723594760 totals 554,475 ms, so one shard needs at least 277,238 ms.
+  const runs = macosReplays(shards);
   for (const [index, [run, loads]] of runs.entries()) {
     const results = loads.map(({ sum, peak }) => [sum, peak]);
-    const [sumCeiling, peakCeiling] = ceilings[index];
+    const [sumCeiling, peakCeiling] = macosCeilings[index];
     for (const [shard, [sum, peak]] of results.entries()) {
       ok(sum <= sumCeiling && peak <= peakCeiling, `${run} shard ${shard + 1}: ${sum} ms sum, ${peak} ms peak`);
     }
