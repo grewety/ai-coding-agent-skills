@@ -649,6 +649,39 @@ test("Windows job drains the whole native workload and reports its leader exit",
   assert.equal(record(path.join(root, "empty.json")).pid, outcome.pid);
 });
 
+test("Windows job monitor survives wrapper exit and preserves literal arguments", {
+  skip: process.platform !== "win32" && "Windows Job Object",
+}, async t => {
+  const root = scratch(t);
+  const args = ["two words", 'embedded"quote', "trailing\\", "& echo unsafe", "$env:PATH", ""];
+  const body = `
+    const fs = require("node:fs");
+    fs.writeFileSync("args.json", JSON.stringify(process.argv.slice(1)));
+    setInterval(() => { if (fs.existsSync("finish")) process.exit(17); }, 50);
+    setTimeout(() => process.exit(99), 30000);
+  `;
+  const wrapper = `
+    import fs from "node:fs";
+    import { nativeWorkload } from ${JSON.stringify(new URL("runner-wrapper.mjs", scripts).href)};
+    const command = { cwd: process.cwd(), argv: [process.execPath, "-e", ${JSON.stringify(body)}, ...${JSON.stringify(args)}] };
+    setInterval(() => { if (fs.existsSync("args.json")) process.exit(23); }, 50);
+    await nativeWorkload(process.cwd(), command, async () => {});
+    process.exit(1);
+  `;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", wrapper],
+    { cwd: root, detached: true, windowsHide: true, stdio: "ignore", timeout: 45000 });
+  assert.equal(child.status, 23);
+  const proof = path.join(root, "empty.json");
+  assert.equal(record(proof), null);
+  save(path.join(root, "finish"), {});
+  await until(() => fs.existsSync(proof));
+  const evidence = record(proof);
+  assert.equal(evidence.pid, record(path.join(root, "containment.json")).pid);
+  assert.equal(evidence.code, 17);
+  assert.equal(evidence.stopped, false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "args.json"))), args);
+});
+
 test("parallel claimed wrappers waiting behind a portfolio lock do not expire at 15 seconds", async t => {
   const root = scratch(t);
   const guard = await acquireTick(root, "portfolio");

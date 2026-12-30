@@ -334,12 +334,31 @@ export async function containment(host, root, platform = process.platform) {
   return null;
 }
 
+// Windows PowerShell can exit before executing -Command with DETACHED_PROCESS.
+// Detach a Node parent instead so its hidden PowerShell child survives wrapper
+// exit. Report the actual Job Object owner's PID before accepting ready.json.
+function monitorJob() {
+  check(windows && process.send && process.argv.length === 3);
+  const child = spawn(shell(), windowsArgs(), {
+    cwd: inspectRoot(process.cwd()), windowsHide: true, stdio: "ignore",
+    env: { ...process.env, TICK_PROBE: "", PSModulePath: path.join(path.dirname(shell()), "Modules") },
+  });
+  child.once("spawn", () => process.send(child.pid, error => {
+    if (error) process.exitCode = 1;
+    if (process.connected) process.disconnect();
+  }));
+  child.once("error", () => { process.exitCode = 1; });
+  child.once("exit", code => { if (code !== 0) process.exitCode = 1; });
+}
+
 export async function nativeWorkload(directory, command, authorize) {
   inspectRoot(directory);
-  const options = { stdio: "ignore", cwd: directory, detached: true, windowsHide: true };
-  const child = windows ? spawn(shell(), windowsArgs(), { ...options, env: {
-    ...process.env, TICK_PROBE: "", PSModulePath: path.join(path.dirname(shell()), "Modules"),
-  } }) : spawn(python(), ["-I", "-c", supervise, directory], options);
+  const options = { cwd: directory, detached: true, windowsHide: true };
+  const child = windows ? spawn(process.execPath, [script, "--monitor-job"],
+    { ...options, stdio: ["ignore", "ignore", "ignore", "ipc"] }) :
+    spawn(python(), ["-I", "-c", supervise, directory], { ...options, stdio: "ignore" });
+  let monitorPid = windows ? null : child.pid;
+  if (windows) child.once("message", pid => { monitorPid = pid; });
   let ended = false;
   const done = new Promise(resolve => {
     child.once("error", () => resolve(false));
@@ -347,29 +366,29 @@ export async function nativeWorkload(directory, command, authorize) {
   });
   done.then(() => { ended = true; });
   const until = mono() + (windows ? 20000 : 10000);
-  while (!record(path.join(directory, "ready.json"))) {
+  while (!monitorPid || !record(path.join(directory, "ready.json"))) {
     check(!ended && mono() < until);
     await wait(50);
   }
-  check(record(path.join(directory, "ready.json")).pid === child.pid);
-  const identity = processIdentity(child.pid);
-  check(identity && identity.group === child.pid);
+  check(record(path.join(directory, "ready.json")).pid === monitorPid);
+  const identity = processIdentity(monitorPid);
+  check(identity && identity.group === monitorPid);
   save(path.join(directory, "containment.json"), { kind: windows ? "job" : "subreaper", ...identity });
   try {
     await authorize();
-    check(processIdentity(child.pid)?.start === identity.start);
+    check(processIdentity(monitorPid)?.start === identity.start);
   } catch {
     const stop = path.join(directory, "stop.json");
     if (!record(stop)) save(stop, { requested: true });
     check(await done);
     const aborted = record(path.join(directory, "empty.json"));
-    check(aborted.pid === child.pid && aborted.started === false && aborted.stopped);
+    check(aborted.pid === monitorPid && aborted.started === false && aborted.stopped);
     return aborted;
   }
   save(path.join(directory, "go.json"), windows ? { ...command, line: command.argv.map(quoteWindows).join(" ") } : command);
   check(await done);
   const evidence = record(path.join(directory, "empty.json"));
-  check(evidence.pid === child.pid && Number.isInteger(evidence.code));
+  check(evidence.pid === monitorPid && Number.isInteger(evidence.code));
   return evidence;
 }
 
@@ -459,5 +478,6 @@ async function wrapper(root, key, launch, pin, state) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === script) {
-  wrapper(...process.argv.slice(2)).catch(() => { process.exitCode = 1; });
+  if (process.argv[2] === "--monitor-job") monitorJob();
+  else wrapper(...process.argv.slice(2)).catch(() => { process.exitCode = 1; });
 }
