@@ -77,7 +77,7 @@ Run `commands.host` on the reviewed module. Compare its SHA-256 with the indepen
 
 ## 4. Check the runner in the timer environment
 
-Run timer doctor before loading a host. It checks PATH, GitHub authentication, SSH agent identities and private native storage. Stop on failure. For an enrolled member, set `$CHANGE_ID` to its frozen ID and run `node wave-train-runner.mjs explain-slot "$CHANGE_ID" --records-root "$RECORDS_ROOT"`. Append `--json` for the same evidence. Legacy installations show only the status summary.
+Run timer doctor before loading a host. It checks PATH, GitHub authentication, private native storage and Git credentials. Git needs either an SSH agent identity or a configured HTTPS credential helper for GitHub. Stop on failure. For an enrolled member, set `$CHANGE_ID` to its frozen ID and run `node wave-train-runner.mjs explain-slot "$CHANGE_ID" --records-root "$RECORDS_ROOT"`. Append `--json` for the same evidence. Legacy installations show only the status summary.
 
 Dry-run loads the pinned host with your privileges. Inspect its code first. Use the same account, working directory, absolute tools, configuration root, credentials and minimal PATH as the timer. Set `$WIKI` to the absolute installed wiki-delivery-sync `scripts/wiki.mjs` path.
 
@@ -89,7 +89,7 @@ node wave-train.mjs --preflight --project "$PROJECT" --root "$VAULT" --records-r
 node "$WIKI" doctor --root "$VAULT" --json
 ```
 
-Check the project, resolved root, warnings, stage and pending effects. Require all preflight and doctor checks to pass. In standalone mode independently approve the returned `pipeline_sha256` before adding it to the host's `pipelines` array. Re-review and rehash the final host, update `$HOST_PIN` and repeat the checks. With global policy use the packaged pipeline `explain` and separate `approve` procedure in `references/wave-train.md`. Keep required-policy legacy pins empty and resolve migration conflicts first. Never auto-approve a preview hash.
+Check the project, resolved root, warnings, stage and pending effects. Require preflight to pass and doctor to report `ready: true`. In standalone mode independently approve the returned `pipeline_sha256` before adding it to the host's `pipelines` array. Re-review and rehash the final host, update `$HOST_PIN` and repeat the checks. With global policy use the packaged pipeline `explain` and separate `approve` procedure in `references/wave-train.md`. Keep required-policy legacy pins empty and resolve migration conflicts first. Never auto-approve a preview hash.
 
 ## 5. Enroll and verify one pass before scheduling
 

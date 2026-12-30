@@ -99,16 +99,27 @@ export function nativeMount(file, table) {
     mounts.every(({ right }) => !/^(?:9p|drvfs|ntfs3?|fuseblk) |drvfs/i.test(right));
 }
 
-function powerShell() {
-  requireEvidence(canonical(process.env.SystemRoot));
-  return path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+const driveFormats = new Map();
+
+function powerShell(command, execute = run) {
+  const root = process.env.SystemRoot;
+  requireEvidence(typeof root === "string" && /^[A-Za-z]:\\[^:]+$/.test(root) && path.win32.resolve(root) === root);
+  const tool = path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  return execute(tool, ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", command], {
+    PSModulePath: path.win32.join(path.win32.dirname(tool), "Modules"),
+  });
 }
 
 function mount(file) {
   if (process.platform === "linux") return nativeMount(file, fs.readFileSync("/proc/self/mountinfo", "utf8"));
   if (process.platform === "win32") {
-    return run(powerShell(), ["-NoProfile", "-NonInteractive", "-Command",
-      "[IO.DriveInfo]::new('" + file.slice(0, 3) + "').DriveFormat"]).trim() === "NTFS";
+    const drive = path.parse(file).root.toUpperCase();
+    requireEvidence(/^[A-Z]:\\$/.test(drive));
+    if (!driveFormats.has(drive)) {
+      const format = powerShell("[IO.DriveInfo]::new('" + drive + "').DriveFormat").trim();
+      driveFormats.set(drive, format);
+    }
+    return driveFormats.get(drive) === "NTFS";
   }
   return process.platform === "darwin";
 }
@@ -222,13 +233,17 @@ export function writeCheckpoint(root, value, probes = {}) {
   }
 }
 
-function run(tool, args, cwd) {
+function run(tool, args, probe) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:GIT_|GH_DEBUG$|NODE_OPTIONS$|NODE_PATH$)/i.test(k)));
-  if (tool === "git") {
+  if (probe?.PSModulePath) {
+    for (const key of Object.keys(env)) if (/^PSModulePath$/i.test(key)) delete env[key];
+    env.PSModulePath = probe.PSModulePath;
+  }
+  if (probe?.isolatedGit) {
     env.GIT_CONFIG_NOSYSTEM = "1";
     env.GIT_CONFIG_GLOBAL = process.platform === "win32" ? "NUL" : os.devNull;
   }
-  const result = spawnSync(tool, args, { cwd, windowsHide: true, timeout: 8000, maxBuffer: maximum,
+  const result = spawnSync(tool, args, { windowsHide: true, timeout: probe?.PSModulePath ? 15_000 : 8000, maxBuffer: maximum,
     stdio: ["ignore", "pipe", "pipe"], env: { ...env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0",
       GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "", GH_PROMPT_DISABLED: "1",
       GH_NO_UPDATE_NOTIFIER: "1", GH_NO_EXTENSION_UPDATE_NOTIFIER: "1", SSH_ASKPASS_REQUIRE: "never" } });
@@ -249,17 +264,22 @@ export function doctor(root, execute = run, storage = inspectRoot, mounted = mou
     return true;
   });
   checks.ssh_agent = attempt(() => execute("ssh-add", ["-l"]).trim());
+  // Inspect configuration only. Never invoke a credential helper or print its value.
+  checks.https_credentials = checks.gh_auth && attempt(() =>
+    execute("git", ["config", "--get-urlmatch", "credential.helper", "https://github.com"]).trim());
+  checks.git_credentials = Boolean(checks.ssh_agent || checks.https_credentials);
   checks.native_mount = attempt(() => canonical(root) && mounted(root));
   checks.private_custody = checks.native_mount && attempt(() => storage(root) === root);
-  return { ready: Object.values(checks).every(Boolean), checks };
+  const ready = checks.node && checks.git && checks.gh_auth && checks.git_credentials && checks.private_custody;
+  return { ready, checks };
 }
 
-export function ownerObservation(slot, execute = run) {
+export function ownerObservation(slot, execute = run, platform = process.platform) {
   validateSlot(slot);
   if (slot.state === "new") return "none";
   if (slot.host_id !== os.hostname() || slot.state === "launching") return "unknown";
   let boot, token;
-  if (process.platform === "linux") {
+  if (platform === "linux") {
     boot = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
     try {
       const stat = fs.readFileSync("/proc/" + slot.pid + "/stat", "utf8");
@@ -269,20 +289,85 @@ export function ownerObservation(slot, execute = run) {
     } catch (error) {
       if (error.code !== "ENOENT" || !info("/proc/self/stat")) throw error;
     }
-  } else if (process.platform === "darwin") {
+  } else if (platform === "darwin") {
     boot = execute("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"]).trim();
-    const rows = execute("/bin/ps", ["-axo", "pid=,lstart="]).trim().split("\n");
+    const rows = execute("/bin/ps", ["-axo", "pid=,state=,lstart="]).trim().split("\n");
     requireEvidence(rows.some(row => row.trim().startsWith(process.pid + " ")));
-    token = rows.map(row => row.trim()).find(row => row.startsWith(slot.pid + " "))?.replace(/^\d+\s+/, "");
-  } else if (process.platform === "win32") {
-    const values = execute(powerShell(), ["-NoProfile", "-NonInteractive", "-Command",
+    const row = rows.map(line => line.trim()).find(line => line.startsWith(slot.pid + " "));
+    if (row) {
+      const match = /^\d+\s+(\S+)\s+(.+)$/.exec(row);
+      requireEvidence(match && !/^[ZX]/.test(match[1]));
+      token = match[2];
+    }
+  } else if (platform === "win32") {
+    const values = powerShell(
       "$ErrorActionPreference='Stop'; (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks; " +
-      "$p=Get-CimInstance Win32_Process -Filter 'ProcessId=" + slot.pid + "'; if ($p) {$p.CreationDate.ToUniversalTime().Ticks}"]);
+      "$p=Get-CimInstance Win32_Process -Filter 'ProcessId=" + slot.pid + "'; if ($p) {$p.CreationDate.ToUniversalTime().Ticks}", execute);
     [boot, token] = values.trim().split(/\r?\n/);
   }
   if (boot !== slot.boot_id) return "unknown";
   if (token === slot.start_token) return "live";
   return slot.state === "exited" ? "exited" : "unknown";
+}
+
+export function safePath(file) {
+  return typeof file === "string" && !/[\\:\x00-\x1f*?\[\]]/.test(file) &&
+    file.split("/").every(part => part && part !== "." && part !== ".." && part.trim() === part);
+}
+
+export function scopes(paths) {
+  requireEvidence(Array.isArray(paths) && paths.length);
+  return paths.map(entry => {
+    const file = entry.replace(/\/$/, "");
+    requireEvidence(safePath(file));
+    return file;
+  });
+}
+
+// Wiki scalar grammar, including doubled apostrophes and JSON string escapes.
+function scalar(text) {
+  if (text.startsWith('"')) {
+    requireEvidence(text.endsWith('"'));
+    return JSON.parse(text);
+  }
+  if (text.startsWith("'")) {
+    requireEvidence(/^'(?:[^']|'')*'$/.test(text));
+    return text.slice(1, -1).replaceAll("''", "'");
+  }
+  requireEvidence(text && !/^[!&*|>%@~\x60#]|^[-?](?:\s|$)|:(?:\s|$)|[\[\]{}]/.test(text));
+  return text;
+}
+
+function yamlValue(text, block = false) {
+  const flow = !block && text.startsWith("[");
+  const items = [];
+  let start = flow ? 1 : 0;
+  let quote;
+  let plain = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (quote === '"' && ch === "\\") i++;
+      else if (ch === "'" && quote === "'" && text[i + 1] === "'") i++;
+      else if (ch === quote) quote = undefined;
+    } else if ((ch === "'" || ch === '"') && !plain) {
+      quote = ch;
+    } else if (ch === "#" && /\s/.test(text[i - 1])) {
+      requireEvidence(!flow);
+      return scalar(text.slice(start, i).trim());
+    } else if (flow && (ch === "," || ch === "]")) {
+      const item = text.slice(start, i).trim();
+      if (item || items.length || ch === ",") items.push(scalar(item));
+      if (ch === "]") {
+        requireEvidence(/^(?:\s+#.*|\s*)$/.test(text.slice(i + 1)));
+        return items;
+      }
+      start = i + 1;
+      plain = false;
+    } else if (!/\s/.test(ch)) plain = true;
+  }
+  requireEvidence(!flow && !quote);
+  return scalar(text);
 }
 
 export function readBrief(file) {
@@ -291,30 +376,64 @@ export function readBrief(file) {
   const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source)?.[1];
   requireEvidence(header);
   const values = Object.create(null);
+  let list;
   for (const line of header.split(/\r?\n/)) {
-    const match = /^([a-z][\w-]*):[ \t]*(.*)$/.exec(line);
+    if (/^\s*(?:#.*)?$/.test(line)) continue;
+    const item = /^( +)-\s+(.+)$/.exec(line);
+    if (item) {
+      requireEvidence(list && (!list.indent || list.indent === item[1]));
+      list.indent = item[1];
+      list.items.push(yamlValue(item[2].trim(), true));
+      continue;
+    }
+    const match = /^([a-z][\w-]*):(?:[ \t]+(.*))?$/.exec(line);
     requireEvidence(match && !Object.hasOwn(values, match[1]));
-    const scalar = match[2].trim();
-    values[match[1]] = scalar.startsWith('"') ? JSON.parse(scalar) : scalar;
+    const value = match[2]?.trim();
+    list = !value || value.startsWith("#") ? { items: [] } : undefined;
+    values[match[1]] = list ? list.items : yamlValue(value);
   }
-  return { ...values, scope_paths: values.scope_paths.split(",").map(s => s.trim()) };
+  const paths = values.scope_paths;
+  return { ...values, scope_paths: scopes(typeof paths === "string" ? paths.split(",").map(s => s.trim()) : paths) };
+}
+
+function samePath(a, b) {
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function gitExecutable(root) {
+  const name = process.platform === "win32" ? "git.exe" : "git";
+  for (const dir of process.env.PATH.split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue;
+    try {
+      const tool = fs.realpathSync.native(path.join(dir, name));
+      const relative = path.relative(root, tool);
+      if (!path.isAbsolute(relative) && !relative.startsWith(".." + path.sep)) continue;
+      if (!info(tool)?.isFile()) continue;
+      fs.accessSync(tool, fs.constants.X_OK);
+      return tool;
+    } catch { /* Continue to the next absolute PATH entry. */ }
+  }
+  throw new Error("Missing Git executable");
 }
 
 export function gitObservation(m, execute = run) {
   const cwd = m.worktree;
-  requireEvidence(fs.realpathSync.native(cwd) === cwd && mount(cwd));
-  const git = (...args) => execute("git", ["--no-optional-locks", "--no-replace-objects", "-c",
-    "core.fsmonitor=false", "-c", "core.untrackedCache=false", ...args], cwd);
+  requireEvidence(samePath(fs.realpathSync.native(cwd), cwd) && mount(cwd));
+  const tool = gitExecutable(cwd);
+  const git = (...args) => execute(tool, ["-C", cwd, "-c", "core.longpaths=true",
+    "--no-optional-locks", "--no-replace-objects", "-c",
+    "core.fsmonitor=false", "-c", "core.untrackedCache=false", ...args], { isolatedGit: true });
   const rev = (...args) => git("rev-parse", ...args).trim();
   const head = rev("--verify", "HEAD^{commit}");
   for (const dir of [rev("--absolute-git-dir"), rev("--path-format=absolute", "--git-common-dir")]) {
     const absolute = path.normalize(dir);
-    requireEvidence(fs.realpathSync.native(absolute) === absolute && mount(absolute));
+    requireEvidence(samePath(fs.realpathSync.native(absolute), absolute) && mount(absolute));
   }
   const branch = "change/" + m.change_id;
   const remote = git("remote", "get-url", "--all", "origin").trim();
   const origin = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(remote);
-  requireEvidence(oid(head) && origin?.[1] === m.repository && path.normalize(rev("--show-toplevel")) === cwd &&
+  requireEvidence(oid(head) && origin?.[1].toLowerCase() === m.repository.toLowerCase() &&
+    samePath(path.normalize(rev("--show-toplevel")), cwd) &&
     git("symbolic-ref", "--short", "HEAD").trim() === branch);
   const busy = ["rebase-apply", "rebase-merge", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
     "sequencer", "index.lock"].some(marker => info(rev("--path-format=absolute", "--git-path", marker)));
@@ -350,7 +469,7 @@ export function candidate(root, slot, git) {
     .filter(line => !line.endsWith("\ttasks.md"));
   const tasks = sha => git("cat-file", "blob", sha + ":" + folder + "/tasks.md");
   const source = tasks(slot.head);
-  const normalized = text => text.replace(/^(\s*[-*] )\[[xX]\]/gm, "$1[ ]");
+  const normalized = text => text.replace(/^(\s*[-*+]\s+)\[[xX]\]/gm, "$1[ ]");
   requireEvidence(equal(files(slot.planCommit), files(slot.head)) &&
     normalized(source) === normalized(tasks(slot.planCommit)));
   return { approved: true, head: slot.head, tasks: source };
@@ -415,7 +534,7 @@ export function github(m, head, execute = run) {
       ') { nameWithOwner ' + selection + ' } }';
     const response = parseRecordJson(Buffer.from(execute("gh", ["api", "--hostname", "github.com", "graphql",
       "-f", "query=" + source])));
-    requireEvidence(!response.errors && response.data.repository.nameWithOwner === m.repository);
+    requireEvidence(!response.errors && response.data.repository.nameWithOwner.toLowerCase() === m.repository.toLowerCase());
     return response.data.repository;
   };
   const page = cursor => "first:100,after:" + JSON.stringify(cursor);
@@ -429,7 +548,7 @@ export function github(m, head, execute = run) {
   if (!matches.length) return { complete: true, pr: null };
   const pr = matches[0];
   requireEvidence(count(pr.number) && pr.number && pr.headRefName === branch && pr.headRefOid === head &&
-    pr.headRepository.nameWithOwner === m.repository && pr.baseRefName === m.base);
+    pr.headRepository.nameWithOwner.toLowerCase() === m.repository.toLowerCase() && pr.baseRefName === m.base);
   const select = extra => {
     const { pullRequest } = query("pullRequest(number:" + pr.number + ") { " + identity + " " + extra + " }");
     requireEvidence(Object.keys(pr).every(key => equal(pr[key], pullRequest[key])));
@@ -451,6 +570,9 @@ export function github(m, head, execute = run) {
         " contexts(" + page(cursor) + ") { " + meta + " nodes { ... on CheckRun { id name status conclusion } " +
         "... on StatusContext { id context state } } } } } }").object;
       requireEvidence(commit.oid === head);
+      if (commit.statusCheckRollup === null && cursor === null) {
+        return { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } };
+      }
       return commit.statusCheckRollup.contexts;
     });
     snapshot.checks = checks.map(check => {

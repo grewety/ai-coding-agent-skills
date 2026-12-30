@@ -2,12 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs, isDeepStrictEqual as equal } from "node:util";
 import { candidate, count, doctor, github, gitObservation, id, inspectRoot, lockObservation,
-  oid, ownerObservation, readBrief, readCheckpoint, requireEvidence, validateSlot, validateWave } from "./runner-custody.mjs";
+  oid, ownerObservation, readBrief, readCheckpoint, requireEvidence, safePath, scopes, validateSlot, validateWave } from "./runner-custody.mjs";
 
 const failed = ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"];
 const pending = ["PENDING", "RUNNING", "EXPECTED"];
-const safePath = file => typeof file === "string" && !/[\\:\x00-\x1f*?\[\]]/.test(file) &&
-  file.split("/").every(part => part && part !== "." && part !== ".." && part.trim() === part);
+const stages = ["brief", "proposing", "implementing", "reviewing", "pr-open", "merged"];
 const exists = file => fs.lstatSync(file, { throwIfNoEntry: false });
 const decision = (state, reason, evidence = {}) => ({ state, reason, evidence,
   action: state === "hold" ? null : state === "running" ? "observe" : state });
@@ -32,11 +31,9 @@ function pullRequest(pr, m, slot, lock) {
   }
   requireEvidence(count(pr.unresolved) && [null, "APPROVED", "CHANGES_REQUESTED", "REQUEST_CHANGES",
     "REVIEW_REQUIRED"].includes(pr.review) && Array.isArray(pr.checks));
-  const names = new Set();
   for (const { name, verdict } of pr.checks) {
-    requireEvidence(typeof name === "string" && name.trim() && !names.has(name) &&
+    requireEvidence(typeof name === "string" && name.trim() &&
       [...failed, ...pending, "SUCCESS", "SKIPPED", "NEUTRAL"].includes(verdict));
-    names.add(name);
   }
   const evidence = { merge: pr.merge, review: pr.review, unresolved: pr.unresolved,
     checks: pr.checks.map(check => check.verdict) };
@@ -45,8 +42,9 @@ function pullRequest(pr, m, slot, lock) {
   }
   if (pr.merge === "BEHIND") return locked(lock, "update-branch", evidence);
   if (pr.checks.some(c => pending.includes(c.verdict))) return decision("wait", "pending checks", evidence);
-  if (pr.merge === "CLEAN" && pr.review === "APPROVED" && !pr.unresolved &&
-    m.checks.every(name => pr.checks.some(c => c.name === name && c.verdict === "SUCCESS"))) {
+  if (pr.merge === "CLEAN" && (pr.review === "APPROVED" || pr.review === null) && !pr.unresolved &&
+    m.checks.every(name => pr.checks.some(c => c.name === name) &&
+      pr.checks.every(c => c.name !== name || c.verdict === "SUCCESS"))) {
     return locked(lock, "merge-ready", evidence);
   }
   return hold("PR prerequisites unsatisfied", evidence);
@@ -81,15 +79,21 @@ export function derive(o, clock = Date.now) {
     validateSlot(slot);
     const now = clock();
     const m = wave.members.find(item => item.change_id === slot.change_id);
+    const paths = scopes(brief.scope_paths);
+    const shipped = brief.lane === "shipped" && brief.stage === "merged" && discovery.pr?.state === "MERGED";
+    requireEvidence(stages.includes(slot.stage) && (slot.state === "new" ?
+      m.lane === brief.lane && m.stage === brief.stage && slot.stage === brief.stage :
+      stages.indexOf(brief.stage) >= stages.indexOf(slot.stage) &&
+        (shipped || brief.lane === "now" && brief.stage !== "merged")));
     requireEvidence(o.custody === true && count(now) && wave.wave_id === slot.wave_id &&
       wave.grant_id === grant.grant_id && wave.wave_ordinal === grant.ordinal &&
       Date.parse(wave.started_at) <= Date.parse(slot.last_tick_at) && Date.parse(slot.last_tick_at) <= now &&
       (slot.launched_at === null || Date.parse(slot.launched_at) >= Date.parse(wave.started_at)) &&
-      m.change_id === brief.change_id && m.lane === brief.lane && m.stage === brief.stage && slot.stage === brief.stage &&
-      Array.isArray(brief.scope_paths) && brief.scope_paths.length && brief.scope_paths.every(safePath) &&
+      m.change_id === brief.change_id &&
       git.head === slot.head && git.after === git.head && typeof git.busy === "boolean" &&
       Array.isArray(git.dirty) && discovery.complete === true && (discovery.pr === null ||
         discovery.pr.head === slot.head && ["OPEN", "CLOSED", "MERGED"].includes(discovery.pr.state)));
+    if (shipped && (owner !== "exited" || git.dirty.length)) return hold("inconsistent shipment");
     if (owner === "live" && slot.state === "running") return decision("running", "matching live owner");
     if (!(owner === "exited" && slot.state === "exited" || owner === "none" && slot.state === "new")) {
       return hold("owner or exit unverified");
@@ -99,7 +103,7 @@ export function derive(o, clock = Date.now) {
     }
     if (git.busy) return hold("Git operation in progress");
     if (git.dirty.length) {
-      const scoped = git.dirty.every(file => safePath(file) && brief.scope_paths.some(scope =>
+      const scoped = git.dirty.every(file => safePath(file) && paths.some(scope =>
         scope !== "none" && (file === scope || file.startsWith(scope + "/"))));
       return scoped && owner === "exited" ? decision("inspect-and-recover", "scoped changes after exit",
         { paths: git.dirty.length }) : hold("ambiguous or out-of-scope changes");
@@ -159,6 +163,7 @@ export function inspectMember(root, wave, m, grant, probes = {}) {
 
 export function inspection(root, key, legacy, grant, probes = {}) {
   const folder = path.join(root, "waves");
+  if (!key && legacy.stage === "exhausted" && legacy.wave === undefined) return legacy;
   if (!exists(folder)) {
     requireEvidence(!key && !fs.readdirSync(root, { withFileTypes: true }).some(entry =>
       entry.isDirectory() && id(entry.name) && exists(path.join(root, entry.name, "runner-slot.json"))));
@@ -195,6 +200,12 @@ export function render(model, json) {
   return lines.join("\n");
 }
 
+const knownHolds = new Set([
+  "Unconfirmed Driver custody", "Unconfirmed process tree cancellation", "Unconfirmed app-server custody",
+  "CanceledByReconciliation", "Evidence or authority required", "Sealed patch contains a suspected secret",
+  "Required second opinion unavailable", "Required second opinion blocked", "Review rounds exhausted", "Triage exhausted",
+]);
+
 export function inspectCommand(command, args, summary) {
   const { values, tokens, positionals } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
     "records-root": { type: "string" }, json: { type: "boolean" }, "timer-context": { type: "boolean" },
@@ -214,7 +225,7 @@ export function inspectCommand(command, args, summary) {
   const { legacy, grant } = summary(root);
   requireEvidence(typeof legacy.stage === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(legacy.stage) &&
     (legacy.round === undefined || count(legacy.round)));
-  if (legacy.hold) legacy.hold = "held";
+  if (legacy.hold && !knownHolds.has(legacy.hold)) legacy.hold = "held";
   const revalidate = () => equal(summary(root).grant, grant);
   return render(inspection(root, key, legacy, grant, { revalidate }), values.json);
 }

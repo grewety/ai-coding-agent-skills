@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { candidate, doctor, encodeCheckpoint, github, gitObservation, lockObservation, nativeMount, ownerObservation,
   pages, readBrief, readCheckpoint, writeCheckpoint } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
 import { derive, inspection, inspectMember, render } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-derivation.mjs";
+import { briefTemplate } from "../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-transition.mjs";
+import { retainRecap } from "./delivery-operations-fixture.mjs";
+import { claimWave, settleWave, grantDigest } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs";
 import { status } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-runner.mjs";
 
 const runner = fileURLToPath(new URL("../skills/delivery-operations/release-train-supervisor/scripts/wave-train-runner.mjs", import.meta.url));
@@ -83,6 +86,11 @@ test("slot guard order, ownership, work history and exact plan receipts", () => 
 
 test("PR decisions classify causes before BLOCKED and stop at both lock boundaries", () => {
   const check = (state, patch, lock = "clear") => expect(state, { discovery: { complete: true, pr: { ...pr, ...patch } }, lock });
+  for (const [verdict, state] of [["SUCCESS", "merge-ready"], ["FAILURE", "review-fix"], ["PENDING", "wait"]]) {
+    const duplicates = [...checks("SUCCESS"), ...checks(verdict)];
+    check(state, { checks: duplicates });
+    check(state, { checks: duplicates.reverse() });
+  }
   check("closeout", { state: "MERGED", merged: true, commit: plan.planCommit });
   for (const patch of [{ state: "MERGED", merged: true }, { state: "CLOSED" }, { merged: true }, { draft: true },
     { merge: "DIRTY", checks: checks("FAILURE") }, { mergeable: "CONFLICTING" }, { merge: "BLOCKED" },
@@ -170,7 +178,18 @@ test("DrvFs aliases, bounded doctor and process reuse fail closed", () => {
   const probes = [];
   const good = doctor(root, (tool, args) => { probes.push([tool, ...args]); return "sensitive"; }, x => x, () => true);
   assert.equal(good.ready, true);
-  assert.deepEqual(probes.slice(-2), [["gh", "auth", "status", "--hostname", "github.com"], ["ssh-add", "-l"]]);
+  assert.deepEqual(probes.slice(-3, -1), [["gh", "auth", "status", "--hostname", "github.com"], ["ssh-add", "-l"]]);
+  for (const [ssh, https] of [[false, true], [true, false], [false, false]]) {
+    const result = doctor(root, (tool, args) => {
+      if (tool === "ssh-add" && !ssh || args[0] === "config" && !https) throw Error("unavailable");
+      return "private";
+    }, x => x, () => true);
+    assert.equal(result.checks.ssh_agent, ssh);
+    assert.equal(result.checks.https_credentials, https);
+    assert.equal(result.checks.git_credentials, ssh || https);
+    assert.equal(result.ready, ssh || https);
+    assert.doesNotMatch(render(result, true), /"private"/);
+  }
   assert.doesNotMatch(render(good, true), /sensitive/);
   const bad = doctor(root, () => { throw Error("secret timeout"); }, x => x, () => false);
   assert.equal(bad.ready, false);
@@ -251,6 +270,15 @@ test("CLI preserves legacy status, rejects mixed selectors and surfaces missing 
   const cli = (...args) => spawnSync(process.execPath, [runner, ...args, "--records-root", root], { encoding: "utf8" });
   assert.deepEqual(JSON.parse(cli("status", "--json").stdout), JSON.parse(JSON.stringify(status(root))));
   assert.match(cli("status").stdout, /stage idle/);
+  const folder = path.join(root, wave_id);
+  fs.mkdirSync(folder, { mode: 0o700 });
+  for (const hold of ["Unconfirmed Driver custody", "CanceledByReconciliation", "Evidence or authority required", "private text"]) {
+    fs.writeFileSync(path.join(folder, "state.json"), JSON.stringify({ stage: "FIX", hold }), { mode: 0o600 });
+    const expected = JSON.parse(JSON.stringify(status(root)));
+    if (hold === "private text") expected.hold = "held";
+    assert.deepEqual(JSON.parse(cli("status", "--json").stdout), expected);
+  }
+  fs.rmSync(folder, { recursive: true, maxRetries: 5 });
   fs.mkdirSync(path.join(root, "waves"), { mode: 0o700 });
   writeCheckpoint(root, wave);
   const before = tree(root);
@@ -260,6 +288,20 @@ test("CLI preserves legacy status, rejects mixed selectors and surfaces missing 
   for (const args of [["status", "--json", "--json"], ["status", "--timer-context"], ["explain-slot", "../bad"],
     ["explain-slot", "unknown"], ["doctor"], ["status", "--host-sha256", "bad"]]) assert.equal(cli(...args).status, 1);
   assert.deepEqual(tree(root), before);
+
+  const settlementKey = generateKeyPairSync("ed25519").privateKey;
+  const handoverSha256 = plan.planDigest;
+  const claim = claimWave({ directory: root, grant: value, handoverSha256, clock, settlementKey,
+    readLive: () => ({ grant_sha256: grantDigest(value), revoked: false, phase_authority: true,
+      live_scope_verified: true, handover_sha256: handoverSha256, adapter: "herdr", adapter_qualified: true,
+      goal_drift: false, scope_drift: false, invariant_drift: false, ci_failure: false, security_finding: false }) });
+  const input = { directory: root, grant: value, wave: 1, settlementKey, settlement: { claim_id: claim.claim_id,
+    outcome: "never_launched", no_pending_launch_verified: true, evidence_sha256: pass.evidence } };
+  settleWave({ ...input, settlement: retainRecap(input) });
+  fs.writeFileSync(path.join(folder, "state.json"), JSON.stringify({ stage: "LOOP" }), { mode: 0o600 });
+  assert.equal(status(root).stage, "exhausted");
+  assert.deepEqual(JSON.parse(cli("status", "--json").stdout), JSON.parse(JSON.stringify(status(root))));
+  assert.equal(JSON.parse(cli("explain-slot", change_id, "--json").stdout).slots[0].change_id, change_id);
 });
 
 test("real Git probes read tasks at the pinned commit and see tracked and untracked paths", t => {
@@ -268,15 +310,15 @@ test("real Git probes read tasks at the pinned commit and see tracked and untrac
   fs.mkdirSync(worktree);
   const invoke = (...args) => execFileSync("git", ["-C", worktree, ...args], { encoding: "utf8" }).trim();
   invoke("init", "-q", "-b", "change/sample");
-  invoke("remote", "add", "origin", "https://github.com/owner/repo.git");
+  invoke("remote", "add", "origin", "https://github.com/Owner/Repo.git");
   const dir = path.join(worktree, "openspec", "changes", change_id);
   fs.mkdirSync(dir, { recursive: true });
   const task = path.join(dir, "tasks.md");
-  fs.writeFileSync(task, "- [ ] 1.1 Pending\n");
+  fs.writeFileSync(task, "+   [ ] 1.1 Pending\n");
   invoke("add", ".");
   invoke("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "plan");
   const sha = invoke("rev-parse", "HEAD");
-  fs.writeFileSync(task, "- [x] 1.1 Pending\n");
+  fs.writeFileSync(task, "+   [x] 1.1 Pending\n");
   fs.writeFileSync(path.join(worktree, "untracked"), "work");
   const file = path.join(root, change_id, "supervisor-decision.json");
   fs.writeFileSync(file, JSON.stringify({ schema_version: 1, change_id, decision_id: "approval", action: "approve",
@@ -292,6 +334,10 @@ test("real Git probes read tasks at the pinned commit and see tracked and untrac
   assert.deepEqual(readBrief(briefFile), brief);
   fs.writeFileSync(briefFile, '---\nchange_id: sample\nlane: now\nstage: brief\nscope_paths: "src, tests"\n---\n');
   assert.deepEqual(readBrief(briefFile).scope_paths, ["src", "tests"]);
+  invoke("add", "openspec");
+  invoke("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "done");
+  const completed = candidate(root, { ...slot, head: invoke("rev-parse", "HEAD"), planCommit: sha }, observed.git);
+  assert.match(completed.tasks, /^\+   \[x\]/);
   for (const marker of ["rebase-merge", "MERGE_HEAD", "CHERRY_PICK_HEAD", "index.lock"]) {
     const target = path.join(worktree, ".git", marker);
     fs.writeFileSync(target, sha);
@@ -331,20 +377,20 @@ test("query-only PR snapshots bind all pages, reject drift and prove squash merg
   function connection(nodes, more = false, totalCount = nodes.length) {
     return { nodes, totalCount, pageInfo: { hasNextPage: more, endCursor: "next" } };
   }
-  function collect(initial, drift = {}) {
+  function collect(initial, drift = {}, empty = false) {
     return github(member, head, (tool, args) => {
       assert.equal(tool, "gh");
       assert.deepEqual(args.slice(0, -1), ["api", "--hostname", "github.com", "graphql", "-f"]);
       const query = args.at(-1);
       assert.match(query, /^query=query /);
       assert.doesNotMatch(query, /mutation/);
-      const repository = { nameWithOwner: member.repository };
+      const repository = { nameWithOwner: member.repository.toUpperCase() };
       if (query.includes("pullRequests(")) repository.pullRequests = connection([initial]);
       else if (query.includes("object(")) {
         const second = query.includes('after:"next"');
         const contexts = connection([{ id: second ? "b" : "a", name: second ? "unit" : "style",
           status: "COMPLETED", conclusion: "SUCCESS" }], !second, 2);
-        repository.object = { oid: head, statusCheckRollup: { contexts } };
+        repository.object = { oid: head, statusCheckRollup: empty ? null : { contexts } };
       } else {
         repository.pullRequest = { ...initial, ...drift };
         if (query.includes("reviewThreads")) repository.pullRequest.reviewThreads = connection([{ id: "t", isResolved: true }]);
@@ -353,6 +399,12 @@ test("query-only PR snapshots bind all pages, reject drift and prove squash merg
     });
   }
   expect("merge-ready", { discovery: collect(identity), lock: "clear" });
+  expect("merge-ready", { discovery: collect({ ...identity, reviewDecision: null,
+    headRepository: { nameWithOwner: "Owner/Repo" } }), lock: "clear" });
+  const missing = collect({ ...identity, reviewDecision: "CHANGES_REQUESTED" }, {}, true);
+  assert.deepEqual(missing.pr.checks, []);
+  expect("review-fix", { discovery: missing });
+  expect("update-branch", { discovery: collect({ ...identity, mergeStateStatus: "BEHIND" }, {}, true), lock: "clear" });
   assert.throws(() => collect(identity, { headRefOid: plan.planCommit }));
   assert.throws(() => collect({ ...identity, baseRefName: "other" }));
   const merged = { ...identity, state: "MERGED", merged: true, mergedAt: stamp, mergeCommit: { oid: plan.planCommit } };
@@ -376,4 +428,97 @@ test("Windows retry revalidates the staging identity and preserves a swapped lea
   assert.equal(calls, 1);
   assert.equal(fs.readFileSync(replacement, "utf8"), "foreign");
   assert.deepEqual(readCheckpoint(root, "slot", change_id), slot);
+});
+
+test("wiki template lists and directory scopes retain exact path boundaries", t => {
+  const file = path.join(rootFor(t), "brief.md");
+  const template = briefTemplate("demo", change_id, "sample", "A: title", "now");
+  function read(fields) {
+    fs.writeFileSync(file, template.replace("stage: brief", "stage: 'brief'\n\n# scopes\n" + fields));
+    return readBrief(file);
+  }
+  const block = read("scope_paths:\n  - 'src/'\n  # more\n  - tests/\ntags: [a, 'it''s, ok']\ncustom_review_gates:\n  - unit");
+  assert.deepEqual(block.prs, []);
+  assert.deepEqual(block.tags, ["a", "it's, ok"]);
+  assert.deepEqual(block.custom_review_gates, ["unit"]);
+  const flow = read('scope_paths: ["src/", \'tests/\'] # directories');
+  for (const input of [flow, block, { ...brief, scope_paths: ["src/", "tests/"] }]) {
+    if (input === flow || input === block) assert.deepEqual(input.scope_paths, ["src", "tests"]);
+    for (const dirty of ["src/a.js", "src-other/a.js", "src/"]) {
+      expect(dirty === "src/a.js" ? "inspect-and-recover" : "hold",
+        { brief: input, git: { ...base.git, dirty: [dirty] } });
+    }
+  }
+  for (const entry of ["src//", "../src/", "/src/", "src//sub"]) {
+    assert.throws(() => read("scope_paths: " + entry));
+    expect("hold", { brief: { ...brief, scope_paths: [entry] } });
+  }
+  for (const value of ["[src", "[src,,test]", "'src", '"src', "src\nstage: brief", "src\n  - x", "[src]junk"]) {
+    assert.throws(() => read("scope_paths: " + value));
+  }
+});
+
+test("admission freezes the starting brief while live stage progress is monotonic", () => {
+  const current = { ...brief, stage: "implementing" };
+  const working = { ...slot, stage: "implementing" };
+  expect("hold", { slot: fresh, owner: "none", plan: { pristine: true }, brief: current });
+  expect("push-and-pr", { slot: working, brief: current, wave: { ...wave, members: [{ ...member, lane: "next" }] } });
+  const live = { slot: { ...working, state: "running" }, owner: "live" };
+  expect("running", { ...live, brief: { ...current, stage: "reviewing" } });
+  for (const stage of ["proposing", "unknown", "merged"]) expect("hold", { ...live, brief: { ...current, stage } });
+  const shipped = { ...current, lane: "shipped", stage: "merged" };
+  expect("hold", { slot: working, brief: shipped });
+  expect("closeout", { slot: working, brief: shipped,
+    discovery: { complete: true, pr: { ...pr, state: "MERGED", merged: true, commit: plan.planCommit } } });
+});
+
+test("Darwin ps rejects dead process states with matching start tokens", () => {
+  const current = { ...slot, host_id: os.hostname(), pid: process.pid, state: "running" };
+  const observe = state => ownerObservation(current, (tool, args) => {
+    if (tool === "/usr/sbin/sysctl") return current.boot_id;
+    assert.deepEqual(args, ["-axo", "pid=,state=,lstart="]);
+    return process.pid + " " + state + " " + current.start_token;
+  }, "darwin");
+  assert.equal(observe("S+"), "live");
+  for (const state of ["Z+", "X"]) assert.throws(() => observe(state));
+});
+
+test("Windows owner probes isolate modules and disable stdin", t => {
+  const current = { ...slot, state: "running", host_id: os.hostname(), pid: process.pid };
+  if (process.platform !== "win32") {
+    const old = process.env.SystemRoot;
+    t.after(() => {
+      if (old === undefined) delete process.env.SystemRoot;
+      else process.env.SystemRoot = old;
+    });
+    process.env.SystemRoot = path.win32.join("W:", "System");
+  }
+  assert.equal(ownerObservation(current, (tool, args, env) => {
+    assert.equal(env.PSModulePath, path.win32.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "Modules"));
+    assert.deepEqual(args.slice(2, 4), ["-InputFormat", "None"]);
+    return "boot\r\nsecret\r\n";
+  }, "win32"), "live");
+  if (process.platform === "win32") {
+    const tokens = execFileSync(path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+      ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command",
+        "(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks; " +
+        "(Get-CimInstance Win32_Process -Filter 'ProcessId=" + process.pid + "').CreationDate.ToUniversalTime().Ticks"],
+      { encoding: "utf8", timeout: 15000 }).trim().split(/\r?\n/);
+    assert.equal(ownerObservation({ ...current, boot_id: tokens[0], start_token: tokens[1] }), "live");
+  }
+});
+
+test("Windows Git ignores worktree git.exe and observes long paths", { skip: process.platform !== "win32" }, t => {
+  const worktree = path.join(rootFor(t), "repo");
+  fs.mkdirSync(worktree);
+  const git = (...args) => execFileSync("git", ["-C", worktree, "-c", "core.longpaths=true", ...args]);
+  git("init", "-q", "-b", "change/sample");
+  git("remote", "add", "origin", "https://github.com/Owner/Repo.git");
+  git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+    "commit", "--allow-empty", "-qm", "empty");
+  const file = "nested/".repeat(40) + "file";
+  fs.mkdirSync(path.dirname(path.join(worktree, file)), { recursive: true });
+  fs.writeFileSync(path.join(worktree, file), "changed");
+  fs.writeFileSync(path.join(worktree, "git.exe"), "decoy");
+  assert.deepEqual(gitObservation({ ...member, worktree: worktree.toUpperCase() }).dirty.sort(), ["git.exe", file]);
 });

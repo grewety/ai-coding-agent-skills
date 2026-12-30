@@ -529,7 +529,8 @@ function inspectionSummary(root) {
     verifyTimeAndPause(root, grant, grantDigest(grant), Date.now);
     active = !legacy.hold && !["failed", "exhausted"].includes(legacy.stage);
   } catch { /* Invalid time bounds and pauses hold inactive slots. */ }
-  return { legacy, grant: { grant_id: grant.grant_id, digest: grantDigest(grant), ordinal: legacy.wave, active } };
+  const ordinal = legacy.stage === "exhausted" ? legacy.max_waves : legacy.wave;
+  return { legacy, grant: { grant_id: grant.grant_id, digest: grantDigest(grant), ordinal, active } };
 }
 
 async function main([command, ...args]) {
