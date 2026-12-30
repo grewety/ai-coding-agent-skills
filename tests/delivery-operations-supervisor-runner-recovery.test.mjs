@@ -794,6 +794,23 @@ fixtureTest("Driver handover CLI validates before atomic replacement and reads d
   publish(input);
   const original = await read(dir, "driver-handover.json");
   assert.deepEqual(JSON.parse(original), input);
+  await t.test("handover diagnostics name only trusted fields and distinguish incomplete pairs", () => {
+    for (const [patch, message] of [
+      [{ state: "private-value" }, "Invalid handover field: state"],
+      [{ head: undefined }, "Missing handover field: head"],
+      [{ gates: { test: "private-value" } }, "Invalid handover field: gates"],
+      [{ pr: { number: 0 } }, "Invalid handover field: pr"],
+      [{ planDigest: "private-value" }, "Invalid handover field: planDigest"],
+      [{ planCommit: undefined }, "Incomplete handover pair: planCommit and planDigest"],
+      [{ "private-key": "private-value" }, "Unknown handover field"],
+    ]) {
+      const result = childProcess.spawnSync(process.execPath, [...args, "--json", JSON.stringify({ ...input, ...patch })],
+        { encoding: "utf8" });
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
+      assert.equal(result.stderr.trim(), `handover-write: ${message}`);
+    }
+  });
   assert.throws(() => publish({ ...input, state: "completed", stage: "shipped" }), /pages_parity/);
   assert.throws(() => publish({ ...input, packets: { completed: 2, total: 1 } }), /packets/);
   assert.equal(await read(dir, "driver-handover.json"), original);

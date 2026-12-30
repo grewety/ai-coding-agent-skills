@@ -166,6 +166,10 @@ export function handoverSchemas() {
     (_, value) => value instanceof RegExp ? value.source : value));
 }
 
+function incompletePair(keys, value) {
+  return keys.some(key => Object.hasOwn(value, key)) && !keys.every(key => Object.hasOwn(value, key));
+}
+
 function conforms(rule, value) {
   if (value === null) return rule.nullable === true;
   if (rule.enum) return rule.enum.includes(value);
@@ -181,8 +185,7 @@ function conforms(rule, value) {
   for (const key of Object.keys(rule.properties)) {
     if (Object.hasOwn(value, key) && !conforms(rule.properties[key], value[key])) return false;
   }
-  if (rule.paired && rule.paired.some(key => Object.hasOwn(value, key)) &&
-    !rule.paired.every(key => Object.hasOwn(value, key))) return false;
+  if (rule.paired && incompletePair(rule.paired, value)) return false;
   if (rule.lessOrEqual) {
     const [left, right] = rule.lessOrEqual;
     if (value[left] !== undefined && value[right] !== undefined && value[left] > value[right]) return false;
@@ -194,8 +197,27 @@ function planIdentity(value) {
   return conforms(plan.planCommit, value.planCommit) && conforms(plan.planDigest, value.planDigest);
 }
 
+function handoverDiagnostic(value) {
+  if (!object(value)) return "Invalid handover object";
+  const { required, optional, properties, paired } = driver;
+  const missing = required.find(key => !Object.hasOwn(value, key));
+  if (missing) return `Missing handover field: ${missing}`;
+  if (!fields(value, required, optional)) return "Unknown handover field";
+  // Only names from the installed descriptor may appear in diagnostics.
+  for (const key of [...required, ...optional]) {
+    if (Object.hasOwn(value, key) && !conforms(properties[key], value[key])) {
+      return `Invalid handover field: ${key}`;
+    }
+  }
+  if (incompletePair(paired, value)) {
+    return `Incomplete handover pair: ${paired.join(" and ")}`;
+  }
+  return "Invalid handover schema";
+}
+
 function handover(value, change) {
-  need(conforms(driver, value) && value[driver.match] === change, "Invalid handover schema, packets or change identity");
+  if (!conforms(driver, value)) throw new Error(handoverDiagnostic(value));
+  need(value[driver.match] === change, `Invalid handover field: ${driver.match}`);
   const rule = Object.hasOwn(driver.stages, value.stage) ? driver.stages[value.stage] : {};
   if (rule.required) {
     const [left, right] = rule.equal;
