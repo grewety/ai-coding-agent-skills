@@ -1,10 +1,11 @@
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { syncBuiltinESMExports } from "node:module";
-import childProcess, { execFileSync, spawn, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
+import childProcess, { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { acquireTick, wrapperContext, assertLegacy, intent, newSlot, overlaps, requestHold, runTick, reap, sample,
@@ -20,6 +21,19 @@ import { enroll, patrol, observations, statusServer } from "../skills/delivery-o
 import { derive } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-derivation.mjs";
 import { grantDigest } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-lifecycle.mjs";
 import { hash } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-recap-proof.mjs";
+
+// A separate process per case isolates spawnSync mocks and host globals, and
+// lets synchronous Git and Windows ACL probes run on different CPUs.
+const childCase = process.argv[2] === "--tick-case" && process.argv[3];
+const isolatedCases = new Map();
+function isolated(name, run) {
+  assert.ok(!isolatedCases.has(name), name);
+  isolatedCases.set(name, run);
+}
+
+function test(...args) {
+  if (!childCase) return nodeTest(...args);
+}
 
 const scripts = new URL("../skills/delivery-operations/release-train-supervisor/scripts/", import.meta.url);
 const cli = fileURLToPath(new URL("wave-train-runner.mjs", scripts));
@@ -44,7 +58,7 @@ function abandoned(root) {
   execFileSync(process.execPath, ["--input-type=module", "-e", code, root]);
 }
 
-test("manual and scheduled ticks serialize, including a two-contender stale takeover", async t => {
+isolated("manual and scheduled ticks serialize, including a two-contender stale takeover", async t => {
   const root = scratch(t);
   abandoned(root);
   const contenders = await Promise.all([acquireTick(root), acquireTick(root)]);
@@ -57,7 +71,7 @@ test("manual and scheduled ticks serialize, including a two-contender stale take
   assertLegacy(root, wave);
 });
 
-test("guard death before and after no-replace publication leaves recoverable custody", async t => {
+isolated("guard death before and after no-replace publication leaves recoverable custody", async t => {
   for (const point of ["guard", "removed", "published"]) {
     const root = scratch(t);
     if (point === "removed") abandoned(root);
@@ -71,7 +85,7 @@ test("guard death before and after no-replace publication leaves recoverable cus
   }
 });
 
-test("slot decisions isolate peers, retry a second durable hold and keep old ledgers strict", t => {
+isolated("slot decisions isolate peers, retry a second durable hold and keep old ledgers strict", t => {
   const root = scratch(t);
   const context = { recordsRoot: root, project: "demo" };
   const keys = ["first", "second"];
@@ -115,7 +129,7 @@ test("parallel candidates respect origin, path boundaries and case", () => {
   assert.throws(() => overlaps(row("src"), row("../src")));
 });
 
-test("crashes before and after claim, gates and review preserve spend without granting credit", async t => {
+isolated("crashes before and after claim, gates and review preserve spend without granting credit", async t => {
   for (const operation of ["phase1-propose", "run-gates", "dispatch-review"]) {
     const root = scratch(t);
     const here = machine();
@@ -204,7 +218,7 @@ function repository(root, key) {
     checks: ["unit"], reviewer: "auditor" };
 }
 
-test("dirty recovery snapshots binary changes once and preserves ambiguous edits", t => {
+isolated("dirty recovery snapshots binary changes once and preserves ambiguous edits", t => {
   const root = scratch(t);
   const m = repository(root, "sample");
   const slot = intent({ ...initial("sample"), head: m.initial_head }, "phase2-apply", 1, 20000, machine(), false);
@@ -391,7 +405,7 @@ export default {
   assert.equal(Object.keys(final.closeout).filter(k => k.startsWith("turn-")).length, 2);
 });
 
-test("Tick reaps only proven owners", async t => {
+isolated("Tick reaps only proven owners", async t => {
   for (const foreign of [true, false]) {
     const root = scratch(t);
     const here = machine();
@@ -413,7 +427,7 @@ test("Tick reaps only proven owners", async t => {
   }
 });
 
-test("exit receipts are consumed once and gate evidence must match the launch HEAD", async t => {
+isolated("exit receipts are consumed once and gate evidence must match the launch HEAD", async t => {
   for (const forged of [false, true]) {
     const root = scratch(t);
     const here = machine();
@@ -442,7 +456,7 @@ test("exit receipts are consumed once and gate evidence must match the launch HE
   }
 });
 
-test("result reader never ingests or unlinks an outstanding hard link", t => {
+isolated("result reader never ingests or unlinks an outstanding hard link", t => {
   const root = scratch(t);
   const target = path.join(root, "result.json");
   const sibling = path.join(root, "other.json");
@@ -497,7 +511,7 @@ test("private lock ACL failure is contention only when the observed node disappe
   }
 });
 
-test("a boot clock step cannot displace a live owner with the same native start token", async t => {
+isolated("a boot clock step cannot displace a live owner with the same native start token", async t => {
   const root = scratch(t);
   const here = machine();
   const owner = { ...here, boot_id: "prior", host_id: hash(here.machine_id + ":prior"),
@@ -508,7 +522,7 @@ test("a boot clock step cannot displace a live owner with the same native start 
   assert.deepEqual(record(file), owner);
 });
 
-test("same-machine reboot retires a stale lock and preserves consumed slot bytes", async t => {
+isolated("same-machine reboot retires a stale lock and preserves consumed slot bytes", async t => {
   const root = scratch(t);
   const here = machine();
   const prior = { ...here, boot_id: "prior", host_id: hash(here.machine_id + ":prior") };
@@ -616,7 +630,7 @@ test("bounded observation batches give overdue work priority and retain each tim
   assert.deepEqual(visits, jobs.map(j => j.key).reverse());
 });
 
-test("registration survives patrol while a frozen grant owns queued briefs", async t => {
+isolated("registration survives patrol while a frozen grant owns queued briefs", async t => {
   const root = scratch(t);
   const state = scratch(t);
   const m = repository(root, "queued");
@@ -637,7 +651,7 @@ test("registration survives patrol while a frozen grant owns queued briefs", asy
   assert.equal(fs.existsSync(path.join(root, "watchdog.pending.json")), false);
 });
 
-test("own plan files advance proposal to application without granting a sibling change", t => {
+isolated("own plan files advance proposal to application without granting a sibling change", t => {
   const root = scratch(t);
   const m = repository(root, "sample");
   const own = "openspec/changes/sample/tasks.md";
@@ -738,7 +752,7 @@ test("Windows job monitor survives wrapper exit and preserves literal arguments"
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "args.json"))), args);
 });
 
-test("parallel claimed wrappers waiting behind a portfolio lock do not expire at 15 seconds", async t => {
+isolated("parallel claimed wrappers waiting behind a portfolio lock do not expire at 15 seconds", async t => {
   const root = scratch(t);
   const guard = await acquireTick(root, "portfolio");
   try {
@@ -762,7 +776,7 @@ test("parallel claimed wrappers waiting behind a portfolio lock do not expire at
   } finally { await guard.release(); }
 });
 
-test("expired grant releases interrupted reservations and consumed launches even after closeout", async t => {
+isolated("expired grant releases interrupted reservations and consumed launches even after closeout", async t => {
   const root = scratch(t);
   const state = scratch(t);
   const project = "demo";
@@ -805,7 +819,7 @@ test("expired grant releases interrupted reservations and consumed launches even
   assert.deepEqual(record(ledger).reservations, []);
 });
 
-test("a bound never-started result permits retry without gate credit", async t => {
+isolated("a bound never-started result permits retry without gate credit", async t => {
   const root = scratch(t);
   const here = machine();
   const slot = intent(initial("sample"), "phase1-propose", 2, 30000, here, false);
@@ -827,7 +841,7 @@ test("a bound never-started result permits retry without gate credit", async t =
   assert.equal(retry.gates, null);
 });
 
-test("a missing result after verified empty exit preserves a clean checkout for retry", async t => {
+isolated("a missing result after verified empty exit preserves a clean checkout for retry", async t => {
   const root = scratch(t);
   const m = repository(root, "sample");
   mkdir(path.join(root, "waves"));
@@ -849,7 +863,7 @@ test("a missing result after verified empty exit preserves a clean checkout for 
   assert.equal(saved.review, null);
 });
 
-test("adapter containment handles parallel setsid survivors, a wrapper crash and delayed pause teardown", async t => {
+isolated("adapter containment handles parallel setsid survivors, a wrapper crash and delayed pause teardown", async t => {
   const root = scratch(t);
   const here = machine();
   const host = { hc: process.execPath, tickContainment: "core", prepareTick() {}, captureTick() {},
@@ -888,7 +902,7 @@ test("adapter containment handles parallel setsid survivors, a wrapper crash and
   }
 });
 
-test("qualified adapters dispatch in parallel and require every escaped descendant to exit", async t => {
+isolated("qualified adapters dispatch in parallel and require every escaped descendant to exit", async t => {
   const root = scratch(t);
   const started = [];
   let release;
@@ -1067,7 +1081,7 @@ function integrationFixture(t, external = false, mixed = false) {
 }
 
 for (const external of [false, true]) {
-  test("Tick resumes bounded slots through verified settlement " + (external ? "external" : "squash"), async t => {
+  isolated("Tick resumes bounded slots through verified settlement " + (external ? "external" : "squash"), async t => {
     const { ctx, root, wave, member, slot, actions, crash, before, remote, grant } = integrationFixture(t, external);
     const expected = ["push", "create-pr", ...(external ? ["contribute", "retire-timers"] : ["merge", "archive", "brief-ship"]),
       "settlement", "wave-recap", "pitfalls", "relay"];
@@ -1104,7 +1118,7 @@ for (const external of [false, true]) {
   });
 }
 
-test("Publication rejects stale tasks, hidden scope escape, a foreign tip and forged receipts", async t => {
+isolated("Publication rejects stale tasks, hidden scope escape, a foreign tip and forged receipts", async t => {
   const { ctx, root, wave, member, slot, actions, remote, git, task } = integrationFixture(t);
   assert.equal(reviewed(root, member, slot).lane, "now");
   fs.appendFileSync(task, "- [ ] pending\n");
@@ -1122,7 +1136,7 @@ test("Publication rejects stale tasks, hidden scope escape, a foreign tip and fo
   assert.match(body, /\\u003c/);
 });
 
-test("Pinned JSON host rejects mixed bindings, shell strings, escaped cwd and byte drift", async t => {
+isolated("Pinned JSON host rejects mixed bindings, shell strings, escaped cwd and byte drift", async t => {
   const root = scratch(t);
   const cwd = scratch(t);
   const file = path.join(root, "host.json");
@@ -1181,7 +1195,7 @@ test("Pinned JSON host rejects mixed bindings, shell strings, escaped cwd and by
   await assert.rejects(verifiedHost(root, pin));
 });
 
-test("Tick restarts after a lost conditional merge and holds for exact integrated CI", async t => {
+isolated("Tick restarts after a lost conditional merge and holds for exact integrated CI", async t => {
   const { root, grant, ctx, crash, actions, commit, member } = integrationFixture(t);
   const state = scratch(t);
   tickPipeline(root, grant);
@@ -1221,7 +1235,7 @@ test("Tick restarts after a lost conditional merge and holds for exact integrate
   assert.equal(readCheckpoint(root, "slot", member.change_id).spend, 1);
 });
 
-test("A lost BEHIND update consumes one reservation and invalidates both receipts", async t => {
+isolated("A lost BEHIND update consumes one reservation and invalidates both receipts", async t => {
   const { root, wave, ctx, slot, member, remote, git } = integrationFixture(t);
   await publish(ctx, wave, member, slot);
   const permit = ctx.authorize;
@@ -1263,7 +1277,7 @@ test("A lost BEHIND update consumes one reservation and invalidates both receipt
   assert.equal(calls, 1);
 });
 
-test("Mixed settlement requires operator parking before archive and deduplicates relay", async t => {
+isolated("Mixed settlement requires operator parking before archive and deduplicates relay", async t => {
   const { ctx, root, wave, member, slot, actions, grant, operator } = integrationFixture(t, false, true);
   await publish(ctx, wave, member, slot);
   await reconcileMember(ctx, wave, member, slot, "merge-ready");
@@ -1285,7 +1299,7 @@ test("Mixed settlement requires operator parking before archive and deduplicates
   assert.deepEqual(record(path.join(root, wave.wave_id + ".relay.json")).artifact.keys, ["timing"]);
 });
 
-test("Custom host code stays unloaded without matching private grant pins", async t => {
+isolated("Custom host code stays unloaded without matching private grant pins", async t => {
   const root = scratch(t);
   const source = 'throw Error("unexpected import");';
   const pin = hash(source);
@@ -1362,7 +1376,7 @@ async function migratedPilot(t) {
     calls: () => dispatches, pipeline: preview.preferred };
 }
 
-test("Patrol reconciles one eligible tick", async t => {
+isolated("Patrol reconciles one eligible tick", async t => {
   const { root, host, once, pipeline, calls, approval, config, binding } = await migratedPilot(t);
   const dry = execFileSync(process.execPath, [cli, "dry-run", "--json", "--records-root", root,
     "--host-sha256", binding.host_sha256, "--global-config-root", config], { encoding: "utf8" });
@@ -1385,7 +1399,7 @@ test("Patrol reconciles one eligible tick", async t => {
   assert.equal(host.moves.length, 2);
 });
 
-test("Tick admits only verified disjoint recommendations", async t => {
+isolated("Tick admits only verified disjoint recommendations", async t => {
   const { root, tick, host } = await migratedPilot(t);
   const [a, b, c] = ["first", "second", "third"].map(name => repository(root, name));
   fs.writeFileSync(b.brief, fs.readFileSync(b.brief, "utf8").replace("scope_paths: second", "scope_paths: FIRST/sub"));
@@ -1399,7 +1413,7 @@ test("Tick admits only verified disjoint recommendations", async t => {
   assert.deepEqual(host.moves, ["first", "third"]);
 });
 
-test("Patrol verifies registry, grant and host pins", async t => {
+isolated("Patrol verifies registry, grant and host pins", async t => {
   const { root, registry, grant, once, calls } = await migratedPilot(t);
   const rows = record(registry);
   for (const key of ["grant_sha256", "host_sha256"]) {
@@ -1415,7 +1429,7 @@ test("Patrol verifies registry, grant and host pins", async t => {
   assert.equal(calls(), 0);
 });
 
-test("Patrol rechecks trusted observations without replay", async t => {
+isolated("Patrol rechecks trusted observations without replay", async t => {
   const { host, once, calls } = await migratedPilot(t);
   const user = { login: "operator", id: 55 };
   const target = { repository: "owner/repo", number: 7, trusted_approvers: [user] };
@@ -1441,22 +1455,28 @@ test("Patrol rechecks trusted observations without replay", async t => {
   assert.equal(new Set(challenges.map(c => c.nonce)).size, 2);
 });
 
-test("Patrol exposes only redacted loopback status", async t => {
+isolated("Patrol exposes only redacted loopback status", async t => {
   const { registry, root } = await migratedPilot(t);
   save(registry, [{ ...record(registry)[0], project: "token-test" }], true);
   assert.throws(() => statusServer(registry, "0.0.0.0"));
   const server = statusServer(registry, "127.0.0.1");
-  t.after(() => server.close());
-  await new Promise((resolve, reject) => server.once("listening", resolve).once("error", reject));
-  const url = "http://127.0.0.1:" + server.address().port + "/api/v1/state";
-  const response = await fetch(url);
-  assert.deepEqual(await response.json(), [{ project: "project-" + hash("token-test").slice(0, 12), status: "idle" }]);
-  assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.equal((await fetch(url, { method: "POST" })).status, 405);
-  assert.equal((await fetch(url + "?root=" + encodeURIComponent(root))).status, 404);
+  try {
+    await new Promise((resolve, reject) => server.once("listening", resolve).once("error", reject));
+    const url = "http://127.0.0.1:" + server.address().port + "/api/v1/state";
+    const response = await fetch(url);
+    assert.deepEqual(await response.json(), [{ project: "project-" + hash("token-test").slice(0, 12), status: "idle" }]);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal((await fetch(url, { method: "POST" })).status, 405);
+    assert.equal((await fetch(url + "?root=" + encodeURIComponent(root))).status, 404);
+  } finally {
+    await new Promise(resolve => {
+      server.close(resolve);
+      server.closeAllConnections();
+    });
+  }
 });
 
-test("Tick reconciles lost effect acknowledgements", async t => {
+isolated("Tick reconciles lost effect acknowledgements", async t => {
   const { ctx, root, wave, slot, member, actions, remote } = integrationFixture(t);
   const read = () => readCheckpoint(root, "wave", wave.wave_id);
   const lock = (action, options) => refinery({ action, repo: member.worktree, recordsRoot: root, ...options }).record;
@@ -1485,7 +1505,7 @@ test("Tick reconciles lost effect acknowledgements", async t => {
   assert.equal(actions.filter(op => op === "merge").length, 1);
 });
 
-test("Tick holds uncertain effects before settlement", async t => {
+isolated("Tick holds uncertain effects before settlement", async t => {
   const { ctx, root, member, grant, wave } = integrationFixture(t);
   const current = () => readCheckpoint(root, "wave", wave.wave_id);
   let writes = 0;
@@ -1503,7 +1523,7 @@ test("Tick holds uncertain effects before settlement", async t => {
   }
 });
 
-test("Tick drains long histories without replay", async t => {
+isolated("Tick drains long histories without replay", async t => {
   const { ctx, root, wave, member, actions } = integrationFixture(t);
   const current = () => readCheckpoint(root, "wave", wave.wave_id);
   const entries = Array.from({ length: 64 }, (_, i) => "receipt-" + i);
@@ -1517,7 +1537,7 @@ test("Tick drains long histories without replay", async t => {
   }
 });
 
-test("An absent upstream base is fetched under authority before cross-fork publication", async t => {
+isolated("An absent upstream base is fetched under authority before cross-fork publication", async t => {
   const { ctx, wave, member, slot, git, remote, actions } = integrationFixture(t, true);
   const other = scratch(t);
   execFileSync("git", ["clone", "-q", "--no-local", member.worktree, other]);
@@ -1550,7 +1570,7 @@ test("An absent upstream base is fetched under authority before cross-fork publi
   assert.equal(git("rev-parse", "HEAD"), slot.head);
 });
 
-test("A rotated grant preserves closed history while admitting pipeline edits", async t => {
+isolated("A rotated grant preserves closed history while admitting pipeline edits", async t => {
   const { configure } = await import(new URL("wave-train-pipeline.mjs", scripts));
   const { ctx, grant, root, wave, slot, member } = integrationFixture(t, true);
   await publish(ctx, wave, member, slot);
@@ -1569,7 +1589,7 @@ test("A rotated grant preserves closed history while admitting pipeline edits", 
   assert.equal(tickPosition(root, grant, 3).wave, 2);
 });
 
-test("Pinned enrollment and admission require two distinct validated signing keys", async t => {
+isolated("Pinned enrollment and admission require two distinct validated signing keys", async t => {
   const { root, registry, binding, host, grant, once, tick, calls } = await migratedPilot(t);
   const rows = record(registry);
   const file = path.join(root, "grant.json");
@@ -1596,7 +1616,7 @@ test("Pinned enrollment and admission require two distinct validated signing key
   assert.deepEqual(host.moves, ["first"]);
 });
 
-test("Damaged closed-wave evidence blocks work but permits overdue Core teardown", async t => {
+isolated("Damaged closed-wave evidence blocks work but permits overdue Core teardown", async t => {
   const { root, ctx, grant, member, wave, slot } = integrationFixture(t, true);
   const state = scratch(t);
   const registry = path.join(state, "registry.json");
@@ -1664,3 +1684,22 @@ test("Damaged closed-wave evidence blocks work but permits overdue Core teardown
   assert.equal(observations, 0);
   assert.throws(() => tickPosition(root, grant, 2));
 });
+
+if (childCase) {
+  assert.ok(isolatedCases.has(childCase), childCase);
+  nodeTest(childCase, isolatedCases.get(childCase));
+} else {
+  nodeTest("isolated wave-train ticks", { concurrency: Math.min(4, os.availableParallelism()) }, async t => {
+    const run = promisify(execFile);
+    const env = { ...process.env };
+    // Only the parent speaks the test runner's reporter protocol.
+    delete env.NODE_TEST_CONTEXT;
+    await Promise.all(Array.from(isolatedCases.keys(), name => t.test(name, async () => {
+      try {
+        await run(process.execPath, [fileURLToPath(import.meta.url), "--tick-case", name], { env });
+      } catch (error) {
+        throw new Error(error.stdout || error.message, { cause: error });
+      }
+    })));
+  });
+}
