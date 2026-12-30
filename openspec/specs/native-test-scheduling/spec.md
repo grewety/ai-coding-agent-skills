@@ -231,7 +231,7 @@ The CLI SHALL first assign whole files to the lightest eligible shard and infer 
 - **AND** hosted Wave 57–59 peak/sum caps in ms are 197234/394402, 197604/394843 and 186163/371190
 - **AND** Blacksmith Wave 71 peak/sum caps in ms are 92000/182000, 90000/178000 and 102000/195000
 - **AND** fail descriptively on unequal Wave 71 run and ceiling counts
-- **AND** Windows 8-shard and both macOS layouts match baseline
+- **AND** Windows eight-shard and macOS four-shard layouts match baseline
 - **AND** Task-Guided and Local Profile Installation run apart
 - **AND** Finish Credits, Implementer Claims and Local Profile Installation avoid shard 4
 - **AND** Candidate Check and Gate Capture use shards 1–3, separate from Supervisor and Goal-First lineage respectively
@@ -536,9 +536,11 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 
 - **WHEN** splitting two macOS or twelve Windows Blacksmith jobs
 - **THEN** round same-OS Blacksmith median file spans up to 100 ms multiples for macOS and Windows
-- **AND** derive Windows 12-shard companion placement and supervisor worker-peak estimates using post-#1206 run `52506583519`, retaining runs `52442292922`, `52399320030` and pipeline policy measurements from `52464123191` as historical calibration evidence
+- **AND** for `win32/12` and `darwin/2` placement use the measured `52749950330` file span first, then the rounded same-OS Blacksmith median if the span is missing or null, then the fixture estimator if the median is unavailable
+- **AND** keep `win32/6`, `win32/8` and `darwin/4` unchanged
+- **AND** retain `52506583519` as the Windows historical replay baseline and source of Supervisor worker peaks, keeping runs `52442292922`, `52399320030` and pipeline policy measurements from `52464123191` as historical calibration evidence
 - **AND** retain runs `52266799586` and `52274185213` as historical whole-shard observations, distinguished from file estimates
-- **AND** use the rounded same-OS Blacksmith median file weights as the fallback when a Windows 12-shard placement estimate is absent
+- **AND** for calibrated suites, `estimateShardFileDuration(name, "win32", 12)` and `estimateShardFileDuration(name, "darwin", 2)` continue to return rounded same-OS Blacksmith medians independently of placement
 - **AND** keep Wave 57–59 hosted smoothing for four-shard macOS replay and eight-shard Windows
 
 #### Scenario: Current shard calibration coverage
@@ -604,7 +606,8 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 #### Scenario: Place measured Windows shards
 
 - **WHEN** splitting twelve Windows Blacksmith jobs
-- **THEN** use measured observations and documented estimates for reserved slots and Briefs placement
+- **THEN** for reserved slots, Briefs and companions use the explicit estimate precedence of the measured `52749950330` span first, the rounded same-OS Blacksmith median for a missing or null span, and the fixture estimator only when both are unavailable
+- **AND** on the `52506583519` replay cap maximum load at 511,239 ms, companions of anchors ≥ 488,000 ms at 2,500 ms and all remaining sums below 485,000 ms with max/min ≤ 1.35
 - **AND** rebalance eligible companions without weakening separations or historical replay ceilings
 
 ### Requirement: Blacksmith Windows replay seed validation
@@ -672,3 +675,26 @@ The runner SHALL use recorded worker estimates when their count matches the effe
 
 - **WHEN** a sharded file's effective worker count matches the number of recorded worker estimates
 - **THEN** its jobs use the recorded worker estimates
+
+### Requirement: Blacksmith placement calibration after fixture growth
+
+The scheduler SHALL account for imported fixture work in its owning suite when balancing Windows twelve-way and macOS two-way layouts. Calibration SHALL retain separate whole-job observations, measured file spans and fallback estimates.
+
+#### Scenario: Replay the Wave 56 observation
+
+- **WHEN** reading run `52749950330` in shard order
+- **THEN** Windows job seconds are 390, 265, 1018, 601, 364, 417, 469, 353, 431, 327, 244 and 252 and macOS job seconds are 359 and 265
+- **AND** no job duration or residual is used as a measured file span, including the single-suite Windows 4/12 job
+
+#### Scenario: Compare eligible assignments
+
+- **WHEN** scoring the original and proposed assignments with the same per-platform estimates
+- **THEN** strictly reduce Windows 3/12 below 1,061,439 ms and the documentation cohort below 12 companions and 249,629 ms of companion work without increasing the Windows maximum
+- **AND** reduce the macOS sum gap below 77,839 ms or retain the original assignment with exhaustive evidence that no eligible move or swap improves it within replay bounds
+- **AND** preserve anchor positions, hotspot separation, all historical replay ceilings and exact inventory coverage
+
+#### Scenario: Reproduce the partition
+
+- **WHEN** supplying the same inventory in forward and reverse order for each target layout on any supported host
+- **THEN** ordered shard contents match for that layout and every suite occurs once
+- **AND** estimates remain independent of live timings, host speed and local paths
