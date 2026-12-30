@@ -2519,6 +2519,30 @@ test("Blacksmith predictions warn without failing at either advisory boundary", 
   }
 });
 
+test("candidate uses the selected repository for Blacksmith advisory boundaries", async t => {
+  const { repo, put, git } = await candidateCopy(t);
+  const files = (await readdir(path.join(repo, "tests"))).sort();
+  const weights = Object.fromEntries(files.map(file => [file, 100]));
+  await put("scripts/test-shard.mjs", "export function partitionTestFiles(files) { return [files]; }\n");
+  await put("tests/test-shards.mjs", "export function shardedFixtureJobs() { return [{}]; }\n");
+  git("init", "--quiet");
+  configureFixtureGit(repo);
+  git("add", ".");
+  git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Base");
+  for (const [ms, level] of [[200000, null], [200001, "headroom"], [240000, "headroom"], [240001, "over target"]]) {
+    const calibration = { blacksmithRun52834254255: {
+      "win32/12": { spansMs: { ...weights, [files[0]]: ms } },
+      "darwin/2": { spansMs: weights },
+    } };
+    await put("scripts/shard-weights.json", JSON.stringify({ win32: weights, darwin: weights, calibration }));
+    const result = await checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+    assert.equal(result.ok, true, JSON.stringify(result.failures));
+    assert.deepEqual(result.headroomAlerts.filter(alert => alert.check === "blacksmith_wall"), level ? [{
+      check: "blacksmith_wall", message: `win32 1/12 ${files[0]}: file span ${ms} ms (${level})`,
+    }] : []);
+  }
+});
+
 async function candidateCopy(t) {
   const { repo: temporaryRoot, put: putFixture } = await fixture(t);
   const repo = path.join(temporaryRoot, "worktree");

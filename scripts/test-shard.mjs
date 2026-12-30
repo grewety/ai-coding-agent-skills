@@ -527,7 +527,8 @@ function withinWindowsReplay(shards) {
   const ordinary = [];
   for (const [index, files] of shards.entries()) {
     const anchor = windowsPlacementMs[windowsAnchors[index]];
-    const sum = files.reduce((total, file) => total + windowsPlacementMs[file], 0);
+    // Historical documentation timings already include the promoted suites.
+    const sum = files.reduce((total, file) => total + (windowsPlacementMs[file] ?? 0), 0);
     if (sum > 511_239) return false;
     if (anchor >= 488_000) {
       if (sum - anchor > 2_500) return false;
@@ -601,7 +602,7 @@ function refineMeasuredShards(original, jobs, separate, windows) {
         }
       }
     }
-    if (!best) return shards.map(files => files.slice());
+    if (!best) return shards.map(files => files.toSorted());
     shards = best;
   }
 }

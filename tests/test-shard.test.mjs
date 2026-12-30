@@ -423,7 +423,7 @@ test("active placement uses the latest per-job Blacksmith spans and provisional 
   for (const [platform, total, digest, wall, loads] of [
     ["win32", 12, "53841c225d879de4af3e2aa087ac52dc8a7289116719e8e814ce9c95851e82db",
       [116, 306, 923, 86, 244, 72, 101, 132, 52, 387, 147, 238],
-      [292084, 536636, 384785, 61922, 357904, 44192, 73393, 289282, 23908, 524655, 386360, 468975]],
+      [355608, 355909, 354440, 183367, 355079, 163792, 192993, 321344, 145821, 357544, 301096, 357103]],
     ["darwin", 2, "cb0dcf0f0c91e45ddf9d2332a1049e208ba40675f64b8ac6fc0ef641fe3f06f5",
       [254, 214], [571562, 571562]],
   ]) {
@@ -439,9 +439,17 @@ test("active placement uses the latest per-job Blacksmith spans and provisional 
     }
     const current = shardsFor(total, platform);
     assertInventory(current, total, platform);
-    if (platform === "win32") assertSeparated(current, [documentation, ...promoted]);
     const weights = { ...spansMs, ...provisionalMs };
-    deepEqual(current.map(files => sum(files.map(file => weights[file]))), loads);
+    const load = files => sum(files.map(file => weights[file]));
+    const refined = current.map(load);
+    if (platform === "win32") {
+      assertSeparated(current, [documentation, ...promoted]);
+      const initialPeak = max(shards.map(load));
+      equal(initialPeak, 536636);
+      ok(max(refined) < initialPeak, "Refinement must reduce the initial Windows peak");
+    }
+    for (const files of current) deepEqual(files, files.toSorted());
+    deepEqual(refined, loads);
   }
 });
 

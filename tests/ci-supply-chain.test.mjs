@@ -1058,7 +1058,8 @@ test("classification tolerates missing or unsafe limits without changing routes"
   const fixture = await classifierFixture();
   const actual = await readFile(new URL("../scripts/limits.json", import.meta.url), "utf8");
   assert.equal(JSON.parse(actual).ciBlacksmithJobMaxSeconds, 300);
-  for (const limits of [null, "{", "{}", '{"ciBlacksmithJobMaxSeconds":"300"}']) {
+  for (const limits of [null, "{", "{}", ...["300", 0, 301].map(ciBlacksmithJobMaxSeconds =>
+    JSON.stringify({ ciBlacksmithJobMaxSeconds }))]) {
     const result = runClassifier(fixture, {}, () => { throw Error("unavailable"); }, limits);
     assert.equal(result.limit, "");
     assert.equal(result.blacksmith, false);
@@ -1085,10 +1086,12 @@ async function timingFixture() {
       CI_BLACKSMITH_JOB_MAX_SECONDS: "300", GITHUB_STEP_SUMMARY: "summary", ...overrides,
     };
     const calls = [], delays = [], warnings = [];
+    const signal = new AbortController().signal;
     let summary = "";
     await script.runInNewContext({
       process: { env },
       console: { log: line => warnings.push(line) },
+      AbortSignal: { timeout(ms) { assert.equal(ms, 15000); return signal; } },
       require(name) {
         assert.equal(name, "node:fs");
         return { appendFileSync(file, value) { assert.equal(file, "summary"); summary += value; } };
@@ -1096,6 +1099,7 @@ async function timingFixture() {
       setTimeout(resolve, ms) { delays.push(ms); resolve(); },
       async fetch(url, options) {
         assert.equal(options.headers.Authorization, "Bearer synthetic");
+        assert.equal(options.signal, signal);
         const page = Number(new URL(url).searchParams.get("page"));
         assert.equal(url, "https://api.github.com/repos/owner/repo/actions/runs/42/jobs?filter=all&per_page=100&page=" + page);
         calls.push(page);
