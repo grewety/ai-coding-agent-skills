@@ -115,7 +115,7 @@ while not os.path.exists(marker("go.json")):
 with open(marker("go.json")) as f:
   request=json.load(f)
 with open(marker("work.log"),"xb") as log:
-  p=subprocess.Popen(request["argv"],cwd=request["cwd"],start_new_session=True,
+  p=subprocess.Popen(request["argv"],cwd=request["cwd"],env=request.get("env"),start_new_session=True,
     stdin=subprocess.DEVNULL,stdout=log,stderr=log)
 leader=token(p.pid)
 code=None
@@ -277,6 +277,14 @@ while (![IO.File]::Exists($go)) {
   Start-Sleep -Milliseconds 50
 }
 $r=[IO.File]::ReadAllText($go) | ConvertFrom-Json
+if ($null -ne $r.env) {
+  foreach ($name in [Environment]::GetEnvironmentVariables().Keys) {
+    [Environment]::SetEnvironmentVariable($name,$null)
+  }
+  foreach ($entry in $r.env.psobject.Properties) {
+    [Environment]::SetEnvironmentVariable($entry.Name,$entry.Value)
+  }
+}
 $code=[TickJob]::Run($r.argv[0],$r.line,$r.cwd,$dir,$false)
 Publish 'empty.json' @{pid=$PID;code=$code;stopped=[IO.File]::Exists($stop)}
 `;
@@ -416,11 +424,11 @@ export async function terminate(directory, handle, host, owner, signal) {
   signal?.throwIfAborted();
   if (handle.kind === "core") {
     check(validCore(handle, owner.launch_id));
-    await execute(host.hc, ["kill", handle.terminal], { cwd: directory, timeout: 5000, signal });
+    await execute(host.hc, ["kill", handle.terminal], { cwd: directory, timeout: windows ? 15000 : 5000, signal });
   } else {
     check(windows && handle.kind === "windows" && processIdentity(handle.pid)?.start === handle.start);
     await execute(path.join(process.env.SystemRoot, "System32", "taskkill.exe"),
-      ["/pid", String(handle.pid), "/t", "/f"], { cwd: directory, timeout: 5000, signal });
+      ["/pid", String(handle.pid), "/t", "/f"], { cwd: directory, timeout: 15000, signal });
   }
   // An accepted asynchronous kill is not an exit receipt. Reap checks again.
 }
@@ -456,7 +464,7 @@ async function wrapper(root, key, launch, pin, state) {
   try { context = await wrapperContext(root, slot, pin, state); }
   catch { return abort(); }
   const { authorize, host, member } = context;
-  const request = { ...binding, directory, member };
+  const request = { ...binding, directory, member, ...context.prepared };
   try {
     command = await host.prepareTick(request);
     check(command.cwd === member.worktree && Array.isArray(command.argv) &&
@@ -469,7 +477,7 @@ async function wrapper(root, key, launch, pin, state) {
   let evidence;
   if (["job", "subreaper"].includes(slot.tick.containment)) {
     check(!command.containment && slot.tick.containment === (windows ? "job" : "subreaper"));
-    try { evidence = await nativeWorkload(directory, { argv: command.argv, cwd: command.cwd }, authorize); }
+    try { evidence = await nativeWorkload(directory, { argv: command.argv, cwd: command.cwd, ...(command.env && { env: command.env }) }, authorize); }
     catch (error) {
       if (!record(path.join(directory, "containment.json")) && !record(path.join(directory, "go.json"))) return abort();
       throw error;

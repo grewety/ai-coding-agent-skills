@@ -15,8 +15,8 @@ import {
 } from "./delivery-operations-fixture.mjs";
 import { loadSupervisor, decisionInput } from "./delivery-operations-supervisor-helpers.mjs";
 import {
-  testRunnerPipeline, testTrustedAdmission, testTerminalBoundary, testSettlementCrashes,
-  testEventCustody, testRestartCustody,
+  testRunnerPipeline, testTrustedAdmission, testSettlementBoundary, testSettlementCrashes,
+  testOfflineCustody, testRestartCustody,
 } from "./delivery-operations-wave-train.mjs";
 
 fixtureTest("Hindsight pairing locks verified banks and rejects unsafe local setup", async t => {
@@ -678,10 +678,10 @@ testRunnerPipeline();
 
 testTrustedAdmission();
 
-testTerminalBoundary();
+testSettlementBoundary();
 
 testSettlementCrashes();
-testEventCustody();
+testOfflineCustody();
 testRestartCustody();
 
 fixtureTest("pipeline policy: mandatory gate timeout", testPolicyTimeout);

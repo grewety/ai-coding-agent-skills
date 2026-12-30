@@ -10,7 +10,7 @@ import { candidate, doctor, encodeCheckpoint, github, gitObservation, lockObserv
   pages, readBrief, readCheckpoint, writeCheckpoint } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
 import { derive, inspection, inspectMember, render } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-derivation.mjs";
 import { briefTemplate } from "../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-transition.mjs";
-import { retainRecap } from "./delivery-operations-fixture.mjs";
+import { emptyRecap, retainRecap } from "./delivery-operations-fixture.mjs";
 import { claimWave, settleWave, grantDigest } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs";
 import { status } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-runner.mjs";
 
@@ -575,24 +575,48 @@ test("Windows Git ignores worktree git.exe and observes long paths", { skip: pro
 test("tick-only status advances through verified ordinals and retains final explain-slot", t => {
   const root = rootFor(t);
   const keys = generateKeyPairSync("ed25519");
+  const operator = generateKeyPairSync("ed25519");
   const value = { schema_version: 1, project: "demo", grant_id: "grant", issued_at_ms: now, expires_at_ms: now + 100000,
     max_waves: 3, max_wall_hours: 1, pause_file: "wave-train.pause", auto_promote_loop_improvements: false,
-    recovery_public_key: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64") };
+    closeout_public_key: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+    recovery_public_key: operator.publicKey.export({ type: "spki", format: "der" }).toString("base64") };
   const publish = (name, data) => fs.writeFileSync(path.join(root, name), JSON.stringify(data), { mode: 0o600 });
   publish("grant.json", value);
-  const at = n => ({ ...wave, wave_id: "grant-wave-" + n, wave_ordinal: n });
+  const checksum = value => createHash("sha256").update(value).digest("hex");
+  const source = "---\nchange_id: sample\nlane: parked\nstage: brief\nscope_paths: src\n---\n";
+  const file = path.join(root, "briefs", "now", "sample.md");
+  fs.mkdirSync(path.join(root, "briefs", "parked"), { recursive: true });
+  fs.writeFileSync(path.join(root, "briefs", "parked", "sample.md"), source);
+  const at = n => ({ ...wave, members: [{ ...member, brief: file }], wave_id: "grant-wave-" + n, wave_ordinal: n, closeout: {} });
   const close = entry => {
+    const folder = path.join(root, "briefs");
+    for (const lane of ["now", "parked"]) fs.mkdirSync(path.join(folder, lane), { recursive: true });
+    const output = (key, artifact) => {
+      const receipt = { status: "verified", artifact };
+      entry.closeout[key] = checksum(JSON.stringify(receipt));
+      publish(entry.wave_id + "." + key + ".json", receipt);
+    };
+    const park = JSON.stringify(["park", grantDigest(value), entry.wave_id, change_id, head]);
+    const approval = sign(null, Buffer.from(park), operator.privateKey).toString("base64");
+    const proof = { change_id, wave_id: entry.wave_id, outcome: "parked", approval, brief: checksum(source), head, commit: null };
+    output("settlement-" + checksum(change_id), proof);
+    const recap = emptyRecap({ wave: entry.wave_ordinal, claim_id: entry.wave_id, grant_sha256: grantDigest(value),
+      handover_sha256: checksum(JSON.stringify(entry.members)) }, { outcome: "launched", evidence_sha256: checksum(JSON.stringify([proof])) });
+    recap.answers["1"] = "No hosted CI runs for parked work.";
+    output("wave-recap", recap);
+    output("pitfalls", { audited: true, pitfalls: recap.pitfalls, keys: [] });
+    output("relay", { keys: [] });
     const message = JSON.stringify(["tick-closeout-v1", grantDigest(value), entry]);
     const terminal = createHash("sha256").update(message).digest("hex");
-    writeCheckpoint(root, { ...entry, closeout: { terminal } });
+    writeCheckpoint(root, { ...entry, closeout: { ...entry.closeout, terminal } });
     assert.throws(() => status(root));
     publish(entry.wave_id + ".terminal.json", { signature: sign(null, Buffer.from(message), keys.privateKey).toString("base64") });
   };
   const view = (...args) => JSON.parse(execFileSync(process.execPath, [runner, ...args, "--records-root", root, "--json"]));
-  writeCheckpoint(root, wave);
+  writeCheckpoint(root, at(1));
   writeCheckpoint(root, at(2));
   assert.throws(() => status(root));
-  close(wave);
+  close(at(1));
   for (const ordinal of [2, 3]) {
     writeCheckpoint(root, at(ordinal));
     assert.equal(view("status").wave, ordinal);

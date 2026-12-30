@@ -483,7 +483,7 @@ export function checkPipeline(ctx, challenge) {
 }
 
 function verifyPipeline({ root, folder, host, state }, load = read, verify) {
-  if (host.host_sha256) need(hash(load(path.join(root, "runner-host.mjs"))) === host.host_sha256, "Host changed");
+  if (host.host_sha256) need(hash(load(path.join(root, host.jsonHost ? "host.json" : "runner-host.mjs"))) === host.host_sha256, "Host changed");
   if (!state) return approvedPipeline(root, host, load, verify);
   const { pin } = state;
   const config = locations(root, host, verify);

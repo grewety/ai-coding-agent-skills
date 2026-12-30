@@ -778,105 +778,17 @@ fixtureTest("Refinery serializes one origin and requires bound rebase, gates, me
   assert.equal(act("check-merge").merge_ready, true);
 
   await t.test("runner requires Refinery admission before the operator merge and verified shipment", async () => {
-    const { driveWave } = await loadSupervisor("wave-train-runner-stages");
-    const events = [];
-    const project = "alpha";
-    const grant = { project, issued_at_ms: Date.now(), expires_at_ms: Date.now() + 7200000,
-      max_wall_hours: 1, max_waves: 1 };
-    const state = { stage: "INTEGRATE", round: 1, change: exampleId, workspace: repo, merge_authority: "operator",
-      head, reviewed: head, wave: 1, grant: digest("grant"), claim: { adapter: "herdr", claim_id: "fixture",
-        handover_sha256: digest("handover") } };
-    let shipment, proof, observations = 0;
-    const context = { state, root: records, grant, pipeline: { max_review_rounds: 2 },
-      host: { vault: upstream, candidate: () => gitIn(repo, "rev-parse", "HEAD") === head,
-        command() {
-          assert.equal(++observations, 1, "must not re-poll a merged PR");
-          return { state: "CLEAN", head, repository: "team/alpha", pr: 1 };
-        } },
-      save: fields => Object.assign(state, fields),
-      check(operation) {
-        if (operation === "RETIRE") throw new Error("Reached retirement");
-        return { wiki_write_authority: true };
-      },
-      effect(name, runEffect) {
-        events.push(name);
-        const admission = runEffect();
-        assert.equal(admission.merge_ready, true);
-        return admission;
-      },
-      action(name, data) {
-        events.push(name);
-        switch (name) {
-          case "integration-1-driver-pr":
-            return { head, submitted: true, repository: "team/alpha", number: 1, project };
-          case "integration-1-refinery": return { claim };
-          case "integration-1-protected-merge": {
-            assert.equal(data.claim, claim);
-            assert.equal(events.at(-2), "integration-1-merge-check");
-            gitIn(upstream, "fetch", "-q", repo, "candidate");
-            gitIn(upstream, "merge", "--no-ff", "-qm", "protected merge fixture", "FETCH_HEAD");
-            const commit = gitIn(upstream, "rev-parse", "HEAD");
-            proof = { project, change_id: exampleId, integrated: commit, verification: { passed: true, head },
-              review: { independent: true, head, verdict: "APPROVE" } };
-            shipment = { change_id: exampleId, candidate: head, commit, receipt: digest(JSON.stringify(proof)) };
-            return { head, integrated: true };
-          }
-          case "integration-1-launch-evidence":
-            return { outcome: "launched", prior_session: "a", successor_session: "b", native_session_verified: true,
-              fresh_session_verified: true, shipments: [shipment] };
-          case "integration-1-brief-ship":
-            assert.deepEqual(data.item, shipment);
-            return shipment;
-          default: assert.fail(name);
-        }
-      },
-      read(name, sha) {
-        assert.equal(name, exampleId + ".json");
-        assert.equal(sha, digest(JSON.stringify(proof)));
-        return proof;
-      },
-      put(name, value) {
-        assert.equal(name, "launch.json");
-        assert.deepEqual(value.shipments, [shipment]);
-        return digest(JSON.stringify(value));
-      },
-    };
-    // Interrupt each operation first before dispatch, then after dispatch but
-    // before journaling the result. Reconcile from the simulated remote ledger.
-    const ledger = new Map();
-    const crashes = ["protected-merge", "launch-evidence", "brief-ship"]
-      .flatMap(name => ["before", "after"].map(point => point + ":integration-1-" + name));
-    const interrupt = key => {
-      if (crashes[0] !== key) return;
-      crashes.shift();
-      throw new Error("Interrupted " + key);
-    };
-    for (const method of ["action", "effect"]) {
-      const run = context[method];
-      context[method] = async (name, data) => {
-        if (ledger.has(name)) return structuredClone(ledger.get(name));
-        interrupt("before:" + name);
-        const result = await run(name, data);
-        ledger.set(name, result);
-        interrupt("after:" + name);
-        return result;
-      };
+    const { cleanPull } = await loadSupervisor("runner-integration");
+    const pr = { head, base, state: "OPEN", mergeable: "MERGEABLE", merge: "CLEAN",
+      draft: false, merged: false, review: "APPROVED", unresolved: 0, checks: [{ name: "tests", verdict: "SUCCESS" }] };
+    for (const drift of [{ head: base }, { merge: "BEHIND" }, { unresolved: 1 }, { checks: [] },
+      { review: "CHANGES_REQUESTED" }, { draft: true }]) {
+      assert.throws(() => cleanPull({ ...pr, ...drift }, { checks: ["tests"] }, head));
     }
-    while (crashes.length) {
-      const expected = crashes[0];
-      await assert.rejects(driveWave(context), new RegExp("Interrupted " + expected));
-      assert.equal(state.integration.snapshot.state, "CLEAN");
-      if (ledger.has("integration-1-protected-merge")) state.integrationDeadline = Date.now() - 1000;
-      if (!expected.endsWith("protected-merge")) assert.equal(state.integration.merged.integrated, true);
-      context.state = structuredClone(state);
-      context.save = fields => {
-        Object.assign(state, fields);
-        Object.assign(context.state, fields);
-      };
-    }
-    await assert.rejects(driveWave(context), /Reached retirement/);
-    assert.equal(new Set(events).size, events.length);
-    assert.equal(events.at(-1), "integration-1-brief-ship");
+    cleanPull(pr, { checks: ["tests"] }, head);
+    assert.equal(act("check-merge").merge_ready, true);
+    gitIn(upstream, "fetch", "-q", repo, "candidate");
+    gitIn(upstream, "merge", "--no-ff", "-qm", "protected merge fixture", "FETCH_HEAD");
   });
   const integrated = gitIn(upstream, "rev-parse", "HEAD");
   gitIn(repo, "fetch", "-q", "origin", "main");

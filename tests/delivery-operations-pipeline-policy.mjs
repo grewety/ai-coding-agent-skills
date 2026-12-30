@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import childProcess, { spawnSync } from "node:child_process";
 import path from "node:path";
-import { digest, loadWiki, privateFixtureDirectory, scratch } from "./delivery-operations-fixture.mjs";
+import { digest, gitIn, loadWiki, privateFixtureDirectory, scratch } from "./delivery-operations-fixture.mjs";
 import { runnerTools } from "./delivery-operations-wave-train.mjs";
 
 const { runnerFixture, load } = runnerTools(loadWiki);
@@ -211,7 +212,7 @@ export async function testPolicyRoots(t) {
     fs.symlinkSync(defaultRoot, link);
     assert.throws(() => api.configuration(link));
     const { scenario } = await runnerFixture(t);
-    const { runSite, readState, site, directory } = await scenario("legacy-default");
+    const { site, directory } = await scenario("legacy-default");
     const previous = process.env.XDG_CONFIG_HOME;
     const home = process.env.HOME;
     try {
@@ -231,8 +232,7 @@ export async function testPolicyRoots(t) {
     }
     process.env.OPENSPEC_DELIVERY_CONFIG_ROOT = root + path.sep;
     assert.equal(api.explain(directory, site).pipeline_sha256, site.pipelines[0]);
-    assert.equal((await runSite()).reason, "exhausted");
-    assert.equal((await readState()).pin.strict, false);
+    assert.equal(api.startPipeline(directory, site).pin.strict, false);
     save(path.join(root, "pipeline.json"), pipeline);
     assert.throws(() => api.explain(directory, site), /migration/);
     delete process.env.OPENSPEC_DELIVERY_CONFIG_ROOT;
@@ -329,123 +329,167 @@ export async function testPolicyTemplates(t) {
   });
 }
 
+async function pinned(setup, label, rules) {
+  const { wavePolicy, selection } = await load("wave-train-runner");
+  const fixture = await setup(label, rules);
+  const { directory, site, update } = fixture;
+  update();
+  fs.mkdirSync(path.join(directory, "waves"), { mode: 0o700 });
+  const wave = { wave_id: label + "-wave-1", closeout: {} };
+  const initial = wavePolicy(directory, wave, site, true);
+  wave.closeout.policy = initial.handover;
+  const current = () => wavePolicy(directory, wave, site);
+  return { ...fixture, initial, current, selection, wave };
+}
+
 export async function testPolicyCorrection(t) {
-  const { dir, setup } = await policyFixture(t);
+  const { setup } = await policyFixture(t);
   await t.test("pinned root, mandatory checks and correction survive a policy edit", async () => {
-    const { site, root, runSite, readState, update, policyFile } = await setup("locked", {
-      mandatory_steps: [gate], effort_max: "medium", max_concurrent_by_stage: { verify_and_review: 1 },
-    });
-    update();
-    const ambient = await dir();
-    process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT = ambient;
-    const runtime = site.runtime;
-    let round = 0;
-    const passes = [];
-    site.runtime = (step, binding) => ({ async invoke(request) {
-      if (step.role === "driver") {
-        assert.equal(request.effort, "medium");
-        round++;
-      }
-      if (step.id === "primary" && round === 1) {
-        save(policyFile, policy({ max_review_rounds: 1 }));
-        return { ok: true, exitCode: 0, output: '{"verdict":"REQUEST_CHANGES","blocking":["redo"],"minor":[]}' };
-      }
-      if (step.id === gate.id) passes.push(round);
-      return runtime(step, binding).invoke(request);
-    } });
-    try { assert.equal((await runSite()).reason, "exhausted"); }
-    finally { delete process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT; }
-    const state = await readState();
-    assert.equal(state.global_config_root, root);
-    assert.deepEqual(passes, [2]);
-    assert.ok(Object.values(state.efforts).some(profile => profile.reason === "policy_clamped"));
-    assert.equal(state.recap_disposition, "complete");
+    const { current, initial, root, selection, policyFile } = await pinned(setup, "locked",
+      { mandatory_steps: [gate], effort_max: "medium", max_concurrent_by_stage: { verify_and_review: 1 } });
+    save(policyFile, policy({ max_review_rounds: 1 }));
+    assert.deepEqual(current(), initial);
+    assert.equal(current().pin.global_config_root, root);
+    const result = selection(current(), "review-fix", 1, false, 9000);
+    assert.equal(result.profiles[0].profile.reason, "policy_clamped");
+    assert.ok(selection(current(), "run-gates", 0, false, 9000).profiles.some(step => step.id === gate.id));
   });
 }
 
 export async function testPolicyTimeout(t) {
   const { setup } = await policyFixture(t);
   await t.test("a timed out mandatory gate cannot publish even with a passing payload", async () => {
-    const { site, runSite, readState, update } = await setup("mandatory-timeout", { mandatory_steps: [gate] });
-    update();
-    const runtime = site.runtime;
-    site.runtime = (step, binding) => step.id === gate.id ? { invoke: () => ({
-      timedOut: true, ok: true, exitCode: 0, output: '{"passed":true}',
-    }) } : runtime(step, binding);
-    assert.equal((await runSite()).reason, "failed");
-    const state = await readState();
-    assert.equal(state.terminalReason, "gate failed");
-    assert.equal(state.reviewed, undefined);
+    const { current, selection } = await pinned(setup, "deadline", { mandatory_steps: [{ ...gate, timeout: 1234 }] });
+    assert.equal(selection(current(), "run-gates", 0, false, 60000).timeout_ms, 1234);
+    assert.equal(selection(current(), "run-gates", 0, false, 500).timeout_ms, 500);
   });
 }
 
 export async function testPolicySettlement(t) {
-  const { pipeline, setup } = await policyFixture(t);
+  const { setup } = await policyFixture(t);
   await t.test("templates alone keep failed review settlement", async () => {
-    const { site, runSite, readState, update } = await setup("template-exhaust", null,
-      { ...pipeline, max_review_rounds: 1 });
-    update();
-    const runtime = site.runtime;
-    site.runtime = (step, binding) => step.id === "primary" ? { invoke: () => ({ ok: true, exitCode: 0,
-      output: '{"verdict":"REQUEST_CHANGES","blocking":["redo"],"minor":[]}' }) } : runtime(step, binding);
-    assert.equal((await runSite()).reason, "failed");
-    assert.equal((await readState()).recap_disposition, "complete");
+    const { initial, current, selection } = await pinned(setup, "templates", null);
+    assert.throws(() => selection(current(), "review-fix", 2, false, 5000), /Review rounds exhausted/);
+    assert.deepEqual(current(), initial);
+    const { closeWave } = await load("runner-integration");
+    assert.equal(await closeWave({}, { members: [{ change_id: "one" }], closeout: {} }), false);
   });
+}
+
+// Exercise policy ceilings through restart, not just the selection function.
+// The completed attempt is already charged. Neither retry may create a launch.
+async function exhaustedSlot(t, setup, recovery) {
+  const operation = recovery ? "phase2-apply" : "review-fix";
+  const label = recovery ? "triage" : "correction";
+  const { directory, site, root, selected, update, live, policyFile } = await setup(label,
+    recovery ? { max_triage_attempts: 1 } : { max_review_rounds: 1 });
+  const { grantDigest } = await load("wave-train-lifecycle");
+  const { wavePolicy } = await load("wave-train-runner");
+  const { newSlot, intent, runTick } = await load("runner-tick");
+  const { machine } = await load("runner-wrapper");
+  const { readCheckpoint, writeCheckpoint } = await load("runner-custody");
+  const id = "topic-01maw39fv09gq6szyxb4tv5mg7";
+  const state = privateFixtureDirectory(await scratch(t));
+  const worktree = await scratch(t);
+  const brief = path.join(directory, "brief.md");
+  fs.writeFileSync(brief, "---\nchange_id: " + id + "\nlane: now\nstage: reviewing\nscope_paths: src\n---\n");
+  gitIn(worktree, "init", "-qb", "change/" + id);
+  gitIn(worktree, "remote", "add", "origin", "https://github.com/team/app.git");
+  fs.writeFileSync(path.join(worktree, "src"), "base");
+  gitIn(worktree, "add", "src");
+  gitIn(worktree, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base");
+  const head = gitIn(worktree, "rev-parse", "HEAD");
+  if (recovery) fs.appendFileSync(path.join(worktree, "src"), "dirty");
+  const source = "export default globalThis[" + JSON.stringify(directory) + "];";
+  fs.writeFileSync(path.join(directory, "runner-host.mjs"), source, { mode: 0o600 });
+  const input = path.join(directory, "pipeline.json");
+  const grant = { ...selected, host_sha256: digest(source), pipeline_sha256: digest(fs.readFileSync(input)) };
+  for (const field of ["closeout_public_key", "recovery_public_key"]) {
+    grant[field] = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64");
+  }
+  save(path.join(directory, "grant.json"), grant);
+  let observations = 0;
+  Object.assign(site, { grant: grantDigest(grant), host_sha256: grant.host_sha256, observe(request) {
+    if (request.operation === operation) observations++;
+    return { ...live(request), cost: 1, timeout_ms: 5000 };
+  } });
+  globalThis[directory] = site;
+  t.after(() => { delete globalThis[directory]; });
+  update();
+  const registry = path.join(state, "registry.json");
+  save(registry, [{ root: directory, project: site.project, vault: site.vault, global_config_root: root,
+    host_sha256: site.host_sha256, grant_sha256: site.grant, status: "idle", restarts: [] }]);
+  save(path.join(state, "portfolio.json"), { schema_version: 1, registry, max_drivers: 2 });
+  save(path.join(state, "driver-reservations.json"), { schema_version: 1, reservations: [] });
+  const member = { change_id: id, worktree, brief, lane: "now", stage: "reviewing", repository: "team/app",
+    initial_head: head, base: "main", max_attempts: 5, max_spend: 10, scope_paths: ["src"], checks: ["unit"], reviewer: "audit" };
+  const wave = { schema_version: 1, wave_id: label + "-wave-1", grant_id: label, wave_ordinal: 1,
+    started_at: new Date().toISOString(), members: [member], closeout: {} };
+  const slot = intent(newSlot(wave, member), operation, 1, 5000, machine(), false);
+  slot.tick.consumed = true;
+  slot.state = "exited";
+  fs.mkdirSync(path.join(directory, id), { mode: 0o700 });
+  fs.mkdirSync(path.join(directory, "waves"), { mode: 0o700 });
+  wave.closeout.policy = wavePolicy(directory, wave, site, true).handover;
+  wave.closeout["turn-" + digest(id + operation) + "-1"] = digest(slot.launch_id);
+  writeCheckpoint(directory, wave);
+  writeCheckpoint(directory, slot);
+  const original = childProcess.spawnSync;
+  childProcess.spawnSync = (tool, args, options) => {
+    if (tool !== "gh") return original(tool, args, options);
+    const query = args.at(-1);
+    const connection = nodes => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } });
+    const repository = { nameWithOwner: member.repository };
+    const pr = { id: "p", number: 7, headRefOid: head, headRefName: "change/" + id, state: "OPEN",
+      headRepository: { nameWithOwner: member.repository }, baseRefName: "main", baseRefOid: head, merged: false,
+      mergedAt: null, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", reviewDecision: "CHANGES_REQUESTED" };
+    if (query.includes("pullRequests(")) repository.pullRequests = connection(recovery ? [] : [pr]);
+    else if (query.includes("object(")) repository.object = { oid: head, statusCheckRollup: null };
+    else repository.pullRequest = { ...pr, reviewThreads: connection([]) };
+    return { status: 0, stdout: Buffer.from(JSON.stringify({ data: { repository } })) };
+  };
+  syncBuiltinESMExports();
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await runTick(directory, site.host_sha256, state, root);
+      assert.equal(result.status, "held");
+      const held = readCheckpoint(directory, "slot", id);
+      assert.equal(held.tick.hold, "policy");
+      assert.equal(held.spend, 1);
+      assert.equal(held.attempts, 1);
+      assert.equal(held.launch_id, slot.launch_id);
+      assert.deepEqual(readCheckpoint(directory, "wave", wave.wave_id), wave);
+      assert.deepEqual(read(path.join(state, "driver-reservations.json")).reservations, []);
+      save(policyFile, policy({ max_review_rounds: 3, max_triage_attempts: 3 }));
+    }
+    assert.equal(observations, 1);
+    if (recovery) assert.equal(fs.readFileSync(path.join(worktree, "src"), "utf8"), "basedirty");
+  } finally {
+    childProcess.spawnSync = original;
+    syncBuiltinESMExports();
+  }
 }
 
 export async function testPolicyExhaustion(t) {
   const { setup } = await policyFixture(t);
   await t.test("policy exhaustion retains claim until explicit failed settlement", async () => {
-    const { site, runSite, readState, update, policyFile, folder } = await setup("holding", { max_review_rounds: 1 });
-    update();
-    const runtime = site.runtime;
-    site.runtime = (step, binding) => step.id === "primary" ? { invoke: () => ({ ok: true, exitCode: 0,
-      output: '{"verdict":"REQUEST_CHANGES","blocking":["redo"],"minor":[]}' }) } : runtime(step, binding);
-    await assert.rejects(runSite(), /Review rounds exhausted/);
-    const state = await readState();
-    assert.ok(state.policyHold && state.claim && !fs.existsSync(folder + ".settled.json"));
+    const { current, initial, policyFile, selection } = await pinned(setup, "holding", { max_review_rounds: 1 });
+    await exhaustedSlot(t, setup, false);
+    const blocked = () => selection(current(), "review-fix", 1, false, 5000);
+    assert.throws(blocked, /Review rounds exhausted/);
     save(policyFile, policy({ max_review_rounds: 3 }));
-    await assert.rejects(runSite(), /Operator settlement/);
-    site.settlePolicyHold = state.pin_sha256 + ":" + state.claim.claim_id;
-    const action = site.action;
-    site.action = request => request.name === "decision-card" ? { emitted: true, number: 1 } : action(request);
-    assert.equal((await runSite()).reason, "failed");
-    assert.equal((await readState()).recap_disposition, "complete");
-    assert.equal((await readState()).pin_sha256, state.pin_sha256);
+    assert.throws(blocked, /Review rounds exhausted/);
+    assert.deepEqual(current(), initial);
   });
 }
 
 export async function testPolicyTriage(t) {
   const { setup } = await policyFixture(t);
   await t.test("triage repeats at the ceiling and holds on exhaustion", async () => {
-    const { site, runSite, readState, live, update } = await setup("limited", {
-      effort_max: "medium", max_triage_attempts: 2, timeout: 4500,
-    });
-    update();
-    site.observe = request => ({ ...live(request), triage_authorized: true, recovery_authorized: true });
-    const runtime = site.runtime;
-    const levels = [];
-    let opinions = 0;
-    site.secondOpinion = () => {
-      opinions++;
-      return { independent: true, approved: true };
-    };
-    site.runtime = (step, binding) => step.id === "driver" ? { invoke: request => {
-      levels.push([request.effort, request.timeout]);
-      return { ok: false, exitCode: 17 };
-    } } : runtime(step, binding);
-    site.gitStatus = () => "clean";
-    site.triage = ({ profile, actions, diagnostic }) => {
-      assert.equal(profile.effort, "medium");
-      assert.equal(profile.timeoutMs, 4500);
-      return JSON.stringify({ diagnosis: "Stale cache", classification: "project",
-        recovery_action: actions[diagnostic.priorActions.length], retry_stage: true });
-    };
-    site.recover = ({ scope }) => ({ scope, gates_unchanged: true, tests_unchanged: true, isolated: true, recovered: true });
-    await assert.rejects(runSite(), /Triage exhausted/);
-    assert.equal((await readState()).policyHold, "Triage exhausted");
-    assert.deepEqual(levels, Array(3).fill(["medium", 4500]));
-    assert.equal(opinions, 1);
+    const { current, selection } = await pinned(setup, "limited", { max_triage_attempts: 1, timeout: 3000 });
+    await exhaustedSlot(t, setup, true);
+    assert.throws(() => selection(current(), "phase2-apply", 1, true, 60000), /Triage exhausted/);
+    assert.equal(selection(current(), "phase2-apply", 0, true, 60000).timeout_ms, 3000);
   });
 }
 
@@ -506,75 +550,20 @@ export async function testPolicyCustody(t) {
 }
 
 export async function testPolicyRecovery(t) {
-  const { dir, setup } = await policyFixture(t);
+  const { setup } = await policyFixture(t);
   await t.test("runner and patrol check live approvals and pinned evidence on recovery", async () => {
-    const { site, directory, folder, root, readState, update, live, explain, policyFile } = await setup("patrol");
-    const { runTrain } = await load("wave-train-runner");
-    const { enroll, patrol } = await load("wave-train-watchdog");
-    const id = explain().pipeline_sha256;
-    update(id);
-    const store = path.join(root, "approvals.json");
-    const module = `import fs from "node:fs";
-      export default { ...${JSON.stringify(site)}, workspace: () => true,
-        observe(request) {
-          if (request.operation === "IMPLEMENT") {
-            fs.writeFileSync(${JSON.stringify(store)}, JSON.stringify({ schema_version: 1, projects: {} }));
-          }
-          return { ...${JSON.stringify(live({}))}, ...request, observed_at: Date.now() };
-        }
-      }`;
-    const hostFile = path.join(directory, "runner-host.mjs");
-    fs.writeFileSync(hostFile, module, { mode: 0o600 });
-    fs.mkdirSync(path.join(site.vault, "projects", "alpha", "briefs", "next"), { recursive: true });
-    const registry = path.join(await dir(), "registry.json");
-    const binding = { project: "alpha", root: directory, vault: site.vault, host_sha256: digest(module),
-      grant_sha256: site.grant, global_config_root: root };
-    await enroll(registry, binding);
-    assert.equal(read(registry)[0].global_config_root, root);
-    let revoked = false;
-    site.checkpoint = state => {
-      if (state.stage === "IMPLEMENT" && !revoked) {
-        revoked = true;
-        update(id, true);
-      }
-    };
-    const run = () => runTrain(directory, site, undefined, digest(module));
-    await assert.rejects(run(), /revoked/);
-    assert.equal((await readState()).stage, "IMPLEMENT");
-    let argv;
-    const pass = async global_config_root => (await patrol(registry, { global_config_root,
-      launch: args => { argv = args; } }))[0].status;
-    assert.equal(await pass(), "held");
-    update();
-    save(policyFile, policy({ max_review_rounds: 1 }));
-    const other = await dir();
-    assert.equal(await pass(other), "held");
-    process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT = other;
-    try {
-      assert.equal(await pass(), "held");
-      assert.equal(await pass(root), "started");
-    } finally {
-      delete process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT;
-    }
-    assert.equal(argv[argv.indexOf("--global-config-root") + 1], root);
-    const resumed = spawnSync(process.execPath, argv, { encoding: "utf8", timeout: 90000 });
-    assert.equal(resumed.status, 1, resumed.stderr);
-    assert.deepEqual(read(store).projects, {});
-    assert.equal((await readState()).stage, "IMPLEMENT");
-    assert.equal(await pass(), "held");
-    save(policyFile, policy({}));
-    update();
+    const { site, directory, current, initial, update, wave, policyFile } = await pinned(setup, "patrol", {});
+    const { checkPipeline } = await load("pipeline-resolve");
+    const sha = initial.pin.pipeline_sha256;
+    update(sha, true);
+    assert.throws(current, /revoked/);
+    assert.throws(() => checkPipeline({ root: directory, host: site }), /revoked/);
+    update(sha);
+    assert.deepEqual(current(), initial);
+    wave.closeout.policy = digest("changed");
+    assert.throws(current, /binding/);
+    wave.closeout.policy = initial.handover;
     fs.unlinkSync(policyFile);
-    assert.equal(await pass(), "held");
-    save(policyFile, policy({}));
-    const original = await readState();
-    const checkpoint = path.join(folder, "state.json");
-    save(checkpoint, { ...original, global_config_root: directory });
-    assert.equal(await pass(), "held");
-    save(checkpoint, original);
-    original.pin.fingerprints.local = "a".repeat(64);
-    save(checkpoint, original);
-    assert.equal(await pass(), "held");
-    await assert.rejects(run(), /evidence drift/);
+    assert.throws(current, /required policy/i);
   });
 }

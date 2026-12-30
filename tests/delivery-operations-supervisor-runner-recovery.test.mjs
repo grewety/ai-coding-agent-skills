@@ -13,7 +13,7 @@ import {
 } from "./delivery-operations-fixture.mjs";
 import { loadSupervisor, waveFixture, recommendedIds, blockersFor } from "./delivery-operations-supervisor-helpers.mjs";
 import {
-  offlineOpenSpec, testReviewRejection, testBoundedRecovery, testLiveDrain, testDrainHistory,
+  offlineOpenSpec, testReviewRejection, testBoundedRecovery, testLiveDrain, testHistoryPagination,
 } from "./delivery-operations-wave-train.mjs";
 
 const handoverCli = fileURLToPath(new URL("release-train-supervisor/scripts/handover-write.mjs", skills));
@@ -806,7 +806,7 @@ testReviewRejection([["nonzero"], ["stdout-only"]]);
 testBoundedRecovery([["recover"], ["exhaust"]]);
 
 testLiveDrain();
-testDrainHistory();
+testHistoryPagination();
 
 fixtureTest("pipeline policy: claim retention on exhaustion", testPolicyExhaustion);
 fixtureTest("pipeline policy: triage exhaustion", testPolicyTriage);

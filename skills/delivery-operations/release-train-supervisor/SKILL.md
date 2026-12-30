@@ -2,14 +2,14 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.33.0
+version: 1.34.0
 ---
 
 # Supervise a release train
 
 Use the [portable dispatch protocol and request templates](references/dispatch.md) for parallel or sequential choices, monitoring and escalation.
 
-Use [one bounded tick](references/wave-train.md#one-bounded-tick) only with a pinned host, exclusive grant and private portfolio. Continue observing and reaping during pauses. Require full workload exit before replacement.
+Use [one bounded tick](references/wave-train.md#one-bounded-tick) only with a pinned host, exclusive grant and private portfolio. Use [pinned JSON or custom hosts](references/handover.md#operator-binding). Drain the old engine before cutover. Continue observing and reaping during pauses. Require full workload exit before replacement.
 
 Inspect with `wave-train-runner.mjs status`, `explain-slot <change_id>` or `doctor --timer-context`. See [read-only inspection](references/wave-train.md#read-only-inspection) and [handover trust](references/handover.md#inspection-evidence).
 
@@ -88,7 +88,7 @@ For a qualified project pipeline, follow the [runner binding and recovery proced
 Keep updates manual unless separately authorized before claim. Require qualified effort profiles, bounded triage and private friction evidence. Hold uncertain effects and unverifiable restoration for reconciliation.
 Use `wave-train-runner.mjs status --json` with the private records root for read-only inspection.
 For [private patrol and pipeline changes](references/wave-train.md#private-patrol), use `wave-train-watchdog.mjs` and `wave-train-pipeline.mjs`. Use `pipeline-resolve.mjs` for policy and template resolution. Verify pinned custody and live approval before restart. Preview edits and approve separately.
-Keep the native claim and settlement checks and all phase grants in force.
+Require exact reviewed HEAD for publication, conditional Refinery merge and shipment. Verify external handoffs separately. Recheck signed closeout and all seven recap answers before the next wave.
 
 At startup and clean halt show the [live capability report](references/wave-train.md#capability-report).
 For example, startup without a private binding looks like this.

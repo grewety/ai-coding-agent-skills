@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-import { tickOwned } from "./runner-tick.mjs";
-import { spawn } from "node:child_process";
+import { statusPosition } from "./runner-tick.mjs";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import { createServer } from "node:http";
@@ -14,10 +13,10 @@ import { requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, readBytes, parseRecordJson, readPrivateJson,
   verifyPrivateDirectory, publishBytes, sameNode } from "./record-io.mjs";
 import { grantDigest } from "./wave-train-lifecycle.mjs";
-import { verifyTimeAndPause } from "./wave-train-extensions.mjs";
+import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { hash } from "./wave-recap-proof.mjs";
-import { boundedTurn, hostTurn, withProgress, groupAbsent, processIdentity, processStartMs, uuidPattern, cancelWindowsTree } from "./agent-adapters.mjs";
-import { childWaves, recoveryOwner, createLease, reconcileChildren, loadGrant, locate, observe, put, verifiedHost } from "./wave-train-runner.mjs";
+import { boundedTurn, execute, internalEnvironment, withProgress, processStartMs, uuidPattern } from "./agent-adapters.mjs";
+import { hostBytes, loadTickGrant, observe, put, verifiedHost, wavePolicy } from "./wave-train-runner.mjs";
 import { checkPipeline, configuration, globalRoot } from "./pipeline-resolve.mjs";
 import { watchIssue, watchPull } from "./pr-watch-snapshot.mjs";
 
@@ -92,33 +91,26 @@ async function transaction(file, create, action) {
 function controls(row, reconciliation = false) {
   const { root, project, vault, bus } = row;
   need(privateRecordsRoot(root) === root && canonical(vault) && (!bus || canonical(bus)), "Root drift");
-  const grant = loadGrant(root);
-  need(grant.project === project && grantDigest(grant) === row.grant_sha256 &&
-    hash(readBytes(path.join(root, "runner-host.mjs"), 262144, { ownerOnly: true })) === row.host_sha256,
-  "Approval mismatch");
+  const grant = loadTickGrant(root);
+  need(grant.project === project && grantDigest(grant) === row.grant_sha256, "Approval mismatch");
+  hostBytes(root, row.host_sha256, grant);
   verifyTimeAndPause(root, grant, row.grant_sha256, Date.now);
-  const next = locate(root, grant);
-  if (next.state) {
-    const { state, folder } = next;
-    need(state.schema_version === 1 && Number.isSafeInteger(state.generation) && state.generation > 0 &&
-      sha(state.handover) && sha(state.pipeline) && state.effects && typeof state.effects === "object" &&
-      hash(readBytes(path.join(folder, "handover.json"), 2097152)) === state.handover &&
-      hash(readBytes(path.join(folder, "pipeline.json"), 262144)) === state.pipeline, "Invalid checkpoint");
-    verifyTimeAndPause(root, grant, row.grant_sha256, Date.now, state.extension);
-  }
-  if (next.exhausted || next.stopped) {
-    need(reconciliation && (next.state?.stage === "SETTLE" ||
-      (next.state?.stage === "LOOP" && exists(path.join(root, "runner.lock")))), "Inactive train");
-  }
-  need(!next.state ||
-    (next.state.grant === row.grant_sha256 && next.state.wave === next.wave && next.state.change), "Inactive wave");
-  assertDecisionAllowsWave(root, project, Date.now(), next.state?.change);
-  return { grant, ...next };
+  const position = statusPosition(root, grant, effectiveBounds(root, grant, row.grant_sha256).max_waves);
+  need(!position?.exhausted && !exists(path.join(root, "runner.lock")) &&
+    !exists(path.join(root, "watchdog.pending.json")), "Outstanding or inactive custody");
+  assertDecisionAllowsWave(root, project, Date.now());
+  return { grant, wave: position?.wave ?? 1, current: position?.current };
+}
+
+function checkPolicy(ctx) {
+  if (ctx.current) wavePolicy(ctx.root, ctx.current, ctx.host);
+  else checkPipeline(ctx);
 }
 
 async function bind(row, reconciliation = false) {
   const context = controls(row, reconciliation);
-  const host = await bounded(() => verifiedHost(row.root, row.host_sha256));
+  const host = await bounded(() => verifiedHost(row.root, row.host_sha256,
+    row.explicit_root === false ? undefined : row.global_config_root, row.global_config_root));
   need(["herdr", "orca", "antigravity"].includes(host.adapter) && Array.isArray(host.pipelines) &&
     host.pipelines.every(sha) && host.project === row.project && host.vault === row.vault && host.watch?.bus === row.bus &&
     host.grant === row.grant_sha256, "Project binding changed");
@@ -127,7 +119,7 @@ async function bind(row, reconciliation = false) {
   const config = configuration(global_config_root, host.policy_required, enrolledRoot);
   need(!row.global_config_root || row.global_config_root === config.root, "Enrolled root drift");
   const ctx = { ...context, root: row.root, config, host: { ...host, global_config_root, enrolledRoot, host_sha256: row.host_sha256 } };
-  checkPipeline(ctx);
+  checkPolicy(ctx);
   return ctx;
 }
 
@@ -161,14 +153,6 @@ export async function enroll(file, binding, remove = false, automatic = false) {
     save();
     return { project: binding.project, enrolled: !remove };
   });
-}
-
-function queued(directory, suffix) {
-  need(canonical(directory), "Missing queue");
-  const files = readdirSync(directory, { withFileTypes: true }).filter(entry =>
-    entry.name.endsWith(suffix) && !entry.name.startsWith("."));
-  need(files.every(entry => entry.isFile()), "Unsafe queue");
-  return files.length > 0;
 }
 
 function currentAdmission(target, comments) {
@@ -215,275 +199,37 @@ export async function observations(host, transport, ctx = {}) {
   return events;
 }
 
-async function permit(row, ctx, operation) {
-  const reply = await observe(ctx, { operation, project: row.project, nonce: randomUUID(),
-    grant_sha256: row.grant_sha256, wave: ctx.wave, change_id: ctx.state?.change ?? null });
-  const fresh = controls(row, operation === "watchdog-recover");
-  need(fresh.stopped === ctx.stopped && fresh.exhausted === ctx.exhausted && fresh.wave === ctx.wave &&
-    fresh.state?.generation === ctx.state?.generation && reply.evidence_verified === true, "Stale patrol evidence");
-  checkPipeline({ ...ctx, ...fresh });
-}
-
-function live(identity, inspect) {
-  need(identity && sha(identity.start) && Number.isSafeInteger(identity.pid) && identity.pid > 1 &&
-    identity.pid !== process.pid && Number.isSafeInteger(identity.group) && identity.group > 0, "Unknown identity");
-  const current = inspect(identity.pid);
-  if (current === null) return false;
-  need(current?.start === identity.start && current.group === identity.group && current.pid === identity.pid, "PID reuse");
-  return true;
-}
-
-function terminate(identity, tree) {
-  if (tree && process.platform === "win32") {
-    const marker = new Error("terminated");
-    need(cancelWindowsTree({ pid: identity.pid, kill() {} }, marker) === marker, "Tree termination uncertain");
-    return;
-  }
-  try { process.kill(tree ? -identity.group : identity.pid, "SIGKILL"); }
-  catch (error) { if (error.code !== "ESRCH") throw error; }
-}
-
-async function stop(identity, tree, check, runtime) {
-  const { inspect = processIdentity, kill = terminate, absent = groupAbsent } = runtime;
-  if (tree) need(identity.group === identity.pid, "Shared process group");
-  const remaining = () => live(identity, inspect) ||
-    (tree && process.platform !== "win32" && !absent(identity.group));
-  if (remaining()) {
-    await check();
-    if (remaining()) kill(identity, tree);
-  }
-  for (let count = 0; count < 25; count++) {
-    if (!live(identity, inspect) && (!tree || absent(identity.group))) return;
-    await wait(100);
-  }
-  throw new Error("Unconfirmed exit");
-}
-
-async function core(child, watch, check) {
-  need(/^[a-f0-9-]{36}$/.test(child.attempt) && path.isAbsolute(child.cwd), "Unknown attempt");
-  const read = async () => {
-    const rows = await bounded(() => watch.terminals(child.attempt));
-    const matches = rows.filter(row => row.labels?.attempt === child.attempt);
-    const row = matches[0];
-    need(matches.length === 1 && row.cwd === child.cwd && row.labels["herdr.space"] && row.id && row.address &&
-      (!child.id || (row.id === child.id && row.address === child.address && row.labels["herdr.space"] === child.space)),
-    "Unknown terminal custody");
-    return row;
-  };
-  const initial = await read();
-  const same = async () => {
-    const row = await read();
-    need(row.id === initial.id && row.address === initial.address &&
-      row.labels["herdr.space"] === initial.labels["herdr.space"], "Terminal drift");
-    return row;
-  };
-  if (initial.state === "live") {
-    await check();
-    need((await same()).state === "live" && await bounded(() => watch.terminateTerminal({ attempt: child.attempt,
-      id: initial.id, address: initial.address, space: initial.labels["herdr.space"] })) === true, "Cleanup failed");
-  }
-  need(["finished", "exited", "failed", "killed"].includes((await same()).state), "Unverified terminal exit");
-}
-
-export async function recover(owner, row, host, check, runtime = {}) {
-  const now = (runtime.clock ?? Date.now)();
-  need(owner.machine === hash(hostname()) && Number.isSafeInteger(owner.progress_at) && owner.progress_at <= now &&
-    Number.isSafeInteger(owner.sequence) && owner.sequence >= 0 && Number.isSafeInteger(owner.deadline) &&
-    owner.deadline <= owner.progress_at + 86430000 && Object.hasOwn(owner, "child"), "Unknown lease");
-  if (live(owner, runtime.inspect ?? processIdentity)) {
-    const proof = hash(JSON.stringify(owner));
-    if (owner.deadline >= now) {
-      delete row.suspect;
-      return "live";
-    }
-    if (row.suspect !== proof) {
-      row.suspect = proof;
-      return "suspect";
-    }
-    await stop(owner, false, check, runtime);
-  }
-  const child = owner.child;
-  if (child !== null) {
-    need(child && (!child.pending || (child.adapter === "codex" && child.attempt && child.cwd)), "Unknown child custody");
-    if (child.adapter === "codex") await core(child, host.watch, check);
-    else {
-      need(["codex-direct", "codex-app-server"].includes(child.adapter), "Unknown Driver");
-      await stop(child, true, check, runtime);
-      if (process.platform === "win32" && !runtime.absent) {
-        need(await bounded(() => host.watch.treeExited(child)) === true, "Unverified Windows tree exit");
-      }
-    }
-  }
-  delete row.suspect;
-  return "recovered";
-}
-
-function launch(args, root) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, { cwd: root, detached: true, windowsHide: true, stdio: "ignore" });
-    child.once("error", reject);
-    child.once("spawn", () => {
-      child.unref();
-      resolve();
-    });
-  });
-}
-
-function eventLedger(root, grant, events) {
-  const file = path.join(root, "watchdog.events.json");
-  const prior = readPrivateJson(file, 262144);
-  need(prior === undefined || (sha(prior?.grant) && Array.isArray(prior.done) && prior.done.every(sha)),
-    "Invalid observation ledger");
-  const key = event => hash(JSON.stringify(event));
-  const observed = new Set(events.map(key));
-  const done = prior?.grant === grant ? prior.done.filter(id => observed.has(id)) : [];
-  const save = () => put(file, { grant, done }, true);
-  return { fresh: events.filter(event => !done.includes(key(event))), save,
-    acknowledge(event) {
-      done.push(key(event));
-      save();
-    } };
-}
-
-async function projectPass(row, save, runtime) {
-  const { root, project } = row;
-  need(privateRecordsRoot(root) === root, "Root drift");
-  let ctx;
-  const lock = path.join(root, "runner.lock");
-  const pending = path.join(root, "watchdog.pending.json");
-  const guard = path.join(root, "runner.acquire");
-  const ownerFile = path.join(lock, "owner.json");
-  const ticket = randomUUID();
-  const result = await exclusive(guard, async () => {
-    if (exists(path.join(root, "tick.lock")) || tickOwned(root, loadGrant(root))) return "tick-owned";
-    const envRoot = process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT || undefined;
-    const selected = runtime.global_config_root ?? envRoot;
-    need(!selected || !row.global_config_root || globalRoot(selected) === row.global_config_root, "Patrol root drift");
-    ctx = await bind({ ...row, global_config_root: row.global_config_root ?? selected,
-      explicit_root: selected !== undefined ? true : row.explicit_root }, true);
-    need(!ctx.state?.policyHold, "Operator settlement required");
-    const terminal = ctx.exhausted || ctx.stopped;
-    need(!exists(pending), "Outstanding launch");
-    const now = Date.now();
-    need(row.restarts.every(time => time <= now), "Clock drift");
-    row.restarts = row.restarts.filter(time => now - time < 900000);
-    const recovering = Boolean(exists(lock));
-    if (!recovering && childWaves(root, ctx.grant).length) {
-      await permit(row, ctx, "watchdog-recover");
-      createLease(lock, ctx.host, row.host_sha256);
-    }
-    if (exists(lock)) {
-      const identity = verifyPrivateDirectory(lock);
-      let bytes = readBytes(ownerFile, 65536, { ownerOnly: true });
-      const verify = () => {
-        need(sameNode(identity, verifyPrivateDirectory(lock)) && readBytes(ownerFile, 65536, { ownerOnly: true }).equals(bytes),
-          "Runner advanced");
-      };
-      const check = async () => {
-        await permit(row, ctx, "watchdog-recover");
-        verify();
-      };
-      const owner = parseRecordJson(bytes);
-      need(owner.machine === hash(hostname()) && owner.project === project &&
-        owner.host_sha256 === row.host_sha256 && owner.grant === row.grant_sha256, "Unbound lease");
-      const waves = childWaves(root, ctx.grant, owner);
-      for (const wave of waves) if (wave.wave === ctx.wave) ctx.state = wave.state;
-      if (recovering) {
-        if (terminal && live(owner, runtime.inspect ?? processIdentity)) return "live";
-        const state = await recover(recoveryOwner(owner, waves), row, ctx.host, check, runtime);
-        if (state !== "recovered") return state;
-      } else need(owner.pid === process.pid && owner.child === null, "Lease changed");
-      await check();
-      await reconcileChildren(waves, ctx.host, identity, undefined, verify);
-      await check();
-      if (owner.child) {
-        const released = { ...owner, child: null };
-        put(ownerFile, released, true);
-        bytes = Buffer.from(JSON.stringify(released) + "\n");
-      }
-      const repaired = locate(root, ctx.grant, identity);
-      if (terminal) {
-        need((repaired.stopped || repaired.exhausted) && repaired.state.stage === "LOOP" &&
-          repaired.state.recap_disposition === "complete", "Incomplete terminal settlement");
-      }
-      verify();
-      unlinkSync(ownerFile);
-      rmdirSync(lock);
-    }
-    childWaves(root, ctx.grant);
-    if (terminal) return "held";
-    if (row.restarts.length >= 3) return "backoff";
-    if (ctx.host.watch?.issues?.length || ctx.host.watch?.pulls?.length) await permit(row, ctx, "watchdog-poll");
-    const events = await observations(ctx.host, runtime.transport);
-    const briefs = queued(path.join(row.vault, "projects", project, "briefs", "next"), "");
-    const bus = row.bus && queued(path.join(row.bus, "inbox", "incoming"), ".json");
-    const ledger = eventLedger(root, row.grant_sha256, events);
-    if (ctx.host.watch?.pulls || ctx.host.watch?.issues) ledger.save();
-    if (!ctx.state && !briefs && !bus && !ledger.fresh.length) return "idle";
-    if (ledger.fresh.length || bus) need(typeof ctx.host.watch?.lifecycle === "function", "Missing lifecycle binding");
-    await permit(row, ctx, "watchdog-spawn");
-    if (tickOwned(root, ctx.grant)) return "tick-owned";
-    row.restarts.push(Date.now());
-    row.status = "held";
-    save();
-    put(pending, { ticket, global_config_root: ctx.config.root, strict: ctx.config.strict, host: row.host_sha256, grant: row.grant_sha256, wave: ctx.wave,
-      events: hash(JSON.stringify(events)), bus: Boolean(bus) });
-    return "ready";
-  });
-  if (result !== "ready") return result;
-  controls(row);
-  await (runtime.launch ?? launch)([runner, "resume", "--records-root", root, "--host-sha256", row.host_sha256,
-    ...(ctx.config.strict ? ["--global-config-root", ctx.config.root] : []),
-    "--grant-sha256", row.grant_sha256, "--ticket", ticket, "--json"], root);
-  return "started";
-}
-
-// Called only after the runner has atomically exchanged its launch ticket for
-// the lease. A qualified host rechecks admission and the bound lane transition.
-export async function reconcileEvents(ctx, ticket) {
-  const { host, grant, root } = ctx;
-  assertDecisionAllowsWave(root, grant.project, Date.now(), ctx.state?.change);
-  checkPipeline(ctx);
-  need(!ctx.stopped && !ctx.exhausted && grantDigest(grant) === ticket.grant &&
-    hash(readBytes(path.join(root, "runner-host.mjs"), 262144, { ownerOnly: true })) === ticket.host,
-  "Patrol authority changed");
-  const events = await observations(host, undefined, ctx);
-  need(ticket.wave === ctx.wave && hash(JSON.stringify(events)) === ticket.events, "Observation changed");
-  const ledger = eventLedger(root, ticket.grant, events);
-  if (ticket.bus) {
-    need(queued(path.join(host.watch.bus, "inbox", "incoming"), ".json"), "Bus changed");
-    ledger.fresh.push({ action: "intake" });
-  }
-  for (const event of ledger.fresh) {
-    const request = { operation: "watchdog-" + event.action, project: grant.project,
-      nonce: randomUUID(), wave: ctx.wave, grant_sha256: ticket.grant, event_sha256: hash(JSON.stringify(event)) };
-    const reply = await withProgress(ctx, "watch:observe", 4400, () => observe(ctx, request));
-    assertDecisionAllowsWave(root, grant.project, Date.now(), ctx.state?.change);
-    checkPipeline(ctx);
-    need(reply.wiki_write_authority === true && reply.evidence_verified === true &&
-      await hostTurn(ctx, "watch:lifecycle", signal => host.watch.lifecycle(event, request, signal)) === true,
-    "Unverified lifecycle");
-    if (event.action !== "intake") ledger.acknowledge(event);
-  }
-}
-
+// Do not hold registry.update while a tick acquires portfolio custody.
 export async function patrol(file, runtime = {}) {
-  return transaction(file, false, async (rows, save) => {
-    for (const row of rows) {
-      try {
-        const original = row.restarts;
-        const status = await projectPass(row, save, runtime);
-        if (status === "tick-owned") {
-          row.restarts = original;
-          continue;
-        }
-        row.status = status;
-      }
-      catch { row.status = "held"; }
-      save();
-    }
-    return summary(rows);
-  });
+  const rows = readRegistry(file);
+  const results = [];
+  for (const row of rows) {
+    let status = "held";
+    try {
+      const now = Date.now();
+      const selected = runtime.global_config_root ?? process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT;
+      need(!selected || !row.global_config_root || globalRoot(selected) === row.global_config_root, "Root drift");
+      need(!["held", "suspect", "backoff"].includes(row.status) &&
+        row.restarts.every(time => time <= now) && row.restarts.filter(time => now - time < 900000).length < 3,
+      "Recovery hold");
+      const ctx = await bind(row);
+      const events = await observations(ctx.host, runtime.transport, ctx);
+      const reply = await observe(ctx, { operation: "watchdog-tick", project: row.project, nonce: randomUUID(),
+        grant_sha256: row.grant_sha256, wave: ctx.wave, observations_sha256: hash(JSON.stringify(events)) });
+      need(reply.evidence_verified === true && controls(row).wave === ctx.wave &&
+        JSON.stringify(readRegistry(file)) === JSON.stringify(rows), "Changed patrol evidence");
+      checkPolicy(ctx);
+      const args = [runner, "tick", "--once", "--json", "--records-root", row.root,
+        "--host-sha256", row.host_sha256, "--global-config-root", ctx.config.root];
+      const env = { ...internalEnvironment(row.root), STATE_ROOT: path.dirname(file),
+        OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT: ctx.config.root };
+      const data = await (runtime.execute ?? execute)(process.execPath, args, { cwd: row.root, env, timeout: process.platform === "win32" ? 290000 : 110000 });
+      const result = parseRecordJson(Buffer.from(data));
+      if (["idle", "observed", "busy", "exhausted", "settled"].includes(result.status)) status = result.status;
+    } catch { /* No fallback launch, ticket replay or silent registry edits. */ }
+    results.push({ project: row.project, status });
+  }
+  return summary(results);
 }
 
 function summary(rows) {
@@ -646,7 +392,8 @@ ${unix.map(value => "    <string>" + xml(value) + "</string>").join("\n")}
   const winArg = value => '"' + value.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, "$&$&") + '"';
   return {
     instructions: "Preview only. Regenerate on the target OS with --registry and review absolute paths. " +
-      "Replace every REPLACE path before separately authorizing installation.",
+      "Replace every REPLACE path before separately authorizing installation. For systemd --user review loginctl enable-linger. " +
+      "Use Job Object containment on Windows. Wake WSL2 from Task Scheduler before the Linux timer.",
     launchd: { path: "~/" + relative, plist, bootstrap: "launchctl bootstrap " + domain, bootout: "launchctl bootout " + domain },
     systemdUser: { service: "[Service]\nType=oneshot\nKillMode=process\nExecStart=" + unix.map(systemd).join(" "),
       timer: "[Timer]\nOnStartupSec=1min\nOnUnitInactiveSec=1min\nUnit=wave-train.service\n[Install]\nWantedBy=timers.target" },

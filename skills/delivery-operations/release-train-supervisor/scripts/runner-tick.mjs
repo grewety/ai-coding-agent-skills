@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID, createPublicKey, verify } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { isDeepStrictEqual as equal } from "node:util";
-import { boundedTurn, execute, processIdentity } from "./agent-adapters.mjs";
-import { inspectRoot, id, count, oid, scopes, inSlotScope, resolveBrief, gitObservation, readCheckpoint,
+import { boundedTurn, execute, processIdentity, scrub, checkDiff } from "./agent-adapters.mjs";
+import { candidate as approvedCandidate, inspectRoot, id, count, oid, scopes, inSlotScope, lockObservation, resolveBrief, gitObservation, readCheckpoint,
   writeCheckpoint, validateWave, validateSlot, requireEvidence as check } from "./runner-custody.mjs";
 import { inspectMember } from "./runner-derivation.mjs";
 import { assertDecisionAllowsWave, assertTickAllowed, createSlotHold, inspectDecisionCard } from "./decision-gate-bridge.mjs";
@@ -12,7 +12,9 @@ import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { sameNode, readBytes, parseRecordJson, withPrivateRecordUpdate } from "./record-io.mjs";
-import { loadGrant, observe, verifiedHost } from "./wave-train-runner.mjs";
+import { closeWave, finishRebase, ownedLock, reconcileMember, settlement, untrusted, tickPosition, legacyEvidence } from "./runner-integration.mjs";
+import { loadGrant, loadTickGrant, observe, enrolledHost, reapHost, hostBytes, wavePolicy, selection }
+  from "./wave-train-runner.mjs";
 import { containment, validCore, machine, mono, shell, python, record, save, detach, launchDir, claimLaunch, terminate } from "./runner-wrapper.mjs";
 
 const exists = file => fs.lstatSync(file, { throwIfNoEntry: false });
@@ -69,9 +71,14 @@ def transition():
 print(transition())
 `;
 
+export function windowsLockOptions(tool, input) {
+  const PSModulePath = path.win32.join(path.win32.dirname(tool), "Modules");
+  return { timeout: 30000, env: { PSModulePath, TICK_TRANSITION: input } };
+}
+
 const nt = String.raw`
 $ErrorActionPreference='Stop'
-$r=[Console]::In.ReadToEnd() | ConvertFrom-Json
+$r=$env:TICK_TRANSITION | ConvertFrom-Json
 $guard=[IO.File]::Open($r.guard,'Open','ReadWrite','ReadWrite')
 try {
   try { $guard.Lock(0,1) } catch [IO.IOException] { 'busy'; return }
@@ -139,9 +146,8 @@ export async function acquireTick(root, name = "tick", fault = "") {
   const transition = async (before, stage) => {
     const input = JSON.stringify({ guard, target, expected: before?.toString("base64") ?? null, stage, fault });
     const output = await execute(windows ? shell() : python(), windows ?
-      ["-NoProfile", "-NonInteractive", "-Command", nt] : ["-I", "-c", posix],
-    { input, cwd: root, timeout: windows ? 15000 : 5000,
-      env: windows ? { PSModulePath: path.join(path.dirname(shell()), "Modules") } : {} });
+      ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", nt] : ["-I", "-c", posix],
+    { cwd: root, ...windows ? windowsLockOptions(shell(), input) : { input, timeout: 5000 } });
     check(["ok", "busy"].includes(output.trim()));
     return output.trim() === "ok";
   };
@@ -167,55 +173,7 @@ function persist(root, value) {
   check(writeCheckpoint(root, value) !== "hold");
 }
 
-function history(root, grant) {
-  const folder = path.join(root, "waves");
-  if (!exists(folder)) return [];
-  inspectRoot(folder);
-  return fs.readdirSync(folder).filter(name => name.endsWith(".json")).map(name => {
-    const wave = readCheckpoint(root, "wave", name.slice(0, -5));
-    check(wave.wave_id === wave.grant_id + "-wave-" + wave.wave_ordinal);
-    return wave;
-  }).filter(w => w.grant_id === grant.grant_id).sort((a, b) => a.wave_ordinal - b.wave_ordinal);
-}
-
-export function tickOwned(root, grant) {
-  return Boolean(exists(path.join(root, "tick.lock")) || history(root, grant).length);
-}
-
-export function assertLegacy(root, grant) {
-  check(!tickOwned(root, grant));
-}
-
-function legacyEvidence(root, grant) {
-  const prefix = grant.grant_id + "-wave-";
-  return fs.readdirSync(root).some(name => name.startsWith(prefix) &&
-    (/^\d+\.(?:claim|settled)\.json$/.test(name.slice(prefix.length)) ||
-      /^\d+$/.test(name.slice(prefix.length)) && exists(path.join(root, name, "state.json"))));
-}
-
-export function tickPosition(root, grant, max) {
-  const waves = history(root, grant);
-  if (!waves.length) return null;
-  check(waves.length <= max);
-  for (const [index, wave] of waves.entries()) {
-    check(wave.wave_ordinal === index + 1);
-    if (!wave.closeout.terminal) {
-      check(index === waves.length - 1);
-      return { wave: index + 1, current: wave };
-    }
-    const proof = record(path.join(root, wave.wave_id + ".terminal.json"));
-    const { terminal, ...checklist } = wave.closeout;
-    const message = JSON.stringify(["tick-closeout-v1", grantDigest(grant), { ...wave, closeout: checklist }]);
-    check(proof && hash(message) === terminal && verify(null, Buffer.from(message),
-      createPublicKey({ key: Buffer.from(grant.recovery_public_key, "base64"), type: "spki", format: "der" }),
-      Buffer.from(proof.signature, "base64")));
-  }
-  return waves.length === max ? { exhausted: true } : { wave: waves.length + 1, unpublished: true };
-}
-
-export function statusPosition(root, grant, max) {
-  return legacyEvidence(root, grant) ? null : tickPosition(root, grant, max);
-}
+export { assertLegacy, tickOwned, tickPosition, statusPosition } from "./runner-integration.mjs";
 
 export function newSlot(wave, m) {
   return validateSlot({ schema_version: 1, change_id: m.change_id, wave_id: wave.wave_id,
@@ -321,7 +279,7 @@ export function supervisorExited(handle, proof, inspect = processIdentity) {
     typeof proof.stopped === "boolean" && inspect(handle.pid)?.start !== handle.start);
 }
 
-export async function reap(root, slot, here, project, getHost, signal = AbortSignal.timeout(15000)) {
+export async function reap(root, slot, here, project, getHost, signal = AbortSignal.timeout(observationMs)) {
   if (!slot.tick) {
     check(["new", "exited"].includes(slot.state));
     if (slot.state === "new") {
@@ -394,7 +352,7 @@ export async function reap(root, slot, here, project, getHost, signal = AbortSig
     if (accepted) {
       check(accepted.launch_id === slot.launch_id && count(accepted.elapsed) && accepted.elapsed <= mono());
       if (!empty || current) {
-        if (mono() - accepted.elapsed >= 15000) hold(empty ? "wrapper-overdue" : "exit-unconfirmed");
+        if (mono() - accepted.elapsed >= observationMs) hold(empty ? "wrapper-overdue" : "exit-unconfirmed");
         return;
       }
     }
@@ -448,11 +406,14 @@ export function inspectDiff(m, slot, directory, recover = false) {
   check(!busy && head === slot.head && (recover || !dirty.length));
   const scope = reservation(m).scope_paths;
   const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames"];
-  const files = git(...args, "--name-only", "-z", m.initial_head, head, "--").split("\0").filter(Boolean);
+  const base = slot.planCommit && exists(path.join(directory, "supervisor-decision.json")) ?
+    approvedCandidate(path.dirname(directory), slot, git).base ?? m.initial_head : m.initial_head;
+  const files = git(...args, "--name-only", "-z", base, head, "--").split("\0").filter(Boolean);
   for (const file of [...files, ...dirty]) {
     scopes([file]);
     check(inSlotScope(file, m.change_id, scope));
   }
+  if (slot.planCommit && files.length && !recover) checkDiff(git(...args, base, head, "--"));
   if (!recover || recover === "verify") return;
   check(dirty.length && !slot.tick?.recovery_consumed);
   const snapshot = () => {
@@ -473,8 +434,8 @@ export function inspectDiff(m, slot, directory, recover = false) {
 }
 
 const observerCount = 4;
-const observationMs = 15000;
-const observationBudget = 60000;
+const observationMs = windows ? 45000 : 15000;
+const observationBudget = windows ? 180000 : 60000;
 
 export async function observeSlots(slots, observe, timeout = observationMs) {
   const started = mono();
@@ -574,7 +535,7 @@ async function portfolio(root, state, grant, pin, guard) {
       const wave = readCheckpoint(folder, "wave", slot.wave_id);
       const m = wave.members.find(item => item.change_id === key);
       check(m);
-      if (slot.state === "exited" && wave.closeout.terminal) {
+      if (["new", "exited"].includes(slot.state) && wave.closeout.terminal) {
         tickPosition(folder, value, effectiveBounds(folder, value, row.grant_sha256).max_waves);
         continue;
       }
@@ -609,27 +570,37 @@ function controls(ctx, wave, key) {
   checkPatrolGuard(path.join(root, "runner.acquire"));
   check(!exists(path.join(root, "runner.lock")) &&
     !exists(path.join(root, "watchdog.pending.json")) && !legacyEvidence(root, grant));
-  check(hash(readBytes(path.join(root, "runner-host.mjs"), 262144, { ownerOnly: true })) === pin &&
-    host.grant === grantDigest(loadGrant(root)) && host.project === grant.project &&
+  hostBytes(root, pin, grant);
+  if (exists(path.join(root, "waves", wave.wave_id + ".json"))) ctx.policy = wavePolicy(root, wave, ctx.policyHost);
+  check(
+    host.grant === grantDigest(loadTickGrant(root)) && host.project === grant.project &&
     host.vault === port.binding.vault && host.grant === grantDigest(grant));
   verifyTimeAndPause(root, grant, host.grant, Date.now, ctx.receipt);
   if (key) assertTickAllowed(root, grant.project, key, wave.members.map(m => m.change_id));
   else assertDecisionAllowsWave(root, grant.project, Date.now());
 }
 
-async function authorize(ctx, wave, operation, key) {
+function bindPolicy(ctx) {
+  const { binding } = ctx.port;
+  check(!ctx.selected || binding.global_config_root === ctx.selected);
+  ctx.policyHost = { ...ctx.host, host_sha256: ctx.pin, enrolledRoot: binding.global_config_root,
+    global_config_root: binding.explicit_root === false ? undefined : binding.global_config_root };
+}
+
+async function authorize(ctx, wave, operation, key, effect_id) {
   controls(ctx, wave, key);
   const reply = await observe(ctx, { operation, project: ctx.grant.project, nonce: randomUUID(),
-    wave: wave.wave_ordinal, grant_sha256: ctx.host.grant, ...(key && { change_id: key }) });
+    ...(effect_id && { effect_id }), wave: wave.wave_ordinal, grant_sha256: ctx.host.grant, ...(key && { change_id: key }) });
   controls(ctx, wave, key);
   return reply;
 }
 
 export async function wrapperContext(root, slot, pin, state) {
-  const host = await verifiedHost(root, pin);
+  const host = await enrolledHost(root, pin, state);
   const grant = loadGrant(root);
-  const wave = readCheckpoint(root, "wave", slot.wave_id);
+  let wave = readCheckpoint(root, "wave", slot.wave_id);
   const member = wave.members.find(m => m.change_id === slot.change_id);
+  let prepared;
   const authorizeWork = async () => {
     const until = mono() + 90000;
     while (mono() < until) {
@@ -649,18 +620,26 @@ export async function wrapperContext(root, slot, pin, state) {
   };
   const revalidate = async guard => {
     const port = await portfolio(root, state, grant, pin, guard);
+    const current = readCheckpoint(root, "wave", slot.wave_id);
+    check(!current.closeout.terminal && equal({ ...current, closeout: wave.closeout }, wave) &&
+      Object.entries(wave.closeout).every(([key, value]) => current.closeout[key] === value));
+    wave = current;
     const ctx = { host, grant, port, pin, root, guard };
+    bindPolicy(ctx);
     const reply = await authorize(ctx, wave, slot.tick.operation, slot.change_id);
+    const options = runtimeSelection(ctx, wave, slot, slot.tick.operation, reply, slot.tick.recovery_launch);
+    prepared = options;
     check(reply.cost === slot.tick.cost && reply.timeout_ms === slot.tick.timeout_ms);
     const live = readCheckpoint(root, "slot", slot.change_id);
     check(live.launch_id === slot.launch_id && !live.tick.hold && live.state !== "exited" &&
       Date.now() < Date.parse(live.deadline_at) && equal(wave, readCheckpoint(root, "wave", slot.wave_id)));
     inspectDiff(member, live, path.join(root, slot.change_id), live.tick.recovery_launch && "verify");
     check(equal(reservation(member).scope_paths, member.scope_paths));
+    if (host.jsonHost) host.verifyCommand(slot.tick.operation);
     controls(ctx, wave, slot.change_id);
   };
   await authorizeWork();
-  return { host, member, authorize: authorizeWork };
+  return { host, member, authorize: authorizeWork, prepared };
 }
 
 function disjoint(candidate, rows) {
@@ -693,6 +672,7 @@ async function admit(ctx, position) {
   withPrivateRecordUpdate(path.join(root, "engine-" + grant.grant_id), () => {
     controls(ctx, wave);
     check(!exists(path.join(directory, wave.wave_id + ".json")));
+    wave.closeout.policy = wavePolicy(root, wave, ctx.policyHost, true).handover;
     persist(root, wave);
   });
   return wave;
@@ -732,6 +712,24 @@ function updateLedger(ctx, wave, key, reservations) {
   ctx.port.data.reservations = reservations;
 }
 
+function runtimeSelection(ctx, wave, slot, operation, reply, recovery) {
+  if (operation === "dispatch-review") check(reply.independent === true);
+  if (operation === "review-fix") check(reply.repair_authorized === true);
+  const key = "turn-" + hash(slot.change_id + operation) + "-";
+  const turns = Object.keys(wave.closeout).filter(k => k.startsWith(key));
+  const current = key + slot.attempts;
+  const reserved = slot.state === "launching" || slot.state === "running";
+  const rounds = turns.length - Number(reserved && turns.includes(current));
+  const runtime = ctx.policy ? selection(ctx.policy, operation, rounds, recovery, reply.timeout_ms) : {};
+  if (runtime.timeout_ms) reply.timeout_ms = runtime.timeout_ms;
+  if (reserved && ctx.policy && !turns.includes(current)) {
+    check(ctx.lease);
+    wave.closeout[current] = hash(slot.launch_id);
+    persist(ctx.root, wave);
+  }
+  return { runtime, ...(operation === "review-fix" && { feedback: untrusted(scrub(reply.feedback)) }) };
+}
+
 async function dispatch(ctx, wave, m) {
   const { root, grant, port, lease } = ctx;
   const key = m.change_id;
@@ -739,13 +737,43 @@ async function dispatch(ctx, wave, m) {
   const other = port.active.filter(({ entry }) => entry.project !== grant.project ||
     entry.wave_id !== wave.wave_id || entry.change_id !== key);
   check(equal(candidate.scope_paths, m.scope_paths) && disjoint(candidate, other.map(a => a.entry)));
-  const slot = await move(ctx, wave, m);
+  const prior = settlement(root, wave, m);
+  if (prior) return prior.outcome;
+  const lane = resolveBrief(m).brief.lane;
+  const slot = ["parked", "shipped", "contributed"].includes(lane) ?
+    readCheckpoint(root, "slot", key) : await move(ctx, wave, m);
+  check(slot.wave_id === wave.wave_id);
+  if (["new", "exited"].includes(slot.state) && lane === "parked") return reconcileMember(ctx, wave, m, slot);
+  if (slot.state === "exited" && !slot.tick?.hold) {
+    const result = await finishRebase(ctx, wave, m, slot);
+    if (result) return result;
+    if (["shipped", "contributed"].includes(lane)) return reconcileMember(ctx, wave, m, slot, "closeout");
+  }
   if (slot.tick?.hold || ["running", "launching"].includes(slot.state)) return slot.tick?.hold ? "held" : "running";
 
   const rows = port.data.reservations;
-  check(rows.length < port.config.max_drivers);
+
   const derived = inspectMember(root, wave, m, { grant_id: grant.grant_id, ordinal: wave.wave_ordinal,
-    active: true, digest: grantDigest(grant) });
+    active: true, digest: grantDigest(grant) }, {
+    lock: () => {
+      if (m.merge_authority === "external") return "clear";
+      if (wave.closeout["acquiring-" + hash(key)] && !wave.closeout["claim-" + hash(key)]) return "clear";
+      if (wave.closeout["claim-" + hash(key)] && ownedLock(ctx, wave, m)) return "clear";
+      return lockObservation(root, m, wave);
+    },
+  });
+  if (["push-and-pr", "merge-ready", "update-branch", "closeout"].includes(derived.action)) {
+    if (derived.action === "update-branch" && m.merge_authority === "external") return "held";
+    if (["merge-ready", "update-branch"].includes(derived.action) && !slot.tick?.hold) {
+      if (slot.gates === "awaiting") derived.action = "run-gates";
+      else if (slot.review === "awaiting") derived.action = "dispatch-review";
+      else if (slot.review?.verdict === "findings") derived.action = "review-fix";
+    }
+    if (["push-and-pr", "merge-ready", "update-branch", "closeout"].includes(derived.action)) {
+      return reconcileMember(ctx, wave, m, slot, derived.action);
+    }
+  }
+  check(rows.length < port.config.max_drivers);
   const recovery = derived.action === "inspect-and-recover";
   const operation = recovery ? slot.tick?.operation : derived.action;
   if (!["phase1-propose", "phase2-apply", "run-gates", "dispatch-review", "review-fix"].includes(operation)) {
@@ -753,6 +781,11 @@ async function dispatch(ctx, wave, m) {
     return "held";
   }
   const reply = await authorize(ctx, wave, operation, key);
+  try { runtimeSelection(ctx, wave, slot, operation, reply, recovery); }
+  catch {
+    if (slot.tick) requestHold(root, grant.project, slot, "policy");
+    return "held";
+  }
   check(slot.attempts < m.max_attempts && slot.spend + reply.cost <= m.max_spend);
   try { inspectDiff(m, slot, path.join(root, key), recovery); }
   catch {
@@ -773,6 +806,7 @@ async function dispatch(ctx, wave, m) {
   persist(root, launched);
   port.active.push({ entry, slot: launched });
   const final = await authorize(ctx, wave, operation, key);
+  runtimeSelection(ctx, wave, launched, operation, final, recovery);
   check(final.cost === reply.cost && final.timeout_ms === reply.timeout_ms);
   check(equal(launched, readCheckpoint(root, "slot", key)));
   await detach(root, launched, ctx.pin, ctx.state);
@@ -786,12 +820,21 @@ async function act(ctx) {
   try {
     ctx.port = await portfolio(root, state, grant, pin, guard);
     ctx.guard = guard;
+    bindPolicy(ctx);
     const { max_waves, receipt } = effectiveBounds(root, grant, grantDigest(grant));
     ctx.receipt = receipt;
     const position = tickPosition(root, grant, max_waves) ?? { wave: 1 };
     if (position.exhausted) return { status: "exhausted" };
     const wave = position.current ?? await admit(ctx, position);
     if (!wave) return { status: "idle" };
+    ctx.policy = wavePolicy(root, wave, ctx.policyHost);
+    ctx.authorize = async (operation, member, id) => {
+      const reply = await authorize(ctx, wave, operation, member?.change_id, id);
+      if (["brief-ship", "contribute", "relay"].includes(operation)) check(reply.wiki_write_authority === true);
+      check(reply.evidence_verified === true && reply.trigger_authorized === true &&
+        equal(wave, readCheckpoint(root, "wave", wave.wave_id)));
+      return reply;
+    };
     const slots = [];
     const peers = [];
     for (const member of wave.members) {
@@ -807,23 +850,21 @@ async function act(ctx) {
       slots.push(status === "containment-unsupported" ?
         { change_id: member.change_id, status: "held", reason: status } : { change_id: member.change_id, status });
     }
+    if (await closeWave(ctx, wave)) return { status: "settled", slots };
     return { status: slots.every(s => s.status === "held") ? "held" : "observed", slots };
   } finally { await guard.release(); }
 }
 
-export async function runTick(root, pin, state) {
+export async function runTick(root, pin, state, selected) {
   const lease = await acquireTick(root);
   if (!lease) return { status: "busy" };
-  const signal = AbortSignal.timeout(90000);
+  const signal = AbortSignal.timeout(windows ? 270000 : 90000);
   try {
     let grant;
     try { grant = loadGrant(root); } catch { /* Reap even without a readable grant. */ }
-    let loading;
-    const getHost = () => loading ??= boundedTurn(AbortSignal.timeout(5000), async () => {
-      const host = await verifiedHost(root, pin);
-      check(grant && host.grant === grantDigest(grant) && host.project === grant.project);
-      return host;
-    });
+    let reaper;
+    const getReaper = () => reaper ??= boundedTurn(AbortSignal.timeout(windows ? observationMs : 5000),
+      () => reapHost(root, pin, state, selected, grant));
     let failed = false;
     const slots = [];
     for (const key of slotKeys(root)) {
@@ -839,7 +880,7 @@ export async function runTick(root, pin, state) {
         }
       };
       deadline.addEventListener("abort", timedOut, { once: true });
-      return reap(root, slot, lease.here, grant?.project, getHost, deadline)
+      return reap(root, slot, lease.here, grant?.project, getReaper, deadline)
         .finally(() => deadline.removeEventListener("abort", timedOut));
     });
     const guard = await acquireTick(state, "portfolio");
@@ -848,8 +889,10 @@ export async function runTick(root, pin, state) {
     finally { await guard.release(); }
     check(!failed && observed && grant);
     verifyTimeAndPause(root, grant, grantDigest(grant), Date.now);
-    const host = await getHost();
-    return await act({ root, grant, host, lease, state, pin, signal });
+    const host = await boundedTurn(AbortSignal.timeout(windows ? 30000 : 5000),
+      () => enrolledHost(root, pin, state, selected));
+    check(host.grant === grantDigest(grant));
+    return await act({ root, grant, host, lease, state, pin, signal, selected });
   } catch {
     return { status: "held" };
   } finally { await lease.release(); }

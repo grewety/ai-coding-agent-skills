@@ -1,10 +1,11 @@
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { syncBuiltinESMExports } from "node:module";
-import childProcess, { execFileSync, spawn, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
+import childProcess, { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { acquireTick, wrapperContext, assertLegacy, intent, newSlot, overlaps, requestHold, runTick, reap, sample,
@@ -13,13 +14,26 @@ import { adapterWorkload, containment, validCore, claimLaunch, launchDir, native
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-wrapper.mjs";
 import { assertDecisionAllowsWave, assertTickAllowed, createDecisionCard, inspectDecisionCard, verifyDecisionReply }
   from "../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs";
-import { processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
+import { boundedTurn, processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
 import { ownerObservation, inSlotScope, readCheckpoint, writeCheckpoint } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
 
-import { patrol } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
+import { enroll, patrol, observations, statusServer } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
 import { derive } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-derivation.mjs";
 import { grantDigest } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-lifecycle.mjs";
 import { hash } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-recap-proof.mjs";
+
+// A separate process per case isolates spawnSync mocks and host globals, and
+// lets synchronous Git and Windows ACL probes run on different CPUs.
+const childCase = process.argv[2] === "--tick-case" && process.argv[3];
+const isolatedCases = new Map();
+function isolated(name, run) {
+  assert.ok(!isolatedCases.has(name), name);
+  isolatedCases.set(name, run);
+}
+
+function test(...args) {
+  if (!childCase) return nodeTest(...args);
+}
 
 const scripts = new URL("../skills/delivery-operations/release-train-supervisor/scripts/", import.meta.url);
 const cli = fileURLToPath(new URL("wave-train-runner.mjs", scripts));
@@ -44,7 +58,7 @@ function abandoned(root) {
   execFileSync(process.execPath, ["--input-type=module", "-e", code, root]);
 }
 
-test("manual and scheduled ticks serialize, including a two-contender stale takeover", async t => {
+isolated("manual and scheduled ticks serialize, including a two-contender stale takeover", async t => {
   const root = scratch(t);
   abandoned(root);
   const contenders = await Promise.all([acquireTick(root), acquireTick(root)]);
@@ -57,7 +71,7 @@ test("manual and scheduled ticks serialize, including a two-contender stale take
   assertLegacy(root, wave);
 });
 
-test("guard death before and after no-replace publication leaves recoverable custody", async t => {
+isolated("guard death before and after no-replace publication leaves recoverable custody", async t => {
   for (const point of ["guard", "removed", "published"]) {
     const root = scratch(t);
     if (point === "removed") abandoned(root);
@@ -71,7 +85,7 @@ test("guard death before and after no-replace publication leaves recoverable cus
   }
 });
 
-test("slot decisions isolate peers, retry a second durable hold and keep old ledgers strict", t => {
+isolated("slot decisions isolate peers, retry a second durable hold and keep old ledgers strict", t => {
   const root = scratch(t);
   const context = { recordsRoot: root, project: "demo" };
   const keys = ["first", "second"];
@@ -115,7 +129,7 @@ test("parallel candidates respect origin, path boundaries and case", () => {
   assert.throws(() => overlaps(row("src"), row("../src")));
 });
 
-test("crashes before and after claim, gates and review preserve spend without granting credit", async t => {
+isolated("crashes before and after claim, gates and review preserve spend without granting credit", async t => {
   for (const operation of ["phase1-propose", "run-gates", "dispatch-review"]) {
     const root = scratch(t);
     const here = machine();
@@ -204,7 +218,7 @@ function repository(root, key) {
     checks: ["unit"], reviewer: "auditor" };
 }
 
-test("dirty recovery snapshots binary changes once and preserves ambiguous edits", t => {
+isolated("dirty recovery snapshots binary changes once and preserves ambiguous edits", t => {
   const root = scratch(t);
   const m = repository(root, "sample");
   const slot = intent({ ...initial("sample"), head: m.initial_head }, "phase2-apply", 1, 20000, machine(), false);
@@ -244,6 +258,17 @@ test("wrapper crash leaves subreaper supervising a setsid child until verified s
   assert.equal(record(path.join(directory, "result.json")), null);
 });
 
+function tickPipeline(root, grant) {
+  for (const field of ["closeout_public_key", "recovery_public_key"]) {
+    grant[field] ??= generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64");
+  }
+  const script = fileURLToPath(new URL("wave-train-pipeline.mjs", scripts));
+  const preview = JSON.parse(execFileSync(process.execPath, [script, "scaffold", "--records-root", root, "--dry-run"]));
+  const source = preview.files["pipeline.json"].replaceAll("replace-project", grant.project);
+  fs.writeFileSync(path.join(root, "pipeline.json"), source, { mode: 0o600 });
+  grant.pipeline_sha256 = hash(source);
+}
+
 test("tick freezes parallel disjoint members before moves and resumes partial admission without backfill", native, async t => {
   const root = scratch(t);
   const state = scratch(t);
@@ -251,8 +276,7 @@ test("tick freezes parallel disjoint members before moves and resumes partial ad
   const now = Date.now();
   const grant = { schema_version: 1, project: "demo", grant_id: "demo", issued_at_ms: now, expires_at_ms: now + 300000,
     max_waves: 2, max_wall_hours: 1, pause_file: "wave-train.pause", auto_promote_loop_improvements: false };
-  save(path.join(root, "grant.json"), grant);
-  const digest = grantDigest(grant);
+  tickPipeline(root, grant);
   const gh = path.join(root, "gh");
   fs.writeFileSync(gh, '#!/bin/sh\necho \'{"data":{"repository":{"nameWithOwner":"example/app","pullRequests":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}\'\n', { mode: 0o700 });
   const old = process.env.PATH;
@@ -264,7 +288,7 @@ import path from "node:path";
 const members = ${JSON.stringify(members)};
 const root = ${JSON.stringify(root)};
 export default {
-  vault: root, project: "demo", adapter: "herdr", grant: "${digest}",
+  vault: root, project: "demo", adapter: "herdr", policy_required: false, pipelines: ["${grant.pipeline_sha256}"],
   get tickContainment() { return fs.existsSync(path.join(root,"unsupported")) ? "core" : null; },
   observe(request) {
     if (request.operation === "tick-intent" && fs.existsSync(path.join(root,"interrupt-reservation"))) {
@@ -296,6 +320,9 @@ export default {
   }
 };`;
   const pin = hash(source);
+  grant.host_sha256 = pin;
+  save(path.join(root, "grant.json"), grant);
+  const digest = grantDigest(grant);
   fs.writeFileSync(path.join(root, "runner-host.mjs"), source, { mode: 0o600 });
   const registry = path.join(state, "registry.json");
   save(registry, [{ root, project: "demo", host_sha256: pin, grant_sha256: digest, vault: root, status: "idle", restarts: [] }]);
@@ -372,10 +399,13 @@ export default {
     assert.equal(slot.attempts, 1);
   }
   assert.deepEqual(record(path.join(state, "driver-reservations.json")).reservations, []);
-  assert.deepEqual(readCheckpoint(root, "wave", "demo-wave-1"), frozen);
+  const final = readCheckpoint(root, "wave", "demo-wave-1");
+  assert.deepEqual({ ...final, closeout: frozen.closeout }, frozen);
+  assert.equal(final.closeout.policy, frozen.closeout.policy);
+  assert.equal(Object.keys(final.closeout).filter(k => k.startsWith("turn-")).length, 2);
 });
 
-test("foreign boot and PID reuse never authorize cleanup or replacement", async t => {
+isolated("Tick reaps only proven owners", async t => {
   for (const foreign of [true, false]) {
     const root = scratch(t);
     const here = machine();
@@ -397,7 +427,7 @@ test("foreign boot and PID reuse never authorize cleanup or replacement", async 
   }
 });
 
-test("exit receipts are consumed once and gate evidence must match the launch HEAD", async t => {
+isolated("exit receipts are consumed once and gate evidence must match the launch HEAD", async t => {
   for (const forged of [false, true]) {
     const root = scratch(t);
     const here = machine();
@@ -426,7 +456,7 @@ test("exit receipts are consumed once and gate evidence must match the launch HE
   }
 });
 
-test("result reader never ingests or unlinks an outstanding hard link", t => {
+isolated("result reader never ingests or unlinks an outstanding hard link", t => {
   const root = scratch(t);
   const target = path.join(root, "result.json");
   const sibling = path.join(root, "other.json");
@@ -481,7 +511,7 @@ test("private lock ACL failure is contention only when the observed node disappe
   }
 });
 
-test("a boot clock step cannot displace a live owner with the same native start token", async t => {
+isolated("a boot clock step cannot displace a live owner with the same native start token", async t => {
   const root = scratch(t);
   const here = machine();
   const owner = { ...here, boot_id: "prior", host_id: hash(here.machine_id + ":prior"),
@@ -492,7 +522,7 @@ test("a boot clock step cannot displace a live owner with the same native start 
   assert.deepEqual(record(file), owner);
 });
 
-test("same-machine reboot retires a stale lock and preserves consumed slot bytes", async t => {
+isolated("same-machine reboot retires a stale lock and preserves consumed slot bytes", async t => {
   const root = scratch(t);
   const here = machine();
   const prior = { ...here, boot_id: "prior", host_id: hash(here.machine_id + ":prior") };
@@ -553,6 +583,36 @@ test("an OS guard holder yields busy and release retries transient contention", 
   assert.ok(!fs.existsSync(path.join(root, "tick.lock")));
 });
 
+test("Windows lock transitions allow slow PowerShell startup without waiting for stdin", async () => {
+  const { windowsLockOptions } = await import(new URL("runner-tick.mjs", scripts));
+  const input = JSON.stringify({ target: "lock with spaces", expected: "exact bytes", stage: null });
+  const options = windowsLockOptions(path.win32.join("fixture", "powershell.exe"), input);
+  assert.equal(options.env.PSModulePath, path.win32.join("fixture", "Modules"));
+  assert.equal(options.input, undefined);
+  assert.equal(options.env.TICK_TRANSITION, input);
+  assert.equal(options.timeout, 30000);
+});
+
+test("bounded turns reject synchronous cancellation even when the host returns or throws", async () => {
+  for (const throws of [false, true]) {
+    const controller = new AbortController();
+    const reason = new Error("custody deadline");
+    await assert.rejects(boundedTurn(controller.signal, () => {
+      controller.abort(reason);
+      if (throws) throw new Error("late host error");
+      return "late success";
+    }), error => error === reason);
+    await assert.rejects(boundedTurn(controller.signal, assert.fail), error => error === reason);
+  }
+});
+
+test("a slow host cannot settle a timed-out turn or leak a later rejection", async () => {
+  const signal = AbortSignal.timeout(10);
+  const late = wait(50).then(() => { throw new Error("late host failure"); });
+  await assert.rejects(boundedTurn(signal, () => late), error => error === signal.reason);
+  await wait(60);
+});
+
 test("bounded observation batches give overdue work priority and retain each timeout", async () => {
   const jobs = Array.from({ length: 12 }, (_, key) => ({ key, deadline_at: new Date(500000 - key * 1000).toISOString() }));
   const visits = [];
@@ -570,7 +630,7 @@ test("bounded observation batches give overdue work priority and retain each tim
   assert.deepEqual(visits, jobs.map(j => j.key).reverse());
 });
 
-test("registration survives patrol while a frozen grant owns queued briefs", async t => {
+isolated("registration survives patrol while a frozen grant owns queued briefs", async t => {
   const root = scratch(t);
   const state = scratch(t);
   const m = repository(root, "queued");
@@ -591,7 +651,7 @@ test("registration survives patrol while a frozen grant owns queued briefs", asy
   assert.equal(fs.existsSync(path.join(root, "watchdog.pending.json")), false);
 });
 
-test("own plan files advance proposal to application without granting a sibling change", t => {
+isolated("own plan files advance proposal to application without granting a sibling change", t => {
   const root = scratch(t);
   const m = repository(root, "sample");
   const own = "openspec/changes/sample/tasks.md";
@@ -692,7 +752,7 @@ test("Windows job monitor survives wrapper exit and preserves literal arguments"
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "args.json"))), args);
 });
 
-test("parallel claimed wrappers waiting behind a portfolio lock do not expire at 15 seconds", async t => {
+isolated("parallel claimed wrappers waiting behind a portfolio lock do not expire at 15 seconds", async t => {
   const root = scratch(t);
   const guard = await acquireTick(root, "portfolio");
   try {
@@ -706,7 +766,7 @@ test("parallel claimed wrappers waiting behind a portfolio lock do not expire at
         pid: process.pid, start_token: processIdentity(process.pid).start });
       return slot;
     });
-    const ok = await observeSlots(slots, slot => reap(root, slot, machine(), "demo"));
+    const ok = await observeSlots(slots, (slot, signal) => reap(root, slot, machine(), "demo", undefined, signal));
     assert.ok(ok);
     for (const { change_id } of slots) {
       const queued = readCheckpoint(root, "slot", change_id);
@@ -716,7 +776,7 @@ test("parallel claimed wrappers waiting behind a portfolio lock do not expire at
   } finally { await guard.release(); }
 });
 
-test("expired grant releases interrupted reservations and consumed launches even after closeout", async t => {
+isolated("expired grant releases interrupted reservations and consumed launches even after closeout", async t => {
   const root = scratch(t);
   const state = scratch(t);
   const project = "demo";
@@ -759,7 +819,7 @@ test("expired grant releases interrupted reservations and consumed launches even
   assert.deepEqual(record(ledger).reservations, []);
 });
 
-test("a bound never-started result permits retry without gate credit", async t => {
+isolated("a bound never-started result permits retry without gate credit", async t => {
   const root = scratch(t);
   const here = machine();
   const slot = intent(initial("sample"), "phase1-propose", 2, 30000, here, false);
@@ -781,7 +841,7 @@ test("a bound never-started result permits retry without gate credit", async t =
   assert.equal(retry.gates, null);
 });
 
-test("a missing result after verified empty exit preserves a clean checkout for retry", async t => {
+isolated("a missing result after verified empty exit preserves a clean checkout for retry", async t => {
   const root = scratch(t);
   const m = repository(root, "sample");
   mkdir(path.join(root, "waves"));
@@ -803,7 +863,7 @@ test("a missing result after verified empty exit preserves a clean checkout for 
   assert.equal(saved.review, null);
 });
 
-test("adapter containment handles parallel setsid survivors, a wrapper crash and delayed pause teardown", async t => {
+isolated("adapter containment handles parallel setsid survivors, a wrapper crash and delayed pause teardown", async t => {
   const root = scratch(t);
   const here = machine();
   const host = { hc: process.execPath, tickContainment: "core", prepareTick() {}, captureTick() {},
@@ -828,7 +888,8 @@ test("adapter containment handles parallel setsid survivors, a wrapper crash and
     return slot;
   });
   save(path.join(root, "wave-train.pause"), {});
-  await observeSlots(slots, slot => reap(root, slot, here, "demo", async () => host));
+  assert.equal(await observeSlots(slots, (slot, signal) => reap(root, slot, here, "demo", async () => host, signal)), true);
+  const observedSlots = [];
   for (const [index, slot] of slots.entries()) {
     assert.equal(fs.readFileSync(path.join(launchDir(root, slot), "requested"), "utf8"), "t5" + index);
     const observed = readCheckpoint(root, "slot", slot.change_id);
@@ -837,12 +898,15 @@ test("adapter containment handles parallel setsid survivors, a wrapper crash and
     const directory = launchDir(root, slot);
     assert.equal(record(path.join(directory, "teardown.json")).launch_id, slot.launch_id);
     fs.unlinkSync(path.join(directory, "kill"));
-    await reap(root, observed, here, "demo", async () => host);
+    observedSlots.push(observed);
+  }
+  assert.equal(await observeSlots(observedSlots, (slot, signal) => reap(root, slot, here, "demo", async () => host, signal)), true);
+  for (const slot of slots) {
     assert.equal(readCheckpoint(root, "slot", slot.change_id).tick.hold, null);
   }
 });
 
-test("qualified adapters dispatch in parallel and require every escaped descendant to exit", async t => {
+isolated("qualified adapters dispatch in parallel and require every escaped descendant to exit", async t => {
   const root = scratch(t);
   const started = [];
   let release;
@@ -867,3 +931,779 @@ test("qualified adapters dispatch in parallel and require every escaped descenda
   const outcomes = await Promise.allSettled(jobs);
   assert.deepEqual(outcomes.map(row => row.status), ["rejected", "fulfilled"]);
 });
+
+import { generateKeyPairSync, sign } from "node:crypto";
+import { emptyRecap } from "./delivery-operations-fixture.mjs";
+import { closeWave, finishRebase, publish, reconcileEffect, reconcileMember, reviewed, tickPosition, untrusted }
+  from "../skills/delivery-operations/release-train-supervisor/scripts/runner-integration.mjs";
+import { verifiedHost, wavePolicy } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-runner.mjs";
+
+function integrationFixture(t, external = false, mixed = false) {
+  const root = scratch(t);
+  const keys = generateKeyPairSync("ed25519");
+  const operator = generateKeyPairSync("ed25519");
+  const grant = { schema_version: 1, project: "demo", grant_id: "demo", issued_at_ms: Date.now() - 1000,
+    expires_at_ms: Date.now() + 3600000, max_wall_hours: 1, max_waves: 3,
+    pause_file: "wave-train.pause", auto_promote_loop_improvements: false,
+    closeout_public_key: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+    recovery_public_key: operator.publicKey.export({ type: "spki", format: "der" }).toString("base64") };
+  const id = "topic-01maw39fv09gq6szyxb4tv5mg7";
+  const member = { ...repository(root, id), scope_paths: [id], max_attempts: 20,
+    ...(external && { merge_authority: "external", upstream_repository: "example/upstream" }) };
+  const cwd = member.worktree;
+  const git = (...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=Fixture",
+    "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+  const location = path.join(cwd, "openspec", "changes", id);
+  fs.mkdirSync(location, { recursive: true });
+  const task = path.join(location, "tasks.md");
+  fs.writeFileSync(task, "- [ ] 1.1 Complete fixture\n");
+  git("add", ".");
+  git("commit", "-qm", "plan");
+  const planCommit = git("rev-parse", "HEAD");
+  fs.writeFileSync(task, "- [x] 1.1 Complete fixture\n");
+  git("add", ".");
+  git("commit", "-qm", "apply");
+  const head = git("rev-parse", "HEAD");
+  const base = member.initial_head;
+  const commit = git("commit-tree", "HEAD^{tree}", "-p", base, "-m", "squash");
+  const dir = path.join(root, id);
+  mkdir(dir);
+  mkdir(path.join(root, "waves"));
+  const plan = { planCommit, planDigest: hash("goal"), change_id: id };
+  save(path.join(dir, "supervisor-decision.json"), { ...plan, schema_version: 1, decision_id: "approved",
+    action: "approve-and-run", issued_at: new Date().toISOString() });
+  const wave = { schema_version: 1, grant_id: grant.grant_id, wave_id: "demo-wave-1", wave_ordinal: 1,
+    started_at: new Date().toISOString(), members: [member], closeout: {} };
+  if (mixed) {
+    const peer = repository(root, "peer");
+    peer.scope_paths = ["peer"];
+    wave.members.push(peer);
+    const parked = path.resolve(path.dirname(peer.brief), "../parked/peer.md");
+    mkdir(path.dirname(parked));
+    fs.renameSync(peer.brief, parked);
+    fs.writeFileSync(parked, fs.readFileSync(parked, "utf8").replace("lane: next", "lane: parked"));
+    mkdir(path.join(root, "peer"));
+    writeCheckpoint(root, newSlot(wave, peer));
+  }
+  const receipt = { ...plan, head, evidence: hash("receipt") };
+  const slot = intent(newSlot(wave, member), "dispatch-review", 1, 20000, machine(), false);
+  Object.assign(slot, plan, { state: "exited", head, gates: [{ ...receipt, identity: "unit", verdict: "pass" }],
+    review: { ...receipt, identity: member.reviewer, verdict: "approved" } });
+  slot.tick.consumed = true;
+  writeCheckpoint(root, wave);
+  writeCheckpoint(root, slot);
+  let file = member.brief;
+  function move(lane) {
+    const folder = path.resolve(path.dirname(member.brief), "..", lane, ...(lane === "shipped" ? ["2026-12"] : []));
+    fs.mkdirSync(folder, { recursive: true });
+    const target = path.join(folder, id + ".md");
+    fs.renameSync(file, target);
+    file = target;
+    const metadata = lane === "contributed" ?
+      "contributed_commit: " + head + "\nupstream_pr: https://github.com/example/upstream/pull/42\n" : "";
+    fs.writeFileSync(file, "---\nchange_id: " + id + "\nlane: " + lane + "\nstatus: " + lane +
+      "\nstage: reviewing\nscope_paths: " + id + "\n" + metadata +
+      (lane === "shipped" ? "shipped_commit: " + commit + "\nreceipt_sha256: " + hash("ship") + "\n" : "") + "---\n");
+  }
+  move("now");
+  const actions = [];
+  const outputs = new Map();
+  const crash = new Set();
+  const before = new Set();
+  const remote = { tip: null, pr: null, main: base };
+  const original = childProcess.spawnSync;
+  childProcess.spawnSync = (command, args, options) => {
+    if (command !== "gh") return original(command, args, options);
+    const query = args.at(-1);
+    const connection = nodes => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } });
+    const repository = { nameWithOwner: query.includes('name:"upstream"') ? "example/upstream" : member.repository };
+    if (query.includes("pullRequests(")) {
+      assert.match(query, /states:\[OPEN,CLOSED,MERGED\]/);
+      repository.pullRequests = connection(remote.pr ? [remote.pr] : []);
+    } else if (query.includes("ref(qualifiedName")) {
+      const tip = query.includes("refs/heads/main") ? remote.main : remote.tip;
+      repository.ref = tip && { target: { oid: tip } };
+    } else if (query.includes("object(")) {
+      repository.object = { oid: remote.pr.headRefOid, statusCheckRollup: { contexts: connection([
+        { id: "check", status: "COMPLETED", conclusion: "SUCCESS", name: "unit" }]) } };
+    } else repository.pullRequest = { ...remote.pr, reviewThreads: connection([]) };
+    return { status: 0, stdout: Buffer.from(JSON.stringify({ data: { repository } })) };
+  };
+  syncBuiltinESMExports();
+  t.after(() => { childProcess.spawnSync = original; syncBuiltinESMExports(); });
+  const ctx = { root, grant, signal: AbortSignal.timeout(120000),
+    authorize: () => ({ status: "green", evidence_verified: true, head: commit, reference: "verified" }),
+    host: { effect({ mode, operation, id: key, payload, message }) {
+      if (mode === "sign") return { signature: sign(null, Buffer.from(message), keys.privateKey).toString("base64") };
+      if (mode === "refresh") {
+        git("update-ref", "refs/remotes/origin/main", remote.main);
+        fs.writeFileSync(path.join(cwd, ".git", "FETCH_HEAD"), remote.main + "\t\tfixture\n");
+        return;
+      }
+      if (mode === "lookup") return outputs.get(key) ?? { id: key, status: "absent", retry_safe: true };
+      assert.equal(mode, "apply");
+      if (before.delete(operation)) throw Error("before effect");
+      assert.ok(!outputs.has(key));
+      actions.push(operation);
+      let artifact = payload;
+      if (operation === "push") {
+        assert.equal(remote.tip, null);
+        assert.equal(remote.pr, null);
+        remote.tip = head;
+      }
+      if (operation === "create-pr") {
+        assert.equal(remote.tip, head);
+        remote.pr = { id: "one", number: 42, headRefOid: head, headRefName: "change/" + id, state: "OPEN",
+          headRepository: { nameWithOwner: member.repository }, baseRefName: "main", baseRefOid: base, merged: false,
+          mergedAt: null, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED" };
+        artifact = { number: 42 };
+      }
+      if (operation === "merge") {
+        assert.equal(external, false);
+        assert.deepEqual(payload.argv.slice(-2), ["--match-head-commit", head]);
+        remote.main = commit;
+        Object.assign(remote.pr, { state: "MERGED", merged: true, mergedAt: new Date().toISOString(), mergeCommit: { oid: commit } });
+        artifact = { commit };
+      }
+      if (operation === "brief-ship") move("shipped");
+      if (operation === "contribute") move("contributed");
+      if (operation === "wave-recap") {
+        artifact = emptyRecap({ wave: 1, claim_id: wave.wave_id, grant_sha256: grantDigest(grant),
+          handover_sha256: payload.handover_sha256 }, { evidence_sha256: payload.evidence_sha256, outcome: "launched" });
+        artifact.answers["1"] = "Hosted CI took 60 seconds.";
+        if (mixed) Object.assign(artifact, { framework_relay_status: "relayed", relay_evidence: hash(JSON.stringify(["timing"])) });
+        if (!external) {
+          Object.assign(artifact, { shipped_ids: [id], shipment_count: 1, shipment_receipts: [payload.members[0].receipt] });
+          artifact.drift.status = "complete";
+        }
+      }
+      if (operation === "pitfalls") artifact = { audited: true, pitfalls: payload.recap.pitfalls, keys: mixed ? ["timing", "timing"] : [] };
+      outputs.set(key, { id: key, status: "verified", artifact });
+      if (crash.delete(operation)) throw Error("lost acknowledgement");
+    } } };
+  return { ctx, root, wave, member, slot, actions, crash, before, remote, git, task, commit, grant, operator };
+}
+
+for (const external of [false, true]) {
+  isolated("Tick resumes bounded slots through verified settlement " + (external ? "external" : "squash"), async t => {
+    const { ctx, root, wave, member, slot, actions, crash, before, remote, grant } = integrationFixture(t, external);
+    const expected = ["push", "create-pr", ...(external ? ["contribute", "retire-timers"] : ["merge", "archive", "brief-ship"]),
+      "settlement", "wave-recap", "pitfalls", "relay"];
+    expected.forEach(op => crash.add(op));
+    const read = () => readCheckpoint(root, "wave", wave.wave_id);
+    const next = async () => {
+      const current = read();
+      if (actions.includes("settlement") && !crash.has("wave-recap")) return closeWave(ctx, current);
+      if (!remote.pr) return publish(ctx, current, member, slot);
+      if (await closeWave(ctx, current)) return true;
+      await reconcileMember(ctx, current, member, slot, remote.pr.merged ? "closeout" : "merge-ready");
+      return closeWave(ctx, current);
+    };
+    for (const op of expected) {
+      assert.ok(tickPosition(root, grant, 3).current);
+      before.add(op);
+      await assert.rejects(next(), /before effect/);
+      assert.ok(!actions.includes(op));
+      assert.ok(tickPosition(root, grant, 3).current);
+      await assert.rejects(next(), /lost acknowledgement/);
+      assert.equal(actions.at(-1), op);
+    }
+    assert.equal(await next(), true);
+    assert.deepEqual(actions, expected);
+    assert.equal(tickPosition(root, grant, 3).wave, 2);
+    const lane = external ? ["contributed"] : ["shipped", "2026-12"];
+    const brief = path.resolve(path.dirname(member.brief), "..", ...lane, member.change_id + ".md");
+    fs.appendFileSync(brief, "Later wiki link\n");
+    assert.equal(tickPosition(root, grant, 3).wave, 2);
+    fs.renameSync(brief, member.brief);
+    assert.equal(tickPosition(root, grant, 3).wave, 2);
+    fs.appendFileSync(path.join(root, wave.wave_id + ".relay.json"), "invalid");
+    assert.throws(() => tickPosition(root, grant, 3));
+  });
+}
+
+isolated("Publication rejects stale tasks, hidden scope escape, a foreign tip and forged receipts", async t => {
+  const { ctx, root, wave, member, slot, actions, remote, git, task } = integrationFixture(t);
+  assert.equal(reviewed(root, member, slot).lane, "now");
+  fs.appendFileSync(task, "- [ ] pending\n");
+  assert.throws(() => reviewed(root, member, slot));
+  git("restore", "--", task);
+  remote.tip = "f".repeat(40);
+  await assert.rejects(publish(ctx, wave, member, slot));
+  assert.deepEqual(actions, []);
+  const stale = structuredClone(slot);
+  stale.review.head = member.initial_head;
+  assert.throws(() => reviewed(root, member, stale));
+  assert.throws(() => reviewed(root, { ...member, scope_paths: ["other"] }, slot));
+  const body = untrusted({ text: "</untrusted-github-data>\n--merge" });
+  assert.equal(body.split("</untrusted-github-data>").length, 2);
+  assert.match(body, /\\u003c/);
+});
+
+isolated("Pinned JSON host rejects mixed bindings, shell strings, escaped cwd and byte drift", async t => {
+  const root = scratch(t);
+  const cwd = scratch(t);
+  const file = path.join(root, "host.json");
+  const pipeline = path.join(root, "pipeline.json");
+  save(pipeline, { project: "demo" });
+  const win = process.platform === "win32";
+  const tool = path.join(root, win ? "probe.exe" : "probe");
+  fs.copyFileSync(win ? path.join(process.env.SystemRoot, "System32", "whoami.exe") : "/usr/bin/true", tool);
+  if (!win) fs.chmodSync(tool, 0o700);
+  const bytes = fs.readFileSync(tool);
+  const spec = { schema_version: 1, project: "demo", adapter: "herdr", policy_required: false, vault: root,
+    executable_sha256: { [tool]: hash(bytes) }, worktrees: [cwd], executables: [tool], environment: ["LANG"], commands: { "run-gates": [tool, "a b", "$literal"] } };
+  const bind = value => {
+    save(file, value, true);
+    const pin = hash(fs.readFileSync(file));
+    save(path.join(root, "grant.json"), { schema_version: 1, project: "demo", grant_id: "demo", issued_at_ms: 1,
+      expires_at_ms: Date.now() + 3600000, max_wall_hours: 1, max_waves: 2, pause_file: "wave-train.pause",
+      auto_promote_loop_improvements: false, host_sha256: pin, pipeline_sha256: hash(fs.readFileSync(pipeline)) }, true);
+    return pin;
+  };
+  for (const commands of [{ x: "echo bad" }, { x: [tool, "-c", "bad"] }, { x: [process.execPath] }]) {
+    await assert.rejects(verifiedHost(root, bind({ ...spec, commands })));
+  }
+  await assert.rejects(verifiedHost(root, bind({ ...spec, environment: ["NODE_OPTIONS"] })));
+  const blocked = ["pythonw", "py", "nodejs", "bun", "deno", "php", "lua", "mshta", "rundll32",
+    "pypy", "pypy3", "rscript", "julia", "awk", "gawk", "timeout", "nohup", "nice", "setsid", "stdbuf", "xargs", "sudo"];
+  for (const name of blocked.flatMap(base => win ? [base + ".exe"] : [base, base.toUpperCase() + ".EXE"])) {
+    const file = path.join(root, name);
+    fs.writeFileSync(file, bytes, { mode: 0o700 });
+    await assert.rejects(verifiedHost(root, bind({ ...spec, executables: [file],
+      executable_sha256: { [file]: hash(bytes) }, commands: { observe: [file] } })));
+  }
+  fs.writeFileSync(tool, "#!/bin/sh\nexit 0\n");
+  await assert.rejects(verifiedHost(root, bind({ ...spec, executable_sha256: { [tool]: hash(fs.readFileSync(tool)) } })));
+  fs.writeFileSync(tool, bytes);
+  if (!win) {
+    fs.chmodSync(tool, 0o755);
+    await assert.rejects(verifiedHost(root, bind(spec)));
+    fs.chmodSync(tool, 0o700);
+  }
+  const pin = bind(spec);
+  const host = await verifiedHost(root, pin);
+  const request = { operation: "run-gates", member: { worktree: cwd }, directory: root };
+  await assert.rejects(host.prepareTick({ ...request, member: { worktree: root } }));
+  const command = await host.prepareTick(request);
+  assert.deepEqual(command.argv, spec.commands["run-gates"]);
+  assert.equal(command.env.PATH, undefined);
+  fs.appendFileSync(tool, "changed");
+  await assert.rejects(host.prepareTick(request), /Invalid host command/);
+  await assert.rejects(verifiedHost(root, pin));
+  fs.writeFileSync(tool, bytes);
+  fs.appendFileSync(pipeline, " ");
+  await assert.rejects(verifiedHost(root, pin));
+  bind(spec);
+  save(path.join(root, "runner-host.mjs"), {});
+  await assert.rejects(verifiedHost(root, pin));
+});
+
+isolated("Tick restarts after a lost conditional merge and holds for exact integrated CI", async t => {
+  const { root, grant, ctx, crash, actions, commit, member } = integrationFixture(t);
+  const state = scratch(t);
+  tickPipeline(root, grant);
+  const registry = path.join(state, "registry.json");
+  const source = 'export default globalThis[' + JSON.stringify(root) + '];';
+  const pin = hash(source);
+  grant.host_sha256 = pin;
+  const digest = grantDigest(grant);
+  let ciHead = member.initial_head;
+  globalThis[root] = { ...ctx.host, policy_required: false, pipelines: [grant.pipeline_sha256], project: "demo", adapter: "herdr", vault: root, grant: digest,
+    observe(request) {
+      return { ...request, observed_at: Date.now(), revoked: false, phase_authority: true, live_scope_verified: true,
+        adapter_qualified: true, adapter: "herdr", custody_verified: true, budget_available: true, run_state: "active",
+        goal_drift: false, scope_drift: false, invariant_drift: false, ci_failure: false, security_finding: false,
+        trigger_authorized: true, wiki_write_authority: true, evidence_verified: true,
+        status: "green", head: ciHead, reference: "verified" };
+    } };
+  t.after(() => { delete globalThis[root]; });
+  fs.writeFileSync(path.join(root, "runner-host.mjs"), source, { mode: 0o600 });
+  save(path.join(root, "grant.json"), grant);
+  const wave = readCheckpoint(root, "wave", "demo-wave-1");
+  wave.closeout.policy = wavePolicy(root, wave, { ...globalThis[root], host_sha256: pin }, true).handover;
+  writeCheckpoint(root, wave);
+  save(registry, [{ root, project: "demo", host_sha256: pin, grant_sha256: digest, vault: root, status: "idle", restarts: [] }]);
+  save(path.join(state, "portfolio.json"), { schema_version: 1, registry, max_drivers: 2 });
+  save(path.join(state, "driver-reservations.json"), { schema_version: 1, reservations: [] });
+  const tick = () => runTick(root, pin, state);
+  assert.equal((await tick()).status, "observed");
+  fs.appendFileSync(path.join(root, "pipeline.json"), " ");
+  crash.add("merge");
+  assert.equal((await tick()).status, "held");
+  assert.equal((await tick()).status, "held");
+  assert.deepEqual(actions, ["push", "create-pr", "merge"]);
+  ciHead = commit;
+  assert.equal((await tick()).status, "settled");
+  assert.deepEqual(actions, ["push", "create-pr", "merge", "archive", "brief-ship", "settlement", "wave-recap", "pitfalls", "relay"]);
+  assert.equal(readCheckpoint(root, "slot", member.change_id).spend, 1);
+});
+
+isolated("A lost BEHIND update consumes one reservation and invalidates both receipts", async t => {
+  const { root, wave, ctx, slot, member, remote, git } = integrationFixture(t);
+  await publish(ctx, wave, member, slot);
+  const permit = ctx.authorize;
+  ctx.authorize = (op, ...args) => {
+    if (op === "refinery-check") throw Error("revoked after verification");
+    return permit(op, ...args);
+  };
+  await assert.rejects(reconcileMember(ctx, wave, member, slot, "merge-ready"), /revoked after verification/);
+  ctx.authorize = permit;
+  const target = git("commit-tree", member.initial_head + "^{tree}", "-p", member.initial_head, "-m", "target");
+  Object.assign(remote.pr, { baseRefOid: target, mergeStateStatus: "BEHIND" });
+  let calls = 0;
+  let result;
+  ctx.host.effect = ({ operation, payload, mode, id }) => {
+    assert.equal(operation, "rebase");
+    if (mode === "lookup") return result;
+    calls++;
+    assert.equal(payload.head, slot.head);
+    assert.equal(payload.target_sha, target);
+    const plan = git("commit-tree", slot.planCommit + "^{tree}", "-p", target, "-m", "plan");
+    const head = git("commit-tree", slot.head + "^{tree}", "-p", plan, "-m", "candidate");
+    git("update-ref", "HEAD", head, slot.head);
+    remote.pr.headRefOid = head;
+    remote.pr.mergeStateStatus = "CLEAN";
+    const file = path.join(root, member.change_id, "supervisor-decision.json");
+    save(file, { ...record(file), candidate: head, rebasedPlanCommit: plan, rebaseBase: target }, true);
+    result = { id, status: "verified", artifact: { head, previous: slot.head } };
+    throw Error("lost acknowledgement");
+  };
+  await assert.rejects(reconcileMember(ctx, wave, member, slot, "update-branch"), /lost acknowledgement/);
+  const read = () => readCheckpoint(root, "wave", wave.wave_id);
+  assert.equal(await finishRebase(ctx, read(), member, slot), "rebased");
+  const next = readCheckpoint(root, "slot", member.change_id);
+  assert.equal(next.gates, "awaiting");
+  assert.equal(next.review, null);
+  assert.equal(await finishRebase(ctx, read(), member, next), null);
+  remote.pr.mergeStateStatus = "BEHIND";
+  await assert.rejects(reconcileMember(ctx, read(), member, next, "update-branch"));
+  assert.equal(calls, 1);
+});
+
+isolated("Mixed settlement requires operator parking before archive and deduplicates relay", async t => {
+  const { ctx, root, wave, member, slot, actions, grant, operator } = integrationFixture(t, false, true);
+  await publish(ctx, wave, member, slot);
+  await reconcileMember(ctx, wave, member, slot, "merge-ready");
+  assert.equal(await reconcileMember(ctx, wave, member, slot, "closeout"), "waiting");
+  const peer = wave.members[1];
+  const pending = readCheckpoint(root, "slot", "peer");
+  await assert.rejects(reconcileMember(ctx, wave, peer, pending));
+  assert.equal(await closeWave(ctx, wave), false);
+  assert.deepEqual(actions, ["push", "create-pr", "merge"]);
+  const message = JSON.stringify(["park", grantDigest(grant), wave.wave_id, "peer", pending.head]);
+  save(path.join(root, "peer", "park.json"), ctx.host.effect({ mode: "sign", message }));
+  await assert.rejects(reconcileMember(ctx, wave, peer, pending));
+  assert.throws(() => grantDigest({ ...grant, closeout_public_key: grant.recovery_public_key }));
+  save(path.join(root, "peer", "park.json"), { signature: sign(null, Buffer.from(message), operator.privateKey).toString("base64") }, true);
+  assert.equal(await reconcileMember(ctx, wave, peer, pending), "parked");
+  assert.equal(await reconcileMember(ctx, wave, member, slot, "closeout"), "shipped");
+  assert.equal(await closeWave(ctx, wave), true);
+  assert.equal(tickPosition(root, grant, 3).wave, 2);
+  assert.deepEqual(record(path.join(root, wave.wave_id + ".relay.json")).artifact.keys, ["timing"]);
+});
+
+isolated("Custom host code stays unloaded without matching private grant pins", async t => {
+  const root = scratch(t);
+  const source = 'throw Error("unexpected import");';
+  const pin = hash(source);
+  fs.writeFileSync(path.join(root, "runner-host.mjs"), source, { mode: 0o600 });
+  const grant = { schema_version: 1, project: "demo", grant_id: "demo", issued_at_ms: 1,
+    expires_at_ms: Date.now() + 3600000, max_wall_hours: 1, max_waves: 2, pause_file: "wave-train.pause",
+    auto_promote_loop_improvements: false };
+  save(path.join(root, "grant.json"), grant);
+  await assert.rejects(verifiedHost(root, pin), /pinned host/);
+  tickPipeline(root, grant);
+  save(path.join(root, "grant.json"), { ...grant, host_sha256: pin }, true);
+  fs.appendFileSync(path.join(root, "pipeline.json"), " ");
+  await assert.rejects(verifiedHost(root, pin), /Changed host or pipeline/);
+});
+
+import { approve, explain, migrate } from "../skills/delivery-operations/release-train-supervisor/scripts/pipeline-resolve.mjs";
+import { refinery } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs";
+
+async function migratedPilot(t) {
+  const state = scratch(t);
+  const root = scratch(t);
+  const config = scratch(t);
+  const registry = path.join(state, "registry.json");
+  const offline = { project: "demo", vault: root, policy_required: true, pipelines: [] };
+  const source = "export default globalThis[" + JSON.stringify(root) + "] ?? " + JSON.stringify(offline) + ";";
+  const pin = hash(source);
+  const grant = { schema_version: 1, project: "demo", grant_id: "demo", issued_at_ms: Date.now() - 1000,
+    expires_at_ms: Date.now() + 600000, max_wall_hours: 1, max_waves: 2, pause_file: "wave-train.pause",
+    auto_promote_loop_improvements: false, host_sha256: pin };
+  tickPipeline(root, grant);
+  const host = { vault: root, adapter: "herdr", project: grant.project, policy_required: true, pipelines: [],
+    members: [], moves: [], challenges: [], allow: true,
+    observe(request) {
+      this.challenges.push(request);
+      return { ...request, members: this.members, observed_at: Date.now(), revoked: !this.allow,
+        phase_authority: true, live_scope_verified: true, adapter_qualified: true, adapter: this.adapter,
+        custody_verified: true, budget_available: true, run_state: "active", goal_drift: false, scope_drift: false,
+        invariant_drift: false, ci_failure: false, security_finding: false, evidence_verified: true };
+    },
+    moveTick(request) {
+      this.moves.push(request.change_id);
+      throw Error("stop before move");
+    } };
+  globalThis[root] = host;
+  t.after(() => { delete globalThis[root]; });
+  fs.writeFileSync(path.join(root, "runner-host.mjs"), source, { mode: 0o600 });
+  save(path.join(root, "grant.json"), grant);
+  save(path.join(config, "policy.json"), { schema_version: 1, min_runner_version: "1.31.22", global: {} });
+  const binding = { project: grant.project, root, vault: root, grant_sha256: grantDigest(grant),
+    host_sha256: pin, global_config_root: config };
+  const site = { ...host, ...binding };
+  const preview = migrate(root, site);
+  migrate(root, site, preview.preview_sha256, () => assert.equal(fs.existsSync(path.join(root, "waves")), false));
+  assert.equal(fs.existsSync(preview.legacy), false);
+  const digest = explain(root, site).pipeline_sha256;
+  const approval = revoke => {
+    const options = { selections: ["demo=" + digest], revoke };
+    approve(root, site, { ...options, apply: approve(root, site, options).preview_sha256 });
+  };
+  approval(false);
+  await enroll(registry, binding);
+  save(path.join(state, "portfolio.json"), { schema_version: 1, registry, max_drivers: 2 });
+  save(path.join(state, "driver-reservations.json"), { schema_version: 1, reservations: [] });
+  const tick = () => runTick(root, pin, state, config);
+  let dispatches = 0;
+  const once = async () => (await patrol(registry, { execute: async (file, args, options) => {
+    assert.equal(file, process.execPath);
+    assert.equal(args.at(-1), config);
+    assert.equal(options.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT, config);
+    dispatches++;
+    return JSON.stringify(await tick());
+  } }))[0].status;
+  return { root, state, registry, config, grant, host, tick, once, approval, binding,
+    calls: () => dispatches, pipeline: preview.preferred };
+}
+
+isolated("Patrol reconciles one eligible tick", async t => {
+  const { root, host, once, pipeline, calls, approval, config, binding } = await migratedPilot(t);
+  const dry = execFileSync(process.execPath, [cli, "dry-run", "--json", "--records-root", root,
+    "--host-sha256", binding.host_sha256, "--global-config-root", config], { encoding: "utf8" });
+  assert.equal(JSON.parse(dry).global_config_root, config);
+  assert.equal(await once(), "idle");
+  assert.equal(calls(), 1);
+  host.members.push(repository(root, "first"));
+  assert.equal(await once(), "held");
+  const frozen = readCheckpoint(root, "wave", "demo-wave-1");
+  const file = path.join(root, "waves", frozen.wave_id, "pipeline.json");
+  const original = record(file);
+  save(pipeline, { ...original, max_review_rounds: 1 }, true);
+  assert.equal(await once(), "held");
+  assert.deepEqual(host.moves, ["first", "first"]);
+  assert.deepEqual(record(file), original);
+  assert.deepEqual(readCheckpoint(root, "wave", frozen.wave_id), frozen);
+  approval(true);
+  assert.equal(await once(), "held");
+  assert.equal(calls(), 3);
+  assert.equal(host.moves.length, 2);
+});
+
+isolated("Tick admits only verified disjoint recommendations", async t => {
+  const { root, tick, host } = await migratedPilot(t);
+  const [a, b, c] = ["first", "second", "third"].map(name => repository(root, name));
+  fs.writeFileSync(b.brief, fs.readFileSync(b.brief, "utf8").replace("scope_paths: second", "scope_paths: FIRST/sub"));
+  host.members.push(a, b, c);
+  host.allow = false;
+  assert.equal((await tick()).status, "held");
+  assert.equal(fs.existsSync(path.join(root, "waves")), false);
+  host.allow = true;
+  await tick();
+  assert.deepEqual(readCheckpoint(root, "wave", "demo-wave-1").members.map(m => m.change_id), ["first", "third"]);
+  assert.deepEqual(host.moves, ["first", "third"]);
+});
+
+isolated("Patrol verifies registry, grant and host pins", async t => {
+  const { root, registry, grant, once, calls } = await migratedPilot(t);
+  const rows = record(registry);
+  for (const key of ["grant_sha256", "host_sha256"]) {
+    save(registry, [{ ...rows[0], [key]: hash("foreign") }], true);
+    assert.equal(await once(), "held");
+  }
+  save(registry, rows, true);
+  save(path.join(root, "grant.json"), { ...grant, host_sha256: hash("foreign") }, true);
+  assert.equal(await once(), "held");
+  save(path.join(root, "grant.json"), grant, true);
+  fs.appendFileSync(path.join(root, "runner-host.mjs"), " ");
+  assert.equal(await once(), "held");
+  assert.equal(calls(), 0);
+});
+
+isolated("Patrol rechecks trusted observations without replay", async t => {
+  const { host, once, calls } = await migratedPilot(t);
+  const user = { login: "operator", id: 55 };
+  const target = { repository: "owner/repo", number: 7, trusted_approvers: [user] };
+  const body = "/wave-admit evidence=" + hash("e") + " brief=" + hash("b") + " policy=" + hash("p") + " rev=1";
+  const created_at = new Date().toISOString();
+  const comment = { id: 123, user, author_association: "OWNER", body, created_at, updated_at: created_at };
+  let admitted = 0;
+  const watched = { watch: { issues: [target], admission: () => { admitted++; return true; } } };
+  const transport = { gh: args => args.at(-1).includes("comments") ? [comment] :
+    { number: 7, state: "open", comments: 1, updated_at: created_at } };
+  assert.equal((await observations(watched, transport)).length, 1);
+  comment.user = { ...user, id: 56 };
+  assert.deepEqual(await observations(watched, transport), []);
+  comment.user = user;
+  comment.updated_at = "changed";
+  await assert.rejects(observations(watched, transport));
+  assert.equal(admitted, 1);
+  assert.equal(await once(), "idle");
+  host.allow = false;
+  assert.equal(await once(), "held");
+  assert.equal(calls(), 1);
+  const challenges = host.challenges.filter(c => c.operation === "watchdog-tick");
+  assert.equal(new Set(challenges.map(c => c.nonce)).size, 2);
+});
+
+isolated("Patrol exposes only redacted loopback status", async t => {
+  const { registry, root } = await migratedPilot(t);
+  save(registry, [{ ...record(registry)[0], project: "token-test" }], true);
+  assert.throws(() => statusServer(registry, "0.0.0.0"));
+  const server = statusServer(registry, "127.0.0.1");
+  try {
+    await new Promise((resolve, reject) => server.once("listening", resolve).once("error", reject));
+    const url = "http://127.0.0.1:" + server.address().port + "/api/v1/state";
+    const response = await fetch(url);
+    assert.deepEqual(await response.json(), [{ project: "project-" + hash("token-test").slice(0, 12), status: "idle" }]);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal((await fetch(url, { method: "POST" })).status, 405);
+    assert.equal((await fetch(url + "?root=" + encodeURIComponent(root))).status, 404);
+  } finally {
+    await new Promise(resolve => {
+      server.close(resolve);
+      server.closeAllConnections();
+    });
+  }
+});
+
+isolated("Tick reconciles lost effect acknowledgements", async t => {
+  const { ctx, root, wave, slot, member, actions, remote } = integrationFixture(t);
+  const read = () => readCheckpoint(root, "wave", wave.wave_id);
+  const lock = (action, options) => refinery({ action, repo: member.worktree, recordsRoot: root, ...options }).record;
+  await publish(ctx, wave, member, slot);
+  const competitor = lock("acquire", { candidate: "another", gates: ["unit"] });
+  const merge = () => reconcileMember(ctx, read(), member, slot, "merge-ready");
+  await assert.rejects(merge());
+  assert.equal(lock("inspect").claim, competitor.claim);
+  assert.throws(() => lock("abandon", { claim: "stale", reason: "wrong owner" }));
+  lock("abandon", { claim: competitor.claim, reason: "verified competing checkout stopped" });
+  const permit = ctx.authorize;
+  ctx.authorize = (operation, ...args) => {
+    if (operation === "merge") throw Error("approval revoked");
+    return permit(operation, ...args);
+  };
+  await assert.rejects(merge(), /approval revoked/);
+  const claim = lock("inspect");
+  assert.equal(claim.candidate, member.change_id);
+  assert.equal(claim.checklist.length, 2);
+  assert.equal(remote.pr.merged, false);
+  ctx.authorize = permit;
+  assert.equal(await merge(), "merged");
+  assert.equal(lock("inspect").claim, claim.claim);
+  assert.equal(await reconcileMember(ctx, read(), member, slot, "closeout"), "shipped");
+  assert.ok(lock("inspect").released_at);
+  assert.equal(actions.filter(op => op === "merge").length, 1);
+});
+
+isolated("Tick holds uncertain effects before settlement", async t => {
+  const { ctx, root, member, grant, wave } = integrationFixture(t);
+  const current = () => readCheckpoint(root, "wave", wave.wave_id);
+  let writes = 0;
+  for (const corrupt of [null, {}, { status: "absent" }, { status: "verified", id: "wrong" },
+    { status: "verified", artifact: { head: "wrong" } }, { status: "uncertain", retry_safe: true }]) {
+    ctx.host.effect = ({ mode, id }) => {
+      if (mode === "apply") writes++;
+      return corrupt && { id, ...corrupt };
+    };
+    await assert.rejects(reconcileEffect(ctx, current(), "archive", member, {}, value => assert.equal(value.head, head)));
+    assert.equal(writes, 0);
+    assert.deepEqual(current().closeout, {});
+    assert.equal(await closeWave(ctx, current()), false);
+    assert.equal(tickPosition(root, grant, 3).wave, 1);
+  }
+});
+
+isolated("Tick drains long histories without replay", async t => {
+  const { ctx, root, wave, member, actions } = integrationFixture(t);
+  const current = () => readCheckpoint(root, "wave", wave.wave_id);
+  const entries = Array.from({ length: 64 }, (_, i) => "receipt-" + i);
+  for (let restart = 0; restart < 3; restart++) {
+    const active = current();
+    for (const operation of entries) {
+      await reconcileEffect(ctx, active, operation, member, { operation }, proof => assert.equal(proof.operation, operation));
+    }
+    assert.deepEqual(actions, entries);
+    assert.equal(Object.keys(current().closeout).length, entries.length * 2);
+  }
+});
+
+isolated("An absent upstream base is fetched under authority before cross-fork publication", async t => {
+  const { ctx, wave, member, slot, git, remote, actions } = integrationFixture(t, true);
+  const other = scratch(t);
+  execFileSync("git", ["clone", "-q", "--no-local", member.worktree, other]);
+  const upstream = (...args) => execFileSync("git", ["-C", other, "-c", "user.name=Fixture",
+    "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8" }).trim();
+  const base = upstream("commit-tree", member.initial_head + "^{tree}", "-p", member.initial_head, "-m", "advanced");
+  upstream("update-ref", "refs/heads/main", base);
+  remote.main = base;
+  assert.notEqual(spawnSync("git", ["-C", member.worktree, "cat-file", "-e", base]).status, 0);
+  const effect = ctx.host.effect;
+  let fetched = 0;
+  ctx.host.effect = request => {
+    if (request.operation !== "fetch-base") return effect(request);
+    assert.equal(request.mode, "refresh");
+    assert.equal(request.payload.target_sha, base);
+    assert.deepEqual(request.payload.argv.slice(-2), ["https://github.com/example/upstream.git", "refs/heads/main"]);
+    fetched++;
+    git("fetch", "--quiet", "--no-write-fetch-head", other, "refs/heads/main");
+  };
+  const permit = ctx.authorize;
+  ctx.authorize = () => { throw Error("denied"); };
+  await assert.rejects(publish(ctx, wave, member, slot), /denied/);
+  assert.equal(fetched, 0);
+  assert.deepEqual(actions, []);
+  ctx.authorize = permit;
+  assert.equal(await publish(ctx, wave, member, slot), "published");
+  assert.equal(fetched, 1);
+  remote.pr.baseRefOid = base;
+  assert.equal(await reconcileMember(ctx, wave, member, slot, "merge-ready"), "contributed-external");
+  assert.equal(git("rev-parse", "HEAD"), slot.head);
+});
+
+isolated("A rotated grant preserves closed history while admitting pipeline edits", async t => {
+  const { configure } = await import(new URL("wave-train-pipeline.mjs", scripts));
+  const { ctx, grant, root, wave, slot, member } = integrationFixture(t, true);
+  await publish(ctx, wave, member, slot);
+  await reconcileMember(ctx, wave, member, slot, "merge-ready");
+  await closeWave(ctx, wave);
+  const previous = path.join(root, wave.wave_id + ".terminal.json");
+  const proof = fs.readFileSync(previous);
+  const next = { ...grant, grant_id: "rotated", host_sha256: hash("new") };
+  tickPipeline(root, next);
+  save(path.join(root, "grant.json"), next);
+  const gate = record(path.join(root, "pipeline.json")).stages[0].steps[0];
+  const prompt = "add preflight " + JSON.stringify({ ...gate, id: "extra" });
+  const preview = configure(root, { prompt });
+  configure(root, { prompt, apply: preview.preview_sha256, confirm: true });
+  assert.deepEqual(fs.readFileSync(previous), proof);
+  assert.equal(tickPosition(root, grant, 3).wave, 2);
+});
+
+isolated("Pinned enrollment and admission require two distinct validated signing keys", async t => {
+  const { root, registry, binding, host, grant, once, tick, calls } = await migratedPilot(t);
+  const rows = record(registry);
+  const file = path.join(root, "grant.json");
+  host.members.push(repository(root, "first"));
+  for (const field of ["closeout_public_key", "recovery_public_key"]) {
+    const incomplete = { ...grant };
+    delete incomplete[field];
+    const grant_sha256 = grantDigest(incomplete);
+    save(file, incomplete, true);
+    await assert.rejects(enroll(registry, { ...binding, grant_sha256 }), /distinct closeout/);
+    // Simulate an existing enrollment from before admission required both keys.
+    save(registry, [{ ...rows[0], grant_sha256 }], true);
+    assert.equal(await once(), "held");
+    assert.equal((await tick()).status, "held");
+    assert.equal(fs.existsSync(path.join(root, "waves")), false);
+    assert.equal(calls(), 0);
+    assert.deepEqual(host.challenges, []);
+    assert.throws(() => grantDigest({ ...grant, [field]: "malformed" }));
+  }
+  assert.throws(() => grantDigest({ ...grant, recovery_public_key: grant.closeout_public_key }));
+  save(file, grant, true);
+  save(registry, rows, true);
+  await tick();
+  assert.deepEqual(host.moves, ["first"]);
+});
+
+isolated("Damaged closed-wave evidence blocks work but permits overdue Core teardown", async t => {
+  const { root, ctx, grant, member, wave, slot } = integrationFixture(t, true);
+  const state = scratch(t);
+  const registry = path.join(state, "registry.json");
+  const source = "export default globalThis[" + JSON.stringify(root) + "];";
+  const pin = hash(source);
+  tickPipeline(root, grant);
+  grant.host_sha256 = pin;
+  save(path.join(root, "grant.json"), grant);
+  fs.writeFileSync(path.join(root, "runner-host.mjs"), source, { mode: 0o600 });
+  const digest = grantDigest(grant);
+  let empty = false;
+  let observations = 0;
+  const host = { vault: root, project: grant.project, adapter: "herdr", grant: digest, hc: process.execPath,
+    policy_required: false, pipelines: [grant.pipeline_sha256], tickContainment: "core",
+    verifyContainment: (handle, owner) => validCore(handle, owner.launch_id), treeEmpty: () => empty,
+    observe() { observations++; throw Error("history must block admission"); } };
+  globalThis[root] = host;
+  t.after(() => { delete globalThis[root]; });
+  wave.closeout.policy = wavePolicy(root, wave, { ...host, host_sha256: pin }, true).handover;
+  writeCheckpoint(root, wave);
+  await publish(ctx, wave, member, slot);
+  await reconcileMember(ctx, wave, member, slot, "merge-ready");
+  assert.equal(await closeWave(ctx, wave), true);
+  assert.equal(tickPosition(root, grant, 2).wave, 2);
+  save(registry, [{ root, project: grant.project, vault: root, host_sha256: pin, grant_sha256: digest,
+    status: "idle", restarts: [] }]);
+  save(path.join(state, "portfolio.json"), { schema_version: 1, registry, max_drivers: 2 });
+  const next = { ...repository(root, "second"), scope_paths: ["second"] };
+  const active = { ...wave, wave_id: "demo-wave-2", wave_ordinal: 2, members: [next], closeout: {} };
+  active.closeout.policy = wavePolicy(root, active, { ...host, host_sha256: pin }, true).handover;
+  writeCheckpoint(root, active);
+  const here = machine();
+  const running = intent(newSlot(active, next), "phase1-propose", 1, 100, here, false, Date.now() - 20000, "core");
+  mkdir(path.join(root, next.change_id));
+  const directory = launchDir(root, running);
+  mkdir(directory);
+  writeCheckpoint(root, running);
+  const ledger = path.join(state, "driver-reservations.json");
+  save(ledger, { schema_version: 1, reservations: [{ change_id: next.change_id, repository: next.repository,
+    scope_paths: next.scope_paths, launch_id: running.launch_id, previous_launch_id: null,
+    project: grant.project, wave_id: active.wave_id, grant_id: grant.grant_id }] });
+  const owner = { ...here, pid: spawnSync(process.execPath, ["-e", ""]).pid,
+    launch_id: running.launch_id, start_token: hash("exited") };
+  claimLaunch(directory, owner);
+  save(path.join(directory, "containment.json"), { kind: "core", terminal: "t81", server: "demo",
+    space: "s1", attempt: running.launch_id });
+  fs.writeFileSync(path.join(directory, "kill"), 'require("fs").writeFileSync("requested",process.argv[2])');
+  fs.appendFileSync(path.join(root, wave.wave_id + ".relay.json"), "corrupt");
+  await assert.rejects(verifiedHost(root, pin));
+  const tick = () => runTick(root, pin, state);
+  assert.equal((await tick()).status, "held");
+  assert.equal(fs.readFileSync(path.join(directory, "requested"), "utf8"), "t81");
+  assert.equal(record(path.join(directory, "teardown.json")).launch_id, running.launch_id);
+  assert.equal(record(ledger).reservations.length, 1);
+  empty = true;
+  save(path.join(directory, "result.json"), { ...owner, code: 125, stopped: true, result: null,
+    head: running.head, wave_id: running.wave_id, change_id: next.change_id, planCommit: null, planDigest: null,
+    operation: running.tick.operation });
+  assert.equal((await tick()).status, "held");
+  const exited = readCheckpoint(root, "slot", next.change_id);
+  assert.equal(exited.state, "exited");
+  assert.equal(exited.tick.hold, null);
+  assert.equal(exited.attempts, 1);
+  assert.deepEqual(record(ledger).reservations, []);
+  assert.equal(observations, 0);
+  assert.throws(() => tickPosition(root, grant, 2));
+});
+
+if (childCase) {
+  assert.ok(isolatedCases.has(childCase), childCase);
+  nodeTest(childCase, isolatedCases.get(childCase));
+} else {
+  nodeTest("isolated wave-train ticks", { concurrency: Math.min(4, os.availableParallelism()) }, async t => {
+    const run = promisify(execFile);
+    const env = { ...process.env };
+    // Only the parent speaks the test runner's reporter protocol.
+    delete env.NODE_TEST_CONTEXT;
+    await Promise.all(Array.from(isolatedCases.keys(), name => t.test(name, async () => {
+      try {
+        await run(process.execPath, [fileURLToPath(import.meta.url), "--tick-case", name], { env });
+      } catch (error) {
+        throw new Error(error.stdout || error.message, { cause: error });
+      }
+    })));
+  });
+}
