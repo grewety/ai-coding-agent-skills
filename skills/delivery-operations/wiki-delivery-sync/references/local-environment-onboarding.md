@@ -14,7 +14,9 @@ For an adopted project, declare a higher minimum on one line in root AGENTS.md, 
 
 ## Private role settings
 
-Upgrade **all readers** to 1.43.0 or later before adding optional top-level sections. Older readers reject them. Keep `projects:` in either supported format. In the primary vault, ensure `_meta/local.md` is ignored, untracked and owner-private (0600 on POSIX, private file and directory ACLs on Windows). Keep credentials out of the note. Add only the sections you use, with two-space indentation and plain scalars.
+Upgrade **all readers** to 1.43.0 or later before adding optional top-level sections. Older readers reject them. Keep `projects:` in either supported format. In the primary vault, keep `_meta/local.md` ignored and untracked. Rotation still reads projects-only notes at mode 0644.
+
+Before adding settings, run `chmod 600 _meta/local.md` on POSIX or use private file and directory ACLs on Windows. Keep `/_meta/.local-tmp-*` ignored for atomic edits. Keep credentials out of the note. Add only the sections you use, with two-space indentation and plain scalars.
 
 ```yaml
 roles:
@@ -37,7 +39,7 @@ hub_wiki: sample-hub
 
 Use `node scripts/wiki.mjs local-config show` to inspect settings without printing bindings or prose. Run `node scripts/wiki.mjs local-config set roles.driver.model example-model` to update one field atomically. Check doctor and env-probe. Remove optional sections before reverting to older readers.
 
-Driver, planning and mechanical presets accept agent, model and effort. Reviewer second_opinion accepts client, model and effort. Only supervisor also accepts profile and boolean zero_touch. Use 1–128 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit. Avoid double dots and YAML literals. Choose an effort supported by the client from minimal, low, medium, high, xhigh or max. Wiki hints use unique project-style identifiers. They never trigger propagation.
+Driver, planning and mechanical presets accept agent, model and effort. Reviewer second_opinion accepts client, model and effort. Only supervisor also accepts profile and boolean zero_touch. Use 1–128 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit. Avoid double dots and YAML literals. Claude and agy accept low, medium, high, xhigh and max. Codex accepts minimal, low, medium, high and xhigh. Edit agent and effort separately if needed. Doctor reports incompatible pairs and rotation checks the effective selection. Wiki hints use unique project-style identifiers. They never trigger propagation.
 
 For authorized rotation, `--model` and `--effort` override individual fields for agy, claude or codex. Changing `--agent` drops stored client fields including profile. A missing agent means agy. Aliases claude-code and grok-build retain the same client. Grok and Hermes reject model and effort flags. Hermes uses a verified profile with `-p`. Switching to Hermes requires explicit `--profile`. Rotation preferences cannot replace product or wiki dispatch bindings.
 

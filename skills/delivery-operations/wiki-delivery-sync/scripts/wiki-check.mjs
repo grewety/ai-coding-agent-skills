@@ -11,7 +11,8 @@ import {
 } from "./wiki-runtime.mjs";
 import { diagnoseBindings, inspectRelationshipHealth, resolveStore, storeSettings } from "./scaffold-paths.mjs";
 import { boundRepositoryState, inspectVaultBaseline } from "./scaffold.mjs";
-import { findLocalWorktreeBindings, localWikiBindings, projectFile } from "./wiki.mjs";
+import { incompatibleEffort, permissionRemedy, privateSettings } from "./local-config.mjs";
+import { findLocalWorktreeBindings, localWikiNote, projectFile } from "./wiki.mjs";
 import { lintNextBriefs } from "./wiki-overlap.mjs";
 import { supervisorReadiness } from "./wiki-env-probe.mjs";
 import { checkOwnerEdits, claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
@@ -202,7 +203,7 @@ export function doctor(root, options = {}) {
   }
 
   // 3. _meta/local.md repo & worktree git paths
-  const local = localWikiBindings(root);
+  const { file: localFile, contents: local } = localWikiNote(root);
   let invalidProject;
   addGitIdentityChecks(root, "vault", checks);
   const repoProjects = projectNames(root).filter((name) => {
@@ -211,8 +212,18 @@ export function doctor(root, options = {}) {
   });
   let diagnostic;
   if (local) {
-    try { diagnostic = diagnoseBindings(local); }
-    catch {
+    try {
+      const result = diagnoseBindings(local);
+      if (!privateSettings(localFile, local, result.settings)) {
+        invalidProject = "local";
+        checks.push({ name: "local", status: "fail", message: permissionRemedy });
+      } else {
+        diagnostic = result;
+        if (incompatibleEffort(result.settings.roles)) {
+          checks.push({ name: "local:effort", status: "fail", message: "Unsupported effort for stored client" });
+        }
+      }
+    } catch {
       invalidProject = "local";
       checks.push({ name: "local", status: "fail", message: "Invalid private configuration" });
     }

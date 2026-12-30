@@ -2111,14 +2111,34 @@ async function testPrivateRoles(t) {
   }
   await writeFile(note, saved);
   const helper = new URL("../skills/delivery-operations/wiki-delivery-sync/scripts/local-config.mjs", import.meta.url);
+  const ignore = await read(vault, ".gitignore");
+  await write(vault, ".gitignore", "/_meta/local.md\n");
+  assert.throws(() => set("supervisor.model", "unprotected"));
+  assert.equal(await read(vault, privateNote), saved);
+  assert.ok(!(await readdir(path.dirname(note))).some(file => file.startsWith(".local-tmp-config-")));
+  await write(vault, ".gitignore", ignore);
   const race = 'import { runLocalConfig } from ' + JSON.stringify(helper.href) + ';\n' +
-    'import { appendFileSync } from "node:fs";\n' +
+    'import { appendFileSync, readdirSync, statSync } from "node:fs";\n' +
+    'import { execFileSync } from "node:child_process";\n' +
+    'import assert from "node:assert/strict";\n' +
+    'process.chdir(process.argv[1]);\n' +
     'runLocalConfig(["set", "roles.driver.effort", "low", "--root", process.argv[1]], () => ({\n' +
-    '  assertHeld() { appendFileSync(process.argv[2], "other writer"); }, close() {},\n' +
+    '  assertHeld() {\n' +
+    '    const dirs = readdirSync("_meta").filter(name => name.startsWith(".local-tmp-config-"));\n' +
+    '    assert.equal(dirs.length, 1);\n' +
+    '    const dir = "_meta/" + dirs[0];\n' +
+    '    if (process.platform !== "win32") assert.equal(statSync(dir).mode & 0o777, 0o700);\n' +
+    '    const files = readdirSync(dir);\n' +
+    '    assert.ok(files.some(name => name.endsWith(".pending")));\n' +
+    '    for (const file of [dir, ...files.map(name => dir + "/" + name)]) {\n' +
+    '      execFileSync("git", ["check-ignore", "--quiet", "--", file]);\n' +
+    '    }\n' +
+    '    appendFileSync(process.argv[2], "other writer");\n' +
+    '  }, close() {},\n' +
     '}));';
   assert.throws(() => run(process.execPath, ["--input-type=module", "-e", race, vault, note]));
   assert.equal(await read(vault, privateNote), saved + "other writer");
-  assert.ok(!(await readdir(path.dirname(note))).some(file => file.endsWith(".pending")));
+  assert.ok(!(await readdir(path.dirname(note))).some(file => file.endsWith(".pending") || file.startsWith(".local-tmp-config-")));
   await writeFile(note, saved);
   const records = path.join(root, "records");
   await mkdir(records, { mode: 0o700 });
@@ -2130,6 +2150,21 @@ async function testPrivateRoles(t) {
     "rotate", "--wiki-root", vault, "--wave", "sample", "--adapter", "orca", "--records-root", records, "--project", "sample",
     "--deadline", new Date(Date.now() + 600000).toISOString(), "--waves-remaining", "2", "--max-wall-hours", "1",
     "--auto-promote", "false", "--dry-run", "--json", ...args]));
+  if (process.platform !== "win32") {
+    await writeFile(note, "---\nprojects: []\n---\n");
+    fs.chmodSync(note, 0o644);
+    assert.equal(build({}).agent, "agy");
+    assert.equal(rotate().agent, "agy");
+    await writeFile(note, saved);
+    assert.throws(() => build({}), /invalid private rotation/);
+    fs.chmodSync(note, 0o600);
+  }
+  for (const [agent, effort] of [["claude", "minimal"], ["agy", "minimal"], ["codex", "max"]]) {
+    assert.throws(() => build({ agent, effort }), /Unsupported effort/);
+    assert.throws(() => rotate("--agent", agent, "--effort", effort), /Unsupported effort/);
+    assert.throws(() => executeRotation({ wikiRoot: vault, adapter: "orca", agent, effort },
+      () => assert.fail("Invalid effort reached a runner")), /Unsupported effort/);
+  }
   for (const [stored, agent, inherit] of [[undefined, "claude", false], [undefined, "agy", true],
     ["agy", "claude", false], ["agy", "grok", false], ["claude", "claude-code", true]]) {
     if (stored) set("supervisor.agent", stored);
@@ -2146,6 +2181,11 @@ async function testPrivateRoles(t) {
   assert.deepEqual(build({ agent: "codex", model: "one", effort: "high", core: true }).args,
     ["codex", "-m", "one", "-c", 'model_reasoning_effort="high"', "--no-daemon", "-c",
       "tui.notifications=false", "--approve-for-me", "-C", vault, "--", pointer]);
+  set("supervisor.effort", "minimal");
+  assert.throws(() => build({}), /Unsupported effort/);
+  assert.ok(build({ effort: "max" }).args.includes("max"));
+  set("supervisor.agent", "codex");
+  assert.ok(build({}).args.includes('model_reasoning_effort="minimal"'));
   set("supervisor.profile", "stored");
   assert.throws(() => build({ agent: "hermes" }), /profile/);
   assert.deepEqual(build({ agent: "hermes", profile: "sample" }).args, ["hermes", "-p", "sample", "chat", "--in", vault]);

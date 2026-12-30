@@ -15,7 +15,7 @@ import {
 
 export { noteOwnership, setupHints, supervisorReadiness };
 
-import { credentialPrefix } from "./local-config.mjs";
+import { credentialPrefix, privateSettings, permissionRemedy } from "./local-config.mjs";
 const localNote = "_meta/local.md";
 const hostNote = "host.json";
 const manifests = ["package.json", "pnpm-lock.yaml", "package-lock.json", "pyproject.toml", "Cargo.toml", "go.mod"];
@@ -43,6 +43,9 @@ function inspectLocal(root, context, git, verifyPrivate) {
   const bytes = safe && present ? attempt(() => readLocalFile(root, localNote, context)) : null;
   if (present && bytes === null) state.safe = false;
   const result = bytes === null ? null : attempt(() => diagnoseBindings(bytes, root, context.platform));
+  if (result && !privateSettings(file, bytes, result.settings, context.readFileBytes)) {
+    return { state: { ...state, safe: false }, remedy: permissionRemedy, body: "", projects: [], ownership: new Map() };
+  }
   const projects = result?.bindings;
   if (result?.invalidProjects.length) {
     state.invalidProjects = result.invalidProjects;
@@ -185,6 +188,7 @@ function vaultObservation(root, context, hooks) {
   const hooksConfigured = hooksPath === ".githooks";
   const wikiCheckOk = Boolean(checks && checks.length === 0 && local.state.bodyState !== "unverified");
   const pendingActions = [
+    local.remedy,
     ...(local.state.invalidProjects ?? []).map(key => key + " checkout unavailable (invalid binding)"),
     !vault.scaffolded && "Preview wiki init or reconcile runtime ownership.",
     !baselineRecorded && "Check baseline provenance with doctor.",

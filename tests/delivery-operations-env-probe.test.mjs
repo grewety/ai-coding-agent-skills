@@ -777,6 +777,29 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   assert.equal(tracked.projects.length, 1);
   gitIn(vault, "rm", "--cached", "-f", "--", privateNote);
   const { doctor } = await loadWiki("wiki-check");
+  const localChecks = () => doctor(vault, { command, env }).checks.filter(check => check.name.startsWith("local"));
+  if (process.platform !== "win32") {
+    await chmod(path.join(vault, privateNote), 0o644);
+    assert.equal(probe().localConfig.safe, true);
+    assert.ok(!localChecks().some(check => check.message.includes("chmod 600")));
+    for (const section of ["roles:\n  supervisor:\n    agent: agy", "downstream_wikis:\n  - example", "hub_wiki: example"]) {
+      await write(vault, privateNote, "---\nprojects: []\n" + section + "\n---\n");
+      const result = probe();
+      assert.equal(result.localConfig.safe, false);
+      assert.equal(result.verification.wikiCheckOk, false);
+      const remedy = result.verification.pendingActions.find(action => action.includes("chmod 600"));
+      assert.match(remedy, /private Windows ACL/);
+      assert.ok(!remedy.includes(vault));
+      assert.ok(localChecks().some(check => check.status === "fail" && check.message === remedy));
+    }
+    await chmod(path.join(vault, privateNote), 0o600);
+    assert.equal(probe().localConfig.safe, true);
+  }
+  for (const [agent, effort] of [["claude-code", "minimal"], ["codex", "max"], ["agy", "minimal"]]) {
+    await write(vault, privateNote, "---\nprojects: []\nroles:\n  supervisor:\n    agent: " + agent +
+      "\n    effort: " + effort + "\n---\n");
+    assert.ok(localChecks().some(check => check.name === "local:effort" && check.status === "fail"));
+  }
   for (const section of ["roles:\n  supervisor:\n    model: ../private-sentinel", "hub_wiki: ../private-sentinel",
     "downstream_wikis:\n  - private-sentinel/invalid"]) {
     await write(vault, privateNote, "---\n" + section + "\nprojects: []\n---\n");

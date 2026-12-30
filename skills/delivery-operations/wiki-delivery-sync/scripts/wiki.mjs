@@ -437,14 +437,18 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
   }
 }
 
-export function localWikiBindings(root, inventory = checkoutInventory(root)) {
+export function localWikiBindings(root, inventory) {
+  return localWikiNote(root, inventory).contents;
+}
+
+export function localWikiNote(root, inventory = checkoutInventory(root)) {
   const primary = inventory.worktrees.find(({ isPrimary }) => isPrimary);
   const localFile = "_meta/local.md";
   const localRoot = existsSync(safeVaultPath(root, localFile)) || !primary ? root : primary.path;
   const file = safeVaultPath(localRoot, localFile);
-  if (!existsSync(file)) return "";
+  if (!existsSync(file)) return { file, contents: "" };
   privateSafe(localRoot);
-  return readText(file);
+  return { file, contents: readText(file) };
 }
 
 export function wavePlan(root, options = {}) {

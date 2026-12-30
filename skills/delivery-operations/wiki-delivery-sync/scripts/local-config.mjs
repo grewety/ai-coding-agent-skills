@@ -1,4 +1,5 @@
 import { checkoutInventory, recordsScalar } from "./wiki-runtime.mjs";
+import { mkdtempSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { slugPattern, vaultRoot } from "./lib.mjs";
@@ -53,6 +54,13 @@ export function parseProjects(lines) {
 
 const note = "_meta/local.md";
 const agents = ["agy", "codex", "claude", "claude-code", "grok", "grok-build", "hermes"];
+const sharedEfforts = ["low", "medium", "high", "xhigh"];
+const clientEfforts = new Map([
+  ["claude", [...sharedEfforts, "max"]],
+  ["agy", [...sharedEfforts, "max"]],
+  ["codex", ["minimal", ...sharedEfforts]],
+]);
+const efforts = new Set([...clientEfforts.values()].flat());
 const preset = ["agent", "model", "effort"];
 const fields = new Map([
   ["roles.supervisor", [...preset, "profile", "zero_touch"]],
@@ -70,7 +78,7 @@ function token(key, value) {
   requireValid(typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,127}$/i.test(value) &&
     !credentialPrefix.test(value) && !value.includes("..") && !/^(?:true|false|null|[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?)$/i.test(value));
   if (key === "agent") requireValid(agents.includes(value));
-  if (key === "effort") requireValid(["minimal", "low", "medium", "high", "xhigh", "max"].includes(value));
+  if (key === "effort") requireValid(efforts.has(value));
   if (key === "profile") requireValid(value !== "default");
   return value;
 }
@@ -185,15 +193,67 @@ function setLeaf(contents, field, raw) {
   return contents.slice(0, start) + replacement + contents.slice(existing ? span.end : start);
 }
 
-function snapshot(root) {
+export const permissionRemedy = "Private settings require chmod 600 or a private Windows ACL.";
+
+export function privateSettings(file, contents, settings, read = readBytes) {
+  if (!Object.keys(settings).length) return true;
+  try {
+    return read(file, 1024 * 1024, { ownerOnly: true }).equals(Buffer.from(contents));
+  } catch {
+    return false;
+  }
+}
+
+function snapshot(root, { allowLegacy = false } = {}) {
   verifyRoot(root);
   privateSafe(root);
   const file = safeTarget(root, note);
   const identity = nodeInfo(file);
-  const bytes = readBytes(file, 1024 * 1024, { ownerOnly: true });
+  const bytes = readBytes(file, 1024 * 1024, { ownerOnly: !allowLegacy });
   const contents = bytes.toString("utf8");
   requireValid(bytes.equals(Buffer.from(contents)));
-  return { file, identity, contents, document: readBindingDocument(contents, root) };
+  const document = readBindingDocument(contents, root);
+  if (allowLegacy) requireValid(privateSettings(file, contents, document.settings));
+  return { file, identity, contents, document };
+}
+
+function publishSettings(root, original, bytes, lock) {
+  const parent = path.dirname(original.file);
+  const parentIdentity = nodeInfo(parent);
+  if (process.platform === "win32") verifyPrivateDirectory(parent);
+  const directory = mkdtempSync(path.join(parent, ".local-tmp-config-"));
+  const identity = nodeInfo(directory);
+  const relative = "_meta/" + path.basename(directory);
+  const staged = path.join(directory, "local.md");
+  let stagedIdentity;
+  function verifyStage() {
+    requireValid(sameNode(parentIdentity, nodeInfo(parent)));
+    requireValid(sameNode(identity, verifyPrivateDirectory(directory)));
+    // Ignoring the entire directory covers publishBytes' random pending file too.
+    privateSafe(root, relative);
+  }
+  function recheck() {
+    lock.assertHeld();
+    verifyStage();
+    const current = snapshot(root);
+    requireValid(sameNode(original.identity, current.identity) && original.contents === current.contents &&
+      original.identity.ctimeNs === current.identity.ctimeNs);
+  }
+  try {
+    verifyStage();
+    publishBytes(staged, bytes, { beforePublish: recheck });
+    stagedIdentity = nodeInfo(staged);
+    requireValid(readBytes(staged, bytes.length, { ownerOnly: true }).equals(bytes));
+    recheck();
+    const current = nodeInfo(staged);
+    requireValid(sameNode(stagedIdentity, current) && stagedIdentity.ctimeNs === current.ctimeNs);
+    renameSync(staged, original.file);
+  } finally {
+    if (sameNode(parentIdentity, nodeInfo(parent)) && sameNode(identity, nodeInfo(directory))) {
+      if (sameNode(stagedIdentity, nodeInfo(staged))) unlinkSync(staged);
+      rmdirSync(directory);
+    }
+  }
 }
 
 export function runLocalConfig(args, acquireLock, help) {
@@ -210,19 +270,11 @@ export function runLocalConfig(args, acquireLock, help) {
     requireValid(action === "set" && positionals.length === 3);
     const lock = acquireLock(root);
     try {
-      const { contents, identity, file } = snapshot(root);
-      const next = setLeaf(contents, field, raw);
+      const original = snapshot(root);
+      const next = setLeaf(original.contents, field, raw);
       readBindingDocument(next, root);
       requireValid(Buffer.byteLength(next) <= 1024 * 1024);
-      if (process.platform === "win32") verifyPrivateDirectory(path.dirname(file));
-      publishBytes(file, Buffer.from(next), {
-        replace: true,
-        beforePublish() {
-          lock.assertHeld();
-          const current = snapshot(root);
-          requireValid(sameNode(identity, current.identity) && contents === current.contents);
-        },
-      });
+      publishSettings(root, original, Buffer.from(next), lock);
       console.log(JSON.stringify({ updated: field }));
     } finally {
       lock.close(true);
@@ -235,6 +287,20 @@ export function runLocalConfig(args, acquireLock, help) {
 
 export function rotationClient(agent) {
   return agent === "claude-code" ? "claude" : agent === "grok-build" ? "grok" : agent;
+}
+
+function compatibleEffort(agent, effort) {
+  return effort === undefined || clientEfforts.get(rotationClient(agent))?.includes(effort) === true;
+}
+
+export function incompatibleEffort(roles = {}) {
+  for (const [name, role] of Object.entries(roles)) {
+    const client = name === "reviewer" ? role.second_opinion.client :
+      role.agent ?? (name === "supervisor" ? "agy" : undefined);
+    const effort = name === "reviewer" ? role.second_opinion.effort : role.effort;
+    if (client && !compatibleEffort(client, effort)) return true;
+  }
+  return false;
 }
 
 export function rotationSettings(options, standalone = false) {
@@ -253,7 +319,7 @@ export function rotationSettings(options, standalone = false) {
         const contents = readBytes(file, 1024 * 1024).toString("utf8");
         requireValid(!Object.keys(readBindingDocument(contents, root).settings).length);
       } else {
-        document = snapshot(root).document;
+        document = snapshot(root, { allowLegacy: true }).document;
       }
     }
   } catch {
@@ -269,7 +335,8 @@ export function rotationSettings(options, standalone = false) {
   const profile = resolve("profile");
   const zeroTouch = options.zeroTouch === undefined ? stored.zero_touch ?? true : options.zeroTouch;
   requireValid(typeof zeroTouch === "boolean");
-  if (["hermes", "grok"].includes(rotationClient(agent))) requireValid(!model && !effort);
+  if (!compatibleEffort(agent, effort)) throw new Error("Unsupported effort for rotation client (fail-closed)");
+  if (["hermes", "grok"].includes(rotationClient(agent))) requireValid(!model);
   if (agent === "hermes" && !profile) throw new Error("Hermes rotation requires a valid --profile (fail-closed).");
   return { agent, zeroTouch, model, effort, profile, bindings: document?.bindings ?? [] };
 }

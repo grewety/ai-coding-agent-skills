@@ -697,8 +697,8 @@ export function readBindings(contents, vault, platform = process.platform) {
 
 export function diagnoseBindings(contents, vault, platform) {
   const invalidProjects = [];
-  const { bindings } = readBindingDocument(contents, vault, platform, invalidProjects);
-  return { bindings, invalidProjects };
+  const { bindings, settings } = readBindingDocument(contents, vault, platform, invalidProjects);
+  return { bindings, invalidProjects, settings };
 }
 
 export function hasLocalHeader(contents) {
