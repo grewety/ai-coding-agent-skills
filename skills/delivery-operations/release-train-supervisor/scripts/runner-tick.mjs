@@ -4,16 +4,16 @@ import { randomUUID, createPublicKey, verify } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { isDeepStrictEqual as equal } from "node:util";
 import { boundedTurn, execute, processIdentity } from "./agent-adapters.mjs";
-import { inspectRoot, id, count, oid, scopes, resolveBrief, gitObservation, readCheckpoint,
+import { inspectRoot, id, count, oid, scopes, inSlotScope, resolveBrief, gitObservation, readCheckpoint,
   writeCheckpoint, validateWave, validateSlot, requireEvidence as check } from "./runner-custody.mjs";
 import { inspectMember } from "./runner-derivation.mjs";
 import { assertDecisionAllowsWave, assertTickAllowed, createSlotHold, inspectDecisionCard } from "./decision-gate-bridge.mjs";
 import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
-import { readBytes, withPrivateRecordUpdate } from "./record-io.mjs";
+import { readBytes, parseRecordJson, withPrivateRecordUpdate } from "./record-io.mjs";
 import { loadGrant, observe, verifiedHost } from "./wave-train-runner.mjs";
-import { machine, mono, shell, python, record, save, detach, launchDir, claimLaunch, terminate } from "./runner-wrapper.mjs";
+import { containment, validCore, machine, mono, shell, python, record, save, detach, launchDir, claimLaunch, terminate } from "./runner-wrapper.mjs";
 
 const exists = file => fs.lstatSync(file, { throwIfNoEntry: false });
 const stamp = ms => new Date(ms).toISOString();
@@ -93,6 +93,10 @@ try {
 } finally { $guard.Dispose() }
 `;
 
+function turnover(error) {
+  return error.code === "ENOENT" || /^Record identity changed/.test(error.message);
+}
+
 export async function acquireTick(root, name = "tick", fault = "") {
   inspectRoot(root);
   check(["tick", "portfolio"].includes(name));
@@ -102,14 +106,21 @@ export async function acquireTick(root, name = "tick", fault = "") {
     try { save(guard, { version: 1 }); }
     catch (error) { if (error.code !== "EEXIST") throw error; }
   }
-  check(record(guard).version === 1);
-  const old = bytes(target);
+  let old;
+  try {
+    check(record(guard).version === 1);
+    old = bytes(target);
+  } catch (error) {
+    if (turnover(error) || windows && error.code === "EBUSY") return null;
+    throw error;
+  }
   const here = machine();
   if (old) {
-    const owner = record(target);
-    if (!owner || !equal(bytes(target), old)) return null;
-    check(local(owner, here) && id(owner.nonce) && /^[a-f0-9]{64}$/.test(owner.start_token));
-    const processOwner = processIdentity(owner.pid);
+    // The guard compares these exact bytes again before removing anything.
+    const owner = parseRecordJson(old);
+    check(owner.machine_id === here.machine_id && owner.boot_id && id(owner.nonce) &&
+      owner.host_id === hash(owner.machine_id + ":" + owner.boot_id) && /^[a-f0-9]{64}$/.test(owner.start_token));
+    const processOwner = local(owner, here) && processIdentity(owner.pid);
     if (processOwner) {
       check(processOwner.start === owner.start_token);
       return null;
@@ -121,7 +132,8 @@ export async function acquireTick(root, name = "tick", fault = "") {
     const input = JSON.stringify({ guard, target, expected: before?.toString("base64") ?? null, stage, fault });
     const output = await execute(windows ? shell() : python(), windows ?
       ["-NoProfile", "-NonInteractive", "-Command", nt] : ["-I", "-c", posix],
-    { input, cwd: root, timeout: 5000 });
+    { input, cwd: root, timeout: windows ? 15000 : 5000,
+      env: windows ? { PSModulePath: path.join(path.dirname(shell()), "Modules") } : {} });
     check(["ok", "busy"].includes(output.trim()));
     return output.trim() === "ok";
   };
@@ -134,8 +146,12 @@ export async function acquireTick(root, name = "tick", fault = "") {
   const verifyOwner = () => check(equal(bytes(target), expected));
   verifyOwner();
   return { here, verifyOwner, release: async () => {
-    verifyOwner();
-    check(await transition(expected, null));
+    for (let attempt = 0; attempt < 5; attempt++) {
+      verifyOwner();
+      if (await transition(expected, null)) return;
+      await wait(25 * (attempt + 1));
+    }
+    throw new Error("Tick guard remained busy during release");
   } };
 }
 
@@ -154,8 +170,12 @@ function history(root, grant) {
   }).filter(w => w.grant_id === grant.grant_id).sort((a, b) => a.wave_ordinal - b.wave_ordinal);
 }
 
+export function tickOwned(root, grant) {
+  return Boolean(exists(path.join(root, "tick.lock")) || history(root, grant).length);
+}
+
 export function assertLegacy(root, grant) {
-  check(!exists(path.join(root, "tick.lock")) && !history(root, grant).length);
+  check(!tickOwned(root, grant));
 }
 
 function legacyEvidence(root, grant) {
@@ -196,13 +216,14 @@ export function newSlot(wave, m) {
     attempts: 0, spend: 0, planCommit: null, planDigest: null, gates: null, review: null });
 }
 
-export function intent(slot, operation, cost, timeout, here, recovery, now = Date.now()) {
+export function intent(slot, operation, cost, timeout, here, recovery, now = Date.now(), kind = "subreaper") {
   check(count(cost) && cost > 0 && count(timeout) && timeout > 0 && timeout <= 86400000);
-  check(!recovery || !slot.tick?.recovered);
-  return validateSlot({ ...slot, ...here, schema_version: 2, state: "launching", launch_id: randomUUID(),
+  check(!recovery || !slot.tick?.recovery_consumed);
+  return validateSlot({ ...slot, host_id: here.host_id, boot_id: here.boot_id, schema_version: 2, state: "launching", launch_id: randomUUID(),
     launched_at: stamp(now), deadline_at: stamp(now + timeout), last_tick_at: stamp(now),
     pid: null, start_token: null, attempts: slot.attempts + 1, spend: slot.spend + cost,
-    tick: { operation, cost, timeout_ms: timeout, recovered: recovery || Boolean(slot.tick?.recovered), elapsed: mono(),
+    tick: { operation, containment: kind, cost, timeout_ms: timeout, elapsed: mono(),
+      recovery_consumed: recovery || Boolean(slot.tick?.recovery_consumed), recovery_launch: recovery,
       grace: false, hold: null, card: null, consumed: false } });
 }
 
@@ -267,7 +288,32 @@ function ingest(slot, result, owner) {
   return validateSlot(next);
 }
 
-export async function reap(root, slot, here, project, getHost) {
+function reconcileCard(root, project, slot) {
+  if (!project || !slot.tick.hold) return;
+  if (!slot.tick.card) return requestHold(root, project, slot, slot.tick.hold);
+  let card;
+  try { card = inspectDecisionCard({ recordsRoot: root, project }, slot.tick.card); }
+  catch { return; }
+  if (card.status === "resolved" && card.changeId === slot.change_id && card.scope === "slot" &&
+      card.options.find(o => o.code === card.selectedOption)?.outcome === "proceed") {
+    slot.tick.hold = null;
+    slot.tick.card = null;
+    persist(root, slot);
+  }
+}
+
+function consume(root, slot) {
+  slot.state = "exited";
+  slot.tick.consumed = true;
+  persist(root, slot);
+}
+
+export function supervisorExited(handle, proof, inspect = processIdentity) {
+  return Boolean(proof && proof.pid === handle.pid && Number.isInteger(proof.code) &&
+    typeof proof.stopped === "boolean" && inspect(handle.pid)?.start !== handle.start);
+}
+
+export async function reap(root, slot, here, project, getHost, signal = AbortSignal.timeout(15000)) {
   if (!slot.tick) {
     check(["new", "exited"].includes(slot.state));
     if (slot.state === "new") {
@@ -277,7 +323,12 @@ export async function reap(root, slot, here, project, getHost) {
     return;
   }
   const hold = reason => requestHold(root, project, slot, reason);
+  if (slot.tick.consumed) {
+    reconcileCard(root, project, slot);
+    return;
+  }
   try {
+    signal.throwIfAborted();
     const directory = inspectRoot(launchDir(root, slot));
     let result;
     try { result = record(path.join(directory, "result.json")); }
@@ -285,24 +336,19 @@ export async function reap(root, slot, here, project, getHost) {
     if (!local(slot, here)) return hold("foreign-owner");
     const timing = sample(slot, Date.now(), mono());
     if (timing.rollback) hold("clock-rollback");
-    if (slot.tick.hold && !slot.tick.card) hold(slot.tick.hold);
-    if (!timing.rollback && slot.tick.card && project) {
-      try {
-        const card = inspectDecisionCard({ recordsRoot: root, project }, slot.tick.card);
-        if (card.status === "resolved" && card.changeId === slot.change_id && card.scope === "slot" &&
-            card.options.find(o => o.code === card.selectedOption)?.outcome === "proceed") {
-          slot.tick.hold = null;
-          slot.tick.card = null;
-        }
-      } catch { /* Decision evidence cannot prevent deadline enforcement. */ }
-    }
+    if (!timing.rollback) reconcileCard(root, project, slot);
     persist(root, slot);
-    if (slot.state === "exited") return;
-    const owner = record(path.join(directory, "claim.json"));
+    let owner = record(path.join(directory, "claim.json"));
     if (!owner && slot.state === "launching" && !timing.startupExpired) return;
     if (!owner && slot.state === "launching") {
-      claimLaunch(directory, { revoked: true, launch_id: slot.launch_id });
-      return hold("startup-expired");
+      try { claimLaunch(directory, { revoked: true, launch_id: slot.launch_id }); }
+      catch (error) { if (error.code !== "EEXIST") throw error; }
+      owner = record(path.join(directory, "claim.json"));
+    }
+    if (owner?.revoked) {
+      check(slot.state === "launching" && equal(owner, { revoked: true, launch_id: slot.launch_id }) &&
+        !result && !exists(path.join(directory, "containment.json")) && !exists(path.join(directory, "go.json")));
+      return consume(root, slot);
     }
     check(owner && !owner.revoked && owner.launch_id === slot.launch_id && local(owner, here) &&
       count(owner.pid) && owner.pid > 0 && /^[a-f0-9]{64}$/.test(owner.start_token));
@@ -314,23 +360,41 @@ export async function reap(root, slot, here, project, getHost) {
     const current = processIdentity(slot.pid);
     check(!current || current.start === slot.start_token);
     const handle = record(path.join(directory, "containment.json"));
-    if (!handle && !timing.startupExpired && !timing.overdue && current) return;
-    check(handle);
+    if (!handle && current && Date.parse(slot.last_tick_at) - Date.parse(slot.launched_at) < 120000) return;
+    if (!handle && !current) {
+      const aborted = result ?? record(path.join(directory, "result.json"));
+      check(aborted?.started === false && aborted.stopped === true && !exists(path.join(directory, "go.json")));
+      return persist(root, ingest(slot, aborted, owner));
+    }
+    check(handle && handle.kind === slot.tick.containment);
     let empty;
-    if (handle.kind === "subreaper") {
+    const native = ["subreaper", "job"].includes(handle.kind);
+    if (native) {
       const proof = record(path.join(directory, "empty.json"));
-      empty = proof && proof.pid === handle.pid && !processIdentity(handle.pid);
+      empty = supervisorExited(handle, proof);
       if (empty && result) check(proof.code === result.code && proof.stopped === result.stopped);
     } else {
       const host = await getHost();
-      check(["core", "windows"].includes(handle.kind));
-      check(await boundedTurn(AbortSignal.timeout(5000), () => host.verifyContainment(handle, owner)) === true);
-      empty = await boundedTurn(AbortSignal.timeout(5000), () => host.treeEmpty(handle)) === true;
+      check(handle.kind === "windows" || validCore(handle, owner.launch_id));
+      check(await boundedTurn(signal, () => host.verifyContainment(handle, owner)) === true);
+      empty = await boundedTurn(signal, () => host.treeEmpty(handle)) === true;
+    }
+    signal.throwIfAborted();
+    if (!empty && result?.started === false && !timing.overdue) return;
+    const teardown = path.join(directory, "teardown.json");
+    const accepted = timing.overdue && record(teardown);
+    if (accepted) {
+      check(accepted.launch_id === slot.launch_id && count(accepted.elapsed) && accepted.elapsed <= mono());
+      if (!empty || current) {
+        if (mono() - accepted.elapsed >= 15000) hold(empty ? "wrapper-overdue" : "exit-unconfirmed");
+        return;
+      }
     }
     if (!empty && timing.overdue) {
-      const host = handle.kind === "subreaper" ? null : await getHost();
-      await boundedTurn(AbortSignal.timeout(8000), () => terminate(directory, handle, host));
-      if (Date.now() - Date.parse(slot.deadline_at) > 15000) hold("exit-unconfirmed");
+      const host = native ? null : await getHost();
+      await boundedTurn(signal, () => terminate(directory, handle, host, owner, signal));
+      signal.throwIfAborted();
+      save(teardown, { launch_id: slot.launch_id, elapsed: mono() });
       return;
     }
     if (current) {
@@ -339,19 +403,17 @@ export async function reap(root, slot, here, project, getHost) {
     }
     check(empty);
     const final = result ?? record(path.join(directory, "result.json"));
-    if (!final && handle.kind === "subreaper") {
+    if (!final && native) {
       // No credit for the missing result. A proven empty workload with
       // surviving edits can still enter the single recovery path.
       const wave = readCheckpoint(root, "wave", slot.wave_id);
       const m = wave.members.find(item => item.change_id === slot.change_id);
       const observation = gitObservation(m);
-      check(observation.dirty.length && !observation.busy && observation.head === slot.head);
-      slot.state = "exited";
-      slot.tick.consumed = true;
-      persist(root, slot);
+      check(!observation.busy && observation.head === slot.head);
+      consume(root, slot);
     } else persist(root, ingest(slot, final, owner));
   } catch {
-    hold("unverified-exit");
+    if (!signal.aborted) hold("unverified-exit");
   }
 }
 
@@ -381,10 +443,10 @@ export function inspectDiff(m, slot, directory, recover = false) {
   const files = git(...args, "--name-only", "-z", m.initial_head, head, "--").split("\0").filter(Boolean);
   for (const file of [...files, ...dirty]) {
     scopes([file]);
-    check(scope.some(p => file === p || file.startsWith(p + "/")));
+    check(inSlotScope(file, m.change_id, scope));
   }
   if (!recover || recover === "verify") return;
-  check(dirty.length && !slot.tick?.recovered);
+  check(dirty.length && !slot.tick?.recovery_consumed);
   const snapshot = () => {
     const status = git("status", "--porcelain=v1", "--no-renames", "-z", "--untracked-files=all");
     const untracked = status.split("\0").filter(line => line.startsWith("?? ")).map(line => {
@@ -402,8 +464,65 @@ export function inspectDiff(m, slot, directory, recover = false) {
   check(!after.busy && after.head === head && equal(dirty, after.dirty) && equal(data, snapshot()));
 }
 
-async function portfolio(root, state, grant, pin) {
+const observerCount = 4;
+const observationMs = 15000;
+const observationBudget = 60000;
+
+export async function observeSlots(slots, observe, timeout = observationMs) {
+  const started = mono();
+  const due = slot => slot.tick?.consumed ? Infinity : Date.parse(slot.deadline_at) || Infinity;
+  const queue = [...slots].sort((a, b) => due(a) - due(b) ||
+    Date.parse(a.last_tick_at) - Date.parse(b.last_tick_at));
+  let failed = false;
+  async function worker() {
+    while (queue.length) {
+      const remaining = observationBudget - (mono() - started);
+      if (remaining <= 0) { failed = true; break; }
+      const slot = queue.shift();
+      const signal = AbortSignal.timeout(Math.min(timeout, remaining));
+      try {
+        await boundedTurn(signal, () => observe(slot, signal));
+        if (signal.aborted || slot.tick?.hold === "clock-rollback") failed = true;
+      } catch { failed = true; }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(queue.length, observerCount) }, worker));
+  return !failed;
+}
+
+// Run only under portfolio exclusion. Reaping never spends a reservation.
+// A mismatched launch is removable only when its exact predecessor survived.
+export async function reconcileReservations(state, guard) {
+  const { readRegistry } = await import("./wave-train-watchdog.mjs");
+  const registry = path.join(state, "registry.json");
+  const ledger = path.join(state, "driver-reservations.json");
+  const rows = readRegistry(registry);
+  const data = record(ledger);
+  check(data?.schema_version === 1 && Array.isArray(data.reservations) && Object.keys(data).length === 2);
+  const keep = [];
+  for (const entry of data.reservations) {
+    const row = rows.find(item => item.project === entry.project);
+    check(row && id(entry.launch_id));
+    const folder = inspectRoot(row.root);
+    const slot = readCheckpoint(folder, "slot", entry.change_id);
+    const wave = readCheckpoint(folder, "wave", entry.wave_id);
+    const member = wave.members.find(m => m.change_id === slot.change_id);
+    check(member && slot.wave_id === wave.wave_id && wave.grant_id === entry.grant_id &&
+      member.repository === entry.repository && equal(member.scope_paths, entry.scope_paths));
+    if (slot.launch_id !== entry.launch_id) {
+      check(entry.previous_launch_id === slot.launch_id && (slot.state === "new" || slot.tick?.consumed));
+    } else if (!slot.tick?.consumed) keep.push(entry);
+  }
+  if (keep.length !== data.reservations.length) {
+    guard.verifyOwner();
+    check(!exists(registry + ".update") && equal(rows, readRegistry(registry)) && equal(data, record(ledger)));
+    save(ledger, { schema_version: 1, reservations: keep }, true);
+  }
+}
+
+async function portfolio(root, state, grant, pin, guard) {
   inspectRoot(state);
+  await reconcileReservations(state, guard);
   const { readRegistry } = await import("./wave-train-watchdog.mjs");
   const registry = path.join(state, "registry.json");
   const policy = path.join(state, "portfolio.json");
@@ -414,10 +533,12 @@ async function portfolio(root, state, grant, pin) {
   check(binding?.project === grant.project && binding.host_sha256 === pin &&
     binding.grant_sha256 === grantDigest(grant) && !["held", "suspect", "backoff"].includes(binding.status));
   check(config?.schema_version === 1 && count(config.max_drivers) && config.max_drivers > 0 &&
+    Math.ceil(config.max_drivers / observerCount) * observationMs <= observationBudget &&
     config.registry === registry && Object.keys(config).length === 3);
   const data = record(ledger);
   check(data?.schema_version === 1 && Array.isArray(data.reservations) && Object.keys(data).length === 2);
   const active = [];
+  const matches = ({ previous_launch_id, ...row }, entry) => equal(row, entry);
   for (const row of rows) {
     const folder = inspectRoot(row.root);
     const value = loadGrant(folder);
@@ -443,7 +564,7 @@ async function portfolio(root, state, grant, pin) {
       const entry = { ...reservation(m), project: row.project, grant_id: wave.grant_id, wave_id: wave.wave_id,
         launch_id: slot.launch_id };
       if (slot.state === "running" || slot.state === "launching") {
-        check(data.reservations.some(r => equal(r, entry)));
+        check(data.reservations.some(r => matches(r, entry)));
       }
       active.push({ entry, slot });
     }
@@ -451,7 +572,7 @@ async function portfolio(root, state, grant, pin) {
   check(data.reservations.length <= config.max_drivers &&
     new Set(data.reservations.map(r => r.launch_id)).size === data.reservations.length);
   for (const row of data.reservations) {
-    check(active.some(({ entry }) => equal(entry, row)));
+    check(active.some(({ entry }) => matches(row, entry)));
   }
   const unchanged = () => check(equal(rows, readRegistry(registry)) && equal(config, record(policy)) &&
     equal(data, record(ledger)) && !exists(registry + ".update"));
@@ -500,14 +621,14 @@ export async function wrapperContext(root, slot, pin, state) {
     } finally { await guard.release(); }
   };
   const revalidate = async guard => {
-    const port = await portfolio(root, state, grant, pin);
+    const port = await portfolio(root, state, grant, pin, guard);
     const ctx = { host, grant, port, pin, root, guard };
     const reply = await authorize(ctx, wave, slot.tick.operation, slot.change_id);
     check(reply.cost === slot.tick.cost && reply.timeout_ms === slot.tick.timeout_ms);
     const live = readCheckpoint(root, "slot", slot.change_id);
     check(live.launch_id === slot.launch_id && !live.tick.hold && live.state !== "exited" &&
       Date.now() < Date.parse(live.deadline_at) && equal(wave, readCheckpoint(root, "wave", slot.wave_id)));
-    inspectDiff(member, live, path.join(root, slot.change_id), live.tick.recovered && "verify");
+    inspectDiff(member, live, path.join(root, slot.change_id), live.tick.recovery_launch && "verify");
     check(equal(reservation(member).scope_paths, member.scope_paths));
     controls(ctx, wave, slot.change_id);
   };
@@ -594,12 +715,7 @@ async function dispatch(ctx, wave, m) {
   const slot = await move(ctx, wave, m);
   if (slot.tick?.hold || ["running", "launching"].includes(slot.state)) return slot.tick?.hold ? "held" : "running";
 
-  const rows = port.data.reservations.filter(row => row.launch_id !== slot.launch_id);
-  if (rows.length !== port.data.reservations.length) {
-    check(slot.tick.consumed);
-    await authorize(ctx, wave, "tick-release", key);
-    updateLedger(ctx, wave, key, rows);
-  }
+  const rows = port.data.reservations;
   check(rows.length < port.config.max_drivers);
   const derived = inspectMember(root, wave, m, { grant_id: grant.grant_id, ordinal: wave.wave_ordinal,
     active: true, digest: grantDigest(grant) });
@@ -616,14 +732,18 @@ async function dispatch(ctx, wave, m) {
     if (slot.tick) requestHold(root, grant.project, slot, "scope");
     return "held";
   }
-  const launched = intent(slot, operation, reply.cost, reply.timeout_ms, lease.here, recovery);
+  ctx.capability ??= containment(ctx.host, root);
+  const kind = await ctx.capability;
+  if (!kind) return "containment-unsupported";
+  const launched = intent(slot, operation, reply.cost, reply.timeout_ms, lease.here, recovery, Date.now(), kind);
   const entry = { ...reservation(m), project: grant.project, grant_id: grant.grant_id, wave_id: wave.wave_id,
-    launch_id: launched.launch_id };
+    launch_id: launched.launch_id, previous_launch_id: slot.launch_id };
   await authorize(ctx, wave, "tick-reserve", key);
   fs.mkdirSync(launchDir(root, launched), { mode: 0o700 });
-  controls(ctx, wave, key);
-  persist(root, launched);
   updateLedger(ctx, wave, key, [...rows, entry]);
+  await authorize(ctx, wave, "tick-intent", key);
+  check(equal(slot, readCheckpoint(root, "slot", key)));
+  persist(root, launched);
   port.active.push({ entry, slot: launched });
   const final = await authorize(ctx, wave, operation, key);
   check(final.cost === reply.cost && final.timeout_ms === reply.timeout_ms);
@@ -637,7 +757,7 @@ async function act(ctx) {
   const guard = await acquireTick(state, "portfolio");
   if (!guard) return { status: "busy" };
   try {
-    ctx.port = await portfolio(root, state, grant, pin);
+    ctx.port = await portfolio(root, state, grant, pin, guard);
     ctx.guard = guard;
     const { max_waves, receipt } = effectiveBounds(root, grant, grantDigest(grant));
     ctx.receipt = receipt;
@@ -657,7 +777,8 @@ async function act(ctx) {
       let status;
       try { status = await dispatch(ctx, wave, member); }
       catch { status = "held"; }
-      slots.push({ change_id: member.change_id, status });
+      slots.push(status === "containment-unsupported" ?
+        { change_id: member.change_id, status: "held", reason: status } : { change_id: member.change_id, status });
     }
     return { status: slots.every(s => s.status === "held") ? "held" : "observed", slots };
   } finally { await guard.release(); }
@@ -670,21 +791,35 @@ export async function runTick(root, pin, state) {
   try {
     let grant;
     try { grant = loadGrant(root); } catch { /* Reap even without a readable grant. */ }
-    const getHost = async () => {
-      const host = await boundedTurn(AbortSignal.timeout(5000), () => verifiedHost(root, pin));
+    let loading;
+    const getHost = () => loading ??= boundedTurn(AbortSignal.timeout(5000), async () => {
+      const host = await verifiedHost(root, pin);
       check(grant && host.grant === grantDigest(grant) && host.project === grant.project);
       return host;
-    };
+    });
     let failed = false;
+    const slots = [];
     for (const key of slotKeys(root)) {
-      lease.verifyOwner();
-      try {
-        const slot = readCheckpoint(root, "slot", key);
-        await reap(root, slot, lease.here, grant?.project, getHost);
-        if (slot.tick?.hold === "clock-rollback") failed = true;
-      } catch { failed = true; }
+      try { slots.push(readCheckpoint(root, "slot", key)); }
+      catch { failed = true; }
     }
-    check(!failed && grant);
+    const observed = await observeSlots(slots, (slot, deadline) => {
+      lease.verifyOwner();
+      const timedOut = () => {
+        if (slot.tick && !slot.tick.consumed) {
+          try { requestHold(root, grant?.project, slot, "observation-timeout"); }
+          catch { failed = true; }
+        }
+      };
+      deadline.addEventListener("abort", timedOut, { once: true });
+      return reap(root, slot, lease.here, grant?.project, getHost, deadline)
+        .finally(() => deadline.removeEventListener("abort", timedOut));
+    });
+    const guard = await acquireTick(state, "portfolio");
+    if (!guard) return { status: "busy" };
+    try { await reconcileReservations(state, guard); }
+    finally { await guard.release(); }
+    check(!failed && observed && grant);
     verifyTimeAndPause(root, grant, grantDigest(grant), Date.now);
     const host = await getHost();
     return await act({ root, grant, host, lease, state, pin, signal });

@@ -1336,7 +1336,8 @@ never authorizes dispatch, rotation or recovery.
 
 For an opt-in parallel wave, follow [one bounded tick](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#one-bounded-tick).
 Qualify the pinned host and initialize the private portfolio before admission. Do not mix engines on a grant.
-Pause stops new actions while ticks continue checking owners and terminating overdue workloads.
+Pause stops new actions while ticks continue checking owners, terminating overdue workloads and releasing verified exits.
+Linux uses subreaper containment and Windows uses native Job Objects. macOS requires a separately qualified Core adapter that proves descendant exit across session changes. Unsupported hosts hold before spending an attempt.
 
 Follow [host policy and templates](../skills/delivery-operations/release-train-supervisor/references/handover.md#host-policy-and-templates) before adoption. Bind the private global root at enrollment. Verify live composite approval separately from file edits.
 

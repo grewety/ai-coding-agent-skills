@@ -7,14 +7,16 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { acquireTick, assertLegacy, intent, newSlot, overlaps, requestHold, runTick, reap, sample,
-  inspectDiff } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-tick.mjs";
-import { claimLaunch, launchDir, linuxWorkload, machine, mono, record, save, terminate }
+  inspectDiff, observeSlots, supervisorExited, reconcileReservations } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-tick.mjs";
+import { adapterWorkload, containment, validCore, claimLaunch, launchDir, nativeWorkload, machine, mono, record, save, terminate }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-wrapper.mjs";
 import { assertDecisionAllowsWave, assertTickAllowed, createDecisionCard, inspectDecisionCard, verifyDecisionReply }
   from "../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs";
 import { processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
-import { readCheckpoint, writeCheckpoint } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
+import { ownerObservation, inSlotScope, readCheckpoint, writeCheckpoint } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
 
+import { patrol } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
+import { derive } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-derivation.mjs";
 import { grantDigest } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-lifecycle.mjs";
 import { hash } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-recap-proof.mjs";
 
@@ -126,7 +128,13 @@ test("crashes before and after claim, gates and review preserve spend without gr
     await reap(root, slot, here, "demo");
     assert.throws(() => claimLaunch(directory, { launch_id: slot.launch_id }));
     const saved = readCheckpoint(root, "slot", "sample");
-    assert.ok(saved.tick.hold);
+    if (operation === "phase1-propose") {
+      assert.equal(saved.state, "exited");
+      assert.ok(saved.tick.consumed);
+      const retry = intent(saved, operation, 3, 30000, here, false);
+      assert.equal(retry.attempts, 2);
+      assert.equal(retry.spend, 6);
+    } else assert.ok(saved.tick.hold);
     assert.equal(saved.spend, 3);
     assert.equal(saved.attempts, 1);
     assert.equal(saved.gates, null);
@@ -155,7 +163,7 @@ test("pause still reaps a hung setsid grandchild after leader exit", native, asy
   const marker = path.join(directory, "child");
   const script = 'const c=require("child_process").spawn(process.execPath,["-e","setTimeout(()=>{},30000)"],' +
     '{detached:true,stdio:"ignore"});c.unref();require("fs").writeFileSync(process.argv[1],String(c.pid))';
-  const work = linuxWorkload(directory, { argv: [process.execPath, "-e", script, marker], cwd: root }, async () => {});
+  const work = nativeWorkload(directory, { argv: [process.execPath, "-e", script, marker], cwd: root }, async () => {});
   await until(() => fs.existsSync(marker));
   const pid = Number(fs.readFileSync(marker));
   assert.equal(processIdentity(pid).group, pid);
@@ -170,7 +178,7 @@ test("normal subreaper completion waits for a new session and verifies exit", na
   const root = scratch(t);
   const script = 'require("child_process").spawn(process.execPath,["-e","setTimeout(()=>require(\'fs\').writeFileSync(\'done\',\'yes\'),100)"],' +
     '{detached:true,stdio:"ignore"}).unref()';
-  const proof = await linuxWorkload(root, { argv: [process.execPath, "-e", script], cwd: root }, async () => {});
+  const proof = await nativeWorkload(root, { argv: [process.execPath, "-e", script], cwd: root }, async () => {});
   assert.equal(proof.code, 0);
   assert.equal(fs.readFileSync(path.join(root, "done"), "utf8"), "yes");
 });
@@ -203,6 +211,11 @@ test("dirty recovery snapshots binary changes once and preserves ambiguous edits
   assert.match(snapshot.unstaged, /GIT binary patch/);
   const retry = intent(slot, "phase2-apply", 1, 20000, machine(), true);
   assert.throws(() => intent(retry, "phase2-apply", 1, 20000, machine(), true));
+  assert.ok(retry.tick.recovery_launch);
+  const gates = intent(retry, "run-gates", 1, 20000, machine(), false);
+  assert.ok(gates.tick.recovery_consumed);
+  assert.equal(gates.tick.recovery_launch, false);
+  assert.throws(() => inspectDiff(m, gates, root, gates.tick.recovery_launch && "verify"));
   fs.writeFileSync(path.join(m.worktree, "escape"), "keep");
   assert.throws(() => inspectDiff(m, slot, root, true));
   assert.deepEqual(fs.readFileSync(file), Buffer.from([0, 1, 2]));
@@ -214,8 +227,8 @@ test("wrapper crash leaves subreaper supervising a setsid child until verified s
   const program = 'const c=require("child_process").spawn(process.execPath,["-e","setTimeout(()=>{},30000)"],' +
     '{detached:true,stdio:"ignore"});c.unref();require("fs").writeFileSync(process.argv[1],String(c.pid))';
   const command = { argv: [process.execPath, "-e", program, marker], cwd: directory };
-  const code = 'import { linuxWorkload } from ' + JSON.stringify(new URL("runner-wrapper.mjs", scripts).href) +
-    '; await linuxWorkload(process.argv[1],JSON.parse(process.argv[2]),async()=>{})';
+  const code = 'import { nativeWorkload } from ' + JSON.stringify(new URL("runner-wrapper.mjs", scripts).href) +
+    '; await nativeWorkload(process.argv[1],JSON.parse(process.argv[2]),async()=>{})';
   const wrapper = spawn(process.execPath, ["--input-type=module", "-e", code, directory, JSON.stringify(command)]);
   await until(() => fs.existsSync(marker));
   const child = Number(fs.readFileSync(marker));
@@ -248,10 +261,17 @@ const members = ${JSON.stringify(members)};
 const root = ${JSON.stringify(root)};
 export default {
   vault: root, project: "demo", adapter: "herdr", grant: "${digest}",
-  observe: request => ({ ...request, members, observed_at: Date.now(), revoked: false, phase_authority: true,
+  get tickContainment() { return fs.existsSync(path.join(root,"unsupported")) ? "core" : null; },
+  observe(request) {
+    if (request.operation === "tick-intent" && fs.existsSync(path.join(root,"interrupt-reservation"))) {
+      if (!fs.existsSync(path.join(root,"wave-train.pause"))) fs.writeFileSync(path.join(root,"wave-train.pause"),"");
+      throw Error("interrupted reservation");
+    }
+    return { ...request, members, observed_at: Date.now(), revoked: false, phase_authority: true,
     live_scope_verified: true, adapter_qualified: true, adapter: "herdr", custody_verified: true,
     budget_available: true, run_state: "active", goal_drift: false, scope_drift: false, invariant_drift: false,
-    ci_failure: false, security_finding: false, timeout_ms: 60000, cost: 1 }),
+    ci_failure: false, security_finding: false, timeout_ms: 60000, cost: 1 };
+  },
   moveTick({change_id}) {
     if (!fs.existsSync(path.join(root,"waves/demo-wave-1.json"))) throw Error();
     const from = members.find(m=>m.change_id===change_id).brief;
@@ -264,6 +284,7 @@ export default {
       throw Error();
     }
   },
+  captureTick() { throw Error("No successful exit expected"); },
   prepareTick({member}) {
     const barrier = "setInterval(()=>{if(require('fs').existsSync(process.argv[1]))process.exit(1)},50);" +
       "setTimeout(()=>process.exit(2),45000)";
@@ -290,6 +311,23 @@ export default {
   assert.throws(() => assertLegacy(root, grant));
   fs.unlinkSync(interrupt);
   fs.unlinkSync(path.join(root, "wave-train.pause"));
+  const unsupported = path.join(root, "unsupported");
+  save(unsupported, {});
+  const denied = await tick();
+  assert.ok(denied.slots.every(row => row.reason === "containment-unsupported"));
+  assert.equal(readCheckpoint(root, "slot", "first").spend, 0);
+  assert.deepEqual(record(path.join(state, "driver-reservations.json")).reservations, []);
+  fs.unlinkSync(unsupported);
+  const pending = path.join(root, "interrupt-reservation");
+  save(pending, {});
+  assert.equal((await tick()).status, "held");
+  const ledger = path.join(state, "driver-reservations.json");
+  assert.equal(record(ledger).reservations.length, 1);
+  assert.equal(readCheckpoint(root, "slot", "first").attempts, 0);
+  assert.equal((await tick()).status, "held");
+  assert.deepEqual(record(ledger).reservations, []);
+  fs.unlinkSync(pending);
+  fs.unlinkSync(path.join(root, "wave-train.pause"));
   const launched = await tick();
   assert.deepEqual(launched.slots.map(s => s.status), ["launched", "launched"]);
   assert.ok(fs.existsSync(members[2].brief));
@@ -305,6 +343,7 @@ export default {
     assert.equal(slot.state, "exited");
     assert.equal(slot.attempts, 1);
   }
+  assert.deepEqual(record(path.join(state, "driver-reservations.json")).reservations, []);
   assert.deepEqual(readCheckpoint(root, "wave", "demo-wave-1"), frozen);
 });
 
@@ -320,7 +359,7 @@ test("foreign boot and PID reuse never authorize cleanup or replacement", async 
     writeCheckpoint(root, slot);
     claimLaunch(directory, { ...identity, launch_id: slot.launch_id, pid: process.pid,
       start_token: foreign ? processIdentity(process.pid).start : "f".repeat(64) });
-    save(path.join(directory, "containment.json"), { kind: "core", terminal: "synthetic" });
+    save(path.join(directory, "containment.json"), { kind: "core", terminal: "t22q", server: "demo", space: "s1", attempt: slot.launch_id });
     let calls = 0;
     await reap(root, slot, here, "demo", () => { calls++; });
     assert.equal(calls, 0);
@@ -335,7 +374,7 @@ test("exit receipts are consumed once and gate evidence must match the launch HE
     const root = scratch(t);
     const here = machine();
     const plan = { planCommit: head, planDigest: "a".repeat(64) };
-    const slot = intent({ ...initial("sample"), ...plan, gates: "awaiting" }, "run-gates", 2, 30000, here, false);
+    const slot = intent({ ...initial("sample"), ...plan, gates: "awaiting" }, "run-gates", 2, 30000, here, false, Date.now(), "core");
     mkdir(path.join(root, slot.change_id));
     const directory = launchDir(root, slot);
     mkdir(directory);
@@ -343,7 +382,7 @@ test("exit receipts are consumed once and gate evidence must match the launch HE
     const dead = spawnSync(process.execPath, ["-e", ""]);
     const owner = { ...here, launch_id: slot.launch_id, pid: dead.pid, start_token: "c".repeat(64) };
     claimLaunch(directory, owner);
-    save(path.join(directory, "containment.json"), { kind: "core", terminal: "synthetic" });
+    save(path.join(directory, "containment.json"), { kind: "core", terminal: "t22q", server: "demo", space: "s1", attempt: slot.launch_id });
     const pass = { ...plan, head: forged ? "d".repeat(40) : head, change_id: "sample",
       identity: "unit", verdict: "pass", evidence: "e".repeat(64) };
     save(path.join(directory, "result.json"), { ...owner, ...plan, head, operation: "run-gates",
@@ -369,4 +408,340 @@ test("result reader never ingests or unlinks an outstanding hard link", t => {
   assert.equal(fs.lstatSync(target).nlink, 2);
   fs.unlinkSync(sibling);
   assert.deepEqual(record(target), { code: 0 });
+});
+
+test("same-machine reboot retires a stale lock and preserves consumed slot bytes", async t => {
+  const root = scratch(t);
+  const here = machine();
+  const prior = { ...here, boot_id: "prior", host_id: hash(here.machine_id + ":prior") };
+  save(path.join(root, "tick.lock"), { ...prior, pid: process.pid, start_token: processIdentity(process.pid).start, nonce: "old" });
+  const lease = await acquireTick(root);
+  await lease.release();
+  mkdir(path.join(root, "sample"));
+  const slot = intent(initial("sample"), "phase1-propose", 1, 1000, prior, false, Date.now() - 300000);
+  slot.tick.consumed = true;
+  slot.state = "exited";
+  writeCheckpoint(root, slot);
+  const file = path.join(root, "sample", "runner-slot.json");
+  const before = fs.readFileSync(file);
+  assert.equal(ownerObservation(slot), "exited");
+  await reap(root, slot, here, "demo");
+  assert.deepEqual(fs.readFileSync(file), before);
+  const proof = { pid: 3, stopped: false, code: 0 };
+  const handle = { pid: 3, start: "old" };
+  assert.ok(supervisorExited(handle, proof, () => ({ start: "other" })));
+  assert.ok(!supervisorExited(handle, proof, () => handle));
+  assert.ok(!supervisorExited(handle, null, () => null));
+});
+
+test("turnover under process contention leaves the lock reusable", async t => {
+  const root = scratch(t);
+  const code = 'import { acquireTick } from ' + JSON.stringify(new URL("runner-tick.mjs", scripts).href) +
+    '; for(let i=0;i<3;i++){const lease=await acquireTick(process.argv[1]); if(lease)await lease.release()}';
+  await Promise.all(Array.from({ length: 4 }, () => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code, root], { stdio: "inherit" });
+    child.once("error", reject);
+    child.once("exit", status => status === 0 ? resolve() : reject(new Error("Contender failed " + status)));
+  })));
+  const lease = await acquireTick(root);
+  assert.ok(lease);
+  await lease.release();
+  assert.ok(!fs.existsSync(path.join(root, "tick.lock")));
+});
+
+test("an OS guard holder yields busy and release retries transient contention", async t => {
+  const root = scratch(t);
+  const marker = path.join(root, "held");
+  const windows = process.platform === "win32";
+  const holder = () => spawn(windows ?
+    path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe") : "/usr/bin/python3",
+  windows ? ["-NoProfile", "-NonInteractive", "-Command",
+    "$f=[IO.File]::Open($env:GUARD,'Open','ReadWrite','ReadWrite');$f.Lock(0,1);" +
+    "[IO.File]::WriteAllText($env:MARKER,'');Start-Sleep -Seconds 30"] :
+    ["-I", "-c", 'import fcntl,os,time; f=open(os.environ["GUARD"],"r+");fcntl.flock(f,2);open(os.environ["MARKER"],"w");time.sleep(30)'],
+  { env: { ...process.env, GUARD: path.join(root, "tick.guard"), MARKER: marker } });
+  const lease = await acquireTick(root);
+  const child = holder();
+  t.after(() => child.kill("SIGKILL"));
+  await until(() => fs.existsSync(marker));
+  assert.equal(await acquireTick(root), null);
+  const timer = setTimeout(() => child.kill("SIGKILL"), 100);
+  await lease.release();
+  clearTimeout(timer);
+  assert.ok(!fs.existsSync(path.join(root, "tick.lock")));
+});
+
+test("bounded observation batches give overdue work priority and retain each timeout", async () => {
+  const jobs = Array.from({ length: 12 }, (_, key) => ({ key, deadline_at: new Date(500000 - key * 1000).toISOString() }));
+  const visits = [];
+  let running = 0, peak = 0;
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    assert.equal(await observeSlots(jobs, async (job, signal) => {
+      visits.push(job.key);
+      peak = Math.max(peak, ++running);
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      running--;
+    }, 20), false);
+  } finally { clearInterval(keepAlive); }
+  assert.equal(peak, 4);
+  assert.deepEqual(visits, jobs.map(j => j.key).reverse());
+});
+
+test("registration survives patrol while a frozen grant owns queued briefs", async t => {
+  const root = scratch(t);
+  const state = scratch(t);
+  const m = repository(root, "queued");
+  const grant = { schema_version: 1, project: "demo", grant_id: "demo", issued_at_ms: 1, expires_at_ms: 300000,
+    max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause", auto_promote_loop_improvements: false };
+  save(path.join(root, "grant.json"), grant);
+  const registry = path.join(state, "registry.json");
+  save(registry, [{ root, project: "demo", host_sha256: "a".repeat(64), grant_sha256: grantDigest(grant),
+    vault: root, status: "idle", restarts: [] }]);
+  const before = fs.readFileSync(registry);
+  mkdir(path.join(root, "waves"));
+  writeCheckpoint(root, { ...wave, wave_ordinal: 1, schema_version: 1, started_at: new Date().toISOString(),
+    members: [{ ...m, scope_paths: ["queued"] }], closeout: {} });
+  let launches = 0;
+  await patrol(registry, { launch: () => { launches++; } });
+  assert.equal(launches, 0);
+  assert.deepEqual(fs.readFileSync(registry), before);
+  assert.equal(fs.existsSync(path.join(root, "watchdog.pending.json")), false);
+});
+
+test("own plan files advance proposal to application without granting a sibling change", t => {
+  const root = scratch(t);
+  const m = repository(root, "sample");
+  const own = "openspec/changes/sample/tasks.md";
+  assert.ok(inSlotScope(own, "sample", ["src"]));
+  assert.ok(!inSlotScope("openspec/changes/sibling/tasks.md", "sample", ["openspec"]));
+  const file = path.join(m.worktree, own);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "- [ ] 1.1 Apply\n");
+  const git = (...args) => execFileSync("git", ["-C", m.worktree, ...args], { encoding: "utf8" }).trim();
+  git("add", own);
+  git("-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "commit", "-qm", "plan");
+  const current = git("rev-parse", "HEAD");
+  const started_at = new Date(Date.now() - 5000).toISOString();
+  const slot = intent(initial("sample"), "phase1-propose", 1, 20000, machine(), false);
+  Object.assign(slot, { head: current, planCommit: current, planDigest: "a".repeat(64), gates: "awaiting",
+    state: "exited", pid: 9999, start_token: "prior" });
+  slot.tick.consumed = true;
+  inspectDiff(m, slot, root);
+  const observation = { slot, custody: true, owner: "exited",
+    wave: { ...wave, wave_ordinal: 1, schema_version: 1, started_at, members: [m], closeout: {} },
+    grant: { grant_id: "demo", ordinal: 1, active: true },
+    brief: { change_id: "sample", lane: "now", stage: "proposing", scope_paths: ["sample"] },
+    git: { head: current, after: current, dirty: [], busy: false }, discovery: { complete: true, pr: null },
+    plan: { approved: true, head: current, tasks: fs.readFileSync(file, "utf8") } };
+  assert.equal(derive(observation).action, "phase2-apply");
+  observation.git.dirty = [own];
+  assert.equal(derive(observation).action, "inspect-and-recover");
+  observation.git.dirty = ["openspec/changes/other/tasks.md"];
+  assert.equal(derive(observation).state, "hold");
+});
+
+test("pre-work denial publishes empty evidence and never executes the native workload", {
+  skip: !["linux", "win32"].includes(process.platform) && "native Linux and Windows supervisors",
+}, async t => {
+  const root = scratch(t);
+  const marker = path.join(root, "bad");
+  const kind = await containment({ prepareTick() {}, captureTick() {} }, root);
+  assert.equal(kind, process.platform === "win32" ? "job" : "subreaper");
+  const receipt = await nativeWorkload(root, { cwd: root, argv: [process.execPath, "-e",
+    'require("fs").writeFileSync(process.argv[1],"bad")', marker] }, async () => { throw Error("paused"); });
+  assert.equal(receipt.started, false);
+  assert.ok(receipt.stopped);
+  assert.ok(!fs.existsSync(marker));
+  assert.ok(!fs.existsSync(path.join(root, "go.json")));
+});
+
+test("Windows job drains the whole native workload and reports its leader exit", {
+  skip: process.platform !== "win32" && "Windows Job Object",
+}, async t => {
+  const root = scratch(t);
+  const body = 'require("child_process").spawn(process.execPath,["-e","setTimeout(()=>{},30000)"],' +
+    '{detached:true,stdio:"ignore"}).unref();require("fs").writeFileSync("ready","yes")';
+  const work = nativeWorkload(root, { argv: [process.execPath, "-e", body], cwd: root }, async () => {});
+  await until(() => fs.existsSync(path.join(root, "ready")));
+  await terminate(root, record(path.join(root, "containment.json")));
+  const outcome = await work;
+  assert.ok(outcome.stopped);
+  assert.equal(record(path.join(root, "empty.json")).pid, outcome.pid);
+});
+
+test("parallel claimed wrappers waiting behind a portfolio lock do not expire at 15 seconds", async t => {
+  const root = scratch(t);
+  const guard = await acquireTick(root, "portfolio");
+  try {
+    const slots = ["one", "two"].map(key => {
+      mkdir(path.join(root, key));
+      const slot = intent(initial(key), "phase1-propose", 1, 200000, machine(), false, Date.now() - 85000, "core");
+      slot.tick.elapsed = Math.max(0, mono() - 85000);
+      mkdir(launchDir(root, slot));
+      writeCheckpoint(root, slot);
+      claimLaunch(launchDir(root, slot), { ...machine(), launch_id: slot.launch_id,
+        pid: process.pid, start_token: processIdentity(process.pid).start });
+      return slot;
+    });
+    const ok = await observeSlots(slots, slot => reap(root, slot, machine(), "demo"));
+    assert.ok(ok);
+    for (const { change_id } of slots) {
+      const queued = readCheckpoint(root, "slot", change_id);
+      assert.equal(queued.state, "running");
+      assert.equal(queued.tick.hold, null);
+    }
+  } finally { await guard.release(); }
+});
+
+test("expired grant releases interrupted reservations and consumed launches even after closeout", async t => {
+  const root = scratch(t);
+  const state = scratch(t);
+  const project = "demo";
+  const member = { ...repository(root, "sample"), scope_paths: ["sample"] };
+  mkdir(path.join(root, "sample"));
+  mkdir(path.join(root, "waves"));
+  const frozen = { ...wave, wave_ordinal: 1, schema_version: 1, started_at: new Date().toISOString(),
+    members: [member], closeout: {} };
+  writeCheckpoint(root, frozen);
+  const slot = initial("sample");
+  writeCheckpoint(root, slot);
+  const grant = { schema_version: 1, project, grant_id: "demo", issued_at_ms: 1, expires_at_ms: 300000,
+    max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause", auto_promote_loop_improvements: false };
+  save(path.join(root, "grant.json"), grant);
+  save(path.join(state, "registry.json"), [{ root, project, host_sha256: "a".repeat(64), grant_sha256: grantDigest(grant),
+    vault: root, status: "idle", restarts: [] }]);
+  const pending = intent(slot, "phase1-propose", 1, 30000, machine(), false, Date.now() - 20000);
+
+  const ledger = path.join(state, "driver-reservations.json");
+  const reservations = [{ ...wave, project, repository: member.repository, change_id: "sample",
+    scope_paths: member.scope_paths, previous_launch_id: null, launch_id: pending.launch_id }];
+  const reserve = () => save(ledger, { schema_version: 1, reservations }, true);
+  // Crash after the intent reservation, then crash after slot publication.
+  reserve();
+  await runTick(root, null, state);
+  assert.deepEqual(record(ledger).reservations, []);
+  reserve();
+  mkdir(launchDir(root, pending));
+  pending.last_tick_at = new Date().toISOString();
+  pending.tick.elapsed = mono();
+  writeCheckpoint(root, pending);
+  await runTick(root, null, state);
+  assert.equal(readCheckpoint(root, "slot", "sample").state, "exited");
+  assert.deepEqual(record(ledger).reservations, []);
+  reserve();
+  writeCheckpoint(root, { ...frozen, closeout: { terminal: "d".repeat(64) } });
+  const guard = await acquireTick(state, "portfolio");
+  try { await reconcileReservations(state, guard); }
+  finally { await guard.release(); }
+  assert.deepEqual(record(ledger).reservations, []);
+});
+
+test("a bound never-started result permits retry without gate credit", async t => {
+  const root = scratch(t);
+  const here = machine();
+  const slot = intent(initial("sample"), "phase1-propose", 2, 30000, here, false);
+  mkdir(path.join(root, "sample"));
+  const directory = launchDir(root, slot);
+  mkdir(directory);
+  writeCheckpoint(root, slot);
+  const owner = { ...here, pid: spawnSync(process.execPath, ["-e", ""]).pid,
+    start_token: "c".repeat(64), launch_id: slot.launch_id };
+  claimLaunch(directory, owner);
+  save(path.join(directory, "result.json"), { ...owner, head, operation: "phase1-propose", wave_id: wave.wave_id,
+    planCommit: null, planDigest: null, change_id: "sample", started: false, code: 125, stopped: true, result: null });
+  await reap(root, slot, here, "demo");
+  const exited = readCheckpoint(root, "slot", "sample");
+  assert.equal(exited.state, "exited");
+  assert.equal(exited.tick.hold, null);
+  const retry = intent(exited, "phase1-propose", 2, 30000, here, false);
+  assert.equal(retry.spend, 4);
+  assert.equal(retry.gates, null);
+});
+
+test("a missing result after verified empty exit preserves a clean checkout for retry", async t => {
+  const root = scratch(t);
+  const m = repository(root, "sample");
+  mkdir(path.join(root, "waves"));
+  mkdir(path.join(root, "sample"));
+  writeCheckpoint(root, { ...wave, wave_ordinal: 1, schema_version: 1, started_at: new Date().toISOString(),
+    members: [m], closeout: {} });
+  const slot = intent({ ...initial("sample"), head: m.initial_head }, "phase1-propose", 1, 100000, machine(), false);
+  const directory = launchDir(root, slot);
+  mkdir(directory);
+  writeCheckpoint(root, slot);
+  const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+  claimLaunch(directory, { ...machine(), pid: dead, start_token: "a".repeat(64), launch_id: slot.launch_id });
+  save(path.join(directory, "containment.json"), { kind: "subreaper", pid: dead, start: "b".repeat(64) });
+  save(path.join(directory, "empty.json"), { pid: dead, stopped: false, code: 0 });
+  await reap(root, slot, machine(), "demo");
+  const saved = readCheckpoint(root, "slot", "sample");
+  assert.ok(saved.tick.consumed);
+  assert.equal(saved.gates, null);
+  assert.equal(saved.review, null);
+});
+
+test("adapter containment handles parallel setsid survivors, a wrapper crash and delayed pause teardown", async t => {
+  const root = scratch(t);
+  const here = machine();
+  const host = { hc: process.execPath, tickContainment: "core", prepareTick() {}, captureTick() {},
+    runContained() {}, verifyContainment: async (handle, owner) => validCore(handle, owner.launch_id),
+    treeEmpty: async () => false };
+  assert.equal(await containment(host, root, "darwin"), "core");
+  assert.equal(await containment({ ...host, treeEmpty: undefined }, root, "darwin"), null);
+  const slots = ["first", "second"].map((key, index) => {
+    mkdir(path.join(root, key));
+    const slot = intent(initial(key), "phase1-propose", 1, 100, here, false, Date.now() - 20000, "core");
+    const directory = launchDir(root, slot);
+    mkdir(directory);
+    writeCheckpoint(root, slot);
+    const pid = index ? spawnSync(process.execPath, ["-e", ""]).pid : process.pid;
+    claimLaunch(directory, { ...here, pid, launch_id: slot.launch_id,
+      start_token: index ? "a".repeat(64) : processIdentity(pid).start });
+    const handle = { kind: "core", terminal: "t5" + index, attempt: slot.launch_id, space: "s1", server: "demo" };
+    assert.ok(!validCore({ ...handle, terminal: "waves" }, handle.attempt));
+    save(path.join(directory, "containment.json"), handle);
+    // Stand-in for hc kill. The detached survivor remains until a later observation.
+    fs.writeFileSync(path.join(directory, "kill"), 'require("fs").writeFileSync("requested",process.argv[2])');
+    return slot;
+  });
+  save(path.join(root, "wave-train.pause"), {});
+  await observeSlots(slots, slot => reap(root, slot, here, "demo", async () => host));
+  for (const [index, slot] of slots.entries()) {
+    assert.equal(fs.readFileSync(path.join(launchDir(root, slot), "requested"), "utf8"), "t5" + index);
+    const observed = readCheckpoint(root, "slot", slot.change_id);
+    assert.equal(observed.tick.hold, null);
+    assert.equal(observed.tick.consumed, false);
+    const directory = launchDir(root, slot);
+    assert.equal(record(path.join(directory, "teardown.json")).launch_id, slot.launch_id);
+    fs.unlinkSync(path.join(directory, "kill"));
+    await reap(root, observed, here, "demo", async () => host);
+    assert.equal(readCheckpoint(root, "slot", slot.change_id).tick.hold, null);
+  }
+});
+
+test("qualified adapters dispatch in parallel and require every escaped descendant to exit", async t => {
+  const root = scratch(t);
+  const started = [];
+  let release;
+  const barrier = new Promise(resolve => { release = resolve; });
+  const host = {
+    verifyContainment: async (handle, request) => validCore(handle, request.launch_id),
+    async runContained(handle) {
+      started.push(handle.terminal);
+      await barrier;
+      return { code: 0 };
+    },
+    treeEmpty: async handle => handle.terminal !== "t1",
+  };
+  const jobs = ["t1", "t2"].map(terminal => {
+    const directory = path.join(root, terminal);
+    mkdir(directory);
+    const handle = { kind: "core", server: "local", space: "s1", terminal, attempt: "launch-" + terminal };
+    return adapterWorkload(host, handle, "core", { directory, launch_id: handle.attempt }, async () => {});
+  });
+  await until(() => started.length === 2);
+  release();
+  const outcomes = await Promise.allSettled(jobs);
+  assert.deepEqual(outcomes.map(row => row.status), ["rejected", "fulfilled"]);
 });

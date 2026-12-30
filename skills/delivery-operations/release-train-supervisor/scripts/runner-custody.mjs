@@ -64,15 +64,19 @@ function receipt(r, slot, verdicts) {
 export function validateSlot(s) {
   if (s?.schema_version === 2) {
     const { tick, ...base } = s;
-    requireEvidence(fields(tick, "operation cost timeout_ms recovered elapsed grace hold card consumed") &&
+    requireEvidence(fields(tick, "operation containment cost timeout_ms recovery_consumed recovery_launch elapsed grace hold card consumed") &&
       ["phase1-propose", "phase2-apply", "run-gates", "dispatch-review", "review-fix"].includes(tick.operation) &&
+      ["subreaper", "job", "core", "windows"].includes(tick.containment) &&
       count(tick.cost) && tick.cost > 0 && tick.cost <= base.spend && count(tick.elapsed) &&
       count(tick.timeout_ms) && tick.timeout_ms > 0 && tick.timeout_ms <= 86400000 &&
       Date.parse(base.deadline_at) - Date.parse(base.launched_at) === tick.timeout_ms + (tick.grace ? 30000 : 0) &&
-      [tick.recovered, tick.grace, tick.consumed].every(v => typeof v === "boolean") &&
+      (!tick.recovery_launch || tick.recovery_consumed) &&
+      [tick.recovery_consumed, tick.recovery_launch, tick.grace, tick.consumed].every(v => typeof v === "boolean") &&
       (tick.hold === null || id(tick.hold)) && (tick.card === null || id(tick.card)) &&
       (base.state === "exited") === tick.consumed && base.state !== "new");
-    validateSlot({ ...base, schema_version: 1 });
+    // Revoked launches have no process identity. Validate the original intent.
+    const revoked = tick.consumed && base.pid === null && base.start_token === null;
+    validateSlot({ ...base, state: revoked ? "launching" : base.state, schema_version: 1 });
     return s;
   }
   requireEvidence(fields(s, "schema_version change_id wave_id host_id boot_id pid start_token launch_id state stage head launched_at deadline_at last_tick_at attempts spend planCommit planDigest gates review") &&
@@ -120,7 +124,7 @@ export function nativeMount(file, table) {
 
 const driveFormats = new Map();
 
-function powerShell(command, execute = run) {
+export function powerShell(command, execute = run) {
   const root = process.env.SystemRoot;
   requireEvidence(typeof root === "string" && /^[A-Za-z]:\\[^:]+$/.test(root) && path.win32.resolve(root) === root);
   const tool = path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -297,10 +301,10 @@ export function ownerObservation(slot, execute = run, platform = process.platfor
   validateSlot(slot);
   if (slot.state === "new") return "none";
   if (slot.tick) {
+    if (slot.tick.consumed) return "exited";
     const here = machine();
     if (slot.host_id !== here.host_id || slot.boot_id !== here.boot_id || slot.state === "launching") return "unknown";
     const current = processIdentity(slot.pid);
-    if (!current && slot.tick.consumed) return "exited";
     return current?.start === slot.start_token ? "live" : "unknown";
   }
   if (slot.host_id !== os.hostname() || slot.state === "launching") return "unknown";
@@ -339,6 +343,15 @@ export function ownerObservation(slot, execute = run, platform = process.platfor
 export function safePath(file) {
   return typeof file === "string" && !/[\\:\x00-\x1f*?\[\]]/.test(file) &&
     file.split("/").every(part => part && part !== "." && part !== ".." && part.trim() === part);
+}
+
+export function inSlotScope(file, change, paths) {
+  if (!id(change) || !safePath(file)) return false;
+  const normalized = file.normalize("NFC").toLowerCase();
+  if (normalized === "openspec/changes" || normalized.startsWith("openspec/changes/")) {
+    return file.startsWith("openspec/changes/" + change + "/");
+  }
+  return paths.some(scope => scope !== "none" && (file === scope || file.startsWith(scope + "/")));
 }
 
 export function scopes(paths) {

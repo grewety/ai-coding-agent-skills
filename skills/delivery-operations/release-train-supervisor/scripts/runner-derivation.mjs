@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs, isDeepStrictEqual as equal } from "node:util";
 import { candidate, count, doctor, github, gitObservation, id, inspectRoot, lockObservation,
-  oid, ownerObservation, resolveBrief, readCheckpoint, requireEvidence, safePath, scopes, validateSlot, validateWave } from "./runner-custody.mjs";
+  oid, ownerObservation, resolveBrief, readCheckpoint, requireEvidence, inSlotScope, scopes, validateSlot, validateWave } from "./runner-custody.mjs";
 
 const failed = ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"];
 const pending = ["PENDING", "RUNNING", "EXPECTED"];
@@ -52,7 +52,8 @@ function pullRequest(pr, m, slot, lock) {
 
 function absence(slot, m, plan) {
   if (!slot.planCommit) {
-    return slot.state === "new" && slot.head === m.initial_head && plan?.pristine === true ?
+    const retry = slot.tick?.consumed && slot.tick.operation === "phase1-propose";
+    return (slot.state === "new" || retry) && slot.head === m.initial_head && plan?.pristine === true ?
       decision("phase1-propose", "pristine admission") : hold("unverified work history");
   }
   requireEvidence(plan.approved === true && plan.head === slot.head && typeof plan.tasks === "string");
@@ -105,8 +106,7 @@ export function derive(o, clock = Date.now) {
     }
     if (git.busy) return hold("Git operation in progress");
     if (git.dirty.length) {
-      const scoped = git.dirty.every(file => safePath(file) && paths.some(scope =>
-        scope !== "none" && (file === scope || file.startsWith(scope + "/"))));
+      const scoped = git.dirty.every(file => inSlotScope(file, slot.change_id, paths));
       return scoped && owner === "exited" ? decision("inspect-and-recover", "scoped changes after exit",
         { paths: git.dirty.length }) : hold("ambiguous or out-of-scope changes");
     }

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { tickOwned } from "./runner-tick.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
@@ -346,19 +347,22 @@ function eventLedger(root, grant, events) {
 
 async function projectPass(row, save, runtime) {
   const { root, project } = row;
-  const envRoot = process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT || undefined;
-  const selected = runtime.global_config_root ?? envRoot;
-  need(!selected || !row.global_config_root || globalRoot(selected) === row.global_config_root, "Patrol root drift");
-  const ctx = await bind({ ...row, global_config_root: row.global_config_root ?? selected,
-    explicit_root: selected !== undefined ? true : row.explicit_root }, true);
-  need(!ctx.state?.policyHold, "Operator settlement required");
-  const terminal = ctx.exhausted || ctx.stopped;
+  need(privateRecordsRoot(root) === root, "Root drift");
+  let ctx;
   const lock = path.join(root, "runner.lock");
   const pending = path.join(root, "watchdog.pending.json");
   const guard = path.join(root, "runner.acquire");
   const ownerFile = path.join(lock, "owner.json");
   const ticket = randomUUID();
   const result = await exclusive(guard, async () => {
+    if (exists(path.join(root, "tick.lock")) || tickOwned(root, loadGrant(root))) return "tick-owned";
+    const envRoot = process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT || undefined;
+    const selected = runtime.global_config_root ?? envRoot;
+    need(!selected || !row.global_config_root || globalRoot(selected) === row.global_config_root, "Patrol root drift");
+    ctx = await bind({ ...row, global_config_root: row.global_config_root ?? selected,
+      explicit_root: selected !== undefined ? true : row.explicit_root }, true);
+    need(!ctx.state?.policyHold, "Operator settlement required");
+    const terminal = ctx.exhausted || ctx.stopped;
     need(!exists(pending), "Outstanding launch");
     const now = Date.now();
     need(row.restarts.every(time => time <= now), "Clock drift");
@@ -418,6 +422,7 @@ async function projectPass(row, save, runtime) {
     if (!ctx.state && !briefs && !bus && !ledger.fresh.length) return "idle";
     if (ledger.fresh.length || bus) need(typeof ctx.host.watch?.lifecycle === "function", "Missing lifecycle binding");
     await permit(row, ctx, "watchdog-spawn");
+    if (tickOwned(root, ctx.grant)) return "tick-owned";
     row.restarts.push(Date.now());
     row.status = "held";
     save();
@@ -465,7 +470,15 @@ export async function reconcileEvents(ctx, ticket) {
 export async function patrol(file, runtime = {}) {
   return transaction(file, false, async (rows, save) => {
     for (const row of rows) {
-      try { row.status = await projectPass(row, save, runtime); }
+      try {
+        const original = row.restarts;
+        const status = await projectPass(row, save, runtime);
+        if (status === "tick-owned") {
+          row.restarts = original;
+          continue;
+        }
+        row.status = status;
+      }
       catch { row.status = "held"; }
       save();
     }

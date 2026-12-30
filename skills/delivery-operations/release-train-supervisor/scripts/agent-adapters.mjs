@@ -444,6 +444,9 @@ function lookupIdentity(pid, read) {
     stamp = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() + ":" + fields[19];
   } else if (windows) {
     const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    options.timeout = 15000;
+    options.env.PSModulePath = path.join(path.dirname(shell), "Modules");
+    options.stdio = ["ignore", "pipe", "pipe"];
     stamp = execFileSync(shell, ["-NoProfile", "-NonInteractive", "-Command",
       "(Get-Process -Id " + pid + " -ErrorAction Stop).StartTime.ToUniversalTime().Ticks"], options).trim();
     need(/^\d+$/.test(stamp), "Unknown Windows custody");
