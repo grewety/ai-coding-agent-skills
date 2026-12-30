@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs, { fstatSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import path from "node:path";
@@ -1436,6 +1437,25 @@ export function testPipelineDeadlines() {
     await tick.reap(root, slot, { ...here, boot_id: "other" }, "alpha");
     assert.equal(readSlot().tick.hold, "foreign-owner");
     assert.throws(() => tick.intent(slot, "run-gates", 1, 86400001, here, false));
+    const { boundedTurn } = await runnerTools(loadWiki).load("agent-adapters");
+    const controller = new AbortController();
+    const pending = boundedTurn(controller.signal, () => new Promise(resolve => {
+      controller.signal.addEventListener("abort", () => resolve({ verdict: "pass" }), { once: true });
+    }));
+    controller.abort(Error("deadline expired"));
+    await assert.rejects(pending, /deadline expired/);
+    const retained = readSlot();
+    assert.equal(retained.spend, 1);
+    assert.equal(retained.gates, null);
+    assert.equal(retained.tick.consumed, false);
+    await tick.reap(root, retained, { ...here, boot_id: "other" }, "alpha");
+    assert.deepEqual(readSlot(), retained);
+    const { slot: fresh, custody, directory, root: second, readSlot: readSecond } = await turn(t);
+    const expired = Date.parse(fresh.deadline_at) + 1;
+    assert.equal(tick.sample(fresh, expired, fresh.tick.elapsed + 60001).overdue, true);
+    custody.writeCheckpoint(second, fresh);
+    assert.equal(readSecond().last_tick_at, new Date(expired).toISOString());
+    assert.deepEqual(await readdir(directory), []);
   });
 }
 
@@ -1873,7 +1893,28 @@ export function testOfflineCustody() {
 
 export function testRestartCustody() {
   test("runner: manual restart and patrol settlement", async t => {
-    const { root, grant, integration } = await turn(t);
+    const { root, grant, integration, tick, wrapper, slot, directory, here, readSlot } = await turn(t);
+    const manual = await tick.acquireTick(root);
+    assert.equal(await tick.acquireTick(root), null);
+    await manual.release();
+    const dead = spawnSync(process.execPath, ["-e", ""]);
+    const owner = { ...here, launch_id: slot.launch_id, pid: dead.pid, start_token: digest("former process") };
+    wrapper.claimLaunch(directory, owner);
+    assert.throws(() => wrapper.claimLaunch(directory, { ...owner, pid: process.pid }));
+    wrapper.save(path.join(directory, "result.json"), { ...owner, operation: slot.tick.operation,
+      head: slot.head, wave_id: slot.wave_id, change_id: slot.change_id, planCommit: null, planDigest: null,
+      code: 125, started: false, stopped: true, result: null });
+    for (let restart = 0; restart < 2; restart++) {
+      const patrol = await tick.acquireTick(root);
+      try {
+        await tick.reap(root, readSlot(), here, grant.project);
+        assert.equal(readSlot().tick.consumed, true);
+        assert.equal(readSlot().state, "exited");
+        assert.equal(readSlot().spend, 1);
+        assert.equal(readSlot().attempts, 1);
+        assert.equal(readSlot().planCommit, null);
+      } finally { await patrol.release(); }
+    }
     const position = integration.tickPosition(root, grant, 2);
     assert.equal(position.current.wave_ordinal, 1);
     assert.equal(await integration.closeWave({ root, grant }, position.current), false);
@@ -1933,9 +1974,27 @@ export function testBoundedRecovery(groups) {
 }
 
 export function testCredentialLiterals() {
-  test("runner: credential literals hold the sealed patch before dispatch", async () => {
-    const { checkDiff } = await runnerTools(loadWiki).load("agent-adapters");
-    assert.throws(() => checkDiff('+const password = "synthetic"'), /suspected secret/);
+  test("runner: credential literals hold the sealed patch before dispatch", async t => {
+    const { tick, member, slot, directory } = await turn(t);
+    const worktree = await scratch(t);
+    const git = (...args) => gitIn(worktree, ...args);
+    git("init", "-qb", "change/sample");
+    git("remote", "add", "origin", "https://github.com/team/demo.git");
+    await writeFile(member.brief, "---\nchange_id: sample\nlane: now\nstage: brief\nscope_paths: src\n---\n");
+    const commit = async text => {
+      await writeFile(path.join(worktree, "src"), text);
+      git("add", "src");
+      git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture");
+      return git("rev-parse", "HEAD");
+    };
+    const initial_head = await commit("base");
+    const inspect = head => tick.inspectDiff({ ...member, worktree, initial_head }, { ...slot, head, planCommit: initial_head }, directory);
+    for (const literal of ['const password = "synthetic"', 'api_key = "synthetic"', "Authorization: Bearer synthetic123"]) {
+      const head = await commit(literal);
+      assert.throws(() => inspect(head), error => /suspected secret/.test(error.message) && !error.message.includes("synthetic"));
+      assert.deepEqual(await readdir(directory), []);
+    }
+    inspect(await commit("const password = process.env.TEST_VALUE"));
   });
 }
 
@@ -2026,13 +2085,24 @@ export function testRejectionDrains(modes) {
 
 export function testIntegrationDeadline() {
   test("runner: CI outlasts twenty polls, resumes its original deadline and records partial relay", async t => {
-    const { slot, tick } = await turn(t);
+    const { slot, tick, root, wave, custody, readSlot, integration, member } = await turn(t);
     const deadline = slot.deadline_at;
+    const pr = { state: "OPEN", head: slot.head, draft: false, merged: false, mergeable: "MERGEABLE", merge: "CLEAN",
+      base: "a".repeat(40), unresolved: 0, review: "APPROVED", checks: [{ name: "unit", verdict: "RUNNING" }] };
     for (let i = 0; i < 21; i++) {
-      const timing = tick.sample(slot, Date.parse(slot.last_tick_at) + 1000, slot.tick.elapsed + 1000);
+      const current = readSlot();
+      const timing = tick.sample(current, Date.parse(current.last_tick_at) + 1000, current.tick.elapsed + 1000);
       assert.equal(timing.overdue, false);
+      assert.throws(() => integration.cleanPull(pr, member, current.head));
+      custody.writeCheckpoint(root, current);
+      assert.equal(await integration.closeWave({ root }, wave), false);
     }
-    assert.equal(slot.deadline_at, deadline);
+    assert.equal(readSlot().deadline_at, deadline);
+    assert.equal(readSlot().spend, 1);
+    pr.checks[0].verdict = "SUCCESS";
+    assert.throws(() => integration.cleanPull(pr, member, "f".repeat(40)));
+    integration.cleanPull(pr, member, readSlot().head);
+    assert.deepEqual(custody.readCheckpoint(root, "wave", wave.wave_id).closeout, {});
     await interrupted(t, "relay");
   });
   test("runner: a dirty PR enters FIX immediately even with a missing webhook", async t => {
@@ -2045,10 +2115,23 @@ export function testIntegrationDeadline() {
 
 export function testWebhookGrace() {
   test("runner: webhook grace is bounded by the CI deadline and stays expired on resume", async t => {
-    const { slot, tick } = await turn(t);
-    const expired = Date.parse(slot.deadline_at) + 1;
-    assert.equal(tick.sample(slot, expired, slot.tick.elapsed + 60001).overdue, true);
-    assert.equal(tick.sample(structuredClone(slot), expired + 1, slot.tick.elapsed + 1).overdue, true);
+    const { slot, tick, root, custody, readSlot, directory } = await turn(t);
+    const deadline = Date.parse(slot.deadline_at);
+    const wake = deadline + 10000;
+    assert.equal(tick.sample(slot, wake, slot.tick.elapsed + 5).overdue, false);
+    assert.equal(slot.tick.grace, true);
+    custody.writeCheckpoint(root, slot);
+    const resumed = readSlot();
+    assert.equal(Date.parse(resumed.deadline_at), deadline + 30000);
+    assert.equal(tick.sample(resumed, wake + 65000, resumed.tick.elapsed + 1).overdue, true);
+    custody.writeCheckpoint(root, resumed);
+    const expired = readSlot();
+    const rollback = tick.sample(expired, deadline, expired.tick.elapsed + 10);
+    assert.equal(rollback.rollback, true);
+    assert.equal(rollback.overdue, true);
+    assert.equal(expired.deadline_at, resumed.deadline_at);
+    assert.equal(expired.attempts, 1);
+    assert.deepEqual(await readdir(directory), []);
   });
 }
 

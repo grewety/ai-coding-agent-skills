@@ -13,7 +13,7 @@ import { hash } from "./wave-recap-proof.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { sameNode, readBytes, parseRecordJson, withPrivateRecordUpdate } from "./record-io.mjs";
 import { closeWave, finishRebase, ownedLock, reconcileMember, settlement, untrusted, tickPosition, legacyEvidence } from "./runner-integration.mjs";
-import { loadGrant, observe, verifiedHost, hostBytes, wavePolicy, selection } from "./wave-train-runner.mjs";
+import { loadGrant, observe, enrolledHost, hostBytes, wavePolicy, selection } from "./wave-train-runner.mjs";
 import { containment, validCore, machine, mono, shell, python, record, save, detach, launchDir, claimLaunch, terminate } from "./runner-wrapper.mjs";
 
 const exists = file => fs.lstatSync(file, { throwIfNoEntry: false });
@@ -591,7 +591,7 @@ async function authorize(ctx, wave, operation, key, effect_id) {
 }
 
 export async function wrapperContext(root, slot, pin, state) {
-  const host = await verifiedHost(root, pin);
+  const host = await enrolledHost(root, pin, state);
   const grant = loadGrant(root);
   let wave = readCheckpoint(root, "wave", slot.wave_id);
   const member = wave.members.find(m => m.change_id === slot.change_id);
@@ -630,6 +630,7 @@ export async function wrapperContext(root, slot, pin, state) {
       Date.now() < Date.parse(live.deadline_at) && equal(wave, readCheckpoint(root, "wave", slot.wave_id)));
     inspectDiff(member, live, path.join(root, slot.change_id), live.tick.recovery_launch && "verify");
     check(equal(reservation(member).scope_paths, member.scope_paths));
+    if (host.jsonHost) host.verifyCommand(slot.tick.operation);
     controls(ctx, wave, slot.change_id);
   };
   await authorizeWork();
@@ -821,6 +822,7 @@ async function act(ctx) {
     if (position.exhausted) return { status: "exhausted" };
     const wave = position.current ?? await admit(ctx, position);
     if (!wave) return { status: "idle" };
+    ctx.policy = wavePolicy(root, wave, ctx.policyHost);
     ctx.authorize = async (operation, member, id) => {
       const reply = await authorize(ctx, wave, operation, member?.change_id, id);
       if (["brief-ship", "contribute", "relay"].includes(operation)) check(reply.wiki_write_authority === true);
@@ -857,7 +859,7 @@ export async function runTick(root, pin, state, selected) {
     try { grant = loadGrant(root); } catch { /* Reap even without a readable grant. */ }
     let loading;
     const getHost = () => loading ??= boundedTurn(AbortSignal.timeout(5000), async () => {
-      const host = await verifiedHost(root, pin);
+      const host = await enrolledHost(root, pin, state, selected);
       check(grant && host.grant === grantDigest(grant) && host.project === grant.project);
       return host;
     });

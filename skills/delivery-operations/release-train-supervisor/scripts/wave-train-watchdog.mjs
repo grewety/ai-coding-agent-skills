@@ -109,7 +109,8 @@ function checkPolicy(ctx) {
 
 async function bind(row, reconciliation = false) {
   const context = controls(row, reconciliation);
-  const host = await bounded(() => verifiedHost(row.root, row.host_sha256));
+  const host = await bounded(() => verifiedHost(row.root, row.host_sha256,
+    row.explicit_root === false ? undefined : row.global_config_root, row.global_config_root));
   need(["herdr", "orca", "antigravity"].includes(host.adapter) && Array.isArray(host.pipelines) &&
     host.pipelines.every(sha) && host.project === row.project && host.vault === row.vault && host.watch?.bus === row.bus &&
     host.grant === row.grant_sha256, "Project binding changed");

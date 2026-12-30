@@ -1343,6 +1343,8 @@ never authorizes dispatch, rotation or recovery.
 ## Bounded project pipelines
 
 For an opt-in parallel wave, follow [one bounded tick](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#one-bounded-tick).
+Before upgrading from 1.33.0, drain open tick waves on the prior runtime and verify full exit. Waves missing `wave.closeout.policy`, `grant.host_sha256` or `grant.pipeline_sha256` cannot resume after cutover. Preserve their records and costs. Start a fresh grant with separate operator and closeout signing keys.
+
 Qualify the pinned host and initialize the private portfolio before admission. Finish or explicitly abandon legacy work and verify exit before using a fresh grant. Follow the [JSON and custom host contract](../skills/delivery-operations/release-train-supervisor/references/handover.md#operator-binding) for SHA-256 pins, fixed argv and private custody.
 Pause stops new actions while ticks continue checking owners, terminating overdue workloads and releasing verified exits.
 Linux uses subreaper containment and Windows uses native Job Objects. macOS requires a separately qualified Core adapter that proves descendant exit across session changes. Unsupported hosts hold before spending an attempt.

@@ -575,9 +575,11 @@ test("Windows Git ignores worktree git.exe and observes long paths", { skip: pro
 test("tick-only status advances through verified ordinals and retains final explain-slot", t => {
   const root = rootFor(t);
   const keys = generateKeyPairSync("ed25519");
+  const operator = generateKeyPairSync("ed25519");
   const value = { schema_version: 1, project: "demo", grant_id: "grant", issued_at_ms: now, expires_at_ms: now + 100000,
     max_waves: 3, max_wall_hours: 1, pause_file: "wave-train.pause", auto_promote_loop_improvements: false,
-    recovery_public_key: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64") };
+    closeout_public_key: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+    recovery_public_key: operator.publicKey.export({ type: "spki", format: "der" }).toString("base64") };
   const publish = (name, data) => fs.writeFileSync(path.join(root, name), JSON.stringify(data), { mode: 0o600 });
   publish("grant.json", value);
   const checksum = value => createHash("sha256").update(value).digest("hex");
@@ -595,7 +597,7 @@ test("tick-only status advances through verified ordinals and retains final expl
       publish(entry.wave_id + "." + key + ".json", receipt);
     };
     const park = JSON.stringify(["park", grantDigest(value), entry.wave_id, change_id, head]);
-    const approval = sign(null, Buffer.from(park), keys.privateKey).toString("base64");
+    const approval = sign(null, Buffer.from(park), operator.privateKey).toString("base64");
     const proof = { change_id, wave_id: entry.wave_id, outcome: "parked", approval, brief: checksum(source), head, commit: null };
     output("settlement-" + checksum(change_id), proof);
     const recap = emptyRecap({ wave: entry.wave_ordinal, claim_id: entry.wave_id, grant_sha256: grantDigest(value),

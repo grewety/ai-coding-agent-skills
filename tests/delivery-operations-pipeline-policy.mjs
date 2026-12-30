@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import childProcess, { spawnSync } from "node:child_process";
 import path from "node:path";
-import { digest, loadWiki, privateFixtureDirectory, scratch } from "./delivery-operations-fixture.mjs";
+import { digest, gitIn, loadWiki, privateFixtureDirectory, scratch } from "./delivery-operations-fixture.mjs";
 import { runnerTools } from "./delivery-operations-wave-train.mjs";
 
 const { runnerFixture, load } = runnerTools(loadWiki);
@@ -375,10 +375,102 @@ export async function testPolicySettlement(t) {
   });
 }
 
+// Exercise policy ceilings through restart, not just the selection function.
+// The completed attempt is already charged. Neither retry may create a launch.
+async function exhaustedSlot(t, setup, recovery) {
+  const operation = recovery ? "phase2-apply" : "review-fix";
+  const label = recovery ? "triage" : "correction";
+  const { directory, site, root, selected, update, live, policyFile } = await setup(label,
+    recovery ? { max_triage_attempts: 1 } : { max_review_rounds: 1 });
+  const { grantDigest } = await load("wave-train-lifecycle");
+  const { wavePolicy } = await load("wave-train-runner");
+  const { newSlot, intent, runTick } = await load("runner-tick");
+  const { machine } = await load("runner-wrapper");
+  const { readCheckpoint, writeCheckpoint } = await load("runner-custody");
+  const id = "topic-01maw39fv09gq6szyxb4tv5mg7";
+  const state = privateFixtureDirectory(await scratch(t));
+  const worktree = await scratch(t);
+  const brief = path.join(directory, "brief.md");
+  fs.writeFileSync(brief, "---\nchange_id: " + id + "\nlane: now\nstage: reviewing\nscope_paths: src\n---\n");
+  gitIn(worktree, "init", "-qb", "change/" + id);
+  gitIn(worktree, "remote", "add", "origin", "https://github.com/team/app.git");
+  fs.writeFileSync(path.join(worktree, "src"), "base");
+  gitIn(worktree, "add", "src");
+  gitIn(worktree, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base");
+  const head = gitIn(worktree, "rev-parse", "HEAD");
+  if (recovery) fs.appendFileSync(path.join(worktree, "src"), "dirty");
+  const source = "export default globalThis[" + JSON.stringify(directory) + "];";
+  fs.writeFileSync(path.join(directory, "runner-host.mjs"), source, { mode: 0o600 });
+  const input = path.join(directory, "pipeline.json");
+  const grant = { ...selected, host_sha256: digest(source), pipeline_sha256: digest(fs.readFileSync(input)) };
+  save(path.join(directory, "grant.json"), grant);
+  let observations = 0;
+  Object.assign(site, { grant: grantDigest(grant), host_sha256: grant.host_sha256, observe(request) {
+    if (request.operation === operation) observations++;
+    return { ...live(request), cost: 1, timeout_ms: 5000 };
+  } });
+  globalThis[directory] = site;
+  t.after(() => { delete globalThis[directory]; });
+  update();
+  const registry = path.join(state, "registry.json");
+  save(registry, [{ root: directory, project: site.project, vault: site.vault, global_config_root: root,
+    host_sha256: site.host_sha256, grant_sha256: site.grant, status: "idle", restarts: [] }]);
+  save(path.join(state, "portfolio.json"), { schema_version: 1, registry, max_drivers: 2 });
+  save(path.join(state, "driver-reservations.json"), { schema_version: 1, reservations: [] });
+  const member = { change_id: id, worktree, brief, lane: "now", stage: "reviewing", repository: "team/app",
+    initial_head: head, base: "main", max_attempts: 5, max_spend: 10, scope_paths: ["src"], checks: ["unit"], reviewer: "audit" };
+  const wave = { schema_version: 1, wave_id: label + "-wave-1", grant_id: label, wave_ordinal: 1,
+    started_at: new Date().toISOString(), members: [member], closeout: {} };
+  const slot = intent(newSlot(wave, member), operation, 1, 5000, machine(), false);
+  slot.tick.consumed = true;
+  slot.state = "exited";
+  fs.mkdirSync(path.join(directory, id), { mode: 0o700 });
+  fs.mkdirSync(path.join(directory, "waves"), { mode: 0o700 });
+  wave.closeout.policy = wavePolicy(directory, wave, site, true).handover;
+  wave.closeout["turn-" + digest(id + operation) + "-1"] = digest(slot.launch_id);
+  writeCheckpoint(directory, wave);
+  writeCheckpoint(directory, slot);
+  const original = childProcess.spawnSync;
+  childProcess.spawnSync = (tool, args, options) => {
+    if (tool !== "gh") return original(tool, args, options);
+    const query = args.at(-1);
+    const connection = nodes => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } });
+    const repository = { nameWithOwner: member.repository };
+    const pr = { id: "p", number: 7, headRefOid: head, headRefName: "change/" + id, state: "OPEN",
+      headRepository: { nameWithOwner: member.repository }, baseRefName: "main", baseRefOid: head, merged: false,
+      mergedAt: null, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", reviewDecision: "CHANGES_REQUESTED" };
+    if (query.includes("pullRequests(")) repository.pullRequests = connection(recovery ? [] : [pr]);
+    else if (query.includes("object(")) repository.object = { oid: head, statusCheckRollup: null };
+    else repository.pullRequest = { ...pr, reviewThreads: connection([]) };
+    return { status: 0, stdout: Buffer.from(JSON.stringify({ data: { repository } })) };
+  };
+  syncBuiltinESMExports();
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await runTick(directory, site.host_sha256, state, root);
+      assert.equal(result.status, "held");
+      const held = readCheckpoint(directory, "slot", id);
+      assert.equal(held.tick.hold, "policy");
+      assert.equal(held.spend, 1);
+      assert.equal(held.attempts, 1);
+      assert.equal(held.launch_id, slot.launch_id);
+      assert.deepEqual(readCheckpoint(directory, "wave", wave.wave_id), wave);
+      assert.deepEqual(read(path.join(state, "driver-reservations.json")).reservations, []);
+      save(policyFile, policy({ max_review_rounds: 3, max_triage_attempts: 3 }));
+    }
+    assert.equal(observations, 1);
+    if (recovery) assert.equal(fs.readFileSync(path.join(worktree, "src"), "utf8"), "basedirty");
+  } finally {
+    childProcess.spawnSync = original;
+    syncBuiltinESMExports();
+  }
+}
+
 export async function testPolicyExhaustion(t) {
   const { setup } = await policyFixture(t);
   await t.test("policy exhaustion retains claim until explicit failed settlement", async () => {
     const { current, initial, policyFile, selection } = await pinned(setup, "holding", { max_review_rounds: 1 });
+    await exhaustedSlot(t, setup, false);
     const blocked = () => selection(current(), "review-fix", 1, false, 5000);
     assert.throws(blocked, /Review rounds exhausted/);
     save(policyFile, policy({ max_review_rounds: 3 }));
@@ -391,6 +483,7 @@ export async function testPolicyTriage(t) {
   const { setup } = await policyFixture(t);
   await t.test("triage repeats at the ceiling and holds on exhaustion", async () => {
     const { current, selection } = await pinned(setup, "limited", { max_triage_attempts: 1, timeout: 3000 });
+    await exhaustedSlot(t, setup, true);
     assert.throws(() => selection(current(), "phase2-apply", 1, true, 60000), /Triage exhausted/);
     assert.equal(selection(current(), "phase2-apply", 0, true, 60000).timeout_ms, 3000);
   });

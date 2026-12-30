@@ -12,13 +12,13 @@ import { frictionKey } from "./pipeline-schema.mjs";
 import { record, save } from "./runner-wrapper.mjs";
 
 const digest = value => hash(JSON.stringify(value));
-const signature = (grant, message, value) => verify(null, Buffer.from(message),
-  createPublicKey({ key: Buffer.from(grant.recovery_public_key, "base64"), type: "spki", format: "der" }),
+const signature = (publicKey, message, value) => verify(null, Buffer.from(message),
+  createPublicKey({ key: Buffer.from(publicKey, "base64"), type: "spki", format: "der" }),
   Buffer.from(value, "base64"));
 const keyFor = (operation, member) => member ? operation + "-" + hash(member.change_id) : operation;
 const fileFor = (root, wave, key) => path.join(root, wave.wave_id + "." + key + ".json");
 
-export function reviewed(root, m, slot, target = m.initial_head) {
+export function reviewed(root, m, slot, target) {
   validateSlot(slot);
   const { head, git, busy, dirty } = gitObservation(m);
   check(!busy && !dirty.length && head === slot.head && slot.change_id === m.change_id &&
@@ -31,6 +31,7 @@ export function reviewed(root, m, slot, target = m.initial_head) {
     slot.review?.identity === m.reviewer && slot.review.verdict === "approved");
   const { brief } = resolveBrief(m);
   check(equal(brief.scope_paths, m.scope_paths) && ["now", "shipped", "contributed"].includes(brief.lane));
+  if (target === undefined) target = plan.base ?? m.initial_head;
   check(oid(target));
   const base = git("merge-base", target, head).trim();
   check(oid(base));
@@ -109,11 +110,14 @@ function checkedMerge(pr, head) {
   check(pr?.state === "MERGED" && pr.merged === true && !pr.draft && pr.head === head && oid(pr.commit));
 }
 
-export function settlement(root, wave, m) {
+export function settlement(root, wave, m, live = true) {
   if (!wave.closeout[keyFor("settlement", m)]) return null;
   const proof = readArtifact(root, wave, "settlement", m);
   check(proof.wave_id === wave.wave_id && proof.change_id === m.change_id &&
     ["shipped", "contributed-external", "parked"].includes(proof.outcome));
+  check(oid(proof.head) && /^[a-f0-9]{64}$/.test(proof.brief));
+  if (proof.outcome === "shipped") check(oid(proof.commit) && /^[a-f0-9]{64}$/.test(proof.receipt));
+  if (!live) return proof;
   const { brief, digest: current } = resolveBrief(m);
   if (proof.outcome === "shipped") check(brief.status === "shipped" && brief.shipped_commit === proof.commit &&
     brief.receipt_sha256 === proof.receipt && /^[a-f0-9]{64}$/.test(proof.receipt));
@@ -123,7 +127,7 @@ export function settlement(root, wave, m) {
 
 function verifyPark(grant, wave, m, head, approval) {
   const message = JSON.stringify(["park", grantDigest(grant), wave.wave_id, m.change_id, head]);
-  check(signature(grant, message, approval));
+  check(signature(grant.recovery_public_key, message, approval));
 }
 
 function verifyRecap(recap, members, grant, wave) {
@@ -136,9 +140,9 @@ function verifyRecap(recap, members, grant, wave) {
     /\d+\s*(?:ms|seconds?|s|min|minutes?)\b|no (?:hosted )?(?:runs|CI)/i.test(recap.answers["1"]));
 }
 
-function verifiedMembers(root, wave, grant) {
+function verifiedMembers(root, wave, grant, live = true) {
   return wave.members.map(m => {
-    const proof = settlement(root, wave, m);
+    const proof = settlement(root, wave, m, live);
     check(proof);
     if (proof.outcome === "shipped") {
       for (const op of ["archive", "brief-ship"]) {
@@ -154,7 +158,7 @@ function verifiedMembers(root, wave, grant) {
 }
 
 function validateChecklist(root, wave, grant) {
-  const members = verifiedMembers(root, wave, grant);
+  const members = verifiedMembers(root, wave, grant, !wave.closeout.terminal);
   const recap = readArtifact(root, wave, "wave-recap");
   verifyRecap(recap, members, grant, wave);
   const audit = readArtifact(root, wave, "pitfalls");
@@ -170,12 +174,13 @@ export function verifyCloseout(root, wave, grant) {
   const { terminal, ...closeout } = wave.closeout;
   const message = JSON.stringify(["tick-closeout-v1", grantDigest(grant), { ...wave, closeout }]);
   const proof = record(fileFor(root, wave, "terminal"));
-  check(terminal === hash(message) && signature(grant, message, proof.signature));
+  check(terminal === hash(message) && signature(grant.closeout_public_key, message, proof.signature));
   validateChecklist(root, wave, grant);
 }
 
 export async function closeWave(ctx, wave) {
   if (wave.members.some(m => !wave.closeout[keyFor("settlement", m)])) return false;
+  check(ctx.grant.closeout_public_key);
   const members = verifiedMembers(ctx.root, wave, ctx.grant);
   const payload = { members, handover_sha256: digest(wave.members), evidence_sha256: digest(members) };
   const recap = await reconcileEffect(ctx, wave, "wave-recap", null, payload, value => {
@@ -196,9 +201,10 @@ export async function closeWave(ctx, wave) {
   if (!proof) {
     await ctx.authorize("tick-sign", null, hash(message));
     proof = await boundedTurn(ctx.signal, () => ctx.host.effect({ mode: "sign", message }, ctx.signal));
-    check(signature(ctx.grant, message, proof.signature));
+    check(signature(ctx.grant.closeout_public_key, message, proof.signature));
     save(file, proof);
   }
+  validateChecklist(ctx.root, wave, ctx.grant);
   const terminal = hash(message);
   verifyCloseout(ctx.root, { ...wave, closeout: { ...wave.closeout, terminal } }, ctx.grant);
   await ctx.authorize("tick-close", null, terminal);
@@ -217,11 +223,30 @@ function requestFor(m, slot) {
     branch: "change/" + m.change_id, base: m.base, head: slot.head, planCommit: slot.planCommit, planDigest: slot.planDigest };
 }
 
+// Fetch only the approved base into the object database. Do not update
+// tracking refs or FETCH_HEAD outside Refinery custody.
+async function ensureBase(ctx, m, slot, base) {
+  check(oid(base));
+  const { git, head, busy, dirty } = gitObservation(m);
+  check(head === slot.head && !busy && !dirty.length);
+  const available = () => git("cat-file", "-t", base).trim() === "commit";
+  try { if (available()) return; } catch { /* Missing objects require a fresh authorized read. */ }
+  const request = requestFor(m, slot);
+  const payload = { ...request, target_sha: base, argv: ["git", "fetch", "--no-tags", "--no-write-fetch-head",
+    "--no-recurse-submodules", "https://github.com/" + request.target + ".git", "refs/heads/" + m.base] };
+  await ctx.authorize("fetch-base", m, digest(payload));
+  await boundedTurn(ctx.signal, () => ctx.host.effect({ mode: "refresh", operation: "fetch-base", payload }, ctx.signal));
+  check(available());
+}
+
 export async function publish(ctx, wave, m, slot) {
   const payload = requestFor(m, slot);
   const { repository, branch, target, head } = payload;
+  if (pull(m, slot)) return "observed";
+  const base = remoteTip(target, m.base);
+  await ensureBase(ctx, m, slot, base);
   const lookup = expected => {
-    check(reviewed(ctx.root, m, slot, remoteTip(target, m.base)).lane === "now" && remoteTip(repository, branch) === expected &&
+    check(remoteTip(target, m.base) === base && reviewed(ctx.root, m, slot, base).lane === "now" && remoteTip(repository, branch) === expected &&
       pull(m, slot) === null);
   };
   if (pull(m, slot)) return "observed";
@@ -291,7 +316,8 @@ async function advance(ctx, wave, m, slot, state, stage, evidence) {
 async function rebase(ctx, wave, m, slot, pr, state) {
   const key = keyFor("rebase", m);
   check(!wave.closeout[keyFor("rebased", m)]);
-  check(pr.state === "OPEN" && !pr.draft && !pr.merged && pr.head === slot.head && !state.checklist.length && oid(pr.base) && pr.mergeable === "MERGEABLE" && pr.merge === "BEHIND");
+  check(pr.state === "OPEN" && !pr.draft && !pr.merged && pr.head === slot.head &&
+    state.checklist.length < 3 && oid(pr.base) && pr.mergeable === "MERGEABLE" && pr.merge === "BEHIND");
   const payload = { ...requestFor(m, slot), number: pr.number, target_sha: pr.base, claim: state.claim };
   const id = digest(payload);
   const prior = wave.closeout[key];
@@ -320,6 +346,7 @@ export async function finishRebase(ctx, wave, m, slot) {
   const pr = pull(m, next);
   check(live.head === head && !live.busy && !live.dirty.length && pr?.state === "OPEN" &&
     pr.merge !== "BEHIND" && pr.head === head);
+  await ensureBase(ctx, m, next, pr.base);
   const plan = candidate(ctx.root, next, live.git);
   check(plan.approved && (!plan.base || plan.base === pr.base));
   const request = { ...requestFor(m, { ...slot, head: previous }), number: pr.number,
@@ -340,12 +367,14 @@ async function integrate(ctx, wave, m, slot) {
     const pr = pull(m, slot);
     check(reviewed(ctx.root, m, slot, pr.base).lane === "now");
     cleanPull(pr, m, head);
-    check(!state.checklist.length || pr.base === state.checklist[0].proof.base);
+    check(!state.checklist.length || state.checklist[0].proof.head !== head || pr.base === state.checklist[0].proof.base);
     return pr;
   };
   const current = pull(m, slot);
-  if (current?.merge === "BEHIND") return rebase(ctx, wave, m, slot, current, state);
-  if (!state.checklist.length) {
+  await ensureBase(ctx, m, slot, current.base);
+  if (current.merge === "BEHIND") return rebase(ctx, wave, m, slot, current, state);
+  if (!state.checklist.length || (state.checklist.length < 3 && state.checklist[0].proof.head !== head &&
+    wave.closeout[keyFor("rebased", m)] === (head.length === 64 ? head : hash(head)))) {
     await refreshMain(ctx, wave, m, slot, state);
     const pr = fresh();
     state = await advance(ctx, wave, m, slot, state, "rebased",
@@ -464,9 +493,11 @@ export async function reconcileMember(ctx, wave, m, slot, action) {
     return settle(ctx, wave, m, slot, "parked", null, approval);
   }
   if (action === "push-and-pr") return publish(ctx, wave, m, slot);
-  reviewed(ctx.root, m, slot, pull(m, slot).base);
+  const pr = pull(m, slot);
+  await ensureBase(ctx, m, slot, pr.base);
+  reviewed(ctx.root, m, slot, pr.base);
   if (m.merge_authority === "external" || action === "closeout") {
-    return finishMember(ctx, wave, m, slot, pull(m, slot));
+    return finishMember(ctx, wave, m, slot, pr);
   }
   return integrate(ctx, wave, m, slot);
 }

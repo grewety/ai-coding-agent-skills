@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 import { assertDecisionAllowsWave } from "./decision-gate-bridge.mjs";
 import { execute } from "./agent-adapters.mjs";
 import { stepEffort } from "./effort-profiles.mjs";
-import { checkPipeline, executionPipeline, startPipeline, explain } from "./pipeline-resolve.mjs";
+import { checkPipeline, executionPipeline, startPipeline, explain, locations } from "./pipeline-resolve.mjs";
 import { requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, parseRecordJson,
   verifyPrivateDirectory } from "./record-io.mjs";
@@ -138,7 +138,7 @@ async function main([command, ...args]) {
   need(!values.once, "Unexpected --once");
   const global_config_root = values["global-config-root"];
   if (command === "dry-run") {
-    const host = values["host-sha256"] ? await verifiedHost(root, values["host-sha256"]) : loadGrant(root);
+    const host = values["host-sha256"] ? await verifiedHost(root, values["host-sha256"], global_config_root) : loadGrant(root);
     need(values["host-sha256"] || !exists(path.join(root, "runner-host.mjs")) && !exists(path.join(root, "host.json")), "Pin the host for dry-run");
     const result = explain(root, { ...host, global_config_root });
     return { project: host.project, pipeline_sha256: result.pipeline_sha256, global_config_root: result.global_config_root,
@@ -147,9 +147,25 @@ async function main([command, ...args]) {
   throw new Error("Legacy start and resume retired. Drain legacy work before tick --once");
 }
 
-export async function verifiedHost(root, approved) {
+export async function enrolledHost(root, approved, state, selected) {
+  const { readRegistry } = await import("./wave-train-watchdog.mjs");
+  const row = readRegistry(path.join(state, "registry.json")).find(item => item.root === root);
+  need(row?.host_sha256 === approved && row.grant_sha256 === grantDigest(loadGrant(root)) &&
+    (!selected || selected === row.global_config_root), "Host enrollment mismatch");
+  return verifiedHost(root, approved, row.explicit_root === false ? undefined : row.global_config_root, row.global_config_root);
+}
+
+export async function verifiedHost(root, approved, global_config_root, enrolledRoot) {
   const grant = loadGrant(root);
   const { bytes, json } = hostBytes(root, approved, grant);
+  const binding = { project: grant.project, global_config_root, enrolledRoot };
+  const config = locations(root, binding);
+  const source = readBytes(config.file, 262144, { ownerOnly: true });
+  const position = statusPosition(root, grant, effectiveBounds(root, grant, grantDigest(grant)).max_waves);
+  if (!config.active && !position?.current) need(hash(source) === grant.pipeline_sha256, "Changed host or pipeline");
+  if (position?.current) need(position.current.closeout.policy, "Drain unpinned waves before cutover");
+  // Loading a pinned adapter also supports containment teardown and approval
+  // repair. Verify live approval separately before any new work.
   if (json) return standardHost(root, parseRecordJson(bytes), grant);
   need(hash(bytes) === approved, "Unverified operator host");
   const { default: host } = await import("data:text/javascript;base64," + bytes.toString("base64"));
@@ -173,9 +189,7 @@ export function hostBytes(root, approved, grant) {
   const json = Boolean(exists(path.join(root, "host.json")));
   const custom = Boolean(exists(path.join(root, "runner-host.mjs")));
   need(json !== custom && grant.host_sha256, "Select one pinned host");
-  need(privateRecordsRoot(root) === root && grant.host_sha256 === approved &&
-    hash(readBytes(path.join(root, "pipeline.json"), 262144, { ownerOnly: true })) === grant.pipeline_sha256,
-  "Changed host or pipeline");
+  need(privateRecordsRoot(root) === root && grant.host_sha256 === approved, "Changed host pin");
   const bytes = readBytes(path.join(root, json ? "host.json" : "runner-host.mjs"), 262144, { ownerOnly: true });
   need(hash(bytes) === approved, "Host digest mismatch");
   return { bytes, json };
@@ -187,17 +201,30 @@ function standardHost(root, spec, grant) {
   const { project, vault, adapter, policy_required, commands, executables, worktrees, environment } = spec;
   const absolute = value => typeof value === "string" && path.isAbsolute(value) &&
     realpathSync.native(value) === value;
-  const tool = file => absolute(file) && lstatSync(file).isFile() &&
-    !/^(?:.*sh|cmd|powershell|pwsh|env|osascript|wscript|cscript|node|python[0-9.]*|perl|ruby)(?:\.exe)?$/i.test(path.basename(file)) &&
-    !/\.(?:bat|cmd|ps1|vbs|js|sh)$/i.test(file);
+  const tool = file => {
+    if (!absolute(file) || !Object.hasOwn(spec.executable_sha256, file)) return false;
+    const name = path.basename(file).toLowerCase().replace(/\.exe$/, "");
+    if (/^(?:.*sh|cmd|powershell|env|osascript|wscript|cscript|node(?:js)?|pythonw?|pyw?|perl|ruby|bun|deno|php|lua|mshta|rundll32|regsvr32|java|dotnet|busybox|wsl)(?:[\d.-]*)$/.test(name) ||
+      /\.(?:bat|cmd|com|ps1|vbs|js|mjs|cjs|sh|pyw?|php|lua|hta)$/i.test(name)) return false;
+    const windows = process.platform === "win32";
+    verifyPrivateDirectory(path.dirname(file));
+    const stat = lstatSync(file);
+    if (!stat.isFile() || (windows ? !/\.exe$/i.test(file) :
+      stat.uid !== process.getuid() || (stat.mode & 0o7777) !== 0o700)) return false;
+    const bytes = readBytes(file, 134217728, { ownerOnly: windows });
+    const magic = bytes.subarray(0, 4).toString("hex");
+    const native = windows ? magic.startsWith("4d5a") : process.platform === "linux" ? magic === "7f454c46" :
+      ["feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe", "cafebabf"].includes(magic);
+    return native && hash(bytes) === spec.executable_sha256[file];
+  };
   need(spec.schema_version === 1 && project === grant.project && absolute(vault) &&
     ["herdr", "orca", "antigravity"].includes(adapter) && typeof policy_required === "boolean" &&
-    Array.isArray(executables) && executables.length && executables.every(tool) &&
+    spec.executable_sha256 && Array.isArray(executables) && executables.length && executables.every(tool) &&
     Array.isArray(worktrees) && worktrees.length && worktrees.every(dir => absolute(dir) && lstatSync(dir).isDirectory()) &&
     Array.isArray(environment) && environment.every(key =>
       ["LANG", "LC_ALL", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE"].includes(key)) &&
     Object.keys(spec).every(k => ["schema_version", "project", "vault", "adapter", "policy_required", "commands",
-      "executables", "worktrees", "environment", "pipelines", "hc"].includes(k)), "Invalid JSON host");
+      "executables", "executable_sha256", "worktrees", "environment", "pipelines", "hc"].includes(k)), "Invalid JSON host");
   const env = Object.fromEntries(environment.filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
   const command = name => {
     const argv = commands[name];
@@ -214,7 +241,10 @@ function standardHost(root, spec, grant) {
       input: JSON.stringify(request) + "\n" });
     return parseRecordJson(Buffer.from(output));
   };
-  const host = { jsonHost: true, project, vault, adapter, policy_required, grant: grantDigest(grant),
+  const host = { jsonHost: true, verifyCommand: name => {
+    command(name);
+    if (spec.hc) need(tool(spec.hc), "Changed Core executable");
+  }, project, vault, adapter, policy_required, grant: grantDigest(grant),
     pipelines: spec.pipelines ?? (policy_required ? [] : [grant.pipeline_sha256]),
     observe: (request, signal) => call("observe", request, signal),
     moveTick: (request, signal) => call("move", request, signal),
@@ -248,6 +278,9 @@ export function wavePolicy(root, wave, host, create = false) {
   need(create || wave.closeout.policy, "Missing wave policy");
   if (create && !exists(marker)) {
     const { pipeline, pin, pin_sha256 } = startPipeline(root, host);
+    if (!pin.active && host.host_sha256) {
+      need(pin.fingerprints.local === loadGrant(root).pipeline_sha256, "Standalone input pin changed");
+    }
     if (!exists(folder)) mkdirSync(folder, { mode: 0o700 });
     verifyPrivateDirectory(folder);
     const pipelineDigest = put(path.join(folder, "pipeline.json"), pipeline);
@@ -258,6 +291,10 @@ export function wavePolicy(root, wave, host, create = false) {
   const state = parseRecordJson(bytes);
   const handover = hash(bytes);
   need(state.grant === host.grant && (create || wave.closeout.policy === handover), "Changed wave binding");
+  if (!state.pin.active && host.host_sha256) {
+    need(state.pin.fingerprints.local === loadGrant(root).pipeline_sha256, "Frozen standalone pin changed");
+    readBytes(locations(root, host).file, 262144, { ownerOnly: true });
+  }
   checkPipeline({ root, folder, host, state: { ...state, handover } });
   const pipeline = readPrivateJson(path.join(folder, "pipeline.json"), 262144);
   need(hash(encode(pipeline)) === state.pipeline, "Pinned pipeline changed");

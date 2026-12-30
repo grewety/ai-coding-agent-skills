@@ -75,7 +75,9 @@ function idle(root) {
     for (const name of readdirSync(waves).filter(name => name.endsWith(".json"))) {
       const wave = readCheckpoint(root, "wave", name.slice(0, -5));
       need(wave?.closeout?.terminal && exists(path.join(root, wave.wave_id + ".terminal.json")), "Unclosed wave");
-      verifyCloseout(root, wave, validatedGrant(readPrivateJson(path.join(root, "grant.json"), 65536)));
+      const grant = validatedGrant(readPrivateJson(path.join(root, "grant.json"), 65536));
+      need(wave.wave_id === wave.grant_id + "-wave-" + wave.wave_ordinal, "Invalid historical wave");
+      if (wave.grant_id === grant.grant_id) verifyCloseout(root, wave, grant);
     }
   }
   need(!exists(path.join(root, "runner.lock")) && !exists(path.join(root, "watchdog.pending.json")),
@@ -344,7 +346,7 @@ async function pipelineCommand(args) {
   if (command === "configure") return configure(root, values);
   const { verifiedHost } = await import("./wave-train-runner.mjs");
   const host_sha256 = values["host-sha256"];
-  const host = { ...await verifiedHost(root, host_sha256), host_sha256, global_config_root: values["global-config-root"] };
+  const host = { ...await verifiedHost(root, host_sha256, values["global-config-root"]), host_sha256, global_config_root: values["global-config-root"] };
   const { apply, rollback } = values;
   if (command === "explain") return explain(root, host);
   if (command === "approve") return approve(root, host, { selections: values.select, revoke: values.revoke, apply });

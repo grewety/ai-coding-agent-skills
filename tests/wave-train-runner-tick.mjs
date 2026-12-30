@@ -16,7 +16,7 @@ import { assertDecisionAllowsWave, assertTickAllowed, createDecisionCard, inspec
 import { processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
 import { ownerObservation, inSlotScope, readCheckpoint, writeCheckpoint } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
 
-import { patrol } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
+import { enroll, patrol, observations, statusServer } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
 import { derive } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-derivation.mjs";
 import { grantDigest } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-lifecycle.mjs";
 import { hash } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-recap-proof.mjs";
@@ -388,7 +388,7 @@ export default {
   assert.equal(Object.keys(final.closeout).filter(k => k.startsWith("turn-")).length, 2);
 });
 
-test("foreign boot and PID reuse never authorize cleanup or replacement", async t => {
+test("Tick reaps only proven owners", async t => {
   for (const foreign of [true, false]) {
     const root = scratch(t);
     const here = machine();
@@ -890,10 +890,12 @@ import { verifiedHost, wavePolicy } from "../skills/delivery-operations/release-
 function integrationFixture(t, external = false, mixed = false) {
   const root = scratch(t);
   const keys = generateKeyPairSync("ed25519");
+  const operator = generateKeyPairSync("ed25519");
   const grant = { schema_version: 1, project: "demo", grant_id: "demo", issued_at_ms: Date.now() - 1000,
     expires_at_ms: Date.now() + 3600000, max_wall_hours: 1, max_waves: 3,
     pause_file: "wave-train.pause", auto_promote_loop_improvements: false,
-    recovery_public_key: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64") };
+    closeout_public_key: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+    recovery_public_key: operator.publicKey.export({ type: "spki", format: "der" }).toString("base64") };
   const id = "topic-01maw39fv09gq6szyxb4tv5mg7";
   const member = { ...repository(root, id), scope_paths: [id], max_attempts: 20,
     ...(external && { merge_authority: "external", upstream_repository: "example/upstream" }) };
@@ -956,6 +958,7 @@ function integrationFixture(t, external = false, mixed = false) {
   const actions = [];
   const outputs = new Map();
   const crash = new Set();
+  const before = new Set();
   const remote = { tip: null, pr: null, main: base };
   const original = childProcess.spawnSync;
   childProcess.spawnSync = (command, args, options) => {
@@ -988,6 +991,7 @@ function integrationFixture(t, external = false, mixed = false) {
       }
       if (mode === "lookup") return outputs.get(key) ?? { id: key, status: "absent", retry_safe: true };
       assert.equal(mode, "apply");
+      if (before.delete(operation)) throw Error("before effect");
       assert.ok(!outputs.has(key));
       actions.push(operation);
       let artifact = payload;
@@ -1026,12 +1030,12 @@ function integrationFixture(t, external = false, mixed = false) {
       outputs.set(key, { id: key, status: "verified", artifact });
       if (crash.delete(operation)) throw Error("lost acknowledgement");
     } } };
-  return { ctx, root, wave, member, slot, actions, crash, remote, git, task, commit, grant };
+  return { ctx, root, wave, member, slot, actions, crash, before, remote, git, task, commit, grant, operator };
 }
 
 for (const external of [false, true]) {
   test("Tick resumes bounded slots through verified settlement " + (external ? "external" : "squash"), async t => {
-    const { ctx, root, wave, member, slot, actions, crash, remote, grant } = integrationFixture(t, external);
+    const { ctx, root, wave, member, slot, actions, crash, before, remote, grant } = integrationFixture(t, external);
     const expected = ["push", "create-pr", ...(external ? ["contribute", "retire-timers"] : ["merge", "archive", "brief-ship"]),
       "settlement", "wave-recap", "pitfalls", "relay"];
     expected.forEach(op => crash.add(op));
@@ -1046,11 +1050,21 @@ for (const external of [false, true]) {
     };
     for (const op of expected) {
       assert.ok(tickPosition(root, grant, 3).current);
+      before.add(op);
+      await assert.rejects(next(), /before effect/);
+      assert.ok(!actions.includes(op));
+      assert.ok(tickPosition(root, grant, 3).current);
       await assert.rejects(next(), /lost acknowledgement/);
       assert.equal(actions.at(-1), op);
     }
     assert.equal(await next(), true);
     assert.deepEqual(actions, expected);
+    assert.equal(tickPosition(root, grant, 3).wave, 2);
+    const lane = external ? ["contributed"] : ["shipped", "2026-12"];
+    const brief = path.resolve(path.dirname(member.brief), "..", ...lane, member.change_id + ".md");
+    fs.appendFileSync(brief, "Later wiki link\n");
+    assert.equal(tickPosition(root, grant, 3).wave, 2);
+    fs.renameSync(brief, member.brief);
     assert.equal(tickPosition(root, grant, 3).wave, 2);
     fs.appendFileSync(path.join(root, wave.wave_id + ".relay.json"), "invalid");
     assert.throws(() => tickPosition(root, grant, 3));
@@ -1081,10 +1095,13 @@ test("Pinned JSON host rejects mixed bindings, shell strings, escaped cwd and by
   const file = path.join(root, "host.json");
   const pipeline = path.join(root, "pipeline.json");
   save(pipeline, { project: "demo" });
-  const tool = fs.realpathSync.native(process.platform === "win32" ?
-    path.join(process.env.SystemRoot, "System32", "whoami.exe") : "/usr/bin/true");
+  const win = process.platform === "win32";
+  const tool = path.join(root, win ? "probe.exe" : "probe");
+  fs.copyFileSync(win ? path.join(process.env.SystemRoot, "System32", "whoami.exe") : "/usr/bin/true", tool);
+  if (!win) fs.chmodSync(tool, 0o700);
+  const bytes = fs.readFileSync(tool);
   const spec = { schema_version: 1, project: "demo", adapter: "herdr", policy_required: false, vault: root,
-    worktrees: [cwd], executables: [tool], environment: ["LANG"], commands: { "run-gates": [tool, "a b", "$literal"] } };
+    executable_sha256: { [tool]: hash(bytes) }, worktrees: [cwd], executables: [tool], environment: ["LANG"], commands: { "run-gates": [tool, "a b", "$literal"] } };
   const bind = value => {
     save(file, value, true);
     const pin = hash(fs.readFileSync(file));
@@ -1097,6 +1114,20 @@ test("Pinned JSON host rejects mixed bindings, shell strings, escaped cwd and by
     await assert.rejects(verifiedHost(root, bind({ ...spec, commands })));
   }
   await assert.rejects(verifiedHost(root, bind({ ...spec, environment: ["NODE_OPTIONS"] })));
+  for (const name of ["pythonw", "py", "nodejs", "bun", "deno", "php", "lua", "mshta", "rundll32"]) {
+    const file = path.join(root, name + (win ? ".exe" : ""));
+    fs.writeFileSync(file, bytes, { mode: 0o700 });
+    await assert.rejects(verifiedHost(root, bind({ ...spec, executables: [file],
+      executable_sha256: { [file]: hash(bytes) }, commands: { observe: [file] } })));
+  }
+  fs.writeFileSync(tool, "#!/bin/sh\nexit 0\n");
+  await assert.rejects(verifiedHost(root, bind({ ...spec, executable_sha256: { [tool]: hash(fs.readFileSync(tool)) } })));
+  fs.writeFileSync(tool, bytes);
+  if (!win) {
+    fs.chmodSync(tool, 0o755);
+    await assert.rejects(verifiedHost(root, bind(spec)));
+    fs.chmodSync(tool, 0o700);
+  }
   const pin = bind(spec);
   const host = await verifiedHost(root, pin);
   const request = { operation: "run-gates", member: { worktree: cwd }, directory: root };
@@ -1104,6 +1135,10 @@ test("Pinned JSON host rejects mixed bindings, shell strings, escaped cwd and by
   const command = await host.prepareTick(request);
   assert.deepEqual(command.argv, spec.commands["run-gates"]);
   assert.equal(command.env.PATH, undefined);
+  fs.appendFileSync(tool, "changed");
+  await assert.rejects(host.prepareTick(request), /Invalid host command/);
+  await assert.rejects(verifiedHost(root, pin));
+  fs.writeFileSync(tool, bytes);
   fs.appendFileSync(pipeline, " ");
   await assert.rejects(verifiedHost(root, pin));
   bind(spec);
@@ -1140,6 +1175,7 @@ test("Tick restarts after a lost conditional merge and holds for exact integrate
   save(path.join(state, "driver-reservations.json"), { schema_version: 1, reservations: [] });
   const tick = () => runTick(root, pin, state);
   assert.equal((await tick()).status, "observed");
+  fs.appendFileSync(path.join(root, "pipeline.json"), " ");
   crash.add("merge");
   assert.equal((await tick()).status, "held");
   assert.equal((await tick()).status, "held");
@@ -1153,6 +1189,13 @@ test("Tick restarts after a lost conditional merge and holds for exact integrate
 test("A lost BEHIND update consumes one reservation and invalidates both receipts", async t => {
   const { root, wave, ctx, slot, member, remote, git } = integrationFixture(t);
   await publish(ctx, wave, member, slot);
+  const permit = ctx.authorize;
+  ctx.authorize = (op, ...args) => {
+    if (op === "refinery-check") throw Error("revoked after verification");
+    return permit(op, ...args);
+  };
+  await assert.rejects(reconcileMember(ctx, wave, member, slot, "merge-ready"), /revoked after verification/);
+  ctx.authorize = permit;
   const target = git("commit-tree", member.initial_head + "^{tree}", "-p", member.initial_head, "-m", "target");
   Object.assign(remote.pr, { baseRefOid: target, mergeStateStatus: "BEHIND" });
   let calls = 0;
@@ -1186,7 +1229,7 @@ test("A lost BEHIND update consumes one reservation and invalidates both receipt
 });
 
 test("Mixed settlement requires operator parking before archive and deduplicates relay", async t => {
-  const { ctx, root, wave, member, slot, actions, grant } = integrationFixture(t, false, true);
+  const { ctx, root, wave, member, slot, actions, grant, operator } = integrationFixture(t, false, true);
   await publish(ctx, wave, member, slot);
   await reconcileMember(ctx, wave, member, slot, "merge-ready");
   assert.equal(await reconcileMember(ctx, wave, member, slot, "closeout"), "waiting");
@@ -1197,6 +1240,9 @@ test("Mixed settlement requires operator parking before archive and deduplicates
   assert.deepEqual(actions, ["push", "create-pr", "merge"]);
   const message = JSON.stringify(["park", grantDigest(grant), wave.wave_id, "peer", pending.head]);
   save(path.join(root, "peer", "park.json"), ctx.host.effect({ mode: "sign", message }));
+  await assert.rejects(reconcileMember(ctx, wave, peer, pending));
+  assert.throws(() => grantDigest({ ...grant, closeout_public_key: grant.recovery_public_key }));
+  save(path.join(root, "peer", "park.json"), { signature: sign(null, Buffer.from(message), operator.privateKey).toString("base64") }, true);
   assert.equal(await reconcileMember(ctx, wave, peer, pending), "parked");
   assert.equal(await reconcileMember(ctx, wave, member, slot, "closeout"), "shipped");
   assert.equal(await closeWave(ctx, wave), true);
@@ -1218,4 +1264,272 @@ test("Custom host code stays unloaded without matching private grant pins", asyn
   save(path.join(root, "grant.json"), { ...grant, host_sha256: pin }, true);
   fs.appendFileSync(path.join(root, "pipeline.json"), " ");
   await assert.rejects(verifiedHost(root, pin), /Changed host or pipeline/);
+});
+
+import { approve, explain, migrate } from "../skills/delivery-operations/release-train-supervisor/scripts/pipeline-resolve.mjs";
+import { refinery } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs";
+
+async function migratedPilot(t) {
+  const state = scratch(t);
+  const root = scratch(t);
+  const config = scratch(t);
+  const registry = path.join(state, "registry.json");
+  const offline = { project: "demo", vault: root, policy_required: true, pipelines: [] };
+  const source = "export default globalThis[" + JSON.stringify(root) + "] ?? " + JSON.stringify(offline) + ";";
+  const pin = hash(source);
+  const grant = { schema_version: 1, project: "demo", grant_id: "demo", issued_at_ms: Date.now() - 1000,
+    expires_at_ms: Date.now() + 600000, max_wall_hours: 1, max_waves: 2, pause_file: "wave-train.pause",
+    auto_promote_loop_improvements: false, host_sha256: pin };
+  tickPipeline(root, grant);
+  const host = { vault: root, adapter: "herdr", project: grant.project, policy_required: true, pipelines: [],
+    members: [], moves: [], challenges: [], allow: true,
+    observe(request) {
+      this.challenges.push(request);
+      return { ...request, members: this.members, observed_at: Date.now(), revoked: !this.allow,
+        phase_authority: true, live_scope_verified: true, adapter_qualified: true, adapter: this.adapter,
+        custody_verified: true, budget_available: true, run_state: "active", goal_drift: false, scope_drift: false,
+        invariant_drift: false, ci_failure: false, security_finding: false, evidence_verified: true };
+    },
+    moveTick(request) {
+      this.moves.push(request.change_id);
+      throw Error("stop before move");
+    } };
+  globalThis[root] = host;
+  t.after(() => { delete globalThis[root]; });
+  fs.writeFileSync(path.join(root, "runner-host.mjs"), source, { mode: 0o600 });
+  save(path.join(root, "grant.json"), grant);
+  save(path.join(config, "policy.json"), { schema_version: 1, min_runner_version: "1.31.22", global: {} });
+  const binding = { project: grant.project, root, vault: root, grant_sha256: grantDigest(grant),
+    host_sha256: pin, global_config_root: config };
+  const site = { ...host, ...binding };
+  const preview = migrate(root, site);
+  migrate(root, site, preview.preview_sha256, () => assert.equal(fs.existsSync(path.join(root, "waves")), false));
+  assert.equal(fs.existsSync(preview.legacy), false);
+  const digest = explain(root, site).pipeline_sha256;
+  const approval = revoke => {
+    const options = { selections: ["demo=" + digest], revoke };
+    approve(root, site, { ...options, apply: approve(root, site, options).preview_sha256 });
+  };
+  approval(false);
+  await enroll(registry, binding);
+  save(path.join(state, "portfolio.json"), { schema_version: 1, registry, max_drivers: 2 });
+  save(path.join(state, "driver-reservations.json"), { schema_version: 1, reservations: [] });
+  const tick = () => runTick(root, pin, state, config);
+  let dispatches = 0;
+  const once = async () => (await patrol(registry, { execute: async (file, args, options) => {
+    assert.equal(file, process.execPath);
+    assert.equal(args.at(-1), config);
+    assert.equal(options.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT, config);
+    dispatches++;
+    return JSON.stringify(await tick());
+  } }))[0].status;
+  return { root, state, registry, config, grant, host, tick, once, approval, binding,
+    calls: () => dispatches, pipeline: preview.preferred };
+}
+
+test("Patrol reconciles one eligible tick", async t => {
+  const { root, host, once, pipeline, calls, approval, config, binding } = await migratedPilot(t);
+  const dry = execFileSync(process.execPath, [cli, "dry-run", "--json", "--records-root", root,
+    "--host-sha256", binding.host_sha256, "--global-config-root", config], { encoding: "utf8" });
+  assert.equal(JSON.parse(dry).global_config_root, config);
+  assert.equal(await once(), "idle");
+  assert.equal(calls(), 1);
+  host.members.push(repository(root, "first"));
+  assert.equal(await once(), "held");
+  const frozen = readCheckpoint(root, "wave", "demo-wave-1");
+  const file = path.join(root, "waves", frozen.wave_id, "pipeline.json");
+  const original = record(file);
+  save(pipeline, { ...original, max_review_rounds: 1 }, true);
+  assert.equal(await once(), "held");
+  assert.deepEqual(host.moves, ["first", "first"]);
+  assert.deepEqual(record(file), original);
+  assert.deepEqual(readCheckpoint(root, "wave", frozen.wave_id), frozen);
+  approval(true);
+  assert.equal(await once(), "held");
+  assert.equal(calls(), 3);
+  assert.equal(host.moves.length, 2);
+});
+
+test("Tick admits only verified disjoint recommendations", async t => {
+  const { root, tick, host } = await migratedPilot(t);
+  const [a, b, c] = ["first", "second", "third"].map(name => repository(root, name));
+  fs.writeFileSync(b.brief, fs.readFileSync(b.brief, "utf8").replace("scope_paths: second", "scope_paths: FIRST/sub"));
+  host.members.push(a, b, c);
+  host.allow = false;
+  assert.equal((await tick()).status, "held");
+  assert.equal(fs.existsSync(path.join(root, "waves")), false);
+  host.allow = true;
+  await tick();
+  assert.deepEqual(readCheckpoint(root, "wave", "demo-wave-1").members.map(m => m.change_id), ["first", "third"]);
+  assert.deepEqual(host.moves, ["first", "third"]);
+});
+
+test("Patrol verifies registry, grant and host pins", async t => {
+  const { root, registry, grant, once, calls } = await migratedPilot(t);
+  const rows = record(registry);
+  for (const key of ["grant_sha256", "host_sha256"]) {
+    save(registry, [{ ...rows[0], [key]: hash("foreign") }], true);
+    assert.equal(await once(), "held");
+  }
+  save(registry, rows, true);
+  save(path.join(root, "grant.json"), { ...grant, host_sha256: hash("foreign") }, true);
+  assert.equal(await once(), "held");
+  save(path.join(root, "grant.json"), grant, true);
+  fs.appendFileSync(path.join(root, "runner-host.mjs"), " ");
+  assert.equal(await once(), "held");
+  assert.equal(calls(), 0);
+});
+
+test("Patrol rechecks trusted observations without replay", async t => {
+  const { host, once, calls } = await migratedPilot(t);
+  const user = { login: "operator", id: 55 };
+  const target = { repository: "owner/repo", number: 7, trusted_approvers: [user] };
+  const body = "/wave-admit evidence=" + hash("e") + " brief=" + hash("b") + " policy=" + hash("p") + " rev=1";
+  const created_at = new Date().toISOString();
+  const comment = { id: 123, user, author_association: "OWNER", body, created_at, updated_at: created_at };
+  let admitted = 0;
+  const watched = { watch: { issues: [target], admission: () => { admitted++; return true; } } };
+  const transport = { gh: args => args.at(-1).includes("comments") ? [comment] :
+    { number: 7, state: "open", comments: 1, updated_at: created_at } };
+  assert.equal((await observations(watched, transport)).length, 1);
+  comment.user = { ...user, id: 56 };
+  assert.deepEqual(await observations(watched, transport), []);
+  comment.user = user;
+  comment.updated_at = "changed";
+  await assert.rejects(observations(watched, transport));
+  assert.equal(admitted, 1);
+  assert.equal(await once(), "idle");
+  host.allow = false;
+  assert.equal(await once(), "held");
+  assert.equal(calls(), 1);
+  const challenges = host.challenges.filter(c => c.operation === "watchdog-tick");
+  assert.equal(new Set(challenges.map(c => c.nonce)).size, 2);
+});
+
+test("Patrol exposes only redacted loopback status", async t => {
+  const { registry, root } = await migratedPilot(t);
+  save(registry, [{ ...record(registry)[0], project: "token-test" }], true);
+  assert.throws(() => statusServer(registry, "0.0.0.0"));
+  const server = statusServer(registry, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise((resolve, reject) => server.once("listening", resolve).once("error", reject));
+  const url = "http://127.0.0.1:" + server.address().port + "/api/v1/state";
+  const response = await fetch(url);
+  assert.deepEqual(await response.json(), [{ project: "project-" + hash("token-test").slice(0, 12), status: "idle" }]);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal((await fetch(url, { method: "POST" })).status, 405);
+  assert.equal((await fetch(url + "?root=" + encodeURIComponent(root))).status, 404);
+});
+
+test("Tick reconciles lost effect acknowledgements", async t => {
+  const { ctx, root, wave, slot, member, actions, remote } = integrationFixture(t);
+  const read = () => readCheckpoint(root, "wave", wave.wave_id);
+  const lock = (action, options) => refinery({ action, repo: member.worktree, recordsRoot: root, ...options }).record;
+  await publish(ctx, wave, member, slot);
+  const competitor = lock("acquire", { candidate: "another", gates: ["unit"] });
+  const merge = () => reconcileMember(ctx, read(), member, slot, "merge-ready");
+  await assert.rejects(merge());
+  assert.equal(lock("inspect").claim, competitor.claim);
+  assert.throws(() => lock("abandon", { claim: "stale", reason: "wrong owner" }));
+  lock("abandon", { claim: competitor.claim, reason: "verified competing checkout stopped" });
+  const permit = ctx.authorize;
+  ctx.authorize = (operation, ...args) => {
+    if (operation === "merge") throw Error("approval revoked");
+    return permit(operation, ...args);
+  };
+  await assert.rejects(merge(), /approval revoked/);
+  const claim = lock("inspect");
+  assert.equal(claim.candidate, member.change_id);
+  assert.equal(claim.checklist.length, 2);
+  assert.equal(remote.pr.merged, false);
+  ctx.authorize = permit;
+  assert.equal(await merge(), "merged");
+  assert.equal(lock("inspect").claim, claim.claim);
+  assert.equal(await reconcileMember(ctx, read(), member, slot, "closeout"), "shipped");
+  assert.ok(lock("inspect").released_at);
+  assert.equal(actions.filter(op => op === "merge").length, 1);
+});
+
+test("Tick holds uncertain effects before settlement", async t => {
+  const { ctx, root, member, grant, wave } = integrationFixture(t);
+  const current = () => readCheckpoint(root, "wave", wave.wave_id);
+  let writes = 0;
+  for (const corrupt of [null, {}, { status: "absent" }, { status: "verified", id: "wrong" },
+    { status: "verified", artifact: { head: "wrong" } }, { status: "uncertain", retry_safe: true }]) {
+    ctx.host.effect = ({ mode, id }) => {
+      if (mode === "apply") writes++;
+      return corrupt && { id, ...corrupt };
+    };
+    await assert.rejects(reconcileEffect(ctx, current(), "archive", member, {}, value => assert.equal(value.head, head)));
+    assert.equal(writes, 0);
+    assert.deepEqual(current().closeout, {});
+    assert.equal(await closeWave(ctx, current()), false);
+    assert.equal(tickPosition(root, grant, 3).wave, 1);
+  }
+});
+
+test("Tick drains long histories without replay", async t => {
+  const { ctx, root, wave, member, actions } = integrationFixture(t);
+  const current = () => readCheckpoint(root, "wave", wave.wave_id);
+  const entries = Array.from({ length: 64 }, (_, i) => "receipt-" + i);
+  for (let restart = 0; restart < 3; restart++) {
+    const active = current();
+    for (const operation of entries) {
+      await reconcileEffect(ctx, active, operation, member, { operation }, proof => assert.equal(proof.operation, operation));
+    }
+    assert.deepEqual(actions, entries);
+    assert.equal(Object.keys(current().closeout).length, entries.length * 2);
+  }
+});
+
+test("An absent upstream base is fetched under authority before cross-fork publication", async t => {
+  const { ctx, wave, member, slot, git, remote, actions } = integrationFixture(t, true);
+  const other = scratch(t);
+  execFileSync("git", ["clone", "-q", "--no-local", member.worktree, other]);
+  const upstream = (...args) => execFileSync("git", ["-C", other, "-c", "user.name=Fixture",
+    "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8" }).trim();
+  const base = upstream("commit-tree", member.initial_head + "^{tree}", "-p", member.initial_head, "-m", "advanced");
+  upstream("update-ref", "refs/heads/main", base);
+  remote.main = base;
+  assert.notEqual(spawnSync("git", ["-C", member.worktree, "cat-file", "-e", base]).status, 0);
+  const effect = ctx.host.effect;
+  let fetched = 0;
+  ctx.host.effect = request => {
+    if (request.operation !== "fetch-base") return effect(request);
+    assert.equal(request.mode, "refresh");
+    assert.equal(request.payload.target_sha, base);
+    assert.deepEqual(request.payload.argv.slice(-2), ["https://github.com/example/upstream.git", "refs/heads/main"]);
+    fetched++;
+    git("fetch", "--quiet", "--no-write-fetch-head", other, "refs/heads/main");
+  };
+  const permit = ctx.authorize;
+  ctx.authorize = () => { throw Error("denied"); };
+  await assert.rejects(publish(ctx, wave, member, slot), /denied/);
+  assert.equal(fetched, 0);
+  assert.deepEqual(actions, []);
+  ctx.authorize = permit;
+  assert.equal(await publish(ctx, wave, member, slot), "published");
+  assert.equal(fetched, 1);
+  remote.pr.baseRefOid = base;
+  assert.equal(await reconcileMember(ctx, wave, member, slot, "merge-ready"), "contributed-external");
+  assert.equal(git("rev-parse", "HEAD"), slot.head);
+});
+
+test("A rotated grant preserves closed history while admitting pipeline edits", async t => {
+  const { configure } = await import(new URL("wave-train-pipeline.mjs", scripts));
+  const { ctx, grant, root, wave, slot, member } = integrationFixture(t, true);
+  await publish(ctx, wave, member, slot);
+  await reconcileMember(ctx, wave, member, slot, "merge-ready");
+  await closeWave(ctx, wave);
+  const previous = path.join(root, wave.wave_id + ".terminal.json");
+  const proof = fs.readFileSync(previous);
+  const next = { ...grant, grant_id: "rotated", host_sha256: hash("new") };
+  tickPipeline(root, next);
+  save(path.join(root, "grant.json"), next);
+  const gate = record(path.join(root, "pipeline.json")).stages[0].steps[0];
+  const prompt = "add preflight " + JSON.stringify({ ...gate, id: "extra" });
+  const preview = configure(root, { prompt });
+  configure(root, { prompt, apply: preview.preview_sha256, confirm: true });
+  assert.deepEqual(fs.readFileSync(previous), proof);
+  assert.equal(tickPosition(root, grant, 3).wave, 2);
 });
