@@ -352,7 +352,7 @@ export async function reap(root, slot, here, project, getHost, signal = AbortSig
     if (accepted) {
       check(accepted.launch_id === slot.launch_id && count(accepted.elapsed) && accepted.elapsed <= mono());
       if (!empty || current) {
-        if (mono() - accepted.elapsed >= 15000) hold(empty ? "wrapper-overdue" : "exit-unconfirmed");
+        if (mono() - accepted.elapsed >= observationMs) hold(empty ? "wrapper-overdue" : "exit-unconfirmed");
         return;
       }
     }

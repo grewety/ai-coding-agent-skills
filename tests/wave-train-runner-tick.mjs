@@ -889,6 +889,7 @@ isolated("adapter containment handles parallel setsid survivors, a wrapper crash
   });
   save(path.join(root, "wave-train.pause"), {});
   assert.equal(await observeSlots(slots, (slot, signal) => reap(root, slot, here, "demo", async () => host, signal)), true);
+  const observedSlots = [];
   for (const [index, slot] of slots.entries()) {
     assert.equal(fs.readFileSync(path.join(launchDir(root, slot), "requested"), "utf8"), "t5" + index);
     const observed = readCheckpoint(root, "slot", slot.change_id);
@@ -897,7 +898,10 @@ isolated("adapter containment handles parallel setsid survivors, a wrapper crash
     const directory = launchDir(root, slot);
     assert.equal(record(path.join(directory, "teardown.json")).launch_id, slot.launch_id);
     fs.unlinkSync(path.join(directory, "kill"));
-    await reap(root, observed, here, "demo", async () => host);
+    observedSlots.push(observed);
+  }
+  assert.equal(await observeSlots(observedSlots, (slot, signal) => reap(root, slot, here, "demo", async () => host, signal)), true);
+  for (const slot of slots) {
     assert.equal(readCheckpoint(root, "slot", slot.change_id).tick.hold, null);
   }
 });
