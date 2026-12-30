@@ -11,7 +11,7 @@ import { assertDecisionAllowsWave, assertTickAllowed, createSlotHold, inspectDec
 import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
-import { readBytes, parseRecordJson, withPrivateRecordUpdate } from "./record-io.mjs";
+import { sameNode, readBytes, parseRecordJson, withPrivateRecordUpdate } from "./record-io.mjs";
 import { loadGrant, observe, verifiedHost } from "./wave-train-runner.mjs";
 import { containment, validCore, machine, mono, shell, python, record, save, detach, launchDir, claimLaunch, terminate } from "./runner-wrapper.mjs";
 
@@ -106,25 +106,33 @@ export async function acquireTick(root, name = "tick", fault = "") {
     try { save(guard, { version: 1 }); }
     catch (error) { if (error.code !== "EEXIST") throw error; }
   }
-  let old;
   try {
     check(record(guard).version === 1);
-    old = bytes(target);
   } catch (error) {
     if (turnover(error) || windows && error.code === "EBUSY") return null;
     throw error;
   }
+  const lockNode = () => fs.lstatSync(target, { bigint: true, throwIfNoEntry: false });
+  const beforeRead = lockNode();
+  let old;
+  try { old = beforeRead ? bytes(target) : null; }
+  catch (error) {
+    // A Windows ACL probe can fail after another owner removed or replaced the lock.
+    const afterRead = lockNode();
+    if (!afterRead || turnover(error)) return null;
+    if (beforeRead.ino !== 0n && afterRead.ino !== 0n && !sameNode(beforeRead, afterRead)) return null;
+    throw error;
+  }
+  if (beforeRead && !old) return null;
   const here = machine();
   if (old) {
     // The guard compares these exact bytes again before removing anything.
     const owner = parseRecordJson(old);
     check(owner.machine_id === here.machine_id && owner.boot_id && id(owner.nonce) &&
       owner.host_id === hash(owner.machine_id + ":" + owner.boot_id) && /^[a-f0-9]{64}$/.test(owner.start_token));
-    const processOwner = local(owner, here) && processIdentity(owner.pid);
-    if (processOwner) {
-      check(processOwner.start === owner.start_token);
-      return null;
-    }
+    const processOwner = processIdentity(owner.pid);
+    if (processOwner?.start === owner.start_token) return null;
+    if (processOwner) check(!local(owner, here));
   }
   const owner = { ...here, pid: process.pid, start_token: processIdentity(process.pid).start, nonce: randomUUID() };
   const staged = path.join(root, owner.nonce + ".lock-stage");
@@ -490,12 +498,19 @@ export async function observeSlots(slots, observe, timeout = observationMs) {
   return !failed;
 }
 
+class PatrolBusy extends Error {}
+
+function checkPatrolGuard(file) {
+  if (exists(file)) throw new PatrolBusy("Patrol guard is busy");
+}
+
 // Run only under portfolio exclusion. Reaping never spends a reservation.
 // A mismatched launch is removable only when its exact predecessor survived.
 export async function reconcileReservations(state, guard) {
   const { readRegistry } = await import("./wave-train-watchdog.mjs");
   const registry = path.join(state, "registry.json");
   const ledger = path.join(state, "driver-reservations.json");
+  checkPatrolGuard(registry + ".update");
   const rows = readRegistry(registry);
   const data = record(ledger);
   check(data?.schema_version === 1 && Array.isArray(data.reservations) && Object.keys(data).length === 2);
@@ -515,7 +530,8 @@ export async function reconcileReservations(state, guard) {
   }
   if (keep.length !== data.reservations.length) {
     guard.verifyOwner();
-    check(!exists(registry + ".update") && equal(rows, readRegistry(registry)) && equal(data, record(ledger)));
+    checkPatrolGuard(registry + ".update");
+    check(equal(rows, readRegistry(registry)) && equal(data, record(ledger)));
     save(ledger, { schema_version: 1, reservations: keep }, true);
   }
 }
@@ -528,6 +544,7 @@ async function portfolio(root, state, grant, pin, guard) {
   const policy = path.join(state, "portfolio.json");
   const ledger = path.join(state, "driver-reservations.json");
   const config = record(policy);
+  checkPatrolGuard(registry + ".update");
   const rows = readRegistry(registry);
   const binding = rows.find(row => row.root === root);
   check(binding?.project === grant.project && binding.host_sha256 === pin &&
@@ -574,8 +591,11 @@ async function portfolio(root, state, grant, pin, guard) {
   for (const row of data.reservations) {
     check(active.some(({ entry }) => matches(row, entry)));
   }
-  const unchanged = () => check(equal(rows, readRegistry(registry)) && equal(config, record(policy)) &&
-    equal(data, record(ledger)) && !exists(registry + ".update"));
+  const unchanged = () => {
+    checkPatrolGuard(registry + ".update");
+    check(equal(rows, readRegistry(registry)) && equal(config, record(policy)) && equal(data, record(ledger)));
+    checkPatrolGuard(registry + ".update");
+  };
   unchanged();
   return { binding, active, config, unchanged, data, ledger };
 }
@@ -586,7 +606,8 @@ function controls(ctx, wave, key) {
   ctx.guard?.verifyOwner();
   lease?.verifyOwner();
   port.unchanged();
-  check(!exists(path.join(root, "runner.acquire")) && !exists(path.join(root, "runner.lock")) &&
+  checkPatrolGuard(path.join(root, "runner.acquire"));
+  check(!exists(path.join(root, "runner.lock")) &&
     !exists(path.join(root, "watchdog.pending.json")) && !legacyEvidence(root, grant));
   check(hash(readBytes(path.join(root, "runner-host.mjs"), 262144, { ownerOnly: true })) === pin &&
     host.grant === grantDigest(loadGrant(root)) && host.project === grant.project &&
@@ -611,14 +632,20 @@ export async function wrapperContext(root, slot, pin, state) {
   const member = wave.members.find(m => m.change_id === slot.change_id);
   const authorizeWork = async () => {
     const until = mono() + 90000;
-    let guard;
-    while (!(guard = await acquireTick(state, "portfolio"))) {
-      check(mono() < until);
-      await wait(100);
+    while (mono() < until) {
+      const guard = await acquireTick(state, "portfolio");
+      if (guard) {
+        try {
+          check(mono() < until);
+          await revalidate(guard);
+          return;
+        } catch (error) {
+          if (!(error instanceof PatrolBusy)) throw error;
+        } finally { await guard.release(); }
+      }
+      await wait(Math.min(100, Math.max(0, until - mono())));
     }
-    try {
-      await revalidate(guard);
-    } finally { await guard.release(); }
+    throw new Error("Portfolio authorization wait expired");
   };
   const revalidate = async guard => {
     const port = await portfolio(root, state, grant, pin, guard);

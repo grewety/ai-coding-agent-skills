@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import childProcess, { execFileSync, spawn, spawnSync } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { acquireTick, assertLegacy, intent, newSlot, overlaps, requestHold, runTick, reap, sample,
+import { acquireTick, wrapperContext, assertLegacy, intent, newSlot, overlaps, requestHold, runTick, reap, sample,
   inspectDiff, observeSlots, supervisorExited, reconcileReservations } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-tick.mjs";
 import { adapterWorkload, containment, validCore, claimLaunch, launchDir, nativeWorkload, machine, mono, record, save, terminate }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-wrapper.mjs";
@@ -334,6 +335,30 @@ export default {
   const dirs = frozen.members.map(m => launchDir(root, readCheckpoint(root, "slot", m.change_id)));
   await until(() => dirs.every(d => record(path.join(d, "go.json"))));
   assert.ok(dirs.every(d => !record(path.join(d, "empty.json"))));
+  await t.test("wrapper releases the portfolio and revalidates after each transient patrol guard", async t => {
+    const slot = readCheckpoint(root, "slot", "first");
+    const context = await wrapperContext(root, slot, pin, state);
+    const lock = path.join(state, "portfolio.lock");
+    for (const guard of [registry + ".update", path.join(root, "runner.acquire")]) {
+      mkdir(guard);
+      const owners = new Set();
+      const stat = fs.lstatSync;
+      const probe = t.mock.method(fs, "lstatSync", (file, options) => {
+        if (file === guard) {
+          owners.add(record(lock).nonce);
+          if (owners.size === 2 && fs.existsSync(guard)) fs.rmdirSync(guard);
+        }
+        return stat(file, options);
+      });
+      try { await context.authorize(); }
+      finally { probe.mock.restore(); }
+      assert.equal(owners.size, 2);
+      assert.equal(record(lock), null);
+    }
+    save(path.join(root, "runner.lock"), {});
+    await assert.rejects(context.authorize());
+    fs.unlinkSync(path.join(root, "runner.lock"));
+  });
   save(path.join(root, "wave-train.pause"), {});
   await until(() => dirs.every(d => record(path.join(d, "result.json"))));
   await until(() => dirs.every(d => !processIdentity(record(path.join(d, "claim.json")).pid)));
@@ -410,11 +435,65 @@ test("result reader never ingests or unlinks an outstanding hard link", t => {
   assert.deepEqual(record(target), { code: 0 });
 });
 
+test("private lock ACL failure is contention only when the observed node disappeared or changed", async t => {
+  for (const action of ["removed", "replaced", "unchanged"]) {
+    const root = scratch(t);
+    const target = path.join(root, "tick.lock");
+    const replacement = path.join(root, "replacement");
+    save(target, { original: true });
+    save(replacement, { replacement: true });
+    const turnover = () => {
+      if (action !== "unchanged") fs.unlinkSync(target);
+      if (action === "replaced") fs.renameSync(replacement, target);
+    };
+    let probe;
+    if (process.platform === "win32") {
+      const execute = childProcess.execFileSync;
+      probe = t.mock.method(childProcess, "execFileSync", (exe, args, options) => {
+        if (options?.env?.SUPERVISOR_PRIVATE_LEAF !== target) return execute(exe, args, options);
+        turnover();
+        throw new Error("ACL probe failed");
+      });
+      syncBuiltinESMExports();
+    } else {
+      // Trigger the equivalent owner-only rejection using the captured leaf mode.
+      fs.chmodSync(target, 0o644);
+      const nativePath = fs.realpathSync.native;
+      probe = t.mock.method(fs.realpathSync, "native", file => {
+        const resolved = nativePath(file);
+        if (file === target) turnover();
+        return resolved;
+      });
+    }
+    try {
+      if (action === "unchanged") await assert.rejects(acquireTick(root), /Unsafe claimant key permissions/);
+      else assert.equal(await acquireTick(root), null);
+    } finally {
+      probe.mock.restore();
+      if (process.platform === "win32") syncBuiltinESMExports();
+    }
+    if (action === "unchanged" && process.platform !== "win32") fs.chmodSync(target, 0o600);
+    assert.deepEqual(record(target), action === "removed" ? null :
+      action === "replaced" ? { replacement: true } : { original: true });
+  }
+});
+
+test("a boot clock step cannot displace a live owner with the same native start token", async t => {
+  const root = scratch(t);
+  const here = machine();
+  const owner = { ...here, boot_id: "prior", host_id: hash(here.machine_id + ":prior"),
+    pid: process.pid, start_token: processIdentity(process.pid).start, nonce: "live" };
+  const file = path.join(root, "tick.lock");
+  save(file, owner);
+  assert.equal(await acquireTick(root), null);
+  assert.deepEqual(record(file), owner);
+});
+
 test("same-machine reboot retires a stale lock and preserves consumed slot bytes", async t => {
   const root = scratch(t);
   const here = machine();
   const prior = { ...here, boot_id: "prior", host_id: hash(here.machine_id + ":prior") };
-  save(path.join(root, "tick.lock"), { ...prior, pid: process.pid, start_token: processIdentity(process.pid).start, nonce: "old" });
+  save(path.join(root, "tick.lock"), { ...prior, pid: process.pid, start_token: "0".repeat(64), nonce: "old" });
   const lease = await acquireTick(root);
   await lease.release();
   mkdir(path.join(root, "sample"));
