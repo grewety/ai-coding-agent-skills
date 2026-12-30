@@ -912,7 +912,7 @@ Closeout needs verified merged state and merge commit. All suggestions remain ad
 
 ## One bounded tick
 
-Drain open 1.33.0 ticks with the prior pinned runtime before upgrading. An active wave missing `wave.closeout.policy`, `grant.host_sha256` or `grant.pipeline_sha256` cannot resume. Verify exit and retain all receipts. Do not backfill pins. Enroll a fresh grant with distinct Ed25519 keys for automated closeout and operator recovery.
+Drain open 1.33.0 ticks with the prior pinned runtime before upgrading. An active wave missing `wave.closeout.policy`, `grant.host_sha256` or `grant.pipeline_sha256` cannot resume. Verify exit and retain all receipts. Do not backfill pins. Enroll a fresh grant with distinct Ed25519 keys for automated closeout and operator recovery. Rotate to a fresh `grant_id` for every standalone pipeline pin change. For migrated global configuration, update the composite approval for the next wave without changing the historical grant digest.
 
 Use a fresh grant without any legacy claim, state or settlement. Never switch a grant between tick and legacy start or resume. Validate the enrolled registry entry against the approved host and grant digests. Separately qualify [wrapper custody](handover.md#tick-host-contract) on each platform. Use private native storage and a single canonical STATE_ROOT for the portfolio. Initialize these files only after verifying no outstanding work.
 

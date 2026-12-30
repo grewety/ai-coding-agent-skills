@@ -147,25 +147,54 @@ async function main([command, ...args]) {
   throw new Error("Legacy start and resume retired. Drain legacy work before tick --once");
 }
 
-export async function enrolledHost(root, approved, state, selected) {
+// Offline previews and teardown can read older grants. Live tick admission
+// requires both keys, already checked for type and separation by validatedGrant.
+export function loadTickGrant(root) {
+  const grant = loadGrant(root);
+  need(grant.host_sha256 && grant.closeout_public_key && grant.recovery_public_key,
+    "Tick requires distinct closeout and operator recovery keys");
+  return grant;
+}
+
+async function enrollment(root, approved, state, selected, grant) {
   const { readRegistry } = await import("./wave-train-watchdog.mjs");
   const row = readRegistry(path.join(state, "registry.json")).find(item => item.root === root);
-  need(row?.host_sha256 === approved && row.grant_sha256 === grantDigest(loadGrant(root)) &&
+  need(row?.host_sha256 === approved && row.grant_sha256 === grantDigest(grant) && row.project === grant.project &&
     (!selected || selected === row.global_config_root), "Host enrollment mismatch");
-  return verifiedHost(root, approved, row.explicit_root === false ? undefined : row.global_config_root, row.global_config_root);
+  return row;
+}
+
+export async function enrolledHost(root, approved, state, selected) {
+  const row = await enrollment(root, approved, state, selected, loadTickGrant(root));
+  const host = await verifiedHost(root, approved, row.explicit_root === false ? undefined : row.global_config_root, row.global_config_root);
+  need(host.grant === row.grant_sha256 && host.vault === row.vault, "Enrolled host drift");
+  return host;
+}
+
+// Never reuse this limited handle to start work. A damaged history must not
+// prevent containment verification or termination of an existing launch.
+export async function reapHost(root, approved, state, selected, grant) {
+  const row = await enrollment(root, approved, state, selected, grant);
+  const live = loadGrant(root);
+  need(grantDigest(live) === row.grant_sha256, "Grant changed before teardown");
+  const host = await pinnedAdapter(root, approved, live, hostBytes(root, approved, live));
+  need(host.grant === row.grant_sha256 && host.vault === row.vault, "Reaper binding changed");
+  return { hc: host.hc, verifyContainment: host.verifyContainment.bind(host), treeEmpty: host.treeEmpty.bind(host) };
 }
 
 export async function verifiedHost(root, approved, global_config_root, enrolledRoot) {
   const grant = loadGrant(root);
-  const { bytes, json } = hostBytes(root, approved, grant);
+  const input = hostBytes(root, approved, grant);
   const binding = { project: grant.project, global_config_root, enrolledRoot };
   const config = locations(root, binding);
   const source = readBytes(config.file, 262144, { ownerOnly: true });
   const position = statusPosition(root, grant, effectiveBounds(root, grant, grantDigest(grant)).max_waves);
   if (!config.active && !position?.current) need(hash(source) === grant.pipeline_sha256, "Changed host or pipeline");
   if (position?.current) need(position.current.closeout.policy, "Drain unpinned waves before cutover");
-  // Loading a pinned adapter also supports containment teardown and approval
-  // repair. Verify live approval separately before any new work.
+  return pinnedAdapter(root, approved, grant, input);
+}
+
+async function pinnedAdapter(root, approved, grant, { bytes, json }) {
   if (json) return standardHost(root, parseRecordJson(bytes), grant);
   need(hash(bytes) === approved, "Unverified operator host");
   const { default: host } = await import("data:text/javascript;base64," + bytes.toString("base64"));
@@ -201,10 +230,12 @@ function standardHost(root, spec, grant) {
   const { project, vault, adapter, policy_required, commands, executables, worktrees, environment } = spec;
   const absolute = value => typeof value === "string" && path.isAbsolute(value) &&
     realpathSync.native(value) === value;
+  const interpreter = /^(?:.*sh|cmd|powershell|env|osascript|wscript|cscript|node(?:js)?|pythonw?|pyw?|pypy|rscript|julia|[gmn]?awk|perl|ruby|bun|deno|php|lua|mshta|rundll32|regsvr32|java|dotnet|busybox|wsl)[\d.-]*$/;
+  const wrapper = /^(?:timeout|nohup|nice|setsid|stdbuf|xargs|sudo)$/;
   const tool = file => {
     if (!absolute(file) || !Object.hasOwn(spec.executable_sha256, file)) return false;
     const name = path.basename(file).toLowerCase().replace(/\.exe$/, "");
-    if (/^(?:.*sh|cmd|powershell|env|osascript|wscript|cscript|node(?:js)?|pythonw?|pyw?|perl|ruby|bun|deno|php|lua|mshta|rundll32|regsvr32|java|dotnet|busybox|wsl)(?:[\d.-]*)$/.test(name) ||
+    if (interpreter.test(name) || wrapper.test(name) ||
       /\.(?:bat|cmd|com|ps1|vbs|js|mjs|cjs|sh|pyw?|php|lua|hta)$/i.test(name)) return false;
     const windows = process.platform === "win32";
     verifyPrivateDirectory(path.dirname(file));

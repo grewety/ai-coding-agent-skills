@@ -13,7 +13,8 @@ import { hash } from "./wave-recap-proof.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { sameNode, readBytes, parseRecordJson, withPrivateRecordUpdate } from "./record-io.mjs";
 import { closeWave, finishRebase, ownedLock, reconcileMember, settlement, untrusted, tickPosition, legacyEvidence } from "./runner-integration.mjs";
-import { loadGrant, observe, enrolledHost, hostBytes, wavePolicy, selection } from "./wave-train-runner.mjs";
+import { loadGrant, loadTickGrant, observe, enrolledHost, reapHost, hostBytes, wavePolicy, selection }
+  from "./wave-train-runner.mjs";
 import { containment, validCore, machine, mono, shell, python, record, save, detach, launchDir, claimLaunch, terminate } from "./runner-wrapper.mjs";
 
 const exists = file => fs.lstatSync(file, { throwIfNoEntry: false });
@@ -568,7 +569,7 @@ function controls(ctx, wave, key) {
   hostBytes(root, pin, grant);
   if (exists(path.join(root, "waves", wave.wave_id + ".json"))) ctx.policy = wavePolicy(root, wave, ctx.policyHost);
   check(
-    host.grant === grantDigest(loadGrant(root)) && host.project === grant.project &&
+    host.grant === grantDigest(loadTickGrant(root)) && host.project === grant.project &&
     host.vault === port.binding.vault && host.grant === grantDigest(grant));
   verifyTimeAndPause(root, grant, host.grant, Date.now, ctx.receipt);
   if (key) assertTickAllowed(root, grant.project, key, wave.members.map(m => m.change_id));
@@ -857,12 +858,9 @@ export async function runTick(root, pin, state, selected) {
   try {
     let grant;
     try { grant = loadGrant(root); } catch { /* Reap even without a readable grant. */ }
-    let loading;
-    const getHost = () => loading ??= boundedTurn(AbortSignal.timeout(5000), async () => {
-      const host = await enrolledHost(root, pin, state, selected);
-      check(grant && host.grant === grantDigest(grant) && host.project === grant.project);
-      return host;
-    });
+    let reaper;
+    const getReaper = () => reaper ??= boundedTurn(AbortSignal.timeout(5000),
+      () => reapHost(root, pin, state, selected, grant));
     let failed = false;
     const slots = [];
     for (const key of slotKeys(root)) {
@@ -878,7 +876,7 @@ export async function runTick(root, pin, state, selected) {
         }
       };
       deadline.addEventListener("abort", timedOut, { once: true });
-      return reap(root, slot, lease.here, grant?.project, getHost, deadline)
+      return reap(root, slot, lease.here, grant?.project, getReaper, deadline)
         .finally(() => deadline.removeEventListener("abort", timedOut));
     });
     const guard = await acquireTick(state, "portfolio");
@@ -887,7 +885,8 @@ export async function runTick(root, pin, state, selected) {
     finally { await guard.release(); }
     check(!failed && observed && grant);
     verifyTimeAndPause(root, grant, grantDigest(grant), Date.now);
-    const host = await getHost();
+    const host = await boundedTurn(AbortSignal.timeout(5000), () => enrolledHost(root, pin, state, selected));
+    check(host.grant === grantDigest(grant));
     return await act({ root, grant, host, lease, state, pin, signal, selected });
   } catch {
     return { status: "held" };

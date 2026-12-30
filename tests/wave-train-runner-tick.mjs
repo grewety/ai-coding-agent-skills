@@ -245,6 +245,9 @@ test("wrapper crash leaves subreaper supervising a setsid child until verified s
 });
 
 function tickPipeline(root, grant) {
+  for (const field of ["closeout_public_key", "recovery_public_key"]) {
+    grant[field] ??= generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64");
+  }
   const script = fileURLToPath(new URL("wave-train-pipeline.mjs", scripts));
   const preview = JSON.parse(execFileSync(process.execPath, [script, "scaffold", "--records-root", root, "--dry-run"]));
   const source = preview.files["pipeline.json"].replaceAll("replace-project", grant.project);
@@ -1114,8 +1117,10 @@ test("Pinned JSON host rejects mixed bindings, shell strings, escaped cwd and by
     await assert.rejects(verifiedHost(root, bind({ ...spec, commands })));
   }
   await assert.rejects(verifiedHost(root, bind({ ...spec, environment: ["NODE_OPTIONS"] })));
-  for (const name of ["pythonw", "py", "nodejs", "bun", "deno", "php", "lua", "mshta", "rundll32"]) {
-    const file = path.join(root, name + (win ? ".exe" : ""));
+  const blocked = ["pythonw", "py", "nodejs", "bun", "deno", "php", "lua", "mshta", "rundll32",
+    "pypy", "pypy3", "rscript", "julia", "awk", "gawk", "timeout", "nohup", "nice", "setsid", "stdbuf", "xargs", "sudo"];
+  for (const name of blocked.flatMap(base => win ? [base + ".exe"] : [base, base.toUpperCase() + ".EXE"])) {
+    const file = path.join(root, name);
     fs.writeFileSync(file, bytes, { mode: 0o700 });
     await assert.rejects(verifiedHost(root, bind({ ...spec, executables: [file],
       executable_sha256: { [file]: hash(bytes) }, commands: { observe: [file] } })));
@@ -1532,4 +1537,100 @@ test("A rotated grant preserves closed history while admitting pipeline edits", 
   configure(root, { prompt, apply: preview.preview_sha256, confirm: true });
   assert.deepEqual(fs.readFileSync(previous), proof);
   assert.equal(tickPosition(root, grant, 3).wave, 2);
+});
+
+test("Pinned enrollment and admission require two distinct validated signing keys", async t => {
+  const { root, registry, binding, host, grant, once, tick, calls } = await migratedPilot(t);
+  const rows = record(registry);
+  const file = path.join(root, "grant.json");
+  host.members.push(repository(root, "first"));
+  for (const field of ["closeout_public_key", "recovery_public_key"]) {
+    const incomplete = { ...grant };
+    delete incomplete[field];
+    const grant_sha256 = grantDigest(incomplete);
+    save(file, incomplete, true);
+    await assert.rejects(enroll(registry, { ...binding, grant_sha256 }), /distinct closeout/);
+    // Simulate an existing enrollment from before admission required both keys.
+    save(registry, [{ ...rows[0], grant_sha256 }], true);
+    assert.equal(await once(), "held");
+    assert.equal((await tick()).status, "held");
+    assert.equal(fs.existsSync(path.join(root, "waves")), false);
+    assert.equal(calls(), 0);
+    assert.deepEqual(host.challenges, []);
+    assert.throws(() => grantDigest({ ...grant, [field]: "malformed" }));
+  }
+  assert.throws(() => grantDigest({ ...grant, recovery_public_key: grant.closeout_public_key }));
+  save(file, grant, true);
+  save(registry, rows, true);
+  await tick();
+  assert.deepEqual(host.moves, ["first"]);
+});
+
+test("Damaged closed-wave evidence blocks work but permits overdue Core teardown", async t => {
+  const { root, ctx, grant, member, wave, slot } = integrationFixture(t, true);
+  const state = scratch(t);
+  const registry = path.join(state, "registry.json");
+  const source = "export default globalThis[" + JSON.stringify(root) + "];";
+  const pin = hash(source);
+  tickPipeline(root, grant);
+  grant.host_sha256 = pin;
+  save(path.join(root, "grant.json"), grant);
+  fs.writeFileSync(path.join(root, "runner-host.mjs"), source, { mode: 0o600 });
+  const digest = grantDigest(grant);
+  let empty = false;
+  let observations = 0;
+  const host = { vault: root, project: grant.project, adapter: "herdr", grant: digest, hc: process.execPath,
+    policy_required: false, pipelines: [grant.pipeline_sha256], tickContainment: "core",
+    verifyContainment: (handle, owner) => validCore(handle, owner.launch_id), treeEmpty: () => empty,
+    observe() { observations++; throw Error("history must block admission"); } };
+  globalThis[root] = host;
+  t.after(() => { delete globalThis[root]; });
+  wave.closeout.policy = wavePolicy(root, wave, { ...host, host_sha256: pin }, true).handover;
+  writeCheckpoint(root, wave);
+  await publish(ctx, wave, member, slot);
+  await reconcileMember(ctx, wave, member, slot, "merge-ready");
+  assert.equal(await closeWave(ctx, wave), true);
+  assert.equal(tickPosition(root, grant, 2).wave, 2);
+  save(registry, [{ root, project: grant.project, vault: root, host_sha256: pin, grant_sha256: digest,
+    status: "idle", restarts: [] }]);
+  save(path.join(state, "portfolio.json"), { schema_version: 1, registry, max_drivers: 2 });
+  const next = { ...repository(root, "second"), scope_paths: ["second"] };
+  const active = { ...wave, wave_id: "demo-wave-2", wave_ordinal: 2, members: [next], closeout: {} };
+  active.closeout.policy = wavePolicy(root, active, { ...host, host_sha256: pin }, true).handover;
+  writeCheckpoint(root, active);
+  const here = machine();
+  const running = intent(newSlot(active, next), "phase1-propose", 1, 100, here, false, Date.now() - 20000, "core");
+  mkdir(path.join(root, next.change_id));
+  const directory = launchDir(root, running);
+  mkdir(directory);
+  writeCheckpoint(root, running);
+  const ledger = path.join(state, "driver-reservations.json");
+  save(ledger, { schema_version: 1, reservations: [{ change_id: next.change_id, repository: next.repository,
+    scope_paths: next.scope_paths, launch_id: running.launch_id, previous_launch_id: null,
+    project: grant.project, wave_id: active.wave_id, grant_id: grant.grant_id }] });
+  const owner = { ...here, pid: spawnSync(process.execPath, ["-e", ""]).pid,
+    launch_id: running.launch_id, start_token: hash("exited") };
+  claimLaunch(directory, owner);
+  save(path.join(directory, "containment.json"), { kind: "core", terminal: "t81", server: "demo",
+    space: "s1", attempt: running.launch_id });
+  fs.writeFileSync(path.join(directory, "kill"), 'require("fs").writeFileSync("requested",process.argv[2])');
+  fs.appendFileSync(path.join(root, wave.wave_id + ".relay.json"), "corrupt");
+  await assert.rejects(verifiedHost(root, pin));
+  const tick = () => runTick(root, pin, state);
+  assert.equal((await tick()).status, "held");
+  assert.equal(fs.readFileSync(path.join(directory, "requested"), "utf8"), "t81");
+  assert.equal(record(path.join(directory, "teardown.json")).launch_id, running.launch_id);
+  assert.equal(record(ledger).reservations.length, 1);
+  empty = true;
+  save(path.join(directory, "result.json"), { ...owner, code: 125, stopped: true, result: null,
+    head: running.head, wave_id: running.wave_id, change_id: next.change_id, planCommit: null, planDigest: null,
+    operation: running.tick.operation });
+  assert.equal((await tick()).status, "held");
+  const exited = readCheckpoint(root, "slot", next.change_id);
+  assert.equal(exited.state, "exited");
+  assert.equal(exited.tick.hold, null);
+  assert.equal(exited.attempts, 1);
+  assert.deepEqual(record(ledger).reservations, []);
+  assert.equal(observations, 0);
+  assert.throws(() => tickPosition(root, grant, 2));
 });

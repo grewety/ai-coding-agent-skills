@@ -1347,6 +1347,9 @@ export function testRunnerPipeline() {
       const module = "export default { ..." + JSON.stringify({ ...host, grant: undefined, policy_required: false }) + ", observe: request => ({ ..." +
         JSON.stringify(live({})) + ", ...request, observed_at: Date.now() }) }";
       await writeFile(path.join(directory, "runner-host.mjs"), module, { mode: 0o600 });
+      for (const field of ["closeout_public_key", "recovery_public_key"]) {
+        selected[field] = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64");
+      }
       selected.host_sha256 = digest(module);
       selected.pipeline_sha256 = digest(JSON.stringify(pipeline));
       host.grant = (await load("wave-train-lifecycle")).grantDigest(selected);

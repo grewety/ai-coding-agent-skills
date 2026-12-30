@@ -16,7 +16,7 @@ import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 import { boundedTurn, execute, internalEnvironment, withProgress, processStartMs, uuidPattern } from "./agent-adapters.mjs";
-import { hostBytes, loadGrant, observe, put, verifiedHost, wavePolicy } from "./wave-train-runner.mjs";
+import { hostBytes, loadTickGrant, observe, put, verifiedHost, wavePolicy } from "./wave-train-runner.mjs";
 import { checkPipeline, configuration, globalRoot } from "./pipeline-resolve.mjs";
 import { watchIssue, watchPull } from "./pr-watch-snapshot.mjs";
 
@@ -91,7 +91,7 @@ async function transaction(file, create, action) {
 function controls(row, reconciliation = false) {
   const { root, project, vault, bus } = row;
   need(privateRecordsRoot(root) === root && canonical(vault) && (!bus || canonical(bus)), "Root drift");
-  const grant = loadGrant(root);
+  const grant = loadTickGrant(root);
   need(grant.project === project && grantDigest(grant) === row.grant_sha256, "Approval mismatch");
   hostBytes(root, row.host_sha256, grant);
   verifyTimeAndPause(root, grant, row.grant_sha256, Date.now);

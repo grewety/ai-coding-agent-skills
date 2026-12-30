@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import childProcess, { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -403,6 +404,9 @@ async function exhaustedSlot(t, setup, recovery) {
   fs.writeFileSync(path.join(directory, "runner-host.mjs"), source, { mode: 0o600 });
   const input = path.join(directory, "pipeline.json");
   const grant = { ...selected, host_sha256: digest(source), pipeline_sha256: digest(fs.readFileSync(input)) };
+  for (const field of ["closeout_public_key", "recovery_public_key"]) {
+    grant[field] = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64");
+  }
   save(path.join(directory, "grant.json"), grant);
   let observations = 0;
   Object.assign(site, { grant: grantDigest(grant), host_sha256: grant.host_sha256, observe(request) {
