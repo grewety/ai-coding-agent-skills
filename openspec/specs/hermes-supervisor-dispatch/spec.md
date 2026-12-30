@@ -13,7 +13,7 @@ Ensure a Hermes director checks the identity of the Supervisor receiving a priva
 
 ### Requirement: Resolve the selected private binding
 
-Trusted code SHALL use the verified canonical vault root and explicit project key together. `readBindings()` SHALL preserve repository validation, its product array and `projects:` as the sole frontmatter key in `_meta/local.md`, accepting a safe optional `hermes_profile` per product in both formats. Only the Markdown section `## Async Decision Gate & Orchestrator` SHALL supply the optional `- wiki: <profile>` override.
+Trusted code SHALL pair the verified canonical vault root with the explicit project key. `readBindings()` SHALL validate repositories, return only the product array and accept a safe optional `hermes_profile` per product in both formats. `_meta/local.md` SHALL require `projects:` and permit only validated `roles:`, `downstream_wikis:` and `hub_wiki:` as extra keys. Only the body section `## Async Decision Gate & Orchestrator` SHALL supply the optional `- wiki: <profile>` override.
 
 #### Scenario: Private wiki override coexists with product bindings
 
