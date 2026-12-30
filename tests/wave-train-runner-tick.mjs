@@ -1,3 +1,4 @@
+import { withWindowsAclTransportForTests } from "../skills/delivery-operations/release-train-supervisor/scripts/record-io.mjs";
 import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -479,31 +480,29 @@ test("private lock ACL failure is contention only when the observed node disappe
       if (action !== "unchanged") fs.unlinkSync(target);
       if (action === "replaced") fs.renameSync(replacement, target);
     };
-    let probe;
+    const check = async () => {
+      if (action === "unchanged") await assert.rejects(acquireTick(root), /Unsafe claimant key permissions/);
+      else assert.equal(await acquireTick(root), null);
+    };
     if (process.platform === "win32") {
-      const execute = childProcess.execFileSync;
-      probe = t.mock.method(childProcess, "execFileSync", (exe, args, options) => {
-        if (options?.env?.SUPERVISOR_PRIVATE_LEAF !== target) return execute(exe, args, options);
+      await withWindowsAclTransportForTests((directory, file, verify) => {
+        if (file !== target) return verify(directory, file);
         turnover();
-        throw new Error("ACL probe failed");
-      });
-      syncBuiltinESMExports();
+        return false;
+      }, check);
     } else {
-      // Trigger the equivalent owner-only rejection using the captured leaf mode.
       fs.chmodSync(target, 0o644);
       const nativePath = fs.realpathSync.native;
-      probe = t.mock.method(fs.realpathSync, "native", file => {
+      const probe = t.mock.method(fs.realpathSync, "native", file => {
         const resolved = nativePath(file);
         if (file === target) turnover();
         return resolved;
       });
-    }
-    try {
-      if (action === "unchanged") await assert.rejects(acquireTick(root), /Unsafe claimant key permissions/);
-      else assert.equal(await acquireTick(root), null);
-    } finally {
-      probe.mock.restore();
-      if (process.platform === "win32") syncBuiltinESMExports();
+      try {
+        await check();
+      } finally {
+        probe.mock.restore();
+      }
     }
     if (action === "unchanged" && process.platform !== "win32") fs.chmodSync(target, 0o600);
     assert.deepEqual(record(target), action === "removed" ? null :

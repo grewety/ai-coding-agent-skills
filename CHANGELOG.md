@@ -4,6 +4,8 @@
 
 ### Features
 
+- Reuse a Windows PowerShell process for private record checks in `release-train-supervisor` 1.35.0, `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.45.0 (`delivery-operations` 1.62.0). Each probe verifies current permissions and reparse points (#1252).
+
 - Reconcile reviewed PRs and signed wave closeout with pinned JSON hosts through `tick --once` in `release-train-supervisor` 1.34.0 (`delivery-operations` 1.61.0). Drain or explicitly abandon legacy work before switching timers (#1244).
 - Inspect read-only Supervisor context by project, stage and change with `wiki.mjs context` in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.44.0 (`delivery-operations` 1.60.0) (#1245).
 

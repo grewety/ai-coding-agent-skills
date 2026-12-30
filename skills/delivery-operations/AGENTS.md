@@ -49,4 +49,4 @@ Supervisor and wiki are independent in `delivery-operations`. The adopter contro
 
 ## Package checks
 
-Keep support files package-relative, runtime observations private per change and both `record-io.mjs` copies byte-identical. Preserve isolated wiki module imports and filesystem ownership when moving pure helpers. Verify exact inventories, mocked terminals and schedulers and temporary vault scenarios. Exclude live vaults and installed profiles.
+Keep support files package-relative, observations private per change and `record-io.mjs` copies byte-identical. Recheck live NT ACLs on every probe. Preserve isolated wiki imports and file ownership when moving helpers. Verify inventories, mocked terminals and schedulers and temporary vault scenarios. Exclude live vaults and installed profiles.

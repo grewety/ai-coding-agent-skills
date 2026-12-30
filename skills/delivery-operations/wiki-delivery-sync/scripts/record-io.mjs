@@ -1,5 +1,7 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
+import { execFileSync, spawn } from "node:child_process";
 import {
   closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync,
   readSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeSync,
@@ -60,45 +62,218 @@ function directoryIdentity(directory) {
   }
 }
 
+// Keep the record policy separate from the reviewer's access-mask policy.
+// A second runspace watches the original parent handle even if an ACL read
+// stalls or Node exits before the worker can drain the pipe.
 const windowsAcl = String.raw`
 $ErrorActionPreference = 'Stop'
-$directory = [IO.DirectoryInfo]::new($env:SUPERVISOR_PRIVATE_DIRECTORY)
-for ($entry = $directory; $null -ne $entry; $entry = $entry.Parent) {
-  if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected ancestor' }
-}
-$target = $directory
-if ($env:SUPERVISOR_PRIVATE_LEAF) {
-  $target = [IO.FileInfo]::new($env:SUPERVISOR_PRIVATE_LEAF)
-  if ($target.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected file' }
-}
-$acl = $target.GetAccessControl()
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$user = $identity.User.Value
-$owners = @($user, $identity.Owner.Value)
-$allowed = @($user, $identity.Owner.Value, 'S-1-5-18', 'S-1-5-32-544')
-if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $owners) { throw 'Unexpected owner' }
-foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-  if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed) {
-    throw 'Directory permits another principal'
+$parent = [Diagnostics.Process]::GetProcessById(${process.pid})
+$null = $parent.Handle
+$state = [hashtable]::Synchronized(@{ started = $null })
+$watch = [PowerShell]::Create()
+$null = $watch.AddScript({
+  param($parent, $state)
+  try {
+    while (!$parent.WaitForExit(250)) {
+      $clock = $state.started
+      if ($clock -and $clock.ElapsedMilliseconds -gt 20000) { break }
+    }
+  } finally { [Environment]::Exit(1) }
+}).AddArgument($parent).AddArgument($state)
+$null = $watch.BeginInvoke()
+
+function Assert-PrivateRecord($dir, $leaf) {
+  $directory = [IO.DirectoryInfo]::new($dir)
+  for ($entry = $directory; $null -ne $entry; $entry = $entry.Parent) {
+    if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected ancestor' }
+  }
+  $target = $directory
+  if ($leaf) {
+    $target = [IO.FileInfo]::new($leaf)
+    if ($target.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected file' }
+  }
+  $acl = $target.GetAccessControl()
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $user = $identity.User.Value
+  $owners = @($user, $identity.Owner.Value)
+  $allowed = @($user, $identity.Owner.Value, 'S-1-5-18', 'S-1-5-32-544')
+  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $owners) { throw 'Unexpected owner' }
+  foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed) {
+      throw 'Directory permits another principal'
+    }
   }
 }
+
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
+while ($null -ne ($line = [Console]::ReadLine())) {
+  $state.started = [Diagnostics.Stopwatch]::StartNew()
+  $fields = $line.Split(' ')
+  if ($fields.Count -notin @(2, 3) -or $fields[0] -notmatch '^[a-f0-9-]{36}$') { exit 1 }
+  $dir = $utf8.GetString([Convert]::FromBase64String($fields[1]))
+  $leaf = $null
+  if ($fields.Count -eq 3) {
+    $leaf = $utf8.GetString([Convert]::FromBase64String($fields[2]))
+    if (!$leaf) { exit 1 }
+  }
+  $result = 'deny'
+  try {
+    Assert-PrivateRecord $dir $leaf
+    $result = 'allow'
+  } catch { $result = 'deny' }
+  [Console]::WriteLine($fields[0] + ' ' + $result)
+  [Console]::Out.Flush()
+  $state.started = $null
+}
+[Environment]::Exit(0)
 `;
 
-function verifyWindowsAcl(directory, file = "") {
-  const system = process.env.SystemRoot;
-  need(system && path.isAbsolute(system), "Windows system directory is unavailable");
-  const powershell = path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const modulePath = path.join(system, "System32", "WindowsPowerShell", "v1.0", "Modules");
-  try {
-    execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", windowsAcl], {
-      env: { ...process.env, PSModulePath: modulePath, SUPERVISOR_PRIVATE_DIRECTORY: directory,
-        SUPERVISOR_PRIVATE_LEAF: file },
-      timeout: 15000, stdio: "ignore", windowsHide: true,
+const startupMs = 20_000;
+const requestMs = 10_000;
+const shutdownMs = 500;
+
+// The parent blocks on a separate word per call. A late reply cannot change
+// a timed-out decision, even if the worker has not finished shutting down.
+function settle(status, value) {
+  Atomics.compareExchange(status, 0, 0, value);
+  Atomics.notify(status, 0);
+}
+
+function serveWindowsAcl(system, port = parentPort, launch = spawn) {
+  const home = path.win32.join(system, "System32", "WindowsPowerShell", "v1.0");
+  const child = launch(path.win32.join(home, "powershell.exe"),
+    ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", windowsAcl], {
+      env: { SystemRoot: system, WINDIR: system, PSModulePath: path.win32.join(home, "Modules") },
+      windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
     });
-    return true;
-  } catch {
-    return false;
+  let pending;
+  let stopped = false;
+  let killTimer;
+  let output = "";
+  function complete(value) {
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    settle(pending.status, value);
+    pending = undefined;
   }
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    complete(-2);
+    killTimer = setTimeout(() => child.kill(), shutdownMs);
+    child.stdin.end();
+    port.close();
+  }
+  child.once("close", () => {
+    stop();
+    clearTimeout(killTimer);
+  });
+  child.on("error", stop);
+  child.stdin.on("error", stop);
+  child.stdout.on("error", stop);
+  child.stdout.once("end", stop);
+  port.once("close", stop);
+  port.on("messageerror", stop);
+  child.stdout.on("data", bytes => {
+    if (!pending || output.length + bytes.length > 64) return stop();
+    output += bytes.toString("latin1");
+    if (!output.includes("\n")) return;
+    const match = /^([a-f0-9-]+) (allow|deny)\r?\n$/.exec(output);
+    if (!match || match[1] !== pending.id) return stop();
+    output = "";
+    complete(match[2] === "allow" ? 1 : -1);
+  });
+  port.on("message", ({ status, directory, file, timeout }) => {
+    if (!status || stopped || pending) {
+      if (status) settle(status, -2);
+      return stop();
+    }
+    const id = randomUUID();
+    pending = { id, status, timer: setTimeout(stop, timeout) };
+    const fields = file ? [directory, file] : [directory];
+    const encoded = fields.map(value => Buffer.from(value, "utf8").toString("base64"));
+    child.stdin.write([id, ...encoded].join(" ") + "\n");
+  });
+}
+
+function systemPath(system) {
+  return validPath(system) && path.win32.isAbsolute(system);
+}
+
+if (process.platform === "win32" && !isMainThread && systemPath(workerData?.windowsAclSystem)) {
+  serveWindowsAcl(workerData.windowsAclSystem);
+}
+
+function startReader(system) {
+  need(process.platform === "win32", "Windows ACL unavailable");
+  return new Worker(new URL(import.meta.url), { workerData: { windowsAclSystem: system }, execArgv: [] });
+}
+
+function createReader(start = startReader, wait = Atomics.wait) {
+  let active;
+  function retire(reader) {
+    if (!reader || active !== reader) return;
+    active = undefined;
+    const timer = setTimeout(() => reader.worker.terminate(), 2 * shutdownMs);
+    timer.unref();
+    reader.worker.once("exit", () => clearTimeout(timer));
+    try {
+      reader.worker.postMessage({ stop: true });
+    } catch {
+      reader.worker.terminate();
+    }
+  }
+  return (directory, file = "", system = process.env.SystemRoot) => {
+    if (!systemPath(system) || (active && active.system !== system)) {
+      retire(active);
+      return false;
+    }
+    try {
+      if (!active) {
+        const worker = start(system);
+        const reader = { worker, system, warmed: false };
+        active = reader;
+        worker.on("error", () => retire(reader));
+        worker.on("exit", () => { if (active === reader) active = undefined; });
+        worker.unref();
+      }
+      const status = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+      const timeout = active.warmed ? requestMs : startupMs;
+      active.worker.postMessage({ status, directory, file, timeout });
+      if (wait(status, 0, 0, timeout) === "timed-out") {
+        settle(status, -2);
+        retire(active);
+        return false;
+      }
+      const value = Atomics.load(status, 0);
+      if (value === 1 || value === -1) active.warmed = true;
+      else retire(active);
+      return value === 1;
+    } catch {
+      retire(active);
+      return false;
+    }
+  };
+}
+
+const readAcl = createReader();
+const testScope = new AsyncLocalStorage();
+export async function withWindowsAclTransportForTests(transport, run) {
+  need(!testScope.getStore() && typeof transport === "function", "Invalid or overlapping test transport");
+  const scope = { transport };
+  return testScope.run(scope, async () => {
+    try {
+      return await run({ createReader, serveWindowsAcl, verifyWindowsAcl });
+    } finally {
+      // Even work scheduled inside the callback loses the override on return.
+      scope.transport = undefined;
+    }
+  });
+}
+
+function verifyWindowsAcl(directory, file = "") {
+  const transport = testScope.getStore()?.transport;
+  return transport ? transport(directory, file, readAcl) : readAcl(directory, file);
 }
 
 export function verifyPrivateDirectory(directory, verifyWindows = verifyWindowsAcl) {
