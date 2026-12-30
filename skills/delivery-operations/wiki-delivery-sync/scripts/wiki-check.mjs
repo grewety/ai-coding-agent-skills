@@ -137,6 +137,16 @@ function claimProjects(root) {
   return [...names];
 }
 
+export function renderDoctor(result) {
+  for (const check of result.checks) {
+    console.log(`[${check.status.toUpperCase()}] ${check.name}: ${check.message}`);
+  }
+  for (const entry of result.baseline.differences) {
+    if (entry.packageChange === "unchanged" && entry.vaultState === "baseline") continue;
+    console.log(`  ${entry.path} (${entry.ownership}): package ${entry.packageChange}, vault ${entry.vaultState}, installed comparison ${entry.installedComparison}`);
+  }
+}
+
 export function doctor(root, options = {}) {
   const platform = options.platform ?? process.platform;
   const checks = [];
@@ -199,10 +209,18 @@ export function doctor(root, options = {}) {
     const file = projectFile(root, name, "PROJECT.md");
     return existsSync(file) && projectRepository(parseFrontmatter(readText(file)).data, name);
   });
+  let diagnostic;
+  if (local) {
+    try { diagnostic = diagnoseBindings(local); }
+    catch {
+      invalidProject = "local";
+      checks.push({ name: "local", status: "fail", message: "Invalid private configuration" });
+    }
+  }
   if (!local) {
     checks.push({ name: "local", status: "warn", message: "_meta/local.md not present (machine-local bindings optional)" });
-  } else {
-    const { bindings, invalidProjects } = diagnoseBindings(local);
+  } else if (diagnostic) {
+    const { bindings, invalidProjects } = diagnostic;
     invalidProject = invalidProjects[0];
     for (const project of invalidProjects) {
       checks.push({ name: `local:${project}:repo`, status: "fail",

@@ -12,9 +12,40 @@ avoid attributing a shared override to multiple projects.
 
 For an adopted project, declare a higher minimum on one line in root AGENTS.md, for example `<!-- openspec-minimum: 2.5.0 -->`. Verify PATH with `openspec version --json`. The first npm or standalone executable must satisfy both the pin and 2.4.2. Use `env-probe --online` only for authorized registry lookup. Rerun doctor and wave-plan --readiness-lint after operator remediation.
 
+## Private role settings
+
+Upgrade **all readers** to 1.43.0 or later before adding optional top-level sections. Older readers reject them. Keep `projects:` in either supported format. In the primary vault, ensure `_meta/local.md` is ignored, untracked and owner-private (0600 on POSIX, private file and directory ACLs on Windows). Keep credentials out of the note. Add only the sections you use, with two-space indentation and plain scalars.
+
+```yaml
+roles:
+  supervisor:
+    agent: codex
+    model: example-model
+    effort: high
+    zero_touch: false
+  driver:
+    agent: claude
+    effort: medium
+  reviewer:
+    second_opinion:
+      client: claude
+      model: example-review
+downstream_wikis:
+  - sample-docs
+hub_wiki: sample-hub
+```
+
+Use `node scripts/wiki.mjs local-config show` to inspect settings without printing bindings or prose. Run `node scripts/wiki.mjs local-config set roles.driver.model example-model` to update one field atomically. Check doctor and env-probe. Remove optional sections before reverting to older readers.
+
+Driver, planning and mechanical presets accept agent, model and effort. Reviewer second_opinion accepts client, model and effort. Only supervisor also accepts profile and boolean zero_touch. Use 1–128 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit. Avoid double dots and YAML literals. Choose an effort supported by the client from minimal, low, medium, high, xhigh or max. Wiki hints use unique project-style identifiers. They never trigger propagation.
+
+For authorized rotation, `--model` and `--effort` override individual fields for agy, claude or codex. Changing `--agent` drops stored client fields including profile. A missing agent means agy. Aliases claude-code and grok-build retain the same client. Grok and Hermes reject model and effort flags. Hermes uses a verified profile with `-p`. Switching to Hermes requires explicit `--profile`. Rotation preferences cannot replace product or wiki dispatch bindings.
+
+Explicit `--zero-touch` takes precedence over the stored boolean, then the legacy default true. False narrows the launch even across agent changes. True grants no authority. Only the Supervisor section affects rotation.
+
 ## Hermes supervision
 
-Keep the ignored, untracked `_meta/local.md` private. Upgrade all readers before adding the optional `hermes_profile: widget-lead` field to one product under `projects:` (or its canonical JSON equivalent). Older readers reject unknown fields. Keep `projects:` as the sole frontmatter key. For the repository-free wiki, optionally add one exact line `- wiki: vault-lead` under `## Async Decision Gate & Orchestrator` in the Markdown body. Use only lowercase letters, digits, hyphens and underscores, starting with a letter or digit, up to 64 characters. Never select `default`. Use a valid override when the repository basename cannot form a safe profile name.
+Keep the ignored, untracked `_meta/local.md` private. Upgrade all readers before adding the optional `hermes_profile: widget-lead` field to one product under `projects:` (or its canonical JSON equivalent). Older readers reject unknown fields. For the repository-free wiki, optionally add one exact line `- wiki: vault-lead` under `## Async Decision Gate & Orchestrator` in the Markdown body. Use only lowercase letters, digits, hyphens and underscores, starting with a letter or digit, up to 64 characters. Never select `default`. Use a valid override when the repository basename cannot form a safe profile name.
 
 After separate provisioning and live qualification, check `hermes profile describe <profile>` privately. Use a single operator-authored description, either alone or in exactly one `Description:` field among metadata, with literal spaces between fields and the exact native canonical vault path (including any spaces). Substitute the private values in these patterns.
 
@@ -116,7 +147,7 @@ the resolved store. Persist the reviewed values through vault `project-add`.
 
 1. Preview and confirm `init` and `project-add` using the [bootstrap runbook](bootstrap-and-migration.md). Those commands own tracked scaffold files and the vault's validated `projects:` bindings. Handle reciprocal repository onboarding under its separate authorization.
 2. Run `node scripts/wiki.mjs env-probe --root <vault> --json` or `delivery-wiki env-probe --root <vault> --json`. Use the observed host inventory and vault checks as evidence. Retain the output in the private operator conversation because it contains local paths.
-3. Use the [vault note template](../templates/vault-local.md) to draft a body for `_meta/local.md`. Copy the existing frontmatter verbatim. It accepts a single canonical `projects: [...]` JSON line or the strict block YAML format shown in the template. When `project-add` changes the bindings, it normalizes the frontmatter to canonical JSON and preserves the body. Leave an existing binding alone during a body edit.
+3. Use the [vault note template](../templates/vault-local.md) to draft a body for `_meta/local.md`. Copy the existing frontmatter verbatim. It accepts a single canonical `projects: [...]` JSON line or the strict block YAML format shown in the template. When `project-add` changes the bindings, it normalizes only the projects section to canonical JSON and preserves optional sections and the body. Leave an existing binding alone during a body edit.
 4. Propose routing for implementation, review and supervision using only CLIs marked `found`. Record missing tools and unknown versions as pending. An installed CLI gives no evidence of model access, authenticated service, reachability or qualification. Ask the operator to refine role, model, directory and optional workspace preferences. Show a private diff and get explicit approval for the final content before writing.
 5. Immediately before applying, check `git -C <vault> check-ignore --quiet -- _meta/local.md` and confirm `git -C <vault> ls-files --stage -- _meta/local.md` succeeds with empty output. Confirm the note and its ancestors are free of links, the note is a regular file, and its content matches the approved diff's input. Stop and refresh the preview on any discrepancy. Write the approved body while preserving the frontmatter bytes. Keep credential values in the host's credential store.
 6. Read back the note and run `doctor --root <vault>`, `node scripts/wiki-check.mjs --root <vault> --strict` and `reconcile --root <vault>` offline. Present the final Configuration Overview Report with `env-probe --root <vault> --report`, including pending actions. Keep the report out of tracked files.

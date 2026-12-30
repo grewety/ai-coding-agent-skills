@@ -7,7 +7,7 @@ change: local-structured-role-config-and-rotation-01mb33xhr64wmfesc5w6fbrwr1
 
 ## 1. Private role configuration and rotation
 
-- [ ] 1.1 Under separate execution authority, deliver the delivery-wiki and hermes-supervisor-dispatch deltas within the Goal Contract. Demonstrate legacy compatibility, lossless private edits, redacted diagnostics and exact launch behavior with isolated positive and negative fixtures. Verify portable upgrades, synchronize source versions and operator guidance across all companions, and pass the contract gates and size checks.
+- [x] 1.1 Under separate execution authority, deliver the delivery-wiki and hermes-supervisor-dispatch deltas within the Goal Contract. Demonstrate legacy compatibility, lossless private edits, redacted diagnostics and exact launch behavior with isolated positive and negative fixtures. Verify portable upgrades, synchronize source versions and operator guidance across all companions, and pass the contract gates and size checks.
 
 Acceptance evidence for 1.1 includes the following work.
 

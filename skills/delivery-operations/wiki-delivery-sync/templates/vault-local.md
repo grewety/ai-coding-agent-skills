@@ -29,7 +29,7 @@ Only a wiki Supervisor may opt into `<hindsight-origin>/mcp/` with `X-Bank-Id: w
 ## Role-Based Agent & Model Routing
 
 - Implementation, review and supervision routes are pending operator selection.
-- Record approved client and model identifiers after checking their availability.
+- Upgrade all readers before adding optional `roles:`, `downstream_wikis:` or `hub_wiki:` alongside `projects:`. Keep existing bindings intact. Use `node scripts/wiki.mjs local-config set roles.supervisor.model example-model` with an approved identifier after checking availability. Markdown prose does not select a model.
 
 ## Workspace & Worktree Policy
 

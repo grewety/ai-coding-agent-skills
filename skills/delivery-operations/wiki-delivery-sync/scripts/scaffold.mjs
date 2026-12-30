@@ -1,3 +1,4 @@
+import { replaceProjects } from "./local-config.mjs";
 import { installRuntime, mergeRecordsRoot } from "./wiki-runtime.mjs";
 import { readBytes } from "./record-io.mjs";
 import { createHash } from "node:crypto";
@@ -20,7 +21,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.42.4";
+const skillVersion = "1.43.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -275,7 +276,7 @@ function assertDirectory(directory, expected) {
 
 // Each generation owns its descriptor. An owner releases it by recording
 // completion on that descriptor, so release never mutates a successor's name.
-function acquireScaffoldLock(root) {
+export function acquireScaffoldLock(root) {
   if (nodeInfo(safeTarget(root, ".wiki-scaffold.lock"))) throw new Error("Reconcile the legacy scaffold lock before continuing");
   const state = git(root, ["rev-parse", "--absolute-git-dir"]);
   if (state.status !== 0) throw new Error("Unable to locate scaffold lock directory");
@@ -843,7 +844,7 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   mergeTarget({ repository, ...topology });
   const files = registrationFiles(project, repository, options.openspecStore, topology);
   files["_meta/local.md"] = existing && previous === JSON.stringify(selected) ? Buffer.from(localContents) :
-    Buffer.from(localContents.replace(/^---\r?\n[\s\S]*?\r?\n---/, () => `---\nprojects: ${JSON.stringify(declarations)}\n---`));
+    Buffer.from(replaceProjects(localContents, declarations));
   if (existing) {
     for (const name of ["PROJECT.md", "TRAIN.md"]) {
       const relative = `${base}/${name}`;

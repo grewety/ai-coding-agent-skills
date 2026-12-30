@@ -8,7 +8,7 @@ import {
   moveFile, parseFrontmatter, projectNames, readText, safeVaultPath, sha256Hex, todayUtc, ulidPattern,
   upsertField, validCalendarDate, validChangeId,
 } from "./lib.mjs";
-import { configFields, nodeInfo, parseConfig, projectSettings, readBindings, readConfig, readConfigSource, safeTarget } from "./scaffold-paths.mjs";
+import { configFields, hasLocalHeader, nodeInfo, parseConfig, projectSettings, readBindings, readConfig, readConfigSource, safeTarget } from "./scaffold-paths.mjs";
 import { claimProjectConfigured, checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
 import { briefResult, briefTemplate, prepareTransition } from "./wiki-transition.mjs";
 import { manualKeys, manualEvidence, storeEvidence } from "./wiki-contribution-intake.mjs";
@@ -496,7 +496,7 @@ export function selectWorktreeForBrief(data, matches) {
 }
 
 export function findLocalWorktreeBindings(local, project, allowUnscopedFallback, allRepoProjects = []) {
-  if (/^---\r?\nprojects:(?: |\r?\n)/.test(local)) return [];
+  if (hasLocalHeader(local)) return [];
   const lines = local.replace(/\r\n/g, "\n").split("\n").filter((line) => line.includes("Active Worktree"));
   const scoped = lines.filter((line) => line.includes(`\`${project}\``));
   let selected = scoped;
@@ -517,7 +517,7 @@ export function findLocalWorktreeBindings(local, project, allowUnscopedFallback,
 }
 
 export function findLocalBinding(local, label, project, fallbackMarker, expectedRepository) {
-  if (local.replace(/\r\n/g, "\n").match(/^---\nprojects:(?: |\n)/)) {
+  if (hasLocalHeader(local)) {
     if (label !== "Target Repository") return null;
     const binding = readBindings(local).find((entry) => entry.project_key === project);
     return binding && expectedRepository && binding.repository === expectedRepository ? binding.repository_root : null;

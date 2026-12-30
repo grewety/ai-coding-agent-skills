@@ -1,3 +1,4 @@
+import { rotationClient } from "./local-config.mjs";
 import { appendFileSync, constants, lstatSync, mkdirSync } from "node:fs";
 import { assertContainedPath, parseRecordJson, privateRecordsRoot, readBytes, sameNode, verifyPrivateDirectory,
   withPrivateRecordUpdate } from "./record-io.mjs";
@@ -100,8 +101,7 @@ function coreExecutable(value) {
 
 function coreAgent(value) {
   const executable = coreExecutable(value);
-  const aliases = { "claude-code": "claude", "grok-build": "grok", antigravity: "agy" };
-  const agent = Object.hasOwn(aliases, executable) ? aliases[executable] : executable;
+  const agent = executable === "antigravity" ? "agy" : rotationClient(executable);
   return VERIFIED_YOLO_SUPERVISOR_AGENTS.includes(agent) ? agent : null;
 }
 

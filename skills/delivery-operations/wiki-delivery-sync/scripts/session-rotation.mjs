@@ -6,10 +6,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
-import { assertUnlinkedPath, fileSnapshot, localGitEnv, sameNativePath, projectNames, readText, safeVaultPath, vaultRoot } from "./lib.mjs";
+import { assertUnlinkedPath, fileSnapshot, localGitEnv, sameNativePath, projectNames, safeVaultPath, vaultRoot } from "./lib.mjs";
 import { rotationBounds } from "./wiki-fleet-status.mjs";
-import { localWikiBindings } from "./wiki.mjs";
-import { privateSafe, readBindings } from "./scaffold.mjs";
+import { rotationSettings } from "./local-config.mjs";
 import {
   CORE_COMMAND_TIMEOUT_MS, VERIFIED_YOLO_SUPERVISOR_AGENTS, chooseAdapter, closeCorePredecessors,
   closeStaleSupervisorPanes, coreAttachment, coreLaunchConflict, openCoreSuccessor, orcaScreenText,
@@ -60,7 +59,7 @@ const SUPPORTED_ROTATION_MODES = Object.freeze(["sequential", "parallel"]);
 
 const usage = `Usage:
   node scripts/session-rotation.mjs check [--transcript <path>] [--used-pct <n>] [--threshold-pct <n>] [--soft-bytes <n>] [--hard-bytes <n>] [--json]
-  node scripts/session-rotation.mjs rotate [--mid-wave] [--change-id <id> --phase <phase> --session-id <id> --retro-note Q1=<text> ...] [--project <name|all>] --wave <id> --records-root <dir> [--deadline <iso> --waves-remaining <n>] --max-wall-hours <n> --auto-promote <true|false> [--adapter orca|herdr|herdr-core] [--space <id>] [--hold <text> ...] [--pause-file <path>] [--agent agy|codex|claude|grok|hermes] [--profile <hermes-profile>] [--zero-touch <true|false>] [--close-old-panes <true|false>] [--current-terminal <handle>] [--layout split|tab] [--repo-root <dir>] [--wiki-root <dir>] [--verify-timeout-ms <ms>] [--dry-run] [--json]
+  node scripts/session-rotation.mjs rotate [--mid-wave] [--change-id <id> --phase <phase> --session-id <id> --retro-note Q1=<text> ...] [--project <name|all>] --wave <id> --records-root <dir> [--deadline <iso> --waves-remaining <n>] --max-wall-hours <n> --auto-promote <true|false> [--adapter orca|herdr|herdr-core] [--space <id>] [--hold <text> ...] [--pause-file <path>] [--agent agy|codex|claude|grok|hermes] [--model <id>] [--effort <level>] [--profile <hermes-profile>] [--zero-touch <true|false>] [--close-old-panes <true|false>] [--current-terminal <handle>] [--layout split|tab] [--repo-root <dir>] [--wiki-root <dir>] [--verify-timeout-ms <ms>] [--dry-run] [--json]
 `;
 
 function normalizeOutput(value) {
@@ -264,7 +263,11 @@ export function checkSessionSize(options = {}) {
   };
 }
 
-export function buildAgentLaunchCommand({ agent = "agy", zeroTouch = true, pointer, wikiRoot, profile, core = false }) {
+export function buildAgentLaunchCommand(options) {
+  return launchCommand(rotationSettings(options), options);
+}
+
+function launchCommand({ agent, zeroTouch, model, effort, profile }, { pointer, wikiRoot, core = false }) {
   if (!pointer || typeof pointer !== "string" || !pointer.trim()) {
     throw new Error("A non-empty rotation pointer is required.");
   }
@@ -310,6 +313,13 @@ export function buildAgentLaunchCommand({ agent = "agy", zeroTouch = true, point
       `No live-verified rotation/YOLO launch specification is registered for agent "${agent}" (fail-closed). Verified agents: agy, codex, claude, grok, hermes.`,
     );
   }
+  const flags = [];
+  if (model) flags.push(agent === "codex" ? "-m" : "--model", model);
+  if (effort) {
+    if (agent === "codex") flags.push("-c", 'model_reasoning_effort="' + effort + '"');
+    else flags.push("--effort", effort);
+  }
+  args.splice(1, 0, ...flags);
   for (const token of args) {
     if (FORBIDDEN_FLAGS.has(token)) {
       throw new Error(`Forbidden rotation token "${token}" detected.`);
@@ -340,11 +350,8 @@ function checkCleanGitRepo(dir, label, runner, { checkWorktrees = false } = {}) 
   }
 }
 
-function checkBoundProductRepos(wikiRoot, runner, midWave) {
-  const localFile = safeVaultPath(wikiRoot, "_meta/local.md");
-  if (!existsSync(localFile)) return;
-  privateSafe(wikiRoot);
-  for (const binding of readBindings(readText(localFile))) {
+function checkBoundProductRepos(bindings, runner, midWave) {
+  for (const binding of bindings) {
     if (binding.project_key === "wiki") continue;
     const failure = checkCleanGitRepo(binding.repository_root, binding.project_key, runner, { checkWorktrees: !midWave });
     if (failure) return failure;
@@ -360,10 +367,11 @@ export function executeRotation(options = {}, runner = defaultRunner) {
   if (options.space !== undefined && (adapter !== "herdr-core" || !validCoreLabel(options.space))) {
     throw new Error("--space requires herdr-core and a valid space ID.");
   }
-  const agent = options.agent ?? "agy";
-  const zeroTouch = options.zeroTouch !== false;
   const closeOldPanes = options.closeOldPanes !== false;
   const wikiRoot = path.resolve(options.wikiRoot ?? vaultRoot());
+  const standalone = options.skipCleanCheck && runner !== defaultRunner;
+  const settings = rotationSettings({ ...options, wikiRoot }, standalone);
+  const { agent, zeroTouch } = settings;
   const project = options.project ?? "all";
   const wave = options.wave;
   const { maxWallHours, autoPromote } = options;
@@ -423,13 +431,12 @@ export function executeRotation(options = {}, runner = defaultRunner) {
     };
   }
 
-  if (!options.skipCleanCheck || runner === defaultRunner) {
+  if (!standalone) {
     const wikiFailure = checkCleanGitRepo(wikiRoot, "wiki", runner);
     if (wikiFailure) return rotationFailure(wikiFailure);
     if (options.repoRoot) {
       if (options.midWave) {
-        const bindings = readBindings(localWikiBindings(wikiRoot));
-        if (!bindings.some(row => (project === "all" || row.project_key === project) &&
+        if (!settings.bindings.some(row => (project === "all" || row.project_key === project) &&
             row.repository_root && sameNativePath(row.repository_root, path.resolve(options.repoRoot)))) {
           return rotationFailure("Mid-wave repository does not match the selected binding");
         }
@@ -437,7 +444,7 @@ export function executeRotation(options = {}, runner = defaultRunner) {
       const productFailure = checkCleanGitRepo(path.resolve(options.repoRoot), "product", runner, { checkWorktrees: !options.midWave });
       if (productFailure) return rotationFailure(productFailure);
     } else if (project === "all") {
-      const productFailure = checkBoundProductRepos(wikiRoot, runner, options.midWave);
+      const productFailure = checkBoundProductRepos(settings.bindings, runner, options.midWave);
       if (productFailure) return rotationFailure(productFailure);
     }
   }
@@ -531,7 +538,7 @@ export function executeRotation(options = {}, runner = defaultRunner) {
             fileSnapshot(safeVaultPath(wikiRoot, item.source)).digest !== item.sha256;
         })) return rotationFailure("Mid-wave Now evidence changed during rotation preflight");
   }
-  const launch = buildAgentLaunchCommand({ agent, zeroTouch, pointer, wikiRoot, profile: options.profile, core: Boolean(core) });
+  const launch = launchCommand(settings, { pointer, wikiRoot, core: Boolean(core) });
   const name = core && "supervisor-" + createHash("sha256").update(JSON.stringify([wikiRoot, wave])).digest("hex").slice(0, 20);
   const launchArgs = core && ["run", "--bg", "--name", name, "--cwd", wikiRoot, "--no-parent", "--no-notify",
     "--outlive-parent", "--label", "role=supervisor", ...core.labelArgs];
@@ -725,6 +732,7 @@ function main() {
   try {
     parsed = parseArgs({
       args: process.argv.slice(2),
+      tokens: true,
       allowPositionals: true,
       options: {
         transcript: { type: "string" },
@@ -748,6 +756,8 @@ function main() {
         "pause-file": { type: "string" },
         adapter: { type: "string" },
         space: { type: "string" },
+        model: { type: "string" },
+        effort: { type: "string" },
         agent: { type: "string" },
         profile: { type: "string" },
         "zero-touch": { type: "string" },
@@ -792,10 +802,18 @@ function main() {
       return;
     }
     if (subcommand === "rotate") {
+      const seen = new Set();
+      for (const { kind, name } of parsed.tokens) {
+        if (kind !== "option" || !["agent", "model", "effort", "profile", "zero-touch"].includes(name)) continue;
+        if (seen.has(name)) throw new Error("Repeated rotation option --" + name);
+        seen.add(name);
+      }
       for (const key of ["zero-touch", "close-old-panes"]) {
         if (values[key] !== undefined && !["true", "false"].includes(values[key])) throw new Error("Invalid --" + key);
       }
-      const zeroTouch = values["zero-touch"] === undefined ? true : values["zero-touch"] !== "false";
+      const { model, effort } = values;
+      const mode = values["zero-touch"];
+      const zeroTouch = mode === undefined ? undefined : mode === "true";
       const closeOldPanes = values["close-old-panes"] === undefined ? true : values["close-old-panes"] !== "false";
       const result = executeRotation({
         project: values.project,
@@ -814,6 +832,8 @@ function main() {
         pauseFile: values["pause-file"],
         adapter: values.adapter,
         space: values.space,
+        model,
+        effort,
         agent: values.agent,
         profile: values.profile,
         zeroTouch,

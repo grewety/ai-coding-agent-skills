@@ -739,7 +739,7 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   await write(vault, "projects/app/PROJECT.md", "---\nproject_key: app\nrepository: example/app\n---\n");
   const before = await snapshotFiles(vault);
   const report = probe();
-  assert.equal(report.vault.baselineVersion, "1.42.4");
+  assert.equal(report.vault.baselineVersion, "1.43.0");
   if (process.platform !== "win32") {
     const { doctor } = await loadWiki("wiki-check");
     const base = path.join(root, "insecure-base");
@@ -776,6 +776,17 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   assert.equal(tracked.localConfig.bodyState, "unverified");
   assert.equal(tracked.projects.length, 1);
   gitIn(vault, "rm", "--cached", "-f", "--", privateNote);
+  const { doctor } = await loadWiki("wiki-check");
+  for (const section of ["roles:\n  supervisor:\n    model: ../private-sentinel", "hub_wiki: ../private-sentinel",
+    "downstream_wikis:\n  - private-sentinel/invalid"]) {
+    await write(vault, privateNote, "---\n" + section + "\nprojects: []\n---\n");
+    const result = probe();
+    assert.equal(result.localConfig.frontmatterFormat, "invalid");
+    assert.equal(result.verification.wikiCheckOk, false);
+    const health = doctor(vault, { command, env });
+    assert.ok(health.checks.some(check => check.name === "local" && check.status === "fail"));
+    assert.doesNotMatch(JSON.stringify([result, health]), /private-sentinel/);
+  }
   await write(vault, privateNote, "invalid private binding\n");
   assert.equal(probe().localConfig.bodyState, "unverified");
   await write(vault, privateNote, yaml);

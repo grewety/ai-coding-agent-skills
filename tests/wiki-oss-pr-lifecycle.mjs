@@ -187,12 +187,14 @@ async function cli(t) {
 
 async function runtime(t, version = "1.40.0") {
   const { parseRuntimeOwnership, runtimePreWave, runtimePreRecap, bootstrapPath, runtimePreOssLifecycle,
-    runtimePreFleet, runtimeNames, ownershipPath } = await loadWiki("wiki-runtime");
+    runtimePreFleet, runtimePreLocalConfig, runtimeNames, ownershipPath } = await loadWiki("wiki-runtime");
   const lifecycle = "scripts/wiki-oss-pr-lifecycle.mjs";
   const doctor = "scripts/wiki-skill-doctor.mjs";
   const fleet = "scripts/wiki-fleet-status.mjs";
   assert.deepEqual(runtimePreFleet, [...runtimePreOssLifecycle, lifecycle]);
-  assert.deepEqual(runtimeNames, [...runtimePreFleet, fleet]);
+  const local = "scripts/local-config.mjs";
+  assert.deepEqual(runtimePreLocalConfig, [...runtimePreFleet, fleet]);
+  assert.deepEqual(runtimeNames, [...runtimePreLocalConfig, local]);
   assert.ok(runtimePreOssLifecycle.includes(doctor));
   for (const legacy of [runtimePreWave, runtimePreRecap]) {
     for (const retained of [[doctor], [lifecycle], [doctor, lifecycle]]) {
@@ -211,7 +213,7 @@ async function runtime(t, version = "1.40.0") {
   const baseline = "_meta/baseline/1.json";
   const current = JSON.parse(await read(root, baseline));
   const owned = JSON.parse(await read(root, ownershipPath));
-  const missing = version === "1.40.0" ? [lifecycle, fleet] : [fleet];
+  const missing = version === "1.40.0" ? [lifecycle, fleet, local] : version === "1.41.0" ? [fleet, local] : [local];
   for (const file of missing) delete owned[file];
   await write(root, ownershipPath, JSON.stringify(owned));
   const old = canonicalBaseline(current.manifest.filter(entry => !missing.includes(entry.path)));
@@ -223,13 +225,14 @@ async function runtime(t, version = "1.40.0") {
   assert.equal(result.baseline.recorded.skill_version, version);
   for (const file of missing) assert.ok(result.changes.some(change => change.action === "create" && change.path === file));
   const upgraded = upgradeVault(root, { confirm: true, replaceRuntime: true, previewId: result.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.42.4");
+  assert.equal(upgraded.recorded.skill_version, "1.43.0");
   const next = JSON.parse(await read(root, ownershipPath));
-  for (const file of [doctor, lifecycle, fleet]) assert.equal(next[file], digest(await read(root, file)));
+  for (const file of [doctor, lifecycle, fleet, local]) assert.equal(next[file], digest(await read(root, file)));
   assert.deepEqual(preview().changes, []);
 }
 
 export async function testOssLifecycle(t) {
+  await t.test("pre-local-config runtime upgrade", t => runtime(t, "1.42.4"));
   await t.test("pre-fleet runtime upgrade", t => runtime(t, "1.41.0"));
   const api = await loadWiki("wiki-contribution-intake");
   await t.test("readiness and legacy admission", t => readiness(t, api));

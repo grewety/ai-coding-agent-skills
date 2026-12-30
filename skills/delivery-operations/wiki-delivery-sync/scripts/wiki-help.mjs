@@ -154,6 +154,7 @@ Commands:
   heartbeat   Check for dispatchable work and measure improvement signals offline
   issue-intake  Review GitHub issue approval and optionally create brief skeletons
   portfolio-digest  Render a daily or weekly Portfolio Improvement Ledger
+  local-config Inspect or edit private role settings
   fleet-status Observe local wikis without running vault code
   skill-doctor Grade local skill usage offline without selecting a vault
   doctor      Run local preflight; use --online to check GitHub authentication
@@ -423,6 +424,10 @@ WSL2 DrvFs requires a native Windows writer. Explicit VAULT_STATE permits only
 previews because wave-recap has no --commit option.
 The write flags separately persist the recap and later briefs.`,
 
+  "local-config": `Usage:
+  node scripts/wiki.mjs local-config show [--root <vault>] [--json]
+  node scripts/wiki.mjs local-config set roles.supervisor.effort high [--root <vault>]
+Set one role field in the ignored private note. Upgrade all readers first.`,
   "fleet-status": `Usage:
   node scripts/wiki.mjs fleet-status [--root <dir> ...] [--filter '*-delivery-wiki'] [--max-depth 3] [--vault <dir> ...] [--now <iso>] --json
 Read-only advisory snapshot. Repeat --root or --vault for multiple locations.`,
