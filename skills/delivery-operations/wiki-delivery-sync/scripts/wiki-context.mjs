@@ -9,21 +9,29 @@ import { extractMarkdownSection, readGoalContract, readLaneBriefs, requireChange
 import { claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
 import { incompatibleEffort, privateSettings } from "./local-config.mjs";
 import { boundRepositoryState, diagnoseBindings } from "./scaffold-paths.mjs";
-import { checkoutInventory, primaryCheckoutProblems, readRuntime } from "./wiki-runtime.mjs";
-import { verifyPrivateDirectory } from "./record-io.mjs";
+import { canonicalCheckoutRoot, checkoutInventory, extractHeadings, matchesHeading, primaryCheckoutProblems, readRuntime } from "./wiki-runtime.mjs";
+import { privateRecordsRoot } from "./record-io.mjs";
 
 const dispatch = "runbooks/agent-dispatch-contract.md#agent-dispatch-contract";
 const overrides = "runbooks/supervisor-dispatch.md#local-overrides";
 const rules = "runbooks/pitfalls.md#active-rules";
+const wiki = "wiki-delivery-sync";
+const supervisor = "release-train-supervisor";
+const custody = wiki + "/references/brief-custody.md#";
+const train = supervisor + "/references/wave-train.md#";
+const safeguards = supervisor + "/references/driver-safeguards.md#";
+const playbook = supervisor + "/references/dispatch.md#";
+const closeout = wiki + "/references/closeout.md#verify-the-sources";
 const stages = {
-  boot: [overrides, rules],
-  plan: ["concepts/delivery.md#how-delivery-works", rules],
-  dispatch: [dispatch, overrides, rules],
-  monitor: [dispatch, overrides],
-  review: [dispatch, rules],
-  finish: [dispatch, overrides, rules],
-  closeout: [dispatch, "concepts/delivery.md#how-delivery-works"],
-  rotate: [overrides, dispatch],
+  boot: [overrides, rules, wiki + "/references/runtime-provenance.md#supervisor-context", train + "bootstrap-preflight"],
+  plan: ["concepts/delivery.md#how-delivery-works", rules, custody + "scope-and-evidence", safeguards + "openspec-admission"],
+  dispatch: [dispatch, overrides, rules, safeguards + "dispatch-and-retry", custody + "ownership-and-leases"],
+  monitor: [dispatch, overrides, playbook + "dispatch-and-monitor",
+    supervisor + "/references/cli-efficiency.md#reconcile-startup", supervisor + "/references/handover.md#driver-checkpoint"],
+  review: [dispatch, rules, custody + "review-gates", safeguards + "driver-verification-boundary"],
+  finish: [dispatch, overrides, rules, playbook + "verification-before-integration", train + "serialized-repository-integration"],
+  closeout: [dispatch, "concepts/delivery.md#how-delivery-works", closeout, train + "wave-closeout-gate"],
+  rotate: [overrides, dispatch, train + "rotate-with-fresh-context", train + "retire-old-supervisor-panes"],
 };
 const deferred = new Set(["boot", "closeout", "rotate"]);
 
@@ -69,16 +77,38 @@ function document(root, relative) {
   return text;
 }
 
+// A copied vault runtime has no implicit package roots. Resolve only operator
+// selections or the executing package and its installed sibling.
+function packageDirectory(name, root) {
+  const installed = vaultRoot();
+  const packaged = path.basename(installed) === wiki && installed !== root;
+  const explicit = name === wiki ? process.env.WIKI_SKILL : process.env.SUPERVISOR_SKILL;
+  const directory = explicit ?? (packaged ? path.join(path.dirname(installed), name) : undefined);
+  if (!directory || !path.isAbsolute(directory)) throw new Error("Missing skill directory");
+  const relative = path.relative(root, directory);
+  if (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..") throw new Error("Vault is not a trusted package source");
+  const manifest = document(directory, "SKILL.md");
+  if (parseFrontmatter(manifest).data.name !== name) throw new Error("Wrong skill");
+  return directory;
+}
+
 function reference(root, target, report) {
   report.requiredReferences.add(target);
   const [file, anchor] = target.split("#");
-  try {
-    const text = document(root, file);
-    if (anchor) {
-      const headings = markdownOutsideCode(text).filter(line => /^#{1,6} +/.test(line))
-        .map(line => line.replace(/^#+ +/, "").trim().toLowerCase().replaceAll(" ", "-"));
-      if (!headings.includes(anchor)) throw new Error("Missing heading");
+  const [name, ...parts] = file.split("/");
+  const packaged = name === wiki || name === supervisor;
+  if (packaged) {
+    try {
+      root = packageDirectory(name, root);
+    } catch {
+      report.missingInputs.add(name + "/SKILL.md");
+      report.missingInputs.add(target);
+      return;
     }
+  }
+  try {
+    const text = document(root, packaged ? parts.join("/") : file);
+    if (!matchesHeading(extractHeadings(text, { githubOnly: true }), anchor)) throw new Error("Missing heading");
     return text;
   } catch {
     report.missingInputs.add(target);
@@ -160,21 +190,44 @@ function briefView(item, options, report) {
   return view;
 }
 
+// Never include the raw diagnostics: they can contain paths, branch names,
+// private note text and unrelated worktree identities.
+const reasons = [
+  "origin/HEAD does not resolve", "primary checkout must be on", "stale or orphaned worktree registration",
+  "primary checkout dirty", "primary checkout status unavailable", "checkout unavailable", "checkout has no commits",
+  "worktree inventory unavailable", "worktree unavailable (conflicting change identity)",
+  "worktree unavailable (stale linked worktree registration)", "worktree unavailable (missing or invalid git worktree)",
+  "worktree unavailable (unsafe path)", "worktree unavailable (access denied)", "worktree has no commits",
+  "worktree drift (missing_worktree)", "worktree drift (unborn_head)", "worktree drift (orphan_worktree)",
+  "worktree drift: Active Worktree present", "worktree drift",
+];
+
+function blockers(label, messages) {
+  const codes = new Set();
+  for (const message of messages) {
+    const reason = reasons.find(prefix => message.startsWith(label + " " + prefix));
+    if (reason === "primary checkout must be on") codes.add("wrong primary branch or missing commit");
+    else if (reason === "worktree drift") codes.add("worktree revision mismatch");
+    else if (reason) codes.add(reason);
+  }
+  return { label: "untrusted data", reasons: [...codes].sort() };
+}
+
 function localState(root, readers, report) {
   const inventory = checkoutInventory(root);
-  report.wikiDrift = primaryCheckoutProblems(inventory, "Wiki").length > 0;
+  const problems = primaryCheckoutProblems(inventory, "Wiki");
+  report.wikiDrift = problems.length > 0;
+  report.wikiBlockers = blockers("Wiki", problems);
   const { file, contents } = readers.localWikiNote(root, inventory);
   if (!contents) throw new Error("Missing local settings");
   const { bindings, settings } = diagnoseBindings(contents, root);
   if (!privateSettings(file, contents, settings) || incompatibleEffort(settings.roles)) throw new Error("Unsafe roles");
   report.roles = { ...settings.roles, supervisor: { agent: "agy", zero_touch: true, ...settings.roles?.supervisor } };
-  return bindings;
+  return { bindings, contents };
 }
 
 function observePause(recordsRoot) {
-  if (!recordsRoot || !path.isAbsolute(recordsRoot)) throw new Error("Unknown records root");
-  verifyPrivateDirectory(recordsRoot);
-  const marker = safeVaultPath(recordsRoot, "wave-train.pause");
+  const marker = safeVaultPath(privateRecordsRoot(recordsRoot), "wave-train.pause");
   return Boolean(lstatSync(marker, { throwIfNoEntry: false }));
 }
 
@@ -193,11 +246,12 @@ function observeClaims(root, view, report) {
   return lost;
 }
 
-function projectView(options, readers, report, project, items, binding) {
+function projectView(options, readers, report, project, items, local) {
+  const binding = local.bindings.find(entry => entry.project_key === project);
   const { root, changeId } = options;
   const base = "projects/" + project;
-  const profile = reference(root, base + "/PROJECT.md", report);
-  const train = reference(root, base + "/TRAIN.md", report);
+  const profile = reference(root, base + "/PROJECT.md#project-policy", report);
+  const train = reference(root, base + "/TRAIN.md#train-policy", report);
   const selected = items.filter(item => !changeId || item.data.change_id === changeId);
   const view = { project, briefs: selected.map(item => briefView(item, options, report)),
     holds: { session: "unknown", recorded: selected.filter(({ data }) => /^(?:blocked|held|hold|paused)$/.test(data.status))
@@ -217,6 +271,7 @@ function projectView(options, readers, report, project, items, binding) {
     const claimLost = observeClaims(root, view, report);
     if (!repo && project === "wiki") {
       view.drift = claimLost || report.wikiDrift;
+      view.blockers = report.wikiBlockers;
       return view;
     }
     if (!repo || repo !== binding?.repository ||
@@ -231,32 +286,50 @@ function projectView(options, readers, report, project, items, binding) {
     if (view.paused !== null) {
       for (const { data } of active) runtime[data.change_id] = readRuntime(records, project, data.change_id);
     }
-    const result = readers.reconcileProject(root, "", project, [project], {
+    const result = readers.reconcileProject(root, local.contents, project, local.allRepoProjects, {
       bindings: [binding], checkoutOnly: true, requireWikiPrimary: true, runtime,
       active, shared, scoped: Boolean(changeId),
     });
     view.drift = claimLost || result.drift;
+    view.blockers = blockers(project, result.messages);
     if (result.pending) report.missingInputs.add(project + "/reconcile");
   } catch {
+    view.blockers = blockers(project, [project + " checkout unavailable"]);
     report.missingInputs.add(project + "/binding-or-reconcile");
   }
   return view;
 }
 
 function compileContext(options, readers) {
-  const { root, project, stage, changeId } = options;
+  const { project, stage, changeId } = options;
   const report = { project, stage, changeId, wikiDrift: null, roles: null, projects: [],
     omitted: new Set(), truncated: [], requiredReferences: new Set(), missingInputs: new Set() };
-  for (const target of stages[stage]) reference(root, target, report);
-  let bindings = [];
+  let root;
   try {
-    bindings = localState(root, readers, report);
+    root = canonicalCheckoutRoot(options.root);
+  } catch {
+    return { ...report, complete: false, omitted: [], requiredReferences: [], missingInputs: ["vault root"] };
+  }
+  for (const target of stages[stage]) reference(root, target, report);
+  let local = { bindings: [], contents: "" };
+  try {
+    local = localState(root, readers, report);
   } catch {
     report.missingInputs.add("_meta/local.md");
   }
   let names = [];
   try {
-    names = projectNames(root).filter(name => project === "all" || name === project).sort();
+    const available = projectNames(root).sort();
+    names = available.filter(name => project === "all" || name === project);
+    local.allRepoProjects = available.filter(name => {
+      try {
+        const profile = document(root, "projects/" + name + "/PROJECT.md");
+        return Boolean(projectRepository(parseFrontmatter(profile).data, name));
+      } catch {
+        // An unknown profile must not enable an unscoped single-project fallback.
+        return true;
+      }
+    });
   } catch {
     report.missingInputs.add("projects");
   }
@@ -264,14 +337,15 @@ function compileContext(options, readers) {
   const targets = names.map(name => ({ name, items: inventory(root, name, stage, changeId, report) }));
   if (changeId) {
     const matches = targets.flatMap(({ items }) => items.filter(item => item.data.change_id === changeId));
-    if (matches.length !== 1 || [...report.missingInputs].some(input => input.includes("/briefs/"))) {
-      report.missingInputs.add(matches.length ? "ambiguous change-id" : "missing change-id");
+    const unverifiable = [...report.missingInputs].some(input => input.includes("/briefs/"));
+    if (matches.length !== 1 || unverifiable) {
+      report.missingInputs.add(matches.length > 1 ? "ambiguous change-id" :
+        unverifiable ? "unverifiable change-id scope" : "missing change-id");
       names = [];
     } else names = [matches[0].data.project];
   }
   for (const { name, items } of targets) {
-    if (names.includes(name)) report.projects.push(projectView(options, readers, report, name, items,
-      bindings.find(entry => entry.project_key === name)));
+    if (names.includes(name)) report.projects.push(projectView({ ...options, root }, readers, report, name, items, local));
   }
   report.complete = report.missingInputs.size === 0;
   for (const field of ["omitted", "requiredReferences", "missingInputs"]) report[field] = [...report[field]].sort();

@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { text } from "./wiki-help.mjs";
 import { existsSync, linkSync, renameSync, unlinkSync, lstatSync, mkdirSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { githubIdentity, gitValue, projectNames, projectRepository, safeVaultPath, readText, datePattern, slugPattern, parseFrontmatter, yearMonthPattern, discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
+import { markdownOutsideCode, githubIdentity, gitValue, projectNames, projectRepository, safeVaultPath, readText, datePattern, slugPattern, parseFrontmatter, yearMonthPattern, discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
 const limit = 16 * 1024;
@@ -334,24 +334,38 @@ function isEntrypoint(file) {
   return false;
 }
 
-export function extractHeadings(text) {
-  const headings = new Set();
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  let fenced = false;
-  for (const line of lines) {
-    if (/^(```|~~~)/.test(line.trim())) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
-    const match = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
-    if (!match) continue;
-    const raw = match[1].trim();
+// Keep original inline code for the slug, but reject headings in YAML and code blocks.
+export function headingSections(text) {
+  const lines = text.split("\n");
+  const visible = markdownOutsideCode(text, { stripFrontmatter: true });
+  const used = new Set();
+  const suffixes = new Map();
+  const sections = [];
+  for (const [index, line] of visible.entries()) {
+    if (!/^ {0,3}#{1,6}[ \t]/.test(line)) continue;
+    const [, marks, title] = /^ {0,3}(#{1,6})[ \t]+(.*)/.exec(lines[index]);
+    const raw = title.trimEnd().replace(/[ \t]+#+$/, "").trim();
     const plain = stripInlineMarkdown(raw);
-    headings.add(raw.toLowerCase());
-    headings.add(plain.toLowerCase());
-    headings.add(slugifyHeading(plain));
-    headings.add(githubSlugifyHeading(plain));
+    const base = githubSlugifyHeading(plain);
+    let anchor = base;
+    let suffix = suffixes.get(base) ?? 1;
+    while (used.has(anchor)) anchor = base + "-" + suffix++;
+    suffixes.set(base, suffix);
+    used.add(anchor);
+    sections.push({ index, level: marks.length, raw, plain, anchor });
+  }
+  return sections;
+}
+
+export function extractHeadings(text, { githubOnly = false } = {}) {
+  const headings = new Set();
+  for (const { raw, plain, anchor } of headingSections(text)) {
+    headings.add(anchor);
+    if (!githubOnly) {
+      headings.add(raw.toLowerCase());
+      headings.add(plain.toLowerCase());
+      headings.add(slugifyHeading(plain));
+    }
   }
   return headings;
 }

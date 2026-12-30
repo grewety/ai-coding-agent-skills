@@ -100,12 +100,14 @@ Record recurring local failures, their checks and verified fixes. Keep secrets o
 
 ## Active Rules`),
     "runbooks/adapters/README.md": text("# Optional adapters\n\n[Runbooks](../index.md)"),
-    "projects/wiki/PROJECT.md": text("---\ntype: project\n---\n# Wiki project\n\n[Train](TRAIN.md) · [Vault home](../../index.md)"),
+    "projects/wiki/PROJECT.md": text("---\ntype: project\n---\n# Wiki project\n\n[Train](TRAIN.md) · [Vault home](../../index.md)\n\n## Project policy\n\nVerify repository identity, custody and the applicable contributor instructions before dispatch."),
     "projects/wiki/TRAIN.md": text([
       "# Wiki release train",
       "[Project](PROJECT.md)",
+      "## Train policy",
       resumeLine("wiki"),
       "For a bounded train, explicitly request `/release-train-supervisor wave-train <project>` or `$release-train-supervisor wave-train <project>` for an eligible non-wiki project.",
+      "## Lanes",
       "```dataview\nLIST FROM \"projects/wiki/briefs/now\"\n```",
       "```dataview\nLIST FROM \"projects/wiki/briefs/contributed\"\n```",
       "```dataview\nLIST FROM \"projects/wiki/briefs/shipped\"\n```",

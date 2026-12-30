@@ -2,6 +2,8 @@
 
 [Project](PROJECT.md) · [Activity](../../log.md)
 
+## Train policy
+
 > [!tip] Resume Supervisor
 > Act as Supervisor for projects/sample-widget per AGENTS.md. Reconcile live state, resume monitoring if work is in flight, or present the next Decision Card.
 
