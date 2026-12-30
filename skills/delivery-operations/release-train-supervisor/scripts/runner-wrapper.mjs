@@ -424,11 +424,11 @@ export async function terminate(directory, handle, host, owner, signal) {
   signal?.throwIfAborted();
   if (handle.kind === "core") {
     check(validCore(handle, owner.launch_id));
-    await execute(host.hc, ["kill", handle.terminal], { cwd: directory, timeout: 5000, signal });
+    await execute(host.hc, ["kill", handle.terminal], { cwd: directory, timeout: windows ? 15000 : 5000, signal });
   } else {
     check(windows && handle.kind === "windows" && processIdentity(handle.pid)?.start === handle.start);
     await execute(path.join(process.env.SystemRoot, "System32", "taskkill.exe"),
-      ["/pid", String(handle.pid), "/t", "/f"], { cwd: directory, timeout: 5000, signal });
+      ["/pid", String(handle.pid), "/t", "/f"], { cwd: directory, timeout: 15000, signal });
   }
   // An accepted asynchronous kill is not an exit receipt. Reap checks again.
 }

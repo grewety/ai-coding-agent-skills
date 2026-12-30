@@ -434,8 +434,8 @@ export function inspectDiff(m, slot, directory, recover = false) {
 }
 
 const observerCount = 4;
-const observationMs = 15000;
-const observationBudget = 60000;
+const observationMs = windows ? 45000 : 15000;
+const observationBudget = windows ? 180000 : 60000;
 
 export async function observeSlots(slots, observe, timeout = observationMs) {
   const started = mono();
@@ -858,7 +858,7 @@ async function act(ctx) {
 export async function runTick(root, pin, state, selected) {
   const lease = await acquireTick(root);
   if (!lease) return { status: "busy" };
-  const signal = AbortSignal.timeout(90000);
+  const signal = AbortSignal.timeout(windows ? 180000 : 90000);
   try {
     let grant;
     try { grant = loadGrant(root); } catch { /* Reap even without a readable grant. */ }

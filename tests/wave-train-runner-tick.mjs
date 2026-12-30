@@ -766,7 +766,7 @@ isolated("parallel claimed wrappers waiting behind a portfolio lock do not expir
         pid: process.pid, start_token: processIdentity(process.pid).start });
       return slot;
     });
-    const ok = await observeSlots(slots, slot => reap(root, slot, machine(), "demo"));
+    const ok = await observeSlots(slots, (slot, signal) => reap(root, slot, machine(), "demo", undefined, signal));
     assert.ok(ok);
     for (const { change_id } of slots) {
       const queued = readCheckpoint(root, "slot", change_id);
@@ -888,7 +888,7 @@ isolated("adapter containment handles parallel setsid survivors, a wrapper crash
     return slot;
   });
   save(path.join(root, "wave-train.pause"), {});
-  await observeSlots(slots, slot => reap(root, slot, here, "demo", async () => host));
+  assert.equal(await observeSlots(slots, (slot, signal) => reap(root, slot, here, "demo", async () => host, signal)), true);
   for (const [index, slot] of slots.entries()) {
     assert.equal(fs.readFileSync(path.join(launchDir(root, slot), "requested"), "utf8"), "t5" + index);
     const observed = readCheckpoint(root, "slot", slot.change_id);
