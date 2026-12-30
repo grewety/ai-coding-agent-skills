@@ -884,7 +884,7 @@ The command exits unsuccessfully when `ready` is `false`.
 None of these commands loads a host, repairs a record or authorizes work.
 Legacy status retains its summary. Only enrolled waves have slots.
 
-The exclusive runner owns version 1 records under the private root. Preserve 0700 directories,
+The exclusive runner owns wave and slot records under the private root. Preserve 0700 directories,
 0600 files or private NTFS ACLs. Use native filesystems, including ext4 inside WSL2.
 Never hand-edit, follow links, move live roots or retry uncertain publication.
 On hold, reconcile the original runner, grant, checkpoint identities and receipts first.
@@ -906,6 +906,29 @@ Keep the existing lease, state, settlement and recap procedures.
 Check the pinned brief's comma-separated scope paths against every dirty path.
 Only scoped work after verified exit qualifies for manual inspection and recovery.
 Require complete all-state PR discovery on change/<change_id> and a stable checkout.
-Check failures and requested changes precede branch updates, pending checks and merge readiness.
+UNKNOWN mergeability holds before all check outcomes. Otherwise check failures and requested changes precede branch updates, pending checks and merge readiness.
 A legitimate other-slot Refinery claim means wait. Uncertain claims hold.
 Closeout needs verified merged state and merge commit. All suggestions remain advisory.
+
+## One bounded tick
+
+Use a fresh grant without any legacy claim, state or settlement. Never switch a grant between tick and legacy start or resume. Validate the enrolled registry entry against the approved host and grant digests. Separately qualify [wrapper custody](handover.md#tick-host-contract) on each platform. Use private native storage and a single canonical STATE_ROOT for the portfolio. Initialize these files only after verifying no outstanding work.
+
+- Alongside registry.json, portfolio.json contains schema_version 1, registry (the canonical absolute registry.json path) and max_drivers (1 through 16). Four concurrent observers have 15 seconds per slot within a 60-second observation budget. Overdue work takes priority.
+- driver-reservations.json starts with schema_version 1 and an empty reservations array. Never truncate this ledger to release capacity. Reconcile all projects, active scopes and interrupted reservations first.
+
+With explicit phase authority run once from the installed scripts directory.
+
+```sh
+node wave-train-runner.mjs tick --once --records-root "$RECORDS_ROOT" --host-sha256 "$HOST_SHA256" --json
+```
+
+A competing invocation reports busy and exits zero. Linux and macOS require qualified /usr/bin/python3 with flock and atomic exclusive rename. Windows uses Windows PowerShell and FileStream range locking. Missing primitives or unverifiable owner identity require a hold. Never remove lock files to force takeover.
+
+Qualify containment before charging an attempt. Linux uses a kernel subreaper and pidfds. Windows probes a native Job Object, assigns the suspended process before resuming it, disables breakaway and verifies zero active processes. macOS requires a qualified Core adapter with independent descendant tracking, including new sessions. There is no native macOS process-group fallback. A missing capability reports `containment-unsupported` without reserving spend.
+
+Keep ticking under pause, expiry and pending decisions. Phase A observes all owners and reaps overdue workloads before new action checks. Verify OS, machine, distro, boot and native process start identity. A sleep gap over one minute grants one 30-second deadline extension per launch. Material rollback holds actions. A new boot on the same verified machine or distro invalidates an old tick lock without granting cross-boot signal authority. Consumed exits remain final. Under portfolio exclusion release reservations for proven exits and interrupted intents whose predecessor still matches, even during holds and after closeout. Preserve the original records and reconcile ambiguous outcomes with an operator.
+
+Phase B freezes disjoint paths and members before moving briefs. Reserve capacity before publishing the launching slot. Patrol yields to tick ownership. Always include the member’s own openspec/changes/<change_id>/ in scope checks and exclude sibling plans, even under a broad openspec scope. Shared portfolio exclusion serializes wiki moves. Do not backfill or count a partially moved wave twice. Only explicit slot decisions permit unrelated members of that same wave to proceed. New claims, patrol and legacy commands remain blocked. A second held member retains its checkpoint until its card can be published. Never reset, clean, stash or commit dirty work automatically. Inspect private status, binary patches and untracked snapshots before the single permitted same-stage retry. Subsequent gates, review and fixes require a clean worktree.
+
+The last open wave remains current at the grant limit. Verified terminal evidence for all earlier ordinals is required before advancing. Tick does not create PRs, merge or produce terminal closeout. After final closeout, status omits slots and explain-slot can still inspect a named final member. For rollback pause new actions, verify full workload exit and preserve the private records. Use a new grant for legacy execution.

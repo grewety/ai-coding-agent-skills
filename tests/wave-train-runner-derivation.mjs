@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { candidate, doctor, encodeCheckpoint, github, gitObservation, lockObservation, nativeMount, ownerObservation,
@@ -291,10 +291,14 @@ test("CLI preserves legacy status, rejects mixed selectors and surfaces missing 
 
   const settlementKey = generateKeyPairSync("ed25519").privateKey;
   const handoverSha256 = plan.planDigest;
-  const claim = claimWave({ directory: root, grant: value, handoverSha256, clock, settlementKey,
+  const claimLegacy = () => claimWave({ directory: root, grant: value, handoverSha256, clock, settlementKey,
     readLive: () => ({ grant_sha256: grantDigest(value), revoked: false, phase_authority: true,
       live_scope_verified: true, handover_sha256: handoverSha256, adapter: "herdr", adapter_qualified: true,
       goal_drift: false, scope_drift: false, invariant_drift: false, ci_failure: false, security_finding: false }) });
+  assert.throws(claimLegacy, /tick engine/);
+  fs.renameSync(path.join(root, "waves"), path.join(root, "inspection-fixture"));
+  const claim = claimLegacy();
+  fs.renameSync(path.join(root, "inspection-fixture"), path.join(root, "waves"));
   const input = { directory: root, grant: value, wave: 1, settlementKey, settlement: { claim_id: claim.claim_id,
     outcome: "never_launched", no_pending_launch_verified: true, evidence_sha256: pass.evidence } };
   settleWave({ ...input, settlement: retainRecap(input) });
@@ -566,4 +570,37 @@ test("Windows Git ignores worktree git.exe and observes long paths", { skip: pro
   fs.writeFileSync(path.join(worktree, file), "changed");
   fs.writeFileSync(path.join(worktree, "git.exe"), "decoy");
   assert.deepEqual(gitObservation({ ...member, worktree: worktree.toUpperCase() }).dirty.sort(), ["git.exe", file]);
+});
+
+test("tick-only status advances through verified ordinals and retains final explain-slot", t => {
+  const root = rootFor(t);
+  const keys = generateKeyPairSync("ed25519");
+  const value = { schema_version: 1, project: "demo", grant_id: "grant", issued_at_ms: now, expires_at_ms: now + 100000,
+    max_waves: 3, max_wall_hours: 1, pause_file: "wave-train.pause", auto_promote_loop_improvements: false,
+    recovery_public_key: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64") };
+  const publish = (name, data) => fs.writeFileSync(path.join(root, name), JSON.stringify(data), { mode: 0o600 });
+  publish("grant.json", value);
+  const at = n => ({ ...wave, wave_id: "grant-wave-" + n, wave_ordinal: n });
+  const close = entry => {
+    const message = JSON.stringify(["tick-closeout-v1", grantDigest(value), entry]);
+    const terminal = createHash("sha256").update(message).digest("hex");
+    writeCheckpoint(root, { ...entry, closeout: { terminal } });
+    assert.throws(() => status(root));
+    publish(entry.wave_id + ".terminal.json", { signature: sign(null, Buffer.from(message), keys.privateKey).toString("base64") });
+  };
+  const view = (...args) => JSON.parse(execFileSync(process.execPath, [runner, ...args, "--records-root", root, "--json"]));
+  writeCheckpoint(root, wave);
+  writeCheckpoint(root, at(2));
+  assert.throws(() => status(root));
+  close(wave);
+  for (const ordinal of [2, 3]) {
+    writeCheckpoint(root, at(ordinal));
+    assert.equal(view("status").wave, ordinal);
+    assert.equal(view("explain-slot", change_id).wave, ordinal);
+    close(at(ordinal));
+  }
+  assert.equal(view("status").stage, "exhausted");
+  assert.equal(view("status").slots, undefined);
+  assert.equal(view("explain-slot", change_id).slots[0].change_id, change_id);
+  expect("hold", { discovery: { complete: true, pr: { ...pr, mergeable: "UNKNOWN", checks: checks("FAILURE") } } });
 });

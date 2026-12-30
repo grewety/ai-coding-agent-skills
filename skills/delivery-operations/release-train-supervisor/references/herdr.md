@@ -381,3 +381,7 @@ waived findings and passing final-head gates. Preserve the verified lineage
 and separate finish authority. If the scope, cap or proof cannot admit the
 targeted review, stop that route and use the applicable full exact-candidate
 review procedure once authorized.
+
+### Tick containment
+
+A tick host using Core must bind the approved hc executable, server, space, attempt, launch and terminal to the recorded owner. Revalidate that binding immediately before hc kill. Independently prove terminal and descendant exit, including processes that changed session. Retain the slot and escalate if proof is incomplete. Never use a terminal label alone as kill authority.
