@@ -76,7 +76,7 @@ For [two-stage review](docs/openspec-review-configuration.md#optional-second-opi
 | `intent-driven-testing` | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Extract executable scenarios from specs. |
 | `intent-driven-testing` | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Build one tested behavior at a time. |
 
-For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), use a separate store and `--integration-mode external-upstream`. See [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions) for OpenSpec Delivery 1.31.0 in `openspec-development` 1.31.0.
+For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), use a separate store and `--integration-mode external-upstream`. See [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions) for OpenSpec Delivery 1.32.0 in `openspec-development` 1.32.0.
 
 For [private snapshots](docs/delivery-operations.md#external-contribution-evidence), issues are previewed by default. Inbound PRs require opt-in.
 

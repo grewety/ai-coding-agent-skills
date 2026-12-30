@@ -9,20 +9,9 @@ Follow [installation](../docs-lab/start/installation.md#add-upstream-workflows) 
 3. Install this repository's [companion packages](../README.md#choose-a-skill--bundle) separately:
    `openspec-delivery`, `openspec-next`, `git-commit-message`, and
    `capability-wireframes`. `autonomous-implementation-review` is a fifth,
-   separately selected optional package. [Delivery operations](delivery-operations.md)
-   publishes `release-train-supervisor` and `wiki-delivery-sync` in a separate
-   opt-in bundle. OpenSpec does not require either operations skill. The optional
-   `wave-train` entrypoint requires a verified wiki association and an adopting
-   project's bounded grant. Orca terminal supervision also requires independent
-   host, monitoring and native interaction qualification on the selected route.
-   The wiki bootstrap needs Node 22+ and Git. The
-   OpenSpec version and runtime below apply when adopting the OpenSpec workflow.
-   For new or existing vaults, use the [wiki bootstrap
-   and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki).
-   From the vault root, run `node scripts/wiki.mjs doctor` for offline
-   preflight and add `--online` to check the current GitHub CLI login.
-   Alternatively run `npx @grewety/delivery-wiki doctor` there without a global install.
-   Installing the packages grants no vault or repository write authority.
+   separately selected optional package. See [optional operations packages](openspec-workflow.md#optional-operations-packages)
+   for Supervisor and wiki setup, prerequisites and verification. Neither
+   operations skill is required by OpenSpec. Installation grants no write authority.
 4. Explicitly adopt the SDLC in the target project's contributor instructions.
    Installing skills neither adopts it nor transfers records or grants Git/GitHub
    authority. This repository already has its OpenSpec project configuration.
@@ -58,7 +47,8 @@ native Python 3 interpreter and a Windows Job Object. Install native Python
 when the tools you need are available only as `.cmd`, `.bat`, or `.ps1`
 shims. This discovery path retains the native-executable requirements for workers and reviewers.
 
-Delivery 1.31.0 (in `openspec-development` 1.31.0) also includes
+Delivery 1.32.0 (in `openspec-development` 1.32.0) also includes
+`scripts/policy-context.mjs`,
 `references/integration.md#lossless-evidence-retention`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
 `scripts/skill-specialization.mjs`, `scripts/merge-risk.mjs`,
@@ -179,7 +169,7 @@ For skill freshness, run `openspec update --dry-run --json`. Stop on invalid out
 
 Verify every workflow against its committed format and matching local skill using bounded, link-free regular files inside the checkout. Other legacy markers, possible command directories or a global Codex prompts directory block the exception. Setup and updates still stop on prompts. Never auto-pass `--force`. Drivers and Supervisors must never use `openspec init --force` or `openspec update --force` without explicit Operator Decision Card approval.
 
-For read-only [Supervisor readiness](delivery-operations.md#supervisor-readiness),
+For read-only [Supervisor readiness](openspec-workflow.md#supervisor-openspec-admission),
 the product's missing policy and missing OpenSpec directory independently
 select the external store for minimum and preview checks. Only a verified
 2.4.2 legacy prompt caused solely by tracked Windsurf routes can pass this

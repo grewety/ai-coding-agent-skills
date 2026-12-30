@@ -63,7 +63,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
-      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.31.0");
+      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.32.0");
       if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.6");
       if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.41.1");
       if (skill.name === "autonomous-implementation-review") assert.ok(source.length <= limits.reviewerDistributionMaxChars, `SKILL.md is ${source.length} characters`);
@@ -265,6 +265,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/change-workspace.mjs",
       "scripts/delegated-delivery.mjs",
       "scripts/delivery-cli.mjs",
+      "scripts/policy-context.mjs",
       "scripts/delivery-preflight.mjs",
       "scripts/delivery-control.mjs",
       "scripts/delivery-evaluation.mjs",

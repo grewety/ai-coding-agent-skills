@@ -1,5 +1,6 @@
 import limits from "../scripts/limits.json" with { type: "json" };
 import "./docs-site.mjs";
+import "./openspec-policy-context.mjs";
 import "./wave-train-watchdog.mjs";
 import "./wave-train-runner-derivation.mjs";
 import { test } from "node:test";
@@ -772,8 +773,16 @@ test("delivery operations docs retain standalone choices, authority and runtime 
       assert.match(source, new RegExp(`wiki sync\\s+is\\s+${versionPattern(wikiVersion)}(?=[,\\s]|\\.(?:\\s|$))`), file);
       assert.match(source, new RegExp(`Supervisor\\s+is\\s+${versionPattern(supervisorVersion)}(?=[,\\s]|\\.(?:\\s|$))`), file);
     }
+    let operations = source;
+    if (file === "docs/openspec-installation.md") {
+      assert.ok(source.includes("[optional operations packages](openspec-workflow.md#optional-operations-packages)"));
+      assert.ok(source.includes("scripts/policy-context.mjs"));
+      const workflow = await readFile(new URL("docs/openspec-workflow.md", root), "utf8");
+      operations = workflow.split("## Optional operations packages\n")[1]?.split("\n## ")[0];
+      assert.match(operations, /delivery-operations\.md#bootstrap-a-new-delivery-wiki/);
+    }
     for (const item of ["delivery-operations", "release-train-supervisor", "wiki-delivery-sync"]) {
-      assert.ok(source.includes(item), `${file} must name ${item}`);
+      assert.ok(operations.includes(item), `${file} must identify ${item} in its operations guidance`);
     }
   }
   const guide = await readFile(new URL("docs/delivery-operations.md", root), "utf8");

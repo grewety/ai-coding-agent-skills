@@ -26,6 +26,7 @@ import { readPrFixBundle } from "./pr-fix-lineage.mjs";
 import { protectedFinish, replayDirectEditCustody, verifyReviewHostHarness } from "./protected-finish.mjs";
 import { checkpointPending, delegatedAuthority, gateArgv, verifyFinishLineage, verifyHandoverIdentity,
   verifyHandoverRequest, verifyHarnessAttachment, verifyReviewLocations, workerStop } from "./delivery-evaluation.mjs";
+import { inspectReviewPolicy } from "./policy-context.mjs";
 import { archiveChange, pruneRecords, repositoryRecords, runDeliveryCli } from "./records-maintenance.mjs";
 
 export { finishSummary, missingCandidate } from "./operator-status.mjs";
@@ -372,6 +373,7 @@ export async function deliveryCommand(command, input, options) {
   if (externalSelection(input)) return externalCommand(command, input);
   if (command === "finish-readiness" && input.directEdit) return directEditReadiness(input.directEdit, verifyHandover);
   switch (command) {
+    case "policy-context": return inspectReviewPolicy(input, repositoryRecords);
     case "records-paths": return repositoryRecords(input);
     case "prune": return pruneRecords(input);
     case "gate-capture": return captureGateBundle(input);

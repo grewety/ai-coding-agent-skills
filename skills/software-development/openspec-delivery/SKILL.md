@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.31.0
+version: 1.32.0
 overridable_categories: [planning-conventions, testing, comments, logging, verification-commands, domain-style]
 author: Raphael (forgegod), Hermes Agent
 license: MIT
@@ -13,6 +13,8 @@ metadata:
 ---
 
 # OpenSpec Delivery
+
+Run `node scripts/delivery-cli.mjs policy-context --change <id> --phase planning --json` from the repository root using the installed script path. [Inspect review limits](references/delivery-policy.md#inspect-review-limits) before budgeting. This read-only command grants no authority.
 
 Use `scripts/detect-agents.mjs` to inspect hosts and `scripts/setup.mjs` for exact external previews and separately confirmed writes. Pilots require independent qualification and run authority. CLI and MCP harnesses use clean standalone detached clones at the committed SHA. Read `workspace.md` for `--openspec-store`.
 

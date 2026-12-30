@@ -645,6 +645,28 @@ When the integrated parent selects charter-v1 approach convergence, use the boun
 
 ## Integrated low-touch delivery
 
+### Inspect review limits
+
+From the checkout root run the installed delivery script. These commands read local evidence only and grant no authority.
+
+```text
+node <delivery>/scripts/delivery-cli.mjs policy-context --change <id> --phase planning
+node <delivery>/scripts/delivery-cli.mjs policy-context --change <id> --phase execution --json
+node <delivery>/scripts/delivery-cli.mjs policy-context --change <id> --phase finish --input <file> --json
+```
+
+Verify local `refs/remotes/origin/main` freshness independently. Inspection never fetches. The unique first-parent addition of the proposal identifies the planning commit. Its single parent must be an ancestor of that target. Only planning accepts an uncommitted draft at an integrated HEAD. The committed root contract supplies the marker and limits. Explicit USD retains count and spend caps. Unlimited retains finite counts with null USD and token limits. The frozen Goal Contract supplies minutes when applicable.
+
+An optional JSON input can assert `change`, `phase`, `repo`, `head`, `target`, `parent`, `plan`, `hostSha256` and `spendSha256`. Use the normal records layout and host configuration. The command checks assertions against local observations. No selector overrides the target. Missing balances appear as null or unavailable.
+
+For a retained observation the operator pins the SHA-256 of the exact private `review-spend.json` bytes in `spendSha256` in the input or private `policy-context.json` beside it in the change records directory. Both pins must agree. Supply only a verified snapshot of the active ledger. Inspection checks its binding and totals, without authenticating the operator or settling a ledger.
+
+- Use schemaVersion 1 with the exact `change`, `phase`, `head`, `target`, `parent`, `plan` (null for drafts), `hostSha256` and `ledgerIdentity` computed by `reviewLedgerIdentity` for the private snapshot directory.
+- Optional `maxMinutes`, `caps` (maxReviews and legacy maxPackets or maxTotalUsd) and schema-2 `budget` can narrow limits. Supply cumulative `usage` by dimension. Each observed dimension has separate nonnegative integer `settled` and outstanding `held` totals. Omit unknown dimensions.
+- Use `reviews`, `rounds`, `packets`, `minutes`, `usdMicros` (millionths of USD), `runTokens` and `changeTokens` as applicable. Include the run in change usage across phases. The available run balance cannot exceed the remaining change balance. Conflicting evidence stops inspection.
+
+### Integrated policy marker
+
 Read the root contract at the frozen plan's verified integrated parent.
 Only a top-level `<!-- openspec-low-touch: {} -->` marker selects this policy.
 Legacy plans and sealed reviews retain their original interpretation.

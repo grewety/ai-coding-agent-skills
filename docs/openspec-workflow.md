@@ -4,7 +4,26 @@ Planning approval never permits executing contributed code. Keep [exceptional ev
 
 Follow the adopting project's policy for planning, local delivery and protected integration.
 
+## Optional operations packages
+
+[Delivery operations](delivery-operations.md)
+publishes `release-train-supervisor` and `wiki-delivery-sync` in a separate
+opt-in bundle. OpenSpec does not require either operations skill. The optional
+`wave-train` entrypoint requires a verified wiki association and an adopting
+project's bounded grant. Orca terminal supervision also requires independent
+host, monitoring and native interaction qualification on the selected route.
+The wiki bootstrap needs Node 22+ and Git. The
+[OpenSpec prerequisites](openspec-installation.md) apply when adopting the OpenSpec workflow.
+For new or existing vaults, use the [wiki bootstrap
+and upgrade prompts](delivery-operations.md#bootstrap-a-new-delivery-wiki).
+From the vault root, run `node scripts/wiki.mjs doctor` for offline
+preflight and add `--online` to check the current GitHub CLI login.
+Alternatively run `npx @grewety/delivery-wiki doctor` there without a global install.
+Installing the packages grants no vault or repository write authority.
+
 ## Supervisor OpenSpec admission
+
+Follow [Supervisor readiness](delivery-operations.md#supervisor-readiness) for the read-only admission checks.
 
 At Supervisor startup and before each claim or dispatch, require passing wiki `doctor` and `wave-plan --readiness-lint` for the bound project. Verify the effective npm or standalone OpenSpec CLI meets both 2.4.2 and the project minimum. Hold on missing, outdated or unverified versions and skill drift. Personal worksets must respect approved `worksetRoots`. Verify the linked worktree and store independently and keep member paths private.
 
@@ -964,8 +983,8 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.31.0 and `openspec-next` 0.11.6 in
-`openspec-development` 1.31.0, and core skill 0.41.1 in
+Current source versions are delivery 1.32.0 and `openspec-next` 0.11.6 in
+`openspec-development` 1.32.0, and core skill 0.41.1 in
 `autonomous-orchestration` 1.31.1. The `delivery-operations` bundle is 1.58.0,
 Supervisor is 1.32.0, and wiki sync is 1.43.0. Herdr Core Drivers and rotated
 Supervisors use a directly rendered interactive agent and verified space

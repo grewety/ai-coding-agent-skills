@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readlinkSync, realpathSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { policyReport } from "./policy-context.mjs";
 import { parseArgs } from "node:util";
 import { disjoint, parseStrictJson, privatePath, recordsComponent, recordsPath, renameRecordsFile, renameRecordsFileSync, resolveRecordsLayout,
   scratchQuarantine } from "./agent-configuration.mjs";
@@ -451,6 +452,26 @@ export async function finishScratch({ repo, source, repository, change, target, 
 export async function runDeliveryCli(deliveryCommand, argv) {
   try {
     const [command, ...args] = argv;
+    if (command === "policy-context") {
+      const { values, tokens } = parseArgs({ args, tokens: true, options: {
+        help: { type: "boolean" }, json: { type: "boolean" }, input: { type: "string" },
+        change: { type: "string" }, phase: { type: "string" },
+      } });
+      need(tokens.length === Object.keys(values).length, "Duplicate policy option");
+      if (values.help) {
+        writeFileSync(1, "Usage: delivery-cli.mjs policy-context --change <id> --phase <planning|execution|finish> [--json] [--input <file>]\n" +
+          "Inspect integrated review limits and pinned balances read-only. Grants no authority.\n");
+        return;
+      }
+      need(values.change && values.phase, "Expected --change and --phase");
+      const input = values.input === undefined ? {} : parseStrictJson(readBounded(path.resolve(values.input)));
+      need(input && Object.getPrototypeOf(input) === Object.prototype &&
+        ["change", "phase"].every(key => !Object.hasOwn(input, key) || input[key] === values[key]),
+        "Conflicting policy selectors");
+      const result = await deliveryCommand(command, { ...input, change: values.change, phase: values.phase });
+      writeFileSync(1, (values.json ? JSON.stringify(result) : policyReport(result)) + "\n");
+      return;
+    }
     const recordsCommand = ["records-paths", "prune"].includes(command);
     const watchCommand = command === "pr-watch";
     const pathOptions = ["repo", "target", "project", "change", "config-root", "records-root", "cache-root", "host-config", "ttl-days"];
