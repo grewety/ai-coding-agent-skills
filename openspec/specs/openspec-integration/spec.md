@@ -50,10 +50,17 @@ Post-merge receipts SHALL prove exact-revision passes/candidate ancestry/conserv
 - THEN deny receipt; no repair/discard
 
 ### Requirement: Isolated package choice
-Ship OpenSpec/orchestration/opt-in delivery operations. Existing bundles SHALL add no prerequisites/selections/activation/second-phase skills.
+
+The distribution SHALL ship four isolated bundles containing nine canonical skills, each in exactly one bundle. Orchestration and delivery operations remain separate opt-ins. Intent-driven testing requires explicit adoption by the target project. Existing bundles SHALL gain no prerequisites, selections, activation or second-phase skills.
+
 #### Scenario: Complete package inventory
-- WHEN building
-- THEN full canonical-version ZIPs/endpoints. Byte-identical OpenSpec ZIP: openspec-delivery/openspec-next/git-commit-message/capability-wireframes. Autonomous-orchestration only autonomous-implementation-review. Delivery-operations only release-train-supervisor/wiki-delivery-sync. Bumps sync marketplace/metadata/tests/docs
+
+- **WHEN** the distribution builds full ZIPs and endpoints at canonical versions
+- **THEN** the byte-identical OpenSpec ZIP for `openspec-development` contains only `openspec-delivery`, `openspec-next`, `git-commit-message` and `capability-wireframes`
+- **AND** `autonomous-orchestration` contains only `autonomous-implementation-review`
+- **AND** `delivery-operations` contains only `release-train-supervisor` and `wiki-delivery-sync`
+- **AND** `intent-driven-testing` contains only `openspec-spec-as-source` and `test-driven-development`
+- **AND** version bumps stay synchronized across marketplace, metadata, tests and documentation
 
 ### Requirement: Documentation records are not the task authority
 Issues/PRs SHALL only document/review, confer no spec/task authority or locks. Independent changes may plan concurrently.
