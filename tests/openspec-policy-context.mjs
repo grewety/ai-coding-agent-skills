@@ -25,13 +25,17 @@ function snapshot(root) {
 }
 
 function fixture(t, policy, { draft = false, unmerged = false, proposal = "# Proposal\n" } = {}) {
-  const root = privateTemporaryDirectory("policy-context-");
-  t.after(() => rmSync(root, { force: true, recursive: true, maxRetries: 5 }));
+  const profile = privateTemporaryDirectory("policy-context-");
+  t.after(() => rmSync(profile, { force: true, recursive: true, maxRetries: 5 }));
+  // Keep the entire fixture snapshot separate from PowerShell’s per-profile startup cache.
+  const root = process.platform === "win32" ? path.join(profile, "data") : profile;
   const repo = path.join(root, "repo");
   const config = path.join(root, "config");
   const state = path.join(root, "state");
   const records = path.join(state, "changes", change);
-  const env = { ...process.env, HOME: root, GIT_CONFIG_GLOBAL: path.join(root, "empty"), GIT_CONFIG_NOSYSTEM: "1",
+  const env = { ...process.env, HOME: profile, USERPROFILE: profile,
+    APPDATA: path.join(profile, "roaming"), LOCALAPPDATA: path.join(profile, "local"),
+    GIT_CONFIG_GLOBAL: path.join(root, "empty"), GIT_CONFIG_NOSYSTEM: "1",
     OPENSPEC_DELIVERY_CONFIG_ROOT: config, OPENSPEC_DELIVERY_RECORDS_ROOT: state,
     OPENSPEC_DELIVERY_CACHE_ROOT: path.join(root, "cache"), OPENSPEC_DELIVERY_HOST_CONFIG: path.join(config, "host.json") };
   const write = (file, value) => {
