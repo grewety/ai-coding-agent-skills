@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
+import { MessageChannel } from "node:worker_threads";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, writeFileSync } from "node:fs";
@@ -286,7 +287,7 @@ const system = "C:\\fixture\\Windows";
 const testReader = run => recordIO.withWindowsAclTransportForTests(
   (directory, file, verify) => verify(directory, file), run);
 
-function fakeServer(serve, respond = () => {}) {
+function fakeServer(serve, respond = () => {}, retired) {
   const port = new EventEmitter();
   port.close = () => { port.closed = true; };
   const child = new EventEmitter();
@@ -307,7 +308,7 @@ function fakeServer(serve, respond = () => {}) {
     });
     assert.ok(args.includes("-NoProfile") && args.includes("-NonInteractive"));
     return child;
-  });
+  }, retired);
   const request = (timeout = 1000) => {
     const status = new Int32Array(new SharedArrayBuffer(4));
     port.emit("message", { status, directory: "C:\\fixture\\α β", file: "", timeout });
@@ -363,6 +364,70 @@ test("ACL protocol isolates warm requests, revoked access, old replies and repla
     generations[2].worker.emit("error", new Error("lost worker"));
     assert.ok(generations[2].server.child.ended);
     assert.equal(probe(dir, "", "relative"), false);
+  }));
+
+test("idle ACL child exit is visible to the next synchronous probe before worker exit dispatch", () =>
+  testReader(({ createReader, serveWindowsAcl }) => {
+    const servers = [];
+    let stalePosts = 0;
+    let stalls = 0;
+    const probe = createReader((root, retired) => {
+      const worker = new EventEmitter();
+      const server = fakeServer(serveWindowsAcl, (id, fields, reply) => reply(id + " allow\n"), retired);
+      servers.push(server);
+      worker.unref = () => {};
+      worker.terminate = () => {};
+      worker.postMessage = message => {
+        if (message.stop) return;
+        if (server.port.closed) stalePosts++;
+        else server.port.emit("message", message);
+      };
+      return worker;
+    }, status => {
+      if (Atomics.load(status, 0) !== 0) return "not-equal";
+      stalls++;
+      return "timed-out";
+    });
+    assert.ok(probe(system, "", system));
+    servers[0].child.emit("exit");
+    const recovered = probe(system, "", system);
+    servers[0].child.emit("close");
+    assert.equal(stalePosts, 0);
+    assert.equal(stalls, 0);
+    assert.ok(recovered);
+    assert.equal(servers.length, 2);
+    servers[1].child.emit("close");
+  }));
+
+test("ACL launch failure retires the port and settles every queued probe", () =>
+  testReader(({ serveWindowsAcl }) => {
+    const { port1, port2 } = new MessageChannel();
+    const word = () => new Int32Array(new SharedArrayBuffer(4));
+    const retired = word();
+    const queued = [word(), word()];
+    try {
+      for (const status of queued) port1.postMessage({ status });
+      serveWindowsAcl(system, port2, () => { throw new Error("spawn failed"); }, retired);
+      assert.equal(Atomics.load(retired, 0), 1);
+      for (const status of queued) assert.equal(Atomics.load(status, 0), -2);
+    } finally {
+      port1.close();
+      port2.close();
+    }
+  }));
+
+test("ACL retirement during post fails closed without waiting on a closed port", () =>
+  testReader(({ createReader }) => {
+    let waits = 0;
+    const probe = createReader((root, retired = new Int32Array(new SharedArrayBuffer(4))) => {
+      const worker = new EventEmitter();
+      worker.unref = () => {};
+      worker.terminate = () => {};
+      worker.postMessage = () => Atomics.store(retired, 0, 1);
+      return worker;
+    }, () => { waits++; return "timed-out"; });
+    assert.equal(probe(system, "", system), false);
+    assert.equal(waits, 0);
   }));
 
 test("ACL server retires on malformed, mismatched, duplicate or unsolicited output and pipe failures", () =>

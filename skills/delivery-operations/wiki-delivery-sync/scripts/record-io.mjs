@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
+import { MessagePort, Worker, isMainThread, parentPort, receiveMessageOnPort, workerData } from "node:worker_threads";
 import { execFileSync, spawn } from "node:child_process";
 import {
   closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync,
@@ -139,13 +139,13 @@ function settle(status, value) {
   Atomics.notify(status, 0);
 }
 
-function serveWindowsAcl(system, port = parentPort, launch = spawn) {
+function sharedWord() {
+  return new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+}
+
+function serveWindowsAcl(system, port = parentPort, launch = spawn, retired = sharedWord()) {
   const home = path.win32.join(system, "System32", "WindowsPowerShell", "v1.0");
-  const child = launch(path.win32.join(home, "powershell.exe"),
-    ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", windowsAcl], {
-      env: { SystemRoot: system, WINDIR: system, PSModulePath: path.win32.join(home, "Modules") },
-      windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
-    });
+  let child;
   let pending;
   let stopped = false;
   let killTimer;
@@ -159,16 +159,38 @@ function serveWindowsAcl(system, port = parentPort, launch = spawn) {
   function stop() {
     if (stopped) return;
     stopped = true;
+    // The caller can be blocked in Atomics.wait, unable to dispatch worker exit.
+    // Publish retirement first so a post racing the drain can detect it too.
+    Atomics.store(retired, 0, 1);
     complete(-2);
-    killTimer = setTimeout(() => child.kill(), shutdownMs);
-    child.stdin.end();
+    if (port instanceof MessagePort) {
+      let queued;
+      while ((queued = receiveMessageOnPort(port))) {
+        if (queued.message.status) settle(queued.message.status, -2);
+      }
+    }
     port.close();
+    if (child) {
+      killTimer = setTimeout(() => child.kill(), shutdownMs);
+      child.stdin?.end();
+    }
   }
+  try {
+    child = launch(path.win32.join(home, "powershell.exe"),
+      ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", windowsAcl], {
+        env: { SystemRoot: system, WINDIR: system, PSModulePath: path.win32.join(home, "Modules") },
+        windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
+      });
+  } catch {
+    return stop();
+  }
+  child.once("exit", stop);
   child.once("close", () => {
     stop();
     clearTimeout(killTimer);
   });
   child.on("error", stop);
+  if (!child.stdin || !child.stdout) return stop();
   child.stdin.on("error", stop);
   child.stdout.on("error", stop);
   child.stdout.once("end", stop);
@@ -201,12 +223,12 @@ function systemPath(system) {
 }
 
 if (process.platform === "win32" && !isMainThread && systemPath(workerData?.windowsAclSystem)) {
-  serveWindowsAcl(workerData.windowsAclSystem);
+  serveWindowsAcl(workerData.windowsAclSystem, parentPort, spawn, workerData.retired);
 }
 
-function startReader(system) {
+function startReader(system, retired) {
   need(process.platform === "win32", "Windows ACL unavailable");
-  return new Worker(new URL(import.meta.url), { workerData: { windowsAclSystem: system }, execArgv: [] });
+  return new Worker(new URL(import.meta.url), { workerData: { windowsAclSystem: system, retired }, execArgv: [] });
 }
 
 function createReader(start = startReader, wait = Atomics.wait) {
@@ -217,6 +239,7 @@ function createReader(start = startReader, wait = Atomics.wait) {
     const timer = setTimeout(() => reader.worker.terminate(), 2 * shutdownMs);
     timer.unref();
     reader.worker.once("exit", () => clearTimeout(timer));
+    if (Atomics.load(reader.retired, 0) !== 0) return;
     try {
       reader.worker.postMessage({ stop: true });
     } catch {
@@ -229,18 +252,25 @@ function createReader(start = startReader, wait = Atomics.wait) {
       return false;
     }
     try {
+      if (active && Atomics.load(active.retired, 0) !== 0) retire(active);
       if (!active) {
-        const worker = start(system);
-        const reader = { worker, system, warmed: false };
+        const retired = sharedWord();
+        const worker = start(system, retired);
+        const reader = { worker, system, retired, warmed: false };
         active = reader;
         worker.on("error", () => retire(reader));
         worker.on("exit", () => { if (active === reader) active = undefined; });
         worker.unref();
       }
-      const status = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+      const status = sharedWord();
       const timeout = active.warmed ? requestMs : startupMs;
+      if (Atomics.load(active.retired, 0) !== 0) {
+        retire(active);
+        return false;
+      }
       active.worker.postMessage({ status, directory, file, timeout });
-      if (wait(status, 0, 0, timeout) === "timed-out") {
+      // If the worker drained before this post, nobody else can wake us.
+      if (Atomics.load(active.retired, 0) !== 0 || wait(status, 0, 0, timeout) === "timed-out") {
         settle(status, -2);
         retire(active);
         return false;
