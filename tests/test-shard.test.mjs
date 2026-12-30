@@ -47,7 +47,12 @@ const policyGroups = [
 ];
 const briefsFiles = Object.keys(calibration.briefsSplit.fixtureTotalsMs);
 const splitFiles = [...supervisorFiles, ...briefsFiles];
-const historicalWindows = inventory.filter(file =>
+const promoted = new Set([
+  "docs-site", "openspec-policy-context", "wave-train-watchdog", "wave-train-runner-derivation", "wave-train-runner-tick",
+]
+  .map(name => name + ".test.mjs"));
+const bundled = inventory.filter(name => !promoted.has(name));
+const historicalWindows = bundled.filter(file =>
   !splitFiles.includes(file) || Object.hasOwn(windowsSixShardSplitSpansMs.blacksmithWindows, file));
 const sixShardSpans = { ...blacksmithWindows.spansMs, ...windowsSixShardSplitSpansMs.blacksmithWindows };
 const sixShardHosted = { ...calibration.windowsSpansMs, ...windowsSixShardSplitSpansMs.windowsSpansMs };
@@ -60,8 +65,8 @@ test("candidate identifies missing and stale calibrated suites per platform", as
   for (const dir of ["scripts", "tests"]) mkdirSync(path.join(root, dir));
   for (const file of ["new.test.mjs", "helper.mjs"]) writeFileSync(path.join(root, "tests", file), "");
   const weights = path.join(root, "scripts/shard-weights.json");
-  const current = { "new.test.mjs": 10 };
-  writeFileSync(weights, JSON.stringify({ win32: {}, darwin: { ...current, "old.test.mjs": 10 } }));
+  const current = { "new.test.mjs": 100 };
+  writeFileSync(weights, JSON.stringify({ win32: {}, darwin: { ...current, "old.test.mjs": 100 } }));
   const failures = [];
   const report = { fail: message => failures.push(message) };
   deepEqual(checkShardInventory(root, report).platforms, {
@@ -118,7 +123,7 @@ function windowsLayout(weights) {
 function assertBlacksmithLayout(total, platform, cohorts, maxLoadRatio, wallLimit) {
   const shards = shardsFor(total, platform);
   equal(shards.length, total);
-  equal(shards.flat().length, platform === "win32" ? 78 : 84);
+  equal(shards.flat().length, platform === "win32" ? 78 : 89);
   assertInventory(shards, total, platform);
   assertCohortsSeparated(shards, cohorts);
   assertShardBalance(shards, platform, maxLoadRatio, wallLimit, 0);
@@ -336,7 +341,7 @@ function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadro
 }
 
 function replayLoads(shards, runs, spansMs) {
-  return runs.map((run, index) => [run, shardLoads(shards, file => spansMs[file][index])]);
+  return runs.map((run, index) => [run, shardLoads(shards, file => promoted.has(file) ? 0 : spansMs[file][index])]);
 }
 
 test("macOS replay respects separation and colocation on both sides of an improving swap", () => {
@@ -412,18 +417,46 @@ const macosComparison = {
   ],
 };
 
-test("Blacksmith placement uses complete measured spans and improves both original layouts", () => {
+test("active placement uses the latest per-job Blacksmith spans and provisional independent suites", () => {
+  const active = calibration.blacksmithRun52834254255;
+  equal(active.run, "52834254255");
+  for (const [platform, total, digest, wall, loads] of [
+    ["win32", 12, "53841c225d879de4af3e2aa087ac52dc8a7289116719e8e814ce9c95851e82db",
+      [116, 306, 923, 86, 244, 72, 101, 132, 52, 387, 147, 238],
+      [292084, 536636, 384785, 61922, 357904, 44192, 73393, 289282, 23908, 524655, 386360, 468975]],
+    ["darwin", 2, "cb0dcf0f0c91e45ddf9d2332a1049e208ba40675f64b8ac6fc0ef641fe3f06f5",
+      [254, 214], [571562, 571562]],
+  ]) {
+    const { shards, spansMs, provisionalMs, wallSeconds } = active[`${platform}/${total}`];
+    deepEqual(shards.flat().sort(), bundled);
+    deepEqual(Object.keys(spansMs).sort(), bundled);
+    equal(createHash("sha256").update(JSON.stringify(spansMs)).digest("hex"), digest);
+    deepEqual(wallSeconds, wall);
+    deepEqual(new Set(Object.keys(provisionalMs)), new Set([documentation, ...promoted]));
+    for (const name of promoted) {
+      ok(shardDuration(name, platform, total) >= 100);
+      equal(provisionalMs[name], Math.ceil(spansMs[documentation] / 600) * 100);
+    }
+    const current = shardsFor(total, platform);
+    assertInventory(current, total, platform);
+    if (platform === "win32") assertSeparated(current, [documentation, ...promoted]);
+    const weights = { ...spansMs, ...provisionalMs };
+    deepEqual(current.map(files => sum(files.map(file => weights[file]))), loads);
+  }
+});
+
+test("historical Blacksmith placement uses complete measured spans and improves both original layouts", () => {
   equal(measuredRun.run, "52749950330");
   for (const [platform, total, digest] of [
     ["win32", 12, "ebc1f0e909cf109348c2f31365889e9cad4be940483ccfaf6b4976b9a219bcb2"],
     ["darwin", 2, "fea3bf6dfdbcff9143827e13aa7d10aa4bebb9d4aae328f460a3b4e991f3be19"],
   ]) {
     const { shards: original, spansMs } = measuredRun[`${platform}/${total}`];
-    deepEqual(Object.keys(spansMs).sort(), inventory);
-    deepEqual(original.flat().sort(), inventory);
-    equal(createHash("sha256").update(JSON.stringify(spansMs, inventory)).digest("hex"), digest);
-    const shards = shardsFor(total, platform);
-    assertInventory(shards, total, platform);
+    deepEqual(Object.keys(spansMs).sort(), bundled);
+    deepEqual(original.flat().sort(), bundled);
+    equal(createHash("sha256").update(JSON.stringify(spansMs, bundled)).digest("hex"), digest);
+    const shards = partitionTestFiles(bundled, total, platform);
+    deepEqual(shards.flat().sort(), bundled);
     const loads = groups => groups.map(files => sum(files.map(file => spansMs[file])));
     const before = loads(original);
     const after = loads(shards);
@@ -434,7 +467,7 @@ test("Blacksmith placement uses complete measured spans and improves both origin
     deepEqual(before, expected.before);
     deepEqual(after, expected.after);
     deepEqual([max(before), max(after)], expected.peaks);
-    const moves = inventory.map(file => [file, shardIndex(original, file) + 1, shardIndex(shards, file) + 1])
+    const moves = bundled.map(file => [file, shardIndex(original, file) + 1, shardIndex(shards, file) + 1])
       .filter(([, from, to]) => from !== to);
     deepEqual(moves, expected.moves);
     if (platform === "win32") {
@@ -450,7 +483,7 @@ test("Blacksmith placement uses complete measured spans and improves both origin
 
 test("twelve Blacksmith Windows shards separate split suites and bound projected work", () => {
   const shards = shardsFor(12, "win32");
-  equal(inventory.length, 84);
+  equal(inventory.length, 89);
   equal(shards.length, 12);
   assertInventory(shards, 12, "win32");
   assertCohortsSeparated(shards, [
@@ -470,7 +503,7 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
   ];
   deepEqual(anchors.map(file => shardIndex(shards, file)), Array.from({ length: 12 }, (_, i) => i));
   const { spansMs } = calibration.blacksmithWindowsRun52506583519;
-  deepEqual(Object.keys(spansMs).sort(), inventory);
+  deepEqual(Object.keys(spansMs).sort(), bundled);
   equal(createHash("sha256").update(JSON.stringify(spansMs)).digest("hex"),
     "cdd205576cb7cd6b0bb727761cd78fba14339bd302e3b587c8c076c3de2b05bc");
   deepEqual(windowsPlacementMs, spansMs);
@@ -480,7 +513,7 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
     equal(max(fixtureShards[file]), windowsPlacementMs[file], file);
   }
 
-  const loads = shards.map(files => sum(files.map(file => windowsPlacementMs[file])));
+  const loads = shards.map(files => sum(files.filter(file => !promoted.has(file)).map(file => windowsPlacementMs[file])));
   equal(max(loads), 511_239);
   equal(loads[5], spansMs[preclaim]);
   const remaining = [];
@@ -531,7 +564,7 @@ test("twelve Blacksmith Windows shards separate split suites and bound projected
     equal(spansMs[0] + overhead[index], wallSeconds[0] * 1_000);
     return files;
   });
-  deepEqual(original.flat().sort(), inventory);
+  deepEqual(original.flat().sort(), bundled);
   deepEqual(placement.shards.map(({ spansMs }, i) => spansMs[0] + overhead[i]),
     [451_000, 255_000, 199_000, 393_000, 325_000, 904_000, 518_000, 237_000, 563_000, 216_000, 212_000, 215_000]);
 });
@@ -693,15 +726,17 @@ test("the Blacksmith Windows scheduling suite stays on shard 5 as light weights 
 });
 
 test("win32/6 uses split weights and replay spans for the live inventory", () => {
-  equal(inventory.length, 84);
+  equal(inventory.length, 89);
   const shards = partitionTestFiles(inventory, 6, "win32");
   deepEqual(shards.flat().sort(), inventory);
-  // Reference layout with both historical span overlays removed and live weights supplied.
   equal(createHash("sha256").update(JSON.stringify(shards)).digest("hex"),
+    "68be81a642c875dea583ed469d20b4f63eb226788191b2cdbd6768751b15b533");
+  // Reference layout with both historical span overlays removed and live weights supplied.
+  equal(createHash("sha256").update(JSON.stringify(partitionTestFiles(bundled, 6, "win32"))).digest("hex"),
     "8a0c1e51692a8f82467e6dbf644c23190462cecb23231c98abb30110ba214b4c");
 });
 
-// Pin current ordered assignments. The win32/6, win32/8 and darwin/4 hashes are unchanged.
+// Preserve the ordered pre-promotion assignments alongside live inventory checks.
 for (const [platform, total, expected] of [
   ["win32", 6, "ae1d374b4f106674adca00fedbf39e6b0f77183edc2ebc915f58b7c13f2ad13f"],
   ["win32", 12, "ae86bd226caf88c937e3c92ff719b69a0da0bd264a6e1e3b8a4c27614c68a6d4"],
@@ -712,7 +747,8 @@ for (const [platform, total, expected] of [
   test(`${platform}/${total} preserves its ordered shard assignments`, () => {
     const shards = shardsFor(total, platform);
     assertInventory(shards, total, platform);
-    equal(createHash("sha256").update(JSON.stringify(shards)).digest("hex"), expected);
+    const prior = partitionTestFiles(total === 6 ? historicalWindows : bundled, total, platform);
+    equal(createHash("sha256").update(JSON.stringify(prior)).digest("hex"), expected);
   });
 }
 
@@ -853,7 +889,7 @@ test("Supervisor and Briefs estimates apportion each unsplit span without changi
 });
 
 function checkedSpans(spansMs, count) {
-  deepEqual(Object.keys(spansMs).sort(), inventory);
+  deepEqual(Object.keys(spansMs).sort(), bundled);
   const entries = Object.entries(spansMs);
   for (const [file, spans] of entries) {
     equal(spans.length, count, file);
@@ -1004,7 +1040,7 @@ test("all macOS companion moves and swaps leave no further legal gap reduction",
     ...splitFiles.filter(file => file !== testFile("delivery-operations-supervisor-runner-boundary")),
     ...lineage, ...directReview, operations, protectedFinish, lowTouch,
   ]);
-  const shards = shardsFor(2, "darwin");
+  const shards = partitionTestFiles(bundled, 2, "darwin");
   for (const file of anchors) equal(shardIndex(shards, file), shardIndex(original, file), file);
   const gap = groups => Math.abs(groups.reduce((diff, files) => sum(files.map(file => spansMs[file])) - diff, 0));
   const improving = groups => {
@@ -1053,7 +1089,10 @@ test("both Blacksmith macOS shards stay within the median and five historical re
   const baseline = macosReplays(measuredRun["darwin/2"].shards);
   deepEqual(baseline.map(([, loads]) => loads.map(({ sum, peak }) => [sum, peak])), original);
   // Run 48723594760 totals 554,475 ms, so one shard needs at least 277,238 ms.
-  const runs = macosReplays(shards);
+  const runs = macosReplays(partitionTestFiles(bundled, 2, "darwin"));
+  for (const [i, [, loads]] of macosReplays(shards).entries()) {
+    for (const { sum, peak } of loads) ok(sum <= macosCeilings[i][0] && peak <= macosCeilings[i][1]);
+  }
   for (const [index, [run, loads]] of runs.entries()) {
     const results = loads.map(({ sum, peak }) => [sum, peak]);
     const [sumCeiling, peakCeiling] = macosCeilings[index];
@@ -1443,6 +1482,27 @@ test("incomplete timing files leave other measurements intact", (t) => {
     + '"missing.test.mjs":null,"nested.test.mjs":135,"not-a-file.test.mjs":null,"reversed.test.mjs":null,'
     + '"truncated.test.mjs":null,"wrong-shape.test.mjs":null}';
   deepEqual(log.mock.calls.map(call => call.arguments), [[expected]]);
+});
+
+test("promoted suites can be targeted directly and no longer resolve as helpers", async () => {
+  const files = [...promoted];
+  deepEqual(listedFiles("--files", files.join(",")), files);
+  for (const name of files) {
+    equal(await suiteHint(inventory, name.replace(".test.", ".")), "");
+  }
+  equal(await suiteHint(files, "../test-shards.mjs"), "");
+  equal(await suiteHint(files, runnerFile, () => { throw Error("unreadable suite"); }), "");
+  throws(() => partitionTestFiles(files, 0, "darwin"), /Shard count/);
+  throws(() => partitionTestFiles(files, files.length + 1, "win32"), /Shard count/);
+});
+
+test("Blacksmith inventory drift falls back to deterministic estimates without dropping new files", () => {
+  const files = [...inventory, runnerFile];
+  for (const [platform, total] of [["darwin", 2], ["win32", 12]]) {
+    const shards = partitionTestFiles(files, total, platform);
+    deepEqual(shards.flat().sort(), files.toSorted());
+    deepEqual(shards, partitionTestFiles(files.toReversed(), total, platform));
+  }
 });
 
 test("the Ubuntu CI job retains the full inventory", () => {

@@ -7,7 +7,7 @@ change: ci-five-minute-shard-ceiling-and-doc-suite-split-01mb3vc066965vrk9884gah
 
 ## 1. Isolate the documentation suites and report Blacksmith timing
 
-- [ ] 1.1 Deliver independent scheduling for the five bundled suites and advisory timing checks for local candidates and native Blacksmith PRs. Preserve coverage and verify the outcome against the Goal Contract and design.md.
+- [x] 1.1 Deliver independent scheduling for the five bundled suites and advisory timing checks for local candidates and native Blacksmith PRs. Preserve coverage and verify the outcome against the Goal Contract and design.md.
 
   Promote all five real suites, preserve standalone documentation and prove Linux isolation, 17 fast entries and exact native coverage. Refresh calibration and active placement from post-#1252 run 52834254255, seed new files at 100 ms or more and test deterministic replay. Verify both advisory boundaries keep candidate ok: true while stale inventory and fixture parity errors still fail.
 

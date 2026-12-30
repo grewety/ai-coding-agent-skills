@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { checkArchiveProjection, checkByteCaps, checkCandidate, checkDocTestPaths, checkHostPaths, checkMatrixParity,
+import { checkArchiveProjection, checkBlacksmithWall, checkByteCaps, checkCandidate, checkDocTestPaths, checkHostPaths, checkMatrixParity, checkShardInventory,
   checkModifiedSpecSemantics, checkRecursiveCleanupRetries, checkStaticContracts, lintScriptSinks,
   checkVersions, inspectPackages }
   from "../scripts/check-candidate.mjs";
@@ -2457,6 +2457,66 @@ test("export smoke admits tracked test fixtures and rejects private paths on eit
     "target/guide.md: Review export contains an unclassified host path",
     "target/tests/private.txt: Review export contains an operator host path",
   ]);
+});
+
+test("promotion requires complete platform tables and valid bootstrap weights", async t => {
+  const { repo, put } = await fixture(t);
+  const weights = (win32, darwin) => put("scripts/shard-weights.json", JSON.stringify({ win32, darwin }));
+  await put("tests", "");
+  assert.throws(() => checkShardInventory(repo, report()), /Expected a tests directory/);
+  await rm(path.join(repo, "tests"));
+  const file = "docs-site.test.mjs";
+  await put("tests/" + file, "");
+  const valid = { [file]: 100 };
+  for (const invalid of [null, [], 123]) {
+    await weights(valid, invalid);
+    assert.throws(() => checkShardInventory(repo, report()), /Invalid darwin table/);
+  }
+  await weights({ "docs-site.mjs": 100 }, valid);
+  const stale = report();
+  checkShardInventory(repo, stale);
+  assert.match(stale.failures[0], /win32: uncalibrated tests\/docs-site\.test\.mjs, stale tests\/docs-site\.mjs/);
+  for (const value of [0, 99, 100.5, "100", 100]) {
+    await weights(valid, { [file]: value });
+    const result = report();
+    checkShardInventory(repo, result);
+    assert.equal(result.failures.length, value === 100 ? 0 : 1);
+    if (value !== 100) assert.match(result.failures[0], /darwin: invalid weight/);
+  }
+});
+
+test("worker and provisional calibration errors cannot hide behind an advisory", () => {
+  const predict = (jobs, provisionalMs) => checkBlacksmithWall(["suite"], {
+    "win32/12": { spansMs: { suite: 600 }, provisionalMs },
+  }, files => [files], () => jobs, report());
+  for (const ms of [99, null, "100"]) {
+    assert.throws(() => predict([{}], { suite: ms }), /Invalid provisional calibration/);
+  }
+  assert.throws(() => predict([]), /Invalid worker calibration/);
+  for (const duration of [0, -1, null, Infinity]) {
+    assert.throws(() => predict([{ duration }, { duration: 300000 }]), /Invalid worker calibration/);
+  }
+});
+
+test("Blacksmith predictions warn without failing at either advisory boundary", () => {
+  assert.equal(limits.ciBlacksmithWallWarnMs, 200000);
+  assert.equal(limits.ciBlacksmithWallMaxMs, 240000);
+  for (const [ms, expected] of [[200000, null], [200001, "headroom"], [240000, "headroom"], [240001, "over target"]]) {
+    const result = report();
+    const rows = checkBlacksmithWall(["one", "two"], {
+      "win32/12": { spansMs: { one: ms, two: 900000 } },
+      "darwin/2": { spansMs: { one: 100 }, provisionalMs: { two: ms } },
+    }, files => [files], ([file], platform) => file === "two" && platform === "win32"
+      ? [{ duration: 100000 }, { duration: 150000 }] : [{ duration: 0 }], result);
+    assert.deepEqual(rows.map(row => row.peakMs), [ms, ms]);
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.warnings.length, expected ? 2 : 0);
+    for (const warning of result.warnings) assert.ok(warning.includes(expected) && warning.includes(String(ms)));
+  }
+  for (const spansMs of [{}, { one: 0 }, { one: 100, stale: 200 }]) {
+    assert.throws(() => checkBlacksmithWall(["one"], { "win32/12": { spansMs } },
+      files => [files], () => [{}], report()), /calibration/);
+  }
 });
 
 async function candidateCopy(t) {

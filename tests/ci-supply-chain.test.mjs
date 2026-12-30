@@ -149,7 +149,7 @@ test("the runner benchmark is dispatch-only and inherits read-only contents acce
 function checkVerifyPermissions(workflow) {
   assert.deepEqual(readKeyword(workflow, "permissions", "ci.yml"), { contents: "read" });
   for (const [name, job] of Object.entries(workflow.jobs)) {
-    assert.equal(readKeyword(job, "permissions", `ci.yml: jobs.${name}`), undefined);
+    assert.deepEqual(readKeyword(job, "permissions", `ci.yml: jobs.${name}`), name === "verify" ? { actions: "read" } : undefined);
   }
 }
 
@@ -245,6 +245,7 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     fast_path: "${{ steps.paths.outputs.fast_path }}",
     use_blacksmith: "${{ steps.paths.outputs.use_blacksmith }}",
     matrix: "${{ steps.paths.outputs.matrix }}",
+    ci_blacksmith_job_max_seconds: "${{ steps.paths.outputs.ci_blacksmith_job_max_seconds }}",
   });
   const [checkout, classifier] = classify.steps;
   assert.match(checkout.uses, /^actions\/checkout@/);
@@ -319,13 +320,28 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     'test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.4.2',
     '"$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" validate --all --strict',
     "npm run validate:openspec -- --require-issue",
-    "node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs tests/openspec-orchestration-core.test.mjs tests/low-touch-review.test.mjs tests/native-installation.test.mjs tests/terminal-adapters.test.mjs",
+    "node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/docs-site.test.mjs tests/openspec-policy-context.test.mjs tests/wave-train-watchdog.test.mjs tests/wave-train-runner-derivation.test.mjs tests/wave-train-runner-tick.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs tests/openspec-orchestration-core.test.mjs tests/low-touch-review.test.mjs tests/native-installation.test.mjs tests/terminal-adapters.test.mjs",
     "npm run build",
   ]);
   assert.equal(verify.name, "verify");
   assert.deepEqual(verify.needs, ["classify", "verify-fast", "verify-native"]);
   assert.equal(verify.if, "${{ always() }}");
-  assert.equal(verify.steps.length, 1);
+  assert.equal(verify.steps.length, 2);
+  assert.equal(verify["timeout-minutes"], 2);
+  assert.equal(native["timeout-minutes"], "${{ needs.classify.outputs.use_blacksmith == 'true' && 15 || 40 }}");
+  assert.deepEqual(verify.steps[1].env, {
+    CLASSIFY_RESULT: "${{ needs.classify.result }}",
+    MATRIX: "${{ needs.classify.outputs.matrix }}",
+    GH_TOKEN: "${{ github.token }}",
+    EVENT_NAME: "${{ github.event_name }}",
+    USE_BLACKSMITH: "${{ needs.classify.outputs.use_blacksmith }}",
+    FAST_PATH: "${{ needs.classify.outputs.fast_path }}",
+    CI_BLACKSMITH_JOB_MAX_SECONDS: "${{ needs.classify.outputs.ci_blacksmith_job_max_seconds }}",
+    RUN_ID: "${{ github.run_id }}",
+    REPOSITORY: "${{ github.repository }}",
+  });
+  assert.equal(verify.steps[1].if, "${{ always() }}");
+  assert.equal(verify.steps[1]["continue-on-error"], undefined);
   assert.deepEqual(verify.steps[0].env, {
     CLASSIFY_RESULT: "${{ needs.classify.result }}",
     FAST_PATH: "${{ needs.classify.outputs.fast_path }}",
@@ -515,7 +531,7 @@ async function classifierFixture() {
   return { script: workflowNode(step), tables: step.env };
 }
 
-function runClassifier({ script, tables }, overrides, git) {
+function runClassifier({ script, tables }, overrides, git, limits = '{"ciBlacksmithJobMaxSeconds":300}') {
   const env = {
     GITHUB_HOSTED_MATRIX: tables.GITHUB_HOSTED_MATRIX,
     BLACKSMITH_MATRIX: tables.BLACKSMITH_MATRIX,
@@ -536,6 +552,11 @@ function runClassifier({ script, tables }, overrides, git) {
       },
     },
     "node:fs": {
+      readFileSync(file) {
+        assert.equal(file, "scripts/limits.json");
+        if (limits === null) throw Error("missing");
+        return limits;
+      },
       appendFileSync(file, value) {
         assert.equal(file, env.GITHUB_OUTPUT);
         output.push(value);
@@ -548,10 +569,10 @@ function runClassifier({ script, tables }, overrides, git) {
     console: { error() {} },
   });
   assert.equal(output.length, 1);
-  const match = /^fast_path=(true|false)\nuse_blacksmith=(true|false)\nmatrix=([^\r\n]+)\n$/.exec(output[0]);
+  const match = /^fast_path=(true|false)\nuse_blacksmith=(true|false)\nmatrix=([^\r\n]+)\nci_blacksmith_job_max_seconds=(\d*)\n$/.exec(output[0]);
   assert.ok(match, output[0]);
   const [, fastPath, blacksmith, matrix] = match;
-  return { fastPath: fastPath === "true", blacksmith: blacksmith === "true", matrix: JSON.parse(matrix) };
+  return { limit: match[4], fastPath: fastPath === "true", blacksmith: blacksmith === "true", matrix: JSON.parse(matrix) };
 }
 
 function classifyPaths(fixture, overrides, git) {
@@ -590,7 +611,7 @@ test("classifier sends only verified owner events to Blacksmith", async () => {
   ]) {
     const table = blacksmith ? fixture.tables.BLACKSMITH_MATRIX : fixture.tables.GITHUB_HOSTED_MATRIX;
     assert.deepEqual(runClassifier(fixture, event, compare), {
-      fastPath: false, blacksmith, matrix: { include: parseDocument(table).toJS() },
+      limit: event.CHECKOUT_OUTCOME === "failure" ? "" : "300", fastPath: false, blacksmith, matrix: { include: parseDocument(table).toJS() },
     }, label);
   }
   const docs = runClassifier(fixture, { ...ownerPull, HEAD_REPOSITORY: fork },
@@ -1030,5 +1051,115 @@ test("default build and prepack refresh the complete wiki CLI payload after vali
     await verify();
     run(command);
     await verify();
+  }
+});
+
+test("classification tolerates missing or unsafe limits without changing routes", async () => {
+  const fixture = await classifierFixture();
+  const actual = await readFile(new URL("../scripts/limits.json", import.meta.url), "utf8");
+  assert.equal(JSON.parse(actual).ciBlacksmithJobMaxSeconds, 300);
+  for (const limits of [null, "{", "{}", '{"ciBlacksmithJobMaxSeconds":"300"}']) {
+    const result = runClassifier(fixture, {}, () => { throw Error("unavailable"); }, limits);
+    assert.equal(result.limit, "");
+    assert.equal(result.blacksmith, false);
+    assert.deepEqual(result.matrix.include, parseDocument(fixture.tables.GITHUB_HOSTED_MATRIX).toJS());
+  }
+});
+
+async function timingFixture() {
+  const step = (await readCi()).jobs.verify.steps[1];
+  assert.equal(step.shell, "bash");
+  const source = /^node -e '\n([\s\S]+)\n'\n?$/.exec(step.run);
+  assert.ok(source);
+  const script = new Script(source[1]);
+  const include = parseDocument((await classifierFixture()).tables.BLACKSMITH_MATRIX).toJS();
+  assert.equal(include.length, 15);
+  const jobs = include.map(({ label }, i) => ({
+    id: i + 1, name: "Verify skills (" + label + ")", run_attempt: 1,
+    started_at: "2026-01-01T00:00:00Z", completed_at: "2026-01-01T00:05:00Z",
+  }));
+  async function run(rows = jobs, overrides = {}, status = 200) {
+    const env = {
+      CLASSIFY_RESULT: "success", EVENT_NAME: "pull_request", FAST_PATH: "false", USE_BLACKSMITH: "true",
+      MATRIX: JSON.stringify({ include }), REPOSITORY: "owner/repo", RUN_ID: "42", GH_TOKEN: "synthetic",
+      CI_BLACKSMITH_JOB_MAX_SECONDS: "300", GITHUB_STEP_SUMMARY: "summary", ...overrides,
+    };
+    const calls = [], delays = [], warnings = [];
+    let summary = "";
+    await script.runInNewContext({
+      process: { env },
+      console: { log: line => warnings.push(line) },
+      require(name) {
+        assert.equal(name, "node:fs");
+        return { appendFileSync(file, value) { assert.equal(file, "summary"); summary += value; } };
+      },
+      setTimeout(resolve, ms) { delays.push(ms); resolve(); },
+      async fetch(url, options) {
+        assert.equal(options.headers.Authorization, "Bearer synthetic");
+        const page = Number(new URL(url).searchParams.get("page"));
+        assert.equal(url, "https://api.github.com/repos/owner/repo/actions/runs/42/jobs?filter=all&per_page=100&page=" + page);
+        calls.push(page);
+        const all = typeof rows === "function" ? rows(delays.length) : rows;
+        return { ok: status === 200, status, json: async () => ({
+          total_count: all?.length, jobs: all?.slice((page - 1) * 100, page * 100),
+        }) };
+      },
+    });
+    return { calls, delays, warnings, summary };
+  }
+  return { jobs, run };
+}
+
+test("actual timing step reports valid overruns and skips ineligible routes before fetching", async () => {
+  const { jobs, run } = await timingFixture();
+  for (const seconds of [299, 300, 301]) {
+    const completed_at = new Date(Date.parse(jobs[0].started_at) + seconds * 1000).toISOString();
+    const result = await run([{ ...jobs[0], completed_at }, ...jobs.slice(1),
+      { id: 99, name: "verify", completed_at: null, run_attempt: 2 }]);
+    assert.deepEqual(result.calls, [1]);
+    assert.equal(result.warnings.length, Number(seconds > 300));
+    assert.match(result.summary, /15/);
+    if (seconds > 300) {
+      assert.match(result.warnings[0], /^::warning::.*301.*300/);
+      assert.match(result.summary, /301/);
+    }
+  }
+  assert.equal((await run(jobs, { CI_BLACKSMITH_JOB_MAX_SECONDS: "299" })).warnings.length, 15);
+  for (const route of [{ FAST_PATH: "true" }, { EVENT_NAME: "push" }, { USE_BLACKSMITH: "false" },
+    ...["failure", "cancelled", "skipped", undefined].map(CLASSIFY_RESULT => ({ CLASSIFY_RESULT }))]) {
+    const result = await run([], { ...route, MATRIX: "", CI_BLACKSMITH_JOB_MAX_SECONDS: "" });
+    assert.deepEqual(result.calls, []);
+    assert.equal(result.summary, "");
+  }
+});
+
+test("timing reconciles pages and partial reruns before bounded polling", async () => {
+  const { jobs, run } = await timingFixture();
+  const newer = { ...jobs[0], id: 16, run_attempt: 2, completed_at: null };
+  const page = [...jobs, ...Array.from({ length: 85 }, (_, i) => ({ id: i + 100, name: "Proof" }))];
+  const result = await run(i => [...page, jobs[0], i < 2 ? newer : { ...newer, completed_at: jobs[0].completed_at }]);
+  assert.deepEqual(result.calls, [1, 2, 1, 2, 1, 2]);
+  assert.deepEqual(result.delays, [3000, 3000]);
+  assert.deepEqual((await run([...page, jobs[0]])).calls, [1, 2]);
+  let retries = 0;
+  await assert.rejects(run(i => { retries = i; return [...jobs, newer]; }), /incomplete/i);
+  assert.equal(retries, 5);
+  await run([...jobs, { ...jobs[0], id: 17 }, { ...jobs[0], id: 18, run_attempt: 2 }]);
+});
+
+test("timing rejects invalid evidence and configuration", async () => {
+  const { jobs, run } = await timingFixture();
+  for (const CI_BLACKSMITH_JOB_MAX_SECONDS of [undefined, "", "0", "301", "3e2", "1.5"]) {
+    await assert.rejects(run(jobs, { CI_BLACKSMITH_JOB_MAX_SECONDS }), /limit/i);
+  }
+  await assert.rejects(run(jobs, { MATRIX: '{"include":[]}' }), /matrix/i);
+  await assert.rejects(run(jobs, {}, 403), /HTTP 403/);
+  await assert.rejects(run(null), /response/i);
+  await assert.rejects(run(jobs.slice(1)), /missing/i);
+  await assert.rejects(run([...jobs, { ...jobs[0], id: 31, name: "Verify skills (extra)" }]), /unexpected/i);
+  await assert.rejects(run([...jobs, { ...jobs[0], id: 31 }]), /duplicate/i);
+  for (const invalid of [{ started_at: null }, { completed_at: undefined }, { started_at: "bad" },
+    { completed_at: "2025-12-31T23:59:59Z" }, { run_attempt: null }, { id: null }]) {
+    await assert.rejects(run([{ ...jobs[0], ...invalid }, ...jobs.slice(1)]), /invalid/i);
   }
 });

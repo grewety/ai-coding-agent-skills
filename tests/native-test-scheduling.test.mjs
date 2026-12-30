@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { nativeFixtureConcurrency, nativeFixtureConcurrencyFromEnv } from "./test-shards.mjs";
+import { basename } from "node:path";
+import { readFileSync } from "node:fs";
+import { makePrivateTempDir } from "./helpers/private-temp.mjs";
+import { discoverTestFiles, testFiles, nativeFixtureConcurrency, nativeFixtureConcurrencyFromEnv } from "./test-shards.mjs";
 
 const sharded = (options) => nativeFixtureConcurrency({ sharded: true, ...options });
 
@@ -62,4 +65,24 @@ test("environment override wiring reads AI_SKILLS_TEST_CONCURRENCY only for shar
   );
   assert.equal(child.status, 0, child.stderr);
   assert.equal(child.stdout, "6");
+});
+
+test("promoted suites are independent Linux jobs even with batching enabled", t => {
+  const promoted = ["docs-site","openspec-policy-context","wave-train-watchdog","wave-train-runner-derivation","wave-train-runner-tick"]
+    .map(name => name + ".test.mjs");
+  const inventory = discoverTestFiles();
+  const documentation = readFileSync(new URL("./documentation.test.mjs", import.meta.url), "utf8");
+  for (const file of promoted) {
+    assert.ok(inventory.includes(file));
+    assert.ok(!documentation.includes("./" + file.replace(".test.", ".")) && !documentation.includes("./" + file));
+    assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /node:test/);
+  }
+  for (const parallelism of [2, 8]) {
+    const files = testFiles(inventory, makePrivateTempDir("batch-", t), undefined, parallelism);
+    const wrappers = files.map(path => readFileSync(path, "utf8"));
+    for (const file of promoted) {
+      assert.equal(files.filter(path => basename(path) === file).length, 1, file);
+      assert.equal(wrappers.filter(source => source.includes("/" + file)).length, 1, file);
+    }
+  }
 });

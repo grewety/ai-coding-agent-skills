@@ -304,14 +304,21 @@ function scratchRoots() {
   return roots;
 }
 
-function testFiles(filenames, root, timings, parallelism) {
+export function testFiles(filenames, root, timings, parallelism) {
   const weight = new Map([
     ["delivery-runtime.test.mjs", 111], ["operator-workflow.test.mjs", 64],
     ["protected-finish.test.mjs", 63], ["implementer-runtime.test.mjs", 105],
     ["low-touch-delivery.test.mjs", 68],
   ]);
   const inheritPath = new Set([...deliveryOperationsSuites, "git-environment.test.mjs"]);
-  const standalone = new Set([...inheritPath, "local-profile-installation.test.mjs", "native-installation.test.mjs", "agent-setup.test.mjs"]);
+  const standalone = new Set([
+    ...inheritPath, "local-profile-installation.test.mjs", "native-installation.test.mjs", "agent-setup.test.mjs",
+    "docs-site.test.mjs",
+    "openspec-policy-context.test.mjs",
+    "wave-train-watchdog.test.mjs",
+    "wave-train-runner-derivation.test.mjs",
+    "wave-train-runner-tick.test.mjs",
+  ]);
   const sources = new Map(filenames.map(name => [name, readFileSync(path.join(directory, name), "utf8")]));
   const fileDuration = name => sourceDuration(sources.get(name));
   const small = timings ? [] : filenames.filter(name => !shardCounts.has(name) && !standalone.has(name) &&

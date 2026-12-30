@@ -1,4 +1,7 @@
 {
+  "ciBlacksmithJobMaxSeconds": 300,
+  "ciBlacksmithWallWarnMs": 200000,
+  "ciBlacksmithWallMaxMs": 240000,
   "agentsRootMaxBytes": 32768,
   "agentsRootTargetBytes": 30720,
   "agentsChainMaxBytes": 32768,
