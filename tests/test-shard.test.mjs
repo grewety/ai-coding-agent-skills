@@ -417,36 +417,40 @@ const macosComparison = {
   ],
 };
 
-test("active placement uses the latest per-job Blacksmith spans and provisional independent suites", () => {
+test("active placement uses PR #1266 file timings and preserves the bundled replay", () => {
   const active = calibration.blacksmithRun52834254255;
   equal(active.run, "52834254255");
-  for (const [platform, total, digest, wall, loads] of [
+  equal(active.refreshRun, "52861165436");
+  for (const [platform, total, digest, wall, refreshed, loads] of [
     ["win32", 12, "53841c225d879de4af3e2aa087ac52dc8a7289116719e8e814ce9c95851e82db",
       [116, 306, 923, 86, 244, 72, 101, 132, 52, 387, 147, 238],
-      [355608, 355909, 354440, 183367, 355079, 163792, 192993, 321344, 145821, 357544, 301096, 357103]],
+      [24310, 3425, 26368, 2247, 16102, 576942],
+      [323870, 347574, 347604, 63225, 322085, 44192, 73393, 234251, 600850, 349466, 322042, 347338]],
     ["darwin", 2, "cb0dcf0f0c91e45ddf9d2332a1049e208ba40675f64b8ac6fc0ef641fe3f06f5",
-      [254, 214], [571562, 571562]],
+      [254, 214], [7263, 2551, 10313, 944, 3061, 17445], [570450, 570451]],
   ]) {
-    const { shards, spansMs, provisionalMs, wallSeconds } = active[`${platform}/${total}`];
+    const { shards, spansMs, refreshJobIds, bundledDocumentationMs, wallSeconds } = active[`${platform}/${total}`];
     deepEqual(shards.flat().sort(), bundled);
-    deepEqual(Object.keys(spansMs).sort(), bundled);
-    equal(createHash("sha256").update(JSON.stringify(spansMs)).digest("hex"), digest);
+    deepEqual(Object.keys(spansMs).sort(), inventory);
+    const original = { ...spansMs, [documentation]: bundledDocumentationMs };
+    for (const name of promoted) delete original[name];
+    equal(createHash("sha256").update(JSON.stringify(original)).digest("hex"), digest);
     deepEqual(wallSeconds, wall);
-    deepEqual(new Set(Object.keys(provisionalMs)), new Set([documentation, ...promoted]));
-    for (const name of promoted) {
-      ok(shardDuration(name, platform, total) >= 100);
-      equal(provisionalMs[name], Math.ceil(spansMs[documentation] / 600) * 100);
-    }
+    const suites = [documentation, ...promoted];
+    deepEqual(new Set(Object.keys(refreshJobIds)), new Set(suites));
+    deepEqual(suites.map(name => spansMs[name]), refreshed);
     const current = shardsFor(total, platform);
     assertInventory(current, total, platform);
-    const weights = { ...spansMs, ...provisionalMs };
-    const load = files => sum(files.map(file => weights[file]));
+    const load = files => sum(files.map(file => spansMs[file]));
     const refined = current.map(load);
     if (platform === "win32") {
-      assertSeparated(current, [documentation, ...promoted]);
+      assertSeparated(current, suites);
+      const tick = testFile("wave-train-runner-tick");
+      assertSeparated(current, [tick, supervisor, testFile("delivery-operations-supervisor-runner-preclaim")]);
+      // Tick alone exceeds the initial peak. Check refinement of the remaining jobs.
       const initialPeak = max(shards.map(load));
       equal(initialPeak, 536636);
-      ok(max(refined) < initialPeak, "Refinement must reduce the initial Windows peak");
+      ok(max(current.map(files => load(files.filter(file => file !== tick)))) < initialPeak);
     }
     for (const files of current) deepEqual(files, files.toSorted());
     deepEqual(refined, loads);

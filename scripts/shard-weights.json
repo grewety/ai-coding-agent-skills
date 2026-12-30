@@ -3870,7 +3870,7 @@
     },
     "blacksmithRun52834254255": {
       "run": "52834254255",
-      "source": "Blacksmith TEST_SHARD_TIMINGS_MS by suite, latest attempt per job. Job durations include setup and build. Provisional placement divides the bundled documentation span evenly across six files, rounded up to 100 ms. Historical replays retain the bundled span. New hosted and median weights start at 100 ms.",
+      "source": "Blacksmith TEST_SHARD_TIMINGS_MS by suite, latest attempt per job. Shards and wallSeconds record run 52834254255 including setup and build for job durations. For its original spans omit the five promotions and restore bundledDocumentationMs. Active spansMs replace only the six documentation suites with direct per-file measurements from PR #1266 run 52861165436. Hosted and historical median tables remain independent.",
       "win32/12": {
         "wallSeconds": [
           116,
@@ -4020,7 +4020,7 @@
           "delivery-preflight.test.mjs": 23949,
           "delivery-runtime.test.mjs": 117359,
           "delivery-status.test.mjs": 84,
-          "documentation.test.mjs": 717256,
+          "documentation.test.mjs": 24310,
           "evidence-retention.test.mjs": 2070,
           "executable-specs-and-tdd.test.mjs": 571,
           "external-verification.test.mjs": 2363,
@@ -4080,15 +4080,21 @@
           "worker-handoff.test.mjs": 990,
           "workflow-hardening.test.mjs": 439,
           "worktree-lifecycle.test.mjs": 60922,
-          "xdg-records.test.mjs": 1623
+          "xdg-records.test.mjs": 1623,
+          "docs-site.test.mjs": 3425,
+          "openspec-policy-context.test.mjs": 26368,
+          "wave-train-runner-tick.test.mjs": 576942,
+          "wave-train-watchdog.test.mjs": 2247,
+          "wave-train-runner-derivation.test.mjs": 16102
         },
-        "provisionalMs": {
-          "documentation.test.mjs": 119600,
-          "docs-site.test.mjs": 119600,
-          "openspec-policy-context.test.mjs": 119600,
-          "wave-train-watchdog.test.mjs": 119600,
-          "wave-train-runner-derivation.test.mjs": 119600,
-          "wave-train-runner-tick.test.mjs": 119600
+        "bundledDocumentationMs": 717256,
+        "refreshJobIds": {
+          "docs-site.test.mjs": "163642880775",
+          "documentation.test.mjs": "163642880896",
+          "openspec-policy-context.test.mjs": "163642880845",
+          "wave-train-runner-derivation.test.mjs": "163642880878",
+          "wave-train-runner-tick.test.mjs": "163642880853",
+          "wave-train-watchdog.test.mjs": "163642880875"
         }
       },
       "darwin/2": {
@@ -4210,7 +4216,7 @@
           "delivery-preflight.test.mjs": 7502,
           "delivery-runtime.test.mjs": 47284,
           "delivery-status.test.mjs": 45,
-          "documentation.test.mjs": 43634,
+          "documentation.test.mjs": 7263,
           "evidence-retention.test.mjs": 1353,
           "executable-specs-and-tdd.test.mjs": 315,
           "external-verification.test.mjs": 1404,
@@ -4270,17 +4276,24 @@
           "worker-handoff.test.mjs": 1160,
           "workflow-hardening.test.mjs": 718,
           "worktree-lifecycle.test.mjs": 22086,
-          "xdg-records.test.mjs": 4324
+          "xdg-records.test.mjs": 4324,
+          "docs-site.test.mjs": 2551,
+          "openspec-policy-context.test.mjs": 10313,
+          "wave-train-runner-derivation.test.mjs": 3061,
+          "wave-train-runner-tick.test.mjs": 17445,
+          "wave-train-watchdog.test.mjs": 944
         },
-        "provisionalMs": {
-          "documentation.test.mjs": 7300,
-          "docs-site.test.mjs": 7300,
-          "openspec-policy-context.test.mjs": 7300,
-          "wave-train-watchdog.test.mjs": 7300,
-          "wave-train-runner-derivation.test.mjs": 7300,
-          "wave-train-runner-tick.test.mjs": 7300
+        "bundledDocumentationMs": 43634,
+        "refreshJobIds": {
+          "docs-site.test.mjs": "163642880805",
+          "documentation.test.mjs": "163642880805",
+          "openspec-policy-context.test.mjs": "163642880805",
+          "wave-train-runner-derivation.test.mjs": "163642880805",
+          "wave-train-runner-tick.test.mjs": "163642880805",
+          "wave-train-watchdog.test.mjs": "163642880805"
         }
-      }
+      },
+      "refreshRun": "52861165436"
     }
   },
   "win32": {

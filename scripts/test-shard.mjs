@@ -161,6 +161,8 @@ export const measuredRun = shardWeights.calibration.blacksmithRun52834254255;
 export const windowsPlacementMs = Object.freeze({ ...blacksmithWindowsRun52506583519.spansMs });
 const hotspotGroups = new Map([
   ["win32/12", [windowsAnchors, wave55Hotspots, wave48WindowsHotspots, lineageSuites, reviewSuites,
+    // Tick alone took 576,942 ms in PR #1266. Keep it off both Supervisor jobs.
+    ["wave-train-runner-tick.test.mjs", "delivery-operations-supervisor-runner-preclaim.test.mjs", supervisorSuites[0]],
     // These four pairs keep refineMeasuredShards from breaking the separations
     // already required by tests/test-shard.test.mjs.
     [supervisorSuites[1], "review-candidate.test.mjs"],
@@ -609,7 +611,7 @@ function refineMeasuredShards(original, jobs, separate, windows) {
 
 function placementDuration(name, platform, total, measured, replay, blacksmithWeights) {
   if (measured) {
-    return measured.provisionalMs?.[name] ?? measured.spansMs[name] ?? blacksmithFileDurations.get(`${platform}/${total}`).get(name) ??
+    return measured.spansMs[name] ?? blacksmithFileDurations.get(`${platform}/${total}`).get(name) ??
       estimateTestFileDuration(name, platform);
   }
   if (platform !== "win32" || total !== 6) return estimateShardFileDuration(name, platform, total);
@@ -690,11 +692,13 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     const recorded = new Set(measured.shards.flat());
     const additions = jobs.filter(job => !recorded.has(job.name));
     if (recorded.size + additions.length === selected.length &&
-        additions.every(job => Object.hasOwn(measured.provisionalMs ?? {}, job.name))) {
-      const initial = measured.shards.map(files => files.slice());
+        additions.every(job => Object.hasOwn(measured.refreshJobIds ?? {}, job.name))) {
+      let initial = measured.shards.map(files => files.slice());
       const costs = new Map(jobs.map(job => [job.name, job.duration]));
       const windows = platform === "win32";
-      const groups = windows && additions.length ? [...separate, Object.keys(measured.provisionalMs)] : separate;
+      const groups = windows && additions.length ? [...separate, Object.keys(measured.refreshJobIds)] : separate;
+      // Refine the other jobs before the long tick suite sets an unreachable peak.
+      if (windows && additions.length) initial = refineMeasuredShards(initial, jobs, groups, windows);
       for (const { name } of additions) {
         const eligible = initial.filter((files, index) =>
           (!windows || windowsPlacementMs[windowsAnchors[index]] < 488_000) && canShareShard(name, files, groups));
