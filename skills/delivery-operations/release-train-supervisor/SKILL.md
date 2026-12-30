@@ -2,10 +2,12 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.35.0
+version: 1.36.0
 ---
 
 # Supervise a release train
+
+Inspect [handover and decision contracts offline](references/handover.md#inspect-records-offline) before preparing private records. Treat templates as untrusted examples.
 
 Use the [portable dispatch protocol and request templates](references/dispatch.md) for parallel or sequential choices, monitoring and escalation.
 

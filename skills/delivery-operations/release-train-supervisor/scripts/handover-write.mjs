@@ -19,7 +19,8 @@ const changeId = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 const stage = /^[a-z][a-z0-9-]{0,62}$/;
 const states = ["working", "blocked", "ready", "completed"];
 const actions = ["approve", "approve-and-run", "finish", "retry", "disposition", "stop"];
-const text = (value) => typeof value === "string" && value.trim().length > 0 && value.length <= 2048 &&
+const textLimit = 2048;
+const text = (value) => typeof value === "string" && value.trim().length > 0 && value.length <= textLimit &&
   !/\p{Cc}/u.test(value);
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -61,7 +62,7 @@ function parseJson(source) {
 
 function pathname(root, change, file) {
   need(typeof root === "string" && path.isAbsolute(root), "Use an absolute records directory");
-  need(matches(changeId, change) && change.length <= 200, "Invalid change ID");
+  need(conforms(identifier, change), "Invalid change ID");
   const canonicalRoot = realpathSync.native(root);
   need(process.platform !== "win32" || canonicalRoot.toLowerCase() === path.normalize(root).toLowerCase(),
     "Use a canonical Windows records directory");
@@ -92,38 +93,155 @@ function readRecord(filename) {
   return bytes ? parseJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) : null;
 }
 
-function planIdentity(value) {
-  return matches(sha, value.planCommit) && matches(digest, value.planDigest);
+// The same rules drive record checks and offline descriptions. Keep the
+// runtime RegExp objects private and serialize their source for consumers.
+function shape(required, optional = {}, constraints = {}) {
+  return {
+    type: "object", required: Object.keys(required), optional: Object.keys(optional),
+    properties: { ...required, ...optional }, additionalProperties: false, ...constraints,
+  };
 }
 
-function prObservation(pr) {
-  return pr === null || (fields(pr, ["number", "url"], ["head", "state"]) &&
-    count(pr.number) && pr.number > 0 && matches(/^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/\d+$/, pr.url) &&
-    (pr.head === undefined || matches(sha, pr.head)) &&
-    (pr.state === undefined || ["open", "closed", "merged"].includes(pr.state)));
+const identifier = { pattern: changeId, maxLength: 200 };
+const timestamp = { format: "calendar UTC YYYY-MM-DDTHH:mm:ss[.SSS]Z (1-3 fractional digits)" };
+const literal = { format: "nonblank text without control characters", maxLength: textLimit };
+const revision = { pattern: sha };
+const plan = { planCommit: revision, planDigest: { pattern: digest } };
+const checkpoint = { pattern: stage };
+const positive = { type: "safeInteger", minimum: 1 };
+const amount = { type: "finiteNumber", minimum: 0 };
+const shared = { schema_version: { const: 1 }, change_id: identifier };
+const packets = shape({
+  completed: { type: "safeInteger", minimum: 0 },
+  total: { type: "safeInteger", minimum: 0 },
+}, {}, { lessOrEqual: ["completed", "total"] });
+const observation = shape({
+  number: positive, url: { pattern: /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/\d+$/ },
+}, { head: revision, state: { enum: ["open", "closed", "merged"] } }, { nullable: true });
+const grants = shape({}, {
+  max_packets: positive, budget_usd: amount, change_cap_usd: amount,
+  reviewer_host_config: { ...literal, absolutePath: true },
+  reviewer_configuration_sha256: plan.planDigest,
+}, {
+  paired: ["reviewer_host_config", "reviewer_configuration_sha256"],
+  lessOrEqual: ["budget_usd", "change_cap_usd"],
+});
+const driver = shape({
+  ...shared, state: { enum: states }, stage: checkpoint, head: { ...revision, nullable: true },
+  packets,
+  gates: {
+    type: "map", key: /^[a-z][a-z0-9_]*$/,
+    values: { enum: ["pass", "fail", "pending", "blocked", "skipped"] },
+  },
+  pr: observation, blocker: { ...literal, nullable: true }, next_action: literal, updated_at: timestamp,
+}, plan, {
+  paired: Object.keys(plan),
+  stages: {
+    "freeze-ready": { required: Object.keys(plan), equal: ["head", "planCommit"] },
+    shipped: { state: "completed", nonNull: ["head"], gates: { pages_parity: "pass", local_sync: "pass" } },
+  },
+  normalize: { completed: { blocker: null } },
+  match: "change_id",
+});
+const approval = { required: Object.keys(plan), expectedStage: "freeze-ready" };
+const decision = shape({
+  ...shared, change_id: { pattern: changeId }, decision_id: literal, action: { enum: actions }, issued_at: timestamp,
+}, { summary: literal, ...plan, candidate: revision, stage: checkpoint, grants }, {
+  paired: Object.keys(plan),
+  actions: {
+    approve: approval, "approve-and-run": approval,
+    finish: { required: ["candidate"], expectedStage: "finish-ready" },
+  },
+  expectedChange: identifier,
+  matchWhenPresent: ["change_id", ...Object.keys(plan), "candidate", "stage"],
+  freshness: {
+    field: "issued_at", defaultSeconds: 360, minSeconds: 1, maxSeconds: 86400,
+    integerSeconds: true, minElapsedMs: 0, inclusive: true,
+  },
+});
+
+export function handoverSchemas() {
+  const descriptor = schema => ({ ...schema, maxBytes: limit, duplicateKeys: false, authority: false });
+  return JSON.parse(JSON.stringify({ driver: descriptor(driver), decision: descriptor(decision) },
+    (_, value) => value instanceof RegExp ? value.source : value));
+}
+
+function conforms(rule, value) {
+  if (value === null) return rule.nullable === true;
+  if (rule.enum) return rule.enum.includes(value);
+  if (Object.hasOwn(rule, "const")) return value === rule.const;
+  if (rule.pattern) return matches(rule.pattern, value) && (!rule.maxLength || value.length <= rule.maxLength);
+  if (rule === timestamp) return Number.isFinite(utc(value));
+  if (rule.format === literal.format) return text(value) && (!rule.absolutePath || path.isAbsolute(value));
+  if (rule.type === "safeInteger") return Number.isSafeInteger(value) && value >= rule.minimum;
+  if (rule.type === "finiteNumber") return Number.isFinite(value) && value >= rule.minimum;
+  if (rule.type === "map") return object(value) && Object.entries(value).every(([key, entry]) =>
+    rule.key.test(key) && conforms(rule.values, entry));
+  if (rule.type !== "object" || !fields(value, rule.required, rule.optional)) return false;
+  for (const key of Object.keys(rule.properties)) {
+    if (Object.hasOwn(value, key) && !conforms(rule.properties[key], value[key])) return false;
+  }
+  if (rule.paired && rule.paired.some(key => Object.hasOwn(value, key)) &&
+    !rule.paired.every(key => Object.hasOwn(value, key))) return false;
+  if (rule.lessOrEqual) {
+    const [left, right] = rule.lessOrEqual;
+    if (value[left] !== undefined && value[right] !== undefined && value[left] > value[right]) return false;
+  }
+  return true;
+}
+
+function planIdentity(value) {
+  return conforms(plan.planCommit, value.planCommit) && conforms(plan.planDigest, value.planDigest);
 }
 
 function handover(value, change) {
-  need(fields(value, ["schema_version", "change_id", "state", "stage", "head", "packets",
-    "gates", "pr", "blocker", "next_action", "updated_at"], ["planCommit", "planDigest"]) &&
-    value.schema_version === 1 && value.change_id === change, "Invalid handover schema or change identity");
-  need(states.includes(value.state) && matches(stage, value.stage) && (value.head === null || matches(sha, value.head)) &&
-    Number.isFinite(utc(value.updated_at)) && text(value.next_action) && (value.blocker === null || text(value.blocker)),
-  "Invalid handover state, head or checkpoint fields");
-  need(fields(value.packets, ["completed", "total"]) && count(value.packets.completed) &&
-    count(value.packets.total) && value.packets.completed <= value.packets.total, "Invalid review packets");
-  need(object(value.gates) && Object.entries(value.gates).every(([key, status]) =>
-    /^[a-z][a-z0-9_]*$/.test(key) && ["pass", "fail", "pending", "blocked", "skipped"].includes(status)), "Invalid gate results");
-  need(prObservation(value.pr), "Invalid PR observation");
-  if (value.stage === "freeze-ready" || Object.hasOwn(value, "planCommit") || Object.hasOwn(value, "planDigest")) {
-    need(planIdentity(value) && (value.stage !== "freeze-ready" || value.head === value.planCommit), "Invalid frozen plan identity");
+  need(conforms(driver, value) && value[driver.match] === change, "Invalid handover schema, packets or change identity");
+  const rule = Object.hasOwn(driver.stages, value.stage) ? driver.stages[value.stage] : {};
+  if (rule.required) {
+    const [left, right] = rule.equal;
+    need(rule.required.every(key => Object.hasOwn(value, key)) && value[left] === value[right],
+      "Invalid frozen plan identity");
   }
-  if (value.stage === "shipped") {
-    need(value.state === "completed" && matches(sha, value.head) &&
-      value.gates.pages_parity === "pass" && value.gates.local_sync === "pass",
-    "Shipped requires a completed checkpoint with passing pages_parity and local_sync gates");
+  if (rule.gates) {
+    need(value.state === rule.state && rule.nonNull.every(key => value[key] !== null) &&
+      Object.entries(rule.gates).every(([key, status]) => value.gates[key] === status),
+      "Shipped requires a completed checkpoint with passing pages_parity and local_sync gates");
   }
-  return value.state === "completed" ? { ...value, blocker: null } : value;
+  const normalized = driver.normalize[value.state];
+  return normalized ? { ...value, ...normalized } : value;
+}
+
+function validDecision(value) {
+  if (!conforms(decision, value)) return false;
+  const rule = decision.actions[value.action];
+  return !rule || rule.required.every(key => Object.hasOwn(value, key));
+}
+
+export function validStructure(kind, value) {
+  if (kind === "decision") return validDecision(value);
+  if (kind !== "driver" || !object(value)) return false;
+  try {
+    handover(value, value.change_id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function template(kind) {
+  need(kind === "driver" || kind === "decision", "Use --template driver|decision");
+  const schema = kind === "driver" ? driver : decision;
+  const fixedTime = "2000-01-01T00:00:00Z";
+  const examples = {
+    schema_version: schema.properties.schema_version.const,
+    change_id: "synthetic-example-00000000000000000000000000",
+    state: "working", stage: "example", head: null, packets: { completed: 0, total: 0 },
+    gates: {}, pr: null, blocker: null, next_action: "Synthetic checkpoint only. Replace before use.",
+    updated_at: fixedTime, decision_id: "synthetic-no-authority", action: "stop", issued_at: fixedTime,
+  };
+  const record = Object.fromEntries(schema.required.map(key => [key, examples[key]]));
+  need(validStructure(kind, record), "Invalid synthetic template");
+  return record;
 }
 
 function stagedHandoverMatches(file, expected, bytes) {
@@ -201,54 +319,38 @@ export function publishHandover(root, change, value, {
   }
 }
 
-function grants(value) {
-  if (value === undefined) return true;
-  if (!fields(value, [], ["max_packets", "budget_usd", "change_cap_usd", "reviewer_host_config", "reviewer_configuration_sha256"])) return false;
-  const { max_packets: packets, budget_usd: budget, change_cap_usd: cap,
-    reviewer_host_config: host, reviewer_configuration_sha256: pin } = value;
-  const dollars = (amount) => amount === undefined || (Number.isFinite(amount) && amount >= 0);
-  return (packets === undefined || (count(packets) && packets > 0)) && dollars(budget) && dollars(cap) &&
-    (budget === undefined || cap === undefined || budget <= cap) &&
-    (host === undefined && pin === undefined || text(host) && path.isAbsolute(host) && matches(digest, pin));
+function fallback(status) {
+  return { status, next_action: "Hold the current checkpoint and verify the decision with the Supervisor." };
 }
 
-function validDecision(value) {
-  if (!fields(value, ["schema_version", "change_id", "decision_id", "action", "issued_at"],
-    ["summary", "planCommit", "planDigest", "candidate", "stage", "grants"]) ||
-    value.schema_version !== 1 || !matches(changeId, value.change_id) || !text(value.decision_id) ||
-    !actions.includes(value.action) || !Number.isFinite(utc(value.issued_at)) ||
-    (value.summary !== undefined && !text(value.summary)) || !grants(value.grants) ||
-    (value.stage !== undefined && !matches(stage, value.stage))) return false;
-  const planBound = ["approve", "approve-and-run"].includes(value.action) ||
-    Object.hasOwn(value, "planCommit") || Object.hasOwn(value, "planDigest");
-  const candidateBound = value.action === "finish" || Object.hasOwn(value, "candidate");
-  return (!planBound || planIdentity(value)) && (!candidateBound || matches(sha, value.candidate));
+function compareDecision(value, expected, now, age) {
+  if (!validDecision(value)) return fallback("invalid");
+  const rule = decision.actions[value.action];
+  if (decision.matchWhenPresent.some(key => Object.hasOwn(value, key) && value[key] !== expected[key]) ||
+    (rule && rule.expectedStage !== expected.stage)) return fallback("mismatch");
+  const { field, minElapsedMs } = decision.freshness;
+  const elapsed = now - utc(value[field]);
+  return elapsed < minElapsedMs || elapsed > age * 1000 ? fallback("stale") : { status: "current", decision: value };
 }
 
 function readDecision(root, change, options) {
   const now = options.at === undefined ? Date.now() : utc(options.at);
-  const age = Number(options["max-age-seconds"] ?? 360);
+  const { defaultSeconds, minSeconds, maxSeconds } = decision.freshness;
+  const age = Number(options["max-age-seconds"] ?? defaultSeconds);
   const expectedPlan = { planCommit: options["plan-commit"], planDigest: options["plan-digest"] };
   const expectedCandidate = options.candidate;
   const expectedStage = options.stage;
-  need(Number.isFinite(now) && count(age) && age > 0 && age <= 86_400, "Invalid decision check time or age");
+  need(Number.isFinite(now) && count(age) && age >= minSeconds && age <= maxSeconds, "Invalid decision check time or age");
   need((expectedPlan.planCommit === undefined && expectedPlan.planDigest === undefined || planIdentity(expectedPlan)) &&
     (expectedCandidate === undefined || matches(sha, expectedCandidate)) &&
     (expectedStage === undefined || matches(stage, expectedStage)), "Invalid expected decision identity");
-  const fallback = (status) => ({ status, next_action: "Hold the current checkpoint and verify the decision with the Supervisor." });
   let value;
   try { value = readRecord(pathname(root, change, "supervisor-decision.json")); }
   catch (error) { return fallback(error.code === "ENOENT" ? "missing" : "invalid"); }
   if (value === null) return fallback("missing");
-  if (!validDecision(value)) return fallback("invalid");
-  if (value.change_id !== change ||
-    (value.planCommit !== undefined && (value.planCommit !== expectedPlan.planCommit || value.planDigest !== expectedPlan.planDigest)) ||
-    (value.candidate !== undefined && value.candidate !== expectedCandidate) ||
-    (value.stage !== undefined && value.stage !== expectedStage) ||
-    (["approve", "approve-and-run"].includes(value.action) && expectedStage !== "freeze-ready") ||
-    (value.action === "finish" && expectedStage !== "finish-ready")) return fallback("mismatch");
-  const elapsed = now - utc(value.issued_at);
-  return elapsed < 0 || elapsed > age * 1000 ? fallback("stale") : { status: "current", decision: value };
+  return compareDecision(value, {
+    change_id: change, ...expectedPlan, candidate: expectedCandidate, stage: expectedStage,
+  }, now, age);
 }
 
 const qualifiedWindowsPath = value => typeof value === "string" &&
@@ -356,7 +458,15 @@ export function reportHerdr(record, { adapter, terminal, cwd, coreId, coreVersio
 }
 
 function main() {
+  if (process.argv[2] === "describe") {
+    const { values, tokens } = parseArgs({ args: process.argv.slice(3), tokens: true,
+      options: { kind: { type: "string" }, json: { type: "boolean" } } });
+    need(tokens.length === 2 && values.json && ["driver", "decision"].includes(values.kind),
+      "Use describe --kind driver|decision --json");
+    return handoverSchemas()[values.kind];
+  }
   const { values, tokens } = parseArgs({ options: {
+    schema: { type: "boolean" }, template: { type: "string" },
     "records-dir": { type: "string" }, "change-id": { type: "string" }, json: { type: "string" },
     "read-decision": { type: "boolean" }, "report-herdr": { type: "boolean" },
     "herdr-adapter": { type: "string" }, "herdr-terminal": { type: "string" },
@@ -367,8 +477,16 @@ function main() {
     "plan-digest": { type: "string" }, candidate: { type: "string" }, stage: { type: "string" },
   }, tokens: true });
   need(new Set(tokens.map(({ name }) => name)).size === tokens.length, "Duplicate CLI option");
+  if (values.template !== undefined) {
+    need(tokens.length === 1, "Use --template alone");
+    return template(values.template);
+  }
+  if (values.schema) {
+    need(tokens.length === 1, "Use --schema alone");
+    return handoverSchemas();
+  }
   const { "records-dir": root, "change-id": change, json } = values;
-  need(matches(changeId, change) && change.length <= 200, "Invalid change ID");
+  need(conforms(identifier, change), "Invalid change ID");
   need(typeof root === "string" && path.isAbsolute(root), "Use an absolute records directory");
   const readOnly = ["at", "max-age-seconds", "plan-commit", "plan-digest", "candidate", "stage"];
   const adapter = values["herdr-adapter"];
