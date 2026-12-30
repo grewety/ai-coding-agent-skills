@@ -26,7 +26,7 @@ import {
 } from "./lib.mjs";
 import { runFleet } from "./wiki-fleet-status.mjs";
 import { runSkillDoctor } from "./wiki-skill-doctor.mjs";
-import { doctor as localDoctor } from "./wiki-check.mjs";
+import { doctor as localDoctor, renderDoctor } from "./wiki-check.mjs";
 import { renderGrooming, runGrooming } from "./wiki-brief-grooming.mjs";
 import { withBriefLock } from "./wiki-vault-lock.mjs";
 import { busCommand } from "./wiki-bus.mjs";
@@ -178,7 +178,8 @@ import { runIssueIntake } from "./wiki-issue-intake.mjs";
 export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./lib.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
 import { diagnoseBindings, inspectRelationshipHealth, resolveStore } from "./scaffold-paths.mjs";
-import { adoptVault, addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
+import { runLocalConfig } from "./local-config.mjs";
+import { acquireScaffoldLock, adoptVault, addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
 
 import {
   briefMove, briefNew, briefShip, findLocalBinding, findLocalWorktreeBindings, locateActiveBrief, projectFile, readLaneBriefs,
@@ -208,6 +209,7 @@ function checkClaimReadiness(root, project, probe) {
 }
 
 export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
+  if (argv[0] === "local-config") return runLocalConfig(argv.slice(1), acquireScaffoldLock, subcommandHelp["local-config"]);
   if (argv[0] === "fleet-status") return runFleet(argv.slice(1));
   if (argv[0] === "skill-doctor") return runSkillDoctor(argv.slice(1), subcommandHelp["skill-doctor"]);
   if (["inbox-submit", "inbox-drain", "broadcast-release"].includes(argv[0]) && !argv.includes("--help")) {
@@ -425,15 +427,7 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     if (command === "doctor") {
       const result = doctor(root, { ...values, readinessLint: values["readiness-lint"] });
       if (values.json) print(result);
-      else {
-        for (const check of result.checks) {
-          console.log(`[${check.status.toUpperCase()}] ${check.name}: ${check.message}`);
-        }
-        for (const entry of result.baseline.differences) {
-          if (entry.packageChange === "unchanged" && entry.vaultState === "baseline") continue;
-          console.log(`  ${entry.path} (${entry.ownership}): package ${entry.packageChange}, vault ${entry.vaultState}, installed comparison ${entry.installedComparison}`);
-        }
-      }
+      else renderDoctor(result);
       if (!result.ok) process.exitCode = 1;
       return;
     }
@@ -443,14 +437,18 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
   }
 }
 
-export function localWikiBindings(root, inventory = checkoutInventory(root)) {
+export function localWikiBindings(root, inventory) {
+  return localWikiNote(root, inventory).contents;
+}
+
+export function localWikiNote(root, inventory = checkoutInventory(root)) {
   const primary = inventory.worktrees.find(({ isPrimary }) => isPrimary);
   const localFile = "_meta/local.md";
   const localRoot = existsSync(safeVaultPath(root, localFile)) || !primary ? root : primary.path;
   const file = safeVaultPath(localRoot, localFile);
-  if (!existsSync(file)) return "";
+  if (!existsSync(file)) return { file, contents: "" };
   privateSafe(localRoot);
-  return readText(file);
+  return { file, contents: readText(file) };
 }
 
 export function wavePlan(root, options = {}) {

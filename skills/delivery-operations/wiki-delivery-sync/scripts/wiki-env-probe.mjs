@@ -15,11 +15,12 @@ import {
 
 export { noteOwnership, setupHints, supervisorReadiness };
 
+import { credentialPrefix, privateSettings, permissionRemedy } from "./local-config.mjs";
 const localNote = "_meta/local.md";
 const hostNote = "host.json";
 const manifests = ["package.json", "pnpm-lock.yaml", "package-lock.json", "pyproject.toml", "Cargo.toml", "go.mod"];
 const reviewerClients = ["claude", "codex", "grok", "pi", "hermes", "opencode", "kilo", "agy"];
-const token = /^(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AIza|AKIA|eyJ)/i;
+
 
 function privateFile(base, target, context) {
   const present = context.absolute(base) && Boolean(attempt(() => privateLeaf(context.paths.join(base, target), context)));
@@ -42,6 +43,9 @@ function inspectLocal(root, context, git, verifyPrivate) {
   const bytes = safe && present ? attempt(() => readLocalFile(root, localNote, context)) : null;
   if (present && bytes === null) state.safe = false;
   const result = bytes === null ? null : attempt(() => diagnoseBindings(bytes, root, context.platform));
+  if (result && !privateSettings(file, bytes, result.settings, context.readFileBytes)) {
+    return { state: { ...state, safe: false }, remedy: permissionRemedy, body: "", projects: [], ownership: new Map() };
+  }
   const projects = result?.bindings;
   if (result?.invalidProjects.length) {
     state.invalidProjects = result.invalidProjects;
@@ -50,7 +54,7 @@ function inspectLocal(root, context, git, verifyPrivate) {
   let body = "";
   if (projects && !state.invalidProjects) {
     const normalized = bytes.replace(/\r\n/g, "\n");
-    state.frontmatterFormat = normalized.startsWith("---\nprojects: [") ? "canonical-json" : "block-yaml";
+    state.frontmatterFormat = /^projects: \[/m.test(normalized.split("\n---\n")[0]) ? "canonical-json" : "block-yaml";
     state.projectCount = projects.length;
     body = normalized.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "");
     state.bodyState = !body.trim() || body.trim() === "# Private bindings" ? "stub" : "populated";
@@ -67,7 +71,7 @@ function hostSummary(configRoot, context) {
   const model = data?.reviewer?.model;
   const reviewerModel = reviewerClient && typeof model === "string" &&
     /^[a-z0-9][a-z0-9_.:/@+-]{0,127}$/i.test(model) && !model.includes("://") &&
-    !model.split("/").some((part) => part === ".." || token.test(part)) ? model : null;
+    !model.split("/").some((part) => part === ".." || credentialPrefix.test(part)) ? model : null;
   const publicFields = { schemaVersion, reviewerClient, reviewerModel };
   const configurationSha256 = schemaVersion ?
     createHash("sha256").update(JSON.stringify(publicFields)).digest("hex") : null;
@@ -184,6 +188,7 @@ function vaultObservation(root, context, hooks) {
   const hooksConfigured = hooksPath === ".githooks";
   const wikiCheckOk = Boolean(checks && checks.length === 0 && local.state.bodyState !== "unverified");
   const pendingActions = [
+    local.remedy,
     ...(local.state.invalidProjects ?? []).map(key => key + " checkout unavailable (invalid binding)"),
     !vault.scaffolded && "Preview wiki init or reconcile runtime ownership.",
     !baselineRecorded && "Check baseline provenance with doctor.",

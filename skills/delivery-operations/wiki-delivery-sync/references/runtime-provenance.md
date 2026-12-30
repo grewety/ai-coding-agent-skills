@@ -1,5 +1,7 @@
 # Runtime provenance
 
+Version 1.43.0 adds `scripts/local-config.mjs` to the complete 1.42.x inventory. Preview the managed upgrade and resolve any unowned helper before replacement. Upgrade all readers before changing private frontmatter.
+
 Version 1.42.0 adds `scripts/wiki-fleet-status.mjs`. A complete 1.41.0 inventory can acquire it through the reviewed runtime upgrade. Reconcile any unowned file at that path before replacement.
 
 Version 1.41.0 adds `scripts/wiki-oss-pr-lifecycle.mjs` to the complete 1.40.0 runtime. Preview before upgrading and resolve unmanaged path conflicts separately. Reconciled pre-wave or pre-recap inventories may retain either standalone helper or both alongside bootstrap. Each retained path needs its own matching baseline and ownership hash.

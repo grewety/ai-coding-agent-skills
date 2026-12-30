@@ -108,7 +108,7 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   await t.test("GitHub pull inventory pagination", testGitHubPages);
   await t.test("read-only fleet and grant-aligned rotation", testFleet);
   const { put, records, vault, primary, repositories, portfolio, budget, outcome } = await portfolioFixture(t);
-  const local = await read(primary, privateNote);
+  const local = (await read(primary, privateNote)).replace("projects: ", "roles:\n  mechanical:\n    effort: low\nprojects: ");
   const foreign = process.platform === "win32" ? "/foreign" : path.win32.join("C:", "\\", "fixture");
   await write(primary, privateNote, local.replace('{"repository":"team/alpha"', () =>
     '{"records_root":' + JSON.stringify(foreign) + ',"repository":"team/alpha"'));
@@ -116,7 +116,7 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   assert.doesNotThrow(() => reconcile(vault));
   assert.doesNotThrow(() => wavePlan(vault, { project: "alpha" }));
   const { inspectVaultBaseline } = await loadWiki("scaffold");
-  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.42.4");
+  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.43.0");
   const args = ["--all-projects"];
   const { heartbeat } = await loadWiki("wiki-heartbeat");
   const at = "2026-01-12T12:00:00Z";

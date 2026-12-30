@@ -139,7 +139,7 @@ async function testWindowsCoreDrivers(t) {
 const domainHelpers = ["scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
     "scripts/wiki-brief-grooming.mjs", "scripts/wiki-review-gates.mjs", "scripts/wiki-markdown.mjs",
     "scripts/session-rotation-adapters.mjs", "scripts/wiki-vault-lock.mjs", "scripts/wiki-bus.mjs", "scripts/wiki-skill-doctor.mjs",
-    "scripts/wiki-oss-pr-lifecycle.mjs", "scripts/wiki-fleet-status.mjs"];
+    "scripts/wiki-oss-pr-lifecycle.mjs", "scripts/wiki-fleet-status.mjs", "scripts/local-config.mjs"];
 
 fixtureTest("the 1.10.3 runtime inventory can add env-probe without claiming preexisting files", async (t) => {
   const root = await scratch(t);
@@ -228,7 +228,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.42.4");
+  assert.equal(upgraded.recorded.skill_version, "1.43.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -513,6 +513,7 @@ fixtureTest("project registration rejects nested verified roots and allows sibli
 });
 
 fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindings", async (t) => {
+  await t.test("private role edits and one-run rotation respect stored client identity", testPrivateRoles);
   await testCoreRotation(t, loadWiki);
   await t.test("carryover applies UTF-8 limits only to rotations with observations", async t => {
     const { rotationDocuments, appendRetroNotes } = await loadWiki("session-rotation-adapters");
@@ -815,7 +816,7 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
         assert.ok(!Object.hasOwn(other, "records_root"));
       }
     }
-    await write(vault, privateNote, annotated);
+    await write(vault, privateNote, annotated.replace("\n---\n", "\nroles:\n  driver:\n    model: sample-1\n---\n"));
   });
   assert.equal(await read(vault, "projects/alpha/TRAIN.md"), train);
   const beta = path.join(root, "beta$$$&");
@@ -827,6 +828,7 @@ fixtureTest("starter runtime rejects unsafe inputs and accepts documented bindin
     mergeAuthority: "external", upstreamRepository: "maintainers/beta",
   }));
   assert.equal(readBindings(await read(vault, "_meta/local.md")).find((item) => item.project_key === "beta").repository_root, beta);
+  assert.match(await read(vault, privateNote), /roles:\n  driver:\n    model: sample-1\n---/);
   const [declared] = JSON.parse((await read(vault, privateNote)).split("\n")[1].slice("projects: ".length));
   assert.equal(declared["repository_root_" + foreign], otherRoot);
   assert.equal(declared["repository_root_" + process.platform], repo);
@@ -2056,3 +2058,144 @@ fixtureTest("vault checker reports unsafe entries and continues independent find
     assert.throws(() => projectNames(root), /Invalid project directory name/);
   }
 });
+
+
+async function testPrivateRoles(t) {
+  const { root, vault } = await repoPair(t);
+  const { initVault, acquireScaffoldLock } = await loadWiki("scaffold");
+  const { readBindingDocument } = await loadWiki("scaffold-paths");
+  const { buildAgentLaunchCommand, executeRotation } = await loadWiki("session-rotation");
+  boot(initVault, vault);
+  const note = path.join(vault, privateNote);
+  const cli = (...args) => run(process.execPath, [wikiCli, "local-config", ...args, "--root", vault]);
+  const show = () => JSON.parse(cli("show"));
+  const set = (key, value) => cli("set", "roles." + key, value);
+  const base = "---\r\nprojects: []\r\ndownstream_wikis:\r\n  - sample-docs\r\nhub_wiki: sample-hub\r\n---\r\nprivate-sentinel\n";
+  await writeFile(note, base);
+  assert.deepEqual(show(), { downstream_wikis: ["sample-docs"], hub_wiki: "sample-hub" });
+  set("driver.model", "sample-1");
+  set("reviewer.second_opinion.client", "claude");
+  set("reviewer.second_opinion.effort", "high");
+  set("supervisor.zero_touch", "false");
+  set("supervisor.model", "original");
+  set("supervisor.model", "sample-2");
+  set("supervisor.effort", "medium");
+  const settings = show();
+  assert.equal(settings.roles.reviewer.second_opinion.effort, "high");
+  assert.equal(settings.roles.driver.model, "sample-1");
+  const saved = await read(vault, privateNote);
+  assert.ok(saved.endsWith(base.slice(5)));
+  assert.doesNotMatch(saved, /original/);
+  if (process.platform !== "win32") assert.equal((await lstat(note)).mode & 0o777, 0o600);
+  const lock = acquireScaffoldLock(vault);
+  try { assert.throws(() => set("driver.model", "locked")); }
+  finally { lock.close(true); }
+  const pointer = "Continue";
+  const build = overrides => buildAgentLaunchCommand({ wikiRoot: vault, pointer, ...overrides });
+  for (const model of ["--flag", "../secret", "a..b", "a/b", "a\\b", "a;b", "a\nb", "a b", "$HOME", "a'"]) {
+    assert.throws(() => build({ model }), /fail-closed/);
+    assert.throws(() => set("driver.model", model), error => !String(error.stderr).includes(vault));
+  }
+  assert.throws(() => set("__proto__.model", "bad"));
+  assert.throws(() => set("supervisor.model", "sk-synthetic"), error =>
+    !String(error.stderr).includes("sk-synthetic"));
+  assert.equal(await read(vault, privateNote), saved);
+  for (const invalid of ["roles:\n  supervisor:\n    model: bad;private-sentinel", "hub_wiki: ../bad",
+    "roles:\n  supervisor:\n    zero_touch: yes", "roles:\n  extra:\n    model: abc",
+    "downstream_wikis:\n  - repeated\n  - repeated", "roles: &x", "hub_wiki: a\nhub_wiki: b"]) {
+    const malformed = "---\nprojects: []\n" + invalid + "\n---\n";
+    assert.throws(() => readBindingDocument(malformed));
+    await writeFile(note, malformed);
+    assert.throws(() => executeRotation({ wikiRoot: vault, agent: "claude", adapter: "orca" },
+      () => assert.fail("No runner calls")), /invalid private rotation/);
+  }
+  await writeFile(note, saved);
+  const helper = new URL("../skills/delivery-operations/wiki-delivery-sync/scripts/local-config.mjs", import.meta.url);
+  const ignore = await read(vault, ".gitignore");
+  await write(vault, ".gitignore", "/_meta/local.md\n");
+  assert.throws(() => set("supervisor.model", "unprotected"));
+  assert.equal(await read(vault, privateNote), saved);
+  assert.ok(!(await readdir(path.dirname(note))).some(file => file.startsWith(".local-tmp-config-")));
+  await write(vault, ".gitignore", ignore);
+  const race = 'import { runLocalConfig } from ' + JSON.stringify(helper.href) + ';\n' +
+    'import { appendFileSync, readdirSync, statSync } from "node:fs";\n' +
+    'import { execFileSync } from "node:child_process";\n' +
+    'import assert from "node:assert/strict";\n' +
+    'process.chdir(process.argv[1]);\n' +
+    'runLocalConfig(["set", "roles.driver.effort", "low", "--root", process.argv[1]], () => ({\n' +
+    '  assertHeld() {\n' +
+    '    const dirs = readdirSync("_meta").filter(name => name.startsWith(".local-tmp-config-"));\n' +
+    '    assert.equal(dirs.length, 1);\n' +
+    '    const dir = "_meta/" + dirs[0];\n' +
+    '    if (process.platform !== "win32") assert.equal(statSync(dir).mode & 0o777, 0o700);\n' +
+    '    const files = readdirSync(dir);\n' +
+    '    assert.ok(files.some(name => name.endsWith(".pending")));\n' +
+    '    for (const file of [dir, ...files.map(name => dir + "/" + name)]) {\n' +
+    '      execFileSync("git", ["check-ignore", "--quiet", "--", file]);\n' +
+    '    }\n' +
+    '    appendFileSync(process.argv[2], "other writer");\n' +
+    '  }, close() {},\n' +
+    '}));';
+  assert.throws(() => run(process.execPath, ["--input-type=module", "-e", race, vault, note]));
+  assert.equal(await read(vault, privateNote), saved + "other writer");
+  assert.ok(!(await readdir(path.dirname(note))).some(file => file.endsWith(".pending") || file.startsWith(".local-tmp-config-")));
+  await writeFile(note, saved);
+  const records = path.join(root, "records");
+  await mkdir(records, { mode: 0o700 });
+  await write(vault, "scripts/wiki.mjs", 'console.log(process.argv.includes("--pointer") ? "Continue" : ' +
+    'JSON.stringify({ handover: { recommendation: { mode: "sequential", briefs: [{}] } }, rotation_prompt: "Next" }));\n');
+  gitIn(vault, "add", "--all");
+  commitFixture(vault);
+  const rotate = (...args) => JSON.parse(run(process.execPath, [path.join(path.dirname(wikiCli), "session-rotation.mjs"),
+    "rotate", "--wiki-root", vault, "--wave", "sample", "--adapter", "orca", "--records-root", records, "--project", "sample",
+    "--deadline", new Date(Date.now() + 600000).toISOString(), "--waves-remaining", "2", "--max-wall-hours", "1",
+    "--auto-promote", "false", "--dry-run", "--json", ...args]));
+  if (process.platform !== "win32") {
+    await writeFile(note, "---\nprojects: []\n---\n");
+    fs.chmodSync(note, 0o644);
+    assert.equal(build({}).agent, "agy");
+    assert.equal(rotate().agent, "agy");
+    await writeFile(note, saved);
+    assert.throws(() => build({}), /invalid private rotation/);
+    fs.chmodSync(note, 0o600);
+  }
+  for (const [agent, effort] of [["claude", "minimal"], ["agy", "minimal"], ["codex", "max"]]) {
+    assert.throws(() => build({ agent, effort }), /Unsupported effort/);
+    assert.throws(() => rotate("--agent", agent, "--effort", effort), /Unsupported effort/);
+    assert.throws(() => executeRotation({ wikiRoot: vault, adapter: "orca", agent, effort },
+      () => assert.fail("Invalid effort reached a runner")), /Unsupported effort/);
+  }
+  for (const [stored, agent, inherit] of [[undefined, "claude", false], [undefined, "agy", true],
+    ["agy", "claude", false], ["agy", "grok", false], ["claude", "claude-code", true]]) {
+    if (stored) set("supervisor.agent", stored);
+    const launch = build({ agent });
+    assert.equal(launch.args.includes("sample-2"), inherit);
+    assert.equal(launch.args.includes("medium"), inherit);
+    assert.equal(launch.zeroTouch, false);
+    assert.equal(rotate("--agent", agent).launchCommand, launch.commandString);
+  }
+  assert.throws(() => rotate("--model", "unsafe;input", "--model", "replacement"), /Repeated rotation option/);
+  assert.deepEqual(build({ effort: "high" }).args, ["claude", "--model", "sample-2", "--effort", "high", pointer]);
+  assert.match(rotate("--model", "once", "--zero-touch", "true").launchCommand,
+    /claude --model once --effort medium --dangerously-skip-permissions/);
+  assert.deepEqual(build({ agent: "codex", model: "one", effort: "high", core: true }).args,
+    ["codex", "-m", "one", "-c", 'model_reasoning_effort="high"', "--no-daemon", "-c",
+      "tui.notifications=false", "--approve-for-me", "-C", vault, "--", pointer]);
+  set("supervisor.effort", "minimal");
+  assert.throws(() => build({}), /Unsupported effort/);
+  assert.ok(build({ effort: "max" }).args.includes("max"));
+  set("supervisor.agent", "codex");
+  assert.ok(build({}).args.includes('model_reasoning_effort="minimal"'));
+  set("supervisor.profile", "stored");
+  assert.throws(() => build({ agent: "hermes" }), /profile/);
+  assert.deepEqual(build({ agent: "hermes", profile: "sample" }).args, ["hermes", "-p", "sample", "chat", "--in", vault]);
+  assert.throws(() => build({ agent: "grok", model: "bad" }));
+  assert.equal(show().roles.supervisor.model, "sample-2");
+  if (process.platform !== "win32") {
+    fs.chmodSync(note, 0o644);
+    assert.throws(show);
+    fs.chmodSync(note, 0o600);
+  }
+  gitIn(vault, "add", "-f", privateNote);
+  assert.throws(show);
+}

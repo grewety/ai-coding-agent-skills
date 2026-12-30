@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.57.0, wiki sync
-  is 1.42.4, and Supervisor is 1.32.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.58.0, wiki sync
+  is 1.43.0, and Supervisor is 1.32.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1269,6 +1269,12 @@ retains the seven answers and audit, then signs the recap digest. Reconcile
 missing predecessor evidence before dispatching under the same grant.
 
 ## Wiki runtime responsibilities
+
+### Private role settings
+
+Upgrade every reader to wiki sync 1.43.0 or later before adding optional sections to the ignored, untracked, owner-private `_meta/local.md`. Existing projects-only notes need no migration. Follow [local onboarding](../skills/delivery-operations/wiki-delivery-sync/references/local-environment-onboarding.md#private-role-settings) for the schema and client flags.
+
+From the primary vault, run `node scripts/wiki.mjs local-config show` to inspect preferences. For example, `node scripts/wiki.mjs local-config set roles.supervisor.effort high` updates one field. Run doctor and env-probe after edits. Rotation uses only Supervisor preferences. A separate Supervisor grant remains necessary even when zero-touch mode is enabled.
 
 ### Fleet status
 

@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.42.4
+version: 1.43.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -16,7 +16,7 @@ Use plain Markdown links and one authorized vault writer. Project instructions a
 
 ## 1. Scaffold and read back the vault
 
-For Hermes supervision, [verify the private profile](references/local-environment-onboarding.md#hermes-supervision) for vault and project before dispatch.
+[Verify the private Hermes profile](references/local-environment-onboarding.md#hermes-supervision) for vault and project before dispatch.
 
 Hindsight defaults to off. Follow [private memory setup](references/local-environment-onboarding.md#optional-hindsight) for Antigravity (agy), Hermes, Codex or Claude Code. Only interactive pairing on a verified product bank and wiki Supervisors on `wiki-shared` may opt in. Require `memory_mode: "tools"`, `auto_recall: false` and `auto_retain: false`. Exclude dialectic Honcho and global agy flat memory mounts. Give autonomous Drivers and Independent Reviewers clean sessions without memory plugins or mounts. Stop if isolation is uncertain.
 
@@ -34,8 +34,7 @@ For a fork without a baseline, preview `delivery-wiki adopt` or
 For owned scripts, preview `upgrade --replace-runtime`. Review the file list
 and confirm that exact preview before replacing runtime files. Keep a backup.
 
-Use [local environment onboarding](references/local-environment-onboarding.md)
-for offline inventory, operator review of the private note and reporting.
+Follow [onboarding](references/local-environment-onboarding.md) for offline inventory, private note review and reporting. Upgrade all readers before `local-config set`.
 Offer [Workspace setup and portable lifecycle hooks](references/workspace-multiplexer-onboarding.md)
 only for detected runtimes after review and opt-in.
 

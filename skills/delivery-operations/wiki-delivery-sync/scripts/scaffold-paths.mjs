@@ -1,9 +1,10 @@
+import { localSections, parseProjects, rootKey } from "./local-config.mjs";
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { recordsScalar, validRecordsRoot } from "./wiki-runtime.mjs";
+import { validRecordsRoot } from "./wiki-runtime.mjs";
 import { readBytes } from "./record-io.mjs";
 import { assertUnlinkedPath, readText, localGitEnv, sameNativePath, slugPattern } from "./lib.mjs";
 
@@ -674,7 +675,7 @@ if (isHermesEntrypoint()) {
   if (result.status !== "pass") process.exitCode = 1;
 }
 
-const rootKey = /^(repository_root|openspec_store_root|records_root)(?:_(win32|linux|darwin))?$/;
+
 
 function checkBindingPath(root, paths, platform) {
   // Simulated platforms can check syntax but cannot inspect a foreign filesystem.
@@ -696,58 +697,21 @@ export function readBindings(contents, vault, platform = process.platform) {
 
 export function diagnoseBindings(contents, vault, platform) {
   const invalidProjects = [];
-  const { bindings } = readBindingDocument(contents, vault, platform, invalidProjects);
-  return { bindings, invalidProjects };
+  const { bindings, settings } = readBindingDocument(contents, vault, platform, invalidProjects);
+  return { bindings, invalidProjects, settings };
+}
+
+export function hasLocalHeader(contents) {
+  return /^---\r?\n(?:projects|roles|downstream_wikis|hub_wiki):/.test(contents);
 }
 
 export function bindingDeclarations(contents) {
-  const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(contents.replace(/\r\n/g, "\n"));
-  if (!front) throw new Error("Private bindings have an unsupported or ambiguous format");
-  const lines = front[1].split("\n");
-  let projects;
-  if (/^projects: \[/.test(lines[0]) && lines.length === 1) {
-    const value = lines[0].slice(10);
-    projects = JSON.parse(value);
-    if (JSON.stringify(projects) !== value) throw new Error("Private bindings must use canonical JSON");
-  } else {
-    if (lines.shift() !== "projects:") throw new Error("Private bindings have an unsupported or ambiguous format");
-    projects = [];
-    for (const line of lines) {
-      const match = /^(  - |    )([a-z_][a-z_0-9]*):\s*(.*)$/.exec(line);
-      if (!match) throw new Error("Invalid private bindings YAML");
-      if (match[1] === "  - ") projects.push({});
-      const entry = projects.at(-1);
-      if (!entry || Object.hasOwn(entry, match[2])) throw new Error("Duplicate or misplaced private binding key");
-      let value = match[3].trim();
-      if (rootKey.exec(match[2])?.[1] === "records_root") {
-        // Keep unavailable telemetry from invalidating other binding consumers.
-        entry[match[2]] = recordsScalar(value);
-        continue;
-      }
-      if (!value) throw new Error("Invalid private binding scalar");
-      if (/^(?:null|~)$/i.test(value)) value = null;
-      else if (rootKey.test(match[2]) && /^(?:true|false|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?|0x[\da-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$/i.test(value)) {
-        throw new Error("Invalid private binding scalar");
-      } else if (value.startsWith('"')) value = JSON.parse(value);
-      else if (value.startsWith("'")) {
-        if (!value.endsWith("'")) throw new Error("Invalid private binding scalar");
-        value = value.slice(1, -1).replace(/''/g, "'");
-      } else if (/[#{}\[\]&*!|>'"%@\x60]/.test(value)) throw new Error("Invalid private binding scalar");
-      if (typeof value !== "string") throw new Error("Invalid private binding scalar");
-      if (match[2] === "__proto__") throw new Error("Invalid private binding key");
-      entry[match[2]] = value;
-    }
-  }
-  const optional = new Set(["openspec_store", "repository_host", "trusted_lifecycle_sha256", "lifecycle_policy", "hermes_profile"]);
-  if (!Array.isArray(projects) || projects.some(entry => !entry ||
-      Object.keys(entry).filter(key => !optional.has(key) && !rootKey.test(key)).sort().join(",") !== "project_key,project_path,repository")) {
-    throw new Error("Invalid private bindings");
-  }
-  return projects;
+  return parseProjects(localSections(contents).projects);
 }
 
 export function readBindingDocument(contents, vault, platform = process.platform, invalidProjects) {
-  const projects = bindingDeclarations(contents);
+  const sections = localSections(contents);
+  const projects = parseProjects(sections.projects);
   const seen = new Set();
   const paths = platform === "win32" ? path.win32 : path.posix;
   const bindings = projects.map(source => {
@@ -785,7 +749,7 @@ export function readBindingDocument(contents, vault, platform = process.platform
     if (Object.hasOwn(entry, "repository_host") && !validHost(entry.repository_host)) throw new Error("Invalid repository host");
     return entry;
   }).filter(Boolean);
-  return { bindings, declarations: projects };
+  return { bindings, declarations: projects, settings: sections.settings };
 }
 
 function validHost(host) {

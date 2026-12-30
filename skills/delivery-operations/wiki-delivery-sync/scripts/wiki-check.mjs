@@ -11,7 +11,8 @@ import {
 } from "./wiki-runtime.mjs";
 import { diagnoseBindings, inspectRelationshipHealth, resolveStore, storeSettings } from "./scaffold-paths.mjs";
 import { boundRepositoryState, inspectVaultBaseline } from "./scaffold.mjs";
-import { findLocalWorktreeBindings, localWikiBindings, projectFile } from "./wiki.mjs";
+import { incompatibleEffort, permissionRemedy, privateSettings } from "./local-config.mjs";
+import { findLocalWorktreeBindings, localWikiNote, projectFile } from "./wiki.mjs";
 import { lintNextBriefs } from "./wiki-overlap.mjs";
 import { supervisorReadiness } from "./wiki-env-probe.mjs";
 import { checkOwnerEdits, claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
@@ -137,6 +138,16 @@ function claimProjects(root) {
   return [...names];
 }
 
+export function renderDoctor(result) {
+  for (const check of result.checks) {
+    console.log(`[${check.status.toUpperCase()}] ${check.name}: ${check.message}`);
+  }
+  for (const entry of result.baseline.differences) {
+    if (entry.packageChange === "unchanged" && entry.vaultState === "baseline") continue;
+    console.log(`  ${entry.path} (${entry.ownership}): package ${entry.packageChange}, vault ${entry.vaultState}, installed comparison ${entry.installedComparison}`);
+  }
+}
+
 export function doctor(root, options = {}) {
   const platform = options.platform ?? process.platform;
   const checks = [];
@@ -192,17 +203,35 @@ export function doctor(root, options = {}) {
   }
 
   // 3. _meta/local.md repo & worktree git paths
-  const local = localWikiBindings(root);
+  const { file: localFile, contents: local } = localWikiNote(root);
   let invalidProject;
   addGitIdentityChecks(root, "vault", checks);
   const repoProjects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
     return existsSync(file) && projectRepository(parseFrontmatter(readText(file)).data, name);
   });
+  let diagnostic;
+  if (local) {
+    try {
+      const result = diagnoseBindings(local);
+      if (!privateSettings(localFile, local, result.settings)) {
+        invalidProject = "local";
+        checks.push({ name: "local", status: "fail", message: permissionRemedy });
+      } else {
+        diagnostic = result;
+        if (incompatibleEffort(result.settings.roles)) {
+          checks.push({ name: "local:effort", status: "fail", message: "Unsupported effort for stored client" });
+        }
+      }
+    } catch {
+      invalidProject = "local";
+      checks.push({ name: "local", status: "fail", message: "Invalid private configuration" });
+    }
+  }
   if (!local) {
     checks.push({ name: "local", status: "warn", message: "_meta/local.md not present (machine-local bindings optional)" });
-  } else {
-    const { bindings, invalidProjects } = diagnoseBindings(local);
+  } else if (diagnostic) {
+    const { bindings, invalidProjects } = diagnostic;
     invalidProject = invalidProjects[0];
     for (const project of invalidProjects) {
       checks.push({ name: `local:${project}:repo`, status: "fail",
