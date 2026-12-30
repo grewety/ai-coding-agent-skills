@@ -72,14 +72,14 @@ function fixture(t, policy, { draft = false, unmerged = false, proposal = "# Pro
   const canonical = value => stableJson(value) + "\n";
   const anchor = reviewLedgerAnchor(ledgerRoot, change);
   const active = path.join(ledgerRoot, ".direct-review-" + digest(canonical(change)));
-  function reserve(phase, attempt, amount, settled = false) {
+  function reserve(phase, attempt, amount, settled = false, configurationSha256 = hostSha256) {
     const versioned = Boolean(policy.budget);
     const invocations = versioned ? amount / tokens.budget.maxInvocationTokens : 1;
     const requestSha256 = digest(attempt);
     const purpose = phase === "planning" ? "approach" : "candidate";
     const reservation = { change, phase, purpose, attempt, requestSha256, invocations,
       target: phase === "planning" ? digest("draft") : plan, mode: policy.mode ?? "auto-approved",
-      configurationSha256: hostSha256, scopeSha256: digest("scope"), exportSha256: digest("export"),
+      configurationSha256, scopeSha256: digest("scope"), exportSha256: digest("export"),
       reservedAt: "2026-01-01T00:00:00.000Z", grantReference: null, retryReference: null,
       ...(versioned ? { schemaVersion: 2, budget: policy.budget, citationPriorStatus: null,
         tokenInvocations: { packets: Array.from({ length: invocations }, (_, i) => i + 1), fallback: false },
@@ -231,6 +231,31 @@ test("policy-context binds the anchored review ledger and refuses omitted holds,
   rmSync(f.active);
   mkdirSync(path.join(f.directory, "lock"));
   assert.match(f.query("execution", true).error, /busy/);
+});
+
+test("policy-context preserves settled planning charges across a reviewer host update", t => {
+  const f = fixture(t, tokens);
+  const host = path.join(f.root, "config", "host.json");
+  f.write(host, '{"model":"previous"}');
+  const previous = digest(readFileSync(host));
+  f.reserve("planning", "prior", 2000000, true, previous);
+  const data = { usage: { changeTokens: { settled: 2000000, held: 1000000 } } };
+  f.retain("execution", data);
+  const current = digest(readFileSync(host));
+  assert.notEqual(current, previous);
+  f.reserve("execution", "pending", 1000000);
+  const result = f.query("execution");
+  assert.equal(result.provenance.hostSha256, current);
+  assert.equal(result.remaining.changeTokens, 17000000);
+
+  f.retain("execution", data, { hostSha256: previous });
+  assert.match(f.query("execution", true).error, /conflicting review spend/);
+  f.retain("execution", data);
+  f.reserve("execution", "pending", 1000000, false, previous);
+  assert.match(f.query("execution", true).error, /pending review host/);
+  f.reserve("execution", "pending", 1000000);
+  f.reserve("planning", "prior", 2000000, true, "invalid");
+  assert.match(f.query("execution", true).error, /reservation binding/);
 });
 
 test("policy-context keeps automatic legacy ceilings above defaults unless explicitly tightened", t => {

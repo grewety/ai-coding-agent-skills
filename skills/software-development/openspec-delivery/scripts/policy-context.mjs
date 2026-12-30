@@ -113,7 +113,7 @@ function verifyLedger(spend, policy, excluded) {
       typeof record.target === "string" && record.target.length > 0 && Number.isFinite(Date.parse(record.reservedAt)) &&
       sha256Value(record.scopeSha256) && sha256Value(record.exportSha256) &&
       ["auto-approved", "explicit"].includes(record.mode) && count(invocations) && invocations > 0 &&
-      record.configurationSha256 === hostSha256 && sha256Value(record.requestSha256) &&
+      sha256Value(record.configurationSha256) && sha256Value(record.requestSha256) &&
       record.schemaVersion === (policy.budget ? 2 : 1) && budget?.mode === policy.budget?.mode,
     "Invalid review reservation binding");
     const packets = reviewPacketCount(record);
@@ -128,6 +128,8 @@ function verifyLedger(spend, policy, excluded) {
     const filename = "settlement-" + name;
     const settlement = settlements.delete(filename) ? ledgerRecord(path.join(directory, filename), 4096 + 65 * 512) : null;
     const charge = settlementCharge(record, settlement);
+    // Settled charges retain their original host pin across reviewer configuration changes.
+    need(settlement || record.configurationSha256 === hostSha256, "Mismatched pending review host");
     attempts.set(attempt, { record, status: settlement?.statusSha256 });
     fingerprints.push(sha256(stableJson([record, settlement])));
     const add = (dimension, amount) => {
