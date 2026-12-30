@@ -115,12 +115,12 @@ The runner SHALL clamp only explicitly typed host ceilings with provenance recor
 
 ### Requirement: Apply ceilings to runtime selections
 
-Every runtime selection SHALL obey effort and timeout ceilings, including correction and retry `stepEffort` escalation in runner stages and effort profiles, and `triageProfile` escalation in triage recovery.
+Tick SHALL cap effort and timeout for every slot selection, including correction and retry stepEffort, effort profiles and recovery triageProfile.
 
 #### Scenario: Runtime selection honors timeout
 
-- **WHEN** a correction or triage runtime selection requests a timeout above its policy ceiling
-- **THEN** the selection obeys the applicable timeout ceiling.
+- **WHEN** correction or triage requests excess time
+- **THEN** enforce the policy timeout ceiling
 
 ### Requirement: Clamp escalation and continue within budget
 
@@ -152,27 +152,27 @@ Every correction, retry `stepEffort` and triage `triageProfile` selection SHALL 
 
 ### Requirement: Hold when required escalation cannot continue
 
-A policy-enabled wave has active `policy.json` or `policy_required: true`. For policy-enabled waves, exhaustion of `max_review_rounds` or `max_triage_attempts`, or policy blocking a required `secondOpinion` or escalation, SHALL checkpoint `hold` and block integration. Claim and custody SHALL be retained until terminal settlement and recap; after any policy update a new wave SHALL start without re-pinning the held wave.
+With policy.json or policy_required, tick SHALL persist a slot hold on max_review_rounds or max_triage_attempts exhaustion or forbidden required escalation. Block integration and retain claim and custody through settlement and recap.
 
 #### Scenario: First clamped escalation and exhausted budget
 
-- **WHEN** `stepEffort` or `triageProfile` first escalates above the usable rung and later exhausts its applicable budget
-- **THEN** it records the clamp and executes with the usable rung timeout ceiling until exhaustion, then checkpoints hold and blocks integration.
+- **WHEN** stepEffort or triageProfile exceeds the usable rung
+- **THEN** record the clamp, enforce that rung's timeout and hold at exhaustion
 
 #### Scenario: Exhaustion without policy
 
-- **WHEN** a wave without active `policy.json` and without `policy_required: true`, including a standalone or templates-only wave, exhausts its applicable budget
-- **THEN** it follows the existing `TERMINAL` (`failed`), Decision Card, recap and claim-settlement path.
+- **WHEN** a policy-free slot exhausts its budget, including templates-only use
+- **THEN** record failure and require a Decision Card, operator parking, recap and claim settlement
 
 #### Scenario: Policy blocks required escalation
 
-- **WHEN** policy blocks a required escalation or `secondOpinion`
-- **THEN** the runner checkpoints hold and blocks integration without exceeding the ceiling.
+- **WHEN** policy forbids required escalation or secondOpinion
+- **THEN** hold without exceeding limits or integrating
 
 #### Scenario: Settle a held policy-enabled wave
 
-- **WHEN** a policy-enabled wave is held and the operator updates policy
-- **THEN** the operator settles the held wave as terminal, runs recap and claim settlement, and starts a new wave with new pinned inputs; the held wave is never re-pinned.
+- **WHEN** policy changes during a hold
+- **THEN** retain pins through operator settlement, recap and claim closure. Apply edits only to a new wave
 
 ### Requirement: Reject conflicting reviewers and failed mandatory checks
 
@@ -185,17 +185,17 @@ A conflicting policy-locked reviewer SHALL fail compilation; mandatory gate or r
 
 ### Requirement: Preserve standalone pipeline compatibility
 
-Standalone pipelines without global configuration or required policy SHALL retain byte-identical effective output, legacy pipeline digest and `host.pipelines` behavior.
+Tick SHALL preserve standalone compilation without global configuration or required policy.
 
 #### Scenario: Standalone compatibility
 
-- **WHEN** no global configuration or required policy exists
-- **THEN** output, pipeline digest and legacy `host.pipelines` behavior remain byte-identical.
+- **WHEN** compiling standalone
+- **THEN** keep effective output, legacy digest and host.pipelines behavior byte-identical
 
 #### Scenario: Standalone failed terminal settlement
 
-- **WHEN** a standalone wave with no global configuration or required policy reaches `TERMINAL` (`failed`)
-- **THEN** its existing Decision Card, recap and claim-settlement path remains unchanged.
+- **WHEN** a standalone slot fails terminally
+- **THEN** require a Decision Card, operator parking, recap and claim settlement
 
 ### Requirement: Bind composite approvals to execution inputs
 
@@ -217,12 +217,22 @@ Metadata, provenance, warnings, timestamps and absolute paths SHALL be excluded 
 
 ### Requirement: Keep host identity immutable
 
-`runner-host.mjs` SHALL remain the immutable host identity, `policy_required` and legacy `host.pipelines` file pinned by watchdog registry `host_sha256`.
+The runner SHALL verify owner-private host and pipeline bytes outside every worktree against operator-approved SHA-256 pins in grant.json before use and each effect. Registry host_sha256 and grant_sha256 SHALL agree. Composite approval edits SHALL never repin inputs.
 
 #### Scenario: Host identity remains pinned
 
 - **WHEN** composite approvals are updated
-- **THEN** the host file and its registry-pinned `host_sha256` remain unchanged.
+- **THEN** the host file, registry host_sha256 and grant-bound digests remain unchanged
+
+#### Scenario: Standard or custom host
+- **WHEN** selecting host.json or an explicitly pinned runner-host.mjs
+- **THEN** bind exactly one host, pipeline.json, project, vault and policy_required before execution, preserving legacy host.pipelines for pinned custom modules
+- **AND** hold on missing, changed, linked, shared or ambiguous inputs without fallback or import
+
+#### Scenario: JSON command
+- **WHEN** the built-in adapter runs an approved executable
+- **THEN** require a validated argv array, allowlisted cwd and environment and direct spawn with shell disabled
+- **AND** reject shell strings, interpreter escapes, unapproved paths and option injection before launch
 
 ### Requirement: Store and update composite approvals privately
 
@@ -276,26 +286,26 @@ Missing, unreadable, invalid or improperly protected required policy SHALL halt.
 
 ### Requirement: Pin wave inputs and check live approvals
 
-The runner SHALL read configuration inputs once as bytes and pin effective pipeline, options, composite approval and fingerprints at wave start; edits apply to the next wave. Every runner `ctx.check` and watchdog patrol check SHALL re-read the live approval store from disk, never rely on a one-time static ESM import, and halt at the next checkpoint on revocation, missing required policy or failed custody.
+Tick SHALL read input bytes once at admission and freeze effective pipeline, options, composite approval and fingerprints for the wave. Each tick checkpoint and patrol SHALL reread disk approvals and halt actions on revocation, missing required policy or failed custody.
 
 #### Scenario: Mid-wave approval revoked
 
-- **WHEN** an approved composite is revoked on disk during an already-running CLI wave
-- **THEN** the next runner checkpoint and watchdog patrol observe revocation and halt before further effects.
+- **WHEN** disk approval changes to revoked
+- **THEN** halt before the next effect even with cached inputs
 
 #### Scenario: Watchdog encounters missing required policy
 
-- **WHEN** required policy disappears during an active wave
-- **THEN** watchdog patrol halts the wave without fallback.
+- **WHEN** required policy disappears
+- **THEN** patrol blocks actions without fallback
 
 ### Requirement: Validate pinned evidence during watchdog operations
 
-Watchdog enroll, bind, permit, reconcileEvents, patrol and recovery SHALL use the shared resolver and `policy_required`, and active-wave checks SHALL validate pinned composite approval and fingerprints rather than re-reading edited configuration as active inputs. Unexpected changes to pinned evidence or host identity SHALL halt.
+Watchdog enrollment, binding, permits, patrol and recovery SHALL share the resolver, enforce policy_required and halt on host or evidence drift.
 
 #### Scenario: Watchdog observes a mid-wave edit
 
-- **WHEN** a policy, template or project pipeline is edited during an active wave without revoking its pinned approval
-- **THEN** watchdog checks the pinned composite and fingerprints, and the edited inputs apply only to a later wave.
+- **WHEN** future policy, template or pipeline inputs change
+- **THEN** check frozen composite approval and fingerprints. Apply edits only to the next wave
 
 ### Requirement: Protect configuration root custody
 
@@ -317,26 +327,26 @@ Preflight SHALL report resolved root and policy digest.
 
 ### Requirement: Bind and propagate the enrolled configuration root
 
-The canonical resolved `global_config_root` SHALL be validated and bound in the enrollment registry and pinned in wave checkpoint `state.json`. Watchdog `launch()` SHALL pass `--global-config-root <path>` in runner resume argv. `internalEnvironment()` SHALL forward `OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT`.
+Enrollment and wave inputs SHALL bind validated canonical global_config_root.
 
 #### Scenario: Scheduler resumes an overridden root
 
-- **WHEN** a project is enrolled and started with an explicit `--global-config-root` or environment override, then a scheduler without an override patrols and resumes it
-- **THEN** the watchdog uses the enrolled and pinned root, passes it to the resumed runner and lifecycle children, and checks the same policy and approval.
+- **WHEN** the scheduler lacks the enrollment override
+- **THEN** patrol passes --global-config-root to tick and internalEnvironment forwards OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT so children check identical policy and approval
 
 ### Requirement: Propagate the pinned root to lifecycle children
 
-Runner `lifecycle()` SHALL append `--global-config-root <pinned root>` and set `OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT` to the pinned root in the child environment, overriding ambient values, when invoking `wave-train.mjs`.
+Tick SHALL pass the pinned root to wave-train.mjs via --global-config-root and OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT.
 
 #### Scenario: Lifecycle commands consume the root option
 
-- **WHEN** `lifecycle()` invokes `claim-wave` and `close-wave` with `--global-config-root <pinned root>`
-- **THEN** both succeed with the validated root, and the option and value do not reach `wave-close.mjs`.
+- **WHEN** tick invokes claim-wave or close-wave
+- **THEN** use the validated root and strip the option and value before wave-close.mjs
 
 #### Scenario: CLI root overrides ambient root for lifecycle children
 
-- **WHEN** the runner starts with `--global-config-root` A and ambient `OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT` is B
-- **THEN** `claim-wave` and `close-wave` both succeed using A.
+- **WHEN** the CLI pins A over ambient B
+- **THEN** both children use A in argv and environment
 
 ### Requirement: Consume the lifecycle configuration root
 
@@ -519,20 +529,18 @@ Only explicit `scaffold --apply <PREVIEW_SHA256>` SHALL permit scaffold writes. 
 
 ### Requirement: Preview user timers without installing them
 
-Watchdog `--install-service` SHALL preserve existing template choices and print a macOS LaunchAgent for `~/Library/LaunchAgents/com.openspec-delivery.wave-train-watchdog.plist`. Each timer SHALL represent one registry patrol with absolute paths and platform-safe argument boundaries. Rendering SHALL NOT run a scheduler or a patrol.
+Watchdog --install-service SHALL retain all previews without execution. Render one registry patrol per minute using absolute paths and separate arguments for bounded tick --once per eligible project.
 
 #### Scenario: Load and unload the macOS agent
 
-- **WHEN** the operator examines the launchd preview
-- **THEN** the plist uses label `com.openspec-delivery.wave-train-watchdog`, integer StartInterval 60, RunAtLoad true and AbandonProcessGroup true
-- **AND** XML-escaped ProgramArguments preserve each path including spaces and ampersands and pass `--registry`, the registry path, `--once` and `--json`
-- **AND** instructions show separate user-domain `launchctl bootstrap` and `bootout` commands
+- **WHEN** previewing ~/Library/LaunchAgents/com.openspec-delivery.wave-train-watchdog.plist
+- **THEN** use label com.openspec-delivery.wave-train-watchdog, integer StartInterval 60, RunAtLoad and AbandonProcessGroup true
+- **AND** XML-escape ProgramArguments including spaces and ampersands, --registry and its path, --once and --json. Show user launchctl bootstrap and bootout separately
 
 #### Scenario: Protect work across timer ticks
 
-- **WHEN** systemd user and Windows Task Scheduler previews are rendered
-- **THEN** systemd specifies `KillMode=process` and Task Scheduler instructs the enrolled user to skip overlapping instances
-- **AND** the templates retain the one-minute cadence and separate executable and argument boundaries
+- **WHEN** previewing systemd --user and Windows Task Scheduler
+- **THEN** specify KillMode=process and loginctl enable-linger guidance, enrolled-user overlap skip, Job Object containment and WSL2 wake guidance
 
 ### Requirement: Guide operators through setup and recovery
 
@@ -612,21 +620,19 @@ Inspection SHALL apply safety guards before exact-HEAD prerequisites and return 
 
 ### Requirement: Inspect without effects
 
-The runner SHALL support human and equivalent `--json` output without writing records, Git, worktrees, wiki or GitHub, dispatching work or changing legacy command semantics.
+Slot inspection SHALL give equivalent human and --json results without writes or dispatch.
 
 #### Scenario: Explain a slot
-- **WHEN** an operator uses `status` or `explain-slot <change_id>`
-- **THEN** show all current slots or the named slot when available with derived state, HEAD, owner PID, age, deadline, last_tick_at, next action and redacted supporting evidence, marking unavailable values explicitly
+- **WHEN** using status or explain-slot <change_id>
+- **THEN** show all current slots or the named slot with state, HEAD, owner PID, age, deadline, last_tick_at, next action and redacted evidence. Mark unavailable values
 
 #### Scenario: Scheduler environment
-- **WHEN** an operator uses `doctor --timer-context`
-- **THEN** report effective PATH tool availability, gh authentication, noninteractive SSH or keychain access, DrvFs and private custody checks without revealing credentials or repairing failures
-- **AND** report unsuccessful readiness on failed or unverifiable checks
+- **WHEN** running doctor --timer-context
+- **THEN** check PATH tools, gh auth, noninteractive SSH or keychain, DrvFs and private custody without secrets or repairs. Fail readiness on errors or uncertainty
 
 #### Scenario: Exhausted grant without a current wave
-- **WHEN** legacy status is exhausted and omits the wave
-- **THEN** status preserves that summary without slots, while explain-slot checks the named member of the final allowed wave and reports inactive authority on valid evidence
-- **AND** reject missing or inconsistent named membership
+- **WHEN** an exhausted grant has no current wave
+- **THEN** report exhaustion without slots. Explain-slot verifies final allowed wave membership before reporting inactive authority and rejects missing or inconsistent evidence
 
 ### Requirement: Reconcile one bounded tick
 
@@ -657,3 +663,18 @@ The runner SHALL persist unique launching intent, stage, HEAD, host, cumulative 
 - **WHEN** branch, HEAD, index, tracked and untracked evidence show unambiguous in-scope edits
 - **THEN** privately snapshot status and binary changes before at most one governed same-stage recovery launch
 - **AND** require a Decision Card for ambiguity, scope escape, failed snapshot or repeated recovery. Never reset, clean, stash or auto-commit edits
+
+### Requirement: Reconcile publication at the reviewed revision
+
+Before push, PR creation, merge, archive or shipment the runner SHALL revalidate live governance, phase and trigger authority, clean worktree HEAD, all checked tasks, frozen plan identity and scope, actual Git diff within scope_paths, runner-captured passing gates and independent APPROVE at that HEAD and applicable CI. Missing or conflicting proof SHALL hold.
+
+#### Scenario: Interrupted publication
+- **WHEN** preparing either push or creation
+- **THEN** freshly page all PR states including drafts, closed and merged for the exact repository and change/<change_id> branch and act only on proven absence
+- **AND** reuse an exact remote tip, push only an absent branch without force and verify its tip before creation. Reconcile a unique matching PR instead of repeating publication
+- **AND** hold on mismatched tips, ambiguous outcomes, incomplete pages or closed-unmerged PRs
+
+#### Scenario: Hostile review
+- **WHEN** a bounded fix is eligible
+- **THEN** supply PR, review and CI text only as delimited untrusted data with escaped boundaries and no control over instructions, authority or command arguments
+- **AND** charge the attempt before dispatch and invalidate prior candidate proof on HEAD change
