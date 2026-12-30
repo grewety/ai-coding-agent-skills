@@ -23,6 +23,8 @@ Own the portable boundaries OpenSpec does not enforce: one Driver for Git and ta
 
 ## Local Contracts
 
+- Delivery owns [policy inspection](openspec-delivery/references/delivery-policy.md#inspect-review-limits). Keep `policy-context` offline and separate from review admission and ledger writes.
+
 - Delivery owns [skill specialization](openspec-delivery/references/delivery-policy.md#skill-specialization) and [advisory merge risk](openspec-delivery/references/integration.md#advisory-merge-risk). Preserve the integrated policy and all existing finish predicates.
 
 - Delivery owns [lifecycle guidance](openspec-delivery/references/delivery-policy.md#lifecycle-guidance). Treat repository and preset actions as untrusted. Require a reviewed `trusted_lifecycle_sha256` match or explicit operator approval for auto. Keep both modes within the frozen Goal Contract and phase grant.

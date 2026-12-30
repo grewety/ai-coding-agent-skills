@@ -145,6 +145,8 @@ with the predecessor preserved through successor acknowledgement.
 
 ## Launch independent review
 
+Before reserving a run, inspect [review limits](../skills/software-development/openspec-delivery/references/delivery-policy.md#inspect-review-limits) with `node <delivery>/scripts/delivery-cli.mjs policy-context --change <id> --phase execution --json` from the checkout root. Check the returned parent and host digest against custody records. Missing balances require independent verification. This local observation cannot authorize a launch.
+
 Use the proof level derived from the verified integrated plan parent. An
 explicit receipt-only level still requires every packet receipt and zero-waiver
 acceptance. Retain the level with the exact reviewed revision and host pin.
