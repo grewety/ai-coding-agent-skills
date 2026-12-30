@@ -37,7 +37,7 @@ export {
 
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked", contributed: "Contributed" };
 export const wikiSubcommands = ["local-config", "fleet-status", "inbox-submit", "inbox-drain", "broadcast-release", "init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim",
-  "brief-review-hash", "brief-audit", "brief-drop", "brief-reprioritize", "brief-move", "brief-ship", "issue-intake", "log-new", "runtime-state", "view", "context", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "retro-note", "wave-recap", "heartbeat", "portfolio-digest", "skill-doctor", "doctor"];
+  "brief-review-hash", "brief-review-record", "brief-audit", "brief-drop", "brief-reprioritize", "brief-move", "brief-ship", "issue-intake", "log-new", "runtime-state", "view", "context", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "retro-note", "wave-recap", "heartbeat", "portfolio-digest", "skill-doctor", "doctor"];
 export const issueBodyHashPattern = /^[a-f0-9]{64}$/;
 
 const alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
@@ -96,6 +96,28 @@ function encode(value, length) {
 
 export function readText(file) {
   return readFileSync(file, "utf8");
+}
+
+// Replace only the selected scalar lines. Preserve mixed line endings, BOM and the exact body.
+export function rewriteHeader(bytes, fields, format = String) {
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  const lines = text.split(/(?<=\n)/);
+  let close = lines.findIndex((line, i) => i > 0 && /^---[ \t]*(?:\r?\n)?$/.test(line));
+  if (close < 0) throw new Error("Missing frontmatter");
+  const newline = lines[0].endsWith("\r\n") ? "\r\n" : "\n";
+  for (const [key, value] of Object.entries(fields)) {
+    const pos = lines.findIndex((line, i) => i < close && line.split(":", 1)[0].trimEnd() === key);
+    const line = key + ": " + format(value);
+    if (pos === -1) {
+      lines.splice(close, 0, line + newline);
+      close++;
+    } else {
+      lines[pos] = line + (lines[pos].endsWith("\r\n") ? "\r\n" : "\n");
+    }
+  }
+  const updated = lines.join("");
+  parseFrontmatter(updated);
+  return Buffer.from(updated);
 }
 
 function regularIdentity(stat) {

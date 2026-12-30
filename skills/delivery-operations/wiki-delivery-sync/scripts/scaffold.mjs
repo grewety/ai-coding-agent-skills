@@ -21,7 +21,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.45.0";
+const skillVersion = "1.46.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.

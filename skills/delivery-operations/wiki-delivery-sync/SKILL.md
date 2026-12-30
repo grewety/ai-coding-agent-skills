@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.45.0
+version: 1.46.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -46,7 +46,8 @@ For approved ownerless items, follow the [backlog edits procedure](references/br
 
 Follow [brief custody and publication](references/brief-custody.md) before
 claiming, moving or shipping work. Verify required review gates and local
-revision checks. Shared writers need a confirmed roster owner and a live
+revision checks. For `brief_review_gate: dual`, use `brief-review-record` for
+each independent review. Shared writers need a confirmed roster owner and a live
 protected lease. Keep renewal active and recheck custody and dependencies
 online before publication. A lease never authorizes dispatch.
 

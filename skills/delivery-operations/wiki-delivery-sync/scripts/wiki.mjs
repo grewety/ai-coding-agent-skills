@@ -2,7 +2,7 @@
 import { runRetroNote } from "./session-rotation-adapters.mjs";
 export { appendRetroNotes } from "./session-rotation-adapters.mjs";
 import { inspectPlanning } from "./wiki-briefs.mjs";
-import { briefReviewHash } from "./wiki-review-gates.mjs";
+import { briefReviewHash, recordBriefReview } from "./wiki-review-gates.mjs";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -28,7 +28,7 @@ import { runContext } from "./wiki-context.mjs";
 import { runFleet } from "./wiki-fleet-status.mjs";
 import { runSkillDoctor } from "./wiki-skill-doctor.mjs";
 import { doctor as localDoctor, renderDoctor } from "./wiki-check.mjs";
-import { renderGrooming, runGrooming } from "./wiki-brief-grooming.mjs";
+import { renderGrooming, resolveReviewBrief, runGrooming } from "./wiki-brief-grooming.mjs";
 import { withBriefLock } from "./wiki-vault-lock.mjs";
 import { busCommand } from "./wiki-bus.mjs";
 import { logNew } from "./wiki-transition.mjs";
@@ -255,6 +255,10 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
 
   try {
     if (command === "retro-note") return print(runRetroNote(values, optionNames, positionals, recordsRoot()));
+    if (command === "brief-review-record") {
+      const root = path.resolve(values.root ?? vaultRoot());
+      return print(recordBriefReview(root, parsed, optionNames, resolveReviewBrief, withBriefLock));
+    }
     if (values["scaffold-record"]) {
       if (positionals.length !== 1) throw new Error("Unexpected --scaffold-record arguments");
       return print(scaffoldRecord(values.project));

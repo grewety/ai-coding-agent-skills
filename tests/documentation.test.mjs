@@ -757,7 +757,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   assert.ok(wikiSkill.includes("(references/brief-custody.md)"));
   assert.ok(wikiSkill.includes("(references/wave-friction.md#select-a-driver-wave)"));
   const custody = await wiki("references/brief-custody.md");
-  for (const term of ["brief-review-hash", "brief-claim watch", "--expected-head", "--expected-upstream", "--expected-sha"]) {
+  for (const term of ["brief-review-hash", "brief-review-record", "brief-claim watch", "--expected-head", "--expected-upstream", "--expected-sha"]) {
     assert.ok(custody.includes(term), term);
   }
   assert.match(await wiki("references/wave-friction.md"), /^## Select a Driver wave$/m);
@@ -828,7 +828,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.62\.0/);
+      assert.match(source, /1\.63\.0/);
       assert.match(source, /Supervisor is 1\.35\.0/);
     }
   }

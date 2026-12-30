@@ -1044,6 +1044,7 @@ fixtureTest("parallel wiki lane commits rebase disjoint moves and shipments with
 });
 
 fixtureTest("split overlap helpers retain conflict detection through the public CLI module", async (t) => {
+  await t.test("intake rejects reserved review metadata before operator approval even with review disabled", intakeReviewFields);
   await t.test("wiki helper exports retain identity and reject malformed evidence", checkWikiHelpers);
   await t.test("OSS readiness and requested changes", testOssLifecycle);
   const root = await scratch(t);
@@ -1081,3 +1082,19 @@ fixtureTest("split overlap helpers retain conflict detection through the public 
     message: "Invalid scope_specs for " + ids[1] + ". Use comma-separated capability keys.",
   });
 });
+
+async function intakeReviewFields(t) {
+  const { vault } = await repoPair(t);
+  const { initVault } = await loadWiki("scaffold");
+  const { checkVault } = await loadWiki("wiki-check");
+  const { checkIntakeReviews } = await loadWiki("wiki-contribution-intake");
+  boot(initVault, vault);
+  const file = "projects/wiki/briefs/later/" + exampleId + ".md";
+  for (const key of ["brief_review_status", "brief_review_family", "brief_review_2_family", "brief_review_2_sha256"]) {
+    const data = { type: "brief", project: "wiki", change_id: exampleId, slug: "pin-note", lane: "later",
+      status: "brief", intake_origin: "external-manual", evidence_sha256: "a".repeat(64), [key]: "" };
+    assert.throws(() => checkIntakeReviews(data), /prior intake approval/);
+    await write(vault, file, markdown({ data, body: "# Example\n" }));
+    assert.ok(checkVault(vault).some(row => row.file === file && row.message.includes("prior intake approval")));
+  }
+}

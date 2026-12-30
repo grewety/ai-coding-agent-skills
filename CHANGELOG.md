@@ -4,6 +4,8 @@
 
 ### Features
 
+- Require two current approvals with `brief_review_gate: dual`, record each decision with `brief-review-record` and inspect possible duplicate Later briefs in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.46.0 (`delivery-operations` 1.63.0). Upgrade all readers before enabling dual review (#1262).
+
 - Reuse a Windows PowerShell process for private record checks in `release-train-supervisor` 1.35.0, `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.45.0 (`delivery-operations` 1.62.0). Each probe verifies current permissions and reparse points (#1252).
 
 - Reconcile reviewed PRs and signed wave closeout with pinned JSON hosts through `tick --once` in `release-train-supervisor` 1.34.0 (`delivery-operations` 1.61.0). Drain or explicitly abandon legacy work before switching timers (#1244).

@@ -125,7 +125,8 @@ fixtureTest("wiki-check requires scalar review fields in Later even with the gat
   const { vault, put, configure } = await setup(t);
   const { checkVault } = await loadWiki("wiki-check");
   await configure("brief_review_gate: none");
-  const fields = Object.keys(approval("a".repeat(64)));
+  const fields = ["brief_review_", "brief_review_2_"].flatMap(prefix =>
+    ["status", "by", "family", "at", "sha256"].map(key => prefix + key));
   await put("later", Object.fromEntries(fields.map(key => [key, ["value"]])));
   const failures = checkVault(vault).filter(item => item.file === filename("later") &&
     item.rule === "brief-scalar" && item.severity === "fail");
@@ -133,6 +134,7 @@ fixtureTest("wiki-check requires scalar review fields in Later even with the gat
 });
 
 fixtureTest("review is opt-in and only current approval permits required Next and Now moves", async t => {
+  await t.test("dual recording isolates slots, compares both hashes and guards promotion", dualRecording);
   const { configure, hash, put, move, vault } = await setup(t);
   await put("later");
   const current = hash();
@@ -186,7 +188,9 @@ export async function reviewAdmittedBrief(vault, file, inspect, clean) {
   const fields = approval(briefReviewDigest(parseFrontmatter(original)));
   for (const reviewer of ["maintainer", "second-reviewer"]) {
     if (reviewer === "second-reviewer") await write(vault, rubric, "# Updated checklist\n");
-    const header = Object.entries({ ...fields, brief_review_by: reviewer })
+    const header = Object.entries({ ...fields, brief_review_by: reviewer, brief_review_family: "alpha",
+      brief_review_2_by: "peer", brief_review_2_at: "2026-01-12", brief_review_2_family: "beta",
+      brief_review_2_status: "approved", brief_review_2_sha256: fields.brief_review_sha256 })
       .map(([key, value]) => key + ": " + value).join("\n");
     await write(vault, file, original.replace("---\n", "---\n" + header + "\n"));
     clean();
@@ -252,6 +256,7 @@ fixtureTest("audit withholds unreviewed Later candidates even with a shipped pre
 });
 
 fixtureTest("wave planning, audit and wiki-check agree on Next review and check Now after edits", async t => {
+  await t.test("dual review rejects stale, conflicting and equivalent attestations across readers", dualReaders);
   const { vault, configure, cli, put, hash, move } = await setup(t);
   const { checkVault } = await loadWiki("wiki-check");
   const findings = () => checkVault(vault).filter(item => item.rule === "brief-review");
@@ -602,3 +607,69 @@ fixtureTest("wave-recap aggregates attempts, writes only on request and stops af
   assert.deepEqual(JSON.parse(recap("--write-briefs")).candidates, []);
   assert.deepEqual(await drafts(), []);
 });
+
+async function dualRecording(t) {
+  const { vault, configure, put, hash, cli, move } = await setup(t);
+  await configure("brief_review_gate: dual");
+  await put("later");
+  const file = filename("later");
+  const text = (await read(vault, file)).replaceAll("\n", "\r\n").trimEnd();
+  await write(vault, file, text);
+  const pin = hash();
+  const record = (slot, sha, ...extra) => JSON.parse(cli("brief-review-record", "--change-id", exampleId,
+    "--slot", slot, "--status", "approved", "--by", "peer " + slot, "--family", "family-" + slot,
+    "--at", "2024-02-29", "--review-sha", pin, "--expected-sha", sha, "--json", ...extra));
+  const before = await snapshotFiles(vault);
+  assert.equal(record("1", digest(text), "--dry-run").problem, "brief_review_missing");
+  assert.deepEqual(await snapshotFiles(vault), before);
+  const first = record("1", digest(text));
+  assert.equal(first.sourceSha256, digest(await read(vault, file)));
+  assert.throws(() => move("next"), /brief_review_missing/);
+  assert.throws(() => record("2", digest(text)), /CAS conflict/);
+  assert.throws(() => record("2", first.sourceSha256, "--slot", "1"), /duplicate/);
+  assert.equal(record("2", first.sourceSha256).problem, null);
+  const both = await read(vault, file);
+  assert.equal(both.replace(/^brief_review_.*\r\n/gm, ""), text);
+  assert.equal(hash(), pin);
+  const revoked = JSON.parse(cli("brief-review-record", "--change-id", exampleId, "--slot", "2",
+    "--status", "revoked", "--by", "peer 2", "--family", "family-2", "--at", "2024-02-29",
+    "--review-sha", pin, "--expected-sha", digest(both)));
+  assert.equal(revoked.problem, "brief_review_missing");
+  assert.throws(() => move("next"), /brief_review_missing/);
+  await write(vault, file, both + " edit");
+  assert.throws(() => record("2", digest(both + " edit")), /stale/);
+  await write(vault, file, both);
+  move("next");
+}
+
+async function dualReaders(t) {
+  const { vault, configure, put, cli, hash, move } = await setup(t);
+  const { checkVault } = await loadWiki("wiki-check");
+  const { briefReviewProblem } = await loadWiki("wiki-review-gates");
+  await configure("brief_review_gate: dual");
+  await put("next");
+  const pin = hash();
+  const pair = { ...approval(pin), brief_review_family: "alpha", brief_review_2_by: "peer",
+    brief_review_2_status: "approved", brief_review_2_at: "2024-02-29",
+    brief_review_2_sha256: pin, brief_review_2_family: "beta" };
+  for (const bad of [{ brief_review_family: "" }, { brief_review_2_family: "ＡLPHA" },
+    { brief_review_2_by: " Maintainer " }, { brief_review_by: "a + b" }, { brief_review_2_at: "2025-02-29" },
+    { brief_review_family: "bad/name" }, { brief_review_2_family: undefined },
+    ...["changes_requested", "rejected", "revoked", "invalid"].map(brief_review_status => ({ brief_review_status }))]) {
+    assert.equal(briefReviewProblem({ required: true, dual: true }, { data: { ...pair, ...bad }, body }),
+      "brief_review_missing");
+  }
+  for (const [bad, code] of [[{ brief_review_2_family: " " }, "brief_review_missing"],
+    [{ brief_review_2_sha256: "f".repeat(64) }, "brief_review_stale"]]) {
+    await put("next", { ...pair, ...bad });
+    gitIn(vault, "add", ".");
+    commitFixture(vault);
+    assert.equal(JSON.parse(cli("wave-plan", "--json")).excluded[0].blockers[0].type, code);
+    assert.match(cli("brief-audit"), new RegExp(code));
+    assert.throws(() => move("now"), new RegExp(code));
+    assert.ok(checkVault(vault).some(row => row.rule === "brief-review" && row.message.includes(code)));
+  }
+  await put("next", pair);
+  assert.ok(!checkVault(vault).some(row => row.rule === "brief-review"));
+  move("now");
+}

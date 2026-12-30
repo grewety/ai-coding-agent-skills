@@ -47,6 +47,7 @@ async function setup(t) {
 }
 
 fixtureTest("backlog audit checks the default branch, dependencies, age and supersession with no writes", async t => {
+  await t.test("dual Later audit keeps real conflicts and reports possible duplicate goals offline", dualAudit);
   const { vault, repo, cli, save, put } = await setup(t);
   await put("done", "shipped", { scope_paths: "current.js" });
   await put("waiting", "later", { scope_paths: "current.js", depends_on: id("done"), superseded_by: id("done") });
@@ -384,3 +385,26 @@ fixtureTest("brief-reprioritize validates the graph and preserves bytes while re
   change("--depends-on", "none", "--priority", "5");
   assert.match(await read(vault, file), /priority: 5/);
 });
+
+async function dualAudit(t) {
+  const { vault, put, cli, save } = await setup(t);
+  const profile = "projects/alpha/PROJECT.md";
+  await write(vault, profile, (await read(vault, profile)).replace("---\n",
+    "---\nbrief_review_gate: dual\nparallel_companions: README.md\n") +
+    "\n## Parallelism & Conflict Playbook\n\nREADME.md merge both entries.\n");
+  const goal = "## Goal\nRecover interrupted backup jobs safely.\n";
+  await put("one", "later", { scope_paths: "src/, README.md", scope_specs: "backup" }, goal);
+  await put("two", "later", { scope_paths: "src/run.js, README.md", scope_specs: "backup" }, goal);
+  await put("three", "next", {}, goal);
+  save();
+  const before = await snapshotFiles(vault);
+  const result = cli("brief-audit");
+  assert.deepEqual(result, cli("brief-audit"));
+  assert.deepEqual(result.overlaps[0].paths, [["src", "src/run.js"], ["README.md", "README.md"]]);
+  assert.deepEqual(result.reviewSignals.overlaps[0].companions, ["README.md"]);
+  assert.deepEqual(result.reviewSignals.overlaps[0].specs, ["backup"]);
+  assert.equal(result.reviewSignals.broadScopes.length, 1);
+  assert.equal(result.reviewSignals.possibleDuplicates.length, 1);
+  assert.ok(result.reviewSignals.possibleDuplicates[0].terms.includes("backup"));
+  assert.deepEqual(await snapshotFiles(vault), before);
+}

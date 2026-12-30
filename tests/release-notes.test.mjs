@@ -10,7 +10,7 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const tag = "v1.45.0";
+const tag = "v1.46.0";
 
 test("Wave-Train tick release records both package versions", async () => {
   const notes = await readFile(path.join(root, "CHANGELOG.md"), "utf8");
@@ -36,11 +36,13 @@ async function releaseSource(directory, source = root) {
   const roles = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1235)"));
   assert.match(roles ?? "", /1\.43\.0[\s\S]*1\.58\.0/u);
   const context = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1245)"));
+  const dual = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1262)"));
+  assert.match(dual ?? "", /brief-review-record.*1\.46\.0.*1\.63\.0/u);
   const acl = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1252)"));
   assert.match(acl ?? "", /1\.35\.0.*1\.45\.0.*1\.62\.0/u);
   assert.match(context ?? "", /1\.44\.0.*1\.60\.0/u);
   // Exercise the future tagged release without changing the source changelog.
-  await appendFile(file, `\n## ${tag}\n\n### Features\n\n${acl}\n\n${context}\n\n${roles}\n\n### Fixes\n\n${fleet}\n\n${pagination}\n\n### Documentation\n\n### Operations and governance\n`);
+  await appendFile(file, `\n## ${tag}\n\n### Features\n\n${dual}\n\n${acl}\n\n${context}\n\n${roles}\n\n### Fixes\n\n${fleet}\n\n${pagination}\n\n### Documentation\n\n### Operations and governance\n`);
   return directory;
 }
 
@@ -56,15 +58,15 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /\| capability-wireframes \| 1\.5\.2 \|/);
   assert.match(first, /\| openspec-next \| 0\.11\.6 \|/);
   assert.match(first, /\| release-train-supervisor \| 1\.35\.0 \| 50 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.62\.0 \| 2 \|/);
-  assert.match(first, /\| wiki-delivery-sync \| 1\.45\.0 \| 57 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.63\.0 \| 2 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.46\.0 \| 57 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.32\.0 \| 50 \|/);
   assert.match(first, /\| openspec-development \| 1\.32\.0 \| 4 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.41\.1 \| 45 \|/);
   assert.match(first, /\| autonomous-orchestration \| 1\.31\.1 \| 1 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.45.0/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.45.0"', "@grewety/delivery-wiki@1.45.0 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.46.0/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.46.0"', "@grewety/delivery-wiki@1.46.0 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }
