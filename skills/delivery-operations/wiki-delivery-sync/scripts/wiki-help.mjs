@@ -253,6 +253,7 @@ ttl-invalid (7), cas-conflict (8), claim-lost (9) and needs-operator-card (10).`
 
 Use approved, changes_requested, rejected or revoked. Dual requires distinct reviewers and self-reported
 family identifiers. Use brief-review-hash for --review-sha and the complete file SHA-256 for --expected-sha.
+Shared VAULT_STATE supports --dry-run only. Supply --family when replacing a slot with an existing family.
 Preview first. Refresh the file hash after each write. No lane change or commit.`,
   "brief-review-hash": `Usage:
   node scripts/wiki.mjs brief-review-hash --project <name> --change-id <id> [--json] [--root <dir>]
@@ -564,10 +565,10 @@ export function parseWikiArgs(args, portfolioArgs, observationArgs) {
       help: { type: "boolean", short: "h", default: false },
     },
   };
-  if (args[0] === "brief-review-record") {
+  const preliminary = parseArgs({ ...config, strict: false });
+  if (preliminary.positionals[0] === "brief-review-record") {
     for (const name of ["slot", "status", "by", "at", "family", "review-sha"]) config.options[name] = { type: "string" };
   }
-  const preliminary = parseArgs({ ...config, strict: false });
   if (preliminary.positionals[0] === "brief-ship") {
     for (const token of preliminary.tokens) {
       if (token.kind !== "option" || token.name !== "commit") continue;

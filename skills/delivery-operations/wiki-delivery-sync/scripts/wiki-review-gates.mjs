@@ -112,11 +112,17 @@ export function recordBriefReview(root, { positionals, values }, names, resolve,
   const { slot, status, by, at, family, "review-sha": sha256, "expected-sha": expected } = values;
   if (!["1", "2"].includes(slot)) throw new Error("Expected --slot 1 or 2");
   if (!validSha(expected)) throw new Error("Expected full-file --expected-sha");
+  if (process.env.VAULT_STATE && !values["dry-run"]) {
+    throw new Error("brief-review-record with shared VAULT_STATE supports --dry-run only");
+  }
   const prefix = prefixes[Number(slot) - 1];
   function prepare() {
     const { item, policy } = resolve(root, values);
     const { file, source } = item;
     if (source.digest !== expected) throw new Error("CAS conflict: refresh --expected-sha");
+    if (family === undefined && Object.hasOwn(item.data, prefix + "family")) {
+      throw new Error("Supply --family when replacing a review that already names a family");
+    }
     const entry = { status, by, at, sha256 };
     if (family !== undefined) entry.family = family;
     const bad = invalidField(entry, policy.dual || family !== undefined || slot === "2");

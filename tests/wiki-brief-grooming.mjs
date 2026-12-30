@@ -394,7 +394,10 @@ async function dualAudit(t) {
     "\n## Parallelism & Conflict Playbook\n\nREADME.md merge both entries.\n");
   const goal = "## Goal\nRecover interrupted backup jobs safely.\n";
   await put("one", "later", { scope_paths: "src/, README.md", scope_specs: "backup" }, goal);
-  await put("two", "later", { scope_paths: "src/run.js, README.md", scope_specs: "backup" }, goal);
+  await put("two", "later", { scope_paths: "src/run.js, README.md", scope_specs: "backup" }, goal.replace("Goal", "Outcome"));
+  for (const slug of ["four", "five"]) {
+    await put(slug, "later", { title: undefined }, "## Goal\nShared words\n");
+  }
   await put("three", "next", {}, goal);
   save();
   const before = await snapshotFiles(vault);

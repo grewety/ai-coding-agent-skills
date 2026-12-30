@@ -462,7 +462,8 @@ function fingerprints(groups) {
 export function checkIntakeReviews(brief, options, recording = false) {
   if (!recording && !reviewFields.some(key => Object.hasOwn(brief, key))) return;
   const { record } = options ? recordState({ tuple: brief }, options) : {};
-  requireEvidence(record?.status === "approved" && record.project === brief.project &&
+  const eligible = record?.status === "approved" || (!recording && record?.status === "revoked");
+  requireEvidence(eligible && record.project === brief.project &&
     record.evidence_sha256 === brief.evidence_sha256, "Review fields require prior intake approval");
 }
 

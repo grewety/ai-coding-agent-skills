@@ -579,7 +579,6 @@ function inspectLocalIntake(root, project, data, body, options) {
     if (local && bound) legacyAbsence(root, project, data, roots, { structural: true });
     return;
   }
-  checkIntakeReviews(data, local && bound ? roots : undefined);
   const issue = isIntakeBriefSlug(data.slug);
   const pr = /^github-pr-[1-9]\d*$/.test(data.slug);
   if (!issueBodyHashPattern.test(data.evidence_sha256) || issue !== Object.hasOwn(data, "source_issue_sha256") ||
@@ -592,7 +591,12 @@ function inspectLocalIntake(root, project, data, body, options) {
     throw new Error("Missing or conflicting intake pins");
   }
   if (data.reviewed_outcome !== undefined) outcome(data);
-  if (!local || !bound) return;
+  // Unbound readers can check structure only. Intake approval always requires a reviewed outcome.
+  if (!local || !bound) {
+    if (data.reviewed_outcome === undefined) checkIntakeReviews(data);
+    return;
+  }
+  checkIntakeReviews(data, roots);
   const snapshot = boundSnapshot(root, project, data, roots);
   if (snapshot.kind === "manual" && data.source_ref !== undefined && snapshot.source_ref !== data.source_ref ||
     issue && data.slug !== "github-issue-" + snapshot.number) throw new Error("Mismatched local evidence");

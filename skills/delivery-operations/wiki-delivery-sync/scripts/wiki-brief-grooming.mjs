@@ -180,8 +180,8 @@ function waveRanking(rows) {
 }
 
 function reviewTerms({ data, body }) {
-  const goal = body.split(/^##[ \t]+Goal[ \t]*$/im, 2)[1]?.split(/^#{1,2}[ \t]/m, 1)[0] ?? "";
-  const text = (data.title + " " + goal).normalize("NFKC").toLowerCase();
+  const goal = body.split(/^##[ \t]+(?:Goal|Outcome)[ \t]*$/im, 2)[1]?.split(/^#{1,2}[ \t]/m, 1)[0] ?? "";
+  const text = ((data.title ?? "") + " " + goal).normalize("NFKC").toLowerCase();
   const ignore = new Set(["the", "and", "for", "with", "change", "brief", "this", "should", "from"]);
   return new Set((text.match(/[\p{L}\p{N}]+/gu) ?? []).filter(term => term.length > 2 && !ignore.has(term)));
 }
