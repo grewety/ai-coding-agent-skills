@@ -131,7 +131,7 @@ async function main([command, ...args]) {
       "Use tick --once");
     // Bound a host that ignores cancellation. Process death leaves the lock
     // and launch receipts for the next contender to reconcile.
-    const expiry = setTimeout(() => process.exit(1), process.platform === "win32" ? 195000 : 105000);
+    const expiry = setTimeout(() => process.exit(1), process.platform === "win32" ? 285000 : 105000);
     try { return await runTick(root, values["host-sha256"], process.env.STATE_ROOT, values["global-config-root"]); }
     finally { clearTimeout(expiry); }
   }

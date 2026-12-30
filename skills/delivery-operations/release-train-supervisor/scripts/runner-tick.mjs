@@ -858,7 +858,7 @@ async function act(ctx) {
 export async function runTick(root, pin, state, selected) {
   const lease = await acquireTick(root);
   if (!lease) return { status: "busy" };
-  const signal = AbortSignal.timeout(windows ? 180000 : 90000);
+  const signal = AbortSignal.timeout(windows ? 270000 : 90000);
   try {
     let grant;
     try { grant = loadGrant(root); } catch { /* Reap even without a readable grant. */ }
