@@ -8,11 +8,11 @@ github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/1276
 
 ## Why
 
-Windows 9/12 took 644 seconds on #1272, 571 on main run 52932976135 and 640 on #1273. The scheduler cannot distribute a single tick file across jobs. The current warning allows a successful PR check even after a ten-minute job.
+Windows 9/12 took 644 seconds on #1272, 571 on main run 52932976135 and 640 on #1273. The scheduler cannot distribute a single tick file across jobs. On PR #1279, Windows 8/12 and 10/12 still took 359 and 379 seconds after the initial split. The new ceiling blocked both overruns.
 
 ## What Changes
 
-Divide tick tests by responsibility, schedule them independently and keep all three in focused verification. Refresh placement and candidate prediction from the same calibration. Fail required verification for any eligible job over five minutes. Require 30 seconds of additional headroom to accept this change.
+Divide tick tests by responsibility, schedule them independently and keep all four in focused verification. Refresh placement and candidate prediction from the same calibration. Fail required verification for any eligible job over five minutes. Require 30 seconds of additional headroom to accept this change.
 
 ## Capabilities
 
@@ -34,11 +34,12 @@ The brief ceilings are 120 minutes, budgetMode `unlimited`, 12 reviews, 4 rounds
 ```openspec-goal-contract
 {
   "schemaVersion": 1,
-  "outcome": "Split Wave-Train tick coverage into three independently scheduled suites and enforce a 300-second ceiling on eligible Blacksmith PR jobs in required verify.",
+  "outcome": "Split Wave-Train tick coverage into four independently scheduled suites and enforce a 300-second ceiling on eligible Blacksmith PR jobs in required verify.",
   "scope": [
     "tests/wave-train-runner-tick.test.mjs",
     "tests/wave-train-runner-tick-custody.test.mjs",
     "tests/wave-train-runner-tick-closeout.test.mjs",
+    "tests/wave-train-runner-tick-recovery.test.mjs",
     "tests/wave-train-runner-tick-helpers.mjs",
     "scripts/test-shard.mjs",
     "scripts/shard-weights.json",
@@ -59,7 +60,7 @@ The brief ceilings are 120 minutes, budgetMode `unlimited`, 12 reviews, 4 rounds
   ],
   "invariants": [
     "Preserve all cases, assertions, platform guards, isolated children, concurrency bounds, positive maxRetries on recursive rmSync, fixture duration parity, security and aggregate V8 coverage.",
-    "Run all 19 focused suites unconditionally on the fast path. Preserve exact native coverage per OS, Linux batching, historical replay digests and limits for 52749950330 and 52834254255.",
+    "Run all 20 focused suites unconditionally on the fast path. Preserve exact native coverage per OS, Linux batching, historical replay digests and limits for 52749950330 and 52834254255.",
     "Keep verify restricted to actions: read, with no expression interpolation in run scripts. Select latest attempts per job, poll five times at three-second intervals and fail every eligible overrun.",
     "Both projected specs must remain below 38,250 UTF-8 bytes with every existing scheduling constraint preserved."
   ],
@@ -71,7 +72,7 @@ The brief ceilings are 120 minutes, budgetMode `unlimited`, 12 reviews, 4 rounds
     "Adjust domain boundaries and provisional placement weights using measured cost. Preserve suite names, capacities and all three threshold policies."
   ],
   "acceptance": [
-    "Prove exact case parity, three distinct win32/12 shards, Linux standalone scheduling and unchanged replay evidence. Pass the 19-suite fast command and local gates.",
+    "Prove exact case parity, four distinct win32/12 shards, Linux standalone scheduling and unchanged replay evidence. Pass the 20-suite fast command and local gates.",
     "Show advisory predictions above 200000 and 240000 ms, passing 300 s timing and blocking any excess on the eligible route.",
     "Refresh active weights from post-split measurements and verify green three-OS PR CI with each of 15 Blacksmith jobs at most 270 s on the final head before merge."
   ],
@@ -105,6 +106,7 @@ The brief ceilings are 120 minutes, budgetMode `unlimited`, 12 reviews, 4 rounds
       "tests/wave-train-runner-tick.test.mjs",
       "tests/wave-train-runner-tick-custody.test.mjs",
       "tests/wave-train-runner-tick-closeout.test.mjs",
+      "tests/wave-train-runner-tick-recovery.test.mjs",
       "tests/test-shard.test.mjs",
       "tests/native-test-scheduling.test.mjs",
       "tests/workflow-hardening.test.mjs",

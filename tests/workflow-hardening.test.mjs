@@ -265,11 +265,12 @@ test("the native workflow schedules the full test inventory on each OS", async (
   const step = workflow.jobs["verify-fast"].steps.find(step => step.run?.startsWith("node --test "));
   assert.equal(step.if, undefined);
   const focused = step.run.split(" ").slice(2);
-  assert.equal(focused.length, 19);
-  assert.equal(new Set(focused).size, 19);
+  assert.equal(focused.length, 20);
+  assert.equal(new Set(focused).size, 20);
   for (const file of [
     "documentation", "docs-site", "openspec-policy-context", "wave-train-watchdog", "wave-train-runner-derivation",
     "wave-train-runner-tick", "wave-train-runner-tick-custody", "wave-train-runner-tick-closeout",
+    "wave-train-runner-tick-recovery",
   ]) {
     assert.ok(focused.includes(`tests/${file}.test.mjs`));
   }

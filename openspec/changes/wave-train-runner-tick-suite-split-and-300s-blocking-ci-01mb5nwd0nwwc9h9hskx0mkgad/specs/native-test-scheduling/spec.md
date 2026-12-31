@@ -172,7 +172,7 @@ Each native matrix SHALL run each discovered `tests/*.test.mjs` once per OS usin
 #### Scenario: Calibrate Blacksmith shard estimates
 
 - **WHEN** placing Blacksmith win32/12 or darwin/2
-- **THEN** overlay provisional tick weights on active run `52834254255` data and refresh from live PR file spans before final review
+- **THEN** use run `52956563539` spans with separate provisional tick estimates and refresh from live PR timings before final review
 - **AND** fall back from absent or null spans to same-OS Blacksmith medians rounded up to 100 ms, then fixture estimates
 - **AND** for calibrated files on both layouts, `estimateShardFileDuration` returns those rounded medians independently of placement
 - **AND** preserve historical inventories, spans and replay digests for `52749950330` and `52834254255`
@@ -249,7 +249,7 @@ Each native matrix SHALL run each discovered `tests/*.test.mjs` once per OS usin
 
 ### Requirement: Predict long native suites
 
-The scheduler SHALL discover docs-site, openspec-policy-context, wave-train-watchdog, wave-train-runner-derivation, wave-train-runner-tick, wave-train-runner-tick-custody and wave-train-runner-tick-closeout as independent test sources alongside documentation.
+The scheduler SHALL independently discover documentation, docs-site, openspec-policy-context, wave-train-watchdog, wave-train-runner-derivation and the base, custody, closeout and recovery suites of wave-train-runner-tick.
 
 #### Scenario: Linux batches small suites
 
@@ -258,8 +258,8 @@ The scheduler SHALL discover docs-site, openspec-policy-context, wave-train-watc
 
 #### Scenario: Split tick work
 
-- **WHEN** scheduling the three tick suites on Windows twelve ways
-- **THEN** assign distinct shards and exclude the shared helper from discovery
+- **WHEN** scheduling the four tick suites on Windows twelve ways
+- **THEN** assign distinct shards, avoid companions ≥75 s and exclude the helper from discovery
 - **AND** preserve every case, assertion, bounded child isolation and positive recursive removal retries
 
 #### Scenario: Measure Linux separately
@@ -271,6 +271,6 @@ The scheduler SHALL discover docs-site, openspec-policy-context, wave-train-watc
 #### Scenario: Check Blacksmith Windows and macOS partitions
 
 - **WHEN** replaying the active placement calibration on deterministic shards
-- **THEN** candidate checks score single workers by measured file span and parallel suites by maximum modeled worker duration
+- **THEN** score single workers by file span and parallel suites by peak worker estimate bounded by the measured same-OS file span
 - **AND** warn above 200000 ms and escalate the warning above 240000 ms without failing on duration
 - **AND** missing or stale calibration fails validation

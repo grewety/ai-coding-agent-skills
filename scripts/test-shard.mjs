@@ -162,23 +162,14 @@ const tickSuites = [
   "wave-train-runner-tick.test.mjs",
   "wave-train-runner-tick-custody.test.mjs",
   "wave-train-runner-tick-closeout.test.mjs",
+  "wave-train-runner-tick-recovery.test.mjs",
 ];
 
-// Keep the recorded inventory and job IDs intact. A live span supersedes
-// its provisional estimate without changing either historical replay.
-export function activeCalibration({ blacksmithRun52834254255: recorded, blacksmithActive: active }) {
-  const result = { run: active.run ?? recorded.run };
-  for (const layout of ["win32/12", "darwin/2"]) {
-    const { spansMs, provisionalMs } = recorded[layout];
-    const update = active[layout];
-    // The original tick span covers all three domains. Never fall back to it.
-    const historical = { ...spansMs };
-    delete historical[tickSuites[0]];
-    const pending = { ...provisionalMs, ...update.provisionalMs };
-    for (const name of Object.keys(update.spansMs ?? {})) delete pending[name];
-    result[layout] = { spansMs: { ...historical, ...update.spansMs }, provisionalMs: pending };
-  }
-  return result;
+// A complete PR snapshot replaces the earlier overlay. Do not silently
+// fill holes with spans from a different inventory or run.
+export function activeCalibration({ blacksmithActive }) {
+  if (!/^[1-9]\d*$/.test(blacksmithActive?.run)) throw Error("Missing active Blacksmith run");
+  return blacksmithActive;
 }
 
 const current = activeCalibration(shardWeights.calibration);
@@ -748,12 +739,17 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const together = colocatedGroups.get(layout) ?? [];
   if (layout === "win32/12" && windowsAnchors.every(name => filenames.includes(name))) {
-    // Seed in job order. Every companion now competes for the lightest
-    // eligible shard, including those previously reserved for long parents.
+    // Give ticks first choice of light anchors. Keep other long suites
+    // off those jobs even when the next PR refresh changes the order.
     const anchors = windowsAnchors.map(name => jobs.find(job => job.name === name));
     const remaining = jobs.filter(job => !windowsAnchors.includes(job.name));
     placeJobs(anchors, bins, separate, [], layout);
-    placeJobs(remaining, bins, separate, [], layout);
+    const ticks = remaining.filter(job => tickSuites.includes(job.name));
+    const companions = remaining.filter(job => !tickSuites.includes(job.name));
+    const heavy = jobs.filter(job => job.duration >= 75_000 && !tickSuites.includes(job.name));
+    const groups = [...separate, ...heavy.map(job => [...tickSuites, job.name])];
+    placeJobs(ticks, bins, groups, [], layout);
+    placeJobs(companions, bins, groups, [], layout);
   } else {
     placeJobs(jobs, bins, separate, together, layout);
   }

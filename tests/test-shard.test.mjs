@@ -53,7 +53,8 @@ const promoted = new Set([
   .map(name => name + ".test.mjs"));
 // Run 52834254255 included the five promoted suites, before advisory dispatch and the tick split.
 const dispatchSuite = testFile("review-dispatch");
-const ticks = testFiles("wave-train-runner-tick", "wave-train-runner-tick-custody", "wave-train-runner-tick-closeout");
+const ticks = testFiles("wave-train-runner-tick", "wave-train-runner-tick-custody", "wave-train-runner-tick-closeout",
+  "wave-train-runner-tick-recovery");
 const additions = new Set([dispatchSuite, ...ticks.slice(1)]);
 const recordedInventory = inventory.filter(file => !additions.has(file));
 const bundled = recordedInventory.filter(name => !promoted.has(name));
@@ -430,49 +431,48 @@ const macosComparison = {
   ],
 };
 
-test("live file measurements replace provisional estimates without changing recorded evidence", () => {
-  const input = structuredClone(calibration);
-  const layout = "win32/12";
-  input.blacksmithActive.run = "synthetic";
-  input.blacksmithActive[layout] = {
-    provisionalMs: Object.fromEntries(ticks.map(name => [name, 192314])),
-    spansMs: { [ticks[0]]: 182000 },
-  };
-  const active = activeCalibration(input);
-  equal(active.run, "synthetic");
-  equal(active[layout].spansMs[ticks[0]], 182000);
-  ok(!Object.hasOwn(active[layout].provisionalMs, ticks[0]));
-  equal(active[layout].provisionalMs[ticks[1]], 192314);
-  deepEqual(input.blacksmithRun52834254255, calibration.blacksmithRun52834254255);
-});
-
-test("live dispatch and tick placement keep active timings separate from historical runs", () => {
-  equal(inventory.length, 92);
+test("active placement uses the complete PR #1279 snapshot without historical fallback", () => {
+  equal(inventory.length, 93);
   equal(recordedInventory.length, 89);
   const active = activeCalibration(calibration);
-  for (const [platform, total] of [["win32", 12], ["darwin", 2]]) {
-    const { spansMs, provisionalMs } = active[platform + "/" + total];
-    equal(provisionalMs[dispatchSuite], 1707);
-    const layout = platform + "/" + total;
-    const original = calibration.blacksmithRun52834254255[layout];
+  equal(active.run, "52956563539");
+  throws(() => activeCalibration({}), /Missing active Blacksmith run/);
+  const digests = {
+    "win32/12": "1a86fb73e3b8822f745164dc9d9d64ce73a26b1f72b36223d3f8a2e911f1b31a",
+    "darwin/2": "9dc5d03807a65a8b1a71099ca6327e9f6b11c998018b7cc26e384462e6de0411",
+  };
+  for (const [layout, dispatch, observed, seeds] of [
+    ["win32/12", 20831, [245811, 312071, 320115], [190000, 195000, 185000, 185000]],
+    ["darwin/2", 7000, [7525, 8342, 12960], [null, 8000, 9000, 10000]],
+  ]) {
+    const [platform, total] = layout.split("/");
+    const { spansMs, provisionalMs, previousTickMs, jobIds } = active[layout];
+    equal(new Set(jobIds).size, Number(total));
+    const measured = { ...spansMs, ...previousTickMs };
+    equal(Object.keys(measured).length, 92);
+    equal(createHash("sha256").update(JSON.stringify(measured, Object.keys(measured).sort())).digest("hex"), digests[layout]);
+    equal(spansMs[dispatchSuite], dispatch);
+    deepEqual(ticks.slice(0, 3).map(file => previousTickMs[file] ?? spansMs[file]), observed);
+    deepEqual(ticks.map(file => provisionalMs[file] ?? null), seeds);
+    deepEqual([...Object.keys(spansMs), ...Object.keys(provisionalMs)].sort(), inventory);
+    const costs = { ...spansMs, ...provisionalMs };
+    ok(Object.values(costs).every(positiveDuration));
     for (const file of ticks) {
-      if (Object.hasOwn(spansMs, file)) {
-        ok(!Object.hasOwn(provisionalMs, file));
-        ok(positiveDuration(spansMs[file]));
-        equal(spansMs[file], calibration.blacksmithActive[layout].spansMs[file]);
-        ok(active.run && active.run !== original.run);
-      } else {
-        equal(provisionalMs[file], original.spansMs[ticks[0]] / 3);
-      }
-      const duration = spansMs[file] ?? provisionalMs[file];
-      equal(shardDuration(file, platform, total), Math.ceil(duration / 100) * 100);
+      equal(shardDuration(file, platform, Number(total)), Math.ceil(costs[file] / 100) * 100);
+      equal(shardWeights[platform][file], 100);
     }
-    ok(!Object.hasOwn(spansMs, dispatchSuite));
-    deepEqual(Object.keys({ ...spansMs, ...provisionalMs }).sort(), inventory);
-    const estimate = Math.ceil(provisionalMs[dispatchSuite] / 100) * 100;
-    equal(shardWeights[platform][dispatchSuite], estimate);
-    equal(shardDuration(dispatchSuite, platform, total), estimate);
+    const windows = platform === "win32";
+    for (const files of shardsFor(Number(total), platform)) {
+      const lanes = scheduleLanes(files.map(file => costs[file]), windows ? 2 : 3);
+      ok(max(lanes) <= (windows ? 215000 : 205000), layout + " peak " + max(lanes));
+      if (windows && files.some(file => ticks.includes(file))) {
+        for (const file of files) ok(ticks.includes(file) || costs[file] < 75000, file);
+      }
+    }
   }
+});
+
+test("current layouts cover every suite exactly once in either discovery order", () => {
   for (const [platform, total] of [["linux", 1], ["win32", 6], ["win32", 8], ["win32", 12], ["darwin", 2], ["darwin", 4]]) {
     const live = partitionTestFiles(inventory, total, platform);
     equal(live.length, total);
