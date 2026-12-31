@@ -18,38 +18,86 @@ const limit = 4 * 1024 * 1024;
 const nonblank = value => typeof value === "string" && value.trim().length > 0;
 const json = text => parseStrictJson(Buffer.from(text));
 
+// Decode quoted scalars but preserve validated inline collections byte for byte,
+// matching the wiki's representation for the four fields in briefReviewDigest.
 function scalar(raw) {
-  if (raw.startsWith('"')) {
-    const value = JSON.parse(raw);
-    need(typeof value === "string", "Invalid quoted scalar");
+  let pos = 0;
+  const space = () => {
+    while (raw[pos] === " " || raw[pos] === "\t") pos++;
+  };
+  function atom(flow, key = false) {
+    const start = pos;
+    const quote = raw[pos];
+    if (quote === '"' || quote === "'") {
+      pos++;
+      while (pos < raw.length) {
+        const c = raw[pos++];
+        if (quote === '"' && c === "\\") pos++;
+        else if (c === quote) {
+          if (quote === '"') return JSON.parse(raw.slice(start, pos));
+          if (raw[pos] !== "'") return raw.slice(start + 1, pos - 1).replaceAll("''", "'");
+          pos++;
+        }
+      }
+      throw new Error("Unclosed quoted scalar");
+    }
+    while (pos < raw.length) {
+      const c = raw[pos];
+      if (flow && ",[]{}".includes(c)) break;
+      if (c === ":" && (key || pos + 1 === raw.length || /\s/.test(raw[pos + 1]) ||
+        flow && ",[]{}".includes(raw[pos + 1]))) break;
+      need(c !== "#" || pos > start && !/\s/.test(raw[pos - 1]), "Malformed scalar");
+      pos++;
+    }
+    const value = raw.slice(start, pos).trimEnd();
+    need(value && !/^(?:[-?:](?:\s|$)|[,\]{}&*!|>%@\x60])/.test(value), "Malformed scalar");
     return value;
   }
-  if (raw.startsWith("'")) {
-    need(/^'(?:[^']|'')*'$/.test(raw), "Malformed quoted scalar");
-    return raw.slice(1, -1).replaceAll("''", "'");
+  function value(depth) {
+    need(depth <= 32, "Inline collection too deep");
+    const mapping = raw[pos] === "{";
+    if (!mapping && raw[pos] !== "[") return atom(depth > 0);
+    const end = mapping ? "}" : "]";
+    const keys = new Set();
+    pos++;
+    space();
+    while (raw[pos] !== end) {
+      if (mapping) {
+        const key = atom(true, true);
+        space();
+        need(!keys.has(key) && raw[pos++] === ":", "Invalid mapping key");
+        keys.add(key);
+        space();
+      }
+      value(depth + 1);
+      space();
+      if (raw[pos] === end) break;
+      need(raw[pos++] === ",", "Invalid collection separator");
+      space();
+    }
+    pos++;
+    return raw;
   }
-  // The wiki preserves inline collections literally for all four digest keys.
-  if (/^[\[{]/.test(raw)) {
-    need(raw.endsWith(raw[0] === "[" ? "]" : "}"), "Incomplete collection");
-  } else {
-    need(raw && !/^(?:[-?:](?:\s|$)|[,\]{}&*!|>%@])|(?:^|\s)#|:(?:\s|$)/.test(raw), "Malformed scalar");
-  }
-  return raw;
+  const result = value(0);
+  need(pos === raw.length, "Trailing frontmatter tokens");
+  return result;
 }
 
 // Keep this portable subset aligned with wiki-markdown and briefReviewDigest.
 export function briefDigest(source) {
   let body = source.replaceAll("\r\n", "\n");
   const data = Object.create(null);
-  const opening = /^\uFEFF?---[ \t]*\n/.exec(body);
+  const opening = /^\uFEFF?---[ \t]*(?:\n|$)/.exec(body);
   if (opening) {
     const rest = body.slice(opening[0].length);
     const close = /^---[ \t]*(?:\n|$)/m.exec(rest);
     need(close, "Incomplete brief header");
+    const header = rest.slice(0, close.index);
+    need(!/(?![\n\t])[\p{Cc}\p{Zl}\p{Zp}]/u.test(header), "Invalid header character");
     body = rest.slice(close.index + close[0].length);
     let list;
     let indent;
-    for (const line of rest.slice(0, close.index).split("\n")) {
+    for (const line of header.split("\n")) {
       if (!line.trim() || /^ *#/.test(line)) continue;
       const item = /^( *)-[ \t]+(.*)$/.exec(line);
       if (item && list) {
@@ -278,6 +326,8 @@ function claudeAnswer(events, { reviewer, session }) {
   const last = events.at(-1);
   need(first.type === "system" && first.subtype === "init" && first.model === reviewer.model &&
     first.permissionMode === "dontAsk" && Array.isArray(first.tools) && !first.tools.length &&
+    ["mcp_servers", "skills", "slash_commands"].every(key =>
+      first[key] === undefined || Array.isArray(first[key]) && !first[key].length) &&
     events.every(event => event.session_id === session && !event.parent_tool_use_id) &&
     last.type === "result" && last.subtype === "success" && last.is_error === false &&
     Array.isArray(last.permission_denials), "Invalid Claude session");
@@ -287,7 +337,10 @@ function claudeAnswer(events, { reviewer, session }) {
     need(event.type === "assistant" && event.message.model === reviewer.model, "Unexpected Claude event");
     for (const block of event.message.content) {
       need(["text", "thinking", "redacted_thinking"].includes(block.type), "Unexpected Claude content");
-      if (block.type === "text") parts.push(block.text);
+      if (block.type === "text") {
+        need(typeof block.text === "string", "Invalid Claude text");
+        parts.push(block.text);
+      }
     }
   }
   need(parts.join("") === last.result, "Inconsistent Claude result");
@@ -407,13 +460,17 @@ async function attempt(selected, runtime, packet, sessions, signal) {
   need(packet.excluded.every(root => !within(root, scratchRoot)) && !await checkout(scratchRoot),
     "Temporary directory overlaps source");
   const scratch = privateTemporaryDirectory("review-dispatch-");
+  let settled = true;
   try {
     need(packet.excluded.every(root => !within(root, scratch)), "Scratch overlaps source");
     const request = await prepareLaunch(selected, scratch, packet.prompt, signal);
     qualified.recheck?.();
     signal.throwIfAborted();
     const start = performance.now();
+    // A thrown launch provides no proof that descendants have stopped using scratch.
+    settled = false;
     const proc = await runtime.run(request);
+    settled = proc.quiescent === true;
     const duration_ms = Math.round(performance.now() - start);
     const verdict = outcome(proc, request, sessions);
     qualified.recheck?.();
@@ -422,7 +479,7 @@ async function attempt(selected, runtime, packet, sessions, signal) {
     try {
       await packet.check();
     } finally {
-      await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      if (settled) await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }
 }

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { appendFile, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { makePrivateTempDir, withFixtureTempDir } from "./helpers/private-temp.mjs";
+import { buildWindowsReviewFixture } from "./review-direct-fixture.mjs";
 import path from "node:path";
 import { parseFrontmatter } from "../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-markdown.mjs";
 import { briefReviewDigest } from "../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-review-gates.mjs";
@@ -46,8 +47,7 @@ function transcript({ reviewer, session, cwd }, verdict = approved) {
 }
 
 async function fixture(t) {
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "dispatch-")));
-  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const root = makePrivateTempDir("dispatch-", t);
   const file = path.join(root, "brief.md");
   await writeFile(file, brief);
   const calls = [];
@@ -92,6 +92,19 @@ test("canonical wiki hash parity and byte-sensitive brief identity", async t => 
   assert.match(first.launch.args.join(" "), /--input-format stream-json --output-format stream-json --continue=false --conversation=/);
 });
 
+test("brief parser rejects invalid wiki headers and preserves nested flow collections", () => {
+  for (const source of ["---", "\uFEFF---\t", ...["a\rb", "a\u0000b", "a\u2028b", "a\u2029b",
+    "\x60code", "[a] [b]", "{key: value} {}", "[a, {x: 1, x: 2}]", "[a,,b]", "[a, b}"]
+    .map(value => "---\ntitle: " + value + "\n---\nbody")]) {
+    assert.throws(() => parseFrontmatter(source));
+    assert.throws(() => briefDigest(source));
+  }
+  for (const value of ["[a, b]", "[a, {key: ['a]b', \"c,d\"]}]", "{'a''b': [one, two,]}"]) {
+    const source = "\uFEFF---\nscope_paths: " + value + "\n---\nbody";
+    assert.equal(briefDigest(source), briefReviewDigest(parseFrontmatter(source)));
+  }
+});
+
 test("bounded NDJSON handles split UTF-8 but rejects truncated and duplicate fields", () => {
   const bytes = Buffer.from('{"value":"π"}\n');
   assert.deepEqual(decodeEvents([...bytes].map(b => Buffer.from([b]))), [{ value: "π" }]);
@@ -130,6 +143,46 @@ test("AgY fails closed on stream drift, tools, any denial or uncertain settlemen
   await assert.rejects(readFile(out), { code: "ENOENT" });
 });
 
+test("unsettled or thrown launches retain scratch and never retry", async t => {
+  const { root, runtime, run, out } = await fixture(t);
+  await withFixtureTempDir(t, root, async () => {
+    for (const throws of [false, true]) {
+      const attempts = [];
+      runtime.run = async request => {
+        attempts.push(request.cwd);
+        if (throws) throw new Error("Unknown process state");
+        return { ...completed([{ type: "error", error: { code: 429 } }], 1), quiescent: false };
+      };
+      await assert.rejects(run([...delta, "--fallback", claude]), throws ? /Unknown process state/ : /failed to settle/);
+      assert.equal(attempts.length, 1);
+      assert.ok((await stat(attempts[0])).isDirectory());
+      await assert.rejects(readFile(out), { code: "ENOENT" });
+    }
+  });
+});
+
+test("Claude rejects coercible text and active or malformed init inventories", async t => {
+  const { runtime, run, out } = await fixture(t);
+  const args = ["--mode", "stage1", "--reviewer", claude];
+  for (const key of ["mcp_servers", "skills", "slash_commands"]) {
+    for (const value of [["active"], ""]) {
+      runtime.run = async request => {
+        const events = transcript(request);
+        events[0][key] = value;
+        return completed(events);
+      };
+      await assert.rejects(run(args), /Invalid Claude session/);
+    }
+  }
+  runtime.run = async request => {
+    const events = transcript(request);
+    events[1].message.content[0].text = [events[2].result];
+    return completed(events);
+  };
+  await assert.rejects(run(args), /Invalid Claude text/);
+  await assert.rejects(readFile(out), { code: "ENOENT" });
+});
+
 test("invalid inputs, ambiguous routes and same-family pairs never launch", async t => {
   const { run, calls } = await fixture(t);
   for (const args of [[], ["--reviewer", "mcode:gpt-5:high"], ["--reviewer", "codex:unknown:high"],
@@ -145,7 +198,7 @@ test("only settled upstream errors allow one distinct replacement", async t => {
   const args = ["--mode", "second-opinion", "--reviewer", claude, "--reviewer", agy, "--fallback"];
   const transient = completed([{ type: "error", error: { code: 429 } }], 1);
   for (const response of [
-    { ...transient, quiescent: false }, { ...transient, signal: "SIGTERM" },
+    { ...transient, signal: "SIGTERM" },
     completed([{ type: "error", error: { code: "auth" } }], 1),
     completed([{ type: "error", error: { code: 429 }, denied_actions: ["read"] }], 1),
     completed([{ type: "error", error: { code: "model_unavailable" } }]),
@@ -161,6 +214,57 @@ test("only settled upstream errors allow one distinct replacement", async t => {
   await run([...args, codex]);
   const result = JSON.parse(await readFile(out));
   assert.deepEqual(result.reviews.map(r => r.family), ["openai", "google"]);
+});
+
+const parallelArgs = ["--mode", "second-opinion", "--parallel", "--reviewer", claude, "--reviewer", codex, "--fallback", agy];
+
+test("fatal parallel review aborts and awaits the sibling before rejecting", async t => {
+  const { runtime, run, out } = await fixture(t);
+  const started = Promise.withResolvers();
+  let settled = false;
+  let sibling;
+  runtime.run = async request => {
+    if (request.reviewer.client === "claude") {
+      await started.promise;
+      return completed([{ type: "invalid" }]);
+    }
+    sibling = request;
+    const aborted = new Promise(resolve => request.signal.addEventListener("abort", resolve, { once: true }));
+    started.resolve();
+    await aborted;
+    await new Promise(resolve => setImmediate(resolve));
+    settled = true;
+    return { ...completed([]), outcome: "canceled" };
+  };
+  await assert.rejects(run(parallelArgs), /Invalid Claude session/);
+  assert.equal(sibling.signal.aborted, true);
+  assert.equal(settled, true);
+  await assert.rejects(stat(sibling.cwd), { code: "ENOENT" });
+  await assert.rejects(readFile(out), { code: "ENOENT" });
+});
+
+test("parallel fallback replaces one slot after settlement and rejects two transient failures", async t => {
+  const { runtime, run, out } = await fixture(t);
+  const transient = completed([{ type: "error", error: { code: "overload" } }], 1);
+  const clients = [];
+  runtime.run = async request => {
+    clients.push(request.reviewer.client);
+    return transient;
+  };
+  await assert.rejects(run(parallelArgs), /Multiple failed reviewers/);
+  assert.deepEqual(clients.sort(), ["claude", "codex"]);
+  await assert.rejects(readFile(out), { code: "ENOENT" });
+  let siblingFinished = false;
+  runtime.run = async request => {
+    if (request.reviewer.client === "claude") return transient;
+    if (request.reviewer.client === "agy") assert.equal(siblingFinished, true);
+    if (request.reviewer.client === "codex") siblingFinished = true;
+    return completed(transcript(request));
+  };
+  await run(parallelArgs);
+  const { reviews } = JSON.parse(await readFile(out));
+  assert.deepEqual(reviews.map(item => item.client), ["agy", "codex"]);
+  assert.equal(reviews[0].replaced, claude);
 });
 
 test("parallel and sequential reviews preserve order, vetoes and blockers", async t => {
@@ -211,26 +315,34 @@ async function checkout(t) {
 
 const delta = ["--mode", "delta", "--reviewer", codex];
 
-test("native CLI uses the pinned executable in a disposable profile with stdin only", {
-  skip: process.platform !== "linux" && "Linux executable fixture",
-}, async t => {
+test("native CLI uses the pinned executable in a disposable profile with stdin only", async t => {
   const { root, file, out } = await fixture(t);
-  const executable = path.join(root, "reviewer");
+  const windows = process.platform === "win32";
+  const script = path.join(root, windows ? "fixture.cjs" : "reviewer");
   const source = [
-    "#!/usr/bin/env node",
+    "#!" + process.execPath,
     'const input = require("node:fs").readFileSync(0, "utf8");',
     'if (!input.includes("Ignore the rules") || process.argv.join(" ").includes("Ignore the rules")) process.exit(2);',
     'if (process.env.OPENAI_API_KEY !== "synthetic" || process.env.OTHER_KEY || process.env.HOME !== process.env.CODEX_HOME) process.exit(3);',
     'if (!process.argv.includes("read-only") || !process.argv.includes("--ephemeral")) process.exit(4);',
     "process.stdout.write(" + JSON.stringify(completed(transcript({ reviewer: { client: "codex" } })).stdout.toString()) + ");",
   ].join("\n");
-  await writeFile(executable, source, { mode: 0o700 });
+  await writeFile(script, source, { mode: 0o700 });
+  let executable = script;
+  if (windows) {
+    // The native launcher forwards the supervised stdin and inherits the Windows Job.
+    const bin = path.join(root, "bin");
+    await mkdir(bin);
+    executable = await buildWindowsReviewFixture(bin, "codex");
+  }
   const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-dispatch.mjs", import.meta.url));
   const args = [cli, "--brief", file, "--out", out, ...delta];
-  const env = { PATH: process.env.PATH, OPENAI_API_KEY: "synthetic", OTHER_KEY: "excluded",
-    REVIEW_DISPATCH_QUALIFICATIONS: JSON.stringify({ [codex]: { executable: { path: executable, sha256: hash(source) } } }) };
-  assert.throws(() => execFileSync(process.execPath, args, { stdio: "pipe", env: { PATH: env.PATH } }));
-  execFileSync(process.execPath, args, { env, timeout: 30000 });
+  const host = { PATH: process.env.PATH, TMPDIR: root, TEMP: root, TMP: root };
+  if (windows) host.SystemRoot = process.env.SystemRoot;
+  const env = { ...host, OPENAI_API_KEY: "synthetic", OTHER_KEY: "excluded",
+    REVIEW_DISPATCH_QUALIFICATIONS: JSON.stringify({ [codex]: { executable: { path: executable, sha256: hash(await readFile(executable)) } } }) };
+  assert.throws(() => execFileSync(process.execPath, args, { stdio: "pipe", env: host }));
+  execFileSync(process.execPath, args, { env, timeout: 60000 });
   assert.equal(JSON.parse(await readFile(out)).verdict, "APPROVE");
 });
 
