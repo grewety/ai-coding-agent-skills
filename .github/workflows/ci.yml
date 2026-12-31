@@ -20,6 +20,7 @@ jobs:
       fast_path: ${{ steps.paths.outputs.fast_path }}
       use_blacksmith: ${{ steps.paths.outputs.use_blacksmith }}
       matrix: ${{ steps.paths.outputs.matrix }}
+      ci_blacksmith_job_max_seconds: ${{ steps.paths.outputs.ci_blacksmith_job_max_seconds }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         id: checkout
@@ -148,7 +149,17 @@ jobs:
             const [, os, shard, total, label] = row;
             return { os, shard: Number(shard), total_shards: Number(total), label };
           });
-          appendFileSync(GITHUB_OUTPUT, `fast_path=${fastPath === true}\nuse_blacksmith=${useBlacksmith}\nmatrix=${JSON.stringify({ include })}\n`);
+          let limit = "";
+          if (CHECKOUT_OUTCOME === "success") {
+            try {
+              const limits = JSON.parse(require("node:fs").readFileSync("scripts/limits.json", "utf8"));
+              const max = limits.ciBlacksmithJobMaxSeconds;
+              if (Number.isSafeInteger(max) && max >= 1 && max <= 300) limit = max;
+            } catch {
+              // Missing config must not interfere with route selection.
+            }
+          }
+          appendFileSync(GITHUB_OUTPUT, `fast_path=${fastPath === true}\nuse_blacksmith=${useBlacksmith}\nmatrix=${JSON.stringify({ include })}\nci_blacksmith_job_max_seconds=${limit}\n`);
           NODE
   verify-fast:
     name: Verify documentation and OpenSpec
@@ -172,7 +183,7 @@ jobs:
           test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.4.2
           "$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" validate --all --strict
       - run: npm run validate:openspec -- --require-issue
-      - run: node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs tests/openspec-orchestration-core.test.mjs tests/low-touch-review.test.mjs tests/native-installation.test.mjs tests/terminal-adapters.test.mjs
+      - run: node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/docs-site.test.mjs tests/openspec-policy-context.test.mjs tests/wave-train-watchdog.test.mjs tests/wave-train-runner-derivation.test.mjs tests/wave-train-runner-tick.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs tests/openspec-orchestration-core.test.mjs tests/low-touch-review.test.mjs tests/native-installation.test.mjs tests/terminal-adapters.test.mjs
       - run: npm run build
   verify-native:
     name: Verify skills (${{ matrix.label }})
@@ -181,7 +192,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       TEST_SHARD_TIMINGS: ${{ (matrix.os == 'macos-latest' || matrix.os == 'blacksmith-6vcpu-macos-latest') && '1' || '' }}
-    timeout-minutes: 40
+    timeout-minutes: ${{ needs.classify.outputs.use_blacksmith == 'true' && 15 || 40 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.classify.outputs.matrix) }}
@@ -219,6 +230,7 @@ jobs:
         run: npm run test:shard -- --shard ${{ matrix.shard }}/${{ matrix.total_shards }}
       - run: npm run build
   verify:
+    permissions: { actions: read }
     name: verify
     runs-on: ubuntu-latest
     needs: [classify, verify-fast, verify-native]
@@ -241,3 +253,121 @@ jobs:
           FAST_PATH: ${{ needs.classify.outputs.fast_path }}
           FAST_RESULT: ${{ needs.verify-fast.result }}
           NATIVE_RESULT: ${{ needs.verify-native.result }}
+      - name: Report Blacksmith job durations
+        if: ${{ always() }}
+        shell: bash
+        env:
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          MATRIX: ${{ needs.classify.outputs.matrix }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          USE_BLACKSMITH: ${{ needs.classify.outputs.use_blacksmith }}
+          FAST_PATH: ${{ needs.classify.outputs.fast_path }}
+          CI_BLACKSMITH_JOB_MAX_SECONDS: ${{ needs.classify.outputs.ci_blacksmith_job_max_seconds }}
+          RUN_ID: ${{ github.run_id }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          node -e '
+          const { CLASSIFY_RESULT, EVENT_NAME, FAST_PATH, USE_BLACKSMITH, MATRIX, GH_TOKEN,
+            REPOSITORY, RUN_ID, CI_BLACKSMITH_JOB_MAX_SECONDS, GITHUB_STEP_SUMMARY } = process.env;
+
+          function expectedJobs() {
+            const { include } = JSON.parse(MATRIX);
+            const runners = new Map([
+              ["blacksmith-4vcpu-ubuntu-2404", 1],
+              ["blacksmith-6vcpu-macos-latest", 2],
+              ["blacksmith-4vcpu-windows-2025", 12],
+            ]);
+            const names = new Set();
+            if (!Array.isArray(include) || include.length !== 15) throw Error("Invalid Blacksmith matrix");
+            for (const { os, shard, total_shards, label } of include) {
+              const total = runners.get(os);
+              const expected = total === 1 ? os : os + " (" + shard + "/" + total + ")";
+              if (!total || total_shards !== total || !Number.isInteger(shard) || shard < 1 ||
+                  shard > total || label !== expected) throw Error("Invalid Blacksmith matrix row");
+              names.add("Verify skills (" + label + ")");
+            }
+            if (names.size !== 15) throw Error("Duplicate Blacksmith matrix row");
+            return names;
+          }
+
+          async function latestJobs(expected) {
+            const byId = new Map();
+            const endpoint = "https://api.github.com/repos/" + REPOSITORY + "/actions/runs/" + RUN_ID + "/jobs";
+            for (let page = 1; ; page++) {
+              const response = await fetch(endpoint + "?filter=all&per_page=100&page=" + page, {
+                headers: { Authorization: "Bearer " + GH_TOKEN },
+                signal: AbortSignal.timeout(15000),
+              });
+              if (!response.ok) throw Error("Jobs API HTTP " + response.status);
+              const { jobs, total_count } = await response.json();
+              if (!Array.isArray(jobs) || !Number.isSafeInteger(total_count) || total_count < 0 ||
+                  jobs.length > 100 || jobs.length < Math.min(100, total_count - (page - 1) * 100)) {
+                throw Error("Invalid jobs API response");
+              }
+              for (const job of jobs) {
+                if (!Number.isSafeInteger(job?.id) || job.id < 1 || typeof job.name !== "string") {
+                  throw Error("Invalid job identity");
+                }
+                byId.set(job.id, job);
+              }
+              if (page * 100 >= total_count) break;
+            }
+
+            const latest = new Map();
+            const duplicates = new Set();
+            for (const job of byId.values()) {
+              if (!job.name.startsWith("Verify skills (")) continue;
+              if (!expected.has(job.name)) throw Error("Unexpected Blacksmith shard: " + job.name);
+              if (!Number.isSafeInteger(job.run_attempt) || job.run_attempt < 1) throw Error("Invalid job attempt");
+              const previous = latest.get(job.name);
+              if (!previous || job.run_attempt > previous.run_attempt) {
+                latest.set(job.name, job);
+                duplicates.delete(job.name);
+              } else if (job.run_attempt === previous.run_attempt) {
+                duplicates.add(job.name);
+              }
+            }
+            if (duplicates.size) throw Error("Duplicate newest jobs: " + [...duplicates].join(", "));
+            for (const name of expected) if (!latest.has(name)) throw Error("Missing shard: " + name);
+            return [...latest.values()];
+          }
+
+          function timestamp(value) {
+            if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value)) return NaN;
+            const ms = Date.parse(value);
+            return Number.isFinite(ms) && new Date(ms).toISOString() === value.replace(/(\d\d:\d\d:\d\d)Z$/, "$1.000Z") ? ms : NaN;
+          }
+
+          async function reportTiming() {
+            if (CLASSIFY_RESULT !== "success" || EVENT_NAME !== "pull_request" ||
+                FAST_PATH !== "false" || USE_BLACKSMITH !== "true") return;
+            const limit = Number(CI_BLACKSMITH_JOB_MAX_SECONDS);
+            if (!Number.isInteger(limit) || limit < 1 || limit > 300 || String(limit) !== CI_BLACKSMITH_JOB_MAX_SECONDS) {
+              throw Error("Invalid Blacksmith job limit");
+            }
+            const expected = expectedJobs();
+            let jobs = await latestJobs(expected);
+            for (let retry = 0; jobs.some(job => job.completed_at === null); retry++) {
+              if (retry === 5) throw Error("Incomplete Blacksmith job timings after five retries");
+              await new Promise(resolve => setTimeout(resolve, 3000));
+              jobs = await latestJobs(expected);
+            }
+            const durations = jobs.map(job => {
+              const ms = timestamp(job.completed_at) - timestamp(job.started_at);
+              if (!Number.isFinite(ms) || ms < 0) throw Error("Invalid timestamps: " + job.name);
+              return ms / 1000;
+            });
+            const lines = ["### Blacksmith timing", jobs.length + " jobs checked. Peak " +
+              Math.max(...durations) + "s. Advisory limit " + limit + "s."];
+            jobs.forEach(({ name, run_attempt }, index) => {
+              if (durations[index] <= limit) return;
+              const message = name + " attempt " + run_attempt + " took " + durations[index] + "s (limit " + limit + "s)";
+              console.log("::warning::" + message);
+              lines.push("- " + message);
+            });
+            require("node:fs").appendFileSync(GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+          }
+
+          reportTiming();
+          '

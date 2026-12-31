@@ -84,10 +84,51 @@ export function checkShardInventory(repo, { fail }) {
     platforms[platform] = { uncalibrated, stale };
     const issues = Object.entries(platforms[platform]).flatMap(([kind, names]) =>
       names.map(name => `${kind} tests/${name}`));
-    if (issues.length) fail(`${platform}: ${issues.join(", ")}. Import tests/<module>.mjs from an existing ` +
-      "calibrated tests/*.test.mjs suite or recalibrate scripts/shard-weights.json.");
+    if (issues.length) fail(`${platform}: ${issues.join(", ")}. Recalibrate scripts/shard-weights.json.`);
+    for (const [file, ms] of Object.entries(table)) {
+      if (!Number.isSafeInteger(ms) || ms < 100) fail(`${platform}: invalid weight for tests/${file} (minimum 100 ms)`);
+    }
   }
   return { platforms };
+}
+
+// Estimate the largest indivisible suite per shard. Whole-file spans can
+// overlap, and a fixture worker peak already accounts for parallel execution.
+export function checkBlacksmithWall(files, calibration, partition, workers, { warn }) {
+  const rows = [];
+  for (const [platform, total, capacity] of [["win32", 12, 4], ["darwin", 2, 6]]) {
+    const layout = platform + "/" + total;
+    const { spansMs, provisionalMs = {} } = calibration[layout];
+    for (const [name, ms] of Object.entries(provisionalMs)) {
+      if (!Number.isSafeInteger(ms) || ms < 100) throw Error("Invalid provisional calibration for " + name);
+    }
+    const active = { ...spansMs, ...provisionalMs };
+    if (Object.keys(active).length !== files.length || files.some(file =>
+      !Object.hasOwn(active, file) || !Number.isFinite(active[file]) || active[file] <= 0)) {
+      throw Error("Missing, stale or invalid Blacksmith calibration for " + layout);
+    }
+    const shards = partition(files, total, platform);
+    for (const [index, names] of shards.entries()) {
+      const estimates = names.map(file => {
+        const jobs = workers([file], platform, capacity);
+        const parallel = jobs.length > 1;
+        if (!jobs.length || (parallel && jobs.some(job => !Number.isFinite(job.duration) || job.duration <= 0))) {
+          throw Error("Invalid worker calibration for " + file);
+        }
+        const peakMs = parallel ? Math.max(...jobs.map(job => job.duration)) : active[file];
+        const source = parallel ? "worker peak" : Object.hasOwn(provisionalMs, file) ? "provisional" : "file span";
+        return { file, source, peakMs };
+      });
+      const peak = estimates.reduce((a, b) => a.peakMs >= b.peakMs ? a : b);
+      const shard = index + 1;
+      rows.push({ platform, shard, total, ...peak });
+      if (peak.peakMs > limits.ciBlacksmithWallWarnMs) {
+        const level = peak.peakMs > limits.ciBlacksmithWallMaxMs ? "over target" : "headroom";
+        warn(`${platform} ${shard}/${total} ${peak.file}: ${peak.source} ${peak.peakMs} ms (${level})`);
+      }
+    }
+  }
+  return rows;
 }
 
 function scriptReader(repo) {
@@ -433,7 +474,7 @@ export async function checkCandidate({
   const result = () => ({
     ok: !failures.length, durationMs: Math.round(performance.now() - start), checks, failures, warnings,
     headroomAlerts: warnings.filter(({ check }) =>
-      ["packages", "byte_caps", "archive_projection", "recursive_cleanup_retries"].includes(check)),
+      ["packages", "byte_caps", "archive_projection", "recursive_cleanup_retries", "blacksmith_wall"].includes(check)),
   });
   let revision;
   await check("repository", () => {
@@ -489,6 +530,19 @@ export async function checkCandidate({
     await check("archive_projection", report => checkArchiveProjection(repo, report));
     await check("matrix_parity", report => checkMatrixParity(repo, report));
     await check("shard_inventory", report => checkShardInventory(repo, report));
+    await check("blacksmith_wall", async report => {
+      if (!lstatSync(path.join(repo, "tests/test-shards.mjs"), { throwIfNoEntry: false })) {
+        return skip("tests/test-shards.mjs is absent");
+      }
+      const load = name => import(pathToFileURL(regularRepositoryFile(repo, name)).href);
+      const { partitionTestFiles } = await load("scripts/test-shard.mjs");
+      const { shardedFixtureJobs } = await load("tests/test-shards.mjs");
+      const weights = JSON.parse(read(repo, "scripts/shard-weights.json"));
+      const files = readdirSync(safePath(repo, "tests")).filter(name => name.endsWith(".test.mjs")).sort();
+      const calibration = weights.calibration.blacksmithRun52834254255;
+      const shards = checkBlacksmithWall(files, calibration, partitionTestFiles, shardedFixtureJobs, report);
+      return { run: calibration.run, shards };
+    });
     await check("fixture_duration_parity", () => checkFixtureDurationParity(repo, { read, run, timeoutMs }));
     await check("export_host_paths", async ({ fail }) => {
       const readExport = async name => name.endsWith(".mjs") ? readScript(name) : read(repo, name, null);

@@ -1,9 +1,4 @@
 import limits from "../scripts/limits.json" with { type: "json" };
-import "./docs-site.mjs";
-import "./openspec-policy-context.mjs";
-import "./wave-train-watchdog.mjs";
-import "./wave-train-runner-derivation.mjs";
-import "./wave-train-runner-tick.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

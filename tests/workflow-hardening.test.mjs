@@ -262,6 +262,11 @@ test("the native workflow schedules the full test inventory on each OS", async (
   assert.equal(native.steps.find(step => step.run === "npm test")?.if, "matrix.total_shards == 1");
   assert.equal(native.env?.TEST_SHARD_TIMINGS,
     "${{ (matrix.os == 'macos-latest' || matrix.os == 'blacksmith-6vcpu-macos-latest') && '1' || '' }}");
+  const focused = workflow.jobs["verify-fast"].steps.find(step => step.run?.startsWith("node --test ")).run.split(" ").slice(2);
+  assert.equal(new Set(focused).size, 17);
+  for (const file of ["documentation", "docs-site", "openspec-policy-context", "wave-train-watchdog", "wave-train-runner-derivation", "wave-train-runner-tick"]) {
+    assert.ok(focused.includes(`tests/${file}.test.mjs`));
+  }
   const files = discoverTestFiles();
   assert.deepEqual(files.filter(name => /^delivery-operations.*\.test\.mjs$/.test(name)), [
     "delivery-operations-briefs-intake.test.mjs",

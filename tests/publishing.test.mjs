@@ -102,7 +102,9 @@ test("the release workflow preserves least privilege across verification and pub
   assert.equal(ci.jobs.verify.if, "${{ always() }}");
   assert.equal(ci.jobs.verify.steps[0].env.NATIVE_RESULT, "${{ needs.verify-native.result }}");
   assert.equal(await readFile(path.join(root, ".gitattributes"), "utf8"), "* text=auto eol=lf\n");
-  for (const job of Object.values(ci.jobs)) assert.equal(job.permissions, undefined);
+  for (const [name, job] of Object.entries(ci.jobs)) {
+    assert.deepEqual(job.permissions, name === "verify" ? { actions: "read" } : undefined);
+  }
   assert.equal(pages.jobs.build.permissions, undefined);
   const runnerFor = (repository, ref) => runInNewContext(pages.jobs.build["runs-on"].slice(4, -3), {
     github: { repository, ref },
