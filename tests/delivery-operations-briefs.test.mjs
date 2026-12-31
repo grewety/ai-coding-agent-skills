@@ -1129,7 +1129,100 @@ async function portableShipmentCases(t) {
   assert.deepEqual(checkVault(vault), []);
 }
 
+async function promotionCases(t) {
+  const { waveFixture } = await import("./delivery-operations-supervisor-helpers.mjs");
+  const { vault, put, invoke, cli, plan } = await waveFixture(t);
+  const { briefReviewDigest } = await loadWiki("wiki-review-gates");
+  const { parseFrontmatter } = await loadWiki("lib");
+  const file = "projects/alpha/PROJECT.md";
+  const profile = await read(vault, file);
+  const configure = fields => write(vault, file, profile.replace("---\n", "---\n" + fields + "\n"));
+  const json = (command, ...args) => JSON.parse(invoke(command, "--project", "alpha", "--json", ...args));
+  const move = id => json("brief-move", "--change-id", id, "--lane", "next");
+  const ship = (id, ...args) => json("brief-ship", "--change-id", id, "--summary", "Done", "--commit", "abcdef0", ...args);
+  const now = slug => put(slug, { title: slug }, { lane: "now" });
+  const first = await now("first");
+  const sibling = await now("sibling");
+  const independent = await put("independent", { priority: 10 }, { lane: "later" });
+  const dependent = await put("dependent", { depends_on: first }, { lane: "later" });
+  const waiting = await put("waiting", { depends_on: sibling }, { lane: "later" });
+  const parked = await put("paused", {}, { lane: "parked" });
+  const preview = ship(first, "--dry-run");
+  assert.equal(preview.nextPromotionPolicy, "concurrent");
+  assert.equal(preview.source, "default");
+  assert.equal(preview.nextHint, null);
+  assert.equal(preview.revisitTrigger, undefined);
+  assert.deepEqual(json("brief-audit").nextPromotionCandidates, [independent]);
+  await configure("next_promotion_policy: unknown");
+  const before = await snapshotFiles(vault);
+  for (const attempt of [() => ship(first), () => move(parked), () => json("brief-audit"), () => plan("--project", "alpha")]) {
+    assert.throws(attempt, /next_promotion_policy/);
+  }
+  assert.deepEqual(await snapshotFiles(vault), before);
+  await configure("next_promotion_policy: concurrent");
+  const shipped = ship(first);
+  assert.equal(shipped.revisitTrigger, first);
+  assert.equal(shipped.source, "PROJECT.md");
+  assert.deepEqual(shipped.nextPromotionCandidates, [independent, dependent]);
+  assert.deepEqual(shipped.nextPromotionReviewQueue, []);
+  const audit = json("brief-audit");
+  assert.deepEqual(audit.promotionCandidates, [dependent]);
+  const all = JSON.parse(invoke("brief-audit", "--all-projects", "--json"));
+  assert.deepEqual(all.projects.find(p => p.project === "alpha"), audit);
+  const laterFile = "projects/alpha/briefs/later/" + independent + ".md";
+  const original = await read(vault, laterFile);
+  const digest = briefReviewDigest(parseFrontmatter(original));
+  const slot = (prefix, name) => ["status: approved", "by: " + name, "family: " + name, "at: 2026-01-01", "sha256: " + digest]
+    .map(field => prefix + field).join("\n") + "\n";
+  const approval = slot("brief_review_", "one");
+  await write(vault, laterFile, original.replace("---\n", "---\n" + approval));
+  for (const gate of ["required", "dual"]) {
+    await configure("brief_review_gate: " + gate);
+    const report = json("brief-audit");
+    assert.deepEqual(report.nextPromotionReviewQueue, gate === "dual" ? [independent, dependent] : [dependent]);
+    assert.deepEqual(report.nextPromotionCandidates, gate === "dual" ? [] : [independent]);
+    assert.throws(() => move(dependent), /brief_review_missing/);
+    if (gate === "required") {
+      const required = ship(await now("required"));
+      assert.deepEqual(required.nextPromotionCandidates, [independent]);
+      assert.deepEqual(required.nextPromotionReviewQueue, [dependent]);
+      await write(vault, laterFile, (await read(vault, laterFile)) + "Changed body\n");
+      assert.deepEqual(json("brief-audit").nextPromotionReviewQueue, [independent, dependent]);
+      await write(vault, laterFile, original.replace("---\n", "---\n" + approval));
+    }
+  }
+  await write(vault, laterFile, original.replace("---\n", "---\n" + approval + slot("brief_review_2_", "two")));
+  const second = await now("second");
+  const reviewed = ship(second);
+  assert.deepEqual(reviewed.nextPromotionCandidates, [independent]);
+  assert.deepEqual(reviewed.nextPromotionReviewQueue, [dependent]);
+  assert.equal(move(independent).lane, "next");
+  await configure("next_promotion_policy: after-wave");
+  assert.equal(move(independent).nextHint, null);
+  assert.throws(() => move(parked), error => JSON.parse(error.stdout).reason === "Now is occupied");
+  assert.equal(move(await now("rollback")).lane, "next");
+  const deferred = ship(await now("third"));
+  assert.equal(deferred.revisitStatus, "deferred");
+  assert.equal(deferred.nextPromotionCandidates, undefined);
+  const last = ship(sibling);
+  assert.equal(last.revisitStatus, "available");
+  assert.ok(last.nextPromotionCandidates.includes(waiting));
+  const bad = "projects/alpha/briefs/now/broken.md";
+  await write(vault, bad, "---\ninvalid");
+  const refusal = childProcess.spawnSync(process.execPath, [cli, "--root", vault, "brief-move", "--project", "alpha",
+    "--change-id", dependent, "--lane", "next", "--json"], { encoding: "utf8" });
+  assert.equal(refusal.status, 1);
+  assert.match(JSON.parse(refusal.stdout).error, /next_promotion_policy: after-wave.*unreadable/);
+  const unavailable = ship(await now("fourth"));
+  assert.equal(unavailable.lane, "shipped");
+  assert.equal(unavailable.revisitStatus, "unavailable");
+  assert.equal(unavailable.nextPromotionCandidates, undefined);
+  await rm(path.join(vault, bad));
+  assert.equal(move(parked).lane, "next");
+}
+
 fixtureTest("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {
+  await t.test("project promotion timing and live shipment advice", promotionCases);
   await t.test("shipment boundaries preserve vault checks and stage tracked renames", shipmentBoundaryCases);
   await t.test("shipment resolves only a unique, contained shadow archive", async t => {
     const { vault } = await repoPair(t);

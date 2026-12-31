@@ -116,7 +116,7 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   assert.doesNotThrow(() => reconcile(vault));
   assert.doesNotThrow(() => wavePlan(vault, { project: "alpha" }));
   const { inspectVaultBaseline } = await loadWiki("scaffold");
-  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.47.0");
+  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.48.0");
   const args = ["--all-projects"];
   const { heartbeat } = await loadWiki("wiki-heartbeat");
   const at = "2026-01-12T12:00:00Z";
@@ -526,11 +526,21 @@ fixtureTest("portfolio ranking rounds across repositories, honors priorities and
 });
 
 fixtureTest("portfolio counts both repositories' active Now briefs against the global Driver cap", async (t) => {
-  const { put, plan, invoke, budget } = await portfolioFixture(t);
+  const { put, plan, invoke, budget, vault } = await portfolioFixture(t);
+  const profile = "projects/beta/PROJECT.md";
+  await write(vault, profile, (await read(vault, profile)).replace("---\n", "---\nnext_promotion_policy: after-wave\n"));
+  const later = await put("alpha", "independent", {}, "later");
+  await put("beta", "deferred", {}, "later");
   await put("alpha", "active-alpha", {}, "now");
   await put("beta", "active-beta", {}, "now");
   const monitor = "release-train-supervisor to monitor active Drivers until a slot is free.";
-  assert.equal(plan(2).nextHint, monitor);
+  const occupied = plan(2);
+  assert.equal(occupied.nextHint, monitor);
+  const [alphaPolicy, betaPolicy] = occupied.nextPromotions;
+  assert.equal(alphaPolicy.source, "default");
+  assert.deepEqual(alphaPolicy.nextPromotionCandidates, [later]);
+  assert.equal(betaPolicy.nextPromotionPolicy, "after-wave");
+  assert.equal(betaPolicy.revisitStatus, "deferred");
   await put("alpha", "next-alpha");
   const beta = await put("beta", "next-beta");
   const full = plan(2);

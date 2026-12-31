@@ -406,6 +406,17 @@ export function monthUtc(date = todayUtc()) {
   return date.slice(0, 7);
 }
 
+export function nextPromotionPolicy(profile) {
+  if (!Object.hasOwn(profile, "next_promotion_policy")) {
+    return { nextPromotionPolicy: "concurrent", source: "default" };
+  }
+  const value = profile.next_promotion_policy;
+  if (value !== "concurrent" && value !== "after-wave") {
+    throw new Error("next_promotion_policy must be concurrent or after-wave");
+  }
+  return { nextPromotionPolicy: value, source: "PROJECT.md" };
+}
+
 export function projectNames(root, onInvalid = (name) => { throw new Error(`Invalid project directory name: ${name}`); }) {
   const base = safeVaultPath(root, "projects");
   try {

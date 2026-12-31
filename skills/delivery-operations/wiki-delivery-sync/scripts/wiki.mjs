@@ -2,7 +2,7 @@
 import { runRetroNote } from "./session-rotation-adapters.mjs";
 export { appendRetroNotes } from "./session-rotation-adapters.mjs";
 import { inspectPlanning } from "./wiki-briefs.mjs";
-import { briefReviewHash, recordBriefReview } from "./wiki-review-gates.mjs";
+import { recordBriefReview } from "./wiki-review-gates.mjs";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -28,10 +28,10 @@ import { runContext } from "./wiki-context.mjs";
 import { runFleet } from "./wiki-fleet-status.mjs";
 import { runSkillDoctor } from "./wiki-skill-doctor.mjs";
 import { doctor as localDoctor, renderDoctor } from "./wiki-check.mjs";
-import { renderGrooming, resolveReviewBrief, runGrooming } from "./wiki-brief-grooming.mjs";
+import { renderGrooming, reviewHash, revisit, wavePromotions, resolveReviewBrief, runGrooming } from "./wiki-brief-grooming.mjs";
 import { withBriefLock } from "./wiki-vault-lock.mjs";
 import { busCommand } from "./wiki-bus.mjs";
-import { logNew } from "./wiki-transition.mjs";
+import { logNew, runBriefTransition } from "./wiki-transition.mjs";
 import { mainHealthChecks as localHealthChecks, canonicalCheckoutRoot, checkoutInventory, primaryCheckoutProblems, readRuntime, storeRuntime } from "./wiki-runtime.mjs";
 import { claimProjectConfigured, claimProjection, runClaim } from "./wiki-claims.mjs";
 function inspectContribution(repo, number) {
@@ -265,13 +265,7 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     }
     const selectedRoot = path.resolve(values.root ?? vaultRoot());
     if (command === "brief-review-hash") {
-      if (positionals.length !== 1 || new Set(optionNames).size !== optionNames.length ||
-          optionNames.some(name => !["root", "project", "change-id", "json"].includes(name))) {
-        throw new Error(subcommandHelp[command]);
-      }
-      const project = requireProject(selectedRoot, values.project, command);
-      const id = requireChangeId(values["change-id"], command);
-      const result = briefReviewHash(locateActiveBrief(selectedRoot, project, id), project, id);
+      const result = reviewHash(selectedRoot, values, optionNames, positionals, subcommandHelp[command]);
       return print(result, record => record.brief_review_sha256);
     }
     const grooming = runGrooming(selectedRoot, parsed, optionNames);
@@ -300,7 +294,7 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     if (command === "wave-plan" && (values.portfolio || values["all-projects"])) {
       if (!values.portfolio || !values["all-projects"] || positionals.length !== 1 ||
           optionNames.some((name) => !portfolioPlanOptions.includes(name))) throw new Error(subcommandHelp[command]);
-      const result = planWave(canonicalCheckoutRoot(selectedRoot), { portfolio: true, maxDrivers: values["max-drivers"],
+      const result = planWave(canonicalCheckoutRoot(selectedRoot), { portfolio: true, wavePromotions, maxDrivers: values["max-drivers"],
         recordsRoot: recordsRoot(), now: values.now });
       return print(result, renderWavePlan);
     }
@@ -393,11 +387,8 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     }
     if (command === "brief-move" || command === "brief-ship") {
       const transition = command === "brief-move" ? briefMove : briefShip;
-      const preview = values["dry-run"];
-      const result = preview ? transition(root, values, { dryRun: true }) : withBriefLock(root, values, () => transition(root, values));
-      if (!values.json) return console.log(preview ? result : `${command} ok`);
-      // Previews and same-lane moves have no completed transition.
-      return print(typeof result === "string" ? { message: result, nextHint: null } : result);
+      const result = runBriefTransition(root, values, transition, withBriefLock, revisit);
+      return print(result, message => values["dry-run"] ? message : command + " ok");
     }
     if (command === "log-new") {
       return console.log(withLock(root, () => logNew(root, values)));
@@ -443,7 +434,8 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
       return;
     }
   } catch (error) {
-    console.error(error.message);
+    if (values.json && error.refusal) print(error.refusal);
+    else console.error(error.message);
     process.exitCode = error.exitCode ?? 1;
   }
 }
@@ -466,7 +458,7 @@ export function wavePlan(root, options = {}) {
   const listStores = options.listStores ?? options.fixture?.listStores;
   const warnings = [];
   const prerequisites = assertWaveCheckouts(root, options.project, listStores, options, warnings);
-  const plan = planWave(root, { ...options, listStores, prerequisites });
+  const plan = planWave(root, { ...options, listStores, prerequisites, wavePromotions });
   if (warnings.length) plan.readiness = [...(plan.readiness ?? []), ...warnings];
   return plan;
 }

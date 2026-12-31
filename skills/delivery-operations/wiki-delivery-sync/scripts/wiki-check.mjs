@@ -34,7 +34,7 @@ import {
   parseFrontmatter,
   parseTrustedApprovers,
   projectPlaybook,
-  projectNames,
+  projectNames, nextPromotionPolicy,
   projectRepository,
   readText,
   resumeLine,
@@ -55,11 +55,12 @@ export {
 
 export const DEFAULT_STALE_DAYS = 14;
 const checkHelp = `Usage:
-  node scripts/wiki-check.mjs [--root <dir>] [--strict] [--help]
+  node scripts/wiki-check.mjs [--root <dir>] [--strict] [--json] [--help]
 
 Options:
   --root <dir>  Vault root directory (default: repository root)
   --records-root <dir>  Verify shipped review gates including post_merge
+  --json        Emit findings and project promotion policies as JSON
   --strict      Treat warnings as failures (exit code 1)
   -h, --help    Show this help message
 `;
@@ -432,9 +433,18 @@ function checkProject(root, options, project, markdown, incomingLinks, today, st
   }
   const projectFile = markdown.get(`${base}/PROJECT.md`);
   let target, review, gates = [];
+  const observation = { project, error: "Cannot read project profile" };
+  options.promotionPolicies?.push(observation);
   if (projectFile) {
     try {
       const { data, companions, missing } = projectPlaybook(projectFile);
+      try {
+        Object.assign(observation, nextPromotionPolicy(data));
+        delete observation.error;
+      } catch (error) {
+        observation.error = error.message;
+        findings.push(fail(base + "/PROJECT.md", 1, "project-schema", error.message));
+      }
       try {
         review = briefReviewPolicy(root, project, data);
         if (review.rubric) recordIncoming(incomingLinks, review.rubric, `${base}/PROJECT.md`);
@@ -730,6 +740,7 @@ function main() {
     options: {
       root: { type: "string" },
       "records-root": { type: "string" },
+      json: { type: "boolean" },
       strict: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -739,13 +750,19 @@ function main() {
     return;
   }
   const root = path.resolve(values.root ?? vaultRoot());
-  const findings = checkVault(root, { recordsRoot: values["records-root"], includeAdvisories: true });
+  const projects = [];
+  const findings = checkVault(root, { recordsRoot: values["records-root"], includeAdvisories: true, promotionPolicies: projects });
+  const failures = findings.filter(item => item.severity === "fail");
+  const warnings = findings.filter(item => item.severity === "warn");
+  const failed = failures.length > 0 || (values.strict && warnings.length > 0);
+  if (values.json) {
+    console.log(JSON.stringify({ ok: !failed, projects, findings }));
+    if (failed) process.exitCode = 1;
+    return;
+  }
   for (const item of findings) {
     if (item.severity === "info") console.log(`INFO ${item.file}:${item.line} [${item.rule}]: ${item.message}`);
   }
-  const failures = findings.filter((item) => item.severity === "fail");
-  const warnings = findings.filter((item) => item.severity === "warn");
-
   for (const item of failures) {
     console.error(`FAIL ${item.file}:${item.line} [${item.rule}]: ${item.message}`);
   }
@@ -753,7 +770,6 @@ function main() {
     console.error(`WARN ${item.file}:${item.line} [${item.rule}]: ${item.message}`);
   }
 
-  const failed = failures.length > 0 || (values.strict && warnings.length > 0);
   if (failed) {
     const suffix = warnings.length > 0 ? `, ${warnings.length} warnings` : "";
     console.error(`wiki-check failed (${failures.length} failures${suffix})`);

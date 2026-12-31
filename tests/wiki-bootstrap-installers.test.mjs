@@ -290,7 +290,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.47\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.48\.0\s*$/);
   assert.match((await cli("fleet-status", "--help")).stdout, /--max-depth/);
   const snapshot = JSON.parse((await cli("fleet-status", "--vault", consumer, "--json")).stdout);
   assert.deepEqual(snapshot.wikis, []);

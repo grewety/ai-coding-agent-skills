@@ -248,6 +248,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
   if (portfolio && (project !== undefined || options.online)) throw new Error("Portfolio planning is local and covers all projects.");
   const projects = heartbeat?.projects ?? (project === undefined ? projectNames(root).filter((name) => !portfolio || name !== "wiki") :
     [requireProject(root, project, "wave-plan")]);
+  const promotion = options.wavePromotions?.(root, projects, project !== undefined);
   if (options["mid-wave"]) {
     if (!options["emit-rotation"] || portfolio || heartbeat) throw new Error("Expected mid-wave rotation");
     const briefs = projects.flatMap(name => {
@@ -258,7 +259,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
       return Array.from(activeSources(root, name), ([changeId, sourceSha256]) => ({ project: name, changeId, sourceSha256 }));
     });
     if (!briefs.length) throw new Error("Mid-wave rotation requires verified active briefs/now work");
-    return { project: project ?? "all", maxDrivers: limit, decouplingHints: [],
+    return { ...promotion, project: project ?? "all", maxDrivers: limit, decouplingHints: [],
       recommendation: { mode: "resume", briefs, sharedCompanions: [] } };
   }
   const state = portfolio && (heartbeat?.state ?? portfolioState(options.recordsRoot, projects, options.now));
@@ -356,6 +357,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
     }
   }
   return {
+    ...promotion,
     project: project ?? null,
     maxDrivers: limit,
     nextHint: waveNextHint({ ...result.recommendation, availableSlots, excluded }, readiness.length > 0),

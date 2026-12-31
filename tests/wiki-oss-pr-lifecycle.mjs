@@ -228,7 +228,7 @@ async function runtime(t, version = "1.40.0") {
   assert.equal(result.baseline.recorded.skill_version, version);
   for (const file of missing) assert.ok(result.changes.some(change => change.action === "create" && change.path === file));
   const upgraded = upgradeVault(root, { confirm: true, replaceRuntime: true, previewId: result.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.47.0");
+  assert.equal(upgraded.recorded.skill_version, "1.48.0");
   const next = JSON.parse(await read(root, ownershipPath));
   for (const file of [doctor, lifecycle, fleet, local, context]) assert.equal(next[file], digest(await read(root, file)));
   assert.deepEqual(preview().changes, []);

@@ -282,6 +282,39 @@ export async function testCoreRotation(t, loadWiki) {
 
 export function testWaveReadiness({ loadWiki, waveFixture, recommendedIds, blockersFor }) {
   test("wave readiness ignores a shared category contract and retains package conflicts", async (t) => {
+    await t.test("historical shipments release dependencies without triggering repeated plans", async child => {
+      const { vault, put, plan } = await waveFixture(child);
+      const old = await put("old", { status: "shipped", shipped_date: "2026-01-02", shipped_commit: "abcdef0",
+        receipt_sha256: "none", summary: "Done", lane: "shipped" }, { lane: "shipped/2026-01" });
+      const later = await put("later", { depends_on: old }, { lane: "later" });
+      const active = await put("active", {}, { lane: "now" });
+      const blocked = await put("blocked", { depends_on: active });
+      gitIn(vault, "add", ".");
+      commitFixture(vault);
+      const first = plan("--project", "alpha");
+      assert.deepEqual(first.nextPromotionCandidates, [later]);
+      assert.equal(first.revisitTrigger, undefined);
+      assert.equal(first.source, "default");
+      assert.ok(blockersFor(first, blocked).length);
+      assert.deepEqual(plan("--project", "alpha"), first);
+      const prompt = () => plan("--project", "alpha", "--emit-prompt").prompt;
+      await put("conflict", { scope_paths: "src/active.mjs" });
+      gitIn(vault, "add", ".");
+      commitFixture(vault);
+      assert.match(prompt(), /blocked: overlap-check failed \(path_overlap\)/);
+      const profile = "projects/alpha/PROJECT.md";
+      await write(vault, profile, (await read(vault, profile)).replace("---\n", "---\nnext_promotion_policy: after-wave\n"));
+      gitIn(vault, "add", ".");
+      commitFixture(vault);
+      const deferred = plan("--project", "alpha");
+      assert.equal(deferred.revisitStatus, "deferred");
+      assert.equal(deferred.nextPromotionCandidates, undefined);
+      const entry = plan().nextPromotions.find(row => row.project === "alpha");
+      assert.equal(entry.nextPromotionPolicy, "after-wave");
+      assert.equal(entry.source, "PROJECT.md");
+      assert.match(prompt(), /blocked: overlap-check failed \(path_overlap\)/);
+      assert.equal(gitIn(vault, "status", "--porcelain"), "");
+    });
     for (const checkout of ["shared", "dedicated"]) {
       await t.test(checkout + " pointer permits only verified store metadata", async child => {
         const { root, repo, vault } = await waveFixture(child);
@@ -538,7 +571,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.47.0");
+    assert.equal(recorded?.skill_version, "1.48.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");

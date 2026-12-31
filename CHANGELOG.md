@@ -4,6 +4,8 @@
 
 ### Features
 
+- Revisit Later after each shipment and allow reviewed briefs into Next while siblings run. Set `next_promotion_policy: after-wave` to wait for an empty Now lane in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.48.0 (`delivery-operations` 1.66.0) (#1287).
+
 - Add optional USD-capped Claude API failover after verified quota exhaustion in `autonomous-implementation-review` 0.43.0 and `openspec-delivery` 1.33.0. Both `autonomous-orchestration` and `openspec-development` move to 1.33.0 (#1281).
 
 - Check AgY approval settings and global hooks before Supervisor rotation in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.47.0 (`delivery-operations` 1.65.0). Host reviews reject unsafe hooks and use supported read-only grants. Passive discovery leaves `tools.agy.version` null to avoid starting AgY (#1280).
