@@ -871,11 +871,11 @@ test('local feasibility measures package and script bounds and refuses bad evide
   input.feasibility.host = ref('bad-host.json', { schemaVersion: 3, reviewer: { client: 'claude', model: 'test' }, maxBudgetUsd: 10.1 });
   assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').ok, false);
   for (const [name, client, proofLevel, authentication, expected] of [
-    ['grok', 'grok', 'receipt-only', { mode: 'native-home', home: '/tmp/grok-home' }, true],
-    ['claude', 'claude', undefined, { mode: 'native-home', home: '/tmp/claude-home' }, true],
-    ['agy', 'agy', 'receipt-only', { mode: 'native-home', home: '/tmp/agy-home' }, true],
-    ['agy-whole-file', 'agy', 'whole-file-read', { mode: 'native-home', home: '/tmp/agy-home' }, false],
-    ['bad-proof', 'grok', 'invalid', { mode: 'native-home', home: '/tmp/grok-home' }, false],
+    ['grok', 'grok', 'receipt-only', { mode: 'native-home', home: path.join(root, 'grok-home') }, true],
+    ['claude', 'claude', undefined, { mode: 'native-home', home: path.join(root, 'claude-home') }, true],
+    ['agy', 'agy', 'receipt-only', { mode: 'native-home', home: path.join(root, 'agy-home') }, true],
+    ['agy-whole-file', 'agy', 'whole-file-read', { mode: 'native-home', home: path.join(root, 'agy-home') }, false],
+    ['bad-proof', 'grok', 'invalid', { mode: 'native-home', home: path.join(root, 'grok-home') }, false],
     ['bad-auth', 'claude', 'receipt-only', { mode: 'xai-api-key' }, false],
   ]) {
     input.feasibility.host = ref(`${name}.json`, { schemaVersion: 3, reviewer: { client, model: 'test' }, maxBudgetUsd: 2.5,
@@ -899,7 +899,7 @@ test('local feasibility measures package and script bounds and refuses bad evide
   input.feasibility.maxUsd = 2.5;
   input.feasibility.host = ref('fallback.json', { schemaVersion: 3,
     reviewer: { client: 'agy', model: 'claude-opus-5-5-medium' }, maxBudgetUsd: 2.5, proofLevel: 'receipt-only',
-    authentication: { mode: 'native-home', home: '/tmp/agy-home' },
+    authentication: { mode: 'native-home', home: path.join(root, 'agy-home') },
     fallbackReviewer: { client: 'agy', model: 'gemini-4-carbon-medium' } });
   assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').ok, false);
   input.feasibility.maxPackets = 2; input.feasibility.maxUsd = 5;
