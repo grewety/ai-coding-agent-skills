@@ -35,6 +35,10 @@ Require a closed verdict enum, arrays of complete findings and string coverage l
 
 Resolve physical output ancestry before launch and again at publication. Exclude source roots, linked Git directories and common metadata using native path comparisons. Reject links, junctions, unsafe parents and existing targets. Write and flush a private exclusive sibling, then use an atomic no-replace operation such as hard-link creation in a trusted stable directory. Clean up only the owned temporary file. Fail if safe publication cannot be guaranteed.
 
+### Keep historical shard evidence reproducible
+
+Replay runs 52749950330 and 52834254255 with their recorded suite sets, weights and digests. In `tests/test-shard.test.mjs`, verify the live 90-suite inventory separately, including exactly one placement of `review-dispatch.test.mjs` per layout and its provisional weight until native timings are available.
+
 ## Risks / Trade-offs
 
 - Parser drift could silently change review identity. Compare quoted fields, missing keys, line endings, metadata edits and body changes with wiki fixtures.

@@ -32,7 +32,7 @@ Keep existing Direct-CLI callers, sealed evidence, qualification and spend contr
 
 ## Goal Contract
 
-Phase 1 permits only `openspec/changes/generic-readonly-review-dispatch-cli-01mb47ervf7xywhh2ctd65y3e4/**` and the private handover. The scope below mirrors the brief for later work. The brief ceilings are 120 minutes, 12 reviews, four rounds including up to three corrections and 20 packets. Unlimited budget mode grants no spend and leaves repository limits in force.
+Phase 1 permits only `openspec/changes/generic-readonly-review-dispatch-cli-01mb47ervf7xywhh2ctd65y3e4/**` and the private handover. The scope includes the authorized shard replay test amendment. The brief ceilings are 120 minutes, 12 reviews, four rounds including up to three corrections and 20 packets. Unlimited budget mode grants no spend and leaves repository limits in force.
 
 ```openspec-goal-contract
 {
@@ -45,6 +45,7 @@ Phase 1 permits only `openspec/changes/generic-readonly-review-dispatch-cli-01mb
     "openspec/specs/independent-review-cross-family-and-agy/spec.md",
     "scripts/shard-weights.json",
     "tests/review-dispatch.test.mjs",
+    "tests/test-shard.test.mjs",
     "tests/claude-packaging.test.mjs",
     "tests/well-known-skills.test.mjs",
     "tests/release-notes.test.mjs",
