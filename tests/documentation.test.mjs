@@ -831,7 +831,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.64\.1/);
+      assert.match(source, /1\.65\.0/);
       assert.match(source, /Supervisor is 1\.36\.1/);
     }
   }
@@ -1219,7 +1219,9 @@ test("baseline canonicalization uses exact UTF-8 bytes and code point order", as
 test("CLI initializes portable provenance and doctor reports offline drift", async (t) => {
   const root = await scratch(t);
   gitIn(root, "init", "-q");
-  const cli = (...args) => spawnSync(process.execPath, [wikiCli, ...args, "--root", root], { encoding: "utf8" });
+  const { wikiChildEnv } = await import("./delivery-operations-fixture.mjs");
+  const env = wikiChildEnv(await scratch(t));
+  const cli = (...args) => spawnSync(process.execPath, [wikiCli, ...args, "--root", root], { encoding: "utf8", env });
   const recordPath = "_meta/baseline/1.json";
   const preview = cli("init", "--dry-run");
   assert.equal(preview.status, 0, preview.stderr);
@@ -1273,7 +1275,8 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
   await write(root, "_meta/voice.md", "# Local voice\n\nprivate-value\n");
   const report = cli("doctor", "--json");
   assert.equal(report.status, 0, report.stderr);
-  const { baseline } = JSON.parse(report.stdout);
+  const { baseline, agyReadiness } = JSON.parse(report.stdout);
+  assert.equal(agyReadiness.status, "ready");
   assert.deepEqual(baseline.recorded, record);
   assert.equal(baseline.installed.baseline_revision, record.baseline_revision);
   const voice = baseline.differences.find((entry) => entry.path === "_meta/voice.md");

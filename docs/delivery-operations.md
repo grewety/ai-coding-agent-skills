@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.64.1, wiki sync
-  is 1.46.0, and Supervisor is 1.36.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.65.0, wiki sync
+  is 1.47.0, and Supervisor is 1.36.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1279,6 +1279,8 @@ missing predecessor evidence before dispatching under the same grant.
 
 ## Wiki runtime responsibilities
 
+Before launching AgY, inspect `agyReadiness` with `node scripts/wiki.mjs env-probe --report`. Doctor warns on either unsafe mode. Herdr, Herdr Core, Orca and plain-terminal preparation reject a blocked or indeterminate selected mode, even when passive discovery skipped AgY. Follow [private AgY checks](../skills/delivery-operations/wiki-delivery-sync/references/local-environment-onboarding.md#agy-readiness).
+
 On Windows, the first private record check starts a local PowerShell reader.
 Each check reads live ownership and permissions and rejects reparse points.
 Startup has a 20-second limit and subsequent requests have 10 seconds.
@@ -1286,7 +1288,7 @@ A timeout or invalid reply fails the check and retires the reader.
 
 ### Supervisor context
 
-From a vault with wiki sync 1.46.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
+From a vault with wiki sync 1.47.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
 
 For copied runtime scripts, set `WIKI_SKILL` and `SUPERVISOR_SKILL` to trusted absolute installation directories outside the vault. Verify the Project policy and Train policy headings on existing projects. The linked stage guide explains how to resolve package references.
 

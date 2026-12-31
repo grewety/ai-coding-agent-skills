@@ -7,7 +7,7 @@ change: agy-pretooluse-hook-preflight-and-readonly-grants-01mb5y2pc70red5xw5pnta
 
 ## 1. Prevent AgY permission stalls without changing host state
 
-- [ ] 1.1 Under separate execution authority, deliver the four capability deltas together with isolated offline evidence, deterministic restart custody, synchronized ownership and operator guidance, versioned packages and passing Goal Contract gates. Record local verification separately from pending native CI, publication and integration.
+- [x] 1.1 Under separate execution authority, deliver the four capability deltas together with isolated offline evidence, deterministic restart custody, synchronized ownership and operator guidance, versioned packages and passing Goal Contract gates. Record local verification separately from pending native CI, publication and integration.
 
 Acceptance evidence for this outcome includes the following.
 

@@ -1122,6 +1122,32 @@ test("review transport uses the read-only adapters and validates mock subprocess
       denied_actions: [],
     };
     const signal = new AbortController().signal;
+    const { checkAgyHooks } = await import("./delivery-operations-fixture.mjs");
+    const { prepareHostAgy } = await import("../scripts/readonly-review-env.mjs");
+    await checkAgyHooks(t, async hostEnv => {
+      const scratch = await mkdtemp(path.join(root, "hook-preflight-"));
+      try {
+        await prepareHostAgy({ settings: { model: "fixture" }, prompt: preview }, scratch,
+          { platform: "win32", hostEnv, excluded: [reviewRepo] });
+        return { status: "ready" };
+      } catch (error) {
+        assert.match(error.message, /^AgY (blocked|indeterminate): [a-z_,]+$/);
+        await assert.rejects(lstat(path.join(scratch, "agy-settings.json")), { code: "ENOENT" });
+        return { status: error.message.split(/[ :]/)[1], message: error.message };
+      }
+    });
+    const blockedHome = await mkdtemp(path.join(root, "blocked-profile-"));
+    await mkdir(path.join(blockedHome, ".gemini/config"), { recursive: true });
+    const blockedFile = path.join(blockedHome, ".gemini/config/hooks.json");
+    for (const [source, expected] of [["{", /AgY indeterminate: unverified_agy_config/],
+      ['{"PreToolUse":[{"command":"echo {decision:\\\"ask\\\"}"}]}', /AgY blocked: blocking_pretooluse_hook/]]) {
+      await writeFile(blockedFile, source);
+      await assert.rejects(runReview(hostArgs, {
+        platform: "linux", hostEnv: { HOME: blockedHome }, signal,
+        resolveExecutable: () => process.execPath, resolvePython: () => process.execPath,
+        superviseExtended: () => assert.fail("Unverified hook reached launch"),
+      }), expected);
+    }
     const windowsHome = path.join(root, "windows-home");
     await mkdir(windowsHome);
     const missingHome = path.join(root, "missing-home");
@@ -1205,9 +1231,9 @@ test("review transport uses the read-only adapters and validates mock subprocess
             title: { enabled: false },
             statusLine: { enabled: false },
             permissions: {
-              allow: ["read_file(*)", "grep_search(*)", "find_by_name(*)", "list_dir(*)"],
+              allow: ["read_file(*)"],
               ask: [],
-              deny: ["command(*)", "write_file(*)", "edit_file(*)", "read_url(*)", "mcp(*)"],
+              deny: ["command(*)", "write_file(*)", "read_url(*)", "mcp(*)"],
             },
           });
           assert.equal(await readFile(prompt, "utf8"), preview);

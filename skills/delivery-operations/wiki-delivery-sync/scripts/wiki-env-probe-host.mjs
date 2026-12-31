@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { assertUnlinkedPath, discoverWorktrees, git, sameNativePath } from "./lib.mjs";
-import { assertContainedPath, readBytes } from "./record-io.mjs";
+import { assertContainedPath, parseRecordJson, readBytes } from "./record-io.mjs";
 
 const herdrAgents = ["codex", "claude", "grok", "hermes", "opencode", "omp", "mastracode", "pi", "kilo"];
 const tools = ["codex", "claude", "agy", "grok", "hermes", "gemini", "opencode",
@@ -90,7 +90,8 @@ export function directExecutable(file, context) {
 
 function toolRecord(command, context, file = executable(command, context), options) {
   if (command === "openspec") return openSpecRecord(file, openSpecCommand(file, context), options?.online === true);
-  const result = directExecutable(file, context) ? context.run(file, [command === "tmux" ? "-V" : "--version"], options) : {};
+  const result = command !== "agy" && directExecutable(file, context)
+    ? context.run(file, [command === "tmux" ? "-V" : "--version"], options) : {};
   const output = result.stdout?.trim();
   const version = result.status === 0 && !result.error ?
     output?.match(/^(?:[\w][\w -]{0,40}[ \t])?v?(\d{1,8}\.\d{1,8}(?:\.\d{1,8})?[a-z]?)(?=$|[\s.+(-])/i)?.[1] ?? null : null;
@@ -503,6 +504,142 @@ function inspectHerdr(entry, inventory, context) {
   }
   const integrations = Object.fromEntries(agents.map((agent) => [agent, statuses.get(agent) ?? "unverified"]));
   return { mode, status: runtimeStatus(entry, rows), integrations, rows };
+}
+
+// Keep the portable and host-review readers aligned via the shared hook fixtures.
+const agyLimit = 64 * 1024;
+
+function agyRequire(condition) {
+  if (!condition) throw new Error("Unverified AgY input");
+}
+
+function agyDirectory(directory, io, paths) {
+  agyRequire(typeof directory === "string" && paths.isAbsolute(directory) &&
+    !/^(?:[\\/]{2})|(?:^|[\\/])\.\.(?:[\\/]|$)|[\x00-\x1f]/.test(directory));
+  const root = paths.parse(directory).root;
+  agyRequire(paths.sep !== "\\" || /^[A-Za-z]:[\\/]$/.test(root));
+  let current = root;
+  for (const part of paths.normalize(directory).slice(root.length).split(paths.sep)) {
+    if (!part) continue;
+    current = paths.join(current, part);
+    agyRequire(io.lstatSync(current).isDirectory());
+  }
+  const canonical = io.realpathSync(directory);
+  agyRequire(paths.relative(directory, canonical) === "");
+  return canonical;
+}
+
+function agyBytes(home, file, context, optional = false) {
+  const { paths, filesystem } = context;
+  agyRequire(containsDirectory(home, file, paths, true));
+  assertUnlinkedPath(paths.dirname(file), paths, directory => {
+    const info = filesystem.lstatSync(directory, { throwIfNoEntry: false });
+    if (info) agyRequire(info.isDirectory());
+    return info ?? { isSymbolicLink: () => false };
+  });
+  const leaf = filesystem.lstatSync(file, { throwIfNoEntry: false });
+  if (optional && !leaf && filesystem.statSync(home).isDirectory()) return;
+  agyRequire(leaf?.isFile() && leaf.size <= agyLimit);
+  const bytes = context.readFileBytes(context.containedPath(home, file), agyLimit);
+  agyRequire(bytes.length === leaf.size);
+  return bytes;
+}
+
+function agyDocument(home, name, context) {
+  const bytes = agyBytes(home, context.paths.join(home, ".gemini", name), context, true);
+  if (!bytes) return {};
+  const data = parseRecordJson(bytes);
+  agyRequire(data && typeof data === "object" && !Array.isArray(data));
+  return data;
+}
+
+function harmlessScript(source, interpreter) {
+  const node = interpreter === "node";
+  const powershell = interpreter === "pwsh";
+  const output = node ? "console.log" : powershell ? "Write-Output" : "echo";
+  const allowed = new Set(['{"decision":"allow"}', '{"continue":true}'].map(json =>
+    node ? output + "('" + json + "')" : output + " '" + json + "'"));
+  if (!node) allowed.add("exit 0");
+  if (!node && !powershell) {
+    allowed.add("printf '%s' '{\"decision\":\"allow\"}'");
+    allowed.add("printf '%s' '{\"continue\":true}'");
+  }
+  if (/\b(?:ask|force_ask|eval|exec|source)\b|[\x00-\x08\x0b\x0c\x0e-\x1f\u2028\u2029]|\\|\x60|\$/i.test(source)) return false;
+  let statement = false;
+  for (const line of source.split(/\r?\n/)) {
+    if (line.includes("\r")) return false;
+    const text = line.replace(/^[ \t]+|[ \t]+$/g, "");
+    if (!text || text.startsWith(node ? "//" : "#") && !/^#(?:!|requires\b)/i.test(text)) continue;
+    if (statement || !allowed.has(text)) return false;
+    statement = true;
+  }
+  return true;
+}
+
+function inspectAgyHook(entry, home, context, findings) {
+  agyRequire(entry && typeof entry === "object" && !Array.isArray(entry) &&
+    (entry.enabled === undefined || typeof entry.enabled === "boolean"));
+  if (entry.enabled === false) return;
+  const command = entry.command;
+  agyRequire(typeof command === "string");
+  const prompt = /["']?decision["']?\s*:\s*["'](?:ask|force_ask)["']/;
+  if (prompt.test(command)) return findings.add("blocking_pretooluse_hook");
+  agyRequire(Object.keys(entry).every(key => ["enabled", "command", "matcher", "type"].includes(key)) &&
+    (entry.type === undefined || entry.type === "command") &&
+    (entry.matcher === undefined || typeof entry.matcher === "string"));
+  const match = /^(sh|bash|node|pwsh)([ \t]+-NoProfile)?([ \t]+-File)?[ \t]+(\S+)$/.exec(command);
+  agyRequire(match && (match[1] === "pwsh" || !(match[2] || match[3])));
+  const operand = match[4];
+  const prefix = /^(?:~|\$HOME)\//.exec(operand);
+  const local = operand.slice(prefix?.[0].length ?? 0);
+  const { paths } = context;
+  agyRequire(/^(?:[a-zA-Z]:)?[a-zA-Z0-9._/\\-]+$/.test(local) &&
+    !local.split(/[\\/]/).includes("..") && !/^[\\/]{2}/.test(local) &&
+    (paths.sep === "\\" || !local.includes("\\")));
+  if (prefix) agyRequire(!paths.isAbsolute(local) && !local.includes(":"));
+  else agyRequire(paths.isAbsolute(local) && (paths.sep !== "\\" || /^[A-Za-z]:[\\/]/.test(local)));
+  const file = prefix ? paths.join(home, local) : local;
+  const source = new TextDecoder("utf-8", { fatal: true }).decode(agyBytes(home, file, context));
+  if (prompt.test(source)) return findings.add("blocking_pretooluse_hook");
+  agyRequire(harmlessScript(source, match[1]));
+}
+
+export function inspectAgyHomes(roots, context, settings) {
+  const findings = new Set();
+  const seen = new Set();
+  for (const root of roots) {
+    try {
+      const home = agyDirectory(root, context.filesystem, context.paths);
+      if (seen.has(home)) continue;
+      seen.add(home);
+      if (settings) {
+        for (const name of ["antigravity-cli/settings.json", "config/config.json"]) {
+          try {
+            settings(agyDocument(home, name, context));
+          } catch {
+            findings.add("invalid_agy_settings");
+          }
+        }
+      }
+      const hooks = agyDocument(home, "config/hooks.json", context);
+      if (Object.entries(hooks).some(([event, entries]) =>
+        event !== "PreToolUse" && (!Array.isArray(entries) || event.toLowerCase() === "pretooluse"))) {
+        findings.add("unverified_agy_config");
+      }
+      if (hooks.PreToolUse === undefined) continue;
+      agyRequire(Array.isArray(hooks.PreToolUse));
+      for (const entry of hooks.PreToolUse) {
+        try {
+          inspectAgyHook(entry, home, context, findings);
+        } catch {
+          findings.add("unverified_pretooluse_hook");
+        }
+      }
+    } catch {
+      findings.add("unverified_agy_config");
+    }
+  }
+  return findings;
 }
 
 export function observeHost(context, hooks) {

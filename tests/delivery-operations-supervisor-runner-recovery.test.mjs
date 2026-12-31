@@ -254,6 +254,7 @@ fixtureTest("linked wiki surfaces private runtime state and gates on both primar
   assert.ok(remote.messages.some((message) => message.includes(`live PR #7 ${id}: ${liveHead}`)));
   assert.equal(gitIn(vault, "status", "--porcelain"), snapshot);
   const doctor = JSON.parse(invoke("doctor", "--json"));
+  assert.equal(doctor.agyReadiness.status, "ready");
   assert.ok(doctor.checks.some(({ name, status }) => name === "local:alpha:repo" && status === "ok"));
   const alias = path.join(root, "workspace-alias");
   await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");

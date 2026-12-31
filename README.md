@@ -86,7 +86,7 @@ Use `npx @grewety/delivery-wiki fleet-status --root <dir> --json` for a read-onl
 
 Upgrade all wiki readers before using [private role settings](docs/delivery-operations.md#private-role-settings). Inspect them with `node scripts/wiki.mjs local-config show` in the vault.
 
-The `delivery-operations` bundle is 1.64.1, wiki sync is 1.46.0, and Supervisor is 1.36.1. See [Later previews](docs/delivery-operations.md#cross-wiki-feedback) and opt-in [pipelines and templates](docs/delivery-operations.md#bounded-project-pipelines). For executable specs and TDD, add `intent-driven-testing` 1.0.0.
+The `delivery-operations` bundle is 1.65.0, wiki sync is 1.47.0, and Supervisor is 1.36.1. See [Later previews](docs/delivery-operations.md#cross-wiki-feedback) and opt-in [pipelines and templates](docs/delivery-operations.md#bounded-project-pipelines). For executable specs and TDD, add `intent-driven-testing` 1.0.0.
 [Set up the Wave-Train runner](docs-lab/guides/wave-train-runner-setup.md). Review [watchdog enrollment and pipeline previews](docs/delivery-operations.md#watchdog-and-pipeline-previews) before unattended use.
 
 One authorized `wave-train` request covers eligible waves within its limits. Supervisor keeps every recap. Automatic relay of reusable findings requires a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).

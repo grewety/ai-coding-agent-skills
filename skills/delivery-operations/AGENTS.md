@@ -7,7 +7,7 @@ Supervisor and wiki are independent in `delivery-operations`. The adopter contro
 
 ## Wiki custody and planning
 
-`wiki-delivery-sync` owns the portable vault runtime, scaffold, Dataview lanes, reciprocal private pointers, stable Change Briefs, evidence-bound closeout and offline field diagnostics including advisory skill grading. Keep dashboards static and templates synthetic, with only placeholders for local configuration.
+`wiki-delivery-sync` owns the portable runtime, scaffold, Dataview lanes, reciprocal private pointers, stable Change Briefs, evidence-bound closeout and offline diagnostics including advisory skill grading. Use static dashboards and synthetic templates with placeholders for local configuration.
 
 - Follow wiki [brief custody, publication, vault locks and inbox](wiki-delivery-sync/references/brief-custody.md). One authorized writer updates and reads back the selected brief. Commit authorized transitions by path.
 - Wiki owns roster-backed brief leases on the canonical protected GitHub claim ledger, local owner and change scope, readiness lint and opt-in immutable GitHub overlap evidence. Validate every open PR page. Ownerless transitions require worktree, index and HEAD free of shared claim config and rosters. Supervisor renews for holders. Drivers lack lease and roster authority.
@@ -16,7 +16,8 @@ Supervisor and wiki are independent in `delivery-operations`. The adopter contro
 - Wiki owns read-only fleet discovery, private project records paths and grant-derived rotation bounds. Keep observations subprocess-free and verify against Supervisor records independently.
 - Wiki owns advisory cross-project planning and private budget and circuit ledgers. Require explicit updates, serialize writers and isolate invalid records by project.
 - Wiki owns priorities, handovers, private retrospective notes, friction audits, heartbeat signals, ROI-scored Later staging and the digest of public identities, numeric measurements and fixed status fields. Scheduling is advisory. Recap and Later writes require explicit flags.
-- The wiki probe host owns [readiness](../../docs/delivery-operations.md#supervisor-readiness) timeouts. Budget offline JSON separately from discovery. On timeout report only logical command and elapsed limit.
+- Wiki probes own static AgY checks. Doctor advises and rotation enforces the emitted mode.
+- Budget offline JSON and discovery [timeouts](../../docs/delivery-operations.md#supervisor-readiness) separately. Report only the logical command and elapsed limit.
 - Wiki owns advisory rotation policy and per-project outer wave-plan budgets in `session-rotation.mjs`, Core successor proof and wiki- and space-bound stale cleanup in `session-rotation-adapters.mjs`. Launch and stale pane cleanup require separate Supervisor authority.
 
 ## Supervisor dispatch and closeout

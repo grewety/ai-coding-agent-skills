@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.46.0
+version: 1.47.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -36,7 +36,7 @@ For a fork without a baseline, preview `delivery-wiki adopt` or
 For owned scripts, preview `upgrade --replace-runtime`. Review the file list
 and confirm that exact preview before replacing runtime files. Keep a backup.
 
-Follow [onboarding](references/local-environment-onboarding.md) for offline inventory, private note review and reporting. Upgrade all readers before `local-config set`.
+Follow [onboarding](references/local-environment-onboarding.md) for offline inventory, AgY readiness before rotation, private note review and reporting. Upgrade all readers before `local-config set`.
 Offer [Workspace setup and portable lifecycle hooks](references/workspace-multiplexer-onboarding.md)
 only for detected runtimes after review and opt-in.
 

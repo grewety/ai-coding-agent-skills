@@ -184,6 +184,8 @@ async function fixture(t) {
     PATH: [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter),
     GIT_CONFIG_GLOBAL: path.join(scratch, "no-global-git-config"), npm_config_cache: path.join(scratch, "cache"),
     npm_config_userconfig: path.join(scratch, "no-user-npm-config"), npm_config_update_notifier: "false" });
+  const { wikiChildEnv } = await import("./delivery-operations-fixture.mjs");
+  Object.assign(env, wikiChildEnv(scratch, env));
   const base = pathToFileURL(mirror).href;
   const shellArgs = target => [path.join(dist, "install.sh"), "--base-url", base, "--dir", target];
   const install = (target, ...args) => run("sh", [...shellArgs(target), ...args], { env, cwd: scratch });
@@ -276,7 +278,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.46\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.47\.0\s*$/);
   assert.match((await cli("fleet-status", "--help")).stdout, /--max-depth/);
   const snapshot = JSON.parse((await cli("fleet-status", "--vault", consumer, "--json")).stdout);
   assert.deepEqual(snapshot.wikis, []);
@@ -311,6 +313,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     { cwd: path.join(consumer, "npm-vault"), env });
   assert.match(recordHelp.stdout, /brief-review-record --project .*--review-sha .*--expected-sha/);
   const report = JSON.parse((await cli("env-probe", "--root", "npm-vault", "--json")).stdout);
+  assert.equal(report.agyReadiness.status, "ready");
   assert.equal(report.schemaVersion, 1);
   assert.ok(["unknown", "standalone", "npm"].includes(report.tools.openspec.origin));
   assert.equal(report.tools.openspec.capabilities.doctor, report.tools.openspec.ready);

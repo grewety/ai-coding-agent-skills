@@ -476,6 +476,74 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
 });
 
 fixtureTest("env-probe preserves private YAML and projects only allowed host configuration fields", async (t) => {
+  await t.test("AgY modes use bounded static inspection and sanitized reasons", async t => {
+    const { checkAgyHooks } = await import("./delivery-operations-fixture.mjs");
+    const { agyReadiness, envProbe, renderOverview } = await import(
+      "../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-env-probe.mjs");
+    const { doctor } = await import("../skills/delivery-operations/wiki-delivery-sync/scripts/wiki-check.mjs");
+    const { buildAgentLaunchCommand } = await import(
+      "../skills/delivery-operations/wiki-delivery-sync/scripts/session-rotation.mjs");
+    const { vault, repo } = await repoPair(t);
+    boot((await loadWiki("scaffold")).initVault, vault);
+    await checkAgyHooks(t, env => agyReadiness(vault, [], { platform: "win32", paths: path, env }, "found"));
+    const home = await scratch(t);
+    const env = { HOME: home, USERPROFILE: home, PATH: home };
+    const options = { env, home, command: () => ({ status: 1 }) };
+    const launch = zeroTouch => buildAgentLaunchCommand({ wikiRoot: vault, env, zeroTouch,
+      pointer: "Continue --dangerously-skip-permissions", agent: "agy" });
+    const check = () => doctor(vault, options).checks.find(row => row.name === "agyReadiness");
+    assert.equal(check().status, "skip");
+    assert.equal(envProbe(vault, options).agyReadiness.status, "skipped");
+    const settings = path.join(home, ".gemini/antigravity-cli/settings.json");
+    const config = path.join(home, ".gemini/config/config.json");
+    const hooks = path.join(home, ".gemini/config/hooks.json");
+    for (const file of [settings, config]) await mkdir(path.dirname(file), { recursive: true });
+    const set = (file, value) => writeFile(file, JSON.stringify(value));
+    const observe = () => agyReadiness(vault, [{ repository_root: repo }], options, "found");
+    await set(settings, { toolPermission: "strict" });
+    for (const mode of [true, false]) assert.throws(() => launch(mode), /tool_permission_strict/);
+    await set(settings, { toolPermission: "request-review" });
+    await writeFile(path.join(home, process.platform === "win32" ? "agy.exe" : "agy"), "", { mode: 0o755 });
+    const report = envProbe(vault, options);
+    const result = report.agyReadiness;
+    assert.equal(result.status, "blocked");
+    assert.equal(result.zeroTouchReady, true);
+    assert.equal(result.interactiveReady, false);
+    assert.deepEqual(result.interactive, ["tool_permission_not_always_proceed"]);
+    assert.deepEqual(doctor(vault, options).agyReadiness, result);
+    assert.equal(check().status, "warn");
+    assert.match(renderOverview(report), /tool_permission_not_always_proceed/);
+    assert.throws(() => launch(false), /tool_permission_not_always_proceed/);
+    assert.ok(launch(true).args.includes("--dangerously-skip-permissions"));
+    await writeFile(hooks, "{");
+    assert.equal(observe().interactiveStatus, "blocked");
+    assert.equal(observe().zeroTouchStatus, "indeterminate");
+    await set(hooks, {});
+    for (const file of [settings, config]) {
+      for (const invalid of ["{", "[]", '{"toolPermission":null}', '{"permissions":{"ask":1}}',
+        '{"permissions":{"deny":[null]}}', '{"permissions":{"allow":["private-token"]}}']) {
+        await writeFile(file, invalid);
+        assert.equal(observe().zeroTouchStatus, "indeterminate");
+        assert.throws(() => launch(true), /indeterminate/);
+        assert.doesNotMatch(JSON.stringify(observe()), /private-token/);
+      }
+      await set(file, {});
+    }
+    await set(settings, { toolPermission: "always-proceed", permissions: { allow: ["*"] } });
+    await set(config, { permissions: { ask: ["command(*)", "mcp(private-token)"], deny: ["command(private-token)"] } });
+    assert.deepEqual(observe().shared, ["permissions_ask_supervisor_tool", "permissions_deny_supervisor_tool"]);
+    await set(config, { permissions: { ask: ["*"], deny: ["*"] } });
+    assert.deepEqual(observe().shared, ["permissions_deny_supervisor_tool"]);
+    await set(config, { permissions: { deny: ["read_url(*)"] }, trustedWorkspaces: [], allowNonWorkspaceAccess: false });
+    assert.equal(observe().interactive.length, 2);
+    assert.equal(observe().zeroTouchReady, true);
+    await set(config, { trustedWorkspaces: [] });
+    assert.throws(() => launch(false), /wiki_not_trusted/);
+    assert.ok(launch(true).zeroTouch);
+    await set(config, { trustedWorkspaces: [vault] });
+    assert.equal(check().status, "ok");
+    assert.equal(observe().status, "ready");
+  });
   await t.test("Wave-Train preflight needs no config root or intake pin", async t => {
     const { vault, repo } = await repoPair(t, "https://github.com/example/app.git");
     const cli = fileURLToPath(new URL("../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs", import.meta.url));
@@ -739,7 +807,7 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   await write(vault, "projects/app/PROJECT.md", "---\nproject_key: app\nrepository: example/app\n---\n");
   const before = await snapshotFiles(vault);
   const report = probe();
-  assert.equal(report.vault.baselineVersion, "1.46.0");
+  assert.equal(report.vault.baselineVersion, "1.47.0");
   if (process.platform !== "win32") {
     const { doctor } = await loadWiki("wiki-check");
     const base = path.join(root, "insecure-base");

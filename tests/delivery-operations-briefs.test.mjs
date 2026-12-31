@@ -1028,7 +1028,9 @@ async function portableShipmentCases(t) {
   assert.match(wave().nextHint, /inspect readiness/);
   assert.equal(wave().readiness.filter(r => r.message.includes("automatically")).length, 2);
   assert.deepEqual(wave().recommendation, planWave(vault, { project }).recommendation);
-  const advisory = doctor(vault, { readinessLint: true }).checks.filter(c => c.message?.includes("automatically"));
+  const diagnosis = doctor(vault, { readinessLint: true });
+  assert.equal(diagnosis.agyReadiness.status, "ready");
+  const advisory = diagnosis.checks.filter(c => c.message?.includes("automatically"));
   assert.equal(advisory.length, 2);
   assert.ok(advisory.every(c => c.status !== "warn"));
   const checkMissingBinding = async () => {

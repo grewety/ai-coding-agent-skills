@@ -376,7 +376,9 @@ fixtureTest("operator scoping preserves safety and compares same-ref fork PRs at
   const traversal = [root, "repo", "..", "repo"].join(path.sep);
   await write(vault, privateNote, binding.replace(JSON.stringify(repo), JSON.stringify(traversal)));
   assert.ok(reconcile(vault).messages.includes("alpha checkout unavailable (invalid binding)"));
-  assert.ok(doctor(vault).checks.some(({ name, status, message }) =>
+  const diagnosis = doctor(vault);
+  assert.equal(diagnosis.agyReadiness.status, "ready");
+  assert.ok(diagnosis.checks.some(({ name, status, message }) =>
     name === "local:alpha:repo" && status === "fail" && message.includes("invalid binding")));
   await write(vault,privateNote,binding);
   const teammate=path.join(root,`alpha-${other}`);
