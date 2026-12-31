@@ -480,30 +480,31 @@ test("active placement uses the complete PR #1279 snapshot without historical fa
   equal(inventory.length, 95);
   equal(recordedInventory.length, 89);
   const active = activeCalibration(calibration);
-  equal(active.run, "52966596431");
+  equal(active.run, "52972684484");
+  equal(active.commit, "e34c6ed0573fa3b4a49a0e143716be6373970c04");
+  equal(active.attempt, 1);
+  equal(active.ubuntuJobId, 164012342202);
+  equal(new Set([active.ubuntuJobId, ...active["win32/12"].jobIds, ...active["darwin/2"].jobIds]).size, 15);
   throws(() => activeCalibration({}), /Missing active Blacksmith run/);
+  // Pin the shard-ordered job IDs together with all measured spans.
   const digests = {
-    "win32/12": "ae938c8fbb50c541bf1e67653216bbea50390ff1d63a7a0f775e0cd1a48bb6b4",
-    "darwin/2": "b152dc1fdaa561cac27ad372ba9d7642c4420ff4f627315acd41479207c67b9f",
+    "win32/12": "b4b611e7701ba17778a58332dc087044c4bfd54b4141f329128310bea39668b9",
+    "darwin/2": "59b317b4686b5f85f92567989665b3167a581c0fa1f25c80cf80de78e1013cde",
   };
-  for (const [layout, dispatch, observed, seeds] of [
-    ["win32/12", 32220, [197219, 130734, 35626, 180417, 170124, 306047], [140000, 210000]],
-    ["darwin/2", 5663, [5884, 1568, 8792, 7909, 2275, 7357], [13000, 7400]],
+  for (const [layout, dispatch, observed] of [
+    ["win32/12", 33321, [205059, 138775, 120884, 176447, 181863, 174997]],
+    ["darwin/2", 6678, [7621, 1947, 11617, 8906, 2889, 9257]],
   ]) {
     const [platform, total] = layout.split("/");
-    const { spansMs, provisionalMs, previousTickMs, jobIds } = active[layout];
-    equal(new Set(jobIds).size, Number(total));
-    const measured = { ...spansMs, ...previousTickMs };
-    deepEqual(Object.keys(measured).sort(), inventory);
-    equal(createHash("sha256").update(JSON.stringify(measured, Object.keys(measured).sort())).digest("hex"), digests[layout]);
-    equal(spansMs[dispatchSuite], dispatch);
-    deepEqual(ticks.map(file => previousTickMs[file] ?? spansMs[file]), observed);
-    deepEqual(provisionalMs, {
-      "wave-train-runner-tick-closeout.test.mjs": seeds[0],
-      "wave-train-runner-tick-settlement.test.mjs": seeds[1],
-    });
-    deepEqual([...Object.keys(spansMs), ...Object.keys(provisionalMs)].sort(), inventory);
-    const costs = { ...spansMs, ...provisionalMs };
+    const { spansMs: costs, jobIds, previousTickMs, provisionalMs } = active[layout];
+    equal(jobIds.length, Number(total));
+    equal(previousTickMs, undefined);
+    equal(provisionalMs, undefined);
+    deepEqual(Object.keys(costs).sort(), inventory);
+    const snapshot = JSON.stringify([jobIds, inventory.map(file => [file, costs[file]])]);
+    equal(createHash("sha256").update(snapshot).digest("hex"), digests[layout]);
+    equal(costs[dispatchSuite], dispatch);
+    deepEqual(ticks.map(file => costs[file]), observed);
     ok(Object.values(costs).every(positiveDuration));
     for (const file of ticks) {
       equal(shardDuration(file, platform, Number(total)), Math.ceil(costs[file] / 100) * 100);
@@ -512,7 +513,7 @@ test("active placement uses the complete PR #1279 snapshot without historical fa
     const windows = platform === "win32";
     for (const files of shardsFor(Number(total), platform)) {
       const lanes = scheduleLanes(files.map(file => costs[file]), windows ? 2 : 3);
-      ok(max(lanes) <= (windows ? 215000 : 205000), layout + " peak " + max(lanes));
+      ok(max(lanes) <= (windows ? 226_000 : 225_000), layout + " peak " + max(lanes));
       if (windows && files.some(file => ticks.includes(file))) {
         const limit = files.includes(settlement) ? 15_000 : 45_000;
         for (const file of files) ok(ticks.includes(file) || costs[file] < limit, file);
@@ -665,7 +666,19 @@ test("twelve Blacksmith Windows shards separate split suites and bound recorded 
     .map(files => sum(files.map(file => costs[file])));
   ok(max(predicted) <= 1.005 * Math.min(...predicted), predicted.join(", "));
   const peaks = otherJobs.map(files => max(scheduleLanes(files.map(file => costs[file]), 2)));
-  ok(max(peaks) <= 1.15 * Math.min(...peaks), peaks.join(", "));
+  assertSeparated(live, [taskGuided, protectedFinish, portfolio]);
+  assertSeparated(live, [operations, taskGuided, protectedFinish]);
+  const sums = otherJobs.map(files => sum(files.map(file => costs[file])));
+  for (const [index, total] of sums.entries()) {
+    const shard = index + 7;
+    const [minSum, maxSum, peakLimit] = shard === 8 ? [380_000, 395_000, 200_000]
+      : shard === 9 || shard === 10 ? [390_000, 415_000, 210_000]
+      : [430_000, 445_000, 226_000];
+    ok(total >= minSum && total <= maxSum, shard + "/12 sum " + total);
+    ok(peaks[index] <= peakLimit, shard + "/12 peak " + peaks[index]);
+  }
+  equal(shardIndex(live, operations), 7);
+  equal(shardIndex(live, taskGuided), 9);
   const heavy = Object.keys(active.spansMs).filter(file => !ticks.includes(file) && costs[file] >= 45_000);
   for (const file of heavy) ok(otherJobs.some(files => files.includes(file)), file);
   assertSeparated(live, heavy.toSorted((a, b) => costs[b] - costs[a]).slice(0, 6));

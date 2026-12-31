@@ -169,6 +169,20 @@ const tickSuites = [
   settlementSuite,
 ];
 
+// Balance the 25 heavy companions from run 52972684484 across shards 7–12.
+// Keep extra lane headroom on 8–10 without overloading the other three.
+const windowsHeavySeeds = [
+  ["delivery-operations-briefs.test.mjs", "protected-finish.test.mjs", supervisorSuites[1]],
+  ["delivery-operations.test.mjs", portfolioSuite, "delivery-operations-supervisor-runner-preclaim.test.mjs",
+    "check-candidate.test.mjs"],
+  ["delivery-operations-supervisor-runner-recovery.test.mjs", lineageSuites[0], readonlySuite, "test-shard.test.mjs"],
+  [lineageSuites[1], "delivery-operations-supervisor-runner-boundary.test.mjs", lowTouchSuite,
+    "intent-driven-adr.test.mjs", reviewSuites[1]],
+  ["review-candidate.test.mjs", "openspec-integration.test.mjs", "delivery-runtime.test.mjs", "operator-workflow.test.mjs"],
+  ["delivery-operations-briefs-intake.test.mjs", supervisorSuites[0], "wiki-bootstrap-installers.test.mjs",
+    "worktree-lifecycle.test.mjs", "review-incremental.test.mjs"],
+];
+
 // A complete PR snapshot replaces the earlier overlay. Do not silently
 // fill holes with spans from a different inventory or run.
 export function activeCalibration({ blacksmithActive }) {
@@ -755,6 +769,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     // Historical anchors can exceed the companion limits. Reserve the
     // tick bins first, then balance other suites in descending span order.
     const ticks = jobs.filter(job => tickSuites.includes(job.name));
+    ticks.sort((a, b) => Number(b.name === settlementSuite) - Number(a.name === settlementSuite));
     const companions = jobs.filter(job => !tickSuites.includes(job.name));
     const heavy = companions.filter(job => job.duration >= 45_000);
     const finishGroup = ["protected-finish.test.mjs", "review-candidate.test.mjs", lineageSuites[0]];
@@ -763,6 +778,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
       Object.keys(supervisorSplit.fixtureTotalsMs),
       [...Object.keys(briefsSplit.fixtureTotalsMs), lowTouchSuite, lineageSuites[0], "openspec-integration.test.mjs"],
       ["delivery-operations.test.mjs", "protected-finish.test.mjs"],
+      [lineageSuites[1], "protected-finish.test.mjs", portfolioSuite],
       finishGroup,
       ...heavy.map(job => [...tickSuites, job.name]),
     ];
@@ -771,6 +787,20 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     const settlement = bins.find(bin => bin.files.includes(settlementSuite));
     if (settlement) settlement.limit = settlement.duration + 15_000;
     companions.sort((a, b) => b.duration - a.duration);
+    // Use the calibrated layout only for its exact inventory. Recheck
+    // every separation with the ordinary placement function.
+    const byName = new Map(heavy.map(job => [job.name, job]));
+    const seeds = windowsHeavySeeds.flat();
+    if (current.run === "52972684484" && ticks.length === tickSuites.length &&
+        seeds.length === heavy.length && new Set(seeds).size === heavy.length &&
+        seeds.every(name => byName.has(name)) && selected.length === Object.keys(measured.spansMs).length &&
+        selected.every(name => Object.hasOwn(measured.spansMs, name))) {
+      for (const [index, names] of windowsHeavySeeds.entries()) {
+        placeJobs(names.map(name => byName.get(name)), [bins[ticks.length + index]], groups, [], layout);
+      }
+      placeJobs(companions.slice(heavy.length), bins, groups, [], layout);
+      return bins.map(bin => bin.files.sort());
+    }
     // Seed each free bin, then place the review group while it still has
     // enough eligible shards for all four members.
     const first = companions.splice(0, bins.length - ticks.length);

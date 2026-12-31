@@ -172,7 +172,7 @@ Each native matrix SHALL run each discovered `tests/*.test.mjs` once per OS usin
 #### Scenario: Calibrate Blacksmith shard estimates
 
 - **WHEN** placing Blacksmith win32/12 or darwin/2
-- **THEN** use run `52966596431` spans with provisional closeout and settlement estimates and refresh from live PR timings before final review
+- **THEN** use all 95 measured spans per OS from run `52972684484`, attempt 1
 - **AND** fall back from absent or null spans to same-OS Blacksmith medians rounded up to 100 ms, then fixture estimates
 - **AND** for calibrated files on both layouts, `estimateShardFileDuration` returns those rounded medians independently of placement
 - **AND** preserve historical inventories, spans and replay digests for `52749950330` and `52834254255`
@@ -261,6 +261,7 @@ The scheduler SHALL independently discover documentation, docs-site, openspec-po
 - **WHEN** scheduling the six tick suites on Windows twelve ways
 - **THEN** assign distinct shards, exclude the helper and keep companions below 45 s each and below 15 s combined for settlement
 - **AND** separate Protected Finish, Candidate Review and Goal-First
+- **AND** separate Task-Guided, Protected Finish and Portfolio
 - **AND** preserve every case, assertion, bounded child isolation and positive recursive removal retries
 
 #### Scenario: Measure Linux separately
