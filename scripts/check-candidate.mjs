@@ -101,6 +101,7 @@ export function checkBlacksmithWall(files, calibration, partition, workers, { wa
     const { spansMs, provisionalMs = {} } = calibration[layout];
     for (const [name, ms] of Object.entries(provisionalMs)) {
       if (!Number.isSafeInteger(ms) || ms < 100) throw Error("Invalid provisional calibration for " + name);
+      if (Object.hasOwn(spansMs, name)) throw Error("Conflicting measured and provisional calibration for " + name);
     }
     const active = { ...spansMs, ...provisionalMs };
     if (Object.keys(active).length !== files.length || files.some(file =>
@@ -115,8 +116,15 @@ export function checkBlacksmithWall(files, calibration, partition, workers, { wa
         if (!jobs.length || (parallel && jobs.some(job => !Number.isFinite(job.duration) || job.duration <= 0))) {
           throw Error("Invalid worker calibration for " + file);
         }
-        const peakMs = parallel ? Math.max(...jobs.map(job => job.duration)) : active[file];
-        const source = parallel ? "worker peak" : Object.hasOwn(provisionalMs, file) ? "provisional" : "file span";
+        if (!parallel) {
+          const source = Object.hasOwn(provisionalMs, file) ? "provisional" : "file span";
+          return { file, source, peakMs: active[file] };
+        }
+        // Historical worker weights may come from another runner. A measured
+        // file spans every worker from first start to last exit on this OS.
+        const workerPeakMs = Math.max(...jobs.map(job => job.duration));
+        const peakMs = Math.min(workerPeakMs, spansMs[file] ?? Infinity);
+        const source = peakMs < workerPeakMs ? "file span" : "worker peak";
         return { file, source, peakMs };
       });
       const peak = estimates.reduce((a, b) => a.peakMs >= b.peakMs ? a : b);
@@ -535,11 +543,11 @@ export async function checkCandidate({
         return skip("tests/test-shards.mjs is absent");
       }
       const load = name => import(pathToFileURL(regularRepositoryFile(repo, name)).href);
-      const { partitionTestFiles } = await load("scripts/test-shard.mjs");
+      const { activeCalibration, partitionTestFiles } = await load("scripts/test-shard.mjs");
       const { shardedFixtureJobs } = await load("tests/test-shards.mjs");
       const weights = JSON.parse(read(repo, "scripts/shard-weights.json"));
       const files = readdirSync(safePath(repo, "tests")).filter(name => name.endsWith(".test.mjs")).sort();
-      const calibration = weights.calibration.blacksmithRun52834254255;
+      const calibration = activeCalibration(weights.calibration);
       const shards = checkBlacksmithWall(files, calibration, partitionTestFiles, shardedFixtureJobs, report);
       return { run: calibration.run, shards };
     });

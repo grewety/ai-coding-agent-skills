@@ -34,7 +34,7 @@ const sixShardDurations = new Map(Object.entries(sixShardWindows).map(([name, sp
   [name, Math.ceil(spans.toSorted((a, b) => a - b)[1] / 100) * 100]));
 const blacksmithFileDurations = new Map([
   ["win32/6", sixShardDurations],
-  ["win32/12", blacksmithWindowsFileDurations],
+  ["win32/12", new Map(blacksmithWindowsFileDurations)],
   ["darwin/2", new Map(Object.entries(blacksmithMacos.weightsMs))],
 ]);
 
@@ -56,6 +56,7 @@ const wave55Hotspots = [
 const wave48WindowsHotspots = ["operator-workflow.test.mjs", "review-incremental.test.mjs", readonlySuite, lineageSuites[1]];
 // Both suites ran on the Wave 74 Blacksmith tail. Seed them on separate shards.
 const blacksmithWindowsAnchors = ["protected-finish.test.mjs", "delivery-runtime.test.mjs"];
+const windowsReviewGroup = [...blacksmithWindowsAnchors, lowTouchSuite, readonlySuite];
 const blacksmithWindowsShardFiveAnchor = "test-shard.test.mjs";
 // The unsplit inventory (run 52139924260) has no runner on shard 5.
 // Use its spare capacity for companions of the two historical hotspots.
@@ -158,11 +159,52 @@ const windowsAnchors = [
 // Preserve the historical Windows replay scale and Supervisor worker peaks.
 const baseline = shardWeights.calibration.blacksmithRun52749950330;
 export const measuredRun = shardWeights.calibration.blacksmithRun52834254255;
+const settlementSuite = "wave-train-runner-tick-settlement.test.mjs";
+const tickSuites = [
+  "wave-train-runner-tick.test.mjs",
+  "wave-train-runner-tick-custody.test.mjs",
+  "wave-train-runner-tick-closeout.test.mjs",
+  "wave-train-runner-tick-recovery.test.mjs",
+  "wave-train-runner-tick-guards.test.mjs",
+  settlementSuite,
+];
+
+// Balance the 25 heavy companions from run 52972684484 across shards 7–12.
+// Keep extra lane headroom on 8–10 without overloading the other three.
+const windowsHeavySeeds = [
+  ["delivery-operations-briefs.test.mjs", "protected-finish.test.mjs", supervisorSuites[1]],
+  ["delivery-operations.test.mjs", portfolioSuite, "delivery-operations-supervisor-runner-preclaim.test.mjs",
+    "check-candidate.test.mjs"],
+  ["delivery-operations-supervisor-runner-recovery.test.mjs", lineageSuites[0], readonlySuite, "test-shard.test.mjs"],
+  [lineageSuites[1], "delivery-operations-supervisor-runner-boundary.test.mjs", lowTouchSuite,
+    "intent-driven-adr.test.mjs", reviewSuites[1]],
+  ["review-candidate.test.mjs", "openspec-integration.test.mjs", "delivery-runtime.test.mjs", "operator-workflow.test.mjs"],
+  ["delivery-operations-briefs-intake.test.mjs", supervisorSuites[0], "wiki-bootstrap-installers.test.mjs",
+    "worktree-lifecycle.test.mjs", "review-incremental.test.mjs"],
+];
+
+// A complete PR snapshot replaces the earlier overlay. Do not silently
+// fill holes with spans from a different inventory or run.
+export function activeCalibration({ blacksmithActive }) {
+  if (!/^[1-9]\d*$/.test(blacksmithActive?.run)) throw Error("Missing active Blacksmith run");
+  return blacksmithActive;
+}
+
+const current = activeCalibration(shardWeights.calibration);
+// Keep the older median tables on their original replay scale. Seed the
+// live Blacksmith estimates from the split spans, rounded up to 100 ms.
+for (const layout of ["win32/12", "darwin/2"]) {
+  const { spansMs, provisionalMs = {} } = current[layout];
+  for (const name of tickSuites) {
+    const ms = provisionalMs[name] ?? spansMs[name];
+    if (ms > 0) blacksmithFileDurations.get(layout).set(name, Math.ceil(ms / 100) * 100);
+  }
+}
+
 export const windowsPlacementMs = Object.freeze({ ...blacksmithWindowsRun52506583519.spansMs });
 const hotspotGroups = new Map([
   ["win32/12", [windowsAnchors, wave55Hotspots, wave48WindowsHotspots, lineageSuites, reviewSuites,
-    // Tick alone took 576,942 ms in PR #1266. Keep it off both Supervisor jobs.
-    ["wave-train-runner-tick.test.mjs", "delivery-operations-supervisor-runner-preclaim.test.mjs", supervisorSuites[0]],
+    [...tickSuites, "delivery-operations-supervisor-runner-preclaim.test.mjs", supervisorSuites[0]],
     // These four pairs keep refineMeasuredShards from breaking the separations
     // already required by tests/test-shard.test.mjs.
     [supervisorSuites[1], "review-candidate.test.mjs"],
@@ -170,7 +212,7 @@ const hotspotGroups = new Map([
     ["delivery-operations-briefs-intake.test.mjs", "protected-finish.test.mjs"],
     ["delivery-operations-supervisor-runner-preclaim.test.mjs", reviewSuites[1]],
     [lowTouchSuite, "operator-workflow.test.mjs"],
-    [...blacksmithWindowsAnchors, lowTouchSuite, readonlySuite]]],
+    windowsReviewGroup]],
   ["win32/6", [
     supervisorSuites,
     ["delivery-operations-briefs.test.mjs", "delivery-operations-supervisor.test.mjs"],
@@ -360,7 +402,8 @@ function placeJobs(jobs, bins, separate, together, layout) {
   for (const { name, duration } of jobs) {
     const cohort = together.find(group => group.includes(name));
     const assigned = cohort && bins.find(bin => cohort.some(file => bin.files.includes(file)));
-    const eligible = assigned ? [assigned] : bins.filter(bin => canShareShard(name, bin.files, separate));
+    const eligible = assigned ? [assigned] : bins.filter(bin =>
+      (bin.limit === undefined || bin.duration + duration < bin.limit) && canShareShard(name, bin.files, separate));
     if (eligible.length === 0) throw new Error(`No eligible shard for ${name} with ${layout} hotspot constraints`);
     const bin = eligible.reduce((lightest, candidate) => candidate.duration < lightest.duration ||
       (candidate.duration === lightest.duration && !candidate.files.length && lightest.files.length) ? candidate : lightest);
@@ -567,11 +610,17 @@ function refineMeasuredShards(original, jobs, separate, windows) {
   }
   const anchors = windows ? new Set(windowsAnchors) : blacksmithMacosAnchors;
   const valid = windows ? withinWindowsReplay : withinMacosReplay;
+  return balanceShardLoads(original, jobs, separate, { anchors, valid });
+}
+
+function balanceShardLoads(original, jobs, separate, { anchors = new Set(), valid = () => true, twoLanes = false }) {
   const costs = new Map(jobs.map(job => [job.name, job.duration]));
   const descendingCost = (a, b) => costs.get(b) - costs.get(a);
+  const load = files => twoLanes ? twoLanePeak(files.map(file => costs.get(file))) :
+    files.reduce((sum, file) => sum + costs.get(file), 0);
   let shards = original;
   while (true) {
-    const loads = shards.map(files => files.reduce((sum, file) => sum + costs.get(file), 0));
+    const loads = shards.map(load);
     const peak = Math.max(...loads);
     const from = loads.indexOf(peak);
     let bestPeak = peak;
@@ -583,20 +632,22 @@ function refineMeasuredShards(original, jobs, separate, windows) {
       for (const [to, files] of shards.entries()) {
         if (from === to) continue;
         for (const other of [null, ...files]) {
-          if (anchors.has(other)) continue;
+          if (anchors.has(other) || (twoLanes && !other && !left.length)) continue;
           const delta = costs.get(file) - (other === null ? 0 : costs.get(other));
-          if (delta <= 0 || loads[to] + delta > bestPeak) continue;
+          if (!twoLanes && (delta <= 0 || loads[to] + delta > bestPeak)) continue;
+          const right = files.filter(name => name !== other);
+          const outgoing = other ? [...left, other] : left;
+          const incoming = [...right, file];
           const next = loads.slice();
-          next[from] -= delta;
-          next[to] += delta;
+          next[from] = twoLanes ? load(outgoing) : loads[from] - delta;
+          next[to] = twoLanes ? load(incoming) : loads[to] + delta;
           const nextPeak = Math.max(...next);
           const spread = nextPeak - Math.min(...next);
           if (nextPeak > bestPeak || (nextPeak === bestPeak && spread >= bestSpread)) continue;
-          const right = files.filter(name => name !== other);
           if (!canShareShard(file, right, separate) || (other && !canShareShard(other, left, separate))) continue;
           const candidate = shards.slice();
-          candidate[from] = other ? [...left, other].sort() : left;
-          candidate[to] = [...right, file].sort();
+          candidate[from] = outgoing.toSorted();
+          candidate[to] = incoming.sort();
           if (!valid(candidate)) continue;
           best = candidate;
           bestPeak = nextPeak;
@@ -611,8 +662,8 @@ function refineMeasuredShards(original, jobs, separate, windows) {
 
 function placementDuration(name, platform, total, measured, replay, blacksmithWeights) {
   if (measured) {
-    return measured.spansMs[name] ?? blacksmithFileDurations.get(`${platform}/${total}`).get(name) ??
-      estimateTestFileDuration(name, platform);
+    return measured.provisionalMs?.[name] ?? measured.spansMs[name] ??
+      blacksmithFileDurations.get(`${platform}/${total}`).get(name) ?? estimateTestFileDuration(name, platform);
   }
   if (platform !== "win32" || total !== 6) return estimateShardFileDuration(name, platform, total);
   const nativeWeight = blacksmithWeights.get(name) ?? estimateShardFileDuration(name, platform, total);
@@ -665,10 +716,11 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     ? replay.durations
     : mergeBlacksmithWindowsWeights(replay.durations, blacksmithWindowsWeights);
   const selected = [...filenames].sort();
-  // Replay the pre-promotion inventory with its own immutable calibration.
-  const historical = baseline[layout];
-  const measured = historical && selected.length === Object.keys(historical.spansMs).length &&
-    selected.every(name => Object.hasOwn(historical.spansMs, name)) ? historical : measuredRun[layout];
+  // Only exact historical inventories replay their recorded jobs.
+  const recorded = [baseline[layout], measuredRun[layout]].find(run =>
+    run && selected.length === Object.keys(run.spansMs).length &&
+    selected.every(name => Object.hasOwn(run.spansMs, name)));
+  const measured = recorded ?? current[layout];
   const jobs = selected.map(name => ({
     name,
     duration: placementDuration(name, platform, total, measured, replay, blacksmithWeights),
@@ -688,10 +740,10 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   jobs.sort((a, b) => priority(b.name) - priority(a.name) || b.duration - a.duration);
   const builtInHotspots = hotspotGroups.get(layout) ?? [];
   const separate = layout === "win32/6" ? [...builtInHotspots, ...blacksmithWindowsHotspots] : builtInHotspots;
-  if (measured) {
-    const recorded = new Set(measured.shards.flat());
-    const additions = jobs.filter(job => !recorded.has(job.name));
-    if (recorded.size + additions.length === selected.length &&
+  if (recorded) {
+    const original = new Set(measured.shards.flat());
+    const additions = jobs.filter(job => !original.has(job.name));
+    if (original.size + additions.length === selected.length &&
         additions.every(job => Object.hasOwn(measured.refreshJobIds ?? {}, job.name))) {
       let initial = measured.shards.map(files => files.slice());
       const costs = new Map(jobs.map(job => [job.name, job.duration]));
@@ -713,16 +765,55 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   }
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const together = colocatedGroups.get(layout) ?? [];
-  if (layout === "win32/12" && windowsAnchors.every(name => filenames.includes(name))) {
-    // Seed in job order. Every companion now competes for the lightest
-    // eligible shard, including those previously reserved for long parents.
-    const anchors = windowsAnchors.map(name => jobs.find(job => job.name === name));
-    const remaining = jobs.filter(job => !windowsAnchors.includes(job.name));
-    placeJobs(anchors, bins, separate, [], layout);
-    placeJobs(remaining, bins, separate, [], layout);
-  } else {
-    placeJobs(jobs, bins, separate, together, layout);
+  if (layout === "win32/12" && !recorded && tickSuites.some(name => filenames.includes(name))) {
+    // Historical anchors can exceed the companion limits. Reserve the
+    // tick bins first, then balance other suites in descending span order.
+    const ticks = jobs.filter(job => tickSuites.includes(job.name));
+    ticks.sort((a, b) => Number(b.name === settlementSuite) - Number(a.name === settlementSuite));
+    const companions = jobs.filter(job => !tickSuites.includes(job.name));
+    const heavy = companions.filter(job => job.duration >= 45_000);
+    const finishGroup = ["protected-finish.test.mjs", "review-candidate.test.mjs", lineageSuites[0]];
+    const groups = [
+      ...separate.filter(group => group !== windowsAnchors),
+      Object.keys(supervisorSplit.fixtureTotalsMs),
+      [...Object.keys(briefsSplit.fixtureTotalsMs), lowTouchSuite, lineageSuites[0], "openspec-integration.test.mjs"],
+      ["delivery-operations.test.mjs", "protected-finish.test.mjs"],
+      [lineageSuites[1], "protected-finish.test.mjs", portfolioSuite],
+      finishGroup,
+      ...heavy.map(job => [...tickSuites, job.name]),
+    ];
+    placeJobs(ticks, bins, groups, [], layout);
+    // Bound the combined work too, so small suites cannot accumulate beside merge restart.
+    const settlement = bins.find(bin => bin.files.includes(settlementSuite));
+    if (settlement) settlement.limit = settlement.duration + 15_000;
+    companions.sort((a, b) => b.duration - a.duration);
+    // Use the calibrated layout only for its exact inventory. Recheck
+    // every separation with the ordinary placement function.
+    const byName = new Map(heavy.map(job => [job.name, job]));
+    const seeds = windowsHeavySeeds.flat();
+    if (current.run === "52972684484" && ticks.length === tickSuites.length &&
+        seeds.length === heavy.length && new Set(seeds).size === heavy.length &&
+        seeds.every(name => byName.has(name)) && selected.length === Object.keys(measured.spansMs).length &&
+        selected.every(name => Object.hasOwn(measured.spansMs, name))) {
+      for (const [index, names] of windowsHeavySeeds.entries()) {
+        placeJobs(names.map(name => byName.get(name)), [bins[ticks.length + index]], groups, [], layout);
+      }
+      placeJobs(companions.slice(heavy.length), bins, groups, [], layout);
+      return bins.map(bin => bin.files.sort());
+    }
+    // Seed each free bin, then place the review group while it still has
+    // enough eligible shards for all four members.
+    const first = companions.splice(0, bins.length - ticks.length);
+    placeJobs(first, bins, groups, [], layout);
+    const constrained = job => 2 * Number(windowsReviewGroup.includes(job.name)) + Number(finishGroup.includes(job.name));
+    companions.sort((a, b) => constrained(b) - constrained(a));
+    placeJobs(companions, bins, groups, [], layout);
+    // Minimize the two-lane peak within the bins eligible for heavy work.
+    const other = bins.slice(ticks.length).map(bin => bin.files);
+    const balanced = balanceShardLoads(other, jobs, groups, { twoLanes: true });
+    return [...bins.slice(0, ticks.length).map(bin => bin.files.sort()), ...balanced];
   }
+  placeJobs(jobs, bins, separate, together, layout);
   if (layout === "darwin/2") balanceMacosReplay(bins, separate, together);
   return bins.map(bin => bin.files.sort());
 }

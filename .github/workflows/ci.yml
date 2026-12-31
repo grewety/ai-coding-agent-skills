@@ -183,7 +183,7 @@ jobs:
           test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.4.2
           "$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" validate --all --strict
       - run: npm run validate:openspec -- --require-issue
-      - run: node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/docs-site.test.mjs tests/openspec-policy-context.test.mjs tests/wave-train-watchdog.test.mjs tests/wave-train-runner-derivation.test.mjs tests/wave-train-runner-tick.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs tests/openspec-orchestration-core.test.mjs tests/low-touch-review.test.mjs tests/native-installation.test.mjs tests/terminal-adapters.test.mjs
+      - run: node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/docs-site.test.mjs tests/openspec-policy-context.test.mjs tests/wave-train-watchdog.test.mjs tests/wave-train-runner-derivation.test.mjs tests/wave-train-runner-tick.test.mjs tests/wave-train-runner-tick-custody.test.mjs tests/wave-train-runner-tick-closeout.test.mjs tests/wave-train-runner-tick-recovery.test.mjs tests/wave-train-runner-tick-guards.test.mjs tests/wave-train-runner-tick-settlement.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs tests/openspec-orchestration-core.test.mjs tests/low-touch-review.test.mjs tests/native-installation.test.mjs tests/terminal-adapters.test.mjs
       - run: npm run build
   verify-native:
     name: Verify skills (${{ matrix.label }})
@@ -253,7 +253,7 @@ jobs:
           FAST_PATH: ${{ needs.classify.outputs.fast_path }}
           FAST_RESULT: ${{ needs.verify-fast.result }}
           NATIVE_RESULT: ${{ needs.verify-native.result }}
-      - name: Report Blacksmith job durations
+      - name: Enforce Blacksmith job duration limit
         if: ${{ always() }}
         shell: bash
         env:
@@ -353,20 +353,21 @@ jobs:
               await new Promise(resolve => setTimeout(resolve, 3000));
               jobs = await latestJobs(expected);
             }
-            const durations = jobs.map(job => {
+            const durationsMs = jobs.map(job => {
               const ms = timestamp(job.completed_at) - timestamp(job.started_at);
               if (!Number.isFinite(ms) || ms < 0) throw Error("Invalid timestamps: " + job.name);
-              return ms / 1000;
+              return ms;
             });
-            const lines = ["### Blacksmith timing", jobs.length + " jobs checked. Peak " +
-              Math.max(...durations) + "s. Advisory limit " + limit + "s."];
+            const peakMs = Math.max(...durationsMs);
+            const limitMs = limit * 1000;
+            const lines = ["### Blacksmith timing", jobs.length + " jobs checked. Peak " + peakMs / 1000 + "s. Limit " + limit + "s."];
             jobs.forEach(({ name, run_attempt }, index) => {
-              if (durations[index] <= limit) return;
-              const message = name + " attempt " + run_attempt + " took " + durations[index] + "s (limit " + limit + "s)";
-              console.log("::warning::" + message);
+              if (durationsMs[index] <= limitMs) return;
+              const message = name + " attempt " + run_attempt + " took " + durationsMs[index] / 1000 + "s (limit " + limit + "s)";
               lines.push("- " + message);
             });
             require("node:fs").appendFileSync(GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            if (peakMs > limitMs) throw Error("Blacksmith job duration exceeded " + limit + "s");
           }
 
           reportTiming();

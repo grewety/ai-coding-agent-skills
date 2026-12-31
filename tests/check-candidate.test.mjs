@@ -2492,10 +2492,27 @@ test("worker and provisional calibration errors cannot hide behind an advisory",
   for (const ms of [99, null, "100"]) {
     assert.throws(() => predict([{}], { suite: ms }), /Invalid provisional calibration/);
   }
+  assert.throws(() => predict([{}], { suite: 190000 }), /Conflicting measured and provisional/);
   assert.throws(() => predict([]), /Invalid worker calibration/);
   for (const duration of [0, -1, null, Infinity]) {
     assert.throws(() => predict([{ duration }, { duration: 300000 }]), /Invalid worker calibration/);
   }
+});
+
+test("parallel predictions use the same-platform span as a bound only for measured files", () => {
+  const result = report();
+  const rows = checkBlacksmithWall(["suite"], {
+    "win32/12": { spansMs: { suite: 185715 } },
+    "darwin/2": { spansMs: { suite: 21000 } },
+  }, files => [files], () => [{ duration: 406921 }, { duration: 20000 }], result);
+  assert.deepEqual(rows.map(row => row.peakMs), [185715, 21000]);
+  assert.deepEqual(result.warnings, []);
+  const estimates = checkBlacksmithWall(["suite"], {
+    "win32/12": { spansMs: {}, provisionalMs: { suite: 190000 } },
+    "darwin/2": { spansMs: { suite: 300000 } },
+  }, files => [files], () => [{ duration: 240001 }, { duration: 10000 }], result);
+  assert.deepEqual(estimates.map(row => row.peakMs), [240001, 240001]);
+  assert.equal(result.warnings.length, 2);
 });
 
 test("Blacksmith predictions warn without failing at either advisory boundary", () => {
@@ -2523,14 +2540,17 @@ test("candidate uses the selected repository for Blacksmith advisory boundaries"
   const { repo, put, git } = await candidateCopy(t);
   const files = (await readdir(path.join(repo, "tests"))).sort();
   const weights = Object.fromEntries(files.map(file => [file, 100]));
-  await put("scripts/test-shard.mjs", "export function partitionTestFiles(files) { return [files]; }\n");
+  await put("scripts/test-shard.mjs", [
+    "export function partitionTestFiles(files) { return [files]; }",
+    "export function activeCalibration(input) { return input.blacksmithActive; }",
+  ].join("\n"));
   await put("tests/test-shards.mjs", "export function shardedFixtureJobs() { return [{}]; }\n");
   git("init", "--quiet");
   configureFixtureGit(repo);
   git("add", ".");
   git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Base");
   for (const [ms, level] of [[200000, null], [200001, "headroom"], [240000, "headroom"], [240001, "over target"]]) {
-    const calibration = { blacksmithRun52834254255: {
+    const calibration = { blacksmithActive: {
       "win32/12": { spansMs: { ...weights, [files[0]]: ms } },
       "darwin/2": { spansMs: weights },
     } };

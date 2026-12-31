@@ -318,6 +318,11 @@ export function testFiles(filenames, root, timings, parallelism) {
     "wave-train-watchdog.test.mjs",
     "wave-train-runner-derivation.test.mjs",
     "wave-train-runner-tick.test.mjs",
+    "wave-train-runner-tick-custody.test.mjs",
+    "wave-train-runner-tick-closeout.test.mjs",
+    "wave-train-runner-tick-recovery.test.mjs",
+    "wave-train-runner-tick-guards.test.mjs",
+    "wave-train-runner-tick-settlement.test.mjs",
   ]);
   const sources = new Map(filenames.map(name => [name, readFileSync(path.join(directory, name), "utf8")]));
   const fileDuration = name => sourceDuration(sources.get(name));

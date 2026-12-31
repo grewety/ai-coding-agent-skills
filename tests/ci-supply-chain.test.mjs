@@ -320,7 +320,7 @@ test("verification preserves triggers, permissions and the mutually exclusive jo
     'test "$("$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" --version)" = 2.4.2',
     '"$RUNNER_TEMP/ci-openspec/node_modules/.bin/openspec" validate --all --strict',
     "npm run validate:openspec -- --require-issue",
-    "node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/docs-site.test.mjs tests/openspec-policy-context.test.mjs tests/wave-train-watchdog.test.mjs tests/wave-train-runner-derivation.test.mjs tests/wave-train-runner-tick.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs tests/openspec-orchestration-core.test.mjs tests/low-touch-review.test.mjs tests/native-installation.test.mjs tests/terminal-adapters.test.mjs",
+    "node --test tests/openspec-metadata.test.mjs tests/openspec-references.test.mjs tests/documentation.test.mjs tests/docs-site.test.mjs tests/openspec-policy-context.test.mjs tests/wave-train-watchdog.test.mjs tests/wave-train-runner-derivation.test.mjs tests/wave-train-runner-tick.test.mjs tests/wave-train-runner-tick-custody.test.mjs tests/wave-train-runner-tick-closeout.test.mjs tests/wave-train-runner-tick-recovery.test.mjs tests/wave-train-runner-tick-guards.test.mjs tests/wave-train-runner-tick-settlement.test.mjs tests/ci-supply-chain.test.mjs tests/skills.test.mjs tests/claude-packaging.test.mjs tests/openspec-delivery.test.mjs tests/change-guard.test.mjs tests/openspec-orchestration-core.test.mjs tests/low-touch-review.test.mjs tests/native-installation.test.mjs tests/terminal-adapters.test.mjs",
     "npm run build",
   ]);
   assert.equal(verify.name, "verify");
@@ -1070,6 +1070,7 @@ test("classification tolerates missing or unsafe limits without changing routes"
 async function timingFixture() {
   const step = (await readCi()).jobs.verify.steps[1];
   assert.equal(step.shell, "bash");
+  assert.equal(step.name, "Enforce Blacksmith job duration limit");
   const source = /^node -e '\n([\s\S]+)\n'\n?$/.exec(step.run);
   assert.ok(source);
   const script = new Script(source[1]);
@@ -1108,27 +1109,46 @@ async function timingFixture() {
           total_count: all?.length, jobs: all?.slice((page - 1) * 100, page * 100),
         }) };
       },
+    }).catch(error => {
+      error.summary = summary;
+      throw error;
     });
     return { calls, delays, warnings, summary };
   }
   return { jobs, run };
 }
 
-test("actual timing step reports valid overruns and skips ineligible routes before fetching", async () => {
+test("timing blocks every overrun after reporting the peak and each offending attempt", async () => {
   const { jobs, run } = await timingFixture();
-  for (const seconds of [299, 300, 301]) {
-    const completed_at = new Date(Date.parse(jobs[0].started_at) + seconds * 1000).toISOString();
-    const result = await run([{ ...jobs[0], completed_at }, ...jobs.slice(1),
+  const timed = (job, ms) => ({
+    ...job, completed_at: new Date(Date.parse(job.started_at) + ms).toISOString(),
+  });
+  for (const ms of [299000, 300000]) {
+    const result = await run([...jobs.map(job => timed(job, ms)),
       { id: 99, name: "verify", completed_at: null, run_attempt: 2 }]);
     assert.deepEqual(result.calls, [1]);
-    assert.equal(result.warnings.length, Number(seconds > 300));
-    assert.match(result.summary, /15/);
-    if (seconds > 300) {
-      assert.match(result.warnings[0], /^::warning::.*301.*300/);
-      assert.match(result.summary, /301/);
-    }
+    assert.deepEqual(result.warnings, []);
+    assert.ok(result.summary.includes("15 jobs checked. Peak " + ms / 1000 + "s. Limit 300s."));
   }
-  assert.equal((await run(jobs, { CI_BLACKSMITH_JOB_MAX_SECONDS: "299" })).warnings.length, 15);
+  for (const ms of [300001, 301000]) {
+    const newer = { ...timed(jobs[0], ms), id: 16, run_attempt: 2 };
+    await assert.rejects(run([newer, ...jobs]), error => {
+      assert.match(error.message, /exceeded 300s/);
+      assert.ok(error.summary.includes(newer.name + " attempt 2 took " + ms / 1000 + "s (limit 300s)"));
+      return true;
+    });
+    await run([timed(jobs[0], ms), ...jobs.slice(1), { ...jobs[0], id: 16, run_attempt: 2 }]);
+  }
+  await assert.rejects(run(jobs, { CI_BLACKSMITH_JOB_MAX_SECONDS: "299" }), error => {
+    assert.match(error.message, /exceeded 299s/);
+    assert.match(error.summary, /Peak 300s/);
+    for (const job of jobs) assert.ok(error.summary.includes(job.name + " attempt 1 took 300s (limit 299s)"));
+    return true;
+  });
+});
+
+test("timing skips ineligible routes before fetching", async () => {
+  const { run } = await timingFixture();
   for (const route of [{ FAST_PATH: "true" }, { EVENT_NAME: "push" }, { USE_BLACKSMITH: "false" },
     ...["failure", "cancelled", "skipped", undefined].map(CLASSIFY_RESULT => ({ CLASSIFY_RESULT }))]) {
     const result = await run([], { ...route, MATRIX: "", CI_BLACKSMITH_JOB_MAX_SECONDS: "" });
