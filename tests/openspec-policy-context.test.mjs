@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import { privateTemporaryDirectory } from "../skills/software-development/openspec-delivery/scripts/agent-configuration.mjs";
 import { stableJson } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 import { reviewLedgerAnchor, reviewLedgerIdentity } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
@@ -52,6 +53,7 @@ function fixture(t, policy, { draft = false, unmerged = false, proposal = "# Pro
   write(agents, typeof policy === "string" ? policy : marker(policy));
   write(path.join(repo, "openspec/config.yaml"), "schema: spec-driven\n");
   git("init", "-q", "-b", "main");
+  configureFixtureGit(repo);
   const target = commit();
   git("update-ref", "refs/remotes/origin/main", target);
   git("checkout", "-qb", "change/" + change);
@@ -111,6 +113,30 @@ function fixture(t, policy, { draft = false, unmerged = false, proposal = "# Pro
   return { args, run, git, commit, write, agents, reserve, directory, anchor, active, parent, target, plan, records, root, retain,
     query: (phase, error = false, extra = []) => JSON.parse(run([...args(phase), "--json", ...extra], error)) };
 }
+
+test("policy-context fixture disables maintenance and snapshots detect real Git mutations", t => {
+  const { root, git, write, agents } = fixture(t, tokens);
+  assert.equal(git("config", "--local", "--get", "maintenance.auto"), "false");
+  assert.equal(git("config", "--local", "--get", "gc.auto"), "0");
+  assert.deepEqual(snapshot(root), snapshot(root));
+
+  function assertMutation(name, mutate) {
+    const before = snapshot(root);
+    mutate();
+    const after = snapshot(root);
+    const fileDigest = entries => {
+      const entry = entries.find(([file]) => file === name);
+      assert.equal(typeof entry?.[3], "string", name);
+      return entry[3];
+    };
+    assert.notEqual(fileDigest(after), fileDigest(before), name);
+    assert.throws(() => assert.deepEqual(after, before), assert.AssertionError);
+  }
+
+  assertMutation(path.relative(root, agents), () => write(agents, "# Edited policy\n"));
+  assertMutation(path.join("repo", ".git", "index"), () => git("add", "AGENTS.md"));
+  assertMutation(path.join("repo", ".git", "HEAD"), () => git("update-ref", "--no-deref", "HEAD", "HEAD"));
+});
 
 test("policy-context reads the integrated draft deterministically and rejects unrelated edits", t => {
   const f = fixture(t, tokens, { draft: true });
