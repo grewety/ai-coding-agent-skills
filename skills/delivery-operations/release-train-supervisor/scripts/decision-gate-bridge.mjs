@@ -1,3 +1,5 @@
+import { herdrAttention } from "./herdr-core-launch.mjs";
+import { orcaAttention } from "./orca-driver-adapter.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -133,11 +135,13 @@ function projectFile(directory, project) {
 }
 
 function validateCard(card, project, name, now, letter) {
-  need(fields(card, ["schemaVersion", "cardId", "project", "scope", "changeId", "gateType", "dangerTag", "summary",
+  need(fields(card, ["schemaVersion", "cardId", "hold_id", "project", "scope", "changeId", "gateType", "dangerTag", "summary",
     "options", "stateFile", "status", "createdAt", "expiresAt", "transport", "channel", "selectedOption",
     "selectedLabel", "recommended", "resolvedAt", "cancelledAt"]) && card.schemaVersion === 1 && card.project === project &&
     card.stateFile === name && matches(cardID, card.cardId) && matches(identity, card.changeId) &&
     (card.scope === undefined || ["slot", "wave"].includes(card.scope)) &&
+    (card.hold_id === undefined || (card.scope === "slot" && card.gateType === "governance-stop" &&
+      matches(/^[a-f0-9]{64}$/, card.hold_id))) &&
     gateTypes.includes(card.gateType) && statuses.includes(card.status) && transports.includes(card.transport) &&
     displayText(card.dangerTag, 300) && /^Door: (two-way|one-way) · Blast radius: .+$/u.test(card.dangerTag) &&
     displayText(card.summary, 800), "invalid-card");
@@ -176,6 +180,8 @@ function validateCard(card, project, name, now, letter) {
   }
 }
 
+const decisionKey = card => card.scope === "slot" ? "slot:" + card.changeId : "wave";
+
 function readLedger(file, name, project, now, maximum = maxLedgerBytes) {
   let ledger;
   try { ledger = readPrivateJson(file, maximum); }
@@ -189,12 +195,21 @@ function readLedger(file, name, project, now, maximum = maxLedgerBytes) {
     Array.isArray(ledger.cards), "untrusted-decision-state");
   const counts = new Map();
   const ids = new Set();
-  for (const [index, card] of ledger.cards.entries()) {
+  const pending = new Set();
+  const incidents = new Set();
+  for (const card of ledger.cards) {
     const count = counts.get(card?.changeId) ?? 0;
     need(count < 26, "untrusted-decision-state");
     validateCard(card, project, name, now, String.fromCharCode(65 + count));
-    need(!ids.has(card.cardId) && (card.status !== "pending" || index === ledger.cards.length - 1),
-      "untrusted-decision-state");
+    need(!ids.has(card.cardId), "untrusted-decision-state");
+    if (card.status === "pending") {
+      need(!pending.has(decisionKey(card)), "untrusted-decision-state");
+      pending.add(decisionKey(card));
+    }
+    if (card.hold_id !== undefined) {
+      need(!incidents.has(card.hold_id), "ambiguous-incident");
+      incidents.add(card.hold_id);
+    }
     counts.set(card.changeId, count + 1);
     ids.add(card.cardId);
   }
@@ -222,9 +237,12 @@ function update(context, apply) {
       const ledger = readLedger(file, name, project, currentTime);
       const card = apply(ledger.cards, currentTime, name);
       const bytes = Buffer.from(JSON.stringify(ledger) + "\n");
-      // Leave enough room to record the longest possible reply to a new card.
-      const reserve = card.status === "pending" ? Math.max(...card.options.map(option =>
-        Buffer.byteLength(JSON.stringify(resolutionFields(option, card.createdAt))))) : 0;
+      let reserve = 0;
+      for (const item of ledger.cards) {
+        if (item.status !== "pending") continue;
+        reserve += Math.max(...item.options.map(option =>
+          Buffer.byteLength(JSON.stringify(resolutionFields(option, item.createdAt)))));
+      }
       need(bytes.length + reserve <= maxLedgerBytes, "decision-ledger-full");
       publishBytes(file, bytes, { replace: true });
       return card;
@@ -235,28 +253,39 @@ function update(context, apply) {
   }
 }
 
-export function createSlotHold(context, changeId) {
+export function createSlotHold(context, changeId, holdId) {
+  need(matches(/^[a-f0-9]{64}$/, holdId), "invalid-hold-id");
   return createDecisionCard(context, { changeId, scope: "slot", gateType: "governance-stop",
     dangerTag: "Door: two-way · Blast radius: one frozen slot",
     summary: "Check private workload custody, exit evidence and worktree scope before continuing.",
-    options: [] }, true);
+    options: [] }, holdId);
 }
 
-export function createDecisionCard(context, input, slotHold = false) {
+export function createDecisionCard(context, input, holdId) {
   need(fields(input, ["scope", "changeId", "gateType", "dangerTag", "summary", "options", "expiresAt",
     "transport", "channel"]), "invalid-card-input");
-  return update(context, (cards, now, stateFile) => {
-    need(cards.at(-1)?.status !== "pending", "pending-decision-card");
+  const created = update(context, (cards, now, stateFile) => {
+    if (holdId !== undefined) {
+      const match = cards.find(item => item.hold_id === holdId);
+      if (match) {
+        need(match.changeId === input.changeId && match.status !== "cancelled", "incident-conflict");
+        requireRemoteBindings(match);
+        return match;
+      }
+    }
+    need(!cards.some(item => item.status === "pending" && decisionKey(item) === decisionKey(input)),
+      "pending-decision-card");
     const { changeId, gateType, dangerTag, summary, options: supplied, expiresAt, transport = "terminal",
       channel = { kind: transport } } = input;
     const count = cards.filter(card => card.changeId === changeId).length;
     need(count < 26, "decision-option-letters-exhausted");
     const letter = String.fromCharCode(65 + count);
-    const options = slotHold === true ? [
+    const options = holdId !== undefined ? [
       { code: letter + "1", label: "Keep on hold", recommended: true, outcome: "halt" },
       { code: letter + "2", label: "Recheck custody", recommended: false, outcome: "proceed" },
     ] : supplied;
     const card = { schemaVersion: 1, cardId: `card-${randomUUID()}`, project: context.project,
+      ...(holdId !== undefined && { hold_id: holdId }),
       ...(input.scope !== undefined && { scope: input.scope }),
       changeId, gateType, dangerTag, summary, options, stateFile, status: "pending",
       createdAt: new Date(now).toISOString(), transport, channel,
@@ -266,14 +295,50 @@ export function createDecisionCard(context, input, slotHold = false) {
     cards.push(card);
     return card;
   });
+  if (Object.hasOwn(context, "localAlert") && created.status === "pending") {
+    alertPendingDecisions(context, context.localAlert, created.cardId);
+  }
+  return created;
+}
+
+// Local attention is independent of the authenticated reply channel. Hold the
+// ledger guard across the bounded synchronous callback so resolution cannot race it.
+export function alertPendingDecisions(context, route, cardId) {
+  const { file, name, project, now } = frame(context);
+  return withPrivateRecordUpdate(file, () => {
+    const { cards } = readLedger(file, name, project, now());
+    const pending = cards.filter(card => card.status === "pending");
+    const targets = cardId === undefined ? pending : [pendingCard(cards, cardId)];
+    let delivered = 0;
+    for (const card of targets) {
+      if (card.gateType === "finish") continue;
+      requireRemoteBindings(card);
+      verifyTime(card, now());
+      try {
+        need(route?.adapter === "herdr" ? herdrAttention(route, card) :
+          route?.adapter === "orca" && orcaAttention(route, true), "local-alert-failed");
+      } catch { need(false, "local-alert-failed"); }
+      delivered++;
+    }
+    return delivered;
+  });
 }
 
 export function inspectDecisionCard(context, cardId) {
   const { file, name, project, now } = frame(context);
+  need(readPrivateJson(assertContainedPath(context.recordsRoot, name + ".update"), 0) === undefined,
+    "unsettled-decision-update");
   const { cards } = readLedger(file, name, project, now());
-  if (cardId === undefined) return cards.at(-1) ?? null;
+  if (cardId === undefined) {
+    const active = cards.filter(entry => entry.status === "pending");
+    need(active.length <= 1, "ambiguous-decision-card");
+    const selected = active[0] ?? cards.at(-1);
+    if (selected) requireRemoteBindings(selected);
+    return selected ?? null;
+  }
   const card = cards.find(entry => entry.cardId === cardId);
   need(card, "unknown-card");
+  requireRemoteBindings(card);
   return card;
 }
 
@@ -296,13 +361,16 @@ function checkDecisions(directory, project, now, changeId, requireChangeId, memb
   catch { need(false, "unsettled-decision-update"); }
   const { cards } = readLedger(file, name, project, now, claimLedgerLimit);
   for (const card of cards.filter(item => item.status === "pending")) {
+    requireRemoteBindings(card);
     need(members && card.scope === "slot" && members.includes(card.changeId) &&
       card.changeId !== changeId, "pending-decision-card");
   }
   const resolved = cards.filter(card => card.status === "resolved");
   const projectDecision = resolved.findLast(card => card.scope !== "slot");
-  const changeDecision = changeId === undefined ? undefined : resolved.findLast(card => card.changeId === changeId);
-  for (const card of new Set([projectDecision, changeDecision])) {
+  const scoped = resolved.filter(card => card.changeId === changeId);
+  const waveDecision = scoped.findLast(card => card.scope !== "slot");
+  const slotDecision = scoped.findLast(card => card.scope === "slot");
+  for (const card of new Set([projectDecision, waveDecision, slotDecision])) {
     if (!card) continue;
     requireRemoteBindings(card);
     const option = card.options.find(entry => entry.code === card.selectedOption);
@@ -316,7 +384,6 @@ function pendingCard(cards, cardId) {
   need(card, "unknown-card");
   need(card.status !== "resolved", "already-resolved");
   need(card.status !== "cancelled", "card-cancelled");
-  need(card === cards.at(-1), "inactive-card");
   return card;
 }
 
@@ -325,7 +392,7 @@ function verifyTime(card, now) {
   need(card.expiresAt === undefined || now <= Date.parse(card.expiresAt), "card-expired");
 }
 
-function requireRemoteBindings(card) {
+export function requireRemoteBindings(card) {
   need(card.transport === "terminal" ||
     (matches(bindingID, card.channel.channelBinding) && matches(bindingID, card.channel.responderBinding)),
   "missing-remote-bindings");
@@ -342,7 +409,7 @@ function resolutionFields(option, resolvedAt) {
 }
 
 export function verifyDecisionReply(context, { cardId, code, channelBinding, responderBinding } = {}) {
-  return update(context, (cards, now) => {
+  return settle(context, (cards, now) => {
     const card = pendingCard(cards, cardId);
     verifyTime(card, now);
     const option = card.options.find(entry => entry.code === code);
@@ -353,8 +420,21 @@ export function verifyDecisionReply(context, { cardId, code, channelBinding, res
   });
 }
 
+function settle(context, apply) {
+  const card = update(context, apply);
+  if (context.localAlert?.adapter === "orca" && card.gateType !== "finish") {
+    const { file, name, project, now } = frame(context);
+    withPrivateRecordUpdate(file, () => {
+      if (!readLedger(file, name, project, now()).cards.some(item => item.status === "pending")) {
+        need(orcaAttention(context.localAlert, false), "local-alert-clear-failed");
+      }
+    });
+  }
+  return card;
+}
+
 export function cancelDecisionCard(context, cardId, bindings = {}) {
-  return update(context, (cards, now) => {
+  return settle(context, (cards, now) => {
     const card = pendingCard(cards, cardId);
     need(now >= Date.parse(card.createdAt), "card-not-yet-active");
     verifyBindings(card, bindings);
@@ -433,6 +513,7 @@ export async function decisionGateCli(args, { env = process.env, ...adapters } =
   need(new Set(tokens.map(token => token.name)).size === tokens.length, "duplicate-option");
   need(values["records-root"], "explicit-records-root-required");
   const context = { recordsRoot: values["records-root"], project: values.project };
+  if (Object.hasOwn(adapters, "localAlert")) context.localAlert = adapters.localAlert;
   const cardId = values["card-id"];
   const bindings = { channelBinding: values.channel ?? env.DECISION_GATE_CHANNEL_BINDING,
     responderBinding: values.responder ?? env.DECISION_GATE_RESPONDER_BINDING };

@@ -209,7 +209,7 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
   `wiki-delivery-sync`. The current source version of the bundle is 1.67.0, wiki sync
-  is 1.49.0, and Supervisor is 1.36.1. Check the installer for published versions. The standalone
+  is 1.49.0, and Supervisor is 1.37.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1128,8 +1128,11 @@ Source drift invalidates approval until the authorized writer reconciles the pin
 
 ## Async governance and Hermes supervision
 
-The optional Decision Gate bridge records one pending Decision Card per
-project in private records. A pending card blocks Wave-Train claims. An exact
+The optional Decision Gate bridge stores one pending wave card and one per
+held slot concurrently in private records. Inspect and reply by exact card ID.
+Only eligible frozen peers can continue through direct tick or
+[interactive recovery](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#interactive-stall-recovery).
+A pending card blocks Wave-Train claims. An exact
 verified reply records its outcome, and a halt keeps the train paused.
 Cancellation of a bound card requires the operator's matching bindings.
 Terminal works by default.

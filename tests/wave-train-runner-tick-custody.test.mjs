@@ -11,12 +11,56 @@ import { acquireTick, assertLegacy, intent, runTick, reap, observeSlots }
 import { adapterWorkload, containment, validCore, claimLaunch, launchDir, nativeWorkload, machine, mono, record, save, terminate }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-wrapper.mjs";
 import { processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
-import { readCheckpoint, writeCheckpoint }
+import { createSlotHold, inspectDecisionCard, verifyDecisionReply }
+  from "../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs";
+import { readCheckpoint, writeCheckpoint, requestHold, reconcileCard }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
 import { tickCases, deadPid, scripts, cli, native, wave, mkdir, initial, removeScratch, scratch, until }
   from "./wave-train-runner-tick-helpers.mjs";
 
 const { test, isolated, runIsolated } = tickCases(nodeTest, import.meta.url);
+
+isolated("slot incidents survive interrupted association and never reuse a prior resolution", t => {
+  const root = scratch(t);
+  const context = { recordsRoot: root, project: "demo" };
+  mkdir(path.join(root, "first"));
+  const slot = intent(initial("first"), "phase1-propose", 1, 20000, machine(), false);
+  requestHold(root, null, slot, "scope");
+  const pending = readCheckpoint(root, "slot", "first");
+  const incident = pending.tick.hold_id;
+  const card = createSlotHold(context, "first", incident);
+  assert.equal(createSlotHold(context, "first", incident).cardId, card.cardId);
+  verifyDecisionReply(context, { cardId: card.cardId, code: "A2" });
+  requestHold(root, "demo", pending, "scope");
+  assert.equal(pending.tick.card, card.cardId);
+  reconcileCard(root, "demo", pending);
+  assert.equal(pending.tick.hold_id, null);
+  requestHold(root, "demo", pending, "scope");
+  assert.notEqual(pending.tick.hold_id, incident);
+  assert.notEqual(pending.tick.card, card.cardId);
+  const file = path.join(root, card.stateFile);
+  const ledger = JSON.parse(fs.readFileSync(file));
+  ledger.cards[1].hold_id = incident;
+  fs.writeFileSync(file, JSON.stringify(ledger));
+  assert.throws(() => inspectDecisionCard(context, card.cardId), /ambiguous/);
+});
+
+isolated("ledger reserves all pending replies before admitting another slot", t => {
+  const root = scratch(t);
+  const context = { recordsRoot: root, project: "demo" };
+  const seed = createSlotHold(context, "first", "a".repeat(64));
+  const file = path.join(root, seed.stateFile);
+  const cards = Array.from({ length: 950 }, (_, index) => {
+    const { hold_id, ...card } = seed;
+    return { ...card, changeId: "slot-" + index, cardId: "card-" + crypto.randomUUID(),
+      summary: "x".repeat(420) };
+  });
+  const bytes = JSON.stringify({ schemaVersion: 1, cards });
+  assert.ok(Buffer.byteLength(bytes) < 1024 * 1024 - 2048);
+  fs.writeFileSync(file, bytes);
+  assert.throws(() => createSlotHold(context, "new", "b".repeat(64)), /ledger-full/);
+  assert.equal(fs.readFileSync(file, "utf8"), bytes);
+});
 
 test("scratch removal retries only temporary Windows locks and surfaces terminal errors", async () => {
   const busy = Object.assign(new Error("locked"), { code: "EBUSY" });

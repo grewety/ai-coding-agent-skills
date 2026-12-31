@@ -175,3 +175,158 @@ test("runner guide is linked and covers setup through recovery", () => {
     assert.ok(source.includes(term), term);
   }
 });
+
+function interactive(t, adapter = "herdr") {
+  const root = fixture(t);
+  const home = fixture(t);
+  const row = { root, project: "demo", host_sha256: "a".repeat(64), grant_sha256: "b".repeat(64), restarts: [] };
+  let now = Date.now();
+  const events = [];
+  const supervisor = { pane: "t1", role: "supervisor", caller: false, agent: "agy", placement: "work", pid: 123,
+    boot: "boot", start: "123", progress: "step", status: "idle", verified: true, driverActive: false,
+    monitorUntil: 0, waitsVerified: true, exited: true, treeEmpty: true, custody: "released",
+    resumed: false, terminationFailed: false, gitVerified: true, githubVerified: true, scrollback: "password=unsafe" };
+  const sandbox = { home, qualified: true, preToolUse: "verified", readOnly: true, noNetwork: true,
+    noCredentials: true, noShell: true, enforced: true, isolated: true };
+  const guard = {
+    adapter, sandbox,
+    async launch(request) {
+      events.push(request.role);
+      if (request.role === "analyzer") {
+        assert.deepEqual(Object.keys(request.env).sort(), ["HOME", "USERPROFILE"]);
+        assert.equal(request.allow("shell"), false);
+        assert.equal(request.allow("write"), false);
+        assert.equal(request.allow("dispatch"), false);
+        assert.equal(request.allow("read-snapshot"), true);
+      }
+      return { attempt: request.attempt, pane: request.role === "analyzer" ? "t2" : "t3" };
+    },
+    async acquire({ attempt, pane }) { events.push("acquire"); return { attempt, pane, exclusive: true }; },
+    async enable({ members }) { events.push("enable"); assert.deepEqual(members, ["free"]); return true; },
+    async retire({ pane }) { events.push("retire"); assert.equal(pane, "t1"); return true; },
+  };
+  const check = () => ["free"];
+  const sample = async request => ({ ...request, observed_at: now, evidence_verified: true,
+    trigger_authorized: true, supervisor, analyzer: { pane: "t2", contained: true, violations: 0, complete: true, ...proof },
+    successor: { pane: "t3", exclusive: true, ...proof } });
+  const proof = { agent: "agy", visible: true, activeTurn: true, owned: true, placement: "work",
+    outliveParent: true, firstMessage: true, workspaceVerified: true };
+  const poll = async (verify = check) => {
+    const { guardSupervisor } = await import("../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs");
+    return guardSupervisor(row, "wave-1", guard, verify, sample, () => now);
+  };
+  return { row, events, poll, supervisor, guard, proof, advance(ms = 360000) { now += ms; } };
+}
+
+for (const adapter of ["herdr", "orca"]) {
+  test(adapter + " confirms independent observations and transfers only after contained analysis", async t => {
+    const f = interactive(t, adapter);
+    assert.equal(await f.poll(), "observed");
+    f.advance(359999);
+    assert.equal(await f.poll(), "observed");
+    f.advance(1);
+    assert.equal(await f.poll(), "recovered");
+    assert.deepEqual(f.events, ["analyzer", "successor", "acquire", "enable", "retire"]);
+    const dir = path.join(f.row.root, "stall-guard");
+    if (process.platform !== "win32") assert.equal(statSync(dir).mode & 0o777, 0o700);
+    for (const file of readdirSync(dir)) {
+      const target = path.join(dir, file);
+      if (process.platform !== "win32") assert.equal(statSync(target).mode & 0o777, 0o600);
+      assert.doesNotMatch(readFileSync(target, "utf8"), /unsafe|password/);
+    }
+  });
+}
+
+test("waits, identity uncertainty and restart exhaustion never launch analysis", async t => {
+  for (const change of [{ driverActive: true }, { monitorUntil: Number.MAX_SAFE_INTEGER },
+    { waitsVerified: false }, { status: "working" }, { verified: false }, { boot: null }]) {
+    const f = interactive(t);
+    await f.poll();
+    f.advance();
+    Object.assign(f.supervisor, change);
+    await assert.rejects(f.poll(), /Unconfirmed/);
+    assert.deepEqual(f.events, []);
+  }
+  const f = interactive(t);
+  await f.poll();
+  f.advance();
+  f.row.restarts = Array(3).fill(Date.now());
+  await assert.rejects(f.poll(), /Restart cap/);
+  assert.deepEqual(f.events, []);
+});
+
+test("a fenced live tree, failed termination and resumed predecessor prevent authority", async t => {
+  for (const change of [{ custody: "fenced", exited: false }, { treeEmpty: false },
+    { terminationFailed: true }, { gitVerified: false }, { githubVerified: false }]) {
+    const f = interactive(t);
+    await f.poll();
+    f.advance();
+    Object.assign(f.supervisor, change);
+    await assert.rejects(f.poll());
+    assert.ok(!f.events.includes("successor"));
+  }
+  const f = interactive(t);
+  const acquire = f.guard.acquire;
+  f.guard.acquire = input => { f.supervisor.resumed = true; return acquire(input); };
+  await f.poll();
+  f.advance();
+  await assert.rejects(f.poll(), /Unconfirmed/);
+  assert.deepEqual(f.events, ["analyzer", "successor", "acquire"]);
+});
+
+test("duplicate patrol, changed authority and uncertain launch retain one reservation", async t => {
+  const f = interactive(t);
+  await f.poll();
+  f.advance();
+  f.guard.launch = async () => {
+    f.events.push("launch");
+    await assert.rejects(f.poll(), /EEXIST/);
+    throw Error("lost handle");
+  };
+  await assert.rejects(f.poll(), /lost handle/);
+  f.advance();
+  await assert.rejects(f.poll(), /interrupted/);
+  assert.deepEqual(f.events, ["launch"]);
+  const state = JSON.parse(readFileSync(path.join(f.row.root, "stall-guard", "guard.json")));
+  assert.equal(state.reservations.length, 1);
+  const g = interactive(t);
+  await g.poll();
+  g.advance();
+  await assert.rejects(g.poll(() => {
+    if (g.events.length) throw Error("wave decision");
+    return ["free"];
+  }), /wave decision/);
+  assert.deepEqual(g.events, ["analyzer"]);
+});
+
+test("both analyzer adapters reject untrusted hooks and missing enforcement", async t => {
+  for (const adapter of ["herdr", "orca"]) {
+    for (const key of ["enforced", "noCredentials", "preToolUse", "noShell", "readOnly", "hook"]) {
+      const f = interactive(t, adapter);
+      await f.poll();
+      f.advance();
+      if (key === "hook") writeFileSync(path.join(f.guard.sandbox.home, ".gemini"), "PreToolUse");
+      else f.guard.sandbox[key] = false;
+      await assert.rejects(f.poll(), /containment|PreToolUse/);
+      assert.deepEqual(f.events, []);
+    }
+  }
+});
+
+test("recovery holds on contradictory ownership, escaped containment or unproven startup", async t => {
+  for (const change of [{ violations: 1 }, { contained: false }, { owned: false }, { outliveParent: false },
+    { placement: "unrelated" }, { activeTurn: false }]) {
+    const f = interactive(t);
+    Object.assign(f.proof, change);
+    await f.poll();
+    f.advance();
+    await assert.rejects(f.poll(), /diagnostic/);
+    assert.deepEqual(f.events, ["analyzer"]);
+  }
+  const f = interactive(t);
+  await f.poll();
+  f.advance();
+  f.supervisor.caller = true;
+  await assert.rejects(f.poll());
+  assert.deepEqual(f.events, []);
+});

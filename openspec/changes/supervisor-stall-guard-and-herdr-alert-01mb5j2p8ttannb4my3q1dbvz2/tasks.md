@@ -7,7 +7,7 @@ change: supervisor-stall-guard-and-herdr-alert-01mb5j2p8ttannb4my3q1dbvz2
 
 ## 1. Recover eligible interactive work and preserve operator decisions
 
-- [ ] 1.1 Deliver the Goal Contract for confirmed stalls, contained analysis, exclusive replacement, independent slot holds and local A1 alerts on Herdr Core and Orca.
+- [x] 1.1 Deliver the Goal Contract for confirmed stalls, contained analysis, exclusive replacement, independent slot holds and local A1 alerts on Herdr Core and Orca.
 
   Prove the delta scenarios with isolated fixtures. In watchdog tests cover time boundaries, positive wait evidence, stale samples, duplicate patrols, private records, crash recovery, changed decisions, frozen peers and takeover races. In Herdr selection and Orca environment suites verify visible placement, hook rejection, attempted mutation denial, credential stripping, hostile evidence and qualified, unavailable, unqualified and failed alerts.
 

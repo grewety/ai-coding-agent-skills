@@ -81,7 +81,7 @@ test("well-known build publishes every skill and all advertised files", async ()
     assert.equal(marketplace.plugins.find(plugin => plugin.name === "delivery-operations").version, "1.67.0");
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.36.1");
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.37.0");
     assert.equal(supervisor.files.length, 50);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",

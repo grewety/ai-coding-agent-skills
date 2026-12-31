@@ -221,3 +221,15 @@ test("wait selects only a verified applicable condition and otherwise falls back
   assert.deepEqual(commandFor({ ...wait, current: { ...wait.current, agentWait: null } }).argv,
     argv.map(arg => arg === "tui-idle" ? "exit" : arg));
 });
+
+test("Orca local attention requires fresh dedicated Supervisor ownership", async () => {
+  const { orcaAttention } = await import("../skills/delivery-operations/release-train-supervisor/scripts/orca-driver-adapter.mjs");
+  const calls = [];
+  const current = { worktree: "demo", dedicated: true, role: "supervisor", verified: true };
+  const route = { worktree: "demo", qualified: true, current: () => current,
+    run: argv => { calls.push(argv); return { status: 0 }; } };
+  assert.equal(orcaAttention(route, true), true);
+  current.role = "driver";
+  assert.throws(() => orcaAttention(route, false));
+  assert.deepEqual(calls, [["worktree", "set", "--worktree", "current", "--unread"]]);
+});

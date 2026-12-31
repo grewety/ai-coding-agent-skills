@@ -255,3 +255,22 @@ test("regular integrated Windows Core runs require the matching handover as well
   assert.equal(observeAgentCompletion({ ...run, profile: "test" }, run.marker, null, null), false);
   assert.equal(observeAgentCompletion({ ...run, route: "plain" }, run.marker, null, { attempt: run.attempt, code: 0 }), true);
 });
+
+test("Herdr local decisions expose only qualified bounded metadata after durable publication", async t => {
+  const { createSlotHold, inspectDecisionCard, alertPendingDecisions } =
+    await import("../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs");
+  const recordsRoot = await mkdtemp(path.join(os.tmpdir(), "local-card-"));
+  t.after(() => rm(recordsRoot, { recursive: true, force: true, maxRetries: 5 }));
+  const context = { project: "test", recordsRoot };
+  const card = createSlotHold(context, "private-change", "b".repeat(64));
+  const alert = { adapter: "herdr", qualified: true, deliver: message => {
+    assert.deepEqual(message, { cardId: card.cardId, gateType: "governance-stop", number: "A" });
+    return { delivered: true };
+  } };
+  for (const bad of [null, { ...alert, qualified: false }, { ...alert, deliver: () => true },
+    { ...alert, deliver: () => { throw Error("offline"); } }]) {
+    assert.throws(() => alertPendingDecisions(context, bad), /local-alert/);
+    assert.equal(inspectDecisionCard(context).status, "pending");
+  }
+  assert.equal(alertPendingDecisions(context, alert), 1);
+});

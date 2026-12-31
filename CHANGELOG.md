@@ -4,6 +4,8 @@
 
 ### Features
 
+- Detect stalled Herdr Core and Orca Supervisors, isolate concurrent slot holds and send local Decision Card alerts in `release-train-supervisor` 1.37.0 (`delivery-operations` 1.67.0). Upgrade ledger readers together and qualify host containment before enabling recovery (#1288).
+
 - Publish private rotation documents and distinguish clean handovers and unused default records from runner failures in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.49.0 (`delivery-operations` 1.67.0) (#1292).
 
 - Revisit Later after each shipment and allow reviewed briefs into Next while siblings run. Set `next_promotion_policy: after-wave` to wait for an empty Now lane in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.48.0 (`delivery-operations` 1.66.0) (#1287).

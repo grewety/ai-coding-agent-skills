@@ -162,3 +162,17 @@ if (isEntrypoint(process.argv[1])) {
     process.exitCode = 1;
   }
 }
+
+export function herdrAttention(route, card) {
+  need(route?.qualified === true && typeof route.deliver === "function", "Unqualified Desktop transport");
+  const metadata = { cardId: card.cardId, gateType: card.gateType, number: card.options[0].code[0] };
+  need(/^card-[a-f0-9-]{36}$/.test(metadata.cardId) && /^[A-Z]$/.test(metadata.number) &&
+    ["scope-drift", "cap-exhaustion", "security-disposition", "governance-stop"].includes(metadata.gateType),
+  "Unsafe Desktop alert");
+  return route.deliver(Object.freeze(metadata))?.delivered === true;
+}
+
+export function coreRecoveryPane(pane, placement) {
+  return terminalAddress.test(pane.pane) && validSpaceLabel(placement) && pane.placement === placement &&
+    pane.outliveParent === true && pane.firstMessage === true;
+}

@@ -338,7 +338,7 @@ A trust-model objection gives no clearance for a concrete defect.
 
 Keep a finished Driver session (hc, Herdr or Orca) alive only while its change is active in review, E2E or awaiting fixes that can reuse its history. Once the change is integrated on `main`, pushed and verified, and its worktree deleted, the Supervisor **MUST** immediately retire any remaining finished Driver session.
 
-Verify the separate retirement grant, ownership, space and exact terminal identity first. For a finished Driver whose Core process is still running, use `hc kill <addr>`, confirm exit, then remove the retired terminal with `hc rm <addr>`. If the process already exited, use only `hc rm <addr>`. The Core command `hc stop` does not exist.
+Verify the separate retirement grant, ownership, space and exact terminal identity first. For a finished Driver whose Core process is still running, use `hc kill <addr>`, confirm exit, then remove the retired terminal with `hc rm <addr>`. If the process already exited, use only `hc rm <addr>`. Core has no stop subcommand.
 
 Use the qualified Herdr or Orca equivalent where applicable. Orca stop may already have closed the terminal. Check for absence before acting again and verify removal afterward. Report missing authority, uncertain identity or failed cleanup immediately. Supervisor rotation is separate.
 
@@ -385,3 +385,9 @@ review procedure once authorized.
 ### Tick containment
 
 A tick host using Core must bind the approved hc executable, server, space, attempt, launch and terminal to the recorded owner. Revalidate that binding immediately before hc kill. Independently prove terminal and descendant exit, including processes that changed session. Retain the slot and escalate if proof is incomplete. Never use a terminal label alone as kill authority.
+
+## Interactive recovery and local alerts
+
+For [stall recovery](wave-train.md#interactive-stall-recovery), independently verify Core ownership, resolved space, live AgY turn, first message and outlive-parent for each new visible pane. A released idle pane still requires full process exit before replacement. Preserve the caller and unrelated terminals.
+
+Inject a locally qualified Herdr Desktop callback through `localAlert` with adapter herdr and qualified true. The bounded synchronous deliver callback receives cardId, gateType and option letter only. Require an explicit delivered true result. Missing or failed delivery leaves the Decision Card pending. Never infer Desktop support from Core flags or an offline fixture.

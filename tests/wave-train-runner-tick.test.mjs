@@ -8,7 +8,7 @@ import { wrapperContext, assertLegacy, intent, overlaps, requestHold, runTick, r
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-tick.mjs";
 import { claimLaunch, launchDir, machine, mono, record, save }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-wrapper.mjs";
-import { assertDecisionAllowsWave, assertTickAllowed, createDecisionCard, inspectDecisionCard, verifyDecisionReply }
+import { assertDecisionAllowsWave, assertTickAllowed, createSlotHold, createDecisionCard, inspectDecisionCard, verifyDecisionReply }
   from "../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs";
 import { boundedTurn, processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
 import { inSlotScope, readCheckpoint, writeCheckpoint }
@@ -34,21 +34,29 @@ isolated("slot decisions isolate peers, retry a second durable hold and keep old
     mkdir(path.join(root, key));
     requestHold(root, "demo", intent(initial(key), "phase1-propose", 1, 20000, machine(), false), "scope");
   }
-  const first = inspectDecisionCard(context);
-  assert.equal(first.scope, "slot");
-  assert.throws(() => assertDecisionAllowsWave(root, "demo", Date.now()));
-  assert.throws(() => assertTickAllowed(root, "demo", "first", keys));
-  assertTickAllowed(root, "demo", "second", keys);
+  const one = readCheckpoint(root, "slot", "first");
   const second = readCheckpoint(root, "slot", "second");
-  assert.equal(second.tick.card, null);
-  assert.equal(second.tick.hold, "scope");
-  verifyDecisionReply(context, { cardId: first.cardId, code: "A2" });
-  requestHold(root, "demo", second, "scope");
-  assert.equal(inspectDecisionCard(context).changeId, "second");
+  assert.ok(second.tick.card);
+  const first = inspectDecisionCard(context, one.tick.card);
+  assert.equal(first.scope, "slot");
+  assert.equal(first.hold_id, one.tick.hold_id);
+  assert.throws(() => inspectDecisionCard(context), /ambiguous/);
+  assert.throws(() => assertDecisionAllowsWave(root, "demo", Date.now()));
+  for (const key of keys) assert.throws(() => assertTickAllowed(root, "demo", key, keys));
+  const members = [...keys, "free"];
+  assertTickAllowed(root, "demo", "free", members);
+  const input = { changeId: "first", gateType: first.gateType, summary: first.summary,
+    dangerTag: first.dangerTag, options: first.options.map(o => ({ ...o, code: "B" + o.code[1] })) };
+  assert.throws(() => createDecisionCard(context, { ...input, scope: "slot" }), /pending/);
+  const waveCard = createDecisionCard(context, input);
+  assert.throws(() => createDecisionCard(context, input), /pending/);
+  assert.throws(() => assertTickAllowed(root, "demo", "free", members));
+  verifyDecisionReply(context, { cardId: first.cardId, code: "A1" });
+  verifyDecisionReply(context, { cardId: waveCard.cardId, code: "B2" });
+  assert.equal(inspectDecisionCard(context).cardId, second.tick.card);
+  assert.throws(() => assertTickAllowed(root, "demo", "first", members), /continuation/);
   verifyDecisionReply(context, { cardId: second.tick.card, code: "A2" });
-  createDecisionCard(context, { changeId: "first", gateType: first.gateType, summary: first.summary,
-    dangerTag: first.dangerTag, options: first.options.map(o => ({ ...o, code: "B" + o.code[1] })) });
-  assert.throws(() => assertTickAllowed(root, "demo", "second", keys));
+  assertTickAllowed(root, "demo", "second", members);
 });
 
 test("clock rollback and a second sleep cannot confer extra deadline grace", () => {
@@ -422,6 +430,36 @@ isolated("Patrol reconciles one eligible tick", async t => {
   assert.equal(await once(), "held");
   assert.equal(calls(), 3);
   assert.equal(host.moves.length, 2);
+});
+
+isolated("interactive patrol isolates only eligible frozen peers", async t => {
+  const { root, tick, host, once, calls } = await migratedPilot(t);
+  host.members.push(repository(root, "first"), repository(root, "second"));
+  await tick();
+  const context = { recordsRoot: root, project: "demo" };
+  createSlotHold(context, "first", "a".repeat(64));
+  assert.equal(await once(), "held");
+  const observe = host.observe;
+  host.stallGuard = { adapter: "herdr" };
+  host.localAlert = { adapter: "herdr", qualified: true, deliver: () => ({ delivered: true }) };
+  host.observe = function(request) {
+    return { ...observe.call(this, request), supervisor: { role: "supervisor", caller: false, agent: "agy", verified: true,
+      pane: "t1", placement: "work", boot: "b", pid: 3, start: "start", progress: "p", status: "idle",
+      driverActive: false, waitsVerified: true, monitorUntil: 0, resumed: false, terminationFailed: false } };
+  };
+  assert.equal(await once(), "observed");
+  assert.equal(host.challenges.at(-1).members_sha256, hash(JSON.stringify(["second"])));
+  const pause = path.join(root, "wave-train.pause");
+  fs.writeFileSync(pause, "");
+  assert.equal(await once(), "held");
+  fs.unlinkSync(pause);
+  const foreign = createSlotHold(context, "foreign", "b".repeat(64));
+  assert.equal(await once(), "held");
+  verifyDecisionReply(context, { cardId: foreign.cardId, code: "A2" });
+  createDecisionCard(context, { changeId: "other", gateType: foreign.gateType, summary: foreign.summary,
+    dangerTag: foreign.dangerTag, options: foreign.options });
+  assert.equal(await once(), "held");
+  assert.equal(calls(), 0);
 });
 
 isolated("Tick admits only verified disjoint recommendations", async t => {
