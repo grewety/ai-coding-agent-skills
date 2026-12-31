@@ -43,7 +43,7 @@ async function releaseSource(directory, source = root) {
   assert.match(guard ?? "", /tick\.guard.*1\.36\.1.*1\.64\.1/u);
   assert.match(handover ?? "", /--schema.*1\.36\.0.*1\.64\.0/u);
   const rotation = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1292)"));
-  assert.match(rotation ?? "", /private rotation documents.*1\.49\.0.*1\.68\.0/u);
+  assert.match(rotation ?? "", /private rotation documents.*1\.49\.0.*1\.67\.0/u);
   const promotion = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1287)"));
   assert.match(promotion ?? "", /next_promotion_policy: after-wave.*1\.48\.0.*1\.66\.0/u);
   const dual = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1262)"));
