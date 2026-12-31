@@ -355,10 +355,13 @@ function fixtureHome(root) {
 
 function wikiEnv(home, env) {
   const values = { ...env, HOME: home, USERPROFILE: home };
-  const key = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
-  const inherited = (env[key] ?? "").split(path.delimiter)
+  const pathKeys = Object.keys(values).filter(key => key.toUpperCase() === "PATH");
+  const foundPath = pathKeys.map(key => env[key]).find(value => value != null);
+  const raw = env.PATH ?? foundPath ?? "";
+  const inherited = raw.split(path.delimiter)
     .filter(entry => entry && !/(?:^|[\\/])\.gemini(?:[\\/]|$)/i.test(entry));
-  values[key] = [home, ...inherited].join(path.delimiter);
+  for (const key of pathKeys) delete values[key];
+  values.PATH = [home, ...inherited].join(path.delimiter);
   return values;
 }
 

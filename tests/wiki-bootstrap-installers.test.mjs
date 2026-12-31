@@ -166,6 +166,18 @@ function runWithoutTerminal(args, options) {
   });
 }
 
+test("wiki child PATH preserves the synthetic home when Path and PATH coexist", async t => {
+  const { scratch, wikiChildEnv } = await import("./delivery-operations-fixture.mjs");
+  const env = wikiChildEnv(await scratch(t), {
+    Path: "ambient",
+    PATH: ["explicit", ".gemini/bin", "tools"].join(path.delimiter),
+  });
+  assert.deepEqual(Object.keys(env).filter(key => key.toUpperCase() === "PATH"), ["PATH"]);
+  assert.deepEqual(env.PATH.split(path.delimiter), [env.HOME, "explicit", "tools"]);
+  const fallback = wikiChildEnv(await scratch(t), { Path: "ambient" });
+  assert.equal(fallback.PATH, fallback.HOME + path.delimiter + "ambient");
+});
+
 async function fixture(t) {
   const scratch = await mkdtemp(path.join(await realpath(tmpdir()), "wiki-installer-fixture-"));
   t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
@@ -178,14 +190,14 @@ async function fixture(t) {
   }
   const fixedClock = path.join(scratch, "clock.mjs");
   await writeFile(fixedClock, 'const RealDate = Date; globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : ["2026-01-02T03:04:05.000Z"])); } };\n');
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     !/^(?:GIT_|DELIVERY_WIKI_|NODE_OPTIONS$|NODE_TEST_CONTEXT$)/i.test(name)));
-  Object.assign(env, { NODE_OPTIONS: `--import=${pathToFileURL(fixedClock).href}`, GIT_CONFIG_NOSYSTEM: "1",
+  Object.assign(inherited, { NODE_OPTIONS: `--import=${pathToFileURL(fixedClock).href}`, GIT_CONFIG_NOSYSTEM: "1",
     PATH: [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter),
     GIT_CONFIG_GLOBAL: path.join(scratch, "no-global-git-config"), npm_config_cache: path.join(scratch, "cache"),
     npm_config_userconfig: path.join(scratch, "no-user-npm-config"), npm_config_update_notifier: "false" });
   const { wikiChildEnv } = await import("./delivery-operations-fixture.mjs");
-  Object.assign(env, wikiChildEnv(scratch, env));
+  const env = wikiChildEnv(scratch, inherited);
   const base = pathToFileURL(mirror).href;
   const shellArgs = target => [path.join(dist, "install.sh"), "--base-url", base, "--dir", target];
   const install = (target, ...args) => run("sh", [...shellArgs(target), ...args], { env, cwd: scratch });
