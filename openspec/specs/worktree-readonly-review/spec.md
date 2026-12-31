@@ -161,7 +161,7 @@ The runner SHALL accept `--host-auth` for Claude and AgY. Claude SHALL use an is
 
 - **WHEN** the operator selects `--client agy --host-auth` on a clean checkout
 - **THEN** the runner uses the native host profile under process supervision with `--mode plan --sandbox --disable-slash-commands --output-format json` and an ephemeral `--settings` file
-- **AND** the settings disable non-workspace access, permit only read-only inspection tools and deny `command(*)`, `write_file(*)` and `edit_file(*)`
+- **AND** the read-only settings disable non-workspace access, permit only `read_file(*)` and deny `command(*)`, `write_file(*)`, `read_url(*)`, and `mcp(*)`
 - **AND** the runner includes the exact committed base-to-HEAD diff as data in the prompt file
 - **AND** the runner requires successful process settlement, a valid exact-HEAD verdict and passing pre- and post-review checkout integrity checks
 
@@ -445,3 +445,16 @@ The reviewer SHALL read Git text metadata for local store and diff cache eligibi
 
 - **WHEN** commondir or packed-refs is absent in an otherwise eligible repository
 - **THEN** the reviewer uses the Git directory as the default common directory and permits absent packed refs
+
+### Requirement: Check inherited AgY hooks before headless review
+
+Host AgY preparation SHALL enforce the same bounded, shell-free whole-command and whole-script PreToolUse allowlist as delivery-wiki-readiness for .gemini/config/hooks.json under profile.canonical (HOME on POSIX, USERPROFILE on Windows) and any distinct resolved Windows home.canonical. Combine both homes before launch. Apply only hook checks to inherited state and keep session permissions in scratch.
+
+#### Scenario: Refuse unsafe inherited hooks
+- **WHEN** either home contains an enabled ask or force_ask, or a hook cannot be verified within the canonical home and 64 KiB limit
+- **THEN** reject before agy --print with blocked taking precedence over indeterminate and only sanitized codes, without executing hooks or changing host files
+
+#### Scenario: Clean native profile
+- **WHEN** hooks are absent, disabled or proven harmless throughout and the other review safeguards pass
+- **THEN** scratch settings retain request-review and allowNonWorkspaceAccess false with exactly `allow: ["read_file(*)"]`, `ask: []` and `deny: ["command(*)", "write_file(*)", "read_url(*)", "mcp(*)"]`
+- **AND** preserve native login, --mode plan, --sandbox, --disable-slash-commands, --add-dir for scratch, JSON output and pre- and post-review checkout integrity
