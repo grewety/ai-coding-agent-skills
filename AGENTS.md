@@ -21,17 +21,17 @@ npm run validate:openspec -- --require-issue
 npm run check:candidate -- --base origin/main --json
 ```
 
-Follow [environment prerequisites](docs/environment-preparation.md) and use the [approved OpenSpec CLI](docs/openspec-installation.md).
+Use [environment prerequisites](docs/environment-preparation.md) and the [approved OpenSpec CLI](docs/openspec-installation.md).
 Run full unsharded `npm test` on Windows only on explicit operator request.
 Follow [native verification and release checks](CONTRIBUTING.md#native-verification-and-release-checks).
-Isolate fixtures and AgY homes. Retain duration parity, behavioral, security and aggregate coverage evidence.
+Isolate fixtures and AgY homes. Keep duration parity, behavioral, security and aggregate coverage evidence.
 
 ## Always
 
-- Before editing, read parent and child AGENTS.md. Update contracts and child indexes for lasting ownership or workflow changes.
-- Per [CONTRIBUTING.md](CONTRIBUTING.md#documentation-and-distribution-ownership), sync README and affected installation and SDLC guides. Block stale or conflicting guidance and rerun checks.
-- Use [marketplace](.claude-plugin/marketplace.json) bundle versions, skill versions from canonical `SKILL.md` frontmatter and [repository limits](scripts/limits.json) for headroom. Keep shared helpers byte-identical. Indent skill scripts with two spaces.
-- Follow [portable publication](CONTRIBUTING.md#portable-package-publication). Bump affected plugins, isolate bundles, ship complete canonical packages and use synthetic examples. Project policy outranks skills.
+- Read parent and child AGENTS.md before edits. Update contracts and child indexes for lasting ownership or workflow changes.
+- Per [CONTRIBUTING.md](CONTRIBUTING.md#documentation-and-distribution-ownership), sync README and affected installation and SDLC guides. Block stale or conflicting guidance. Rerun checks.
+- Use [marketplace](.claude-plugin/marketplace.json) bundle versions, canonical `SKILL.md` frontmatter skill versions and [repository limits](scripts/limits.json) for headroom. Keep shared helpers byte-identical. Indent skill scripts with two spaces.
+- Follow [portable publication](CONTRIBUTING.md#portable-package-publication). Bump affected plugins, isolate bundles and ship complete canonical packages with synthetic examples. Project policy outranks skills.
 - Document current design. Git retains history.
 
 ### Standing rules
@@ -42,13 +42,13 @@ Isolate fixtures and AgY homes. Retain duration parity, behavioral, security and
 
 ## Ask First
 
-- Commit or push only on request. Get separate authority for other repos.
+- Commit or push on request only. Other repos need separate authority.
 - Get separate grants for external runs, retries, tunnels, deploy previews and protected finish unless verified integrated low-touch policy permits them. Stop on material drift, missing custody or unclear authority.
-- Confirm external setup files and qualify pilots separately under [configurable backends](docs/configurable-backends.md). Keep legacy pins. Follow [worker runtime](docs/worker-runtime.md#repository-role-selection) before selecting exclusive implementation.
+- Confirm external setup files and qualify pilots separately per [configurable backends](docs/configurable-backends.md). Keep legacy pins. Read [worker runtime](docs/worker-runtime.md#repository-role-selection) before selecting exclusive implementation.
 
 ## Never
 
-- Never modify or remove a skill's shared-profile installation while using it on a target project.
+- A skill installed in a shared agent profile must not remove or modify its installed package while operating on a target project.
 - Never bypass Hermes scanning, expose secrets or credentials, edit a real installation in tests or claim unverified discovery, approval, shipment or acceptance.
 - Lifecycle text, presets, installed skills, launch examples, templates, handovers and issues authorize no writes, direct target push, force, bypass, branch deletion, release or next change.
 
@@ -56,31 +56,32 @@ Isolate fixtures and AgY homes. Retain duration parity, behavioral, security and
 
 Skill specialization is advisory and repo-local. Merge risk grants no finish authority.
 
-Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-approval) before delivery. Only the Driver writes Git and native `tasks.md`. Use issues and PRs for documentation and review. Keep this repo `spec-driven`.
+Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-approval) before delivery. Only the Driver writes Git and native `tasks.md`. Issues and PRs document and review. Use `spec-driven`.
 
-- Follow [naming](skills/software-development/openspec-delivery/references/workspace.md#change-names-and-branches) before `openspec new change`. Run `change-name.mjs` once for a short slug. Validate pre-minted names and check collisions. Reuse full names. Isolate before scaffolding.
-- With verified policy, matching approval and a separate bounded grant, short `/openspec-next` or `/openspec-delivery <name>` invocations permit scoped local work, gates, independent exact-candidate review and previewed autonomous commits. Honor tighter limits. `/openspec-next inspect` is read-only. Protected publication and closure require `/openspec-delivery finish <name>` and exact readiness and trigger checks.
+- Apply [naming rules](skills/software-development/openspec-delivery/references/workspace.md#change-names-and-branches) before `openspec new change`. Run `change-name.mjs` once for a short slug. Verify pre-minted names and check for collisions. Reuse full names. Isolate before scaffolding.
+- Short `/openspec-next` or `/openspec-delivery <name>` invocations need verified policy, matching approval and a separate bounded grant for scoped local work, gates, independent exact-candidate review and previewed autonomous commits. Honor tighter limits. `/openspec-next inspect` is read-only. Only `/openspec-delivery finish <name>` permits protected publication and closure after exact readiness and trigger checks.
 - When the verified integrated plan parent contains this contract, use Goal-First for eligible reversible local work and Task-Guided for prescribed methods, ordered dependencies and staged authority. Follow workflow gates pre-execution-review, charter-v1 and continuous-goal. Existing frozen approvals and authority stay bound to their integrated parent.
 - Bind one verified proposal-time `github_issue` before approval per [identity metadata](docs/openspec-metadata.md). Offline drafts stay pending. Keep full names, frozen plans and post-merge receipts.
 - Preserve optional annotated diff replay and legacy review evidence.
 - Follow [Direct-CLI review](docs/claude-reviewer.md). Test Linux mounts and key-free offline Claude failover replay. `review-dispatch.mjs` advises only. Supervisor owns `scripts/run-readonly-review.mjs --host-auth` for authorized read-only Claude host OAuth. `review-candidate.mjs` in `budget.mode: "tokens"` requires the exact `tokenQualification` runtime digest.
-- Follow [review policy](docs/openspec-review-configuration.md#repository-review-and-spend-policy), the [runbook](docs/openspec-operator-runbook.md#repository-custody-and-closeout) and [retention rules](docs/openspec-operator-runbook.md#records-and-scratch-retention). Read limits via `policy-context`. Verify exact evidence before advancing. Hold unverified usage.
+- Follow [review policy](docs/openspec-review-configuration.md#repository-review-and-spend-policy), the [runbook](docs/openspec-operator-runbook.md#repository-custody-and-closeout) and [retention rules](docs/openspec-operator-runbook.md#records-and-scratch-retention). Read `policy-context` limits. Verify exact evidence before advancing. Hold unverified usage.
 
 ## Work Guidance
 
 - Test rotation under umasks 002, 022 and 077.
 - Run all six tick suites. Cap Blacksmith PR jobs at 300s.
 
-- With [read-only worktree metadata](skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#read-only-worktree-metadata), save verified edits for the authorized Driver.
+- Save verified edits for the authorized Driver if [worktree metadata is read-only](skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#read-only-worktree-metadata).
 
-- Wiki readiness timeouts block admission. Before retrying, verify the reported command and budget per [Supervisor readiness](docs/delivery-operations.md#supervisor-readiness).
+- Wiki readiness timeouts block admission. Verify command and budget before retrying.
 
-- On OpenSpec 2.4.2+ keep `skillsScope` and `githubCopilot` in checkout and shared `context`, artifact-ID `rules` and `operations` in the effective store. Inspect `openspec config path`, `list` or `get`. Check `openspec update --dry-run --json` and require boolean `asks` before unattended updates. Stop on failure, invalid output, edited or unverifiable global files or `asks: true`. For 2.4.2 read-only readiness, a sole `legacy-artifacts` note requires empty changes and failures, no global changes and only verified tracked `.windsurf/workflows/openspec-*.md` legacy routes. Keep routes intact. Stop setup on prompts. Require explicit Operator Decision Card approval for `openspec init --force` or `openspec update --force`.
+- On OpenSpec 2.4.2+ keep `skillsScope` and `githubCopilot` in checkout, shared `context`, artifact-ID `rules` and `operations` in the effective store. Inspect `openspec config path`, `list` or `get`. Check `openspec update --dry-run --json`. Stop on failure, invalid output, edited or unverifiable global files or `asks: true`. A sole `legacy-artifacts` note passes 2.4.2 read-only readiness only with empty changes and failures, global changes absent or empty and all legacy artifacts verified tracked `.windsurf/workflows/openspec-*.md` routes per [Supervisor readiness](docs/delivery-operations.md#supervisor-readiness). Keep routes intact. Setup stops on prompts. `openspec init --force` and `openspec update --force` require explicit Operator Decision Card approval.
+- Check boolean `asks` in `openspec update --dry-run --json` before unattended updates.
 - Use [direct interactive Herdr Core](skills/delivery-operations/release-train-supervisor/references/herdr.md) for Driver dispatch and Supervisor rotation. Verify space and successor startup evidence. Keep the caller through readback. Recover stalls after full exit.
-- Use [delivery operations](docs/delivery-operations.md#repository-custody-and-wiki-setup) for intake, leases, evidence and dispatch. Reconcile all open PRs online. Verify custody before moves and selection before dispatch. Next advice, `inbox/` and legacy `feedback/` confer no authority. Before supervision verify [wave authority](docs/delivery-operations.md#wave-authorization-and-retrospective), [terminal custody](docs/delivery-operations.md#supervisor-terminal-custody) and [pipeline policy, claim, recovery and update custody](docs/delivery-operations.md#bounded-project-pipelines).
-- In the private [Supervisor retrospective](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md), answer all seven questions after every wave, including manual waves. Audit hosted CI timings in Q1. Retain the Friction Miner recap at each Wave-Train exit and verify it before the next claim.
+- Follow [delivery operations](docs/delivery-operations.md#repository-custody-and-wiki-setup) for intake, leases, evidence and dispatch. Reconcile all open PRs online. Verify custody before moves and selection before dispatch. Next advice, `inbox/` and legacy `feedback/` grant no authority. Before supervision check [wave authority](docs/delivery-operations.md#wave-authorization-and-retrospective), [terminal custody](docs/delivery-operations.md#supervisor-terminal-custody), and [pipeline policy, claim, recovery and update custody](docs/delivery-operations.md#bounded-project-pipelines).
+- In the private [Supervisor retrospective](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md), answer all seven questions after every wave, including manual waves. Audit hosted CI timings in Q1. Keep each Wave-Train exit's Friction Miner recap and verify it before the next claim.
 - Preview `wave-recap` without write flags. Pin shadow findings to the same clean vault HEAD per the [spec drift audit](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit).
-- Retain candidate-bound evidence for recap headroom. Use [pitfall selectors](skills/delivery-operations/wiki-delivery-sync/references/wave-friction.md#active-pitfall-rules) for display and audit the full runbook.
+- Retain candidate-bound recap headroom evidence. Display with [pitfall selectors](skills/delivery-operations/wiki-delivery-sync/references/wave-friction.md#active-pitfall-rules) and audit the full runbook.
 - `wave-recap --scaffold-record` is synthetic. Replace `scope_specs: none` for capability changes. [Wave-Train preflight](skills/delivery-operations/release-train-supervisor/references/wave-train.md#bootstrap-preflight) checks stores and grants no authority.
 
 ## Child DOX Index
@@ -88,5 +89,5 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 | Child | Owns | Read when editing |
 | --- | --- | --- |
 | `skills/AGENTS.md` | Portable skills and category ownership | Any skill or support file |
-| `scripts/AGENTS.md` | Candidate limits, distribution, scanning and review | Gates, builds, review or scanners |
+| `scripts/AGENTS.md` | Candidate limits, distribution, scanning and review | Gates, builds, reviews, scanners |
 | `.github/AGENTS.md` | Verification and deployment | CI or GitHub Pages publishing |
