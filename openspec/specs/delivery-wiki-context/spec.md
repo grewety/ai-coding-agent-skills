@@ -12,10 +12,10 @@ Compile stage-specific Supervisor context from local evidence and expose omissio
 ## Requirements
 
 ### Requirement: Supervisor context
-`wiki.mjs context --project <name|all> --stage <stage> [--change-id <id>] --json` SHALL return deterministic read-only JSON limited to the selected bindings, active and stage-relevant briefs, local reconciliation drift, holds, pause status, effective structured roles and policy references. Every projection SHALL include `complete`, `omitted`, `truncated`, `requiredReferences` and `missingInputs`. Recorded prose SHALL be labeled untrusted data and confer no authority.
+`wiki.mjs context --project <name|all> --stage <stage> [--platform <os>] [--client <c>] [--change-id <id>] --json` SHALL return deterministic read-only JSON limited to selected bindings, active and stage-relevant briefs, local reconciliation drift, holds, pause status, effective structured roles, applicable pitfalls and policy references. It SHALL include `complete`, `omitted`, `truncated`, `requiredReferences` and `missingInputs`. Label recorded prose as untrusted data with no authority.
 
 #### Scenario: Reject invalid requests before access
-- **WHEN** project, stage or JSON is missing, the stage is unknown, options are duplicate or malformed, or online or write flags such as `--online` or `--commit` are supplied
+- **WHEN** project, stage or JSON is missing, the stage or an optional selector is invalid, options are duplicate or malformed, or online or write flags such as `--online` or `--commit` are supplied
 - **THEN** fail before reading vault, records or Git state, without defaulting the project
 
 #### Scenario: Observe without side effects
@@ -50,3 +50,24 @@ Compile stage-specific Supervisor context from local evidence and expose omissio
 - **WHEN** building a projection
 - **THEN** list deliberate exclusions in omitted, leave truncated empty and never clip mandatory policy or contracts
 - **AND** set complete true only when all required inputs and requiredReferences resolve, otherwise set it false and identify missing or invalid inputs, documents or anchors in missingInputs
+
+#### Scenario: Normalize pitfall selectors
+
+- **WHEN** context receives a platform or client selector
+- **THEN** match platforms `linux`, `darwin` and `win32` with aliases `macos` and `windows` for the latter two. Match clients `agy`, `claude`, `codex`, `grok`, `hermes`, `kilo`, `opencode` and `pi` with `claude-code` as `claude` and `grok-build` as `grok`. Apply ASCII case folding to platform and client tokens. Stage uses the exact lowercase tokens listed below.
+
+#### Scenario: Project applicable pitfalls
+
+- **WHEN** the stage is `boot`, `plan`, `dispatch`, `review` or `finish`
+- **THEN** select rules with the shared active-rule matcher using the requested stage and selectors, preserve untagged rules, and frame prose as untrusted data.
+- **AND** include `runbooks/pitfalls.md#active-rules` in `requiredReferences` even with zero matches, identify deliberate exclusions in `omitted`, and report malformed applicability in `missingInputs`.
+
+#### Scenario: Required pitfall runbook is unavailable
+
+- **WHEN** a stage requires the pitfall runbook and its file or active-rules anchor is missing or unreadable
+- **THEN** retain the required reference, report it in `missingInputs`, set `complete: false`, and return an empty pitfall result.
+
+#### Scenario: Stages without pitfall projection
+
+- **WHEN** the stage is `monitor`, `closeout` or `rotate`
+- **THEN** validate supplied selectors and omit pitfall rules and the runbook reference. A missing pitfall runbook leaves those stages' completeness unaffected.
