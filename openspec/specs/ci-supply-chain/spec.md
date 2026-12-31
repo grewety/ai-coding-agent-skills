@@ -146,7 +146,7 @@ The `Verify skills` workflow SHALL verify pushes to `main` and unfiltered `pull_
 
 ### Requirement: Preserve the required aggregate verification check
 
-The workflow SHALL keep the `verify` job ID and check name, depend on classification and both validation paths, and always evaluate results including failures and skips. It SHALL pass only when classification succeeds and the selected job succeeds while the other job is skipped and any required timing evidence is valid. The two-minute aggregate job SHALL have only `actions: read`. A classification output other than the exact string `true` or `false` SHALL fail the check.
+The workflow SHALL keep the `verify` job ID and check name, depend on classification and both validation paths, and always evaluate results including failures and skips. It SHALL pass only when classification succeeds and the selected job succeeds while the other job is skipped and any required timing evidence is valid and within the limit. The two-minute aggregate job SHALL have only `actions: read`. A classification output other than the exact string `true` or `false` SHALL fail the check.
 
 #### Scenario: Verification evaluates all runner results
 
@@ -157,7 +157,7 @@ The workflow SHALL keep the `verify` job ID and check name, depend on classifica
 #### Scenario: Exactly one selected path succeeds
 
 - **WHEN** classification succeeds with `true` and fast verification succeeds while native verification is skipped, or classification succeeds with `false` and native verification succeeds while fast verification is skipped
-- **AND** timing evidence is valid or inapplicable
+- **AND** timing evidence is inapplicable or valid with every selected duration at or below the limit
 - **THEN** the required aggregate check succeeds
 
 #### Scenario: Results are incomplete or inconsistent
@@ -232,7 +232,7 @@ Main pushes SHALL select native verification unless verified as eligible for foc
 #### Scenario: Fast verification executes the local checks
 
 - **WHEN** an eligible pull request or main push reaches fast verification
-- **THEN** Ubuntu installs locked repository dependencies, verifies CLI version 2.4.2, runs OpenSpec 2.4.2 strict validation for all changes and specs, checks repository metadata with issue links required, runs the offline OpenSpec metadata, OpenSpec references, documentation, docs site, OpenSpec policy context, Wave-Train watchdog, Wave-Train runner derivation, Wave-Train runner tick, CI supply-chain, skills, Claude packaging, OpenSpec Delivery, change guard, OpenSpec orchestration core, low-touch review, native installation and terminal adapter suites, and builds the distribution
+- **THEN** Ubuntu installs locked repository dependencies, verifies CLI version 2.4.2, runs OpenSpec 2.4.2 strict validation for all changes and specs, checks repository metadata with issue links required, unconditionally runs all 22 offline OpenSpec metadata, OpenSpec references, documentation, docs site, OpenSpec policy context, Wave-Train watchdog, Wave-Train runner derivation, Wave-Train runner tick, runner tick custody, runner tick closeout, runner tick recovery, runner tick guards, runner tick settlement, CI supply-chain, skills, Claude packaging, OpenSpec Delivery, change guard, OpenSpec orchestration core, low-touch review, native installation and terminal adapter suites, and builds the distribution
 
 ### Requirement: Bounded Pages parity checking
 
@@ -378,7 +378,7 @@ Manual benchmark dispatches SHALL allow Avrea and Blacksmith only for `refs/head
 
 ### Requirement: Report observed Blacksmith native PR job time
 
-The workflow SHALL report elapsed time in `verify` exactly when classification succeeds, EVENT_NAME equals `pull_request`, FAST_PATH equals `false` and USE_BLACKSMITH equals `true`. The timing step SHALL use environment inputs without interpolation in its run script. Native jobs SHALL retain their action inventory and time out after 15 minutes on Blacksmith or 40 on hosted runners.
+The workflow SHALL report elapsed time and enforce the job ceiling in `verify` exactly when classification succeeds, EVENT_NAME equals `pull_request`, FAST_PATH equals `false` and USE_BLACKSMITH equals `true`. The timing step SHALL use environment inputs without interpolation in its run script. Native jobs SHALL retain their action inventory and time out after 15 minutes on Blacksmith or 40 on hosted runners.
 
 #### Scenario: Routing survives unavailable limits
 
@@ -407,8 +407,9 @@ The workflow SHALL report elapsed time in `verify` exactly when classification s
 #### Scenario: Elapsed job duration reaches the ceiling
 
 - **WHEN** valid job timestamps are compared with the pinned ciBlacksmithJobMaxSeconds of 300
-- **THEN** 299 and 300 seconds produce no warning and any greater duration including 301 seconds warns without rounding down
-- **AND** verify records the duration and threshold in GITHUB_STEP_SUMMARY and preserves success for valid overruns
+- **THEN** 299 and 300 seconds pass the timing check
+- **AND** any excess, including 300.001 or 301 seconds on even one selected job, SHALL fail required `verify` without rounding or grace
+- **AND** before failing, record the peak, limit and every offending job name, attempt and elapsed time in GITHUB_STEP_SUMMARY
 
 #### Scenario: Preserve native command and permission boundaries
 
