@@ -4,7 +4,7 @@ import { readBindings, resolveStore } from "./scaffold-paths.mjs";
 import { lstatSync, opendirSync } from "node:fs";
 import path from "node:path";
 import {
-  atomicWrite, generateChangeId, git, lanes, parseFrontmatter, projectNames, readText,
+  atomicWrite, generateChangeId, git, lanes, parseFrontmatter, pitfallsPath, projectNames, readText,
   readBoundedRegular, safeVaultPath, sha256Hex, slugPattern, validChangeId, withLock,
 } from "./lib.mjs";
 import { assertContainedPath, privateRecordsRoot, readPrivateJson } from "./record-io.mjs";
@@ -12,7 +12,7 @@ import { projectFile, readLaneBriefs } from "./wiki-briefs.mjs";
 import { clockSkew, portfolioCheckouts, portfolioClock, portfolioState } from "./wiki-portfolio.mjs";
 import { canonicalCheckoutRoot } from "./wiki-runtime.mjs";
 import { planWave } from "./wiki-wave.mjs";
-import { countActivePitfalls, pitfallsPath } from "./wiki-pitfalls.mjs";
+import { countActivePitfalls } from "./wiki-pitfalls.mjs";
 import { readRecentRecaps } from "./wiki-wave-recap.mjs";
 
 const day = 86_400_000;
@@ -296,7 +296,25 @@ function pinnedBytes(pin, read) {
   return bytes;
 }
 
-function observeGateRow(report, row, change) {
+function verifyGateCap(report, check, row, policy) {
+  // The gate uses repository limits even when the capture has project overrides.
+  const { warning, maximum, severity } = classifyHeadroom(policy, {}, row);
+  const prefix = row.key + ": ";
+  const capped = `${row.value}/${maximum} ${row.unit}`;
+  const warningText = check === "packages" ? capped : `${row.value} bytes (headroom warning at ${warning})`;
+  for (const [findings, expected, message] of [
+    [report.warnings, severity === "warning", warningText],
+    [report.failures, severity === "over-limit", capped],
+  ]) {
+    const matches = findings.filter(item => item.check === check && item.message.startsWith(prefix) &&
+      /^\d+(?:\/\d+)? (?:bytes|characters)(?: |$)/.test(item.message.slice(prefix.length)));
+    if (matches.length !== Number(expected) || expected && matches[0].message !== prefix + message) {
+      throw new Error("Gate cap measurement not verified");
+    }
+  }
+}
+
+function observeGateRow(report, row, change, policy) {
   const checkName = row.projected ? "archive_projection" :
     row.kind === "spec-bytes" || rootScriptPath.test(row.key) ? "byte_caps" : "packages";
   const checks = report.checks.filter(({ name }) => name === checkName);
@@ -307,9 +325,12 @@ function observeGateRow(report, row, change) {
       item.change === change && item.spec === row.key && item.projectedBytes === row.value)) throw new Error("Projection not verified");
     return;
   }
+  if (row.kind === "script-bytes" || row.kind === "spec-bytes" || row.key.endsWith("#herdr")) {
+    verifyGateCap(report, checkName, row, policy);
+    return;
+  }
   const field = { "skill-files": "files", "skill-md-bytes": "skillBytes", "skill-md-lines": "skillMdLines",
     "reviewer-chars": "skillChars" }[row.kind];
-  if (!field || row.key.endsWith("#herdr")) return;
   const packageName = path.posix.basename(row.kind === "skill-files" ? row.key : path.posix.dirname(row.key));
   if (!details?.some(item => item.skill === packageName && item[field] === row.value)) throw new Error("Package measurement not verified");
 }
@@ -345,7 +366,7 @@ export function auditCandidateHeadroom(record, read) {
       seen.add(id);
       const result = classifyHeadroom(policy, overrides, row);
       if (!result) throw new Error("Missing candidate thresholds");
-      observeGateRow(report, row, pin.change_id);
+      observeGateRow(report, row, pin.change_id, policy);
       return { kind, key, value, unit, ...(projected && { projected }), ...result };
     }).sort((a, b) => byText(a.kind, b.kind) || byText(a.key, b.key) || Number(!!a.projected) - Number(!!b.projected));
     return { status: "measured", change_id: pin.change_id, candidate: pin.candidate,

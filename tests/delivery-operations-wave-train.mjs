@@ -671,15 +671,18 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
       const file = "projects/alpha/briefs/shipped/2026-01/" + shipped + ".md";
       await write(vault, file, (await read(vault, file)).replace("lane: shipped/2026-01", "lane: shipped"));
       const pitfalls = "runbooks/pitfalls.md";
-      await write(vault, pitfalls, "## Active Rules\n1. Done [fix: [[" + shipped + "]]]\n2. Pending\n3. Keep [external]\n");
+      const retired = [1, 2, 3].map(number => `${number}. Done [fix: [[${shipped}]]]\n`);
+      const heading = "## Active Rules\n";
+      const kept = "4. Pending\n5. Keep [external]\n";
+      await write(vault, pitfalls, heading + retired.join("") + kept);
       const record = { schema_version: 1, project: "alpha", wave_id: "wave-retro", date, state: "completed",
         friction_log: { source: "log.json", sha256: "a".repeat(64) } };
       const recap = (...flags) => JSON.parse(invoke("wave-recap", "--project", "alpha", "--evidence-root", root,
         "--wave-record", "wave.json", ...flags));
       await write(root, "wave.json", JSON.stringify(record));
-      assert.deepEqual(recap().pitfalls_audit, { active_count: 3, target_max: 15, untracked_count: 1,
-        shipped_fix_links: [shipped], needs_pruning: true });
-      const { RETROSPECTIVE_KEYS, validateRetrospective } = await loadWiki("wiki-wave-recap");
+      const audit = { active_count: 5, target_max: 15, untracked_count: 1, shipped_fix_links: [shipped], needs_pruning: true };
+      assert.deepEqual(recap().pitfalls_audit, audit);
+      const { auditPitfalls, RETROSPECTIVE_KEYS, validateRetrospective } = await loadWiki("wiki-wave-recap");
       const answers = Object.fromEntries(RETROSPECTIVE_KEYS.map((key) => [key, "answer"]));
       assert.equal(RETROSPECTIVE_KEYS.length, 7);
       assert.throws(() => validateRetrospective({ ...answers, speed_critical_path: " " }));
@@ -687,8 +690,23 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
       assert.throws(() => recap("--prune-pitfalls"), /seven retrospective/);
       await write(root, "wave.json", JSON.stringify(record));
       await write(root, "answers.json", JSON.stringify(answers));
-      assert.deepEqual(recap("--retrospective", "answers.json", "--prune-pitfalls", "--write-recap").retrospective, answers);
-      assert.equal(await read(vault, pitfalls), "## Active Rules\n1. Pending\n2. Keep [external]\n");
+      const flags = ["--retrospective", "answers.json", "--prune-pitfalls"];
+      const plain = recap(...flags);
+      const plainText = await read(vault, pitfalls);
+      assert.equal(plainText, heading + "1. Pending\n2. Keep [external]\n");
+      const metadata = ['applies_to: {"platform":["linux"]}', "`x` applies_to: {}", "applies_to `x`: {}"];
+      await write(vault, pitfalls, heading + retired.map((rule, index) => rule + "   " + metadata[index] + "\n").join("") + kept);
+      const query = platform => JSON.parse(run(process.execPath, [path.join(vault, "scripts/wiki.mjs"),
+        "pitfalls", "--root", vault, "--json", "--platform", platform]));
+      for (const [platform, expectedRules] of [["linux", [1, 4, 5]], ["windows", [4, 5]]]) {
+        assert.deepEqual(query(platform).rules.map(rule => rule.number), expectedRules);
+        assert.deepEqual(auditPitfalls(vault), audit);
+        assert.deepEqual(recap().pitfalls_audit, audit);
+      }
+      const tagged = recap(...flags, "--write-recap");
+      assert.deepEqual(tagged.retrospective, answers);
+      assert.deepEqual(tagged.pitfalls_audit, plain.pitfalls_audit);
+      assert.equal(await read(vault, pitfalls), plainText);
       const { checkVault } = await loadWiki("wiki-check");
       assert.deepEqual(checkVault(vault).filter(item => item.file.includes("wave-retro.md")), []);
       assert.match(await read(vault, "logs/wave-recaps/alpha/wave-retro.md"), /## Retrospective[\s\S]*### 7/);

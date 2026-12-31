@@ -40,6 +40,7 @@ export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Pa
 export const wikiSubcommands = ["local-config", "fleet-status", "inbox-submit", "inbox-drain", "broadcast-release", "init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim",
   "brief-review-hash", "brief-review-record", "brief-audit", "brief-drop", "brief-reprioritize", "brief-move", "brief-ship", "issue-intake", "log-new", "runtime-state", "view", "context", "pitfalls", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "retro-note", "wave-recap", "heartbeat", "portfolio-digest", "skill-doctor", "doctor"];
 export const issueBodyHashPattern = /^[a-f0-9]{64}$/;
+export const pitfallsPath = "runbooks/pitfalls.md";
 
 const alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
 

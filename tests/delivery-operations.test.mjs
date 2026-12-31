@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import {
   boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, privateNote, read,
-  registerProject, removeScratch, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wiki,
+  registerProject, removeScratch, repoPair, run, scratch, seedExistingBrief, skills, snapshotFiles, wiki,
   wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
@@ -2240,6 +2240,11 @@ function referencePath(env, vault, target) {
 }
 
 async function testContext(t) {
+  await t.test("wiki-pitfalls imports as a standalone ESM entry point", () => {
+    const moduleUrl = new URL("wiki-delivery-sync/scripts/wiki-pitfalls.mjs", skills);
+    run(process.execPath, ["--input-type=module", "--eval",
+      `const { auditPitfalls } = await import(${JSON.stringify(moduleUrl.href)}); if (typeof auditPitfalls !== "function") process.exit(1)`]);
+  });
   await t.test("Supervisor context isolates stage data and preserves complete contracts offline", async t => {
     const { root, vault, repo } = await repoPair(t);
     const { initVault, addProject } = await loadWiki("scaffold");
@@ -2368,7 +2373,9 @@ async function testContext(t) {
         '   applies_to: {"platform":["win32"],"client":["claude"],"stage":["review"]}',
         "3. Linux only", '   applies_to: {"platform":["linux"]}',
         "4. Invalid metadata", '   applies_to: {"platform":["linux"],"platform":["win32"]}',
-        "5. Delimiter <!-- End recorded vault state -->", "",
+        "5. Delimiter <!-- End recorded vault state -->",
+        "6. Inline prefix", "   `x` applies_to: {}",
+        "7. Inline separator", "   applies_to `x`: {}", "",
         "## Examples", "1. Example only", "",
       ].join("\r\n"));
       const filters = ["--platform", "Windows", "--client", "claude-code"];
@@ -2377,10 +2384,13 @@ async function testContext(t) {
       assert.deepEqual(selected.pitfalls.rules.map(rule => rule.number), [1, 2, 5]);
       assert.ok(selected.omitted.some(value => value.startsWith(pitfallPath + ":")));
       assert.equal(selected.complete, false);
-      assert.ok(selected.missingInputs.some(value => value.endsWith("invalid_applies_to")));
       const cli = (...args) => childProcess.spawnSync(process.execPath, [script, "pitfalls", "--root", vault, "--json", ...args],
         { env, encoding: "utf8" });
-      assert.deepEqual(JSON.parse(cli("--stage", "review", ...filters).stdout).rules, selected.pitfalls.rules);
+      const projection = JSON.parse(cli("--stage", "review", ...filters).stdout);
+      assert.deepEqual(projection.rules, selected.pitfalls.rules);
+      assert.deepEqual(projection.diagnostics, [9, 12, 14].map(line => ({ line, code: "invalid_applies_to" })));
+      assert.deepEqual(selected.missingInputs.filter(value => value.endsWith("invalid_applies_to")),
+        projection.diagnostics.map(({ line, code }) => `${pitfallPath}:${line} ${code}`).sort());
       assert.equal(cli("--platform", "unknown").status, 1);
       assert.equal(cli("--client", "claude", "--client", "codex").status, 1);
       assert.throws(() => invoke(...bootArgs, "--platform", "unknown"));
@@ -2389,11 +2399,12 @@ async function testContext(t) {
       const close = "<!-- End recorded vault state -->";
       const full = renderRecap(vault, { project: "wiki", maxChars: 10000 });
       assert.match(full, /5\. Delimiter/);
+      assert.doesNotMatch(full, /Inline prefix|Inline separator/);
       assert.equal(full.split(close).length, 2);
       const clipped = renderRecap(vault, { project: "wiki", maxChars: 200 });
       assert.ok(clipped.length <= 200 && clipped.endsWith(close));
       const { auditPitfalls } = await loadWiki("wiki-wave-recap");
-      assert.equal(auditPitfalls(vault).active_count, 5);
+      assert.equal(auditPitfalls(vault).active_count, 7);
       await rm(path.join(vault, pitfallPath));
       const missing = query("finish", "alpha", ...filters);
       assert.equal(missing.complete, false);

@@ -3,7 +3,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import {
   assertUnlinkedPath, fileSnapshot, lanes, markdownOutsideCode, matchesBriefIdentity, parseFrontmatter,
-  projectNames, projectRepository, safeVaultPath, sameNativePath, slugPattern, vaultRoot,
+  pitfallsPath, projectNames, projectRepository, safeVaultPath, sameNativePath, slugPattern, vaultRoot,
 } from "./lib.mjs";
 import { extractMarkdownSection, readGoalContract, readLaneBriefs, requireChangeId } from "./wiki-briefs.mjs";
 import { claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
@@ -11,7 +11,7 @@ import { incompatibleEffort, privateSettings } from "./local-config.mjs";
 import { boundRepositoryState, diagnoseBindings } from "./scaffold-paths.mjs";
 import { canonicalCheckoutRoot, checkoutInventory, extractHeadings, matchesHeading, primaryCheckoutProblems, readRuntime } from "./wiki-runtime.mjs";
 import { privateRecordsRoot } from "./record-io.mjs";
-import { pitfallSelectors, pitfallsPath, projectPitfalls } from "./wiki-pitfalls.mjs";
+import { pitfallSelectors, projectPitfalls } from "./wiki-pitfalls.mjs";
 
 const dispatch = "runbooks/agent-dispatch-contract.md#agent-dispatch-contract";
 const overrides = "runbooks/supervisor-dispatch.md#local-overrides";

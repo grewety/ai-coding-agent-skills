@@ -3,12 +3,11 @@ import path from "node:path";
 import { readShippedBriefs } from "./wiki-briefs.mjs";
 import {
   assertFileSnapshot, atomicWrite, fileSnapshot, markdownOutsideCode, matchesBriefIdentity,
-  projectNames, readBoundedRegular, safeVaultPath, vaultRoot,
+  pitfallsPath, projectNames, readBoundedRegular, safeVaultPath, vaultRoot,
 } from "./lib.mjs";
 
 const maxPitfallBytes = 1024 * 1024;
 const maxPitfallsTarget = 15;
-export const pitfallsPath = "runbooks/pitfalls.md";
 const label = "untrusted data";
 const platforms = new Set(["linux", "darwin", "win32"]);
 const clients = new Set(["agy", "claude", "codex", "grok", "hermes", "kilo", "opencode", "pi"]);
@@ -35,8 +34,8 @@ export function pitfallSelectors({ platform, client, stage }) {
 
 function applicability(tags) {
   if (!tags.length) return undefined;
+  if (tags.length !== 1 || tags[0] === null) return null;
   try {
-    if (tags.length !== 1) throw new Error("Repeated applicability");
     const raw = tags[0];
     const value = JSON.parse(raw);
     if (!value || Array.isArray(value) || typeof value !== "object") throw new Error("Invalid applicability");
@@ -167,7 +166,7 @@ function parsePitfallRules(text, shippedIds = new Set()) {
     const metadata = [];
     const visible = [];
     for (let line = first; line < index; line++) {
-      if (tagLine.test(markdown[line])) metadata.push(tagLine.exec(lines[line])[1]);
+      if (tagLine.test(markdown[line])) metadata.push(tagLine.exec(lines[line])?.[1] ?? null);
       else visible.push(line);
     }
     const rule = visible.map(line => markdown[line].trimEnd()).join("\n");
