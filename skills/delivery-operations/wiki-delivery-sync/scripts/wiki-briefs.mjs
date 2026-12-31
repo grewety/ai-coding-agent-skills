@@ -357,8 +357,19 @@ function updateAndMove(root, source, destination, original, updatedText, checkRe
 
 export function readLaneBriefs(root, project, lane, { includeInvalid = false, snapshot = false, required = false } = {}) {
   const dir = safeVaultPath(root, `projects/${project}/briefs/${lane}`);
-  if (!required && !existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    if (required) {
+      // Git may omit an empty lane. Verify its absence from the readable parent.
+      const parent = safeVaultPath(root, `projects/${project}/briefs`);
+      if (readdirSync(parent).includes(lane)) throw error;
+    }
+    return [];
+  }
+  return entries
     .filter((entry) => (entry.isFile() || includeInvalid) && entry.name.endsWith(".md"))
     .map((entry) => {
       const file = path.join(dir, entry.name);

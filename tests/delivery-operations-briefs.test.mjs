@@ -1171,8 +1171,8 @@ async function promotionCases(t) {
   assert.deepEqual(all.projects.find(p => p.project === "alpha"), audit);
   const laterFile = "projects/alpha/briefs/later/" + independent + ".md";
   const original = await read(vault, laterFile);
-  const digest = briefReviewDigest(parseFrontmatter(original));
-  const slot = (prefix, name) => ["status: approved", "by: " + name, "family: " + name, "at: 2026-01-01", "sha256: " + digest]
+  const reviewDigest = briefReviewDigest(parseFrontmatter(original));
+  const slot = (prefix, name) => ["status: approved", "by: " + name, "family: " + name, "at: 2026-01-01", "sha256: " + reviewDigest]
     .map(field => prefix + field).join("\n") + "\n";
   const approval = slot("brief_review_", "one");
   await write(vault, laterFile, original.replace("---\n", "---\n" + approval));
@@ -1219,6 +1219,29 @@ async function promotionCases(t) {
   assert.equal(unavailable.nextPromotionCandidates, undefined);
   await rm(path.join(vault, bad));
   assert.equal(move(parked).lane, "next");
+  const nowDir = path.join(vault, "projects/alpha/briefs/now");
+  await fs.promises.rename(nowDir, path.join(vault, "saved-now"));
+  await configure("next_promotion_policy: after-wave\nbrief_review_gate: required");
+  const pending = json("brief-audit");
+  assert.equal(pending.revisitStatus, "available");
+  assert.ok(pending.nextPromotionReviewQueue.includes(dependent));
+  const source = await read(vault, "projects/alpha/briefs/later/" + dependent + ".md");
+  const recorded = json("brief-review-record", "--change-id", dependent, "--slot", "1",
+    "--status", "approved", "--by", "peer", "--at", "2026-01-01",
+    "--review-sha", briefReviewDigest(parseFrontmatter(source)), "--expected-sha", digest(source));
+  assert.equal(recorded.problem, null);
+  assert.ok(json("brief-audit").nextPromotionCandidates.includes(dependent));
+  assert.equal(move(dependent).lane, "next");
+  assert.equal(fs.existsSync(nowDir), false);
+  const { readLaneBriefs } = await loadWiki("wiki-briefs");
+  const inspect = () => readLaneBriefs(vault, "alpha", "now", { includeInvalid: true, required: true });
+  assert.deepEqual(inspect(), []);
+  await writeFile(nowDir, "not a directory");
+  assert.throws(inspect);
+  await rm(nowDir);
+  const parent = path.dirname(nowDir);
+  await fs.promises.rename(parent, path.join(vault, "saved-briefs"));
+  assert.throws(inspect, { code: "ENOENT" });
 }
 
 fixtureTest("wiki readiness lint checks scope and reports missing dependencies offline", async (t) => {

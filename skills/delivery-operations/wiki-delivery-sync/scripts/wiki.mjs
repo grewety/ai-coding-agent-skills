@@ -291,10 +291,11 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     if (optionNames.some((name) => Object.hasOwn(portfolioArgs, name)) && command !== "wave-plan") {
       throw new Error("Portfolio options require a portfolio command.");
     }
-    if (command === "wave-plan" && (values.portfolio || values["all-projects"])) {
-      if (!values.portfolio || !values["all-projects"] || positionals.length !== 1 ||
+    if (command === "wave-plan" && values.portfolio) {
+      if (!values["all-projects"] || positionals.length !== 1 ||
           optionNames.some((name) => !portfolioPlanOptions.includes(name))) throw new Error(subcommandHelp[command]);
-      const result = planWave(canonicalCheckoutRoot(selectedRoot), { portfolio: true, wavePromotions, maxDrivers: values["max-drivers"],
+      const vault = canonicalCheckoutRoot(selectedRoot);
+      const result = planWave(vault, { portfolio: true, inspection: wavePromotions(vault, undefined, true), maxDrivers: values["max-drivers"],
         recordsRoot: recordsRoot(), now: values.now });
       return print(result, renderWavePlan);
     }
@@ -457,33 +458,24 @@ export function localWikiNote(root, inventory = checkoutInventory(root)) {
 export function wavePlan(root, options = {}) {
   const listStores = options.listStores ?? options.fixture?.listStores;
   const warnings = [];
-  const prerequisites = assertWaveCheckouts(root, options.project, listStores, options, warnings);
-  const plan = planWave(root, { ...options, listStores, prerequisites, wavePromotions });
+  const inspection = wavePromotions(root, options.project);
+  const prerequisites = assertWaveCheckouts(root, inspection, listStores, options, warnings);
+  const plan = planWave(root, { ...options, listStores, prerequisites, inspection });
   if (warnings.length) plan.readiness = [...(plan.readiness ?? []), ...warnings];
   return plan;
 }
 
-function assertWaveCheckouts(root, selectedProject, listStores, options, warnings) {
+function assertWaveCheckouts(root, { products, repositories }, listStores, options, warnings) {
   const prerequisites = new Map();
   const inventory = checkoutInventory(root);
-  const target = selectedProject === undefined ? undefined : requireProject(root, selectedProject, "wave-plan");
-  const profileFor = project => parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
-  // A self-hosted project uses the vault itself as its product checkout.
-  const separateProduct = target && projectRepository(profileFor(target), target);
-  const wave = separateProduct && !options["mid-wave"] && !options.portfolio && !options.heartbeat ? { project: target, warnings } : undefined;
+  const target = options.project;
+  const wave = products.has(target) && !options["mid-wave"] && !options.portfolio && !options.heartbeat ? { project: target, warnings } : undefined;
   const problems = primaryCheckoutProblems(inventory, "Wiki", { wave });
   if (problems.length) throw new Error(problems.join("\n"));
   const local = localWikiBindings(root, inventory);
-  const targets = projectNames(root).filter((project) =>
-    existsSync(projectFile(root, project, "PROJECT.md")) &&
-    projectRepository(profileFor(project), project));
   const bindings = readBindings(local);
-  const selected = target ? [target] : targets;
-  for (const project of selected) {
-    const profile = profileFor(project);
-    const repo = projectRepository(profile, project);
-    if (!repo) continue;
-    const bound = findLocalBinding(local, "Target Repository", project, targets.length === 1 ? "$REPO_ROOT" : null, repo);
+  for (const [project, { profile, repo }] of products) {
+    const bound = findLocalBinding(local, "Target Repository", project, repositories === 1 ? "$REPO_ROOT" : null, repo);
     const binding = bindings.find(({ project_key }) => project_key === project);
     const host = binding?.repository_host;
     if (!bound || boundRepositoryState(bound, repo, host) !== "verified") throw new Error(`${project} primary checkout binding is missing or unverified`);

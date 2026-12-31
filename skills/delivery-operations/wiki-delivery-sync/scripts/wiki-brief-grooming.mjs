@@ -306,13 +306,36 @@ export function revisit(root, project, policy, book) {
   }
 }
 
-export function wavePromotions(root, projects, single) {
-  const results = projects.map(project => {
-    const book = playbook(root, project);
-    const policy = nextPromotionPolicy(book.data);
-    return { project, ...policy, ...revisit(root, project, policy, book) };
-  });
-  return single ? results[0] : { nextPromotions: results };
+export function wavePromotions(root, target, portfolio = false) {
+  const single = target !== undefined;
+  if (single) requireProject(root, target, "wave-plan");
+  const projects = [];
+  const products = new Map();
+  const failures = new Map();
+  const results = [];
+  let repositories = 0;
+  for (const project of projectNames(root)) {
+    if (portfolio && project === "wiki") continue;
+    const selected = !single || project === target;
+    if (selected) projects.push(project);
+    try {
+      const book = playbook(root, project);
+      const repo = projectRepository(book.data, project);
+      if (repo) repositories++;
+      if (!selected) continue;
+      const policy = nextPromotionPolicy(book.data);
+      if (repo) products.set(project, { profile: book.data, repo });
+      results.push({ project, ...policy, ...revisit(root, project, policy, book) });
+    } catch (cause) {
+      if (!selected) continue;
+      if (single) throw cause;
+      const error = "Cannot verify PROJECT.md or next_promotion_policy";
+      failures.set(project, error);
+      results.push({ project, nextPromotionPolicy: null, revisitStatus: "unavailable", error });
+    }
+  }
+  const promotion = single ? results[0] : { nextPromotions: results };
+  return { projects, products, repositories, failures, promotion };
 }
 
 export function reviewHash(root, values, names, positionals, help) {

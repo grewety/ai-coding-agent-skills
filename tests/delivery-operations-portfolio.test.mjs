@@ -526,6 +526,39 @@ fixtureTest("portfolio ranking rounds across repositories, honors priorities and
 });
 
 fixtureTest("portfolio counts both repositories' active Now briefs against the global Driver cap", async (t) => {
+  await t.test("ordinary and portfolio plans isolate broken project profiles", async child => {
+    const { vault, put, plan, invoke } = await portfolioFixture(child);
+    const healthy = await put("alpha", "healthy");
+    await put("beta", "invalid", { priority: 100 });
+    await put("beta", "busy", {}, "now");
+    const file = "projects/beta/PROJECT.md";
+    const source = await read(vault, file);
+    await write(vault, file, source.replace("---\n", "---\nnext_promotion_policy: unknown\n"));
+    await mkdir(path.join(vault, "projects/missing/briefs/next"), { recursive: true });
+    await put("missing", "unknown", { priority: 200 });
+    await mkdir(path.join(vault, "projects/malformed"));
+    await write(vault, "projects/malformed/PROJECT.md", "---\ninvalid");
+    gitIn(vault, "add", ".");
+    commitFixture(vault);
+    const ordinary = (...args) => JSON.parse(invoke("wave-plan", "--json", ...args));
+    const portfolio = plan();
+    assert.equal(portfolio.activeDrivers, 1);
+    for (const result of [portfolio, ordinary(), ordinary("--all-projects")]) {
+      assert.deepEqual(scheduled(result), [healthy]);
+      assert.equal(result.nextPromotions.find(row => row.project === "alpha").nextPromotionPolicy, "concurrent");
+      for (const project of ["beta", "missing", "malformed"]) {
+        const row = result.nextPromotions.find(item => item.project === project);
+        assert.equal(row.nextPromotionPolicy, null);
+        assert.equal(row.revisitStatus, "unavailable");
+        assert.ok(row.error.length > 0 && row.error.length < 160 && !row.error.includes(vault));
+        assert.ok(excludedBy(result, project, "project_check_failed"));
+      }
+    }
+    assert.throws(() => ordinary("--project", "beta"), /next_promotion_policy/);
+    assert.throws(() => ordinary("--project", "missing"), /PROJECT.md/);
+    assert.throws(() => ordinary("--project", "malformed"), /frontmatter/);
+    assert.throws(() => ordinary("--project", "alpha", "--all-projects"));
+  });
   const { put, plan, invoke, budget, vault } = await portfolioFixture(t);
   const profile = "projects/beta/PROJECT.md";
   await write(vault, profile, (await read(vault, profile)).replace("---\n", "---\nnext_promotion_policy: after-wave\n"));
