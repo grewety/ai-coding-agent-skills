@@ -38,12 +38,12 @@ async function releaseSource(directory, source = root) {
   const context = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1245)"));
   const handover = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1263)"));
   const stall = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1288)"));
-  assert.match(stall ?? "", /stall.*1\.37\.0.*1\.66\.0/u);
+  assert.match(stall ?? "", /stall.*1\.37\.0.*1\.68\.0/u);
   const guard = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1270)"));
   assert.match(guard ?? "", /tick\.guard.*1\.36\.1.*1\.64\.1/u);
   assert.match(handover ?? "", /--schema.*1\.36\.0.*1\.64\.0/u);
   const rotation = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1292)"));
-  assert.match(rotation ?? "", /private rotation documents.*1\.49\.0.*1\.67\.0/u);
+  assert.match(rotation ?? "", /private rotation documents.*1\.49\.0.*1\.68\.0/u);
   const promotion = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1287)"));
   assert.match(promotion ?? "", /next_promotion_policy: after-wave.*1\.48\.0.*1\.66\.0/u);
   const dual = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1262)"));
@@ -68,7 +68,7 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /\| capability-wireframes \| 1\.5\.2 \|/);
   assert.match(first, /\| openspec-next \| 0\.11\.6 \|/);
   assert.match(first, /\| release-train-supervisor \| 1\.37\.0 \| 50 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.67\.0 \| 2 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.68\.0 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.49\.0 \| 57 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.33\.0 \| 50 \|/);
   assert.match(first, /\| openspec-development \| 1\.33\.0 \| 4 \|/);

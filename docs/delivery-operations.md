@@ -208,7 +208,7 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.67.0, wiki sync
+  `wiki-delivery-sync`. The current source version of the bundle is 1.68.0, wiki sync
   is 1.49.0, and Supervisor is 1.37.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
