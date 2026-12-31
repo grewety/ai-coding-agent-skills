@@ -2,7 +2,7 @@ import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 import { wrapperContext, assertLegacy, intent, overlaps, requestHold, runTick, reap, sample, inspectDiff, observeSlots }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-tick.mjs";
@@ -21,7 +21,7 @@ import { hash } from "../skills/delivery-operations/release-train-supervisor/scr
 import { closeWave, publish, reconcileMember, tickPosition }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-integration.mjs";
 import { verifiedHost } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-runner.mjs";
-import { tickCases, migratedPilot, scripts, cli, native, wave, mkdir, initial, scratch, until, repository, tickPipeline, integrationFixture }
+import { tickCases, deadPid, migratedPilot, scripts, cli, native, wave, mkdir, initial, scratch, until, repository, tickPipeline, integrationFixture }
   from "./wave-train-runner-tick-helpers.mjs";
 
 const { test, isolated, runIsolated } = tickCases(nodeTest, import.meta.url);
@@ -81,8 +81,7 @@ isolated("crashes before and after claim, gates and review preserve spend withou
     mkdir(directory);
     writeCheckpoint(root, slot);
     if (operation !== "phase1-propose") {
-      const dead = spawnSync(process.execPath, ["-e", ""]);
-      claimLaunch(directory, { ...here, pid: dead.pid, start_token: "a".repeat(64), launch_id: slot.launch_id });
+      claimLaunch(directory, { ...here, pid: deadPid(), start_token: "a".repeat(64), launch_id: slot.launch_id });
     }
     await reap(root, slot, here, "demo");
     assert.throws(() => claimLaunch(directory, { launch_id: slot.launch_id }));

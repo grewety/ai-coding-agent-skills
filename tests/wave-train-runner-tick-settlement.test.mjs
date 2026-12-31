@@ -2,6 +2,7 @@ import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { publish, reconcileMember } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-integration.mjs";
 import { runTick } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-tick.mjs";
 import { save } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-wrapper.mjs";
 import { readCheckpoint, writeCheckpoint } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
@@ -12,8 +13,9 @@ import { tickCases, scratch, tickPipeline, integrationFixture } from "./wave-tra
 
 const { isolated, runIsolated } = tickCases(nodeTest, import.meta.url);
 
-isolated("Tick restarts after a lost conditional merge and holds for exact integrated CI", async t => {
-  const { root, grant, ctx, crash, actions, commit, member } = integrationFixture(t);
+function settlementFixture(t) {
+  const fixture = integrationFixture(t);
+  const { root, grant, ctx, crash, commit, member } = fixture;
   const state = scratch(t);
   tickPipeline(root, grant);
   const registry = path.join(state, "registry.json");
@@ -40,13 +42,30 @@ isolated("Tick restarts after a lost conditional merge and holds for exact integ
   save(path.join(state, "portfolio.json"), { schema_version: 1, registry, max_drivers: 2 });
   save(path.join(state, "driver-reservations.json"), { schema_version: 1, reservations: [] });
   const tick = () => runTick(root, pin, state);
+  function loseMergeAcknowledgement() {
+    fs.appendFileSync(path.join(root, "pipeline.json"), " ");
+    crash.add("merge");
+  }
+  return { ...fixture, wave, tick, loseMergeAcknowledgement, confirmCI() { ciHead = commit; } };
+}
+
+isolated("Tick records pipeline policy before mutation and holds after a lost conditional merge", async t => {
+  const { tick, actions, loseMergeAcknowledgement } = settlementFixture(t);
   assert.equal((await tick()).status, "observed");
-  fs.appendFileSync(path.join(root, "pipeline.json"), " ");
-  crash.add("merge");
-  assert.equal((await tick()).status, "held");
+  loseMergeAcknowledgement();
   assert.equal((await tick()).status, "held");
   assert.deepEqual(actions, ["push", "create-pr", "merge"]);
-  ciHead = commit;
+});
+
+isolated("Tick resumes a lost conditional merge and holds for exact integrated CI", async t => {
+  const { root, ctx, wave, member, slot, actions, tick, loseMergeAcknowledgement, confirmCI } = settlementFixture(t);
+  const currentWave = () => readCheckpoint(root, "wave", wave.wave_id);
+  await publish(ctx, currentWave(), member, slot);
+  loseMergeAcknowledgement();
+  await assert.rejects(reconcileMember(ctx, currentWave(), member, slot, "merge-ready"), /lost acknowledgement/);
+  assert.equal((await tick()).status, "held");
+  assert.deepEqual(actions, ["push", "create-pr", "merge"]);
+  confirmCI();
   assert.equal((await tick()).status, "settled");
   assert.deepEqual(actions, ["push", "create-pr", "merge", "archive", "brief-ship", "settlement", "wave-recap", "pitfalls", "relay"]);
   assert.equal(readCheckpoint(root, "slot", member.change_id).spend, 1);

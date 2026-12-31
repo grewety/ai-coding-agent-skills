@@ -13,7 +13,7 @@ import { adapterWorkload, containment, validCore, claimLaunch, launchDir, native
 import { processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
 import { readCheckpoint, writeCheckpoint }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
-import { tickCases, scripts, cli, native, wave, mkdir, initial, removeScratch, scratch, until }
+import { tickCases, deadPid, scripts, cli, native, wave, mkdir, initial, removeScratch, scratch, until }
   from "./wave-train-runner-tick-helpers.mjs";
 
 const { test, isolated, runIsolated } = tickCases(nodeTest, import.meta.url);
@@ -321,7 +321,7 @@ isolated("adapter containment handles parallel setsid survivors, a wrapper crash
     const directory = launchDir(root, slot);
     mkdir(directory);
     writeCheckpoint(root, slot);
-    const pid = index ? spawnSync(process.execPath, ["-e", ""]).pid : process.pid;
+    const pid = index ? deadPid() : process.pid;
     claimLaunch(directory, { ...here, pid, launch_id: slot.launch_id,
       start_token: index ? "a".repeat(64) : processIdentity(pid).start });
     const handle = { kind: "core", terminal: "t5" + index, attempt: slot.launch_id, space: "s1", server: "demo" };

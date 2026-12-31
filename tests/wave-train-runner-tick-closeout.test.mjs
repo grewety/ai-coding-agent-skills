@@ -2,7 +2,6 @@ import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { sign } from "node:crypto";
 import { acquireTick, intent, inspectDiff, reap, reconcileReservations, runTick }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-tick.mjs";
@@ -13,7 +12,7 @@ import { grantDigest } from "../skills/delivery-operations/release-train-supervi
 import { closeWave, publish, reconcileMember, reviewed, tickPosition, untrusted }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-integration.mjs";
 import { processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
-import { tickCases, head, wave, mkdir, initial, scratch, repository, integrationFixture } from "./wave-train-runner-tick-helpers.mjs";
+import { tickCases, deadPid, head, wave, mkdir, initial, scratch, repository, integrationFixture } from "./wave-train-runner-tick-helpers.mjs";
 
 const { isolated, runIsolated } = tickCases(nodeTest, import.meta.url);
 
@@ -27,8 +26,7 @@ isolated("exit receipts are consumed once and gate evidence must match the launc
     const directory = launchDir(root, slot);
     mkdir(directory);
     writeCheckpoint(root, slot);
-    const dead = spawnSync(process.execPath, ["-e", ""]);
-    const owner = { ...here, launch_id: slot.launch_id, pid: dead.pid, start_token: "c".repeat(64) };
+    const owner = { ...here, launch_id: slot.launch_id, pid: deadPid(), start_token: "c".repeat(64) };
     claimLaunch(directory, owner);
     save(path.join(directory, "containment.json"), { kind: "core", terminal: "t22q", server: "demo", space: "s1", attempt: slot.launch_id });
     const pass = { ...plan, head: forged ? "d".repeat(40) : head, change_id: "sample",
@@ -66,7 +64,7 @@ isolated("a bound never-started result permits retry without gate credit", async
   const directory = launchDir(root, slot);
   mkdir(directory);
   writeCheckpoint(root, slot);
-  const owner = { ...here, pid: spawnSync(process.execPath, ["-e", ""]).pid,
+  const owner = { ...here, pid: deadPid(),
     start_token: "c".repeat(64), launch_id: slot.launch_id };
   claimLaunch(directory, owner);
   save(path.join(directory, "result.json"), { ...owner, head, operation: "phase1-propose", wave_id: wave.wave_id,
@@ -91,7 +89,7 @@ isolated("a missing result after verified empty exit preserves a clean checkout 
   const directory = launchDir(root, slot);
   mkdir(directory);
   writeCheckpoint(root, slot);
-  const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+  const dead = deadPid();
   claimLaunch(directory, { ...machine(), pid: dead, start_token: "a".repeat(64), launch_id: slot.launch_id });
   save(path.join(directory, "containment.json"), { kind: "subreaper", pid: dead, start: "b".repeat(64) });
   save(path.join(directory, "empty.json"), { pid: dead, stopped: false, code: 0 });

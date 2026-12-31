@@ -7,7 +7,7 @@ change: wave-train-runner-tick-suite-split-and-300s-blocking-ci-01mb5nwd0nwwc9h9
 
 ## Context
 
-PR #1279 run 52966596431 measured 305.903 seconds for merge restart inside a 306.047-second settlement suite. Its Windows job took 345 seconds. Closeout took 35.626 seconds on a 97-second job. Move interrupted grants, publication validation and mixed settlement to closeout so merge restart has no sibling cases. Windows 11/12 took 299 seconds with three review workloads together.
+PR #1279 run 52969270117 measured 279.833 seconds for the four sequential settlement ticks and 302 seconds for Windows 1/12. Run the two halves concurrently in independent child processes. Each owns its repository, policy, host, registry and reservations. The first records policy, mutates the pipeline and loses the merge acknowledgement. The second publishes and reproduces the lost acknowledgement directly before checking that a retry waits for CI on the integrated commit and settles exactly once.
 
 ## Decisions
 
@@ -20,10 +20,12 @@ PR #1279 run 52966596431 measured 305.903 seconds for merge restart inside a 306
 | wave-train-runner-tick-closeout.test.mjs | Receipts, empty exits, dirty snapshots, owner checks, interrupted grants, publication validation, mixed settlement and both generated variants |
 | wave-train-runner-tick-recovery.test.mjs | Pinned enrollment, lost effects, history replay, BEHIND updates, cross-fork base fetch and closed-wave evidence |
 | wave-train-runner-tick-guards.test.mjs | Cold-root contention, unsafe guards, clock and reboot identity, turnover and release |
-| wave-train-runner-tick-settlement.test.mjs | Merge restart and exact integrated CI |
-| wave-train-runner-tick-helpers.mjs | Shared fixture factories, scratch cleanup and case harness without automatic test registration |
+| wave-train-runner-tick-settlement.test.mjs | Concurrent lost-merge and exact integrated CI cases |
+| wave-train-runner-tick-helpers.mjs | Shared fixture factories, verified absent PIDs, scratch cleanup and case harness without automatic test registration |
 
-Inventory the baseline before moving bodies. Compare names, options, skips and assertion bodies one for one, including 17 direct registrations, 39 literal isolated registrations, both generated settlement variants and the nested portfolio guard subtest. Preserve the fresh-root concurrent first-tick test and all negative security controls. Register once per file with a private case map and pass the owning module URL into the harness. Dispatch each isolated case through that file with `--tick-case`, reject unknown or duplicate names, suppress ordinary registrations in children, strip NODE_TEST_CONTEXT and propagate failures. Retain min(4, availableParallelism) per harness and existing runner caps. Keep mock restoration, unique scratch roots, positive recursive rmSync maxRetries (currently 5) and terminal cleanup errors.
+Retain the baseline assertions, options and platform guards. Splitting one settlement case into two gives 17 direct registrations, 40 literal isolated registrations, both generated settlement variants and the nested portfolio guard subtest. Preserve the fresh-root concurrent first-tick test and all negative security controls. Register once per file with a private case map and pass the owning module URL into the harness. Dispatch each isolated case through that file with `--tick-case`, reject unknown or duplicate names, suppress ordinary registrations in children, strip NODE_TEST_CONTEXT and propagate failures. Retain min(4, availableParallelism) per harness and existing runner caps. Keep mock restoration, unique scratch roots, positive recursive rmSync maxRetries (currently 5) and terminal cleanup errors.
+
+For dead-owner fixtures, use signal zero and require ESRCH. On Windows probe odd candidates starting at 2,147,483,645 and decrement by four. On POSIX verify the PID of a successfully exited child. Retry live or inaccessible candidates up to 32 attempts, then fail.
 
 Exercise suites separately and together. Compare baseline and candidate aggregate V8 line, branch and function coverage on comparable hosts without regression. In tests/test-shards.mjs include all six in standalone. Test actual wrapper membership with timings disabled and a small control suite still batched. Verify helper exclusion, serial behavior and once-only discovery on each native matrix.
 

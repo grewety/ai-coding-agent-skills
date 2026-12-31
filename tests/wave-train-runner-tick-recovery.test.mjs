@@ -14,7 +14,7 @@ import { closeWave, finishRebase, publish, reconcileEffect, reconcileMember, tic
 import { verifiedHost, wavePolicy } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-runner.mjs";
 import { enroll } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
 import { refinery } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs";
-import { tickCases, migratedPilot, head, mkdir, scratch, repository, tickPipeline, integrationFixture }
+import { tickCases, deadPid, migratedPilot, head, mkdir, scratch, repository, tickPipeline, integrationFixture }
   from "./wave-train-runner-tick-helpers.mjs";
 
 const { isolated, runIsolated } = tickCases(nodeTest, import.meta.url);
@@ -164,7 +164,7 @@ isolated("Damaged closed-wave evidence blocks work but permits overdue Core tear
   save(ledger, { schema_version: 1, reservations: [{ change_id: next.change_id, repository: next.repository,
     scope_paths: next.scope_paths, launch_id: running.launch_id, previous_launch_id: null,
     project: grant.project, wave_id: active.wave_id, grant_id: grant.grant_id }] });
-  const owner = { ...here, pid: spawnSync(process.execPath, ["-e", ""]).pid,
+  const owner = { ...here, pid: deadPid(),
     launch_id: running.launch_id, start_token: hash("exited") };
   claimLaunch(directory, owner);
   save(path.join(directory, "containment.json"), { kind: "core", terminal: "t81", server: "demo",

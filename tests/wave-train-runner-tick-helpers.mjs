@@ -88,6 +88,29 @@ export function scratch(t, beforeRemove) {
   return root;
 }
 
+// Avoid recently recycled Windows PIDs. Accept only a confirmed missing process.
+export function deadPid() {
+  for (let attempt = 0; attempt < 32; attempt++) {
+    let candidate;
+    if (process.platform === "win32") {
+      candidate = 2_147_483_645 - 4 * attempt;
+    } else {
+      const dead = childProcess.spawnSync(process.execPath, ["-e", ""]);
+      if (dead.error) throw dead.error;
+      assert.equal(dead.status, 0);
+      assert.ok(dead.pid > 0);
+      candidate = dead.pid;
+    }
+    try {
+      process.kill(candidate, 0);
+    } catch (error) {
+      if (error.code === "ESRCH") return candidate;
+      if (error.code !== "EPERM") throw error;
+    }
+  }
+  throw Error("Could not verify an unused PID");
+}
+
 export async function until(predicate) {
   const deadline = Date.now() + 30000;
   while (!predicate()) {
