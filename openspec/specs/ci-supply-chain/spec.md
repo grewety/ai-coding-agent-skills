@@ -146,7 +146,7 @@ The `Verify skills` workflow SHALL verify pushes to `main` and unfiltered `pull_
 
 ### Requirement: Preserve the required aggregate verification check
 
-The verification workflow SHALL preserve the `verify` job ID and check name, depend on classification and both validation paths, and evaluate their results even when a dependency fails or is skipped. It SHALL pass only when classification succeeds and the selected job succeeds while the other job is skipped. A classification output other than the exact string `true` or `false` SHALL fail the check.
+The workflow SHALL keep the `verify` job ID and check name, depend on classification and both validation paths, and always evaluate results including failures and skips. It SHALL pass only when classification succeeds and the selected job succeeds while the other job is skipped and any required timing evidence is valid. The two-minute aggregate job SHALL have only `actions: read`. A classification output other than the exact string `true` or `false` SHALL fail the check.
 
 #### Scenario: Verification evaluates all runner results
 
@@ -157,6 +157,7 @@ The verification workflow SHALL preserve the `verify` job ID and check name, dep
 #### Scenario: Exactly one selected path succeeds
 
 - **WHEN** classification succeeds with `true` and fast verification succeeds while native verification is skipped, or classification succeeds with `false` and native verification succeeds while fast verification is skipped
+- **AND** timing evidence is valid or inapplicable
 - **THEN** the required aggregate check succeeds
 
 #### Scenario: Results are incomplete or inconsistent
@@ -231,7 +232,7 @@ Main pushes SHALL select native verification unless verified as eligible for foc
 #### Scenario: Fast verification executes the local checks
 
 - **WHEN** an eligible pull request or main push reaches fast verification
-- **THEN** Ubuntu installs locked repository dependencies, verifies CLI version 2.4.2, runs OpenSpec 2.4.2 strict validation for all changes and specs, checks repository metadata with issue links required, runs the offline OpenSpec metadata, OpenSpec references, documentation, CI supply-chain, skills, Claude packaging, OpenSpec Delivery, change guard, OpenSpec orchestration core, low-touch review, native installation and terminal adapter suites, and builds the distribution
+- **THEN** Ubuntu installs locked repository dependencies, verifies CLI version 2.4.2, runs OpenSpec 2.4.2 strict validation for all changes and specs, checks repository metadata with issue links required, runs the offline OpenSpec metadata, OpenSpec references, documentation, docs site, OpenSpec policy context, Wave-Train watchdog, Wave-Train runner derivation, Wave-Train runner tick, CI supply-chain, skills, Claude packaging, OpenSpec Delivery, change guard, OpenSpec orchestration core, low-touch review, native installation and terminal adapter suites, and builds the distribution
 
 ### Requirement: Bounded Pages parity checking
 
@@ -374,3 +375,42 @@ Manual benchmark dispatches SHALL allow Avrea and Blacksmith only for `refs/head
 
 - **WHEN** an operator requests Avrea or Blacksmith from a topic branch, tag or another repository
 - **THEN** the hosted planner fails before producing a managed runner matrix
+
+### Requirement: Report observed Blacksmith native PR job time
+
+The workflow SHALL report elapsed time in `verify` exactly when classification succeeds, EVENT_NAME equals `pull_request`, FAST_PATH equals `false` and USE_BLACKSMITH equals `true`. The timing step SHALL use environment inputs without interpolation in its run script. Native jobs SHALL retain their action inventory and time out after 15 minutes on Blacksmith or 40 on hosted runners.
+
+#### Scenario: Routing survives unavailable limits
+
+- **WHEN** checkout or reading `scripts/limits.json` fails
+- **THEN** classification emits an empty limit without disrupting fallback routing
+- **AND** only the eligible timing route rejects a missing, malformed or out-of-range limit (integer 1 through 300)
+
+#### Scenario: Timing is inapplicable
+
+- **WHEN** a fast PR uses the owner matrix, a fork or hosted route runs, a push runs, or classification fails
+- **THEN** verification makes no jobs request and preserves ordinary aggregate result checks
+
+#### Scenario: Resolve partial and aggregate-only reruns
+
+- **WHEN** verification reads all pages of the run jobs endpoint with `filter=all&per_page=100`
+- **THEN** it deduplicates by job ID before choosing the highest run_attempt separately for each native job name
+- **AND** it retains untouched earlier jobs and rejects distinct duplicate IDs at the newest attempt for a name
+- **AND** before examining times it requires exactly the 15 unique `Verify skills (${label})` names from the fixed Blacksmith matrix, rejecting missing or extra shards and ignoring non-matrix jobs
+
+#### Scenario: Completion is delayed
+
+- **WHEN** a selected job has null completed_at
+- **THEN** verification refreshes the complete inventory up to five times at three-second intervals without falling back to an older completion
+- **AND** HTTP errors, invalid response schemas, missing or extra shards and unusable or reversed timestamps fail verification with specific diagnostics
+
+#### Scenario: Elapsed job duration reaches the ceiling
+
+- **WHEN** valid job timestamps are compared with the pinned ciBlacksmithJobMaxSeconds of 300
+- **THEN** 299 and 300 seconds produce no warning and any greater duration including 301 seconds warns without rounding down
+- **AND** verify records the duration and threshold in GITHUB_STEP_SUMMARY and preserves success for valid overruns
+
+#### Scenario: Preserve native command and permission boundaries
+
+- **WHEN** offline checks inspect ci.yml
+- **THEN** only verify declares job permissions, exactly actions: read, and verify-native retains the existing numeric shard command
