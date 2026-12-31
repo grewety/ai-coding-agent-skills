@@ -39,6 +39,7 @@ Own the portable boundaries OpenSpec does not enforce: one Driver for Git and ta
 
 - Require operator-reviewed preset pins. Older CLIs silently ignore preset links. Preset rules grant no authority. Dedicated stores isolate parallel work only. Stop on broken bindings and retain Driver-only Git and repository `tasks.md` writes. Inspect the boolean `asks` in `openspec update --dry-run --json` before unattended updates.
 - The optional upstream OpenSpec 2.4.2 router selects workflows. Router chaining and opt-in Lifecycle Actions offer agent guidance without granting Git, GitHub, ticket, spend or publication authority. Preserve ULID naming, charter-v1 review, frozen approval, Driver-only task and Git writes, and separately authorized `openspec-delivery finish`. Keep explicit next and finish invocations available.
+- Validate ordered failover through shared role helpers. Estimate free tokens and capped USD separately.
 - Keep second-opinion host validation and dual-invocation estimates aligned with the review runtime and shared ledger.
 - Bind Direct-CLI review to the verified integrated parent, exact client, packet and phase. Keep the native implementer qualification and settlement independent.
 

@@ -1,3 +1,4 @@
+import { quotaFrames } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-stream-audit.mjs";
 import { fixtureTest as test } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import * as schemas from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-schemas.mjs";
@@ -499,6 +500,18 @@ test("Claude Direct-CLI stream audit accepts builtin-only plugins and rejects no
   ]) {
     assert.throws(() => runWithPlugins(bad), /Unexpected native startup inventory/);
   }
+  const quota = [
+    { type: "system", subtype: "init", cwd, model: launch.runtime.model, session_id: session },
+    { type: "rate_limit_event", session_id: session, rate_limit_info: { status: "rejected" } },
+    { type: "result", session_id: session, is_error: true, subtype: "error" }
+  ];
+  const projected = quotaFrames(quota, launch, cwd);
+  assert.deepEqual(quotaFrames(projected.failureFrames, launch, "/review"), projected);
+  for (const conflict of [{ subtype: "SUCCESS" }, { status: "SUCCESS" }, { is_error: false },
+    { subtype: "cancelled" }, { permission_denials: ["Read"] }, { error: "auth" }, { session_id: "other" }]) {
+    assert.equal(quotaFrames([...quota.slice(0, 2), { ...quota[2], ...conflict }], launch, cwd), undefined);
+  }
+  assert.equal(quotaFrames(quota.reverse(), launch, cwd), undefined);
   const withAdvisories = [
     { type: "system", subtype: "init", session_id: session, cwd, tools: ["Read"], mcp_servers: [],
       skills: [], slash_commands: [], plugins: builtins, permissionMode: "dontAsk",

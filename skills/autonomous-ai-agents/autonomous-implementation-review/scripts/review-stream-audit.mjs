@@ -544,3 +544,72 @@ export function auditPiStream(proc, runtime, assigned, probe, files, requirePara
     (!probe || finalText === "REVIEW_PROBE_OK"), "Pi Read coverage or final stream result mismatch");
   return finalText;
 }
+
+// Retain only the facts that can authorize a transition. Never retain error prose.
+export function quotaFrames(events, { runtime, session }, cwd) {
+  const { client, model } = runtime;
+  const first = events[0], last = events.at(-1);
+  const matches = data => data?.model === model && typeof data.cwd === "string" &&
+    path.normalize(data.cwd) === path.normalize(cwd);
+  // Text may veto a transition. Only native typed fields can authorize it.
+  const conflict = /\b(?:401|403|529|unauthenticated|unauthorized|forbidden|permission_denied|authentication_error|overloaded_error|model_unavailable)\b|model.{0,80}unavailable|allowed_warning|cancel(?:ed|led)|auth(?:entication)? failed/i;
+  // Providers can add diagnostic containers. Skip only known non-diagnostic metadata.
+  const metadata = new Set(["duration_ms", "duration_api_ms", "claude_code_version", "cwd", "session_id",
+    "conversation_id", "uuid", "usage", "total_cost_usd", "model"]);
+  const conflicts = event => {
+    const pending = [event];
+    while (pending.length) {
+      const value = pending.pop();
+      if (value && typeof value === "object") {
+        for (const [key, child] of Object.entries(value)) {
+          if (!metadata.has(key)) pending.push(child);
+        }
+      } else if (conflict.test(String(value))) return true;
+    }
+    return false;
+  };
+  if (events.some(event => !event || conflicts(event) || event.isUsingOverage ||
+    event.success || event.parent_tool_use_id || event.permission_denials?.length || event.denied_actions?.length ||
+    /success/i.test(event.subtype ?? "") || /success/i.test(event.status ?? ""))) return;
+  if (client === "claude") {
+    const rate = events[1];
+    if (events.length !== 3 || first.type !== "system" || first.subtype !== "init" || !matches(first) ||
+        first.session_id !== session || last.session_id !== session ||
+        rate.type !== "rate_limit_event" || rate.session_id !== undefined && rate.session_id !== session ||
+        rate.rate_limit_info?.status !== "rejected" || rate.rate_limit_info.isUsingOverage ||
+        ["allowed", "allowed_warning"].includes(rate.rate_limit_info.overageStatus) ||
+        last.type !== "result" || last.is_error !== true || last.subtype !== undefined &&
+          (typeof last.subtype !== "string" || !/^error(?:_|$)/.test(last.subtype)) ||
+        first.claude_code_version !== undefined && first.claude_code_version !== runtime.version ||
+        first.permissionMode !== undefined && first.permissionMode !== "dontAsk" ||
+        events.some(e => e.event === "error" || e.error || e.success || e.model && e.model !== model)) return;
+    return {
+      failureEvidence: { client, source: "stream-json", eventType: "rate_limit_result", reasonCode: "quota_exhausted" },
+      failureFrames: [
+        { type: "system", subtype: "init", cwd: "/review", session_id: session, model },
+        { type: "rate_limit_event", session_id: session, rate_limit_info: { status: "rejected" } },
+        { type: "result", session_id: session, is_error: true }
+      ]
+    };
+  }
+  if (client !== "agy" || events.length !== 2 || first.event !== "init" || first.result || first.error || !matches(first.init)) return;
+  const id = first.conversation_id;
+  const result = last.event === "result";
+  const data = result ? last.result : last.error;
+  if (!data || first.init.permission_mode !== undefined && first.init.permission_mode !== "strict" ||
+      !uuid(id) || id === session || first.init.conversation_id && first.init.conversation_id !== id ||
+      (last.conversation_id ?? data?.conversation_id) !== id || data?.conversation_id && data.conversation_id !== id ||
+      (result ? !text(data.status) || /success/i.test(data.status) || last.error : last.event !== "error" || last.result) ||
+      data.success || data.response || data.error?.success || data.error?.code !== undefined && data.error.code !== 429 ||
+      /success/i.test(data.error?.status ?? "") || /success/i.test(data.status ?? "") || data.code !== undefined && data.code !== 429 ||
+      !(data.code === 429 || data.status === "RESOURCE_EXHAUSTED" ||
+        result && (data.error?.code === 429 || data.error?.status === "RESOURCE_EXHAUSTED"))) return;
+  return {
+    failureEvidence: { client, source: "agy-json", eventType: result ? "result_error" : "error_frame", reasonCode: "rate_limited" },
+    failureFrames: [
+      { event: "init", conversation_id: id, init: { model, cwd: "/review" } },
+      result ? { event: "result", result: { status: "RESOURCE_EXHAUSTED", conversation_id: id } } :
+        { event: "error", conversation_id: id, error: { code: 429 } }
+    ]
+  };
+}

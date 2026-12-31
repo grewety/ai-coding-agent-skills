@@ -3,45 +3,18 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { hashBytes as hash, privatePath, trustedHostPath } from "./agent-configuration.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
-import { directReviewSettings, validateDirectHost } from "./agent-role-adapters.mjs";
-import { reviewProofLevels } from "./low-touch-policy.mjs";
-import { opinionFamily, secondOpinionSettings } from "./agent-role-config.mjs";
+import { directReviewSettings } from "./agent-role-adapters.mjs";
+import { opinionFamily, validatedReviewHost } from "./agent-role-config.mjs";
 import { need } from "./role-config.mjs";
-import { absolute, equal, jsonBytes, separate, utf8, within, fields, text, uuid } from "./review-schemas.mjs";
+import { canonicalProtectedPath, absolute, equal, jsonBytes, separate, utf8, within, fields, text, uuid } from "./review-schemas.mjs";
 export { auditClaudeStream, auditPiStream, extractCostTelemetry, extractTokenTelemetry } from "./review-stream-audit.mjs";
 
 const noMcp = '{"mcpServers":{}}';
 
 export function directReviewHost(value) {
-  const { proofLevel, authentication, fallbackReviewer, secondOpinionReviewer, ...host } = value ?? {};
-  const config = validateDirectHost(host);
-  const { reviewer } = config;
-  const { client, model, timeoutMs, packetConcurrency } = reviewer;
-  const receiptOnly = proofLevel === "receipt-only";
-  need(proofLevel === undefined || reviewProofLevels.includes(proofLevel), "Unsupported host review proof level");
-  if (authentication !== undefined) {
-    const { mode, home } = authentication ?? {};
-    const native = mode === "native-home";
-    need((native && absolute(home) || mode === "xai-api-key" && home === undefined) &&
-      Object.keys(authentication).length === (native ? 2 : 1) &&
-      (client === "claude" && native || client === "grok" && receiptOnly ||
-        client === "agy" && native && receiptOnly),
-    "Unsupported reviewer authentication binding");
-  }
-  const second = secondOpinionSettings(value, reviewer);
-  if (second) checkReviewFamilies(reviewer, second.reviewer);
-  const fallback = fallbackReviewer;
-  if (fallback !== undefined) {
-    need(fallback && Object.getPrototypeOf(fallback) === Object.prototype &&
-      Object.keys(fallback).every((key) => ["client", "model", "reasoningEffort"].includes(key)) &&
-      client === "agy" && model === "claude-opus-5-5-medium" &&
-      fallback.client === "agy" && fallback.model === "gemini-4-carbon-medium" &&
-      receiptOnly && authentication?.mode === "native-home",
-    "Unsupported pinned reviewer fallback");
-    directReviewSettings({ ...fallback, timeoutMs, packetConcurrency });
-  }
-  return { ...config, ...reviewer, ...(proofLevel && { proofLevel }), ...(authentication && { authentication }),
-    ...(second && { secondOpinionReviewer: second }), ...(fallback && { fallbackReviewer }) };
+  const config = validatedReviewHost(value);
+  if (config.secondOpinionReviewer) checkReviewFamilies(config.reviewer, config.secondOpinionReviewer.reviewer);
+  return config;
 }
 
 const provider = {
@@ -225,7 +198,7 @@ export function installedReviewer(config, excluded) {
   return resolveInstalledExecutable(config.client, { excluded });
 }
 
-export function reviewerHelp(settings, version, proofLevel) {
+export function reviewerHelp(settings, version, proofLevel, authenticationMode) {
   const { client, reasoningEffort } = settings;
   need(client !== "hermes", unboundedHermes);
   if (client === "opencode") need(/^2\./.test(version), "OpenCode requires V2 standalone supervision and V2 tool policies");
@@ -241,6 +214,7 @@ export function reviewerHelp(settings, version, proofLevel) {
   };
   const [args, inventory] = probes[client];
   const flags = literalArgs(inventory);
+  if (authenticationMode === "api-key") flags.push("--max-budget-usd");
   if (client === "grok" && proofLevel === "receipt-only") flags.push("--prompt-file");
   const effortFlag = ["claude", "grok", "agy"].includes(client) ? "--effort" : { pi: "--thinking", kilo: "--variant" }[client];
   return { args: [...args, "--help"], flags: reasoningEffort && effortFlag ? [...flags, effortFlag] : flags };
@@ -335,18 +309,9 @@ const settingsFile = ".gemini/antigravity-cli/settings.json";
 const agyInput = (content) => JSON.stringify({ event: "user", message: { content } }) + "\n";
 const hostAuthClients = new Set(["claude", "codex", "pi"]);
 
-function canonicalProtectedPath(file) {
-  try { return realpathSync.native(file); }
-  catch (error) {
-    const parent = path.dirname(file);
-    // The export or retained output may still be absent before dispatch.
-    if (error.code !== "ENOENT" || parent === file || lstatSync(file, { throwIfNoEntry: false })) throw error;
-    return path.join(canonicalProtectedPath(parent), path.basename(file));
-  }
-}
-
 export function reviewerAuthHome(config, { env = process.env, excluded = [], scratch } = {}) {
   const { client } = config.reviewer;
+  if (config.authentication?.mode === "api-key") return {};
   const approved = config.authentication?.home;
   if (!approved && !hostAuthClients.has(client)) return {};
   const windows = process.platform === "win32";
@@ -387,7 +352,7 @@ export function packetContent(prompt, files) {
     JSON.stringify([...files].map(([name, bytes]) => ({ name, text: utf8(bytes) })));
 }
 
-export function invocation({ config, executable, session, prompt, files, cwd, promptFile,
+export function invocation({ config, reservationDigest, executable, session, prompt, files, cwd, promptFile,
   environmentRoots, environmentRootsSha256, env = process.env, excluded, maxTurns, packetVersion = 2, supplement = "" }) {
   const { reviewer, maxBudgetUsd, proofLevel, authentication: authBinding } = config;
   const adapter = directAdapter(reviewer, session, maxBudgetUsd, proofLevel, authBinding, maxTurns, packetVersion);
@@ -396,21 +361,22 @@ export function invocation({ config, executable, session, prompt, files, cwd, pr
   const scratch = path.dirname(cwd);
   const home = path.join(scratch, "home");
   const agySettingsPath = path.join(home, settingsFile);
-  const authentication = client === "agy" && nativeHome(authBinding) ? [] : authenticationInputs(reviewer);
+  const paid = authBinding?.mode === "api-key";
+  const authentication = paid ? ["ANTHROPIC_API_KEY"] : client === "agy" && nativeHome(authBinding) ? [] : authenticationInputs(reviewer);
   const authHome = environmentRoots && reviewerAuthHome(config, { env, excluded, scratch });
   const rootsSha256 = environmentRoots ? reviewerEnvironmentDigest(environmentRoots, config, authHome) : environmentRootsSha256;
   const environmentSha256 = hash(jsonBytes({ rootsSha256, authentication,
     variables: packetEnvironment(client, overrides, "<scratch>", path.posix),
-    ...(proofLevel && hostAuthClients.has(client) ? { authHome: "native-host-home" } : {}) }));
+    ...(!paid && proofLevel && hostAuthClients.has(client) ? { authHome: "native-host-home" } : {}) }));
   let environment;
   if (environmentRoots) {
     const approved = authBinding?.home;
     const credential = approved ? null : reviewerAuthVariable(reviewer);
     need(!credential || env[credential]?.trim(), `${client} requires ${credential} to avoid ambient profile fallback`);
-    const auth = approved ? {} :
+    const auth = approved || client === "claude" && (config.schemaVersion === 4 || paid) ? {} :
       Object.fromEntries(authentication.filter((name) => typeof env[name] === "string").map((name) => [name, env[name]]));
     environment = { ...environmentRoots, ...packetEnvironment(client, overrides, scratch),
-      ...authHome, ...auth };
+      ...authHome, ...auth, ...(paid && scratchProfile(home)) };
   }
   const contents = () => packetContent(prompt, files) + supplement;
   let input = "";
@@ -437,12 +403,13 @@ export function invocation({ config, executable, session, prompt, files, cwd, pr
       break;
   }
   const portablePaths = new Map([[promptFile, "<packet-prompt>"], [agySettingsPath, "<agy-settings>"]]);
-  const fingerprint = hash(jsonBytes({ argv: args.map((arg) => portablePaths.get(arg) ?? arg),
+  const fingerprint = hash(jsonBytes({ ...(paid && { reservationDigest }),
+    argv: args.map((arg) => portablePaths.get(arg) ?? arg),
     format, stdinSha256: hash(Buffer.from(input)),
     attachmentSha256: attachment === undefined ? null : hash(Buffer.from(attachment)),
     config: filesToWrite ?? null, environmentSha256 }));
   return { executable, args, env: environment, input, attachment, format, config: filesToWrite,
-    home: isolatedClients.has(client) ? home : null, fingerprint };
+    home: paid || isolatedClients.has(client) ? home : null, fingerprint };
 }
 
 export function tokenLaunchIdentity({ packet, session, fallback, secondOpinion }) {
@@ -485,7 +452,7 @@ export function collectFallbackSession(launch, sessions, priorSessions, nativeSe
 export function createRuntimeSettingsValidator({ digest, directReviewSettings, reviewerProvider, reviewerHelp, reviewBackends }) {
   return function settingsFromRuntime(runtime, proofLevel) {
     const { provider, version, executableSha256, capabilitySha256, environmentRootsSha256, supervisor, authenticationMode, ...settings } = runtime;
-    need(authenticationMode === undefined || settings.client === "agy" && authenticationMode === "native-home" && proofLevel === "receipt-only",
+    need(authenticationMode === undefined || authenticationMode === "api-key" && settings.client === "claude" || settings.client === "agy" && authenticationMode === "native-home" && proofLevel === "receipt-only",
       "Unsupported retained reviewer authentication mode");
     need(typeof version === "string" && /^\d+\.\d+\.\d+[0-9A-Za-z.+-]*$/.test(version) &&
       digest(executableSha256) && digest(environmentRootsSha256),
@@ -495,7 +462,7 @@ export function createRuntimeSettingsValidator({ digest, directReviewSettings, r
       "Invalid independently retained native supervisor identity");
     need(equal(settings, directReviewSettings(settings)), "Direct-CLI runtime settings are incomplete");
     need(provider === reviewerProvider(settings), "Direct-CLI reviewer provider differs from the effective settings");
-    need(capabilitySha256 === hash(jsonBytes(reviewerHelp(settings, version, proofLevel))), "Native CLI capability binding differs");
+    need(capabilitySha256 === hash(jsonBytes(reviewerHelp(settings, version, proofLevel, authenticationMode))), "Native CLI capability binding differs");
     return settings;
   };
 }
@@ -506,7 +473,7 @@ export function createDirectInputLoader({ readJson, validateReviewRequest, diges
     validateReviewRequest(request);
     const expect = await readJson(expectFile);
     fields(expect, ["schemaVersion", "requestSha256", "exportSha256", "configurationSha256", "model"],
-      "independent Direct-CLI expectation", ["statusSha256", "harness", "runtime", "fallbackRuntime", "secondOpinionRuntime", "staticAgyQualifications", "maxBudgetUsd", "proofLevel", "packetRetry"]);
+      "independent Direct-CLI expectation", ["statusSha256", "harness", "runtime", "fallbackRuntime", "apiKeyFailover", "secondOpinionRuntime", "staticAgyQualifications", "maxBudgetUsd", "proofLevel", "packetRetry"]);
     const { schemaVersion, requestSha256, exportSha256, configurationSha256, model,
       statusSha256, proofLevel, runtime, fallbackRuntime, packetRetry, maxBudgetUsd } = expect;
     need(schemaVersion === 2 && requestSha256 === hash(jsonBytes(request)) &&
@@ -517,19 +484,34 @@ export function createDirectInputLoader({ readJson, validateReviewRequest, diges
     need(equal(packetRetry ?? null, request.packetRetry ?? null), "Packet retry differs from independent expectation");
     need(runtime || maxBudgetUsd === undefined, "Incomplete Direct-CLI runtime expectation");
     if (runtime) {
+      need(runtime.authenticationMode !== "api-key", "Paid primary reviewer is forbidden");
       settingsFromRuntime(runtime, proofLevel);
       if (maxBudgetUsd !== undefined) usdMicros(maxBudgetUsd);
       need(runtime.model === model, "Direct-CLI runtime model differs");
     }
     const second = expect.secondOpinionRuntime;
-    need((second === undefined || runtime && second && request.implementerFamily && !fallbackRuntime &&
+    need((second === undefined || runtime && second && second.authenticationMode !== "api-key" && request.implementerFamily && !fallbackRuntime &&
       proofLevel === "receipt-only") && (!runtime || !request.implementerFamily || second) &&
       (expect.staticAgyQualifications === undefined || second), "Incomplete second opinion binding");
     if (second) checkReviewFamilies(settingsFromRuntime(runtime, proofLevel),
       settingsFromRuntime(second, proofLevel), request.implementerFamily);
-    if (fallbackRuntime) need(proofLevel === "receipt-only" && runtime &&
-      equal(pinnedFallbackRuntime(runtime, settingsFromRuntime(fallbackRuntime, proofLevel)), fallbackRuntime),
-    "Fallback runtime differs from its pinned primary");
+    if (fallbackRuntime) {
+      const free = settingsFromRuntime(fallbackRuntime, proofLevel);
+      need(proofLevel === "receipt-only" && runtime && (runtime.client === "claude" ?
+        maxBudgetUsd === undefined && free.client === "agy" && fallbackRuntime.authenticationMode === "native-home" &&
+          free.packetConcurrency === runtime.packetConcurrency && free.timeoutMs === runtime.timeoutMs :
+        equal(pinnedFallbackRuntime(runtime, free), fallbackRuntime)), "Fallback runtime differs from its pinned primary");
+    }
+    if (expect.apiKeyFailover !== undefined) {
+      const paid = expect.apiKeyFailover;
+      fields(paid, ["runtime", "maxBudgetUsd", "proofLevel"], "paid runtime");
+      const settings = settingsFromRuntime(paid.runtime, proofLevel);
+      need(runtime?.client === "claude" && !second && maxBudgetUsd === undefined &&
+        settings.client === "claude" && paid.runtime.authenticationMode === "api-key" &&
+        paid.proofLevel === proofLevel && settings.timeoutMs === runtime.timeoutMs &&
+        settings.packetConcurrency === runtime.packetConcurrency && usdMicros(paid.maxBudgetUsd) > 0 &&
+        paid.maxBudgetUsd <= 10, "Invalid paid runtime expectation");
+    }
     if (request.mode === "approach") {
       const { binding } = request.snapshot.record;
       need(model === binding.model && (!runtime || runtime.client === binding.client),
@@ -544,25 +526,36 @@ export function createDirectPacket({ verifyDirectPacket, receiptContext, Receipt
     try {
       const verifyPacket = (launch, stdout, runtime, requireUpstreamProof) =>
         verifyDirectPacket({ request, context: receiptContext(request, prepared), prepared, index, launch, stdout,
-          runtime, supplement, paired: Boolean(request.implementerFamily), maxBudgetUsd: expect.maxBudgetUsd, proofLevel: expect.proofLevel,
+          runtime, supplement, paired: Boolean(request.implementerFamily),
+          maxBudgetUsd: runtime.authenticationMode === "api-key" ? expect.apiKeyFailover.maxBudgetUsd : expect.maxBudgetUsd,
+          proofLevel: expect.proofLevel,
           reference: "direct-cli:" + request.session, ...(requireUpstreamProof && { requireUpstreamProof }),
           versioned: expect.maxBudgetUsd === undefined });
+      const { fallback, paid, ...primary } = launch;
+      let current = primary;
       let runtime = expect.runtime;
-      if (launch.fallback) {
-        const { fallback, ...primary } = launch;
-        const { process, before, after, exportBefore, exportAfter, copyBefore, copyAfter } = primary;
-        const failed = verifyPacket(primary, Buffer.alloc(0), runtime, true);
-        need(expect.fallbackRuntime && ["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(failed.failure) &&
-          process.quiescent === true && process.outcome === "exit" &&
-          Number.isSafeInteger(process.code) && process.code > 0 && process.signal === null &&
-          equal(before, after) && equal(before, fallback.before) &&
-          exportBefore && exportAfter && copyBefore && copyAfter &&
-          uuid(fallback.session) && fallback.session !== primary.session && !fallback.fallback, "Invalid pinned fallback evidence");
+      const transition = (next, paidStage) => {
+        const failed = verifyPacket(current, Buffer.alloc(0), runtime, true);
+        const allowed = ["upstream-rate-limited", "upstream-overloaded"];
+        if (runtime.client === "agy") allowed.push("upstream-model-unavailable");
+        need(allowed.includes(failed.failure) && (!paidStage || failed.failure === "upstream-rate-limited" &&
+          primary.failureEvidence && current.failureEvidence) && equal(current.after, next.before) &&
+          uuid(next.session) && next.session !== current.session, "Invalid pinned fallback evidence");
+        current = next;
+      };
+      if (fallback !== undefined) {
+        need(expect.fallbackRuntime, "Unbound free fallback");
+        transition(fallback, false);
         runtime = expect.fallbackRuntime;
-        launch = fallback;
       }
-      const result = verifyPacket(launch, stdout, runtime);
-      return expect.fallbackRuntime && !result.failure ? { ...result, reviewer: { runtime, session: launch.session } } : result;
+      if (paid !== undefined) {
+        need(expect.apiKeyFailover && Boolean(expect.fallbackRuntime) === Boolean(fallback), "Unbound paid fallback");
+        transition(paid, true);
+        runtime = expect.apiKeyFailover.runtime;
+      }
+      const result = verifyPacket(current, stdout, runtime);
+      return (expect.fallbackRuntime || expect.apiKeyFailover) && !result.failure ?
+        { ...result, reviewer: { runtime, session: current.session } } : result;
     } catch (error) {
       const failure = { failure: request.mode === "approach" ? "invalid-receipt" : "receipt-invalid",
         ...(request.mode === "candidate" ? { rejection: { packet: index + 1, packetSha256: launch.inventorySha256,
@@ -594,4 +587,11 @@ export function classifyNativeOutputError(error) {
   if (/Read coverage or final stream text mismatch/i.test(message)) return "read-coverage-or-text";
   if (/Invalid terminal native stream result/i.test(message)) return "terminal-result";
   return "stream-schema";
+}
+
+export function stageConfig(config, stage) {
+  const { client, model, reasoningEffort, authentication, maxBudgetUsd } = stage;
+  const { timeoutMs, packetConcurrency, proofLevel, schemaVersion } = config;
+  const reviewer = directReviewSettings({ client, model, reasoningEffort, timeoutMs, packetConcurrency });
+  return { ...reviewer, reviewer, proofLevel, schemaVersion, authentication, maxBudgetUsd };
 }

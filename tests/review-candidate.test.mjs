@@ -273,6 +273,38 @@ test("the Windows worktree request preserves batch names and uses the cwd bounda
 });
 
 test("offline --admit binds runtime limits and ledger, publishes privately and replays --check", async (t) => {
+  await t.test("failover credential reads reject unsafe locations, permissions and contents without disclosure", async t => {
+    const { readFailoverKey } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs");
+    const root = makePrivateTempDir("credential-check-", t);
+    const file = path.join(root, "secret-location");
+    const read = () => readFailoverKey(file, []);
+    const rejected = err => err.message === "Claude failover credential unavailable or invalid";
+    const line = "ANTHROPIC_API_KEY=synthetic-secret";
+    for (const bad of [line + "\n" + line, line + "\nOTHER=1", line + "$(echo)", line + " ", line + "\n\n",
+      "export " + line, line + "a".repeat(16384), "ANTHROPIC_API_KEY="]) {
+      await writeFile(file, bad, { mode: 0o600 });
+      await assert.rejects(read(), rejected);
+    }
+    await writeFile(file, line);
+    assert.equal(await read(), "synthetic-secret");
+    await assert.rejects(readFailoverKey(file, [root]), rejected);
+    const alias = path.join(root, "other");
+    await fsPromises.link(file, alias);
+    await assert.rejects(read(), rejected);
+    await fsPromises.unlink(alias);
+    if (process.platform !== "win32") {
+      await fsPromises.chmod(file, 0o640);
+      await assert.rejects(read(), rejected);
+      await fsPromises.chmod(file, 0o600);
+      await fsPromises.symlink(file, alias);
+      await assert.rejects(readFailoverKey(alias, []), rejected);
+      await fsPromises.unlink(alias);
+      await fsPromises.symlink(root, alias);
+      await assert.rejects(readFailoverKey(file, [alias]), rejected);
+      await assert.rejects(readFailoverKey(file, [path.join(alias, "secret-location", "missing")]), rejected);
+      await assert.rejects(readFailoverKey(path.join(alias, "secret-location"), []), rejected);
+    }
+  });
   const fixture = await directFixture(t, "ok", { standalone: true });
   const cli = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs", import.meta.url));
   const run = (command, ...args) => spawnSync(process.execPath, [cli, command, ...fixture.flags, ...fixture.hostFlags, ...args],

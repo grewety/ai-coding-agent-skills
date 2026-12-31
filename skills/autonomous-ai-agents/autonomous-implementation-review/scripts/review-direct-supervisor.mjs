@@ -8,7 +8,7 @@ import { inspectPinnedFile, parseStrictJson } from "./agent-configuration.mjs";
 import { resolveNativePython } from "./agent-discovery.mjs";
 import { need } from "./role-config.mjs";
 import { fields, jsonBytes, planningPrefix, relative, replyLimit, scanExport, sha, utf8, uuid } from "./review-schemas.mjs";
-import { auditClaudeStream, boundModel, evidenceForReport, jsonl, nonnegativeInteger, reviewAnswer } from "./review-stream-audit.mjs";
+import { quotaFrames, auditClaudeStream, boundModel, evidenceForReport, jsonl, nonnegativeInteger, reviewAnswer } from "./review-stream-audit.mjs";
 export { auditClaudeStream, boundModel, codexFinalMessage, codexThread, evidenceForReport, jsonl, nativeEvents,
   nonnegativeInteger, reviewAnswer, worktreeReviewReceipt } from "./review-stream-audit.mjs";
 
@@ -778,4 +778,12 @@ export function prepareCritiqueRunner({ buildPrompt, ...options }, { runDirectPa
     }
     return { answer, nativeSession, telemetry: costTelemetry, observation: launch.before };
   };
+}
+
+// Run before sanitizeClaude discards advisory rate_limit_event frames.
+export function quotaProof(proc, launch, cwd) {
+  if (proc.outcome !== "exit" || !proc.quiescent || proc.signal !== null || !nonnegativeInteger(proc.code) ||
+      proc.stderr.length) return;
+  try { return quotaFrames(jsonl(proc.stdout), launch, cwd); }
+  catch { return undefined; }
 }

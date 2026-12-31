@@ -193,6 +193,10 @@ reservation. Eligible verified framing or
 transport retries and unchanged Cycle-1 approach resets consume the separate
 automatic recovery allowance. Other retries retain their distinct-grant rule.
 
+### Recover a Claude failover
+
+Keep the private ledger root, including `.failover-<hash>`, `.failover-anchor-<hash>.json`, the active run marker and primary settlements together. Verify each `failoverCommitment` against the retained chain before readmission. Hold the full packet amount for uncertain charges. On interruption or mismatch, stop and reconcile with the operator. Deleting locks, regenerating admission or rotating the host cannot restore spend authority. Retain launch evidence and independent expectations for offline `--verify` after removing the credential file.
+
 ## Finish and recover
 
 After exact-candidate finish readiness, enter

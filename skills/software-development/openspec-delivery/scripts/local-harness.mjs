@@ -8,10 +8,10 @@ import { need, observed } from "./operator-records.mjs";
 import { checkHarnessExecutable, checkHarnessResult, validateHarnessBinding, verifyHarnessSeal } from "./harness-result.mjs";
 import { requireQualifiedPilot } from "./adapter-qualification.mjs";
 import { parseStrictJson, trustedHostPath } from "./agent-configuration.mjs";
-import { validateDirectHost } from "./agent-role-adapters.mjs";
+import { validatedReviewHost } from "./agent-role-config.mjs";
 
 const limit = 64 * 1024;
-function hostFile(ref, excluded) {
+export function hostFile(ref, excluded) {
   need(ref && typeof ref.file === "string" && excluded.every((root) => separate(root, ref.file)), "Host file overlaps candidate");
   const filename = scopedPath(ref.file);
   const st = lstatSync(filename);
@@ -24,7 +24,7 @@ function hostFile(ref, excluded) {
 
 export function harnessConfiguration(hostConfiguration, excluded) {
   const host = parseStrictJson(hostFile(hostConfiguration, excluded));
-  if (host?.schemaVersion !== 1) return validateDirectHost(host).localHarness ?? null;
+  if (host?.schemaVersion !== 1) return validatedReviewHost(host).localHarness ?? null;
   const binding = host.localHarness;
   if (binding !== undefined && binding !== null) validateHarnessBinding(binding);
   return binding ?? null;

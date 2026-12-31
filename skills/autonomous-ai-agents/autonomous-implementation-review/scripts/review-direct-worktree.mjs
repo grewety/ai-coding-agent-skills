@@ -476,6 +476,7 @@ export function createReviewCommands({ loadDirectInputs, loadInputs, packetConcu
     const excluded = [expectFile, admission, directory].filter(Boolean);
     const { value, configurationSha256 } = await trustedJson(hostFile, excluded);
     const config = directReviewHost(value);
+    need(!config.apiKeyFailover, "Paid failover hosts do not support probes");
     need(!config.secondOpinionReviewer, "Second opinion hosts do not support probes");
     const { client, proofLevel, maxBudgetUsd, reviewer, timeoutMs } = config;
     const runTimeoutMs = config.runTimeoutMs ?? timeoutMs;

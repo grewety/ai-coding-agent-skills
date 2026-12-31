@@ -1,15 +1,14 @@
 import { candidateRisk } from "./merge-risk.mjs";
 import { createFinishReplay, directEditReview, finishReadiness, verifyRecordOnlyClosure } from "./finish-readiness.mjs";
 import path from "node:path";
-import { lstatSync } from "node:fs";
 import { ancestor, candidate as candidateSnapshot, committedDocument, exactTree, goalSnapshot, policyContext, proveTaskCompletion, verifyArchive } from "./change-guard.mjs";
 import { skillSyncOffer } from "./operator-status.mjs";
 import { finishScratch } from "./records-maintenance.mjs";
 import { evidenceCommand } from "./evidence-cli.mjs";
-import { readBounded, sha256, verifyGateRun, verifyRepresentation, scopedPath, separate, verifyChildGatePolicy } from "./evidence-retention.mjs";
-import { verifyLocalHarness } from "./local-harness.mjs";
+import { readBounded, sha256, verifyGateRun, verifyRepresentation, separate, verifyChildGatePolicy } from "./evidence-retention.mjs";
+import { hostFile, verifyLocalHarness } from "./local-harness.mjs";
 import { verifyHarnessSeal } from "./harness-result.mjs";
-import { validateDirectHost } from "./agent-role-adapters.mjs";
+import { validatedReviewHost } from "./agent-role-config.mjs";
 import { parseStrictJson } from "./agent-configuration.mjs";
 import { protectedRemediation, verifyPrFixIntegration, verifyPrFixLineage, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
 import { finishObservationBound as bound, finishReadbackWindow as readbackWindow, finishTimestamp as time,
@@ -48,18 +47,13 @@ function retainedReview(records, handover) {
 export function verifyReviewHostHarness(policy, options) {
   if (!policy.directReviewer) return verifyLocalHarness(options);
   const { hostConfiguration: ref, excluded, harness, candidate, now } = options;
-  need(text(ref?.file) && excluded.every((root) => separate(root, ref.file)), "Host file overlaps candidate");
-  const filename = scopedPath(ref.file);
-  const stat = lstatSync(filename);
-  need(stat.isFile() && stat.nlink === 1 && (stat.mode & 0o022) === 0 &&
-    (process.getuid === undefined || [process.getuid(), 0].includes(stat.uid)), "Host file is untrusted");
-  const bytes = readBounded(filename, 64 * 1024);
-  need(sha256(bytes) === ref.sha256, "Host file SHA-256 mismatch");
-  const { proofLevel, authentication, ...host } = parseStrictJson(bytes);
+  const bytes = hostFile(ref, excluded);
+  const host = parseStrictJson(bytes);
+  const { proofLevel, authentication } = host;
   if (proofLevel === undefined && authentication === undefined) return verifyLocalHarness(options);
   need(proofLevel === undefined || proofLevel === (policy.proofLevel ?? "whole-file-read"),
     "Host proof level differs from the integrated parent");
-  const { localHarness: binding } = validateDirectHost(host);
+  const { localHarness: binding } = validatedReviewHost(host);
   if (!binding) {
     need(!harness, "Unexpected harness evidence without a host binding");
     return null;

@@ -1,5 +1,6 @@
 import { absolute, fields, need, roleConfig, roleNames, validatePin } from "./role-config.mjs";
-import { directReviewSettings, validateDirectHost } from "./agent-role-adapters.mjs";
+import { reviewProofLevels } from "./low-touch-policy.mjs";
+import { failoverSettings, directReviewSettings, validateDirectHost } from "./agent-role-adapters.mjs";
 import { inspectPinnedFile, parseStrictJson } from "./agent-configuration.mjs";
 
 function validateWorksetRoots(roots) {
@@ -52,7 +53,7 @@ export function secondOpinionSettings(host, primary) {
   const { timeoutMs, packetConcurrency } = primary;
   const reviewer = directReviewSettings({ ...settings, timeoutMs, packetConcurrency });
   const eligible = ["claude", "codex", "agy", "grok", "opencode", "kilo"];
-  need(host.fallbackReviewer === undefined && eligible.includes(primary.client) &&
+  need(host.apiKeyFailover === undefined && host.fallbackReviewer === undefined && eligible.includes(primary.client) &&
     eligible.includes(reviewer.client) && host.proofLevel === "receipt-only",
   "Second opinion requires independent receipt-only reviewers without fallback");
   need(opinionFamily(primary) !== opinionFamily(reviewer), "Second opinion requires independent model families");
@@ -72,13 +73,35 @@ export function readRoleBindings(pin, excluded = []) {
   const host = parseStrictJson(inspectPinnedFile(binding.reviewerHost, { read: true, excluded }));
   if (binding.schemaVersion === 2) {
     need([3, 4].includes(host.schemaVersion), "Direct-CLI reviewer host differs from role schema");
-    const { proofLevel, authentication, fallbackReviewer, secondOpinionReviewer, ...core } = host;
-    const { reviewer } = validateDirectHost(core);
-    secondOpinionSettings(host, reviewer);
+    const { reviewer } = validatedReviewHost(host);
     return { ...binding, reviewer };
   }
   if (![2, 4].includes(host.schemaVersion) || JSON.stringify(roleConfig(host.roleBinding)) !== JSON.stringify(binding.roles.reviewer)) {
     throw new Error("Reviewer host differs from the independently pinned role tuple");
   }
   return binding;
+}
+
+export function validatedReviewHost(value) {
+  const { proofLevel, authentication, fallbackReviewer, apiKeyFailover, secondOpinionReviewer, ...host } = value ?? {};
+  const config = validateDirectHost(host);
+  const { reviewer } = config;
+  const { client } = reviewer;
+  const receiptOnly = proofLevel === "receipt-only";
+  need(proofLevel === undefined || reviewProofLevels.includes(proofLevel), "Unsupported host review proof level");
+  if (authentication !== undefined) {
+    const { mode, home } = authentication ?? {};
+    const native = mode === "native-home";
+    need((native && absolute(home) || mode === "xai-api-key" && home === undefined) &&
+      Object.keys(authentication).length === (native ? 2 : 1) &&
+      (client === "claude" && native || client === "grok" && receiptOnly ||
+        client === "agy" && native && receiptOnly),
+    "Unsupported reviewer authentication binding");
+  }
+  const second = secondOpinionSettings(value, reviewer);
+  failoverSettings(value, reviewer);
+
+  return { ...config, ...reviewer, ...(proofLevel && { proofLevel }), ...(authentication && { authentication }),
+    ...(second && { secondOpinionReviewer: second }), ...(fallbackReviewer && { fallbackReviewer }),
+    ...(apiKeyFailover && { apiKeyFailover }) };
 }

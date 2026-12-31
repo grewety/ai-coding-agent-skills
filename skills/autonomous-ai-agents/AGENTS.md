@@ -17,7 +17,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 ## Local Contracts
 
-- The explicit pilot admission reports exact unsupported predicates before dispatch or review export exposure. Preserve legacy frozen bindings and sealed offline review replay.
+- Report exact unsupported pilot predicates before dispatch or review export exposure. Preserve frozen bindings and sealed offline replay.
 
 - Portable core work follows `references/worker-handoff.md` without Hermes or Herdr. Delivery owns integrated-parent policy, contributor-contract alignment and continuation; qualified terminal adapters (`hermes`, `claude-code`, `codex`, `grok-build`) in `references/terminal-adapters.md` and `scripts/terminal-adapters.mjs` own native worker processes, non-argv prompt transport, process supervision and same-session interaction. Core artifact checks require independently retained request/runtime bindings and protected publisher roots; they never grant worker writes or qualification. With `replacementReadiness` verified, `resolveLegacyRouteRequest` retires `code-tab-phase-roles` and operator-selected Herdr pane dispatch (`status: "retired-route"`), without fallback or `.claude/agents` edits.
 
@@ -26,10 +26,11 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 - The Windows Core implementer is explicit and single-worker. The implementer supervisor owns terminal and request custody, native Windows Job settlement, and ownership-bound removal. The passive Herdr watcher keeps its existing lifecycle classification. Preserve historical runtime inventories.
 
 - Use distinct goal-named implementation and review sessions. Review is read-only. Roles may share a qualified client and model sequentially unless policy sets `requireDistinctModels: true`.
+- Exclude paid Claude failover from probes and cross-critique. Seal quota proof and reserve USD before key access.
 - Bind optional cross-critique to independent sealed receipts and one shared ledger. Bind annotated-diff-v1 citations to packet anchors and review-local conventions to verified Git blobs.
 - `scripts/review-dispatch.mjs` gives advisory results only. Require exact inputs, qualified read-only clients and external output.
 - Candidate second opinions require opt-in, three distinct model families, paired evidence and one reservation for both launches.
-- Orca environment hints do not qualify a worker interaction route. Preserve the selected qualified Direct-CLI route and separately qualify any Orca same-session worker interaction.
+- Keep the qualified Direct-CLI route. Qualify Orca same-session worker interaction separately. Environment hints grant no qualification.
 - Never infer autonomous commit authority or a pane selection from labels, focus, or agent identity.
 - Planning-only requests end after design. Plan approval is required but grants no reservation or dispatch.
 - Explicit launch selection or an answered form precedes reservation and every pane mutation on the retained Herdr interaction surface; a timeout is not consent. The helper validates supplied evidence, not its authenticity or future liveness.

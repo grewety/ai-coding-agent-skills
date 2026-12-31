@@ -1708,3 +1708,10 @@ test("candidate guidance links the annotated rubric and local convention contrac
   for (const phrase of ["## Annotated candidate review", "annotated-diff-v1", "unanchored-defect", "V0 vertical slice",
     "specializes: autonomous-implementation-review", "invalid-review-local"]) assert.ok(reference.includes(phrase));
 });
+
+test("Claude failover guides describe qualification, exposure and recovery", async () => {
+  const guide = name => readFile(new URL("../docs/" + name + ".md", import.meta.url), "utf8");
+  assert.match(await guide("claude-reviewer"), /apiKeyFailover[\s\S]*529 then 429/);
+  assert.match(await guide("openspec-review-configuration"), /apiKeyQualification[\s\S]*estimatedFailoverUsd/);
+  assert.match(await guide("openspec-operator-runbook"), /failover-anchor-[\s\S]*failoverCommitment/);
+});

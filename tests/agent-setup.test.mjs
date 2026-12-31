@@ -303,6 +303,12 @@ test("agy implementer setup pins exact settings and requires separately held, ho
     secondOpinionReviewer: { client: "codex", model: "gpt-5" } };
   const roles = pin("paired-roles.json", { ...binding, reviewerHost: pin("paired-host.json", paired) });
   assert.equal(readRoleBindings(roles).reviewer.client, "claude");
+  const apiKeyFailover = { client: "claude", model: "claude-paid", maxBudgetUsd: 1, maxRunUsd: 2, maxChangeUsd: 3,
+    authentication: { mode: "api-key", envFile: path.join(path.dirname(file), "absent") } };
+  const hostPin = pin("failover-host.json", { schemaVersion: 4, reviewer: input.reviewer, apiKeyFailover });
+  assert.equal(readRoleBindings(pin("failover-roles.json", { ...binding, reviewerHost: hostPin })).reviewer.client, "claude");
+  const mixed = pin("mixed-opinion.json", { ...paired, apiKeyFailover });
+  assert.throws(() => readRoleBindings(pin("mixed-roles.json", { ...binding, reviewerHost: mixed })));
   const invalid = pin("bad-host.json", { ...paired, secondOpinionReviewer: { ...paired.secondOpinionReviewer, timeoutMs: 1 } });
   assert.throws(() => readRoleBindings(pin("bad-roles.json", { ...binding, reviewerHost: invalid })));
   assert.deepEqual(nativeRoleBinding(implementer, "implementer").args, ["--model", implementer.model, "--effort", "medium"]);

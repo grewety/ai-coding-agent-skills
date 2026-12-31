@@ -1,3 +1,5 @@
+import { quotaFrames } from "./review-stream-audit.mjs";
+import { stageConfig } from "./review-direct-adapters.mjs";
 import { claudeReadTurnBytes, packetBytes, packetIdentity } from "./run-implementer.mjs";
 export { packetBytes, packetIdentity };
 import path from "node:path";
@@ -61,7 +63,9 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   requireUpstreamProof = false, versioned = false, supplement = "", paired = false }) {
   fields(launch, ["schemaVersion", "packet", "session", "runtime", "inventorySha256", "invocationSha256", "backend", "timeoutMs",
     "before", "after", "exportBefore", "exportAfter", "copyBefore", "copyAfter", "process", "diagnostic"],
-  "Direct-CLI launch", ["diagnosticReason", "diagnosticDetail", "diagnosticEvidence", "canonicalCitations", "maxTurns", "planningRubric", ...(paired && runtime.client === "agy" ? ["promptSha256"] : [])]);
+  "Direct-CLI launch", ["reservationDigest", "failureFrames", "failureEvidence", "diagnosticReason", "diagnosticDetail", "diagnosticEvidence", "canonicalCitations", "maxTurns", "planningRubric", ...(paired && runtime.client === "agy" ? ["promptSha256"] : [])]);
+  need(runtime.authenticationMode === "api-key" ? digest(launch.reservationDigest) : launch.reservationDigest === undefined,
+    "Paid launch lacks a reservation binding");
   need(launch.planningRubric === undefined || request.mode === "approach" && launch.planningRubric === planningRubric,
     "Invalid planning rubric");
   need(launch.canonicalCitations === undefined || versioned && launch.canonicalCitations === true, "Invalid citation path policy");
@@ -80,7 +84,8 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   const legacyCitations = launch.canonicalCitations === undefined;
   const prompt = directPacketPrompt(request, context, prepared, index, launch.session, settings, maxBudgetUsd, proofLevel,
     legacyCitations, launch.planningRubric === undefined);
-  const { format, fingerprint, input } = invocation({ packetVersion: launch.schemaVersion, supplement, config: { reviewer: settings, maxBudgetUsd, proofLevel,
+  const { format, fingerprint, input } = invocation({ reservationDigest: launch.reservationDigest,
+    packetVersion: launch.schemaVersion, supplement, config: { reviewer: settings, maxBudgetUsd, proofLevel,
     ...(runtime.authenticationMode ? { authentication: { mode: runtime.authenticationMode } } : {}) }, session: launch.session,
     prompt, files, cwd: "packet", promptFile: "packet-prompt.txt", environmentRootsSha256: runtime.environmentRootsSha256, maxTurns: launch.maxTurns });
   if (paired && currentAgy && launch.invocationSha256 !== null) {
@@ -89,6 +94,13 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   need(digest(runtime.environmentRootsSha256) && (launch.invocationSha256 === fingerprint ||
     launch.invocationSha256 === null && launch.diagnostic !== null && launch.process.outcome === "not-started"),
   "Retained native reviewer invocation differs");
+  const quota = launch.failureEvidence !== undefined || launch.failureFrames !== undefined;
+  if (quota) {
+    const proof = quotaFrames(launch.failureFrames, launch, "/review");
+    need(versioned && runtime.authenticationMode !== "api-key" && proof && equal(proof.failureEvidence, launch.failureEvidence) &&
+      equal(proof.failureFrames, launch.failureFrames) && launch.diagnostic === "upstream-rate-limited" &&
+      launch.diagnosticEvidence === undefined, "Unverified quota evidence");
+  }
   if (launch.diagnostic !== null) {
     need(["integrity-failed", "preflight-failed", "invalid-native-output", "client-failed", "timeout",
       "canceled", "control-failed", "surviving-descendants", "supervisor-failed", "stdout-quota", "stderr-quota",
@@ -99,7 +111,7 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
         (launch.diagnostic === "invalid-native-output" && !proofLevel && typeof launch.diagnosticDetail === "string" &&
           diagnosticDetailPattern.test(launch.diagnosticDetail))) &&
       stdout.length === 0, "Invalid Direct-CLI failure evidence");
-    if (requireUpstreamProof && ["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(launch.diagnostic)) {
+    if ((quota || requireUpstreamProof) && ["upstream-rate-limited", "upstream-overloaded", "upstream-model-unavailable"].includes(launch.diagnostic)) {
       const evidence = launch.diagnosticEvidence;
       const patterns = { "upstream-rate-limited": /^upstream 429 rate limited$/i, "upstream-overloaded": /^upstream 529 overloaded$/i,
         "upstream-model-unavailable": new RegExp(`^upstream model ${runtime.model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} unavailable$`, "i") };
@@ -109,11 +121,11 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
           digest(observation.statusSha256) && digest(observation.contentSha256) &&
           (request.mode !== "candidate" || observation.head === request.snapshot.target), "Unbound failed worktree observation");
       }
-      need(evidence?.schemaVersion === 1 && evidence.kind === "upstream-diagnostic" &&
+      need((quota || evidence?.schemaVersion === 1 && evidence.kind === "upstream-diagnostic" &&
         Object.keys(evidence).length === 3 && typeof evidence.message === "string" &&
-        patterns[launch.diagnostic].test(evidence.message) &&
+        patterns[launch.diagnostic].test(evidence.message)) &&
         launch.invocationSha256 === fingerprint && launch.process.quiescent === true && launch.process.outcome === "exit" &&
-        Number.isSafeInteger(launch.process.code) && launch.process.code > 0 && launch.process.signal === null &&
+        Number.isSafeInteger(launch.process.code) && launch.process.code >= (quota ? 0 : 1) && launch.process.signal === null &&
         launch.before && launch.after && equal(launch.before, launch.after) && launch.exportBefore === true &&
         launch.exportAfter === true && launch.copyBefore === true && launch.copyAfter === true, "Unproved upstream failure");
     }
@@ -393,7 +405,7 @@ export function directReviewArtifacts({ directory, request, expect, pairedReserv
   const reviewerExecution = mixedReviewerExecution(observations);
   const record = { schemaVersion: 2, transport: "direct-cli", requestSha256: expect.requestSha256,
     exportSha256: expect.exportSha256, configurationSha256: expect.configurationSha256, ...proof, launches, schedule, captures,
-    ...(expect.secondOpinionRuntime && { pairedReservation }) };
+    ...((expect.secondOpinionRuntime || expect.apiKeyFailover || expect.runtime.client === "claude" && expect.fallbackRuntime) && { pairedReservation }) };
   const files = { "launch.json": jsonBytes(record),
     "stdout.jsonl": Buffer.concat(captures.map(jsonBytes)), "stderr.log": Buffer.concat(diagnostics.map(jsonBytes)) };
   const describe = (name, bytes) => describeFile(directory, name, bytes);
@@ -406,7 +418,7 @@ export function directReviewArtifacts({ directory, request, expect, pairedReserv
       ...(expect.secondOpinionRuntime && { schemaVersion: 2, candidate: request.snapshot.target,
         exportSha256: expect.exportSha256, requestSha256: expect.requestSha256,
         scopeSha256: pairedReservation.scopeSha256, implementerFamily: request.implementerFamily, pairs: observations.map(item => item.pair) }),
-      ...(expect.fallbackRuntime ? { reviewers: observations.map((item) => item.reviewer) } : {}) });
+      ...(expect.fallbackRuntime || expect.apiKeyFailover ? { reviewers: observations.map((item) => item.reviewer) } : {}) });
     const review = observations.map(({ receipt, coverage: packetCoverage }) => packetCoverage === "whole-file" || proofLevel === "receipt-only" ? receipt :
       { ...receipt, coverageLimitations: [...receipt.coverageLimitations, "Receipt-only packet has no independent whole-file coverage"] });
     if (citations.limitations.length) review[0] = { ...review[0],
@@ -481,9 +493,11 @@ export function checkPacketInputs(request, prepared, config, limits) {
   const { session } = request;
   const reviewers = [primary];
   if (config.secondOpinionReviewer) reviewers.push(config.secondOpinionReviewer.reviewer);
-  if (fallbackReviewer) reviewers.push({ ...primary, ...fallbackReviewer });
+  if (fallbackReviewer) reviewers.push(config.client === "claude" ?
+    stageConfig(config, fallbackReviewer).reviewer : { ...primary, ...fallbackReviewer });
   for (const [ordinal, reviewer] of reviewers.entries()) {
-    const options = ordinal && config.secondOpinionReviewer ? secondConfig(config) : { ...config, ...reviewer, reviewer };
+    const options = ordinal && fallbackReviewer && config.client === "claude" ? stageConfig(config, fallbackReviewer) :
+      ordinal && config.secondOpinionReviewer ? secondConfig(config) : { ...config, ...reviewer, reviewer };
     for (const [index] of prepared.manifest.packets.entries()) {
       const prompt = directPacketPrompt(request, context, prepared, index, session, reviewer, maxBudgetUsd, proofLevel);
       const files = packetBytes(prepared, index);

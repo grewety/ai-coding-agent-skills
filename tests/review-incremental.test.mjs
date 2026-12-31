@@ -1,14 +1,16 @@
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 import { checkPacketInputs, directPacketPrompt, admitDirectReceipt, ReceiptFramingError, verifyDirectPacket, receiptContext } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
 import { buildExport, hash, jsonBytes, validateReviewRequest } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
-import { directReviewHost, reviewerAuthHome } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
-import { checkConcurrencyQualification, ledgerIdentity, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
+import { createDirectPacket, directAdapter, directReviewHost, reviewerAuthHome } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { checkConcurrencyQualification, failoverLedger, ledgerIdentity, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { execFixtureSync, fixtureTest } from "./test-shards.mjs";
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { unlink, chmod, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { committedPostimages } from "../skills/software-development/openspec-delivery/scripts/change-guard.mjs";
 
@@ -162,6 +164,252 @@ fixtureTest("token preflight measures complete model input for inline and Read t
 });
 
 fixtureTest("standalone synthetic review prepares, claims and replays both versioned modes", async (t) => {
+  for (const route of ["direct", "via AgY", "overload then AgY quota", "free success", "missing key", "cancel after reservation"]) {
+    const viaAgy = route !== "direct" && route !== "cancel after reservation";
+    const overload = route.startsWith("overload");
+    await t.test("terminal Claude USD failover and keyless replay " + route, async t => {
+      const budget = reviewBudget({ schemaVersion: 2, mode: "tokens", maxInvocationTokens: 1000000,
+        maxRunTokens: 2000000, maxChangeTokens: 6000000 });
+      const proofLevel = "receipt-only";
+      const f = await directFixture(t, overload ? "overload" : route === "free success" ? "ok" : "quota-chain", { proofLevel, failoverBudget: budget });
+      Object.assign(f.env, { ANTHROPIC_API_KEY: "ambient", ANTHROPIC_AUTH_TOKEN: "ambient", ANTHROPIC_BASE_URL: "invalid" });
+      const read = async name => JSON.parse(await readFile(f.file(name + ".json")));
+      const save = (name, data) => writeFile(f.file(name + ".json"), jsonBytes(data), { mode: 0o600 });
+      const envFile = f.file("private-credential");
+      const calls = [];
+      const hooks = ["open", "lstat", "stat", "realpath", "readFile"].map(method => {
+        const original = fsPromises[method];
+        return t.mock.method(fsPromises, method, (file, ...args) => {
+          if (file === envFile) calls.push(method);
+          return original(file, ...args);
+        });
+      });
+      syncBuiltinESMExports();
+      t.after(() => {
+        for (const hook of hooks) hook.mock.restore();
+        syncBuiltinESMExports();
+      });
+      const host = await read("host");
+      delete host.maxBudgetUsd;
+      host.schemaVersion = 4;
+      host.apiKeyFailover = { client: "claude", model: "claude-paid", maxBudgetUsd: 1, maxRunUsd: 1, maxChangeUsd: 2,
+        authentication: { mode: "api-key", envFile } };
+      let agy;
+      if (viaAgy) {
+        agy = await directFixture(t, "quota-chain", { client: "agy", authMode: "native-home", proofLevel });
+        f.env.PATH = agy.file("bin") + path.delimiter + f.env.PATH;
+        host.fallbackReviewer = { client: "agy", model: "gemini-example",
+          authentication: { mode: "native-home", home: agy.file("approved-login") } };
+      }
+      const configurationSha256 = f.expect.configurationSha256 = hash(jsonBytes(host));
+      await save("host", host);
+      await save("expect", f.expect);
+      for (const flags of [["--probe-check"], ["--probe", "--expect", f.file("expect.json"), ...f.admissionFlags, ...f.evidenceFlags]]) {
+        assert.match((await run(f, ...flags, ...f.hostFlags)).error, /do not support probes/);
+      }
+      const prep = await fallbackPrepare(f);
+      const qualification = (runtime, reference) => ({ schemaVersion: 1, kind: "native-reviewer-qualification",
+        reference, accountReference: reference + "-account", verified: true, configurationSha256,
+        runtimeSha256: hash(jsonBytes(runtime)), proofLevel });
+      const admission = await read("admission");
+      admission.schemaVersion = 2;
+      admission.configurationSha256 = configurationSha256;
+      admission.budget = budget;
+      admission.phaseGrant.ledgerIdentity = await ledgerIdentity(admission.ledger, []);
+      admission.apiKeyQualification = { ...qualification(prep.apiKeyFailover.runtime, "paid"),
+        maxBudgetUsd: 1, authenticationMode: "api-key" };
+      if (viaAgy) {
+        const { authentication, ...settings } = host.fallbackReviewer;
+        const command = directAdapter(settings, f.request.session, undefined, proofLevel, authentication);
+        admission.fallbackQualification = { ...qualification(prep.fallbackRuntime, "free"), commandDenial: {
+          reference: "denial", settingsSha256: hash(jsonBytes(Object.values(command.config)[0])), outcome: "denied", commandStarted: false } };
+      }
+      admission.tokenQualification = { schemaVersion: 1, kind: "bounded-review-tokens", verified: true,
+        reference: "token", enforcementReference: "limit", configurationSha256,
+        runtimes: [prep.runtime, prep.fallbackRuntime].filter(Boolean).map(runtime => ({
+          runtimeSha256: hash(jsonBytes(runtime)), maxInputTokens: 400000, maxOutputTokens: 100,
+          maxRequests: 2, overheadTokens: 100, tokensPerByte: 1 })) };
+      await save("template", admission);
+      await unlink(f.file("admission.json"));
+      const admit = () => run(f, "--admit", ...f.flags, ...f.hostFlags, ...f.admissionFlags, "--template", f.file("template.json"));
+      if (route === "via AgY") {
+        await save("template", { ...admission, apiKeyQualification: { ...admission.apiKeyQualification,
+          accountReference: admission.fallbackQualification.accountReference } });
+        assert.match((await admit()).error, /paid qualification/);
+        await save("template", { ...admission, nativeQualification: { ...qualification(prep.runtime, "primary"),
+          accountReference: admission.apiKeyQualification.accountReference } });
+        assert.match((await admit()).error, /paid qualification/);
+        for (const [ledger, reason] of [[host.fallbackReviewer.authentication.home, /authentication home overlaps/],
+          [agy.file("bin"), /ledger overlaps/], [f.file("bin"), /ledger overlaps/]]) {
+          await save("template", { ...admission, ledger, phaseGrant: { ...admission.phaseGrant,
+            ledgerIdentity: await ledgerIdentity(ledger, []) } });
+          assert.match((await admit()).error, reason);
+        }
+        await save("template", admission);
+      }
+      const admitted = await admit();
+      assert.equal(admitted.error, undefined, JSON.stringify(admitted));
+      const checked = await run(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags);
+      assert.equal(checked.error, undefined, JSON.stringify(checked));
+      await save("host", { ...host, apiKeyFailover: { ...host.apiKeyFailover,
+        authentication: { mode: "api-key", envFile: f.file("other") } } });
+      assert.match((await run(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags)).error, /pin differs/);
+      await save("host", host);
+      assert.deepEqual(calls, []);
+      if (route !== "missing key") await writeFile(envFile, "ANTHROPIC_API_KEY=synthetic-only\n", { mode: 0o600 });
+      if (route === "cancel after reservation") {
+        const { runDirectWithFallback, observeDirectRuntime } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs");
+        const { request, expect } = f;
+        const { session } = request;
+        const prepared = await buildExport(request);
+        const context = receiptContext(request, prepared);
+        const config = directReviewHost(host);
+        const root = admission.ledger;
+        const excluded = [f.workspace, f.output];
+        const change = request.worker.identity.change;
+        await mkdir(path.join(root, ".direct-review-" + hash(jsonBytes(change))), { mode: 0o700 });
+        const ledger = await failoverLedger({ root, excluded, identityPin: await ledgerIdentity(root, []),
+          scope: { change, attempt: request.worker.identity.attempt, requestSha256: expect.requestSha256, configurationSha256 } },
+        host.apiKeyFailover, null);
+        const controller = new AbortController();
+        const reserve = async (...args) => {
+          const head = await ledger.reserve(...args);
+          controller.abort();
+          return head;
+        };
+        const prompt = directPacketPrompt(request, context, prepared, 0, session, config.reviewer, undefined, proofLevel);
+        const previous = process.env;
+        try {
+          process.env = f.env;
+          const observed = await observeDirectRuntime(config, excluded);
+          const { launch } = await runDirectWithFallback({ ...observed, config, request, expect, prepared, session,
+            excluded, index: 0, prompt, exportDirectory: f.file("export"), begin: () => config.timeoutMs,
+            signal: controller.signal, failover: { reserve }, paidObserved: { ...observed, runtime: prep.apiKeyFailover.runtime },
+            checkHostPin: async () => assert.equal(hash(await readFile(f.file("host.json"))), configurationSha256),
+          }, context, { remaining: () => config.timeoutMs });
+          assert.equal(controller.signal.aborted, true);
+          assert.equal(launch.paid, undefined);
+          assert.deepEqual(calls, []);
+          const head = await ledger.verify();
+          assert.equal(head.sequence, 1);
+          assert.equal(head.committedSpendMicros, 1000000);
+        } finally { process.env = previous; }
+        return;
+      }
+      const launched = await run(f, "--mode", "candidate", ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
+      if (route === "missing key") {
+        const [packet] = (await read("output/launch")).launches;
+        assert.equal(packet.paid.process.outcome, "not-started");
+        assert.equal(packet.paid.diagnostic, "preflight-failed");
+        const anchor = await read("ledger/.failover-anchor-" + hash(jsonBytes("review-fixture")));
+        assert.equal(anchor.committedSpendMicros, 1000000);
+        const marker = f.file("ledger/.direct-review-" + hash(jsonBytes("review-fixture")));
+        await mkdir(marker, { mode: 0o700 });
+        await unlink(f.file("admission.json"));
+        calls.length = 0;
+        assert.match((await admit()).error, /settlement is unverified/);
+        await fsPromises.rmdir(marker);
+        const folder = f.file("ledger/review-fixture");
+        const settlement = (await readdir(folder)).find(file => file.startsWith("settlement-"));
+        await fsPromises.rename(path.join(folder, settlement), f.file("detached-settlement"));
+        assert.match((await admit()).error, /settlement is unverified/);
+        assert.deepEqual(calls, []);
+        return;
+      }
+      if (route === "free success") {
+        assert.equal(launched.phase, "complete", JSON.stringify(launched));
+        assert.deepEqual(calls, []);
+        const [packet] = (await read("output/launch")).launches;
+        assert.equal(packet.fallback, undefined);
+        assert.equal(packet.paid, undefined);
+        assert.ok(!(await readdir(admission.ledger)).some(name => name.startsWith(".failover-")));
+        return;
+      }
+      if (overload) {
+        assert.deepEqual(calls, []);
+        const [packet] = (await read("output/launch")).launches;
+        assert.equal(packet.diagnostic, "upstream-overloaded");
+        assert.equal(packet.fallback.failureEvidence.reasonCode, "rate_limited");
+        assert.equal(packet.paid, undefined);
+        return;
+      }
+      assert.equal(launched.phase, "complete", JSON.stringify(launched));
+      assert.equal(calls.filter(method => method === "open").length, 1);
+      await unlink(envFile);
+      calls.length = 0;
+      f.expect.statusSha256 = launched.statusSha256;
+      await save("expect", f.expect);
+      const replay = await fallbackRun(f, "--verify", ...f.flags, ...f.evidenceFlags);
+      assert.equal(replay.phase, "complete", JSON.stringify(replay));
+      assert.deepEqual(calls, []);
+      for (const change of [{ model: "different" }, { authenticationMode: "native-home" }, { version: "2.1.331" }]) {
+        const paid = f.expect.apiKeyFailover;
+        await save("expect", { ...f.expect, apiKeyFailover: { ...paid, runtime: { ...paid.runtime, ...change } } });
+        const invalid = await fallbackRun(f, "--verify", ...f.flags, ...f.evidenceFlags);
+        assert.ok(invalid.error);
+      }
+      await save("expect", f.expect);
+      const record = await read("output/launch");
+      const [packet] = record.launches;
+      assert.equal(packet.paid.runtime.authenticationMode, "api-key");
+      const prepared = await buildExport(f.request);
+      const capture = await readFile(f.file("output/raw/1.jsonl"));
+      const directPacket = createDirectPacket({ verifyDirectPacket, receiptContext, ReceiptFramingError });
+      const replayPacket = launch => directPacket(f.request, f.expect, prepared, 0, launch, capture);
+      assert.equal(replayPacket(packet).failure, undefined);
+      const forgeries = [
+        p => delete p.failureEvidence,
+        p => delete p.failureFrames,
+        p => { p.failureEvidence.reasonCode = "rate_limited"; },
+        p => { p.failureFrames[0].model = "forged"; },
+        p => delete p.paid.reservationDigest,
+        p => { p.paid.reservationDigest = "0".repeat(64); },
+      ];
+      if (viaAgy) forgeries.push(
+        p => { [p.paid, p.fallback] = [p.fallback, p.paid]; },
+        p => { p.fallback.failureEvidence = p.failureEvidence; },
+        p => { p.fallback.failureFrames = p.failureFrames; },
+        p => delete p.fallback);
+      for (const forge of forgeries) {
+        const forged = structuredClone(packet);
+        forge(forged);
+        assert.equal(replayPacket(forged).failure, "receipt-invalid", String(forge));
+      }
+      const { paid: paidLaunch, ...freeAttempts } = packet;
+      const folder = "ledger/.failover-" + hash(jsonBytes("review-fixture"));
+      const reservation = await read(folder + "/000000001");
+      assert.equal(reservation.freeAttemptsSha256, hash(jsonBytes(freeAttempts)));
+      assert.equal((await read(folder + "/000000002")).previous, paidLaunch.reservationDigest);
+      assert.equal(packet.failureEvidence.reasonCode, "quota_exhausted");
+      assert.equal(packet.fallback?.failureEvidence.eventType, viaAgy ? "error_frame" : undefined);
+      const files = await readdir(f.file("ledger/review-fixture"));
+      const settled = await read("ledger/review-fixture/" + files.find(name => name.startsWith("settlement-")).slice(0, -5));
+      assert.equal(settled.failoverCommitment.committedSpendMicros, 125000);
+      assert.equal(settled.failoverCommitment.sequence, 2);
+      assert.equal(settled.telemetry.length, viaAgy ? 2 : 1);
+      assert.equal(settled.launches[0].paid, undefined);
+      const { inspectReviewPolicy } = await import("../skills/software-development/openspec-delivery/scripts/policy-context.mjs");
+      const records = f.file("records");
+      await mkdir(records, { mode: 0o700 });
+      const { parent } = f.request.policy;
+      f.git("update-ref", "refs/remotes/origin/main", parent);
+      const change = "review-fixture";
+      const phase = "execution";
+      const snapshot = { schemaVersion: 1, change, phase, parent, target: parent, plan: f.request.snapshot.plan,
+        head: f.request.snapshot.target, hostSha256: configurationSha256, ledgerRoot: admission.ledger,
+        ledgerIdentity: await ledgerIdentity(f.file("ledger/review-fixture"), []), budget,
+        usage: { changeTokens: { settled: settled.chargedTokens, held: 0 } } };
+      await save("records/review-spend", snapshot);
+      const original = process.cwd();
+      try {
+        process.chdir(f.workspace);
+        const policy = inspectReviewPolicy({ change, phase, spendSha256: hash(jsonBytes(snapshot)) },
+          () => ({ records, hostConfig: f.file("host.json") }));
+        assert.equal(policy.remaining.changeTokens, budget.maxChangeTokens - settled.chargedTokens);
+      } finally { process.chdir(original); }
+      assert.doesNotMatch(JSON.stringify([settled, record, f.expect]), /private-credential|synthetic-only/);
+    });
+  }
   for (const mode of ["tokens", "unlimited"]) {
     const f = await standaloneFixture(t);
     const prepared = await prepareStandalone(f, f.request);

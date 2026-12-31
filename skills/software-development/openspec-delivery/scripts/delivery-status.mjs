@@ -1,12 +1,11 @@
 // Deterministic read-only status from verified producer observations.
 import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
-import { secondOpinionSettings } from "./agent-role-config.mjs";
+import { validatedReviewHost } from "./agent-role-config.mjs";
 import path from "node:path";
 import { gitEnvironment } from "./git-environment.mjs";
 import { readBounded, separate, sha256 } from "./evidence-retention.mjs";
-import { directReviewSettings, validateDirectHost } from "./agent-role-adapters.mjs";
-import { reviewBudget, reviewProofLevels, reviewTokenReservation } from "./low-touch-policy.mjs";
+import { reviewBudget, reviewTokenReservation } from "./low-touch-policy.mjs";
 
 const sha = (value) => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -217,36 +216,18 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
     const maxPackets = options?.maxPackets, maxUsd = options?.maxUsd;
     need(manifest.schemaVersion === 1 && Array.isArray(manifest.packets) && manifest.packets.length > 0 &&
       manifest.packets.every((packet) => Array.isArray(packet.paths) && packet.paths.length > 0 && packet.paths.every(relative)), 'Invalid review packet inventory');
-    const { proofLevel, authentication, fallbackReviewer, secondOpinionReviewer, ...baseHost } = host ?? {};
-    const config = validateDirectHost(baseHost);
-    secondOpinionSettings(host, config.reviewer);
-    need(proofLevel === undefined || reviewProofLevels.includes(proofLevel), 'Unsupported host review proof level');
-    if (authentication !== undefined) {
-      need(authentication !== null && typeof authentication === 'object' && Object.getPrototypeOf(authentication) === Object.prototype,
-        'Unsupported reviewer authentication binding');
-      const { mode, home } = authentication;
-      need((mode === 'native-home' && typeof home === 'string' && path.isAbsolute(home) && Object.keys(authentication).length === 2 ||
-        mode === 'xai-api-key' && home === undefined && Object.keys(authentication).length === 1) &&
-      (config.reviewer.client === 'claude' && mode === 'native-home' || config.reviewer.client === 'grok' && proofLevel === 'receipt-only' ||
-        config.reviewer.client === 'agy' && mode === 'native-home' && proofLevel === 'receipt-only'),
-      'Unsupported reviewer authentication binding');
-    }
-
-    if (fallbackReviewer !== undefined) {
-      need(fallbackReviewer && Object.getPrototypeOf(fallbackReviewer) === Object.prototype &&
-        Object.keys(fallbackReviewer).every((key) => ['client', 'model', 'reasoningEffort'].includes(key)) &&
-        config.reviewer.client === 'agy' && config.reviewer.model === 'claude-opus-5-5-medium' &&
-        fallbackReviewer.client === 'agy' && fallbackReviewer.model === 'gemini-4-carbon-medium' &&
-        proofLevel === 'receipt-only' && authentication?.mode === 'native-home', 'Unsupported pinned reviewer fallback');
-      directReviewSettings({ ...fallbackReviewer, timeoutMs: config.reviewer.timeoutMs, packetConcurrency: config.reviewer.packetConcurrency });
-    }
+    const config = validatedReviewHost(host);
+    const { fallbackReviewer, secondOpinionReviewer, apiKeyFailover } = config;
     const packetCount = manifest.packets.length, invocations = packetCount * (fallbackReviewer || secondOpinionReviewer ? 2 : 1);
     if (options?.budget !== undefined) {
       const budget = reviewBudget(options.budget);
       need(config.schemaVersion === 4 && maxUsd === undefined && maxPackets === undefined,
         "Review estimate differs from the versioned host bound");
       const reservedTokens = reviewTokenReservation(budget, invocations, packetCount);
-      return { packetCount, invocations, budget, ...(reservedTokens === undefined ? {} : { reservedTokens }), estimateOnly: true };
+      const exposure = apiKeyFailover && Math.min(packetCount * Math.round(apiKeyFailover.maxBudgetUsd * 1e6),
+        Math.round(apiKeyFailover.maxRunUsd * 1e6), Math.round(apiKeyFailover.maxChangeUsd * 1e6));
+      return { packetCount, invocations: invocations + (apiKeyFailover ? packetCount : 0),
+        ...(apiKeyFailover && { estimatedFailoverUsd: exposure / 1e6 }), budget, ...(reservedTokens === undefined ? {} : { reservedTokens }), estimateOnly: true };
     }
     need(config.schemaVersion === 3 && Number.isSafeInteger(maxPackets) && maxPackets > 0 &&
       Number.isFinite(maxUsd) && maxUsd > 0, "Missing review cost bounds");
