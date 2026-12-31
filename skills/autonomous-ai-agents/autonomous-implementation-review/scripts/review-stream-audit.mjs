@@ -553,13 +553,20 @@ export function quotaFrames(events, { runtime, session }, cwd) {
     path.normalize(data.cwd) === path.normalize(cwd);
   // Text may veto a transition. Only native typed fields can authorize it.
   const conflict = /\b(?:401|403|529|unauthenticated|unauthorized|forbidden|permission_denied|authentication_error|overloaded_error|model_unavailable)\b|model.{0,80}unavailable|allowed_warning|cancel(?:ed|led)|auth(?:entication)? failed/i;
-  const diagnosticKeys = ["error", "status", "subtype", "message", "result", "code", "type", "reason"];
-  const conflicts = value => {
-    if (Array.isArray(value)) return value.some(conflicts);
-    if (value && typeof value === "object") {
-      return diagnosticKeys.some(key => Object.hasOwn(value, key) && conflicts(value[key]));
+  // Providers can add diagnostic containers. Skip only known non-diagnostic metadata.
+  const metadata = new Set(["duration_ms", "duration_api_ms", "claude_code_version", "cwd", "session_id",
+    "conversation_id", "uuid", "usage", "total_cost_usd", "model"]);
+  const conflicts = event => {
+    const pending = [event];
+    while (pending.length) {
+      const value = pending.pop();
+      if (value && typeof value === "object") {
+        for (const [key, child] of Object.entries(value)) {
+          if (!metadata.has(key)) pending.push(child);
+        }
+      } else if (conflict.test(String(value))) return true;
     }
-    return conflict.test(String(value));
+    return false;
   };
   if (events.some(event => !event || conflicts(event) || event.isUsingOverage ||
     event.success || event.parent_tool_use_id || event.permission_denials?.length || event.denied_actions?.length ||

@@ -47,7 +47,7 @@ function retainedReview(records, handover) {
 export function verifyReviewHostHarness(policy, options) {
   if (!policy.directReviewer) return verifyLocalHarness(options);
   const { hostConfiguration: ref, excluded, harness, candidate, now } = options;
-  const bytes = hostFile(ref, excluded, true);
+  const bytes = hostFile(ref, excluded);
   const host = parseStrictJson(bytes);
   const { proofLevel, authentication } = host;
   if (proofLevel === undefined && authentication === undefined) return verifyLocalHarness(options);

@@ -392,6 +392,12 @@ async function directLaunch({ checkHostPin, fallbackObserved, paidObserved, fail
   }
 }
 
+export function reviewStageExecutables(directory, { secondObserved, fallbackObserved, paidObserved }) {
+  const files = [secondObserved, fallbackObserved, paidObserved].filter(Boolean).map(stage => stage.executable);
+  need(!directory || files.every(file => separate(directory, file)), "Direct-CLI output overlaps protected host or review paths");
+  return files;
+}
+
 async function directCommand(command, mode, options) {
   const { request: requestFile, expect: expectFile, export: exportDirectory, output: directory, project: projectOption,
     admission, template, "host-config": hostOverride, "operator-key": operatorKey, "budget-extension": extension } = options;
@@ -471,7 +477,7 @@ async function directCommand(command, mode, options) {
     if (expect.runtime) need(equal(expect.secondOpinionRuntime, secondObserved.runtime),
       "Installed second opinion runtime differs");
   }
-  const stageExecutables = [secondObserved, fallbackObserved, paidObserved].filter(Boolean).map(stage => stage.executable);
+  const stageExecutables = reviewStageExecutables(directory, { secondObserved, fallbackObserved, paidObserved });
   launchRoots.push(...stageExecutables);
   if (expect.runtime) need(equal(expect.runtime, runtime), "Installed Direct-CLI runtime differs from independent expectation");
   const runtimeReadback = { runtime,
@@ -523,7 +529,7 @@ async function directCommand(command, mode, options) {
   need(expect.runtime && expect.statusSha256 === undefined && spend, "Missing runtime expectation or durable review reservation");
   const retainedInputs = [hostFile, exportDirectory, requestFile, expectFile, admission];
   need(evidenceRoots.includes(directory) &&
-    [...repositoryRoots, ...retainedInputs, executable, python, ...stageExecutables]
+    [...repositoryRoots, ...retainedInputs, executable, python]
       .every((root) => separate(directory, root)), "Direct-CLI output overlaps protected host or review paths");
   await protectedParent(directory);
   await newAttemptPath(directory);

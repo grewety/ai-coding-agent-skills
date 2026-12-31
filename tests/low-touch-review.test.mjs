@@ -1306,6 +1306,16 @@ test("paid USD reservations serialize and detect loss of a complete pair", async
   const marker = path.join(root, ".direct-review-" + hash(jsonBytes(scope.change)));
   await mkdir(marker, { mode: 0o700 });
   const ledger = await failoverLedger(spend, caps, null);
+  await t.test("interrupted first reservation cannot bootstrap an empty ledger", async t => {
+    const root = makePrivateTempDir("usd-interrupted-", t);
+    const interrupted = { ...spend, root, identityPin: await ledgerIdentity(root, []) };
+    await mkdir(path.join(root, path.basename(marker)), { mode: 0o700 });
+    const first = await failoverLedger(interrupted, caps, null);
+    await first.reserve(1, digest);
+    await rm(path.join(root, ".failover-anchor-" + hash(jsonBytes(scope.change)) + ".json"));
+    assert.deepEqual(await readdir(path.join(root, ".failover-" + hash(jsonBytes(scope.change)))), ["000000001.json"]);
+    await assert.rejects(failoverLedger(interrupted, caps, null), /Unverified USD failover history/);
+  });
   const results = await Promise.allSettled([ledger.reserve(1, digest), ledger.reserve(2, digest)]);
   assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
   await ledger.settle(1, { state: "absent" });

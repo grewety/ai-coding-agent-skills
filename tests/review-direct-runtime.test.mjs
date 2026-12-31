@@ -1264,6 +1264,17 @@ test("Claude OAuth keeps paired whole-file reads with conflicting ambient creden
     assert.throws(() => directReviewHost({ ...host, schemaVersion: 3, maxBudgetUsd: 1 }));
   });
 
+  await t.test("stage executables cannot overlap the output directory", async () => {
+    const { reviewStageExecutables } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs");
+    const directory = path.resolve("evidence");
+    for (const stage of ["fallbackObserved", "paidObserved"]) {
+      const executable = path.join(directory, "bin", stage);
+      const observed = { [stage]: { executable } };
+      assert.throws(() => reviewStageExecutables(directory, observed), /output overlaps/);
+      assert.deepEqual(reviewStageExecutables(path.resolve("other"), observed), [executable]);
+    }
+  });
+
   await t.test("quota proof binds native identities and excludes conflicting frames", () => {
     const session = "01234567-89ab-4cde-8012-3456789abcde";
     const conversation_id = "11234567-89ab-4cde-8012-3456789abcde";
@@ -1280,6 +1291,12 @@ test("Claude OAuth keeps paired whole-file reads with conflicting ambient creden
     const version = "2.1.529";
     assert.ok(proof("claude", [{ ...init, claude_code_version: version }, rate,
       { ...last, duration_api_ms: 401, duration_ms: 403 }], "", version));
+    for (const diagnostic of [
+      { errors: ["API Error: 401 authentication_error"] },
+      { errors: ["API Error: 529 overloaded_error"] },
+      { api_error_status: 401 },
+      { provider: { causes: [{ message: "403 forbidden" }] } },
+    ]) assert.equal(proof("claude", [init, rate, { ...last, ...diagnostic }]), undefined);
     for (const overageStatus of ["allowed", "allowed_warning"]) {
       assert.equal(proof("claude", [init, { ...rate, rate_limit_info: { status: "rejected",
         isUsingOverage: false, overageStatus } }, last]), undefined);
@@ -1294,6 +1311,9 @@ test("Claude OAuth keeps paired whole-file reads with conflicting ambient creden
     const first = { event: "init", conversation_id, init: { model, cwd } };
     const error = { event: "error", conversation_id, error: { code: 429 } };
     assert.equal(proof("agy", [first, error]).failureEvidence.eventType, "error_frame");
+    assert.equal(proof("agy", [first, { ...error, error: {
+      code: 429, details: [{ reason: "permission_denied" }],
+    } }]), undefined);
     assert.equal(proof("agy", [first, { event: "result", result: { conversation_id, status: "RESOURCE_EXHAUSTED" } }])
       .failureEvidence.eventType, "result_error");
     for (const invalid of [{ ...first, init: { cwd, model: "other" } }, { ...first, init: { cwd: "other", model } },

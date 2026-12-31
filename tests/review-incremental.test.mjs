@@ -5,7 +5,7 @@ import { checkPacketInputs, directPacketPrompt, admitDirectReceipt, ReceiptFrami
 import { buildExport, hash, jsonBytes, validateReviewRequest } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
 import { createDirectPacket, directAdapter, directReviewHost, reviewerAuthHome } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
-import { checkConcurrencyQualification, ledgerIdentity, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
+import { checkConcurrencyQualification, failoverLedger, ledgerIdentity, reviewSpendScope } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
 import { reviewFixtureCommand } from "./review-command-fixture.mjs";
 import { execFixtureSync, fixtureTest } from "./test-shards.mjs";
@@ -164,8 +164,8 @@ fixtureTest("token preflight measures complete model input for inline and Read t
 });
 
 fixtureTest("standalone synthetic review prepares, claims and replays both versioned modes", async (t) => {
-  for (const route of ["direct", "via AgY", "overload then AgY quota", "free success", "missing key"]) {
-    const viaAgy = route !== "direct";
+  for (const route of ["direct", "via AgY", "overload then AgY quota", "free success", "missing key", "cancel after reservation"]) {
+    const viaAgy = route !== "direct" && route !== "cancel after reservation";
     const overload = route.startsWith("overload");
     await t.test("terminal Claude USD failover and keyless replay " + route, async t => {
       const budget = reviewBudget({ schemaVersion: 2, mode: "tokens", maxInvocationTokens: 1000000,
@@ -257,6 +257,45 @@ fixtureTest("standalone synthetic review prepares, claims and replays both versi
       await save("host", host);
       assert.deepEqual(calls, []);
       if (route !== "missing key") await writeFile(envFile, "ANTHROPIC_API_KEY=synthetic-only\n", { mode: 0o600 });
+      if (route === "cancel after reservation") {
+        const { runDirectWithFallback, observeDirectRuntime } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-runtime.mjs");
+        const { request, expect } = f;
+        const { session } = request;
+        const prepared = await buildExport(request);
+        const context = receiptContext(request, prepared);
+        const config = directReviewHost(host);
+        const root = admission.ledger;
+        const excluded = [f.workspace, f.output];
+        const change = request.worker.identity.change;
+        await mkdir(path.join(root, ".direct-review-" + hash(jsonBytes(change))), { mode: 0o700 });
+        const ledger = await failoverLedger({ root, excluded, identityPin: await ledgerIdentity(root, []),
+          scope: { change, attempt: request.worker.identity.attempt, requestSha256: expect.requestSha256, configurationSha256 } },
+        host.apiKeyFailover, null);
+        const controller = new AbortController();
+        const reserve = async (...args) => {
+          const head = await ledger.reserve(...args);
+          controller.abort();
+          return head;
+        };
+        const prompt = directPacketPrompt(request, context, prepared, 0, session, config.reviewer, undefined, proofLevel);
+        const previous = process.env;
+        try {
+          process.env = f.env;
+          const observed = await observeDirectRuntime(config, excluded);
+          const { launch } = await runDirectWithFallback({ ...observed, config, request, expect, prepared, session,
+            excluded, index: 0, prompt, exportDirectory: f.file("export"), begin: () => config.timeoutMs,
+            signal: controller.signal, failover: { reserve }, paidObserved: { ...observed, runtime: prep.apiKeyFailover.runtime },
+            checkHostPin: async () => assert.equal(hash(await readFile(f.file("host.json"))), configurationSha256),
+          }, context, { remaining: () => config.timeoutMs });
+          assert.equal(controller.signal.aborted, true);
+          assert.equal(launch.paid, undefined);
+          assert.deepEqual(calls, []);
+          const head = await ledger.verify();
+          assert.equal(head.sequence, 1);
+          assert.equal(head.committedSpendMicros, 1000000);
+        } finally { process.env = previous; }
+        return;
+      }
       const launched = await run(f, "--mode", "candidate", ...f.flags, ...f.hostFlags, ...f.admissionFlags, ...f.evidenceFlags);
       if (route === "missing key") {
         const [packet] = (await read("output/launch")).launches;
