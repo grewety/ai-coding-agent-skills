@@ -257,7 +257,7 @@ test("regular integrated Windows Core runs require the matching handover as well
 });
 
 test("Herdr local decisions expose only qualified bounded metadata after durable publication", async t => {
-  const { createSlotHold, inspectDecisionCard, alertPendingDecisions } =
+  const { createSlotHold, inspectDecisionCard, decisionGateCli, alertPendingDecisions } =
     await import("../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs");
   const recordsRoot = await mkdtemp(path.join(os.tmpdir(), "local-card-"));
   t.after(() => rm(recordsRoot, { recursive: true, force: true, maxRetries: 5 }));
@@ -273,4 +273,11 @@ test("Herdr local decisions expose only qualified bounded metadata after durable
     assert.equal(inspectDecisionCard(context).status, "pending");
   }
   assert.equal(alertPendingDecisions(context, alert), 1);
+  const { gateType, dangerTag, summary, options } = card;
+  const input = { gateType, dangerTag, summary, options, scope: "slot", changeId: "second" };
+  const result = await decisionGateCli(["create", "--project", "test", "--records-root", recordsRoot,
+    "--card", JSON.stringify(input)], { localAlert: { ...alert, deliver: () => false } });
+  assert.equal(result.card.localAlertError, "local-alert-failed");
+  assert.notEqual(result.card.cardId, card.cardId);
+  assert.equal(inspectDecisionCard(context, result.card.cardId).status, "pending");
 });

@@ -296,18 +296,23 @@ export function createDecisionCard(context, input, holdId) {
     return card;
   });
   if (Object.hasOwn(context, "localAlert") && created.status === "pending") {
-    alertPendingDecisions(context, context.localAlert, created.cardId);
+    return { ...created, ...reconcileAttention(context, context.localAlert, created.cardId) };
   }
   return created;
 }
 
 // Local attention is independent of the authenticated reply channel. Hold the
 // ledger guard across the bounded synchronous callback so resolution cannot race it.
-export function alertPendingDecisions(context, route, cardId) {
+export function alertPendingDecisions(context, route, cardId, clearOnly = false) {
   const { file, name, project, now } = frame(context);
   return withPrivateRecordUpdate(file, () => {
     const { cards } = readLedger(file, name, project, now());
-    const pending = cards.filter(card => card.status === "pending");
+    const pending = cards.filter(card => card.status === "pending" && card.gateType !== "finish");
+    if (!pending.length && cardId === undefined && route?.adapter === "orca") {
+      try { need(orcaAttention(route, false), "local-alert-clear-failed"); }
+      catch { need(false, "local-alert-clear-failed"); }
+    }
+    if (clearOnly) return 0;
     const targets = cardId === undefined ? pending : [pendingCard(cards, cardId)];
     let delivered = 0;
     for (const card of targets) {
@@ -420,17 +425,21 @@ export function verifyDecisionReply(context, { cardId, code, channelBinding, res
   });
 }
 
+export function reconcileAttention(context, route, cardId, clearOnly = false) {
+  try {
+    alertPendingDecisions(context, route, cardId, clearOnly);
+    return {};
+  } catch (error) {
+    const code = error?.decisionGateCode;
+    return { localAlertError: ["local-alert-clear-failed", "card-expired"].includes(code) ?
+      code : "local-alert-failed" };
+  }
+}
+
 function settle(context, apply) {
   const card = update(context, apply);
-  if (context.localAlert?.adapter === "orca" && card.gateType !== "finish") {
-    const { file, name, project, now } = frame(context);
-    withPrivateRecordUpdate(file, () => {
-      if (!readLedger(file, name, project, now()).cards.some(item => item.status === "pending")) {
-        need(orcaAttention(context.localAlert, false), "local-alert-clear-failed");
-      }
-    });
-  }
-  return card;
+  if (context.localAlert?.adapter !== "orca") return card;
+  return { ...card, ...reconcileAttention(context, context.localAlert, undefined, true) };
 }
 
 export function cancelDecisionCard(context, cardId, bindings = {}) {

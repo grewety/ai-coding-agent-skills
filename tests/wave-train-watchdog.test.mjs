@@ -207,15 +207,16 @@ function interactive(t, adapter = "herdr") {
   };
   const check = () => ["free"];
   const sample = async request => ({ ...request, observed_at: now, evidence_verified: true,
-    trigger_authorized: true, supervisor, analyzer: { pane: "t2", contained: true, violations: 0, complete: true, ...proof },
+    trigger_authorized: true, supervisor, analyzer: { pane: "t2", contained: true, violations: 0, complete: true, ...proof, ...analysis },
     successor: { pane: "t3", exclusive: true, ...proof } });
+  const analysis = {};
   const proof = { agent: "agy", visible: true, activeTurn: true, owned: true, placement: "work",
     outliveParent: true, firstMessage: true, workspaceVerified: true };
-  const poll = async (verify = check) => {
+  const poll = async (verify = check, localAlertError) => {
     const { guardSupervisor } = await import("../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs");
-    return guardSupervisor(row, "wave-1", guard, verify, sample, () => now);
+    return guardSupervisor(row, "wave-1", guard, verify, sample, () => now, localAlertError);
   };
-  return { row, events, poll, supervisor, guard, proof, advance(ms = 360000) { now += ms; } };
+  return { row, events, poll, supervisor, guard, proof, analysis, advance(ms = 360000) { now += ms; } };
 }
 
 for (const adapter of ["herdr", "orca"]) {
@@ -329,4 +330,30 @@ test("recovery holds on contradictory ownership, escaped containment or unproven
   f.supervisor.caller = true;
   await assert.rejects(f.poll());
   assert.deepEqual(f.events, []);
+});
+
+test("a long sampling gap restarts observation before a two-patrol diagnosis", async t => {
+  const f = interactive(t);
+  await f.poll();
+  f.advance(420001);
+  assert.equal(await f.poll(), "observed");
+  assert.deepEqual(f.events, []);
+  f.advance();
+  f.analysis.complete = false;
+  assert.equal(await f.poll(), "held");
+  assert.deepEqual(f.events, ["analyzer"]);
+  f.advance(1000);
+  Object.assign(f.analysis, { complete: true, activeTurn: false });
+  assert.equal(await f.poll(), "recovered");
+  assert.deepEqual(f.events, ["analyzer", "successor", "acquire", "enable", "retire"]);
+});
+
+test("a new alert failure resets confirmation without indefinitely blocking verified peers", async t => {
+  const f = interactive(t);
+  await f.poll();
+  f.advance();
+  assert.equal(await f.poll(undefined, "local-alert-failed"), "observed");
+  assert.deepEqual(f.events, []);
+  f.advance();
+  assert.equal(await f.poll(undefined, "local-alert-failed"), "recovered");
 });

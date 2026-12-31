@@ -11,7 +11,7 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { alertPendingDecisions, assertTickAllowed, assertDecisionAllowsWave, waveProjectKey } from "./decision-gate-bridge.mjs";
+import { reconcileAttention, assertTickAllowed, assertDecisionAllowsWave, waveProjectKey } from "./decision-gate-bridge.mjs";
 import { requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, readBytes, parseRecordJson, readPrivateJson,
   verifyPrivateDirectory, publishBytes, sameNode } from "./record-io.mjs";
@@ -225,9 +225,9 @@ function guardState(file, now) {
     (sample === null || (exact(sample, "binding first nonce") && sha(sample.binding) &&
       instant(sample.first) && sample.first <= state.last && uuidPattern.test(sample.nonce))) &&
     (attempt === null || (sample && reservations.length && exact(attempt, "analyzer id stage successor") && uuidPattern.test(attempt.id) &&
-      ["reserved", "analyzing", "starting", "acquiring", "enabling", "retiring"].includes(attempt.stage) &&
+      ["reserved", "analyzing", "analyzer-started", "starting", "acquiring", "enabling", "retiring"].includes(attempt.stage) &&
       (attempt.stage === "reserved" ? attempt.analyzer === null : opaque(attempt.analyzer)) &&
-      (["reserved", "analyzing", "starting"].includes(attempt.stage) ? attempt.successor === null :
+      (["reserved", "analyzing", "analyzer-started", "starting"].includes(attempt.stage) ? attempt.successor === null :
         opaque(attempt.successor) && attempt.successor !== attempt.analyzer))),
   "Unverified stall history");
   return state;
@@ -258,7 +258,7 @@ function recoveryMembers(row, ctx) {
   return eligible;
 }
 
-async function interactivePatrol(file, row, ctx) {
+async function interactivePatrol(file, row, ctx, result) {
   const { stallGuard, adapter, localAlert } = ctx.host;
   need(ctx.current && stallGuard?.adapter === adapter, "Unbound interactive recovery");
   const lease = await acquireTick(row.root);
@@ -270,18 +270,26 @@ async function interactivePatrol(file, row, ctx) {
         JSON.stringify(item) === JSON.stringify(row)), "Enrollment changed");
       return recoveryMembers(row, ctx);
     };
-    need(!localAlert || localAlert.adapter === adapter, "Wrong alert route");
-    alertPendingDecisions({ recordsRoot: row.root, project: row.project }, localAlert);
-    return await guardSupervisor(row, ctx.current.wave_id, stallGuard, verify, request => observe(ctx, request));
+    const route = localAlert?.adapter === adapter ? localAlert : undefined;
+    Object.assign(result, reconcileAttention({ recordsRoot: row.root, project: row.project }, route));
+    return await guardSupervisor(row, ctx.current.wave_id, stallGuard, verify,
+      request => observe(ctx, request), Date.now, result.localAlertError);
   } finally { await lease.release(); }
 }
 
-// Called with an authenticated host and frozen membership proof. A failed
-// launch remains reserved until the host proves the entire attempt absent.
-export async function guardSupervisor(row, wave, route, verify, observeLive, clock = Date.now) {
-  const { root, project, host_sha256, grant_sha256 } = row;
-  need(privateRecordsRoot(root) === root && ["herdr", "orca"].includes(route.adapter), "Unknown recovery route");
+function invalidateSample(root) {
+  return withGuardState(root, Date.now, false, (state, save) => {
+    if (state.sample && !state.attempt) {
+      state.sample = null;
+      save();
+    }
+  });
+}
+
+function withGuardState(root, clock, create, action) {
+  need(privateRecordsRoot(root) === root, "Unsafe stall root");
   const dir = path.join(root, "stall-guard");
+  if (!create && !exists(dir)) return;
   if (!exists(dir)) mkdirSync(dir, { mode: 0o700 });
   const directory = verifyPrivateDirectory(dir);
   need(process.platform === "win32" || (directory.mode & 0o7777n) === 0o700n, "Unsafe stall directory");
@@ -293,6 +301,16 @@ export async function guardSupervisor(row, wave, route, verify, observeLive, clo
       state.last = clock();
       put(file, state, true);
     };
+    return action(state, save, dir);
+  });
+}
+
+// Called with an authenticated host and frozen membership proof. A failed
+// launch remains reserved until the host proves the entire attempt absent.
+export async function guardSupervisor(row, wave, route, verify, observeLive, clock = Date.now, localAlertError) {
+  const { root, project, host_sha256, grant_sha256 } = row;
+  need(privateRecordsRoot(root) === root && ["herdr", "orca"].includes(route.adapter), "Unknown recovery route");
+  return withGuardState(root, clock, true, async (state, save, dir) => {
     const reset = () => {
       if (!state.attempt) {
         state.sample = null;
@@ -342,12 +360,15 @@ export async function guardSupervisor(row, wave, route, verify, observeLive, clo
           state.attempt = null;
           return reset();
         }
-        need(state.sample.binding === binding && state.attempt.stage === "analyzing", "Reconcile interrupted recovery");
+        need(state.sample.binding === binding && ["analyzing", "analyzer-started"].includes(state.attempt.stage),
+          "Reconcile interrupted recovery");
       } else {
         const previous = state.sample;
         need(!previous || (previous.nonce !== reply.nonce && now > state.last), "Repeated observation");
-        const observation = hash(JSON.stringify([binding, owner.status]));
-        const first = previous?.binding === observation ? previous.first : now;
+        // An alert failure invalidates earlier evidence. Stable delivery outages
+        // still permit independent confirmation for the same eligible peers.
+        const observation = hash(JSON.stringify([binding, owner.status, localAlertError]));
+        const first = previous?.binding === observation && now - state.last <= 420000 ? previous.first : now;
         state.sample = { binding: observation, first, nonce: reply.nonce };
         save();
         if (now - first < 360000) return "observed";
@@ -384,17 +405,25 @@ export async function guardSupervisor(row, wave, route, verify, observeLive, clo
         const live = await request(stage);
         const { analyzer, successor: next } = live.reply;
         const prior = live.owner;
-        const startup = (pane, expected) => pane?.pane === expected && pane.visible === true &&
-          pane.owned === true && pane.agent === "agy" && pane.activeTurn === true && validPane(pane, owner.placement);
-        need(binding === live.binding && startup(analyzer, attempt.analyzer) &&
-          analyzer.contained === true && analyzer.violations === 0 && analyzer.complete === true,
+        const owned = (pane, expected) => pane?.pane === expected && pane.visible === true &&
+          pane.owned === true && pane.agent === "agy" && validPane(pane, owner.placement);
+        need(binding === live.binding && owned(analyzer, attempt.analyzer) &&
+          analyzer.contained === true && analyzer.violations === 0,
         "Unverified diagnostic result");
+        if (attempt.stage === "analyzing") {
+          need(analyzer.activeTurn === true, "Unverified diagnostic startup");
+          attempt.stage = "analyzer-started";
+          save();
+        }
+        if (stage === "replace" && analyzer.complete === false) return false;
+        need(analyzer.complete === true, "Unverified diagnostic completion");
         need(prior.exited === true && prior.treeEmpty === true && ["released", "fenced"].includes(prior.custody) &&
           prior.gitVerified === true && prior.githubVerified === true, "Unverified predecessor exit or reconciliation");
-        if (successor) need(startup(next, attempt.successor) && (!exclusive || next.exclusive === true),
+        if (successor) need(owned(next, attempt.successor) && next.activeTurn === true && (!exclusive || next.exclusive === true),
           "Unverified successor");
+        return true;
       };
-      await inspect("replace");
+      if (!await inspect("replace")) return "held";
       attempt.stage = "starting";
       save();
       check();
@@ -437,6 +466,7 @@ export async function patrol(file, runtime = {}) {
   const results = [];
   for (const row of rows) {
     let status = "held";
+    const attention = {};
     try {
       const now = Date.now();
       const selected = runtime.global_config_root ?? process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT;
@@ -446,8 +476,8 @@ export async function patrol(file, runtime = {}) {
       "Recovery hold");
       const ctx = await bind(row, false, true);
       if (ctx.host.stallGuard !== undefined) {
-        status = await interactivePatrol(file, row, ctx);
-        results.push({ project: row.project, status });
+        status = await interactivePatrol(file, row, ctx, attention);
+        results.push({ project: row.project, status, ...attention });
         continue;
       }
       const events = await observations(ctx.host, runtime.transport, ctx);
@@ -463,14 +493,21 @@ export async function patrol(file, runtime = {}) {
       const data = await (runtime.execute ?? execute)(process.execPath, args, { cwd: row.root, env, timeout: process.platform === "win32" ? 290000 : 110000 });
       const result = parseRecordJson(Buffer.from(data));
       if (["idle", "observed", "busy", "exhausted", "settled"].includes(result.status)) status = result.status;
-    } catch { /* No fallback launch, ticket replay or silent registry edits. */ }
-    results.push({ project: row.project, status });
+      if (["local-alert-failed", "local-alert-clear-failed", "card-expired"].includes(result.localAlertError)) {
+        attention.localAlertError = result.localAlertError;
+      }
+    } catch {
+      try { await invalidateSample(row.root); }
+      catch { /* Unsafe or busy history remains held. */ }
+    }
+    results.push({ project: row.project, status, ...attention });
   }
   return summary(results);
 }
 
 function summary(rows) {
-  return rows.map(({ project, status }) => ({
+  return rows.map(({ project, status, localAlertError }) => ({
+    ...(localAlertError && { localAlertError }),
     project: /(?:^sk-|token|password|secret|credential|[a-f0-9]{32})/i.test(project) ?
       "project-" + hash(project).slice(0, 12) : project, status,
   }));

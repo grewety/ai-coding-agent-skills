@@ -67,4 +67,4 @@ workspace open. Neither default cleanup nor a stale handle extends qualification
 
 For [stall recovery](wave-train.md#interactive-stall-recovery), verify the owned visible AgY pane and workspace again for diagnosis and for the independent successor. Require full predecessor exit, exclusive custody and fresh live reconciliation. Qualify containment and alerts separately on the actual client.
 
-Supply a qualified `localAlert` adapter orca with worktree ID, fresh current() observation of the dedicated Supervisor workspace and bounded synchronous run(argv) returning status zero on success. Recheck before clearing attention after the last pending card. Never use a Driver tab.
+Supply a qualified `localAlert` adapter orca with worktree ID, fresh current() observation of the dedicated Supervisor workspace and bounded synchronous run(argv) returning status zero on success. Recheck before clearing attention after the last alertable card. Patrol and tick retry the idempotent clear when none remain. Never use a Driver tab.

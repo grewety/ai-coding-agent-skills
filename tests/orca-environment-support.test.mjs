@@ -233,3 +233,31 @@ test("Orca local attention requires fresh dedicated Supervisor ownership", async
   assert.throws(() => orcaAttention(route, false));
   assert.deepEqual(calls, [["worktree", "set", "--worktree", "current", "--unread"]]);
 });
+
+test("Orca clears only after the last alertable card and retries a failed clear", async t => {
+  const { createSlotHold, cancelDecisionCard, inspectDecisionCard, alertPendingDecisions, verifyDecisionReply } =
+    await import("../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs");
+  const recordsRoot = await mkdtemp(path.join(await realpath(os.tmpdir()), "orca-card-"));
+  t.after(() => rm(recordsRoot, { recursive: true, force: true, maxRetries: 5 }));
+  const calls = [];
+  let status = 0;
+  const localAlert = { adapter: "orca", qualified: true, worktree: "demo",
+    current: () => ({ worktree: "demo", dedicated: true, role: "supervisor", verified: true }),
+    run: argv => { calls.push(argv.at(-1)); return { status }; } };
+  const ctx = { recordsRoot, project: "demo", localAlert };
+  const first = createSlotHold(ctx, "first", "a".repeat(64));
+  const second = createSlotHold(ctx, "second", "b".repeat(64));
+  cancelDecisionCard(ctx, first.cardId);
+  assert.deepEqual(calls, ["--unread", "--unread"]);
+  assert.equal(cancelDecisionCard(ctx, second.cardId).status, "cancelled");
+  assert.equal(calls.at(-1), "--read");
+  const third = createSlotHold(ctx, "third", "c".repeat(64));
+  status = 1;
+  const result = verifyDecisionReply(ctx, { cardId: third.cardId, code: "A2" });
+  assert.equal(result.localAlertError, "local-alert-clear-failed");
+  assert.equal(result.status, "resolved");
+  assert.equal(inspectDecisionCard(ctx, third.cardId).status, "resolved");
+  status = 0;
+  assert.equal(alertPendingDecisions(ctx, localAlert), 0);
+  assert.deepEqual(calls.slice(-3), ["--unread", "--read", "--read"]);
+});

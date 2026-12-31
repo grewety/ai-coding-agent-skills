@@ -86,7 +86,7 @@ store custody or authorize archive.
 
 ## Operator attention
 
-Persist each numbered scope-drift, cap-exhaustion, security-disposition or governance-stop card before alerting. Pass the selected localAlert route to the bridge and pinned interactive host. Retry by exact ID with alertPendingDecisions. Repeated notifications must be idempotent by card ID. Missing local qualification or delivery keeps the gate pending. Acknowledging a notification grants no authority.
+Persist each numbered scope-drift, cap-exhaustion, security-disposition or governance-stop card before alerting. Pass the selected localAlert route to the bridge and pinned interactive host. Check localAlertError separately on the returned card, tick or patrol result. Retry delivery by exact ID with alertPendingDecisions. Never replay a committed decision to retry an alert. Repeated notifications must be idempotent by card ID. Missing local qualification or delivery keeps the gate pending. Acknowledging a notification grants no authority.
 
 On qualified Orca orchestration use `orca orchestration worker-start --from <supervisor_handle>`
 for coordinator-owned Drivers. Never substitute human-owned `orca terminal create`

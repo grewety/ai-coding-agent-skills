@@ -432,13 +432,7 @@ isolated("Patrol reconciles one eligible tick", async t => {
   assert.equal(host.moves.length, 2);
 });
 
-isolated("interactive patrol isolates only eligible frozen peers", async t => {
-  const { root, tick, host, once, calls } = await migratedPilot(t);
-  host.members.push(repository(root, "first"), repository(root, "second"));
-  await tick();
-  const context = { recordsRoot: root, project: "demo" };
-  createSlotHold(context, "first", "a".repeat(64));
-  assert.equal(await once(), "held");
+function interactiveHost(host) {
   const observe = host.observe;
   host.stallGuard = { adapter: "herdr" };
   host.localAlert = { adapter: "herdr", qualified: true, deliver: () => ({ delivered: true }) };
@@ -447,12 +441,59 @@ isolated("interactive patrol isolates only eligible frozen peers", async t => {
       pane: "t1", placement: "work", boot: "b", pid: 3, start: "start", progress: "p", status: "idle",
       driverActive: false, waitsVerified: true, monitorUntil: 0, resumed: false, terminationFailed: false } };
   };
+}
+
+isolated("alert failures preserve pending holds and eligible peers in tick and patrol", async t => {
+  for (const mode of ["missing", "failed", "expired"]) {
+    const { root, tick, host, registry } = await migratedPilot(t);
+    host.members.push(repository(root, "first"), repository(root, "second"));
+    await tick();
+    interactiveHost(host);
+    const context = { recordsRoot: root, project: "demo" };
+    const now = Date.now();
+    const card = createDecisionCard({ ...context, clock: () => now - 2000 }, {
+      scope: "slot", changeId: "first", gateType: "governance-stop",
+      dangerTag: "Door: two-way · Blast radius: one frozen slot", summary: "Check custody",
+      options: [{ code: "A1", label: "Stop", recommended: true, outcome: "halt" },
+        { code: "A2", label: "Continue", recommended: false, outcome: "proceed" }],
+      ...(mode === "expired" && { expiresAt: new Date(now - 1000).toISOString() }),
+    });
+    if (mode === "missing") delete host.localAlert;
+    if (mode === "failed") host.localAlert.deliver = () => { throw Error("offline"); };
+    const localAlertError = mode === "expired" ? "card-expired" : "local-alert-failed";
+    assert.deepEqual(await patrol(registry), [{ project: "demo", status: "observed", localAlertError }]);
+    assert.equal(host.challenges.at(-1).members_sha256, hash(JSON.stringify(["second"])));
+    host.moves.length = 0;
+    const result = await tick();
+    assert.equal(result.localAlertError, localAlertError);
+    assert.equal(result.slots.length, 2);
+    assert.deepEqual(host.moves, ["second"]);
+    assert.equal(inspectDecisionCard(context, card.cardId).status, "pending");
+  }
+});
+
+isolated("interactive patrol isolates only eligible frozen peers", async t => {
+  const { root, tick, host, once, calls } = await migratedPilot(t);
+  host.members.push(repository(root, "first"), repository(root, "second"));
+  await tick();
+  const context = { recordsRoot: root, project: "demo" };
+  createSlotHold(context, "first", "a".repeat(64));
+  assert.equal(await once(), "held");
+  interactiveHost(host);
   assert.equal(await once(), "observed");
   assert.equal(host.challenges.at(-1).members_sha256, hash(JSON.stringify(["second"])));
+  const history = path.join(root, "stall-guard", "guard.json");
+  const state = record(history);
+  state.sample.first -= 361000;
+  state.last -= 361000;
+  save(history, state, true);
   const pause = path.join(root, "wave-train.pause");
   fs.writeFileSync(pause, "");
   assert.equal(await once(), "held");
+  assert.equal(record(history).sample, null);
   fs.unlinkSync(pause);
+  assert.equal(await once(), "observed");
+  assert.equal(host.challenges.at(-1).stage, "observe");
   const foreign = createSlotHold(context, "foreign", "b".repeat(64));
   assert.equal(await once(), "held");
   verifyDecisionReply(context, { cardId: foreign.cardId, code: "A2" });

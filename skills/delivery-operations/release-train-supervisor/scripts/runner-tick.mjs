@@ -7,7 +7,7 @@ import { boundedTurn, execute, processIdentity, scrub, checkDiff } from "./agent
 import { candidate as approvedCandidate, inspectRoot, id, count, oid, scopes, inSlotScope, lockObservation, resolveBrief, gitObservation, readCheckpoint,
   requestHold, reconcileCard, writeCheckpoint, validateWave, validateSlot, requireEvidence as check } from "./runner-custody.mjs";
 import { inspectMember } from "./runner-derivation.mjs";
-import { alertPendingDecisions, assertDecisionAllowsWave, assertTickAllowed } from "./decision-gate-bridge.mjs";
+import { reconcileAttention, assertDecisionAllowsWave, assertTickAllowed } from "./decision-gate-bridge.mjs";
 import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
@@ -860,12 +860,11 @@ export async function runTick(root, pin, state, selected) {
     const host = await boundedTurn(AbortSignal.timeout(windows ? 30000 : 5000),
       () => enrolledHost(root, pin, state, selected));
     check(host.grant === grantDigest(grant));
-    try { return await act({ root, grant, host, lease, state, pin, signal, selected }); }
-    finally {
-      if (host.stallGuard || host.localAlert) {
-        alertPendingDecisions({ recordsRoot: root, project: grant.project }, host.localAlert);
-      }
-    }
+    let result;
+    try { result = await act({ root, grant, host, lease, state, pin, signal, selected }); }
+    catch { result = { status: "held" }; }
+    if (!host.stallGuard && !host.localAlert) return result;
+    return { ...result, ...reconcileAttention({ recordsRoot: root, project: grant.project }, host.localAlert) };
   } catch {
     return { status: "held" };
   } finally { await lease.release(); }
