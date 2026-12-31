@@ -301,6 +301,13 @@ export function createDecisionCard(context, input, holdId) {
   return created;
 }
 
+function deliverLocalAlert(route, card) {
+  try {
+    need(route?.adapter === "herdr" ? herdrAttention(route, card) :
+      route?.adapter === "orca" && orcaAttention(route, true), "local-alert-failed");
+  } catch { need(false, "local-alert-failed"); }
+}
+
 // Local attention is independent of the authenticated reply channel. Hold the
 // ledger guard across the bounded synchronous callback so resolution cannot race it.
 export function alertPendingDecisions(context, route, cardId, clearOnly = false) {
@@ -315,16 +322,20 @@ export function alertPendingDecisions(context, route, cardId, clearOnly = false)
     if (clearOnly) return 0;
     const targets = cardId === undefined ? pending : [pendingCard(cards, cardId)];
     let delivered = 0;
+    let firstError;
     for (const card of targets) {
       if (card.gateType === "finish") continue;
-      requireRemoteBindings(card);
-      verifyTime(card, now());
       try {
-        need(route?.adapter === "herdr" ? herdrAttention(route, card) :
-          route?.adapter === "orca" && orcaAttention(route, true), "local-alert-failed");
-      } catch { need(false, "local-alert-failed"); }
-      delivered++;
+        requireRemoteBindings(card);
+        verifyTime(card, now());
+        deliverLocalAlert(route, card);
+        delivered++;
+      } catch (error) {
+        if (cardId !== undefined) throw error;
+        firstError ??= error;
+      }
     }
+    if (firstError) throw firstError;
     return delivered;
   });
 }
