@@ -2,7 +2,7 @@
 
 ### Requirement: Duration-weighted test-file partitioning with hotspot separation
 
-The CLI SHALL place whole files on the lightest eligible shard, estimating unknown weights from fixtures. Shards SHALL be deterministic, disjoint and nonempty, respecting named Windows and macOS separations. The CLI SHALL reject invalid selections pre-run and list files or JSON without running tests. Regression tests SHALL check named placements independently of the scheduler. Paired layouts mean eight Windows shards and four-shard macOS replay.
+The CLI SHALL place whole files on the lightest eligible shard using fixture estimates for unknowns. Shards SHALL be deterministic, disjoint, nonempty and respect named separations. Reject invalid selections before execution. List files or JSON without testing. Test named placements independently. Paired layouts mean eight Windows and four macOS replay shards.
 
 #### Scenario: Inspect weighted shards
 
@@ -172,7 +172,7 @@ Each native matrix SHALL run each discovered `tests/*.test.mjs` once per OS usin
 #### Scenario: Calibrate Blacksmith shard estimates
 
 - **WHEN** placing Blacksmith win32/12 or darwin/2
-- **THEN** use run `52960015540` spans with separate provisional tick estimates and refresh from live PR timings before final review
+- **THEN** use run `52962449603` spans with separate provisional tick estimates and refresh from live PR timings before final review
 - **AND** fall back from absent or null spans to same-OS Blacksmith medians rounded up to 100 ms, then fixture estimates
 - **AND** for calibrated files on both layouts, `estimateShardFileDuration` returns those rounded medians independently of placement
 - **AND** preserve historical inventories, spans and replay digests for `52749950330` and `52834254255`
@@ -243,13 +243,13 @@ Each native matrix SHALL run each discovered `tests/*.test.mjs` once per OS usin
 #### Scenario: Place measured Windows shards
 
 - **WHEN** splitting twelve Windows Blacksmith jobs
-- **THEN** for reserved slots, Briefs and companions use the active span, then the rounded same-OS median, and the fixture estimator only if both are unavailable
+- **THEN** for anchors and companions use active spans, then rounded same-OS medians, and fixture estimates only if both are unavailable
 - **AND** on the `52506583519` replay cap maximum load at 511,239 ms, companions of anchors ≥ 488,000 ms at 2,500 ms and all remaining sums below 485,000 ms with max/min ≤ 1.35
-- **AND** rebalance eligible companions without weakening separations or historical replay ceilings
+- **AND** keep replay anchors fixed. For live jobs separate Supervisor suites and separately spread Briefs, integration, Goal-First and Low-Touch
 
 ### Requirement: Predict long native suites
 
-The scheduler SHALL independently discover documentation, docs-site, openspec-policy-context, wave-train-watchdog, wave-train-runner-derivation and the base, custody, closeout and recovery suites of wave-train-runner-tick.
+The scheduler SHALL independently discover documentation, docs-site, openspec-policy-context, wave-train-watchdog, wave-train-runner-derivation and the base, custody, closeout, recovery, guards and settlement suites of wave-train-runner-tick.
 
 #### Scenario: Linux batches small suites
 
@@ -258,8 +258,8 @@ The scheduler SHALL independently discover documentation, docs-site, openspec-po
 
 #### Scenario: Split tick work
 
-- **WHEN** scheduling the four tick suites on Windows twelve ways
-- **THEN** assign distinct shards, avoid companions ≥75 s and exclude the helper from discovery
+- **WHEN** scheduling the six tick suites on Windows twelve ways
+- **THEN** assign distinct shards, avoid companions ≥45 s and exclude the helper from discovery
 - **AND** preserve every case, assertion, bounded child isolation and positive recursive removal retries
 
 #### Scenario: Measure Linux separately

@@ -71,7 +71,7 @@ test("promoted suites are independent Linux jobs even with batching enabled", t 
   const promoted = [
     "docs-site", "openspec-policy-context", "wave-train-watchdog", "wave-train-runner-derivation",
     "wave-train-runner-tick", "wave-train-runner-tick-custody", "wave-train-runner-tick-closeout",
-    "wave-train-runner-tick-recovery",
+    "wave-train-runner-tick-recovery", "wave-train-runner-tick-guards", "wave-train-runner-tick-settlement",
   ]
     .map(name => name + ".test.mjs");
   const inventory = discoverTestFiles();

@@ -12,8 +12,9 @@ import { hash } from "../skills/delivery-operations/release-train-supervisor/scr
 import { closeWave, finishRebase, publish, reconcileEffect, reconcileMember, tickPosition }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-integration.mjs";
 import { verifiedHost, wavePolicy } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-runner.mjs";
+import { enroll } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
 import { refinery } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train.mjs";
-import { tickCases, head, mkdir, scratch, repository, tickPipeline, integrationFixture }
+import { tickCases, migratedPilot, head, mkdir, scratch, repository, tickPipeline, integrationFixture }
   from "./wave-train-runner-tick-helpers.mjs";
 
 const { isolated, runIsolated } = tickCases(nodeTest, import.meta.url);
@@ -221,6 +222,44 @@ isolated("An absent upstream base is fetched under authority before cross-fork p
   remote.pr.baseRefOid = base;
   assert.equal(await reconcileMember(ctx, wave, member, slot, "merge-ready"), "contributed-external");
   assert.equal(git("rev-parse", "HEAD"), slot.head);
+});
+
+isolated("Pinned enrollment and admission require two distinct validated signing keys", async t => {
+  const { root, registry, binding, host, grant, once, tick, calls } = await migratedPilot(t);
+  const rows = record(registry);
+  const file = path.join(root, "grant.json");
+  // A grant cannot pin a relative decision root or silently omit a required one.
+  assert.throws(() => grantDigest({ ...grant, requirePinnedDecisionRoot: true }), /decision-records-root-required/);
+  assert.throws(() => grantDigest({ ...grant, decisionRecordsRoot: "relative" }), /invalid Wave-Train grant/);
+  const pinned = { ...grant, store_id: "primary", requirePinnedDecisionRoot: true, decisionRecordsRoot: root };
+  assert.throws(() => grantDigest({ ...pinned, store_id: "../other" }), /invalid Wave-Train grant/);
+  assert.throws(() => grantDigest({ ...pinned, requirePinnedDecisionRoot: "yes" }), /invalid Wave-Train grant/);
+  assert.throws(() => grantDigest({ ...pinned, pipeline_sha256: undefined }), /Missing host or pipeline pin/);
+  assert.throws(() => grantDigest({ ...pinned, pause_file: "../pause" }), /invalid Wave-Train grant/);
+  assert.notEqual(grantDigest(pinned), grantDigest({ ...pinned, store_id: "secondary" }));
+  assert.notEqual(grantDigest(pinned), grantDigest(grant));
+  assert.equal(grantDigest(pinned), grantDigest({ ...pinned, decisionRecordsRoot: root + path.sep + "." }));
+  host.members.push(repository(root, "first"));
+  for (const field of ["closeout_public_key", "recovery_public_key"]) {
+    const incomplete = { ...grant };
+    delete incomplete[field];
+    const grant_sha256 = grantDigest(incomplete);
+    save(file, incomplete, true);
+    await assert.rejects(enroll(registry, { ...binding, grant_sha256 }), /distinct closeout/);
+    // Simulate an existing enrollment from before admission required both keys.
+    save(registry, [{ ...rows[0], grant_sha256 }], true);
+    assert.equal(await once(), "held");
+    assert.equal((await tick()).status, "held");
+    assert.equal(fs.existsSync(path.join(root, "waves")), false);
+    assert.equal(calls(), 0);
+    assert.deepEqual(host.challenges, []);
+    assert.throws(() => grantDigest({ ...grant, [field]: "malformed" }));
+  }
+  assert.throws(() => grantDigest({ ...grant, recovery_public_key: grant.closeout_public_key }));
+  save(file, grant, true);
+  save(registry, rows, true);
+  await tick();
+  assert.deepEqual(host.moves, ["first"]);
 });
 
 runIsolated();

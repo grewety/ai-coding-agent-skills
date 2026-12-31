@@ -68,7 +68,7 @@ Main pushes SHALL select native verification unless verified as eligible for foc
 #### Scenario: Fast verification executes the local checks
 
 - **WHEN** an eligible pull request or main push reaches fast verification
-- **THEN** Ubuntu installs locked repository dependencies, verifies CLI version 2.4.2, runs OpenSpec 2.4.2 strict validation for all changes and specs, checks repository metadata with issue links required, unconditionally runs all 20 offline OpenSpec metadata, OpenSpec references, documentation, docs site, OpenSpec policy context, Wave-Train watchdog, Wave-Train runner derivation, Wave-Train runner tick, runner tick custody, runner tick closeout, runner tick recovery, CI supply-chain, skills, Claude packaging, OpenSpec Delivery, change guard, OpenSpec orchestration core, low-touch review, native installation and terminal adapter suites, and builds the distribution
+- **THEN** Ubuntu installs locked repository dependencies, verifies CLI version 2.4.2, runs OpenSpec 2.4.2 strict validation for all changes and specs, checks repository metadata with issue links required, unconditionally runs all 22 offline OpenSpec metadata, OpenSpec references, documentation, docs site, OpenSpec policy context, Wave-Train watchdog, Wave-Train runner derivation, Wave-Train runner tick, runner tick custody, runner tick closeout, runner tick recovery, runner tick guards, runner tick settlement, CI supply-chain, skills, Claude packaging, OpenSpec Delivery, change guard, OpenSpec orchestration core, low-touch review, native installation and terminal adapter suites, and builds the distribution
 
 ### Requirement: Report observed Blacksmith native PR job time
 

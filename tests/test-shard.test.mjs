@@ -54,7 +54,7 @@ const promoted = new Set([
 // Run 52834254255 included the five promoted suites, before advisory dispatch and the tick split.
 const dispatchSuite = testFile("review-dispatch");
 const ticks = testFiles("wave-train-runner-tick", "wave-train-runner-tick-custody", "wave-train-runner-tick-closeout",
-  "wave-train-runner-tick-recovery");
+  "wave-train-runner-tick-recovery", "wave-train-runner-tick-guards", "wave-train-runner-tick-settlement");
 const additions = new Set([dispatchSuite, ...ticks.slice(1)]);
 const recordedInventory = inventory.filter(file => !additions.has(file));
 const bundled = recordedInventory.filter(name => !promoted.has(name));
@@ -455,7 +455,7 @@ test("fully measured tick layouts seed rounded weights without provisionalMs", (
     console.log(JSON.stringify([["win32", 12], ["darwin", 2]].map(([platform, total]) =>
       ticks.map(file => estimateShardFileDuration(file, platform, total)))));
   `);
-  deepEqual(JSON.parse(output), [[1100, 1200, 1300, 1400], [1100, 1200, 1300, 1400]]);
+  deepEqual(JSON.parse(output), [[1100, 1200, 1300, 1400, 1500, 1600], [1100, 1200, 1300, 1400, 1500, 1600]]);
 });
 
 test("tick child mode rejects missing and empty names without registering parent tests", () => {
@@ -476,27 +476,27 @@ test("tick child mode rejects missing and empty names without registering parent
 });
 
 test("active placement uses the complete PR #1279 snapshot without historical fallback", () => {
-  equal(inventory.length, 93);
+  equal(inventory.length, 95);
   equal(recordedInventory.length, 89);
   const active = activeCalibration(calibration);
-  equal(active.run, "52960015540");
+  equal(active.run, "52962449603");
   throws(() => activeCalibration({}), /Missing active Blacksmith run/);
   const digests = {
-    "win32/12": "6069bcd18873ae73be1c37a62dc5052eda8d0dcec246fdf73e8b18227c8c8d47",
-    "darwin/2": "e95d581c05add735d4687b42f674506a6ce703680c7e9fc4445ae6792ed16ccd",
+    "win32/12": "90e0133d70c3f3bcd0a8adecaebf389c99430dd6d2ebfd4d10d88ac5b2faec9d",
+    "darwin/2": "f6112423c784f3aaba13cf71a30cd7f19ed06748c17d70afac9c76fc49d18927",
   };
   for (const [layout, dispatch, observed, seeds] of [
-    ["win32/12", 18392, [239904, 262030, 111326, 326715], [215000, 215000, 215000, 215000]],
-    ["darwin/2", 4645, [8482, 5442, 9982, 13953], [null, 5442, 13000, 11000]],
+    ["win32/12", 21208, [202417, 257122, 326440, 99875], [155000, 135000, 90000, 150000, 150000, 155000]],
+    ["darwin/2", 8562, [6095, 3973, 14971, 8749], [7500, 3500, 5500, 9000, 3500, 8000]],
   ]) {
     const [platform, total] = layout.split("/");
     const { spansMs, provisionalMs, previousTickMs, jobIds } = active[layout];
     equal(new Set(jobIds).size, Number(total));
     const measured = { ...spansMs, ...previousTickMs };
-    deepEqual(Object.keys(measured).sort(), inventory);
+    deepEqual(Object.keys(measured).sort(), inventory.filter(file => !ticks.slice(4).includes(file)));
     equal(createHash("sha256").update(JSON.stringify(measured, Object.keys(measured).sort())).digest("hex"), digests[layout]);
     equal(spansMs[dispatchSuite], dispatch);
-    deepEqual(ticks.map(file => previousTickMs[file] ?? spansMs[file]), observed);
+    deepEqual(ticks.slice(0, 4).map(file => previousTickMs[file]), observed);
     deepEqual(ticks.map(file => provisionalMs[file] ?? null), seeds);
     deepEqual([...Object.keys(spansMs), ...Object.keys(provisionalMs)].sort(), inventory);
     const costs = { ...spansMs, ...provisionalMs };
@@ -510,10 +510,28 @@ test("active placement uses the complete PR #1279 snapshot without historical fa
       const lanes = scheduleLanes(files.map(file => costs[file]), windows ? 2 : 3);
       ok(max(lanes) <= (windows ? 215000 : 205000), layout + " peak " + max(lanes));
       if (windows && files.some(file => ticks.includes(file))) {
-        for (const file of files) ok(ticks.includes(file) || costs[file] < 75000, file);
+        for (const file of files) ok(ticks.includes(file) || costs[file] < 45000, file);
       }
     }
   }
+});
+
+test("Windows tick companions stop at 45 seconds even with a partial inventory", () => {
+  const output = runFixtureCode(`
+    import weights from "${testUrl("../scripts/shard-weights.json")}" with { type: "json" };
+    const ticks = ${JSON.stringify(ticks)};
+    const { spansMs } = weights.calibration.blacksmithActive["win32/12"];
+    const heavy = Array.from({ length: 6 }, (_, index) => "heavy-" + index + ".test.mjs");
+    for (const file of heavy) spansMs[file] = 180000;
+    const { partitionTestFiles } = await import("${testUrl("../scripts/test-shard.mjs")}");
+    const files = [...ticks, ...heavy, "probe.test.mjs"];
+    console.log(JSON.stringify([44999, 45000].map(ms => {
+      spansMs["probe.test.mjs"] = ms;
+      const shards = partitionTestFiles(files, 12, "win32");
+      return shards.find(group => group.includes("probe.test.mjs")).some(file => ticks.includes(file));
+    })));
+  `);
+  deepEqual(JSON.parse(output), [true, false]);
 });
 
 test("current layouts cover every suite exactly once in either discovery order", () => {
@@ -607,7 +625,7 @@ test("twelve Blacksmith Windows shards separate split suites and bound recorded 
   equal(shards.length, 12);
   deepEqual(shards.flat().sort(), recordedInventory);
   const cohorts = [
-    [...splitFiles, goalFirst, lowTouch, integration], lineage, directReview, wave55Hotspots, wave48WindowsHotspots,
+    lineage, directReview, wave55Hotspots, wave48WindowsHotspots,
     [lowTouch, workflow], [protectedFinish, deliveryRuntime, lowTouch, readOnly],
   ];
   const evaluation = testFile("delivery-operations-supervisor-evaluation");
@@ -617,22 +635,34 @@ test("twelve Blacksmith Windows shards separate split suites and bound recorded 
     [briefsFiles[1], protectedFinish], [preclaim, directRuntime],
   );
   const live = shardsFor(12, "win32");
-  assertCohortsSeparated(shards, cohorts);
-  assertCohortsSeparated(live, cohorts);
+  assertCohortsSeparated(shards, [...cohorts, [...splitFiles, goalFirst, lowTouch, integration]]);
+  assertCohortsSeparated(live, [...cohorts, supervisorFiles, [...briefsFiles, goalFirst, lowTouch, integration]]);
   assertSeparated(live, [...ticks, supervisor, preclaim]);
   assertSeparated(live, [operations, protectedFinish]);
   const active = activeCalibration(calibration)["win32/12"];
   const costs = { ...active.spansMs, ...active.provisionalMs };
-  const predicted = live.map(files => sum(files.map(file => costs[file])));
+  const partial = inventory.filter(file => file !== testFile("delivery-operations-supervisor-runner-recovery"));
+  const reduced = partitionTestFiles(partial, 12, "win32");
+  deepEqual(reduced.flat().sort(), partial);
+  assertSeparated(reduced, [protectedFinish, deliveryRuntime, lowTouch, readOnly]);
+  const tickJobs = live.filter(files => files.some(file => ticks.includes(file)));
+  const otherJobs = live.filter(files => !tickJobs.includes(files));
+  equal(tickJobs.length, 6);
+  equal(otherJobs.length, 6);
+  const predicted = tickJobs.map(files => sum(files.map(file => costs[file])));
   ok(max(predicted) <= 1.005 * Math.min(...predicted), predicted.join(", "));
+  const peaks = otherJobs.map(files => max(scheduleLanes(files.map(file => costs[file]), 2)));
+  ok(max(peaks) <= 1.15 * Math.min(...peaks), peaks.join(", "));
+  const heavy = Object.keys(active.spansMs).filter(file => costs[file] >= 45_000);
+  for (const file of heavy) ok(otherJobs.some(files => files.includes(file)), file);
+  assertSeparated(live, heavy.toSorted((a, b) => costs[b] - costs[a]).slice(0, 6));
   const anchors = [
     supervisorRunner, integration, goalFirst, supervisor, testFile("delivery-operations-supervisor-runner-recovery"),
     preclaim, testFile("delivery-operations-supervisor-runner-boundary"), evaluation,
     testFile("delivery-operations-supervisor-lifecycle"), lowTouch, ...briefsFiles,
   ];
-  for (const layout of [shards, live]) {
-    deepEqual(anchors.map(file => shardIndex(layout, file)), Array.from({ length: 12 }, (_, i) => i));
-  }
+  // Only historical replay can put all twelve anchors on distinct shards.
+  deepEqual(anchors.map(file => shardIndex(shards, file)), Array.from({ length: 12 }, (_, i) => i));
   const { spansMs } = calibration.blacksmithWindowsRun52506583519;
   deepEqual(Object.keys(spansMs).sort(), bundled);
   equal(createHash("sha256").update(JSON.stringify(spansMs)).digest("hex"),

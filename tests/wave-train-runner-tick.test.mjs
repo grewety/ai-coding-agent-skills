@@ -13,7 +13,7 @@ import { assertDecisionAllowsWave, assertTickAllowed, createDecisionCard, inspec
 import { boundedTurn, processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
 import { inSlotScope, readCheckpoint, writeCheckpoint }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
-import { enroll, patrol, observations, statusServer }
+import { patrol, observations, statusServer }
   from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
 import { derive } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-derivation.mjs";
 import { grantDigest } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-lifecycle.mjs";
@@ -21,8 +21,7 @@ import { hash } from "../skills/delivery-operations/release-train-supervisor/scr
 import { closeWave, publish, reconcileMember, tickPosition }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-integration.mjs";
 import { verifiedHost } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-runner.mjs";
-import { approve, explain, migrate } from "../skills/delivery-operations/release-train-supervisor/scripts/pipeline-resolve.mjs";
-import { tickCases, scripts, cli, native, wave, mkdir, initial, scratch, until, repository, tickPipeline, integrationFixture }
+import { tickCases, migratedPilot, scripts, cli, native, wave, mkdir, initial, scratch, until, repository, tickPipeline, integrationFixture }
   from "./wave-train-runner-tick-helpers.mjs";
 
 const { test, isolated, runIsolated } = tickCases(nodeTest, import.meta.url);
@@ -403,64 +402,6 @@ isolated("Custom host code stays unloaded without matching private grant pins", 
   await assert.rejects(verifiedHost(root, pin), /Changed host or pipeline/);
 });
 
-async function migratedPilot(t) {
-  const state = scratch(t);
-  const root = scratch(t);
-  const config = scratch(t);
-  const registry = path.join(state, "registry.json");
-  const offline = { project: "demo", vault: root, policy_required: true, pipelines: [] };
-  const source = "export default globalThis[" + JSON.stringify(root) + "] ?? " + JSON.stringify(offline) + ";";
-  const pin = hash(source);
-  const grant = { schema_version: 1, project: "demo", grant_id: "demo", issued_at_ms: Date.now() - 1000,
-    expires_at_ms: Date.now() + 600000, max_wall_hours: 1, max_waves: 2, pause_file: "wave-train.pause",
-    auto_promote_loop_improvements: false, host_sha256: pin };
-  tickPipeline(root, grant);
-  const host = { vault: root, adapter: "herdr", project: grant.project, policy_required: true, pipelines: [],
-    members: [], moves: [], challenges: [], allow: true,
-    observe(request) {
-      this.challenges.push(request);
-      return { ...request, members: this.members, observed_at: Date.now(), revoked: !this.allow,
-        phase_authority: true, live_scope_verified: true, adapter_qualified: true, adapter: this.adapter,
-        custody_verified: true, budget_available: true, run_state: "active", goal_drift: false, scope_drift: false,
-        invariant_drift: false, ci_failure: false, security_finding: false, evidence_verified: true };
-    },
-    moveTick(request) {
-      this.moves.push(request.change_id);
-      throw Error("stop before move");
-    } };
-  globalThis[root] = host;
-  t.after(() => { delete globalThis[root]; });
-  fs.writeFileSync(path.join(root, "runner-host.mjs"), source, { mode: 0o600 });
-  save(path.join(root, "grant.json"), grant);
-  save(path.join(config, "policy.json"), { schema_version: 1, min_runner_version: "1.31.22", global: {} });
-  const binding = { project: grant.project, root, vault: root, grant_sha256: grantDigest(grant),
-    host_sha256: pin, global_config_root: config };
-  const site = { ...host, ...binding };
-  const preview = migrate(root, site);
-  migrate(root, site, preview.preview_sha256, () => assert.equal(fs.existsSync(path.join(root, "waves")), false));
-  assert.equal(fs.existsSync(preview.legacy), false);
-  const digest = explain(root, site).pipeline_sha256;
-  const approval = revoke => {
-    const options = { selections: ["demo=" + digest], revoke };
-    approve(root, site, { ...options, apply: approve(root, site, options).preview_sha256 });
-  };
-  approval(false);
-  await enroll(registry, binding);
-  save(path.join(state, "portfolio.json"), { schema_version: 1, registry, max_drivers: 2 });
-  save(path.join(state, "driver-reservations.json"), { schema_version: 1, reservations: [] });
-  const tick = () => runTick(root, pin, state, config);
-  let dispatches = 0;
-  const once = async () => (await patrol(registry, { execute: async (file, args, options) => {
-    assert.equal(file, process.execPath);
-    assert.equal(args.at(-1), config);
-    assert.equal(options.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT, config);
-    dispatches++;
-    return JSON.stringify(await tick());
-  } }))[0].status;
-  return { root, state, registry, config, grant, host, tick, once, approval, binding,
-    calls: () => dispatches, pipeline: preview.preferred };
-}
-
 isolated("Patrol reconciles one eligible tick", async t => {
   const { root, host, once, pipeline, calls, approval, config, binding } = await migratedPilot(t);
   const dry = execFileSync(process.execPath, [cli, "dry-run", "--json", "--records-root", root,
@@ -578,44 +519,6 @@ isolated("A rotated grant preserves closed history while admitting pipeline edit
   configure(root, { prompt, apply: preview.preview_sha256, confirm: true });
   assert.deepEqual(fs.readFileSync(previous), proof);
   assert.equal(tickPosition(root, grant, 3).wave, 2);
-});
-
-isolated("Pinned enrollment and admission require two distinct validated signing keys", async t => {
-  const { root, registry, binding, host, grant, once, tick, calls } = await migratedPilot(t);
-  const rows = record(registry);
-  const file = path.join(root, "grant.json");
-  // A grant cannot pin a relative decision root or silently omit a required one.
-  assert.throws(() => grantDigest({ ...grant, requirePinnedDecisionRoot: true }), /decision-records-root-required/);
-  assert.throws(() => grantDigest({ ...grant, decisionRecordsRoot: "relative" }), /invalid Wave-Train grant/);
-  const pinned = { ...grant, store_id: "primary", requirePinnedDecisionRoot: true, decisionRecordsRoot: root };
-  assert.throws(() => grantDigest({ ...pinned, store_id: "../other" }), /invalid Wave-Train grant/);
-  assert.throws(() => grantDigest({ ...pinned, requirePinnedDecisionRoot: "yes" }), /invalid Wave-Train grant/);
-  assert.throws(() => grantDigest({ ...pinned, pipeline_sha256: undefined }), /Missing host or pipeline pin/);
-  assert.throws(() => grantDigest({ ...pinned, pause_file: "../pause" }), /invalid Wave-Train grant/);
-  assert.notEqual(grantDigest(pinned), grantDigest({ ...pinned, store_id: "secondary" }));
-  assert.notEqual(grantDigest(pinned), grantDigest(grant));
-  assert.equal(grantDigest(pinned), grantDigest({ ...pinned, decisionRecordsRoot: root + path.sep + "." }));
-  host.members.push(repository(root, "first"));
-  for (const field of ["closeout_public_key", "recovery_public_key"]) {
-    const incomplete = { ...grant };
-    delete incomplete[field];
-    const grant_sha256 = grantDigest(incomplete);
-    save(file, incomplete, true);
-    await assert.rejects(enroll(registry, { ...binding, grant_sha256 }), /distinct closeout/);
-    // Simulate an existing enrollment from before admission required both keys.
-    save(registry, [{ ...rows[0], grant_sha256 }], true);
-    assert.equal(await once(), "held");
-    assert.equal((await tick()).status, "held");
-    assert.equal(fs.existsSync(path.join(root, "waves")), false);
-    assert.equal(calls(), 0);
-    assert.deepEqual(host.challenges, []);
-    assert.throws(() => grantDigest({ ...grant, [field]: "malformed" }));
-  }
-  assert.throws(() => grantDigest({ ...grant, recovery_public_key: grant.closeout_public_key }));
-  save(file, grant, true);
-  save(registry, rows, true);
-  await tick();
-  assert.deepEqual(host.moves, ["first"]);
 });
 
 runIsolated();
