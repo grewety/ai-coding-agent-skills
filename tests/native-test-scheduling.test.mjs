@@ -68,9 +68,13 @@ test("environment override wiring reads AI_SKILLS_TEST_CONCURRENCY only for shar
 });
 
 test("promoted suites are independent Linux jobs even with batching enabled", t => {
-  const promoted = ["docs-site","openspec-policy-context","wave-train-watchdog","wave-train-runner-derivation","wave-train-runner-tick"]
+  const promoted = [
+    "docs-site", "openspec-policy-context", "wave-train-watchdog", "wave-train-runner-derivation",
+    "wave-train-runner-tick", "wave-train-runner-tick-custody", "wave-train-runner-tick-closeout",
+  ]
     .map(name => name + ".test.mjs");
   const inventory = discoverTestFiles();
+  assert.ok(!inventory.includes("wave-train-runner-tick-helpers.mjs"));
   const documentation = readFileSync(new URL("./documentation.test.mjs", import.meta.url), "utf8");
   for (const file of promoted) {
     assert.ok(inventory.includes(file));
@@ -79,6 +83,7 @@ test("promoted suites are independent Linux jobs even with batching enabled", t 
   }
   for (const parallelism of [2, 8]) {
     const files = testFiles(inventory, makePrivateTempDir("batch-", t), undefined, parallelism);
+    assert.ok(files.some(path => basename(path).startsWith("batch-")));
     const wrappers = files.map(path => readFileSync(path, "utf8"));
     for (const file of promoted) {
       assert.equal(files.filter(path => basename(path) === file).length, 1, file);

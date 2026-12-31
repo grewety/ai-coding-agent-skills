@@ -1780,7 +1780,9 @@
         "openspec-policy-context.test.mjs": 100,
         "wave-train-watchdog.test.mjs": 100,
         "wave-train-runner-derivation.test.mjs": 100,
-        "wave-train-runner-tick.test.mjs": 100
+        "wave-train-runner-tick.test.mjs": 100,
+        "wave-train-runner-tick-custody.test.mjs": 100,
+        "wave-train-runner-tick-closeout.test.mjs": 100
       }
     },
     "blacksmithWindows": {
@@ -2304,7 +2306,9 @@
         "openspec-policy-context.test.mjs": 100,
         "wave-train-watchdog.test.mjs": 100,
         "wave-train-runner-derivation.test.mjs": 100,
-        "wave-train-runner-tick.test.mjs": 100
+        "wave-train-runner-tick.test.mjs": 100,
+        "wave-train-runner-tick-custody.test.mjs": 100,
+        "wave-train-runner-tick-closeout.test.mjs": 100
       }
     },
     "deliveryOperationsSplit": {
@@ -4302,6 +4306,23 @@
         }
       },
       "refreshRun": "52861165436"
+    },
+    "blacksmithActive": {
+      "source": "Provisional thirds of the pre-split tick spans from refresh 52861165436. Replace with per-file PR timings.",
+      "win32/12": {
+        "provisionalMs": {
+          "wave-train-runner-tick.test.mjs": 192314,
+          "wave-train-runner-tick-custody.test.mjs": 192314,
+          "wave-train-runner-tick-closeout.test.mjs": 192314
+        }
+      },
+      "darwin/2": {
+        "provisionalMs": {
+          "wave-train-runner-tick.test.mjs": 5815,
+          "wave-train-runner-tick-custody.test.mjs": 5815,
+          "wave-train-runner-tick-closeout.test.mjs": 5815
+        }
+      }
     }
   },
   "win32": {
@@ -4394,7 +4415,9 @@
     "openspec-policy-context.test.mjs": 100,
     "wave-train-watchdog.test.mjs": 100,
     "wave-train-runner-derivation.test.mjs": 100,
-    "wave-train-runner-tick.test.mjs": 100
+    "wave-train-runner-tick.test.mjs": 100,
+    "wave-train-runner-tick-custody.test.mjs": 100,
+    "wave-train-runner-tick-closeout.test.mjs": 100
   },
   "darwin": {
     "agent-setup.test.mjs": 600,
@@ -4486,6 +4509,8 @@
     "openspec-policy-context.test.mjs": 100,
     "wave-train-watchdog.test.mjs": 100,
     "wave-train-runner-derivation.test.mjs": 100,
-    "wave-train-runner-tick.test.mjs": 100
+    "wave-train-runner-tick.test.mjs": 100,
+    "wave-train-runner-tick-custody.test.mjs": 100,
+    "wave-train-runner-tick-closeout.test.mjs": 100
   }
 }

@@ -2523,14 +2523,17 @@ test("candidate uses the selected repository for Blacksmith advisory boundaries"
   const { repo, put, git } = await candidateCopy(t);
   const files = (await readdir(path.join(repo, "tests"))).sort();
   const weights = Object.fromEntries(files.map(file => [file, 100]));
-  await put("scripts/test-shard.mjs", "export function partitionTestFiles(files) { return [files]; }\n");
+  await put("scripts/test-shard.mjs", [
+    "export function partitionTestFiles(files) { return [files]; }",
+    "export function activeCalibration(input) { return input.blacksmithActive; }",
+  ].join("\n"));
   await put("tests/test-shards.mjs", "export function shardedFixtureJobs() { return [{}]; }\n");
   git("init", "--quiet");
   configureFixtureGit(repo);
   git("add", ".");
   git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Base");
   for (const [ms, level] of [[200000, null], [200001, "headroom"], [240000, "headroom"], [240001, "over target"]]) {
-    const calibration = { blacksmithRun52834254255: {
+    const calibration = { blacksmithActive: {
       "win32/12": { spansMs: { ...weights, [files[0]]: ms } },
       "darwin/2": { spansMs: weights },
     } };

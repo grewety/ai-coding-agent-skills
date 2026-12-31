@@ -34,7 +34,7 @@ const sixShardDurations = new Map(Object.entries(sixShardWindows).map(([name, sp
   [name, Math.ceil(spans.toSorted((a, b) => a - b)[1] / 100) * 100]));
 const blacksmithFileDurations = new Map([
   ["win32/6", sixShardDurations],
-  ["win32/12", blacksmithWindowsFileDurations],
+  ["win32/12", new Map(blacksmithWindowsFileDurations)],
   ["darwin/2", new Map(Object.entries(blacksmithMacos.weightsMs))],
 ]);
 
@@ -158,11 +158,44 @@ const windowsAnchors = [
 // Preserve the historical Windows replay scale and Supervisor worker peaks.
 const baseline = shardWeights.calibration.blacksmithRun52749950330;
 export const measuredRun = shardWeights.calibration.blacksmithRun52834254255;
+const tickSuites = [
+  "wave-train-runner-tick.test.mjs",
+  "wave-train-runner-tick-custody.test.mjs",
+  "wave-train-runner-tick-closeout.test.mjs",
+];
+
+// Keep the recorded inventory and job IDs intact. A live span supersedes
+// its provisional estimate without changing either historical replay.
+export function activeCalibration({ blacksmithRun52834254255: recorded, blacksmithActive: active }) {
+  const result = { run: active.run ?? recorded.run };
+  for (const layout of ["win32/12", "darwin/2"]) {
+    const { spansMs, provisionalMs } = recorded[layout];
+    const update = active[layout];
+    // The original tick span covers all three domains. Never fall back to it.
+    const historical = { ...spansMs };
+    delete historical[tickSuites[0]];
+    const pending = { ...provisionalMs, ...update.provisionalMs };
+    for (const name of Object.keys(update.spansMs ?? {})) delete pending[name];
+    result[layout] = { spansMs: { ...historical, ...update.spansMs }, provisionalMs: pending };
+  }
+  return result;
+}
+
+const current = activeCalibration(shardWeights.calibration);
+// Keep the older median tables on their original replay scale. Seed the
+// live Blacksmith estimates from the split spans, rounded up to 100 ms.
+for (const layout of ["win32/12", "darwin/2"]) {
+  const { spansMs, provisionalMs } = current[layout];
+  for (const name of tickSuites) {
+    const ms = provisionalMs[name] ?? spansMs[name];
+    if (ms > 0) blacksmithFileDurations.get(layout).set(name, Math.ceil(ms / 100) * 100);
+  }
+}
+
 export const windowsPlacementMs = Object.freeze({ ...blacksmithWindowsRun52506583519.spansMs });
 const hotspotGroups = new Map([
   ["win32/12", [windowsAnchors, wave55Hotspots, wave48WindowsHotspots, lineageSuites, reviewSuites,
-    // Tick alone took 576,942 ms in PR #1266. Keep it off both Supervisor jobs.
-    ["wave-train-runner-tick.test.mjs", "delivery-operations-supervisor-runner-preclaim.test.mjs", supervisorSuites[0]],
+    [...tickSuites, "delivery-operations-supervisor-runner-preclaim.test.mjs", supervisorSuites[0]],
     // These four pairs keep refineMeasuredShards from breaking the separations
     // already required by tests/test-shard.test.mjs.
     [supervisorSuites[1], "review-candidate.test.mjs"],
@@ -611,8 +644,8 @@ function refineMeasuredShards(original, jobs, separate, windows) {
 
 function placementDuration(name, platform, total, measured, replay, blacksmithWeights) {
   if (measured) {
-    return measured.spansMs[name] ?? blacksmithFileDurations.get(`${platform}/${total}`).get(name) ??
-      estimateTestFileDuration(name, platform);
+    return measured.provisionalMs?.[name] ?? measured.spansMs[name] ??
+      blacksmithFileDurations.get(`${platform}/${total}`).get(name) ?? estimateTestFileDuration(name, platform);
   }
   if (platform !== "win32" || total !== 6) return estimateShardFileDuration(name, platform, total);
   const nativeWeight = blacksmithWeights.get(name) ?? estimateShardFileDuration(name, platform, total);
@@ -665,10 +698,11 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     ? replay.durations
     : mergeBlacksmithWindowsWeights(replay.durations, blacksmithWindowsWeights);
   const selected = [...filenames].sort();
-  // Replay the pre-promotion inventory with its own immutable calibration.
-  const historical = baseline[layout];
-  const measured = historical && selected.length === Object.keys(historical.spansMs).length &&
-    selected.every(name => Object.hasOwn(historical.spansMs, name)) ? historical : measuredRun[layout];
+  // Only exact historical inventories replay their recorded jobs.
+  const recorded = [baseline[layout], measuredRun[layout]].find(run =>
+    run && selected.length === Object.keys(run.spansMs).length &&
+    selected.every(name => Object.hasOwn(run.spansMs, name)));
+  const measured = recorded ?? current[layout];
   const jobs = selected.map(name => ({
     name,
     duration: placementDuration(name, platform, total, measured, replay, blacksmithWeights),
@@ -688,10 +722,10 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   jobs.sort((a, b) => priority(b.name) - priority(a.name) || b.duration - a.duration);
   const builtInHotspots = hotspotGroups.get(layout) ?? [];
   const separate = layout === "win32/6" ? [...builtInHotspots, ...blacksmithWindowsHotspots] : builtInHotspots;
-  if (measured) {
-    const recorded = new Set(measured.shards.flat());
-    const additions = jobs.filter(job => !recorded.has(job.name));
-    if (recorded.size + additions.length === selected.length &&
+  if (recorded) {
+    const original = new Set(measured.shards.flat());
+    const additions = jobs.filter(job => !original.has(job.name));
+    if (original.size + additions.length === selected.length &&
         additions.every(job => Object.hasOwn(measured.refreshJobIds ?? {}, job.name))) {
       let initial = measured.shards.map(files => files.slice());
       const costs = new Map(jobs.map(job => [job.name, job.duration]));

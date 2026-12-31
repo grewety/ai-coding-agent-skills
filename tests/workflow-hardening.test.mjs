@@ -262,9 +262,15 @@ test("the native workflow schedules the full test inventory on each OS", async (
   assert.equal(native.steps.find(step => step.run === "npm test")?.if, "matrix.total_shards == 1");
   assert.equal(native.env?.TEST_SHARD_TIMINGS,
     "${{ (matrix.os == 'macos-latest' || matrix.os == 'blacksmith-6vcpu-macos-latest') && '1' || '' }}");
-  const focused = workflow.jobs["verify-fast"].steps.find(step => step.run?.startsWith("node --test ")).run.split(" ").slice(2);
-  assert.equal(new Set(focused).size, 17);
-  for (const file of ["documentation", "docs-site", "openspec-policy-context", "wave-train-watchdog", "wave-train-runner-derivation", "wave-train-runner-tick"]) {
+  const step = workflow.jobs["verify-fast"].steps.find(step => step.run?.startsWith("node --test "));
+  assert.equal(step.if, undefined);
+  const focused = step.run.split(" ").slice(2);
+  assert.equal(focused.length, 19);
+  assert.equal(new Set(focused).size, 19);
+  for (const file of [
+    "documentation", "docs-site", "openspec-policy-context", "wave-train-watchdog", "wave-train-runner-derivation",
+    "wave-train-runner-tick", "wave-train-runner-tick-custody", "wave-train-runner-tick-closeout",
+  ]) {
     assert.ok(focused.includes(`tests/${file}.test.mjs`));
   }
   const files = discoverTestFiles();

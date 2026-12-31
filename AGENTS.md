@@ -68,7 +68,7 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 
 ## Work Guidance
 
-- Test concurrent first ticks on a fresh root (Supervisor 1.36.1).
+- Test concurrent first ticks on a new root. Cap Blacksmith PR jobs at 300s.
 
 - For [read-only worktree metadata](skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#read-only-worktree-metadata), preserve verified edits for the authorized Driver.
 

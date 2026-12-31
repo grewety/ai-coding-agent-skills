@@ -535,11 +535,11 @@ export async function checkCandidate({
         return skip("tests/test-shards.mjs is absent");
       }
       const load = name => import(pathToFileURL(regularRepositoryFile(repo, name)).href);
-      const { partitionTestFiles } = await load("scripts/test-shard.mjs");
+      const { activeCalibration, partitionTestFiles } = await load("scripts/test-shard.mjs");
       const { shardedFixtureJobs } = await load("tests/test-shards.mjs");
       const weights = JSON.parse(read(repo, "scripts/shard-weights.json"));
       const files = readdirSync(safePath(repo, "tests")).filter(name => name.endsWith(".test.mjs")).sort();
-      const calibration = weights.calibration.blacksmithRun52834254255;
+      const calibration = activeCalibration(weights.calibration);
       const shards = checkBlacksmithWall(files, calibration, partitionTestFiles, shardedFixtureJobs, report);
       return { run: calibration.run, shards };
     });

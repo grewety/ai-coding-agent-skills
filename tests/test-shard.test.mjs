@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  balanceMacosReplay, suiteHint, testChildEnvironment, windowsPlacementMs,
+  activeCalibration, balanceMacosReplay, suiteHint, testChildEnvironment, windowsPlacementMs,
   assertBlacksmithWindowsReplayConfig, assertBlacksmithWindowsSeedGroups, assertShippedBlacksmithWindowsSeedGroups,
   blacksmithWindowsReplayCeilings, estimateShardFileDuration as shardDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
@@ -51,9 +51,11 @@ const promoted = new Set([
   "docs-site", "openspec-policy-context", "wave-train-watchdog", "wave-train-runner-derivation", "wave-train-runner-tick",
 ]
   .map(name => name + ".test.mjs"));
-// Run 52834254255 included the five promoted suites, but predates advisory dispatch.
+// Run 52834254255 included the five promoted suites, before advisory dispatch and the tick split.
 const dispatchSuite = testFile("review-dispatch");
-const recordedInventory = inventory.filter(file => file !== dispatchSuite);
+const ticks = testFiles("wave-train-runner-tick", "wave-train-runner-tick-custody", "wave-train-runner-tick-closeout");
+const additions = new Set([dispatchSuite, ...ticks.slice(1)]);
+const recordedInventory = inventory.filter(file => !additions.has(file));
 const bundled = recordedInventory.filter(name => !promoted.has(name));
 const historicalWindows = bundled.filter(file =>
   !splitFiles.includes(file) || Object.hasOwn(windowsSixShardSplitSpansMs.blacksmithWindows, file));
@@ -130,7 +132,8 @@ function assertRecordedLayout(total, platform, cohorts, maxLoadRatio, wallLimit)
   equal(shards.flat().length, platform === "win32" ? 78 : 89);
   deepEqual(shards.flat().sort(), files);
   assertCohortsSeparated(shards, cohorts);
-  assertShardBalance(shards, platform, maxLoadRatio, wallLimit, 0);
+  const replayWeight = platform === "darwin" ? macosReplayWeight : estimatedDuration(platform, total);
+  assertShardBalance(shards, replayWeight, maxLoadRatio, wallLimit, 0);
   return shards;
 }
 
@@ -334,14 +337,14 @@ function shardLoads(shards, weightOf) {
   });
 }
 
-function assertShardBalance(shards, platform, maxLoadRatio, wallLimit, minHeadroom) {
+function assertShardBalance(shards, weightOf, maxLoadRatio, wallLimit, minHeadroom) {
   ok(shards.every(files => files.length >= 5), `File counts: ${shards.map(files => files.length).join(", ")}`);
-  const loads = shardLoads(shards, estimatedDuration(platform, shards.length));
+  const loads = shardLoads(shards, weightOf);
   const totals = loads.map(load => load.sum);
   ok(max(totals) <= maxLoadRatio * Math.min(...totals), `Estimated loads in ms: ${totals.join(", ")}`);
   const peak = max(loads.map(load => load.peak));
   ok(peak <= wallLimit * (1 - minHeadroom),
-    `Estimated ${platform} peak of ${peak} ms leaves less than ${minHeadroom * 100}% headroom under ${wallLimit} ms`);
+    `Estimated peak of ${peak} ms leaves less than ${minHeadroom * 100}% headroom under ${wallLimit} ms`);
 }
 
 function replayLoads(shards, runs, spansMs) {
@@ -370,7 +373,8 @@ test("the two-shard Blacksmith macOS layout covers the full inventory and keeps 
   const live = shardsFor(2, "darwin");
   assertCohortsSeparated(live, cohorts);
   // New suites trigger duration-based placement using the refreshed spans.
-  const { spansMs } = calibration.blacksmithRun52834254255["darwin/2"];
+  const active = activeCalibration(calibration)["darwin/2"];
+  const spansMs = { ...active.spansMs, ...active.provisionalMs };
   const loads = live.map(files => sum(files.map(file => spansMs[file] ?? shardDuration(file, "darwin", 2))));
   ok(max(loads) <= 1.005 * Math.min(...loads), loads.join(", "));
 });
@@ -426,13 +430,43 @@ const macosComparison = {
   ],
 };
 
-test("live dispatch placement uses provisional timings outside historical runs", () => {
-  equal(inventory.length, 90);
+test("live file measurements replace provisional estimates without changing recorded evidence", () => {
+  const input = structuredClone(calibration);
+  const layout = "win32/12";
+  input.blacksmithActive.run = "synthetic";
+  input.blacksmithActive[layout] = {
+    provisionalMs: Object.fromEntries(ticks.map(name => [name, 192314])),
+    spansMs: { [ticks[0]]: 182000 },
+  };
+  const active = activeCalibration(input);
+  equal(active.run, "synthetic");
+  equal(active[layout].spansMs[ticks[0]], 182000);
+  ok(!Object.hasOwn(active[layout].provisionalMs, ticks[0]));
+  equal(active[layout].provisionalMs[ticks[1]], 192314);
+  deepEqual(input.blacksmithRun52834254255, calibration.blacksmithRun52834254255);
+});
+
+test("live dispatch and tick placement keep active timings separate from historical runs", () => {
+  equal(inventory.length, 92);
   equal(recordedInventory.length, 89);
-  const active = calibration.blacksmithRun52834254255;
+  const active = activeCalibration(calibration);
   for (const [platform, total] of [["win32", 12], ["darwin", 2]]) {
     const { spansMs, provisionalMs } = active[platform + "/" + total];
-    deepEqual(provisionalMs, { [dispatchSuite]: 1707 });
+    equal(provisionalMs[dispatchSuite], 1707);
+    const layout = platform + "/" + total;
+    const original = calibration.blacksmithRun52834254255[layout];
+    for (const file of ticks) {
+      if (Object.hasOwn(spansMs, file)) {
+        ok(!Object.hasOwn(provisionalMs, file));
+        ok(positiveDuration(spansMs[file]));
+        equal(spansMs[file], calibration.blacksmithActive[layout].spansMs[file]);
+        ok(active.run && active.run !== original.run);
+      } else {
+        equal(provisionalMs[file], original.spansMs[ticks[0]] / 3);
+      }
+      const duration = spansMs[file] ?? provisionalMs[file];
+      equal(shardDuration(file, platform, total), Math.ceil(duration / 100) * 100);
+    }
     ok(!Object.hasOwn(spansMs, dispatchSuite));
     deepEqual(Object.keys({ ...spansMs, ...provisionalMs }).sort(), inventory);
     const estimate = Math.ceil(provisionalMs[dispatchSuite] / 100) * 100;
@@ -541,6 +575,11 @@ test("twelve Blacksmith Windows shards separate split suites and bound recorded 
   const live = shardsFor(12, "win32");
   assertCohortsSeparated(shards, cohorts);
   assertCohortsSeparated(live, cohorts);
+  assertSeparated(live, [...ticks, supervisor, preclaim]);
+  const active = activeCalibration(calibration)["win32/12"];
+  const costs = { ...active.spansMs, ...active.provisionalMs };
+  const predicted = live.map(files => sum(files.map(file => costs[file])));
+  ok(max(predicted) <= 1.005 * Math.min(...predicted), predicted.join(", "));
   const anchors = [
     supervisorRunner, integration, goalFirst, supervisor, testFile("delivery-operations-supervisor-runner-recovery"),
     preclaim, testFile("delivery-operations-supervisor-runner-boundary"), evaluation,
@@ -803,7 +842,7 @@ for (const [platform, total, layout, maxLoadRatio, wallLimit, minHeadroom] of [
   ["darwin", 4, "four-shard macOS replay", 1.001, 160_000, 0.08],
 ]) {
   test(`the ${layout} meets the estimated time and spread targets`, () => {
-    assertShardBalance(shardsFor(total, platform), platform, maxLoadRatio, wallLimit, minHeadroom);
+    assertShardBalance(shardsFor(total, platform), estimatedDuration(platform, total), maxLoadRatio, wallLimit, minHeadroom);
   });
 
   test(`the ${layout} separates the hottest suites`, () => {
@@ -1073,9 +1112,14 @@ test("the partitioner reads each getter-backed Blacksmith Windows weight index o
 
 const macosCeilings = [[255_000, 125_000], ...Array(4).fill([270_000, 135_000]), [277_300, 139_000]];
 
+// These ceilings and the original tick filename predate the split.
+function macosReplayWeight(name) {
+  return blacksmithMacos.weightsMs[name];
+}
+
 function macosReplays(shards) {
   return [
-    ["Medians", shardLoads(shards, estimatedDuration("darwin", 2))],
+    ["Medians", shardLoads(shards, macosReplayWeight)],
     ...replayLoads(shards, blacksmithMacosRuns, blacksmithMacos.spansMs),
   ];
 }
