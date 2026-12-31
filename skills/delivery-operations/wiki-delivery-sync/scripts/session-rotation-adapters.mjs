@@ -1,10 +1,10 @@
 import { rotationClient } from "./local-config.mjs";
 import { appendFileSync, constants, lstatSync, mkdirSync } from "node:fs";
-import { assertContainedPath, parseRecordJson, privateRecordsRoot, readBytes, sameNode, verifyPrivateDirectory,
+import { assertContainedPath, parseRecordJson, privateRecordsRoot, publishBytes, readBytes, sameNode, verifyPrivateDirectory,
   withPrivateRecordUpdate } from "./record-io.mjs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { sameNativePath, validCalendarDate } from "./lib.mjs";
+import { assertUnlinkedPath, sameNativePath, validCalendarDate } from "./lib.mjs";
 
 export const CORE_COMMAND_TIMEOUT_MS = 5_000;
 const CORE_ADDRESS = /^t[0-9a-z]+$/;
@@ -13,6 +13,67 @@ const CORE_ACTIVE_LINE = /^\s*[•◦✦✢✳✶✻✽…]?\s*(?:Working|Thinki
 const CORE_SETTLED = new Set(["finished", "exited", "failed", "killed"]);
 const CORE_SHELLS = new Set(["bash", "zsh", "sh", "fish", "dash", "cmd", "pwsh", "powershell"]);
 export const VERIFIED_YOLO_SUPERVISOR_AGENTS = Object.freeze(["agy", "codex", "claude", "claude-code", "grok", "grok-build", "hermes"]);
+
+function checkOutputPath(target) {
+  assertUnlinkedPath(target, path, part => lstatSync(part, statOptions) ?? { isSymbolicLink: () => false });
+}
+
+function privateOutputDirectory(directory, create) {
+  checkOutputPath(directory);
+  if (create && !lstatSync(directory, { throwIfNoEntry: false })) {
+    const parent = path.dirname(directory);
+    if (!lstatSync(parent, statOptions)) privateOutputDirectory(parent, true);
+    mkdirSync(directory, { mode: 0o700 });
+  }
+  const info = verifyPrivateDirectory(directory);
+  if (process.platform !== "win32" && (info.mode & 0o777n) !== 0o700n) {
+    throw new Error("Expected a private 0700 rotation directory");
+  }
+  return info;
+}
+
+export function prepareRotationOutputs(targets, recordsRoot) {
+  const directories = new Map();
+  const remember = (dir, create) => {
+    if (!directories.has(dir)) directories.set(dir, privateOutputDirectory(dir, create));
+  };
+  if (recordsRoot) remember(recordsRoot, false);
+  const outputs = targets.map(target => {
+    const file = path.resolve(target);
+    const parent = path.dirname(file);
+    const waves = path.dirname(parent);
+    if (sameNativePath(waves, path.join(path.dirname(waves), "waves"))) remember(waves, true);
+    remember(parent, true);
+    const inspect = () => {
+      checkOutputPath(file);
+      const identity = lstatSync(file, statOptions);
+      const bytes = readBytes(file, 128 * 1024 * 1024, { missing: true, ownerOnly: true });
+      if (identity ? !sameNode(identity, lstatSync(file, statOptions)) : bytes !== null) {
+        throw new Error("Rotation destination changed");
+      }
+      return { identity, bytes };
+    };
+    const original = inspect();
+    const beforePublish = () => {
+      for (const [dir, identity] of directories) {
+        if (!sameNode(identity, privateOutputDirectory(dir, false))) throw new Error("Rotation directory changed");
+      }
+      const current = inspect();
+      if (original.identity ? !sameNode(original.identity, current.identity) ||
+          !current.bytes?.equals(original.bytes) : current.identity) {
+        throw new Error("Rotation destination changed");
+      }
+    };
+    return { file, beforePublish, inspect };
+  });
+  return documents => {
+    outputs.forEach(({ file, beforePublish, inspect }, index) => {
+      const bytes = documents[index];
+      publishBytes(file, bytes, { replace: true, beforePublish });
+      if (!inspect().bytes?.equals(bytes)) throw new Error("Published rotation document changed");
+    });
+  };
+}
 
 export function rotationFailure(reason) {
   return { ok: false, safeToRetirePredecessor: false, reason };

@@ -3,7 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { text } from "./wiki-help.mjs";
 import { existsSync, linkSync, renameSync, unlinkSync, lstatSync, mkdirSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { markdownOutsideCode, githubIdentity, gitValue, projectNames, projectRepository, safeVaultPath, readText, datePattern, slugPattern, parseFrontmatter, yearMonthPattern, discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
+import { homedir } from "node:os";
+import { standaloneRoots, markdownOutsideCode, githubIdentity, gitValue, projectNames, projectRepository, safeVaultPath, readText, datePattern, slugPattern, parseFrontmatter, yearMonthPattern, discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
 const limit = 16 * 1024;
@@ -662,6 +663,42 @@ export function validRecordsRoot(value, paths = path) {
   return typeof value === "string" && paths.isAbsolute(value) && !/[\p{Cc}`]/u.test(value) &&
     (paths !== path.win32 || /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(value)) &&
     !value.split(paths === path.win32 ? /[\\/]/ : "/").some(part => part === "." || part === "..");
+}
+
+// Keep the selected source even when an override fails validation.
+export function fleetRecordsBinding(declarations, project) {
+  const rows = declarations?.filter(row => row.project_key === project);
+  if (!rows) return { provenance: "unknown", reason: "Unavailable bindings" };
+  if (rows.length > 1) return { provenance: "unknown", reason: "Duplicate project binding" };
+  const row = rows[0] ?? {};
+  const local = "records_root_" + process.platform;
+  if (Object.keys(row).some(key => /^records_root(?:_|$)/.test(key))) {
+    const platform = Object.hasOwn(row, local);
+    const provenance = platform ? "platform" : Object.hasOwn(row, "records_root") ? "explicit" : "unknown";
+    if (row.project_path !== "projects/" + project) return { provenance, reason: "Project path mismatch" };
+    return { provenance, root: row[platform ? local : "records_root"] };
+  }
+  try {
+    const { recordsRoot } = standaloneRoots(project, {
+      paths: path, windows: process.platform === "win32", home: homedir(), absolute: validRecordsRoot,
+      get: key => key === "OPENSPEC_DELIVERY_RECORDS_ROOT" ? undefined : process.env[key],
+    });
+    return { provenance: "default", root: recordsRoot };
+  } catch {
+    return { provenance: "default", root: null, reason: "Unavailable records root" };
+  }
+}
+
+export function recordIdentifier(root, file, credentialPrefix) {
+  if (!root || !validRecordsRoot(file)) return "[redacted]";
+  const relative = path.relative(root, file);
+  if (!relative) return ".";
+  const parts = relative.split(path.sep);
+  if (path.isAbsolute(relative) || parts.length > 4 ||
+      parts.some(part => credentialPrefix.test(part) || !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,254}$/.test(part) || part.endsWith("."))) {
+    return "[redacted]";
+  }
+  return parts.join("/");
 }
 
 export function mergeRecordsRoot(selected, declared, value) {

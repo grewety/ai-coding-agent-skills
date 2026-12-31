@@ -1,12 +1,13 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import fs from "node:fs";
-import { hostname, homedir } from "node:os";
+import { hostname } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { assertUnlinkedPath, lanes, nativePathKey, slugPattern, standaloneRoots, validCalendarDate } from "./lib.mjs";
+import { assertUnlinkedPath, lanes, nativePathKey, slugPattern, validCalendarDate } from "./lib.mjs";
 import { parseRecordJson, readBytes, sameNode } from "./record-io.mjs";
+import { credentialPrefix } from "./local-config.mjs";
 import { bindingDeclarations } from "./scaffold-paths.mjs";
-import { validRecordsRoot } from "./wiki-runtime.mjs";
+import { fleetRecordsBinding, recordIdentifier, validRecordsRoot } from "./wiki-runtime.mjs";
 import { subcommandHelp } from "./wiki-help.mjs";
 
 const join = path.join;
@@ -414,22 +415,36 @@ function lockState(root) {
 const handoverReason = "handover-without-grant";
 
 function handoverWithoutGrant(root) {
-  const active = fs.readdirSync(root).some(name => slotName.test(name) || name === ledger ||
-    name === ledger + ".update" || name.startsWith(prefix));
-  requireValid(!active, "Runner evidence without grant");
+  for (const entry of list(root)) {
+    const name = entry.name;
+    if (slotName.test(name) || name === ledger || name === ledger + ".update" || name.startsWith(prefix)) {
+      probe(join(root, name), entry.isDirectory(), true, Boolean);
+      throw new Error("Runner evidence without grant");
+    }
+    if (name === "waves" || name === "inbox" || entry.isFile() || !/^[a-z0-9][a-z0-9-]{0,199}$/.test(name)) continue;
+    const dir = join(root, name);
+    probe(dir, true, true, present => {
+      requireValid(present && !probe(join(dir, "runner-slot.json"), false, true, Boolean), "Runner slot without grant");
+    });
+  }
   const waves = join(root, "waves");
   return probe(waves, true, true, present => {
     if (!present) return false;
     let found = false;
     for (const entry of list(waves)) {
+      if (entry.name.endsWith(".json")) {
+        probe(join(waves, entry.name), false, true, Boolean);
+        throw new Error("Wave checkpoint without grant");
+      }
       if (!entry.name.startsWith("wave-") || entry.isFile()) continue;
       const dir = join(waves, entry.name);
       probe(dir, true, true, info => {
-        requireValid(info && !exists(join(dir, "state.json")), "Wave state without grant");
+        requireValid(info && !probe(join(dir, "state.json"), false, true, Boolean), "Wave state without grant");
         if (probe(join(dir, "handover.md"), false, true, Boolean)) found = true;
+        for (const name of ["rotation-prompt.md", "rotation.json"]) probe(join(dir, name), false, true, Boolean);
       });
     }
-    requireValid(!found || !exists(join(root, "runner.lock")), "Conflicting runner lock");
+    requireValid(!found || !probe(join(root, "runner.lock"), true, true, Boolean), "Conflicting runner lock");
     return found;
   });
 }
@@ -576,8 +591,9 @@ function identity(file, directory, privateEntry, optional = false) {
   if (process.platform !== "win32") {
     requireValid((info.mode & 0o444n) !== 0n && (!directory || (info.mode & 0o111n) !== 0n),
       "Unreadable evidence");
-    if (privateEntry) requireValid(info.uid === BigInt(process.geteuid()) &&
-      (info.mode & 0o077n) === 0n, "Unsafe record permissions");
+    if (privateEntry && (info.uid !== BigInt(process.geteuid()) || (info.mode & 0o077n) !== 0n)) {
+      throw Object.assign(new Error("Unsafe record permissions"), { unsafeRecord: file });
+    }
   }
   fs.accessSync(file, fs.constants.R_OK | (directory ? fs.constants.X_OK : 0));
   return info;
@@ -683,35 +699,41 @@ function projectDirectories(vault) {
   return list(join(vault, "projects")).filter(entry => entry.isDirectory() && !entry.name.startsWith(".")).map(entry => entry.name).sort();
 }
 
-function recordsDirectory(declarations, project) {
-  requireValid(declarations, "Unavailable bindings");
-  const rows = declarations.filter(row => row.project_key === project);
-  requireValid(rows.length <= 1, "Duplicate project binding");
-  const row = rows[0] ?? {};
-  const local = "records_root_" + process.platform;
-  let root;
-  if (Object.keys(row).some(key => /^records_root(?:_|$)/.test(key))) {
-    requireValid(row.project_path === "projects/" + project, "Project path mismatch");
-    root = Object.hasOwn(row, local) ? row[local] : row.records_root;
-  } else {
-    root = standaloneRoots(project, {
-      paths: path, windows: process.platform === "win32", home: homedir(), absolute: validRecordsRoot,
-      get: key => key === "OPENSPEC_DELIVERY_RECORDS_ROOT" ? undefined : process.env[key],
-    }).recordsRoot;
+function recordsDirectory(binding, counts) {
+  requireValid(validRecordsRoot(binding.root), binding.reason ?? "Unavailable records root");
+  const root = path.resolve(binding.root);
+  if (binding.provenance === "default" && counts.now === 0 && Object.values(counts).every(Number.isInteger)) {
+    const parent = path.dirname(root);
+    const before = checkedDirectory(parent);
+    if (!identity(root, true, true, true)) {
+      requireValid(!identity(root, true, true, true) && sameNode(before, checkedDirectory(parent)), "Evidence changed");
+      throw Object.assign(new Error("ENOENT"), { uninitialized: true });
+    }
   }
-  requireValid(validRecordsRoot(root), "Unavailable records root");
-  root = path.resolve(root);
   return { root, initial: checkedDirectory(root, true) };
 }
 
-function observer(diagnostics, vault, project = null) {
+function observer(diagnostics, vault, project = null, binding) {
   return (field, operation) => {
     try { return operation(); }
     catch (error) {
       // Do not echo record contents or private binding paths in diagnostics.
       const reason = error.code ?? (error instanceof SyntaxError ? "invalid-json" :
         error.constructor === Error ? error.message : "invalid-evidence");
-      diagnostics.push({ vault, project, field, reason });
+      const diagnostic = { vault, project, field, reason };
+      if (field === "records_root") {
+        diagnostic.provenance = error.uninitialized ? "default-uninitialized" : binding.provenance;
+        diagnostic.severity = error.uninitialized ? "advisory" : "error";
+      }
+      if (field === "train" || field === "grant") {
+        diagnostic.severity = reason === handoverReason ? "advisory" : "error";
+      }
+      if (error.unsafeRecord) {
+        diagnostic.severity = "error";
+        diagnostic.record = recordIdentifier(binding.root, error.unsafeRecord, credentialPrefix);
+        diagnostic.remediation = "Check ownership and restore 0700 directories and 0600 files.";
+      }
+      diagnostics.push(diagnostic);
       return null;
     }
   };
@@ -729,17 +751,18 @@ function snapshot(vault, alias, now, diagnostics) {
   });
   const projects = [];
   for (const project of names) {
-    const observe = observer(diagnostics, vault, project);
     if (!slugPattern.test(project)) {
       diagnostics.push({ vault, project, field: "project", reason: "invalid-name" });
       continue;
     }
+    const binding = fleetRecordsBinding(bindings, project);
+    const observe = observer(diagnostics, vault, project, binding);
     const briefs = join(vault, "projects", project, "briefs");
     const counts = Object.fromEntries(lanes.map(lane => [lane, observe(lane, () =>
       eligibleFiles(join(briefs, lane), /\.md$/, { optional: true }).length)]));
     const inbox = inboxAt(bus, project, observe);
     const records = observe("records_root", () => {
-      const { root, initial } = recordsDirectory(bindings, project);
+      const { root, initial } = recordsDirectory(binding, counts);
       const pending_notes = observe("pending_notes", () =>
         eligibleFiles(join(root, "inbox"), /\.(json|md)$/, { optional: true, privateEntry: true }).length);
       const train = trainStatus(root, project, now, observe);

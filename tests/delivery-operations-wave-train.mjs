@@ -571,7 +571,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.48.0");
+    assert.equal(recorded?.skill_version, "1.49.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -619,7 +619,27 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
       assert.throws(() => invoke(...args), /empty next lane/);
       assert.equal(await exists(prompt), false);
       const next = await put("next-item");
-      const pointer = invoke(...args);
+      let pointer;
+      for (const mask of [0o002, 0o022, 0o077]) {
+        const previous = process.umask(mask);
+        try { pointer = invoke(...args); } finally { process.umask(previous); }
+        if (process.platform !== "win32") {
+          for (const file of [handover, prompt]) assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+        }
+      }
+      if (process.platform !== "win32") {
+        const original = fs.statSync(handover).ino;
+        fs.chmodSync(prompt, 0o644);
+        assert.throws(() => invoke(...args), /permissions/);
+        assert.equal(fs.statSync(handover).ino, original);
+        fs.chmodSync(prompt, 0o600);
+        const waves = path.join(root, "waves");
+        fs.mkdirSync(waves, { mode: 0o700 });
+        fs.chmodSync(waves, 0o755);
+        const nested = args.map(value => value === prompt ? path.join(waves, "wave-1/prompt.md") : value);
+        assert.throws(() => invoke(...nested), /owner-private directory/);
+        fs.rmdirSync(waves);
+      }
       assert.ok(pointer.length <= 500 && !pointer.includes("\n"));
       assert.match(pointer, /one \| two/);
       const { renderRotationPrompt } = await loadWiki("wiki-wave");

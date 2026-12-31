@@ -1,5 +1,7 @@
 # OpenSpec prerequisite contracts
 
+For optional wiki rotation, follow the [private output and fleet checks](delivery-operations.md#fleet-status) before using a new records directory.
+
 Follow [installation](../docs-lab/start/installation.md#add-upstream-workflows) for setup. The [OpenSpec SDLC](openspec-workflow.md) requires four independent checks.
 
 1. Make OpenSpec CLI **2.4.2** available through its npm package on Node

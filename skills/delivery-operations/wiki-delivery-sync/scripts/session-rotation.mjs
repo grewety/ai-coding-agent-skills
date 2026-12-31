@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
+import { readBytes } from "./record-io.mjs";
 import { assertUnlinkedPath, fileSnapshot, localGitEnv, sameNativePath, projectNames, safeVaultPath, vaultRoot } from "./lib.mjs";
 import { rotationBounds } from "./wiki-fleet-status.mjs";
 import { rotationSettings } from "./local-config.mjs";
@@ -13,7 +13,7 @@ import { checkAgyLaunch } from "./wiki-env-probe.mjs";
 import {
   CORE_COMMAND_TIMEOUT_MS, VERIFIED_YOLO_SUPERVISOR_AGENTS, chooseAdapter, closeCorePredecessors,
   closeStaleSupervisorPanes, coreAttachment, coreLaunchConflict, openCoreSuccessor, orcaScreenText,
-  parseCommandJson, rotationDocuments, rotationFailure, validCoreLabel,
+  parseCommandJson, prepareRotationOutputs, rotationDocuments, rotationFailure, validCoreLabel,
 } from "./session-rotation-adapters.mjs";
 
 export { VERIFIED_YOLO_SUPERVISOR_AGENTS, closeStaleSupervisorPanes };
@@ -583,14 +583,11 @@ export function executeRotation(options = {}, runner = defaultRunner) {
 
   const conflict = core && coreLaunchConflict(core, name);
   if (conflict) return conflict;
-  verifyPrivateDirectory(recordsRoot);
   safeVaultPath(recordsRoot, "waves/" + wave);
-  mkdirSync(waveDir, { recursive: true, mode: 0o700 });
-  verifyPrivateDirectory(waveDir);
+  const publish = prepareRotationOutputs([handoverFile, rotationFile], recordsRoot);
   const files = rotationDocuments(options, handoverDoc, rotationPrompt);
   if (!mayProceed()) return rotationFailure("Rotation paused or expired");
-  publishBytes(handoverFile, files.document, { replace: true });
-  publishBytes(rotationFile, files.prompt, { replace: true });
+  publish([files.document, files.prompt]);
   if (!mayProceed()) return rotationFailure("Rotation paused or expired");
 
   if (core) {

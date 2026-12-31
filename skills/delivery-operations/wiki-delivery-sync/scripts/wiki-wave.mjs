@@ -1,10 +1,10 @@
-import { rotationDeadline } from "./session-rotation-adapters.mjs";
+import { prepareRotationOutputs, rotationDeadline } from "./session-rotation-adapters.mjs";
 import { customReviewPolicy, resolveReviewGates } from "./wiki-review-gates.mjs";
 import { rotationOptions } from "./wiki-help.mjs";
 import { existsSync, lstatSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
-import { assertUnlinkedPath, atomicWrite, briefIdClaims, fileSnapshot, lanes, laneTitle, matchesBriefIdentity, parseFrontmatter, projectNames, readText, safeVaultPath, validCalendarDate, validChangeId } from "./lib.mjs";
+import { briefIdClaims, fileSnapshot, lanes, laneTitle, matchesBriefIdentity, parseFrontmatter, projectNames, readText, safeVaultPath, validCalendarDate, validChangeId } from "./lib.mjs";
 import { locateActiveBrief, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki.mjs";
 import { createOverlapCheck, inspectStoreGuard, lintNextBriefs } from "./wiki-overlap.mjs";
 import { ClaimRefusal, claimProjectConfigured, claimProjection, renewalDecision, runClaim } from "./wiki-claims.mjs";
@@ -794,12 +794,10 @@ export function emitWave(handover, values) {
     throw new Error("Rotation paths must be distinct");
   }
   if (!values["dry-run"]) {
-    for (const file of outputs) {
-      assertUnlinkedPath(file, path, (part) => lstatSync(part, { throwIfNoEntry: false }) ??
-        { isSymbolicLink: () => false });
-    }
-    if (cleanHandoverFile) atomicWrite(path.resolve(cleanHandoverFile), JSON.stringify(handover, null, 2));
-    if (cleanRotationFile) atomicWrite(path.resolve(cleanRotationFile), full);
+    const documents = [];
+    if (cleanHandoverFile) documents.push(Buffer.from(JSON.stringify(handover, null, 2) + "\n"));
+    if (cleanRotationFile) documents.push(Buffer.from(full.endsWith("\n") ? full : full + "\n"));
+    prepareRotationOutputs(outputs)(documents);
   }
   if (!rotation) return JSON.stringify(handover);
   return values.json && !values.pointer ? JSON.stringify({ handover, rotation_prompt: full }) : prompt;

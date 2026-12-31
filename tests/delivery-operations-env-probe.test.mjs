@@ -897,7 +897,7 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   await write(vault, "projects/app/PROJECT.md", "---\nproject_key: app\nrepository: example/app\n---\n");
   const before = await snapshotFiles(vault);
   const report = probe();
-  assert.equal(report.vault.baselineVersion, "1.48.0");
+  assert.equal(report.vault.baselineVersion, "1.49.0");
   if (process.platform !== "win32") {
     const { doctor } = await loadWiki("wiki-check");
     const base = path.join(root, "insecure-base");
