@@ -3,13 +3,17 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync,
-  symlinkSync, writeFileSync } from "node:fs";
+  symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compilePipeline } from "../skills/delivery-operations/release-train-supervisor/scripts/pipeline-schema.mjs";
+import { createDecisionCard, inspectDecisionCard }
+  from "../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs";
 import { grantDigest, validatedGrant } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-lifecycle.mjs";
-import { templates, watchdog } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
+import { hash } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-recap-proof.mjs";
+import { patrol, templates, watchdog } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
+import { migratedPilot, repository } from "./wave-train-runner-tick-helpers.mjs";
 
 const scripts = fileURLToPath(new URL("../skills/delivery-operations/release-train-supervisor/scripts/", import.meta.url));
 function fixture(t) {
@@ -356,4 +360,50 @@ test("a new alert failure resets confirmation without indefinitely blocking veri
   assert.deepEqual(f.events, []);
   f.advance();
   assert.equal(await f.poll(undefined, "local-alert-failed"), "recovered");
+});
+
+test("alert failures preserve pending holds and eligible peers in tick and patrol", async t => {
+  const { root, tick, host, registry } = await migratedPilot(t);
+  host.members.push(repository(root, "first"), repository(root, "second"));
+  await tick();
+
+  const observe = host.observe;
+  host.stallGuard = { adapter: "herdr" };
+  host.observe = function(request) {
+    return { ...observe.call(this, request), supervisor: { role: "supervisor", caller: false, agent: "agy", verified: true,
+      pane: "t1", placement: "work", boot: "b", pid: 3, start: "start", progress: "p", status: "idle",
+      driverActive: false, waitsVerified: true, monitorUntil: 0, resumed: false, terminationFailed: false } };
+  };
+
+  const context = { recordsRoot: root, project: "demo" };
+  for (const mode of ["missing", "failed", "expired"]) {
+    host.localAlert = mode === "missing" ? undefined : {
+      adapter: "herdr", qualified: true,
+      deliver() {
+        if (mode === "failed") throw Error("offline");
+        return { delivered: true };
+      },
+    };
+    host.challenges.length = 0;
+    const now = Date.now();
+    const card = createDecisionCard({ ...context, clock: () => now - 2000 }, {
+      scope: "slot", changeId: "first", gateType: "governance-stop",
+      dangerTag: "Door: two-way · Blast radius: one frozen slot", summary: "Check custody",
+      options: [{ code: "A1", label: "Stop", recommended: true, outcome: "halt" },
+        { code: "A2", label: "Continue", recommended: false, outcome: "proceed" }],
+      ...(mode === "expired" && { expiresAt: new Date(now - 1000).toISOString() }),
+    });
+    const localAlertError = mode === "expired" ? "card-expired" : "local-alert-failed";
+    assert.deepEqual(await patrol(registry), [{ project: "demo", status: "observed", localAlertError }]);
+    assert.equal(host.challenges.at(-1).members_sha256, hash(JSON.stringify(["second"])));
+    host.moves.length = 0;
+    const result = await tick();
+    assert.equal(result.localAlertError, localAlertError);
+    assert.equal(result.slots.length, 2);
+    assert.deepEqual(host.moves, ["second"]);
+    assert.equal(inspectDecisionCard(context, card.cardId).status, "pending");
+    // The pilot stops before moving briefs. Reset the card and patrol observation for the next mode.
+    unlinkSync(path.join(root, card.stateFile));
+    unlinkSync(path.join(root, "stall-guard", "guard.json"));
+  }
 });

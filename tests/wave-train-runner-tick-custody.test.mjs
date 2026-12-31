@@ -11,13 +11,11 @@ import { acquireTick, assertLegacy, intent, runTick, reap, observeSlots }
 import { adapterWorkload, containment, validCore, claimLaunch, launchDir, nativeWorkload, machine, mono, record, save, terminate }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-wrapper.mjs";
 import { processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
-import { createDecisionCard, createSlotHold, inspectDecisionCard, verifyDecisionReply }
+import { createSlotHold, inspectDecisionCard, verifyDecisionReply }
   from "../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs";
 import { readCheckpoint, writeCheckpoint, requestHold, reconcileCard }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
-import { patrol } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
-import { hash } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-recap-proof.mjs";
-import { tickCases, deadPid, scripts, cli, native, wave, mkdir, initial, migratedPilot, removeScratch, repository, scratch, until }
+import { tickCases, deadPid, scripts, cli, native, wave, mkdir, initial, removeScratch, scratch, until }
   from "./wave-train-runner-tick-helpers.mjs";
 
 const { test, isolated, runIsolated } = tickCases(nodeTest, import.meta.url);
@@ -421,52 +419,5 @@ isolated("qualified adapters dispatch in parallel and require every escaped desc
   const outcomes = await Promise.allSettled(jobs);
   assert.deepEqual(outcomes.map(row => row.status), ["rejected", "fulfilled"]);
 });
-
-async function alertFailureCase(t, mode) {
-  const { root, tick, host, registry } = await migratedPilot(t);
-  host.members.push(repository(root, "first"), repository(root, "second"));
-  await tick();
-
-  const observe = host.observe;
-  host.stallGuard = { adapter: "herdr" };
-  host.observe = function(request) {
-    return { ...observe.call(this, request), supervisor: { role: "supervisor", caller: false, agent: "agy", verified: true,
-      pane: "t1", placement: "work", boot: "b", pid: 3, start: "start", progress: "p", status: "idle",
-      driverActive: false, waitsVerified: true, monitorUntil: 0, resumed: false, terminationFailed: false } };
-  };
-  if (mode !== "missing") {
-    host.localAlert = {
-      adapter: "herdr", qualified: true,
-      deliver() {
-        if (mode === "failed") throw Error("offline");
-        return { delivered: true };
-      },
-    };
-  }
-  host.challenges.length = 0;
-
-  const context = { recordsRoot: root, project: "demo" };
-  const now = Date.now();
-  const card = createDecisionCard({ ...context, clock: () => now - 2000 }, {
-    scope: "slot", changeId: "first", gateType: "governance-stop",
-    dangerTag: "Door: two-way · Blast radius: one frozen slot", summary: "Check custody",
-    options: [{ code: "A1", label: "Stop", recommended: true, outcome: "halt" },
-      { code: "A2", label: "Continue", recommended: false, outcome: "proceed" }],
-    ...(mode === "expired" && { expiresAt: new Date(now - 1000).toISOString() }),
-  });
-  const localAlertError = mode === "expired" ? "card-expired" : "local-alert-failed";
-  assert.deepEqual(await patrol(registry), [{ project: "demo", status: "observed", localAlertError }]);
-  assert.equal(host.challenges.at(-1).members_sha256, hash(JSON.stringify(["second"])));
-  host.moves.length = 0;
-  const result = await tick();
-  assert.equal(result.localAlertError, localAlertError);
-  assert.equal(result.slots.length, 2);
-  assert.deepEqual(host.moves, ["second"]);
-  assert.equal(inspectDecisionCard(context, card.cardId).status, "pending");
-}
-
-isolated("missing alert adapter preserves pending holds and eligible peers in tick and patrol", t => alertFailureCase(t, "missing"));
-isolated("failed alert delivery preserves pending holds and eligible peers in tick and patrol", t => alertFailureCase(t, "failed"));
-isolated("expired alert card preserves pending holds and eligible peers in tick and patrol", t => alertFailureCase(t, "expired"));
 
 runIsolated();
