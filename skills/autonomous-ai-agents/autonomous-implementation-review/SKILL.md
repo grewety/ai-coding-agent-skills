@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.41.1
+version: 0.42.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -21,14 +21,15 @@ metadata:
 
 # Autonomous Implementation Review
 
-One authorized change and group per worker. No GitHub writes.
+One authorized change/group per worker. No GitHub writes.
 
 ## Portable core
 
 Use the [portable core and review rubric](references/worker-handoff.md) without Hermes or Herdr. It covers cross-family second opinions.
+Authorized advice via `scripts/review-dispatch.mjs` never seals candidates.
 Charter-v1 readiness grants no freeze, approval, execution or remote writes.
 
-## Optional runtime and review
+## Runtime and review
 
 Bind roles with `scripts/detect-agents.mjs` and `scripts/setup.mjs`.
 [Worker runtime](references/terminal-adapters.md#worker-runtime) and [Direct-CLI review](references/worker-handoff.md#direct-cli-candidate-and-approach-review)
@@ -66,7 +67,7 @@ The orchestrator alone decides continuation. The orchestrator does not edit work
 Under short-invocation policy, `/openspec-next` or `/openspec-delivery <name>`
 selects one approved group for bounded local setup and commits.
 
-Example (grants no authority):
+Example without authority
 
 ```text
 /goal draft /openspec-delivery <name>
@@ -79,8 +80,8 @@ For compression run `/goal pause`, `/compress here 2`, `/context`, `/goal resume
 
 ## Procedure
 
-1. Reconcile the isolated checkout via `openspec-delivery`. Reuse verified evidence. Stop discovery once bound.
-2. Before edits, check installed version against source and verify integrated-parent authority. The Driver edits by default. Follow [launch and settlement](references/worker-handoff.md#worker-launch-and-settlement).
+1. Verify isolation via `openspec-delivery`. Reuse verified evidence. Stop discovery once bound.
+2. Verify installed version against source and integrated-parent authority before edits. The Driver edits by default. Follow [launch and settlement](references/worker-handoff.md#worker-launch-and-settlement).
 3. Before gates, verify sealed settlement and exact-path output. Use `readHandoff` and `exposeOperatorInteraction` on waits (Herdr fallback, one `--resume-from` on `inconclusive`). See [Executor turn-cap recovery](#executor-turn-cap-recovery).
 4. Freeze the committed candidate via `openspec-delivery`. Send its packet and gates to the Reviewer.
 5. Follow `references/worker-handoff.md`. Require actionable findings or literal `Verdict: No findings` with empty findings and empty coverage limitations.
@@ -91,7 +92,7 @@ For compression run `/goal pause`, `/compress here 2`, `/context`, `/goal resume
 ## Executor turn-cap recovery
 
 `Iteration budget exhausted` stops the worker. It never self-continues or switches role.
-Only the Driver decides each cap handoff via delivery's `workerContinuationDecision`.
+Only the Driver handles caps via delivery's `workerContinuationDecision`.
 Allow one continuation per native task in the existing checkout. A second cap stops. Never reset by splitting, relabeling or switching sessions.
 Keep identity, budget, review, native-input gates and legacy approvals under `references/worker-handoff.md`.
 

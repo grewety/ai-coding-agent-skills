@@ -14,6 +14,14 @@ import { execFixtureSync } from "./test-shards.mjs";
 import "./harness-manifests.mjs";
 import { exists, gitIn, read, write } from "./delivery-operations-fixture.mjs";
 
+test("standalone advice is separate from sealed candidate review", async () => {
+  const guide = await readFile(new URL("../docs/claude-reviewer.md", import.meta.url), "utf8");
+  const section = guide.split("## Advisory dispatch")[1].split("\n## ")[0];
+  for (const token of ["review-dispatch.mjs", "REVIEW_DISPATCH_QUALIFICATIONS", "commandDenial",
+    "--mode brief-dual", "--mode delta", "--prior-findings", "--fallback", "--parallel",
+    "advisory: true", "sealed_candidate_eligible: false"]) assert.ok(section.includes(token), token);
+});
+
 test("portable Driver guidance preserves custody, stream framing and safe closeout", async () => {
   const base = new URL("../skills/delivery-operations/", import.meta.url);
   const guide = name => readFile(new URL(`release-train-supervisor/references/${name}.md`, base), "utf8");

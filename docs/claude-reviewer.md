@@ -41,9 +41,26 @@ uses the native control pipe so the helper can settle the review process tree.
 
 The runner checks the worktree before and after launch and accepts only a strict JSON verdict whose `target` equals HEAD. Use `--head` to require a specific full SHA. `--out` saves the JSON result to a new file outside source worktrees and shared Git metadata. The same location rule applies to `--prompt-out`. With `--allow-dirty`, compatible transports inspect the pinned Git objects. Direct Windows Claude OAuth requires a clean checkout because its read-only tools inspect worktree files.
 
+## Advisory dispatch
+
+Use the reviewer package's `scripts/review-dispatch.mjs` for standalone advice. Each invocation sends the supplied content to the selected providers and writes one external JSON file. Obtain inference and data-sharing authority for all attempts first. Examples use synthetic paths and grant no authority.
+
+```sh
+node scripts/review-dispatch.mjs --mode brief-dual --brief brief.md --reviewer claude:claude-opus-5-5:high --reviewer agy:gemini-4-neon:high --out "$PRIVATE/brief.json"
+node scripts/review-dispatch.mjs --mode delta --repo "$REPO" --base "$BASE_SHA" --head "$HEAD_SHA" --prior-findings "$PRIOR" --reviewer codex:gpt-5.4:high --out "$PRIVATE/delta.json"
+```
+
+Select `brief-dual`, `stage1`, `stage2`, `delta` or `second-opinion`. Supply a brief or two full commit IDs in a checkout. Optional prior findings travel as untrusted text. The 4 MiB prompt includes framing. Results bind the exact range and diff hash or both raw and wiki review hashes, plus the prior findings hash when present.
+
+Use a trusted environment with Python 3 and separately qualified native executables. Set `REVIEW_DISPATCH_QUALIFICATIONS` to a JSON object keyed by each exact `client:model:effort`, including fallback. Each value contains an `executable` object with canonical absolute `path` and lowercase `sha256`. For AgY supply the observed `commandDenial` with `reference`, `settingsSha256`, `outcome` of `denied` and `commandStarted` false from the matching static settings probe. Retain the trusted record outside reviewed inputs. The CLI checks pins and observations. It cannot authenticate who provided them. Supply the corresponding environment credentials separately (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`). No ambient home profiles are mounted.
+
+Repeat `--reviewer` for sequential reviews or add `--parallel`. Brief dual and second opinion require two distinct model families even after substitution. One explicit `--fallback client:model:effort` can replace a settled rate limit, overload or unavailable model with unambiguous provider evidence. Denials, forbidden tools, inconsistent streams, authentication failures and source mutations abort publication. Use a new filename in a trusted directory outside checkouts and Git metadata with hard-link support.
+
+Inspect `verdict` and ordered `reviews` even on exit zero. A veto or critical, high, medium or blocking finding yields `REQUEST_CHANGES`. Low and info findings remain visible. Exit failure means the review is unusable. Every mode returns `advisory: true` and `sealed_candidate_eligible: false`. Stage 2 advice cannot replace sealed candidate review.
+
 ## Packaged Direct-CLI review
 
-Install core skill 0.41.1 from the optional `autonomous-orchestration` 1.31.1 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.42.0 from the optional `autonomous-orchestration` 1.32.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Windows native help probes recheck incomplete Job membership snapshots within
 the existing deadline. Help requires a zero exit and confirmed settlement.

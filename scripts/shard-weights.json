@@ -1756,6 +1756,7 @@
         "review-candidate.test.mjs": 10400,
         "review-direct-receipts.test.mjs": 29600,
         "review-direct-runtime.test.mjs": 42600,
+        "review-dispatch.test.mjs": 1800,
         "review-git-safety.test.mjs": 6600,
         "review-incremental.test.mjs": 36100,
         "run-implementer.test.mjs": 400,
@@ -2279,6 +2280,7 @@
         "review-candidate.test.mjs": 34200,
         "review-direct-receipts.test.mjs": 28800,
         "review-direct-runtime.test.mjs": 45900,
+        "review-dispatch.test.mjs": 1800,
         "review-git-safety.test.mjs": 21100,
         "review-incremental.test.mjs": 34100,
         "run-implementer.test.mjs": 1800,
@@ -4087,6 +4089,9 @@
           "wave-train-watchdog.test.mjs": 2247,
           "wave-train-runner-derivation.test.mjs": 16102
         },
+        "provisionalMs": {
+          "review-dispatch.test.mjs": 1707
+        },
         "bundledDocumentationMs": 717256,
         "refreshJobIds": {
           "docs-site.test.mjs": "163642880775",
@@ -4283,6 +4288,9 @@
           "wave-train-runner-tick.test.mjs": 17445,
           "wave-train-watchdog.test.mjs": 944
         },
+        "provisionalMs": {
+          "review-dispatch.test.mjs": 1707
+        },
         "bundledDocumentationMs": 43634,
         "refreshJobIds": {
           "docs-site.test.mjs": "163642880805",
@@ -4362,6 +4370,7 @@
     "review-candidate.test.mjs": 46100,
     "review-direct-receipts.test.mjs": 77700,
     "review-direct-runtime.test.mjs": 96200,
+    "review-dispatch.test.mjs": 1800,
     "review-git-safety.test.mjs": 37900,
     "review-incremental.test.mjs": 79200,
     "run-implementer.test.mjs": 2900,
@@ -4453,6 +4462,7 @@
     "review-candidate.test.mjs": 25500,
     "review-direct-receipts.test.mjs": 76600,
     "review-direct-runtime.test.mjs": 64000,
+    "review-dispatch.test.mjs": 1800,
     "review-git-safety.test.mjs": 22000,
     "review-incremental.test.mjs": 70000,
     "run-implementer.test.mjs": 1000,

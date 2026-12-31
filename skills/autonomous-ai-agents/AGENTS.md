@@ -4,7 +4,7 @@ Run `npm run check:candidate -- --base origin/main --json` before review.
 Use the [catalog](../../.claude-plugin/marketplace.json) for versions and [limits](../../scripts/limits.json) for budgets.
 - Always verify the [orchestration module boundaries](../../docs/worker-runtime.md#orchestration-module-ownership) and [reviewer safeguards](../../docs/claude-reviewer.md#reviewer-implementation-safeguards).
 - Ask first before reservation, terminal input or live qualification.
-- Never grant writes on the strength of a review or a worker result.
+- Reviews and worker results grant no writes.
 
 ## Purpose
 
@@ -25,12 +25,13 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 - The Antigravity implementer is explicit and single-worker. `implementer-sandbox.mjs` owns the pinned Bubblewrap boundary and native file tool policy. Recheck the exact workspace and allowlist after original process settlement. Keep Codex as the default and preserve original frozen package pins.
 - The Windows Core implementer is explicit and single-worker. The implementer supervisor owns terminal and request custody, native Windows Job settlement, and ownership-bound removal. The passive Herdr watcher keeps its existing lifecycle classification. Preserve historical runtime inventories.
 
-- The implementation and review phases use distinct, goal-named sessions; review is read-only. One qualified client and the same model may run roles sequentially unless project policy sets `requireDistinctModels: true`.
+- Use distinct goal-named implementation and review sessions. Review is read-only. Roles may share a qualified client and model sequentially unless policy sets `requireDistinctModels: true`.
 - Bind optional cross-critique to independent sealed receipts and one shared ledger. Bind annotated-diff-v1 citations to packet anchors and review-local conventions to verified Git blobs.
-- For opted-in candidate second opinions, require three distinct model families, paired evidence and a single reservation covering both launches.
+- `scripts/review-dispatch.mjs` gives advisory results only. Require exact inputs, qualified read-only clients and external output.
+- Candidate second opinions require opt-in, three distinct model families, paired evidence and one reservation for both launches.
 - Orca environment hints do not qualify a worker interaction route. Preserve the selected qualified Direct-CLI route and separately qualify any Orca same-session worker interaction.
 - Never infer autonomous commit authority or a pane selection from labels, focus, or agent identity.
-- Planning-only requests end after design. An approved plan is a prerequisite, not authorization to reserve a phase or dispatch the implementation/review loop.
+- Planning-only requests end after design. Plan approval is required but grants no reservation or dispatch.
 - Explicit launch selection or an answered form precedes reservation and every pane mutation on the retained Herdr interaction surface; a timeout is not consent. The helper validates supplied evidence, not its authenticity or future liveness.
 - Assignments selecting terminal execution use a qualified terminal adapter (`hermes`, `claude-code`, `codex`, `grok-build`). `HERDR_ENV` neither selects nor forces a role transport; Herdr remains available as the prequalified same-session human-input fallback (`references/terminal-adapters.md#herdr`, `references/terminal-adapters.md#lifecycle-watch`). `delegate_task` is research-only and never substitutes for session-scoped role execution. Requests for `code-tab-phase-roles` (`references/terminal-adapters.md#claude-code-roles`) or operator-selected Herdr pane dispatch stop at `resolveLegacyRouteRequest` with `status: "retired-route"`.
 - The helper accepts Herdr pane-list JSON and optional operator-selection evidence; it must not control panes or send input.
