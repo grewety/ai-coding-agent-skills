@@ -638,6 +638,15 @@ Slot inspection SHALL give equivalent human and --json results without writes or
 
 The runner SHALL serialize `tick --once` by OS exclusive creation per canonical records root, bind the lock to host, boot, PID and native start token, and bound inline commands and tick duration.
 
+#### Scenario: Concurrent first acquisition
+- **WHEN** independent processes race on a valid fresh root without `tick.guard` and the winner holds its lease
+- **THEN** the runner SHALL bound publication retries, admit exactly one owner and return `null` (busy) to every other caller without throwing on transient publication or turnover
+- **AND** a new caller can acquire after release
+
+#### Scenario: Unsafe guard
+- **WHEN** a guard is corrupt, redirected, persistently hard-linked or has a version other than numeric 1
+- **THEN** the runner SHALL reject it without modifying it or entering the lock transition
+
 #### Scenario: Contention
 - **WHEN** ticks race for a live or abandoned lock
 - **THEN** return exit 0 and `{"status":"busy"}` for contention and admit at most one successor after proven local owner death and atomic custody revalidation
