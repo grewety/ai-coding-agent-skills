@@ -23,7 +23,7 @@ Supervisor and wiki are independent in `delivery-operations`. The adopter contro
 
 - Supervisor owns [tick custody, Refinery, signed closeout, pinned hosts and patrol](release-train-supervisor/references/wave-train.md#private-patrol). Preserve verified custody, stop precedence and exclusive publication.
 
-`release-train-supervisor` owns [portable dispatch](release-train-supervisor/references/dispatch.md), verified direct interactive Driver launch, Core space inheritance, one-shot monitoring and private handover CLI and schema.
+Supervisor owns [portable dispatch](release-train-supervisor/references/dispatch.md), verified direct interactive Driver launch, Core space inheritance, one-shot monitoring and the private handover CLI with offline schemas and templates.
 
 - Read [Driver safeguards](release-train-supervisor/references/driver-safeguards.md#lifecycle-guidance) before editing Supervisor transport, terminal reuse, retirement, exact-head closeout readback or companion preflight. Require qualified private briefs, explicit reuse and ordered retirement with complete evidence. Supervisor checks lifecycle and phase limits. Hold untrusted auto actions for reviewed digest match or explicit operator approval.
 - Keep [launches quiet](release-train-supervisor/references/driver-safeguards.md#operator-attention). Reserve alerts and workspace attention for numbered Supervisor Decision Cards requiring input.

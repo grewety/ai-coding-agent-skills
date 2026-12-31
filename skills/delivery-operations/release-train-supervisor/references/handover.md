@@ -7,30 +7,39 @@ Publish via a sibling temporary file and atomic rename. The records describe
 observations and claimed decisions. The adopting workflow verifies authority
 and reconciles live Git and GitHub before governance actions.
 
+## Inspect records offline
+
+Set `handover_cli` to the packaged `scripts/handover-write.mjs` and use Node 22
+or newer. These commands print JSON without reading live state. Run each
+alone. The first returns both descriptors. Each description selects one,
+including nested fields, conditional requirements and applicable time bounds.
+
+```sh
+node "$handover_cli" --schema
+node "$handover_cli" describe --kind driver --json
+node "$handover_cli" describe --kind decision --json
+node "$handover_cli" --template driver
+node "$handover_cli" --template decision
+```
+
+Templates are untrusted synthetic examples with fixed times and no authority.
+Replace placeholders with verified observations before use. For example,
+consult the Driver description's `stages` entry for `freeze-ready` and the
+decision description's `actions` entry for the intended action. The query
+switch `--json` takes no payload. Never combine queries with writes, reads
+or Herdr reporting.
+
 ## Driver checkpoint
 
-Call the packaged `scripts/handover-write.mjs` with Node 22 or newer and
-an absolute records root. The following command writes only the exact
-change's handover from a locally prepared, bounded JSON record.
+Pass the absolute parent as `records_root`. The writer appends the change ID
+once and requires that private child to exist. The following command writes
+only the exact change's handover from a locally prepared, bounded JSON record.
 
 ```sh
 node "$handover_cli" --records-dir "$records_root" --change-id "$change_id" --json "$checkpoint_json"
 ```
 
-| Field | Schema version 1 |
-| --- | --- |
-| `schema_version`, `change_id` | `1` and the exact pre-minted change identity. |
-| `state` | `working`, `blocked`, `ready` or `completed`. A Supervisor may recognize legacy `done` as a terminal observation. |
-| `stage`, `head` | Phase identifier and observed 40-character Git SHA or null. |
-| `packets` | Nonnegative integer `completed` and `total`, with completed at most total. |
-| `gates` | Named states `pass`, `fail`, `pending`, `blocked` or `skipped`. |
-| `pr` | Null or an observed PR object with `number`, HTTPS PR `url`, optional `head` and optional `state`. |
-| `blocker`, `next_action`, `updated_at` | Nullable blocker, next safe action and UTC timestamp. Completion clears the blocker. |
-| `planCommit`, `planDigest` | Exact pair for frozen-plan readback. Required at `freeze-ready`, where the commit equals `head`. |
-
-`shipped` requires a completed checkpoint with verified head and passing
-`pages_parity` and `local_sync` gates. A failed validation preserves the
-published file. At a local `finish-ready` stop, report the exact reviewed
+A failed validation preserves the published file. At a local `finish-ready` stop, report the exact reviewed
 candidate and keep the separate finish grant pending.
 
 Under an explicitly selected Herdr route, optional `--report-herdr` checks
@@ -56,14 +65,9 @@ binding. The checkpoint remains available after an unavailable report.
 
 ## Supervisor decision
 
-After confirming operator authority, the Supervisor publishes version `1`,
-the exact `change_id`, a unique `decision_id`, an allowed `action` and UTC
-`issued_at`. Allow `approve`, `approve-and-run`, `finish`, `retry`,
-`disposition` and `stop`. Include `planCommit` and `planDigest` for plan
-approval or the exact `candidate` for finish. Optional `stage`,
-`summary` and typed `grants` provide observed context. The grant fields
-are `max_packets`, `budget_usd`, `change_cap_usd` and the paired
-`reviewer_host_config` and `reviewer_configuration_sha256`.
+After operator readback the Supervisor publishes the authorized decision
+using the installed contract. Check the descriptor's grant fields before
+writing. Keep unsupported policy settings in the separate policy record.
 
 The Driver selects the expected identity from its current records. This
 example performs a read for an already identified freeze-ready plan.
@@ -73,7 +77,7 @@ node "$handover_cli" --records-dir "$records_root" --change-id "$change_id" --re
 ```
 
 Supply `--candidate` for candidate-bound decisions and set
-`--max-age-seconds` to the current check window (default 360 seconds). A
+`--max-age-seconds` to the current check window. A
 missing, invalid, stale or mismatched decision returns a status and advice
 to hold the checkpoint. A current decision returns validated JSON data.
 Keep text literal and verify the exact approval and separate local or finish

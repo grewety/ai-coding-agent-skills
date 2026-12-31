@@ -36,13 +36,15 @@ async function releaseSource(directory, source = root) {
   const roles = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1235)"));
   assert.match(roles ?? "", /1\.43\.0[\s\S]*1\.58\.0/u);
   const context = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1245)"));
+  const handover = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1263)"));
+  assert.match(handover ?? "", /--schema.*1\.36\.0.*1\.64\.0/u);
   const dual = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1262)"));
   assert.match(dual ?? "", /brief-review-record.*1\.46\.0.*1\.63\.0/u);
   const acl = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1252)"));
   assert.match(acl ?? "", /1\.35\.0.*1\.45\.0.*1\.62\.0/u);
   assert.match(context ?? "", /1\.44\.0.*1\.60\.0/u);
   // Exercise the future tagged release without changing the source changelog.
-  await appendFile(file, `\n## ${tag}\n\n### Features\n\n${dual}\n\n${acl}\n\n${context}\n\n${roles}\n\n### Fixes\n\n${fleet}\n\n${pagination}\n\n### Documentation\n\n### Operations and governance\n`);
+  await appendFile(file, `\n## ${tag}\n\n### Features\n\n${handover}\n\n${dual}\n\n${acl}\n\n${context}\n\n${roles}\n\n### Fixes\n\n${fleet}\n\n${pagination}\n\n### Documentation\n\n### Operations and governance\n`);
   return directory;
 }
 
@@ -57,8 +59,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /OpenSpec 2\.4\.2 on Node 22\.20\.0\+/);
   assert.match(first, /\| capability-wireframes \| 1\.5\.2 \|/);
   assert.match(first, /\| openspec-next \| 0\.11\.6 \|/);
-  assert.match(first, /\| release-train-supervisor \| 1\.35\.0 \| 50 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.63\.0 \| 2 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.36\.0 \| 50 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.64\.0 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.46\.0 \| 57 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.32\.0 \| 50 \|/);
   assert.match(first, /\| openspec-development \| 1\.32\.0 \| 4 \|/);

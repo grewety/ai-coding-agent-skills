@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.63.0, wiki sync
-  is 1.46.0, and Supervisor is 1.35.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.64.0, wiki sync
+  is 1.46.0, and Supervisor is 1.36.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -426,6 +426,7 @@ manifest and the matched numbered output from ordinary delivery evidence.
 4. Read back the Driver request and arm the monitor in the same turn. Keep a
    bounded 180–360 second fallback alongside qualified early wakeups. On wake,
    read the [private Driver handover](../skills/delivery-operations/release-train-supervisor/references/handover.md).
+   Use `node "$handover_cli" --schema` to inspect both contracts offline. Templates never confer authority.
    Fall back to the pane when it is missing, malformed or stale. Reconcile
    live Git and GitHub before governance actions. Rearm before yielding while
    work remains in flight. One authorized writer updates and reads back the

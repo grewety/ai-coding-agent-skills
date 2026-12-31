@@ -641,7 +641,138 @@ fixtureTest("Supervisor wave selection preserves the recommendation and gates al
   await t.test("contribution analyst admits only fresh, tool-free and history-free launches", analystLaunchCases);
 });
 
+async function checkHandoverSchemas(t) {
+  const cwd = await scratch(t);
+  const query = (...args) => JSON.parse(run(process.execPath, [handoverCli, ...args], { cwd }));
+  const schemas = query("--schema");
+  const { handoverSchemas } = await loadSupervisor("handover-write");
+  assert.deepEqual(schemas, handoverSchemas());
+  for (const kind of ["driver", "decision"]) {
+    assert.deepEqual(query("describe", "--kind", kind, "--json"), schemas[kind]);
+  }
+  assert.deepEqual(schemas.driver.properties.state.enum, ["working", "blocked", "ready", "completed"]);
+  assert.deepEqual(schemas.decision.properties.action.enum,
+    ["approve", "approve-and-run", "finish", "retry", "disposition", "stop"]);
+  assert.equal(schemas.decision.freshness.defaultSeconds, 360);
+  assert.equal(schemas.decision.freshness.maxSeconds, 86400);
+  assert.deepEqual(schemas.decision.required, ["schema_version", "change_id", "decision_id", "action", "issued_at"]);
+  assert.deepEqual(schemas.decision.properties.grants.optional,
+    ["max_packets", "budget_usd", "change_cap_usd", "reviewer_host_config", "reviewer_configuration_sha256"]);
+}
+
+async function checkOfflineQueries(t) {
+  const cwd = privateFixtureDirectory(await scratch(t));
+  const guard = `
+    import fs from "node:fs";
+    import child from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    const deny = () => { console.trace(); process.exit(91); };
+    for (const key of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]) child[key] = deny;
+    const open = fs.openSync;
+    fs.openSync = (file, flags) => flags === "r" && String(file).endsWith(".mjs") ? open(file, flags) : deny();
+    for (const key of ["writeFileSync", "renameSync", "linkSync", "unlinkSync", "lstatSync"]) fs[key] = deny;
+    syncBuiltinESMExports();
+    const NativeDate = Date;
+    globalThis.Date = class extends NativeDate {
+      static now = deny;
+      constructor(...args) {
+        if (!args.length) deny();
+        super(...args);
+      }
+    };
+    process.env = new Proxy(process.env, {
+      get(env, key) {
+        if (/TOKEN|PASSWORD|CREDENTIAL|HERDR|RECORDS|GITHUB/i.test(String(key))) deny();
+        return env[key];
+      }
+    });
+  `;
+  const preload = "data:text/javascript;base64," + Buffer.from(guard).toString("base64");
+  const invoke = args => childProcess.spawnSync(process.execPath, ["--import", preload, handoverCli, ...args],
+    { cwd, encoding: "utf8", env: { PATH: "", SystemRoot: process.env.SystemRoot } });
+  const dir = path.join(cwd, exampleId);
+  await mkdir(dir, { mode: 0o700 });
+  await write(dir, "driver-handover.json", "original");
+  const live = ["--records-dir", cwd, "--change-id", exampleId];
+  const queries = [["--schema"], ...["driver", "decision"].flatMap(kind =>
+    [["--template", kind], ["describe", "--kind", kind, "--json"]])];
+  for (const query of queries) {
+    const result = invoke(query);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), JSON.parse(run(process.execPath, [handoverCli, ...query])));
+    for (const flags of [["--json", "{}"], ["--read-decision"], ["--report-herdr"], ["--herdr-adapter", "core"]]) {
+      for (const args of [[...query, ...live, ...flags], [...live, ...flags, ...query]]) {
+        const failed = invoke(args);
+        assert.equal(failed.status, 1, args.join(" "));
+        assert.equal(failed.stdout, "");
+      }
+    }
+  }
+  for (const args of [["--template", "unknown"], ["--schema", "--schema"], ["--schema", "--template", "driver"],
+    ["describe", "--kind", "driver"], ["describe", "--kind", "unknown", "--json"]]) {
+    assert.equal(invoke(args).status, 1);
+  }
+  assert.equal(await read(dir, "driver-handover.json"), "original");
+  assert.deepEqual(await readdir(dir), ["driver-handover.json"]);
+}
+
+async function checkTemplates(t) {
+  const { validStructure } = await loadSupervisor("handover-write");
+  const template = kind => JSON.parse(run(process.execPath, [handoverCli, "--template", kind]));
+  const driver = template("driver");
+  const decision = template("decision");
+  assert.equal(driver.state, "working");
+  assert.equal(decision.action, "stop");
+  assert.equal(decision.grants, undefined);
+  assert.equal(validStructure("driver", driver), true);
+  assert.equal(validStructure("decision", decision), true);
+  const planCommit = "a".repeat(40);
+  const planDigest = "d".repeat(64);
+  const freeze = { ...driver, change_id: exampleId, stage: "freeze-ready", head: planCommit, planCommit, planDigest };
+  const root = privateFixtureDirectory(await scratch(t));
+  const dir = path.join(root, exampleId);
+  await mkdir(dir, { mode: 0o700 });
+  const base = [handoverCli, "--records-dir", root, "--change-id", exampleId];
+  const publish = value => run(process.execPath, [...base, "--json", JSON.stringify(value)]);
+  publish(freeze);
+  for (const patch of [{ state: "done" }, { head: null }, { planDigest: undefined }, { change_id: driver.change_id },
+    { gates: { test: "ok" } }, { pr: { number: 1, url: "invalid" } }, { stage: "shipped" }]) {
+    assert.throws(() => publish({ ...freeze, ...patch }), /handover|plan|Shipped/);
+  }
+  assert.deepEqual(JSON.parse(await read(dir, "driver-handover.json")), freeze);
+  const approval = { ...decision, change_id: exampleId, issued_at: "2026-01-01T00:00:00Z",
+    action: "approve-and-run", planCommit, planDigest };
+  const check = async (value, ms = 0, ...options) => {
+    await write(dir, "supervisor-decision.json", JSON.stringify(value));
+    const at = new Date(Date.parse(approval.issued_at) + ms).toISOString();
+    return JSON.parse(run(process.execPath, [...base, "--read-decision", "--at", at,
+      ...(options.length ? options : ["--stage", "freeze-ready", "--plan-commit", planCommit,
+        "--plan-digest", planDigest])])).status;
+  };
+  for (const ms of [0, 360000]) assert.equal(await check(approval, ms), "current");
+  for (const ms of [-1, 360001]) assert.equal(await check(approval, ms), "stale");
+  for (const patch of [{ planCommit: undefined }, { action: "run" }, { grants: { maxRounds: 4 } },
+    { grants: { budget_usd: 2, change_cap_usd: 1 } }, { grants: { reviewer_host_config: root } }]) {
+    assert.equal(await check({ ...approval, ...patch }), "invalid");
+  }
+  for (const patch of [{ change_id: decision.change_id }, { stage: "other" }, { planCommit: "b".repeat(40) }]) {
+    assert.equal(await check({ ...approval, ...patch }, -1), "mismatch");
+  }
+  const finish = { ...decision, issued_at: approval.issued_at, change_id: exampleId, action: "finish" };
+  assert.equal(await check(finish), "invalid");
+  finish.candidate = planCommit;
+  assert.equal(await check(finish), "mismatch");
+  const expected = ["--stage", "finish-ready", "--candidate", planCommit, "--max-age-seconds"];
+  assert.equal(await check(finish, 86400000, ...expected, "86400"), "current");
+  for (const age of ["0", "1.5", "86401"]) {
+    await assert.rejects(check(finish, 0, ...expected, age), /age/);
+  }
+}
+
 fixtureTest("Driver handover CLI validates before atomic replacement and reads decisions as data", async (t) => {
+  await t.test("Offline handover queries describe both installed validators", checkHandoverSchemas);
+  await t.test("Offline handover queries forbid live access and mixed modes", checkOfflineQueries);
+  await t.test("Offline handover templates are inert and preserve contextual checks", checkTemplates);
   const root = privateFixtureDirectory(await scratch(t));
   const dir = path.join(root, exampleId);
   await mkdir(dir, { mode: 0o700 });
@@ -663,6 +794,23 @@ fixtureTest("Driver handover CLI validates before atomic replacement and reads d
   publish(input);
   const original = await read(dir, "driver-handover.json");
   assert.deepEqual(JSON.parse(original), input);
+  await t.test("handover diagnostics name only trusted fields and distinguish incomplete pairs", () => {
+    for (const [patch, message] of [
+      [{ state: "private-value" }, "Invalid handover field: state"],
+      [{ head: undefined }, "Missing handover field: head"],
+      [{ gates: { test: "private-value" } }, "Invalid handover field: gates"],
+      [{ pr: { number: 0 } }, "Invalid handover field: pr"],
+      [{ planDigest: "private-value" }, "Invalid handover field: planDigest"],
+      [{ planCommit: undefined }, "Incomplete handover pair: planCommit and planDigest"],
+      [{ "private-key": "private-value" }, "Unknown handover field"],
+    ]) {
+      const result = childProcess.spawnSync(process.execPath, [...args, "--json", JSON.stringify({ ...input, ...patch })],
+        { encoding: "utf8" });
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
+      assert.equal(result.stderr.trim(), `handover-write: ${message}`);
+    }
+  });
   assert.throws(() => publish({ ...input, state: "completed", stage: "shipped" }), /pages_parity/);
   assert.throws(() => publish({ ...input, packets: { completed: 2, total: 1 } }), /packets/);
   assert.equal(await read(dir, "driver-handover.json"), original);

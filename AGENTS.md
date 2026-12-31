@@ -50,7 +50,7 @@ Isolate fixtures. Preserve duration parity, behavioral, security and aggregate c
 
 - A skill installed in a shared agent profile must not remove or modify its installed package while operating on a target project.
 - Never bypass Hermes scanning, expose secrets or credentials, edit a real installation in tests or claim unverified discovery, approval, shipment or acceptance.
-- Never infer write permission from lifecycle text, presets, an installed skill, a displayed launch example, a handover or an issue. No direct target push, force, bypass, branch deletion, release or next change is implied.
+- Never infer write permission from lifecycle text, presets, installed skills, launch examples, templates, handovers or issues. No direct target push, force, bypass, branch deletion, release or next change is implied.
 
 ## Local Contracts
 

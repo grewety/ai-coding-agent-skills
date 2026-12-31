@@ -823,8 +823,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.63\.0/);
-      assert.match(source, /Supervisor is 1\.35\.0/);
+      assert.match(source, /1\.64\.0/);
+      assert.match(source, /Supervisor is 1\.36\.0/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
@@ -1153,6 +1153,20 @@ test("active guides cover prospective review authority, host bindings and factua
 const skills = new URL("../skills/delivery-operations/", import.meta.url);
 const loadWiki = (script) => import(new URL(`wiki-delivery-sync/scripts/${script}.mjs`, skills));
 const supervisor = (file) => readFile(new URL("release-train-supervisor/" + file, skills), "utf8");
+
+test("handover reference queries match the packaged contracts", async () => {
+  const guide = await supervisor("references/handover.md");
+  const file = new URL("release-train-supervisor/scripts/handover-write.mjs", skills);
+  const { handoverSchemas, validStructure } = await import(file);
+  const commands = [...guide.matchAll(/^node "\$handover_cli" ((?:--schema|--template|describe).*)$/gm)];
+  assert.equal(commands.length, 5);
+  for (const [, command] of commands) {
+    const args = command.split(" ");
+    const value = JSON.parse(execFixtureSync(process.execPath, [fileURLToPath(file), ...args]));
+    if (args[0] === "--template") assert.ok(validStructure(args[1], value));
+    else assert.deepEqual(value, args[0] === "--schema" ? handoverSchemas() : handoverSchemas()[args[2]]);
+  }
+});
 const wiki = (file) => readFile(new URL("wiki-delivery-sync/" + file, skills), "utf8");
 const exampleId = "pin-note-01arz3ndektsv4rrffq69g5fav";
 const run = (program, args, options = {}) =>
