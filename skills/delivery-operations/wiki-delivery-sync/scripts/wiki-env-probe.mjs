@@ -1,7 +1,7 @@
 import { inspectPlanning } from "./wiki-briefs.mjs";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { parseFrontmatter, sameNativePath } from "./lib.mjs";
+import { nextPromotionPolicy, parseFrontmatter, sameNativePath } from "./lib.mjs";
 import { inspectVaultBaseline } from "./scaffold.mjs";
 import { standaloneRoots, hermesReadiness, boundRepositoryState, privateSafe, diagnoseBindings, mergeStoreOptions, inspectRelationshipHealth, resolveStore, verifyRoot } from "./scaffold-paths.mjs";
 import { checkVault } from "./wiki-check.mjs";
@@ -178,10 +178,12 @@ function vaultObservation(root, context, hooks) {
   const local = inspectLocal(canonical, context, git, verifyPrivate);
   const provenance = canonical ? attempt(() => baseline(canonical)) : null;
   // The strict checker scans tracked text. Never send it an unverified private note.
-  const checks = canonical && local.state.bodyState !== "unverified" ? attempt(() => wikiCheck(canonical)) : null;
+  const promotionPolicies = [];
+  const checks = canonical && local.state.bodyState !== "unverified" ?
+    attempt(() => wikiCheck(canonical, { promotionPolicies })) : null;
   const hooksValue = git(["config", "--get", "core.hooksPath"]).stdout?.trim();
   const hooksPath = hooksValue && !controls.test(hooksValue) && !hooksValue.includes("://") ? hooksValue : null;
-  const vault = { root: canonical ?? root, scaffolded: Boolean(provenance?.runtimeVerified),
+  const vault = { promotionPolicies, root: canonical ?? root, scaffolded: Boolean(provenance?.runtimeVerified),
     baselineStatus: provenance?.status ?? "unverified", baselineVersion: provenance?.recorded?.skill_version ?? null,
     baselineRevision: provenance?.recorded?.baseline_revision ?? null, hooksPath };
   const baselineRecorded = vault.baselineStatus === "recorded";
@@ -317,10 +319,20 @@ export function envProbe(root, hooks = {}) {
         run: args => directExecutable(inventory.hermes.path, context) &&
           context.run(inventory.hermes.path, args, { runtime: true }) });
     if (hermesSupervisor.status === "fail") verification.pendingActions.push(project_key + " verify Hermes Supervisor binding.");
-    const profilePath = binding.project_path + "/PROJECT.md";
-    const profile = !wiki && privateLeaf(context.paths.join(vault.root, profilePath), context)
-      ? parseFrontmatter(readLocalFile(vault.root, profilePath, context)).data : {};
+    const profilePath = (wiki ? "projects/wiki" : binding.project_path) + "/PROJECT.md";
     const relationships = [];
+    let profile = {};
+    let promotion;
+    try {
+      if (!rootVerified || !privateLeaf(context.paths.join(vault.root, profilePath), context)?.isFile()) {
+        throw new Error("Missing project profile");
+      }
+      profile = parseFrontmatter(readLocalFile(vault.root, profilePath, context)).data;
+      promotion = nextPromotionPolicy(profile);
+    } catch {
+      promotion = { nextPromotionPolicy: null, error: "Cannot verify next_promotion_policy in PROJECT.md" };
+      relationships.push(promotion.error);
+    }
     let store;
     let lifecycle;
     try {
@@ -353,7 +365,7 @@ export function envProbe(root, hooks = {}) {
     if (policy.linkedWorktreeWarning) {
       verification.pendingActions.push("Use the delivery wiki's primary checkout. Linked wiki worktrees omit gitignored _meta/local.md.");
     }
-    return { project_key, repository, repository_root, hermesSupervisor, reciprocalPointerStatus, relationships,
+    return { project_key, ...promotion, repository, repository_root, hermesSupervisor, reciprocalPointerStatus, relationships,
       ...(lifecycle && { lifecycle, skillsScope: lifecycle.skillsScope, operations: lifecycle.operations }),
       ...(store.externalStore && store), ...roots,
       hostConfig: hostSummary(roots.configRoot, context), worktreePolicy: policy };

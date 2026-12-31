@@ -337,6 +337,10 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
     const configRoot = paths.join(home, "config-override");
     const cacheRoot = paths.join(home, "cache-override");
     const files = new Map([
+      [paths.join(vault, "projects/wiki/PROJECT.md"), "---\nnext_promotion_policy: after-wave\n---\n"],
+      [paths.join(vault, "projects/app/PROJECT.md"), "---\nnext_promotion_policy: invalid\n---\n"],
+      [paths.join(vault, "projects/managed/PROJECT.md"), "---\ntype: project\n---\n"],
+      [paths.join(vault, "projects/other/PROJECT.md"), "---\nnext_promotion_policy: concurrent\n---\n"],
       [localPath, `---\nprojects: ${bindings}\n---\n\n## Workspace & Worktree Policy\n- app: external-adr005\n- Host label: workspace-secret\n`],
       [paths.join(repo, "orca.yaml"), "scripts:\n  setup: |\n    never-emit-hook-secret\n"],
       [paths.join(configRoot, "host.json"), '{"schemaVersion":1,"private":"never-emit-host-secret"}'],
@@ -406,6 +410,13 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
     assert.equal(observation.multiplexers.workspaces.herdr.status, "reachable");
     assert.deepEqual(observation.multiplexers.workspaces.herdr.integrations, windows ?
       { codex: "unverified", claude: "unverified" } : { codex: "installed", claude: "missing", omp: "installed", mastracode: "missing" });
+    assert.equal(wikiProject.nextPromotionPolicy, "after-wave");
+    assert.equal(wikiProject.source, "PROJECT.md");
+    assert.match(appProject.error, /next_promotion_policy/);
+    assert.equal(managedProject.nextPromotionPolicy, "concurrent");
+    assert.equal(managedProject.source, "default");
+    assert.equal(otherProject.nextPromotionPolicy, "concurrent");
+    assert.equal(otherProject.source, "PROJECT.md");
     assert.equal(wikiProject.worktreePolicy.orca.externalWorktreeVisibility, "inherit");
     assert.equal(wikiProject.worktreePolicy.linkedWorktreeWarning, false);
     assert.equal(wikiProject.worktreePolicy.herdr.registered, windows ? null : true);
@@ -886,7 +897,7 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   await write(vault, "projects/app/PROJECT.md", "---\nproject_key: app\nrepository: example/app\n---\n");
   const before = await snapshotFiles(vault);
   const report = probe();
-  assert.equal(report.vault.baselineVersion, "1.47.0");
+  assert.equal(report.vault.baselineVersion, "1.48.0");
   if (process.platform !== "win32") {
     const { doctor } = await loadWiki("wiki-check");
     const base = path.join(root, "insecure-base");

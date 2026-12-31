@@ -116,7 +116,7 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   assert.doesNotThrow(() => reconcile(vault));
   assert.doesNotThrow(() => wavePlan(vault, { project: "alpha" }));
   const { inspectVaultBaseline } = await loadWiki("scaffold");
-  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.47.0");
+  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.48.0");
   const args = ["--all-projects"];
   const { heartbeat } = await loadWiki("wiki-heartbeat");
   const at = "2026-01-12T12:00:00Z";
@@ -526,11 +526,72 @@ fixtureTest("portfolio ranking rounds across repositories, honors priorities and
 });
 
 fixtureTest("portfolio counts both repositories' active Now briefs against the global Driver cap", async (t) => {
-  const { put, plan, invoke, budget } = await portfolioFixture(t);
+  await t.test("all-project mid-wave rotation requires both active projects to pass inspection", async child => {
+    const { vault, put, invoke } = await portfolioFixture(child);
+    const alpha = await put("alpha", "first", {}, "now");
+    const beta = await put("beta", "second", {}, "now");
+    const resume = () => JSON.parse(invoke("wave-plan", "--project", "all", "--emit-rotation",
+      "--mid-wave", "--dry-run", "--json")).handover;
+    gitIn(vault, "add", ".");
+    commitFixture(vault);
+    assert.deepEqual(scheduled(resume()), [alpha, beta]);
+
+    const file = "projects/beta/PROJECT.md";
+    const source = await read(vault, file);
+    await write(vault, file, source.replace("---\n", "---\nnext_promotion_policy: unknown\n"));
+    gitIn(vault, "add", file);
+    commitFixture(vault);
+    assert.throws(resume, /beta.*PROJECT\.md/);
+  });
+
+  await t.test("ordinary and portfolio plans isolate broken project profiles", async child => {
+    const { vault, put, plan, invoke } = await portfolioFixture(child);
+    const healthy = await put("alpha", "healthy");
+    await put("beta", "invalid", { priority: 100 });
+    await put("beta", "busy", {}, "now");
+    const file = "projects/beta/PROJECT.md";
+    const source = await read(vault, file);
+    await write(vault, file, source.replace("---\n", "---\nnext_promotion_policy: unknown\n"));
+    await mkdir(path.join(vault, "projects/missing/briefs/next"), { recursive: true });
+    await put("missing", "unknown", { priority: 200 });
+    await mkdir(path.join(vault, "projects/malformed"));
+    await write(vault, "projects/malformed/PROJECT.md", "---\ninvalid");
+    gitIn(vault, "add", ".");
+    commitFixture(vault);
+    const ordinary = (...args) => JSON.parse(invoke("wave-plan", "--json", ...args));
+    const portfolio = plan();
+    assert.equal(portfolio.activeDrivers, 1);
+    for (const result of [portfolio, ordinary(), ordinary("--all-projects")]) {
+      assert.deepEqual(scheduled(result), [healthy]);
+      assert.equal(result.nextPromotions.find(row => row.project === "alpha").nextPromotionPolicy, "concurrent");
+      for (const project of ["beta", "missing", "malformed"]) {
+        const row = result.nextPromotions.find(item => item.project === project);
+        assert.equal(row.nextPromotionPolicy, null);
+        assert.equal(row.revisitStatus, "unavailable");
+        assert.ok(row.error.length > 0 && row.error.length < 160 && !row.error.includes(vault));
+        assert.ok(excludedBy(result, project, "project_check_failed"));
+      }
+    }
+    assert.throws(() => ordinary("--project", "beta"), /next_promotion_policy/);
+    assert.throws(() => ordinary("--project", "missing"), /PROJECT.md/);
+    assert.throws(() => ordinary("--project", "malformed"), /frontmatter/);
+    assert.throws(() => ordinary("--project", "alpha", "--all-projects"));
+  });
+  const { put, plan, invoke, budget, vault } = await portfolioFixture(t);
+  const profile = "projects/beta/PROJECT.md";
+  await write(vault, profile, (await read(vault, profile)).replace("---\n", "---\nnext_promotion_policy: after-wave\n"));
+  const later = await put("alpha", "independent", {}, "later");
+  await put("beta", "deferred", {}, "later");
   await put("alpha", "active-alpha", {}, "now");
   await put("beta", "active-beta", {}, "now");
   const monitor = "release-train-supervisor to monitor active Drivers until a slot is free.";
-  assert.equal(plan(2).nextHint, monitor);
+  const occupied = plan(2);
+  assert.equal(occupied.nextHint, monitor);
+  const [alphaPolicy, betaPolicy] = occupied.nextPromotions;
+  assert.equal(alphaPolicy.source, "default");
+  assert.deepEqual(alphaPolicy.nextPromotionCandidates, [later]);
+  assert.equal(betaPolicy.nextPromotionPolicy, "after-wave");
+  assert.equal(betaPolicy.revisitStatus, "deferred");
   await put("alpha", "next-alpha");
   const beta = await put("beta", "next-beta");
   const full = plan(2);

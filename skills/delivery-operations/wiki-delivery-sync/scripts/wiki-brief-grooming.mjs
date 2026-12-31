@@ -2,13 +2,13 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import {
   assertFileSnapshot, atomicWrite, briefIdClaims, git, lanes, matchesBriefIdentity,
-  mergeTarget, rewriteHeader, projectPlaybook, projectNames, projectRepository, readText, safeVaultPath, todayUtc, validCalendarDate,
+  nextPromotionPolicy, mergeTarget, rewriteHeader, projectPlaybook, projectNames, projectRepository, readText, safeVaultPath, todayUtc, validCalendarDate,
   validChangeId, withLock,
 } from "./lib.mjs";
 import { boundRepositoryState, readBindings } from "./scaffold.mjs";
 import { localWikiBindings } from "./wiki.mjs";
 import {
-  extractBriefDependencies, normalizeScopePath, pathsOverlap, projectFile, readLaneBriefs, readShippedBriefs,
+  locateActiveBrief, extractBriefDependencies, normalizeScopePath, pathsOverlap, projectFile, readLaneBriefs, readShippedBriefs,
   requireChangeId, requireProject, verifyExpectedSha,
 } from "./wiki-briefs.mjs";
 import { admissionRoots, checkIntakeReviews, intakeSignal } from "./wiki-contribution-intake.mjs";
@@ -17,20 +17,25 @@ import { claimProjectConfigured, dependencyIds } from "./wiki-claims.mjs";
 import { verifiedShipment } from "./wiki-overlap.mjs";
 import { checkoutInventory, primaryCheckoutProblems } from "./wiki-runtime.mjs";
 import { briefSummary, rank } from "./wiki-wave.mjs";
-import { briefReviewPolicy, briefReviewProblem, evaluateBriefReview } from "./wiki-review-gates.mjs";
+import { briefReviewHash, briefReviewPolicy, briefReviewProblem, evaluateBriefReview } from "./wiki-review-gates.mjs";
 
 const backlog = ["next", "later", "parked"];
 const recentDays = 30;
 const daysSince = (date, today) => validCalendarDate(date) ? (Date.parse(today) - Date.parse(date)) / 86400000 : null;
 
-function inventory(root, project) {
-  const { data: profile, companions, missing } = projectPlaybook(readText(projectFile(root, project, "PROJECT.md")));
+function playbook(root, project) {
+  return projectPlaybook(readText(projectFile(root, project, "PROJECT.md")));
+}
+
+function inventory(root, project, book = playbook(root, project)) {
+  const { data: profile, companions, missing } = book;
+  const policy = nextPromotionPolicy(profile);
   const target = mergeTarget(profile);
   const items = [];
   const claims = new Map();
   for (const lane of [...lanes, "shipped"]) {
     const entries = lane === "shipped" ? readShippedBriefs(root, project) :
-      readLaneBriefs(root, project, lane, { includeInvalid: true, snapshot: true });
+      readLaneBriefs(root, project, lane, { includeInvalid: true, snapshot: true, required: lane === "now" && policy.nextPromotionPolicy === "after-wave" });
     for (const item of entries) {
       const row = { ...item, lane, id: path.basename(item.file, ".md") };
       items.push(row);
@@ -54,7 +59,7 @@ function inventory(root, project) {
     return verified.get(id);
   }
   const review = briefReviewPolicy(root, project, profile);
-  return { profile, project, review, items, verified, resolve,
+  return { profile, policy, project, review, items, verified, resolve,
     companions: new Set(companions.filter(file => !missing.includes(file))) };
 }
 
@@ -138,7 +143,7 @@ function briefDependencies({ data, body = "" }, project) {
 }
 
 // Use the planner's ordering without probing a ledger, fetching intake evidence or admitting a Driver.
-function rankedBriefs(index, today) {
+function rankedBriefs(index, today, pending = new Set()) {
   const rows = [];
   for (const item of index.items) {
     const { lane, id, data } = item;
@@ -149,7 +154,10 @@ function rankedBriefs(index, today) {
     else row.sourceSha256 = item.source.digest;
     if (lane !== "parked" && !item.invalid) {
       const { problem, reason } = evaluateBriefReview(index.review, item);
-      if (problem) row.problems.push(problem);
+      if (problem) {
+        pending.add(row);
+        row.problems.push(problem);
+      }
       if (index.review.dual && reason) row.reviewReason = reason;
     }
     try {
@@ -269,10 +277,82 @@ function signals(rows, index, today) {
     ...(index.review.dual && { reviewSignals: laterSignals(rows, index) }) };
 }
 
+function promotions(index, briefs, pending) {
+  const now = index.items.filter(item => item.lane === "now");
+  if (now.some(item => index.verified.get(item.id) !== item)) {
+    return { revisitStatus: "unavailable", revisitError: "Cannot verify Now briefs" };
+  }
+  if (index.policy.nextPromotionPolicy === "after-wave" && now.length) return { revisitStatus: "deferred" };
+  const nextPromotionCandidates = [];
+  const nextPromotionReviewQueue = [];
+  for (const row of briefs) {
+    if (row.lane !== "later" || row.unmet.length) continue;
+    if (!row.problems.length) nextPromotionCandidates.push(row.changeId);
+    else if (pending.has(row) && row.problems.length === 1) nextPromotionReviewQueue.push(row.changeId);
+  }
+  return { revisitStatus: "available", nextPromotionCandidates, nextPromotionReviewQueue };
+}
+
+export function revisit(root, project, policy, book) {
+  try {
+    const index = inventory(root, project, book);
+    if (index.policy.nextPromotionPolicy !== policy.nextPromotionPolicy || index.policy.source !== policy.source) {
+      return { revisitStatus: "unavailable", revisitError: "Promotion policy changed" };
+    }
+    const pending = new Set();
+    return promotions(index, rankedBriefs(index, todayUtc(), pending), pending);
+  } catch {
+    return { revisitStatus: "unavailable", revisitError: "Cannot inspect backlog. Run brief-audit." };
+  }
+}
+
+export function wavePromotions(root, target, portfolio = false) {
+  const single = target !== undefined;
+  if (single) requireProject(root, target, "wave-plan");
+  const projects = [];
+  const products = new Map();
+  const failures = new Map();
+  const results = [];
+  let repositories = 0;
+  for (const project of projectNames(root)) {
+    if (portfolio && project === "wiki") continue;
+    const selected = !single || project === target;
+    if (selected) projects.push(project);
+    try {
+      const book = playbook(root, project);
+      const repo = projectRepository(book.data, project);
+      if (repo) repositories++;
+      if (!selected) continue;
+      const policy = nextPromotionPolicy(book.data);
+      if (repo) products.set(project, { profile: book.data, repo });
+      results.push({ project, ...policy, ...revisit(root, project, policy, book) });
+    } catch (cause) {
+      if (!selected) continue;
+      if (single) throw cause;
+      const error = "Cannot verify PROJECT.md or next_promotion_policy";
+      failures.set(project, error);
+      results.push({ project, nextPromotionPolicy: null, revisitStatus: "unavailable", error });
+    }
+  }
+  const promotion = single ? results[0] : { nextPromotions: results };
+  return { projects, products, repositories, failures, promotion };
+}
+
+export function reviewHash(root, values, names, positionals, help) {
+  if (positionals.length !== 1 || new Set(names).size !== names.length ||
+      names.some(name => !["root", "project", "change-id", "json"].includes(name))) {
+    throw new Error(help);
+  }
+  const project = requireProject(root, values.project, "brief-review-hash");
+  const id = requireChangeId(values["change-id"], "brief-review-hash");
+  return briefReviewHash(locateActiveBrief(root, project, id), project, id);
+}
+
 function audit(root, index) {
   const today = todayUtc();
   const { paths, ...checkout } = defaultBranchTree(root, index);
-  const briefs = rankedBriefs(index, today);
+  const pending = new Set();
+  const briefs = rankedBriefs(index, today, pending);
   const laneCounts = Object.fromEntries(backlog.map(lane => [lane, briefs.filter(row => row.lane === lane).length]));
   const staleScopePaths = paths ? briefs.flatMap(row => row.paths.filter(file => !paths.has(file))
     .map(file => ({ changeId: briefLabel(row), path: file }))) : null;
@@ -281,6 +361,7 @@ function audit(root, index) {
   const wavePlan = waveRanking(briefs);
   const blockedNext = wavePlan.filter(row => row.unmet.length || row.problems.length);
   return { project: index.project, today, checkout, laneCounts, briefs, wavePlan, staleScopePaths,
+    ...index.policy, ...promotions(index, briefs, pending),
     promotionCandidates, blockedNext, recentDays, ...signals(briefs, index, today) };
 }
 
@@ -524,6 +605,7 @@ export function runGrooming(root, { positionals, values }, names) {
     return;
   }
   const allowed = ["root", "project", "json"];
+  if (auditOnly && values.json && values.project === undefined) allowed.push("all-projects");
   if (!auditOnly) {
     allowed.push("change-id", "dry-run", "commit", "expected-sha");
     allowed.push(...(command === "brief-drop" ? ["superseded-by", "reason"] : ["priority", "depends-on"]));
@@ -533,6 +615,9 @@ export function runGrooming(root, { positionals, values }, names) {
   }
   if (values.commit && values["dry-run"]) throw new Error("Select one of --commit and --dry-run");
   root = checkoutInventory(root).root;
+  if (auditOnly && values["all-projects"]) {
+    return { projects: projectNames(root).map(project => audit(root, inventory(root, project))) };
+  }
   const project = requireProject(root, values.project, command);
   if (auditOnly) return audit(root, inventory(root, project));
   const run = () => mutate(root, project, command, values);

@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.65.0, wiki sync
-  is 1.47.0, and Supervisor is 1.36.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.66.0, wiki sync
+  is 1.48.0, and Supervisor is 1.36.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -487,6 +487,8 @@ The audit compares title and Goal terms offline. At least three shared terms and
 Use scalar values for all review fields in every lane, even when the gate is off. Reviewer names and rubric paths must be single-line text without control or Unicode format characters. Contributor-supplied fields are refused. Recording or refreshing either slot preserves an existing intake admission. The intake check still binds the brief content and evidence.
 
 The digest is SHA-256 of compact UTF-8 JSON with keys in order `title`, `scope_paths`, `scope_specs`, `depends_on`, `body`. Missing fields use JSON null. The complete Markdown body uses LF line endings and trims outer whitespace. Changes to these values require fresh review. Lane, status, stage, updated, PRs, worktree head, next action, GitHub issue, owner, priority and all `brief_review_*` fields are excluded. The digest cannot authenticate the reviewer or detect rubric edits. Keep using the separate whole-file `sourceSha256` for `--expected-sha`.
+
+In `PROJECT.md`, `next_promotion_policy` defaults to `concurrent`. A live `brief-ship --json` returns the shipped ID as `revisitTrigger` even with active siblings. Choose `after-wave` to defer new Later or Parked admissions until Now is verifiably empty. Rollback and same-lane checks still apply. `revisitStatus: unavailable` leaves shipment complete. Refresh with `brief-audit --project <name> --json` or `brief-audit --all-projects --json`. Its `nextPromotionCandidates` include independent Later briefs. `nextPromotionReviewQueue` identifies those awaiting review. Neither list authorizes dispatch. Inspect `nextPromotionPolicy` and `source` in audit, wave-plan, shipment, env-probe or `wiki-check.mjs --json` output.
 
 Missing or malformed approval produces `brief_review_missing`. A different digest produces `brief_review_stale`. Both block Next and Now promotion and appear in wiki-check for those lanes. Wave planning excludes affected Next briefs. `brief-audit` reports both conditions in Next and Later and omits affected Later briefs from `promotionCandidates`. You can still move a brief to Later or Parked for revision.
 
@@ -1290,7 +1292,7 @@ A timeout or invalid reply fails the check and retires the reader.
 
 ### Supervisor context
 
-From a vault with wiki sync 1.47.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
+From a vault with wiki sync 1.48.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
 
 For copied runtime scripts, set `WIKI_SKILL` and `SUPERVISOR_SKILL` to trusted absolute installation directories outside the vault. Verify the Project policy and Train policy headings on existing projects. The linked stage guide explains how to resolve package references.
 

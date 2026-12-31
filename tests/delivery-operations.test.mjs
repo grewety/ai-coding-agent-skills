@@ -228,7 +228,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.47.0");
+  assert.equal(upgraded.recorded.skill_version, "1.48.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -2014,6 +2014,20 @@ fixtureTest("vault checker reports indexed symlinks and invalid project keys alo
   assert.ok(rules.includes("projects/Invalid_key:invalid-project-key"));
   assert.ok(rules.includes("projects/valid/PROJECT.md:missing-project-file"));
   assert.ok(rules.includes("hot.md:missing-hot"));
+  await write(root, "projects/valid/PROJECT.md", "---\nnext_promotion_policy: invalid\n---\n");
+  const checker = path.join(path.dirname(wikiCli), "wiki-check.mjs");
+  const check = (...flags) => childProcess.spawnSync(process.execPath, [checker, "--root", root, "--strict", ...flags],
+    { encoding: "utf8" });
+  const result = check("--json");
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.ok, false);
+  assert.ok(report.findings.some(item => item.rule === "project-schema" && /next_promotion_policy/.test(item.message)));
+  assert.match(check().stderr, /project-schema.*next_promotion_policy/);
+  await write(root, "projects/valid/PROJECT.md", "---\nnext_promotion_policy: concurrent\n---\n");
+  const valid = JSON.parse(check("--json").stdout).projects.find(item => item.project === "valid");
+  assert.deepEqual(valid, { project: "valid", nextPromotionPolicy: "concurrent", source: "PROJECT.md" });
+  await rm(path.join(root, "projects/valid/PROJECT.md"));
   assert.throws(() => projectNames(root), /Invalid project directory name/);
   await rename(path.join(root, "projects"), path.join(root, "project-dirs"));
   await write(root, "projects", "README.md");

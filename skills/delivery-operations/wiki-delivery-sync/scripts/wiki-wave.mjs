@@ -246,11 +246,13 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
     throw new Error("Expected --max-drivers to be a positive safe integer. Use --help for usage.");
   }
   if (portfolio && (project !== undefined || options.online)) throw new Error("Portfolio planning is local and covers all projects.");
-  const projects = heartbeat?.projects ?? (project === undefined ? projectNames(root).filter((name) => !portfolio || name !== "wiki") :
+  const { promotion, failures, projects: inspected } = options.inspection ?? {};
+  const projects = heartbeat?.projects ?? inspected ?? (project === undefined ? projectNames(root).filter((name) => !portfolio || name !== "wiki") :
     [requireProject(root, project, "wave-plan")]);
   if (options["mid-wave"]) {
     if (!options["emit-rotation"] || portfolio || heartbeat) throw new Error("Expected mid-wave rotation");
     const briefs = projects.flatMap(name => {
+      if (failures?.has(name)) throw new Error(`${name}: ${failures.get(name)}`);
       const guard = inspectStoreGuard(root, name, undefined, options.listStores);
       if (guard?.blocked) throw new Error(guard.message);
       const probe = options.prerequisites?.get(name);
@@ -258,11 +260,12 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
       return Array.from(activeSources(root, name), ([changeId, sourceSha256]) => ({ project: name, changeId, sourceSha256 }));
     });
     if (!briefs.length) throw new Error("Mid-wave rotation requires verified active briefs/now work");
-    return { project: project ?? "all", maxDrivers: limit, decouplingHints: [],
+    return { ...promotion, project: project ?? "all", maxDrivers: limit, decouplingHints: [],
       recommendation: { mode: "resume", briefs, sharedCompanions: [] } };
   }
   const state = portfolio && (heartbeat?.state ?? portfolioState(options.recordsRoot, projects, options.now));
-  const failed = portfolio && (heartbeat ? new Map() : portfolioCheckouts(root, projects));
+  const failed = portfolio && !heartbeat ? portfolioCheckouts(root, projects) : new Map();
+  for (const [name, error] of failures ?? []) failed.set(name, error);
   // Count occupied slots even when a project's budget, circuit or binding blocks new dispatch.
   const activeDrivers = portfolio ? (heartbeat?.activeDrivers ?? projects.reduce((total, name) =>
     total + readLaneBriefs(root, name, "now", { includeInvalid: true }).length, 0)) : 0;
@@ -275,13 +278,11 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
   let shared = false;
   let nextCount = 0;
   for (const name of projects) {
-    if (portfolio) {
-      const blockers = portfolioBlockers(state.get(name));
-      if (failed.has(name)) blockers.push({ type: "project_check_failed", detail: failed.get(name) });
-      if (blockers.length) {
-        excluded.push({ brief: { project: name, changeId: null }, blockers });
-        continue;
-      }
+    const blockers = portfolio ? portfolioBlockers(state.get(name)) : [];
+    if (failed.has(name)) blockers.push({ type: "project_check_failed", detail: failed.get(name) });
+    if (blockers.length) {
+      excluded.push({ brief: { project: name, changeId: null }, blockers });
+      continue;
     }
     let guard;
     if (readinessLint) {
@@ -356,6 +357,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
     }
   }
   return {
+    ...promotion,
     project: project ?? null,
     maxDrivers: limit,
     nextHint: waveNextHint({ ...result.recommendation, availableSlots, excluded }, readiness.length > 0),
@@ -808,8 +810,8 @@ export function runWaveCommand(root, command, values, positionals, optionNames, 
   const print = (result, render) => console.log(values.json || !render ? JSON.stringify(result, null, 2) : render(result));
   if (command === "wave-plan") {
     if (positionals.length !== 1) throw new Error("wave-plan takes no positional arguments. Use --help for usage.");
-    const supported = new Set([...rotationOptions, "dry-run", "project", "root", "max-drivers", "json", "emit-prompt", "emit-handover", "wave-record", "evidence-root", "readiness-lint", "online", "owner", "clock-override"]);
-    if (optionNames.some((name) => !supported.has(name))) {
+    const supported = new Set([...rotationOptions, "all-projects", "dry-run", "project", "root", "max-drivers", "json", "emit-prompt", "emit-handover", "wave-record", "evidence-root", "readiness-lint", "online", "owner", "clock-override"]);
+    if ((values["all-projects"] && values.project !== undefined) || optionNames.some((name) => !supported.has(name))) {
       throw new Error("Unsupported wave-plan option. Use --help for usage.");
     }
     if (values["emit-handover"] && values["emit-prompt"]) throw new Error("Select one of --emit-handover and --emit-prompt.");

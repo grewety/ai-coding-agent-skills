@@ -10,7 +10,7 @@ import {
 } from "./lib.mjs";
 import { configFields, hasLocalHeader, nodeInfo, parseConfig, projectSettings, readBindings, readConfig, readConfigSource, safeTarget } from "./scaffold-paths.mjs";
 import { claimProjectConfigured, checkLaneCustody, requireIntakeOwner } from "./wiki-claims.mjs";
-import { briefResult, briefTemplate, prepareTransition } from "./wiki-transition.mjs";
+import { briefResult, briefTemplate, prepareTransition, promotionGuard, stampSubmission, leaveSubmission } from "./wiki-transition.mjs";
 import { manualKeys, manualEvidence, storeEvidence } from "./wiki-contribution-intake.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
 import {
@@ -26,30 +26,6 @@ function verifyCustody(root, values, owner, options) {
 
 function contributionTarget(root, project) {
   return mergeTarget(parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data);
-}
-
-function stampSubmission(text, values, target) {
-  const prior = parseFrontmatter(text).data.upstream_pr;
-  const evidence = {
-    upstream_pr: values["upstream-pr"] ?? prior,
-    contributed_commit: values["contributed-commit"]?.toLowerCase(),
-    contributed_date: values["contributed-date"],
-    status: "contributed",
-  };
-  if (prior && prior !== evidence.upstream_pr) throw new Error("Cannot replace the upstream PR thread");
-  validateContribution(evidence, "contributed", target);
-  const normalized = text.replaceAll("\r\n", "\n");
-  const end = normalized.indexOf("\n---\n", 4) + 5;
-  let front = normalized.slice(0, end);
-  for (const [key, value] of Object.entries(evidence)) front = upsertField(front, key, value);
-  return front + normalized.slice(end);
-}
-
-function leaveSubmission(text, lane) {
-  const normalized = text.replaceAll("\r\n", "\n");
-  const end = normalized.indexOf("\n---\n", 4);
-  const front = normalized.slice(0, end).replace(/\ncontributed_(date|commit):[^\n]*/g, "");
-  return upsertField(front + normalized.slice(end), "status", lane === "now" ? "active" : lane);
 }
 
 function assertUnique(root, project, id, source) {
@@ -99,17 +75,24 @@ export function briefMove(root, values, { dryRun = false, fixture } = {}) {
   const lane = requireLane(values.lane, "brief-move");
   const changeId = requireChangeId(values["change-id"], "brief-move");
   const source = locateActiveBrief(root, project, changeId);
+  const from = path.basename(path.dirname(source));
+  const guard = promotionGuard(root, project, lane, from);
   assertUnique(root, project, changeId, source);
-  const checkRevision = () => verifyLaneRevision(root, values);
   const original = fileSnapshot(source);
-  const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
   const destination = activeBriefPath(root, project, lane, changeId);
   const relFrom = path.relative(root, source);
   const relTo = path.relative(root, destination);
   const brief = parseFrontmatter(original.bytes.toString("utf8"));
   const { data } = brief;
-  const from = path.basename(path.dirname(source));
-  const profile = parseFrontmatter(readText(projectFile(root, project, "PROJECT.md"))).data;
+  const checkRevision = () => {
+    guard.verify();
+    verifyLaneRevision(root, values);
+  };
+  const checkLocal = () => {
+    checkRevision();
+    verifyExpectedSha(root, source, original.digest, values["expected-sha"]);
+  };
+  const profile = guard.profile;
   const target = mergeTarget(profile);
   if (lane === "next" || lane === "now") {
     resolveReviewGates(customReviewPolicy(root, project, profile), { ...data, lane });
@@ -204,6 +187,7 @@ function verifyPlainShipment(root, destination, written, source, original, value
 
 export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   const project = requireProject(root, values.project, "brief-ship");
+  const guard = promotionGuard(root, project);
   const changeId = requireChangeId(values["change-id"], "brief-ship");
   const summary = values.summary;
   if (typeof summary !== "string" || !summary.trim() || /[\r\n]/.test(summary)) {
@@ -221,13 +205,14 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   if (identity.change_id !== changeId || identity.project !== project) throw new Error("Brief identity does not match selected project and change");
   const requiredGates = checkShipmentGates(root, project, identity, values);
   const checkRevision = () => {
+    guard.verify();
     verifyLaneRevision(root, values);
     if (checkShipmentGates(root, project, identity, values) !== requiredGates) {
       throw new Error("Required review gates changed during shipment");
     }
   };
   const checkLocal = () => { checkRevision(); verifyExpectedSha(root, source, original.digest, values["expected-sha"]); };
-  const target = contributionTarget(root, project);
+  const target = mergeTarget(guard.profile);
   const lane = path.basename(path.dirname(source));
   validateContribution(identity, lane, target);
   if (!target) validateContribution({ ...identity, status: "shipped" }, "shipped", target);
@@ -264,7 +249,8 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
   const stage = !dryRun && !commit && stageShipment(root, relFrom, relTo);
   const custody = verifyCustody(root, values, identity.owner, { dryRun, ship: true, checkLocal, fixture });
   if (dryRun) {
-    return [`[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`, ...preview].join("\n");
+    const message = [`[dry-run] brief-ship: ${relFrom} -> ${relTo} (commit ${values.commit}, date ${date})`, ...preview].join("\n");
+    return values.json ? { message, nextHint: null, ...guard.policy } : message;
   }
   let text = target ? leaveSubmission(rebased, "shipped") : rebased;
   text = upsertField(text, "project", project);
@@ -287,7 +273,7 @@ export function briefShip(root, values, { dryRun = false, fixture } = {}) {
     if (!custody) throw error;
     throw new Error(`Shipment interrupted after retaining publication-pending custody at ${custody.head}. Reconcile before resuming the shipment. ${error.message}`, { cause: error });
   }
-  return values.json ? briefResult(project, changeId, "shipped") : "brief-ship ok";
+  return values.json ? { ...briefResult(project, changeId, "shipped"), ...guard.policy } : "brief-ship ok";
 }
 
 function verifyLaneRevision(root, values) {
@@ -369,10 +355,21 @@ function updateAndMove(root, source, destination, original, updatedText, checkRe
   }
 }
 
-export function readLaneBriefs(root, project, lane, { includeInvalid = false, snapshot = false } = {}) {
+export function readLaneBriefs(root, project, lane, { includeInvalid = false, snapshot = false, required = false } = {}) {
   const dir = safeVaultPath(root, `projects/${project}/briefs/${lane}`);
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    if (required) {
+      // Git may omit an empty lane. Verify its absence from the readable parent.
+      const parent = safeVaultPath(root, `projects/${project}/briefs`);
+      if (readdirSync(parent).includes(lane)) throw error;
+    }
+    return [];
+  }
+  return entries
     .filter((entry) => (entry.isFile() || includeInvalid) && entry.name.endsWith(".md"))
     .map((entry) => {
       const file = path.join(dir, entry.name);

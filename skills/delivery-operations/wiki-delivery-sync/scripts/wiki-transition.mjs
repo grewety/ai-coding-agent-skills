@@ -1,14 +1,76 @@
 import { existsSync, lstatSync, unlinkSync } from "node:fs";
 import path from "node:path";
-import { requireDate, requireProject, requireSingleLine } from "./wiki-briefs.mjs";
+import { projectFile, readLaneBriefs, requireDate, requireProject, requireSingleLine } from "./wiki-briefs.mjs";
 import {
   assertFileSnapshot, atomicWrite, formatYamlScalar, git, gitAbsolutePath, monthUtc, safeVaultPath,
+  fileSnapshot, nextPromotionPolicy, parseFrontmatter, upsertField, validateContribution,
   sameNativePath, slugPattern, todayUtc,
 } from "./lib.mjs";
 import { checkVault } from "./wiki-check.mjs";
 
 const gitScoped = (root, args, options) => git(root, ["--literal-pathspecs", ...args], options);
 const revision = (root) => git(root, ["rev-parse", "--verify", "HEAD"]).stdout.trim();
+
+export function stampSubmission(text, values, target) {
+  const prior = parseFrontmatter(text).data.upstream_pr;
+  const evidence = {
+    upstream_pr: values["upstream-pr"] ?? prior,
+    contributed_commit: values["contributed-commit"]?.toLowerCase(),
+    contributed_date: values["contributed-date"],
+    status: "contributed",
+  };
+  if (prior && prior !== evidence.upstream_pr) throw new Error("Cannot replace the upstream PR thread");
+  validateContribution(evidence, "contributed", target);
+  const normalized = text.replaceAll("\r\n", "\n");
+  const end = normalized.indexOf("\n---\n", 4) + 5;
+  let front = normalized.slice(0, end);
+  for (const [key, value] of Object.entries(evidence)) front = upsertField(front, key, value);
+  return front + normalized.slice(end);
+}
+
+export function leaveSubmission(text, lane) {
+  const normalized = text.replaceAll("\r\n", "\n");
+  const end = normalized.indexOf("\n---\n", 4);
+  const front = normalized.slice(0, end).replace(/\ncontributed_(date|commit):[^\n]*/g, "");
+  return upsertField(front + normalized.slice(end), "status", lane === "now" ? "active" : lane);
+}
+
+export function promotionGuard(root, project, lane, from) {
+  const file = projectFile(root, project, "PROJECT.md");
+  const original = fileSnapshot(file);
+  const profile = parseFrontmatter(original.bytes.toString("utf8")).data;
+  const policy = nextPromotionPolicy(profile);
+  const gated = policy.nextPromotionPolicy === "after-wave" && lane === "next" &&
+    (from === "later" || from === "parked");
+  function checkNow() {
+    if (!gated) return;
+    let reason;
+    try {
+      const now = readLaneBriefs(root, project, "now", { includeInvalid: true, required: true });
+      if (!now.length) return;
+      reason = now.some(item => item.invalid) ? "unreadable Now brief" : "Now is occupied";
+    } catch {
+      reason = "cannot verify Now";
+    }
+    const error = "next_promotion_policy: after-wave requires an empty Now lane (" + reason + ")";
+    throw Object.assign(new Error(error), { refusal: { project, ...policy, reason, error } });
+  }
+  checkNow();
+  return { profile, policy, verify() {
+    assertFileSnapshot(projectFile(root, project, "PROJECT.md"), original);
+    checkNow();
+  } };
+}
+
+export function runBriefTransition(root, values, transition, lock, revisit) {
+  const preview = values["dry-run"];
+  const result = preview ? transition(root, values, { dryRun: true }) :
+    lock(root, values, () => transition(root, values));
+  if (!values.json) return result;
+  if (typeof result === "string") return { message: result, nextHint: null };
+  if (result.lane !== "shipped") return result;
+  return { ...result, revisitTrigger: result.change_id, ...revisit(root, result.project, result) };
+}
 
 export function briefResult(project, changeId, lane) {
   const hints = {

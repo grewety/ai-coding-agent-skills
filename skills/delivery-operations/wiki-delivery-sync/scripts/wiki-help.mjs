@@ -381,16 +381,16 @@ Example:
   node scripts/wiki.mjs overlap-check --project ai-coding-agent-skills brief-a-01... brief-b-01...`,
 
   "wave-plan": `Usage:
-  node scripts/wiki.mjs wave-plan [--project <name>] [--max-drivers <n>] [--readiness-lint] [--online] [--json] [--emit-prompt | --emit-handover | --emit-rotation] [--handover-file <path>] [--rotation-file <path>] [--pointer] [--deadline <iso>] [--waves-remaining <n>] [--max-wall-hours <n>] [--auto-promote true|false] [--hold <text> ...] [--pause-file <path>] [--dry-run] [--root <dir>]
+  node scripts/wiki.mjs wave-plan [--project <name> | --all-projects] [--max-drivers <n>] [--readiness-lint] [--online] [--json] [--emit-prompt | --emit-handover | --emit-rotation] [--handover-file <path>] [--rotation-file <path>] [--pointer] [--deadline <iso>] [--waves-remaining <n>] [--max-wall-hours <n>] [--auto-promote true|false] [--hold <text> ...] [--pause-file <path>] [--dry-run] [--root <dir>]
   node scripts/wiki.mjs wave-plan --all-projects --portfolio [--max-drivers <n>] [--records-root <dir>] [--now <iso>] [--json] [--root <dir>]
 
 Plan JSON includes an advisory nextHint.
 Plan from open next briefs. Vault-wide planning requires clean primary checkouts.
 With --project and a separate product repository, read-only planning warns about
 unrelated sibling edits. Self-hosted vaults require a clean primary. Target, shared
-and product changes still block. The default driver limit is 3. Use --emit-prompt
-for an advisory Decision Card with verified parallel or sequential requests. Combine it with --json to include the card
-in the JSON result. Use --emit-handover for compact advisory JSON. Provide
+and product changes still block. The default is 3 Drivers. Use --emit-prompt
+for an advisory Decision Card with verified parallel or sequential requests. Use --json to include the card
+in JSON. Use --emit-handover for compact advisory JSON. Provide
 --project, --evidence-root and --wave-record to include audited friction hints.
 Online single-project planning refreshes private evidence. Portfolio planning is
 local, uses an existing private RECORDS_ROOT outside Git, counts Now briefs
