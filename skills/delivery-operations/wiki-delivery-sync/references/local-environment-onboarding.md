@@ -18,7 +18,7 @@ Run `node scripts/wiki.mjs env-probe --report` or use `--json` for `agyReadiness
 
 The probe checks PATH without starting AgY. It leaves `tools.agy.version` at `null` even when the executable is present.
 
-Inspect `.gemini/config/hooks.json`, `.gemini/antigravity-cli/settings.json` and `.gemini/config/config.json` under HOME and, on Windows, USERPROFILE. Do not paste paths, rules or scripts into a brief. A global PreToolUse prompt can stall even zero-touch sessions. Only disabled entries and proven simple local scripts pass. The reader rejects linked files, inputs over 64 KiB, inline commands and delegated or computed decisions. It never runs hooks or repairs profiles.
+Inspect `.gemini/config/hooks.json`, `.gemini/antigravity-cli/settings.json` and `.gemini/config/config.json` under HOME and, on Windows, USERPROFILE. Do not paste paths, rules or scripts into a brief. A global PreToolUse prompt can stall even zero-touch sessions. Only named hooks with `enabled: false` and proven simple local scripts pass. The whole file must still match the documented schema. The reader rejects linked files, inputs over 64 KiB, inline commands and delegated or computed decisions. It never runs hooks or repairs profiles.
 
 Strict permissions and matching deny or ask rules block both modes. Invalid settings prevent launch. Check explicit workspace trust, sibling repository access and request-review when only interactive mode is blocked. Only an emitted `--dangerously-skip-permissions` exempts these interactive checks. Resolve the cause with the profile owner before retrying. No launch or permission change is authorized by a report.
 
