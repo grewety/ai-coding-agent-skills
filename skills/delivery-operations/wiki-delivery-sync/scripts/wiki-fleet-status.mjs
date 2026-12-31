@@ -421,7 +421,7 @@ function handoverWithoutGrant(root) {
       probe(join(root, name), entry.isDirectory(), true, Boolean);
       throw new Error("Runner evidence without grant");
     }
-    if (name === "waves" || name === "inbox" || entry.isFile() || !/^[a-z0-9][a-z0-9-]{0,159}$/.test(name)) continue;
+    if (name === "waves" || name === "inbox" || entry.isFile() || !/^[a-z0-9][a-z0-9-]{0,199}$/.test(name)) continue;
     const dir = join(root, name);
     probe(dir, true, true, present => {
       requireValid(present && !probe(join(dir, "runner-slot.json"), false, true, Boolean), "Runner slot without grant");
@@ -700,7 +700,7 @@ function projectDirectories(vault) {
 }
 
 function recordsDirectory(binding, counts) {
-  requireValid(validRecordsRoot(binding.root), "Unavailable records root");
+  requireValid(validRecordsRoot(binding.root), binding.reason ?? "Unavailable records root");
   const root = path.resolve(binding.root);
   if (binding.provenance === "default" && counts.now === 0 && Object.values(counts).every(Number.isInteger)) {
     const parent = path.dirname(root);

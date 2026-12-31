@@ -3,7 +3,7 @@ import cp from "node:child_process";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { hostname } from "node:os";
+import os, { hostname } from "node:os";
 import path from "node:path";
 import { digest, exampleId, loadWiki, privateFixtureDirectory, retainRecap, scratch, skills, snapshotFiles } from "./delivery-operations-fixture.mjs";
 
@@ -120,6 +120,40 @@ export async function testFleet(t) {
   const before = await snapshotFiles(directory);
   assert.deepEqual(readOnly(t, status), golden);
   assert.deepEqual(await snapshotFiles(directory), before);
+  const bindingFailure = (reason, provenance) => {
+    const result = readOnly(t, status);
+    const item = result.wikis[0].projects[0];
+    assert.deepEqual(item.lanes, golden.wikis[0].projects[0].lanes);
+    assert.deepEqual(item.inbox, { ...golden.wikis[0].projects[0].inbox, pending_notes: null });
+    assert.equal(item.train, null);
+    assert.equal(item.budget, null);
+    assert.deepEqual(result.diagnostics.find(d => d.field === "records_root"),
+      { vault, project: "alpha", field: "records_root", reason, provenance, severity: "error" });
+    assert.doesNotMatch(JSON.stringify(result), /private-canary/);
+  };
+  put(local, note([binding, binding]));
+  bindingFailure("Duplicate project binding", "unknown");
+  put(local, note([{ ...binding, project_path: "projects/private-canary" }]));
+  bindingFailure("Project path mismatch", "platform");
+  put(local, note([binding]));
+  const open = fs.openSync;
+  const deniedBinding = t.mock.method(fs, "openSync", (file, ...args) => {
+    if (file === local) throw Object.assign(new Error("private-canary"), { code: "EACCES" });
+    return open(file, ...args);
+  });
+  try { bindingFailure("Unavailable bindings", "unknown"); }
+  finally {
+    deniedBinding.mock.restore();
+    syncBuiltinESMExports();
+  }
+  put(local, note([]));
+  const missingHome = t.mock.method(os, "homedir", () => { throw new Error("private-canary"); });
+  try { bindingFailure("Unavailable records root", "default"); }
+  finally {
+    missingHome.mock.restore();
+    syncBuiltinESMExports();
+    put(local, note([binding]));
+  }
   fs.unlinkSync(budgetFile);
   golden.wikis[0].projects[0].budget = null;
   assert.deepEqual(status(), golden);
@@ -336,7 +370,9 @@ export async function testFleet(t) {
   checkHandover();
   const pause = join(directory, "wave-train.pause");
   put(pause);
-  for (const conflict of ["waves/wave-2/state.json", "train-wave-1.claim.json", "train-wave-1.settled.json",
+  const longestId = "a".repeat(173) + exampleId.slice(-27);
+  assert.equal(longestId.length, 200);
+  for (const conflict of [longestId + "/runner-slot.json", "waves/wave-2/state.json", "train-wave-1.claim.json", "train-wave-1.settled.json",
     "wave-train-extensions.json", "wave-train-extensions.json.update", "wave-train-extension-receipt-1.json",
     "runner.lock", "grant.json", exampleId + "/runner-slot.json", "waves/train-wave-1.json"]) {
     const target = join(directory, conflict);
@@ -501,6 +537,37 @@ export async function testFleet(t) {
     assert.equal(fs.readFileSync(promptFile, "utf8"), "original");
     assert.equal(fs.existsSync(handover), false);
     fs.unlinkSync(promptFile);
+  }
+  // Rendering reads the ledger after preflight and before publication.
+  for (const swapDirectory of [true, false]) {
+    const target = swapDirectory ? wave : handover;
+    const saved = target + ".saved";
+    put(handover, "original");
+    const lstat = fs.lstatSync;
+    let swapped = false;
+    const swap = t.mock.method(fs, "lstatSync", (file, ...args) => {
+      if (!swapped && file === join(wave, "retrospective-notes.jsonl")) {
+        swapped = true;
+        fs.renameSync(target, saved);
+        put(handover, "original");
+      }
+      return lstat(file, ...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(rejected, swapDirectory ? /Rotation directory changed/ : /Rotation destination changed/);
+    } finally {
+      swap.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(swapped, true);
+    assert.equal(fs.readFileSync(handover, "utf8"), "original");
+    assert.equal(fs.readFileSync(swapDirectory ? join(saved, "handover.md") : saved, "utf8"), "original");
+    assert.deepEqual(fs.readdirSync(wave).sort(), swapDirectory ? ["handover.md"] : ["handover.md", "handover.md.saved"]);
+    fs.unlinkSync(handover);
+    if (swapDirectory) fs.rmdirSync(wave);
+    fs.renameSync(saved, target);
+    fs.unlinkSync(handover);
   }
   const guard = join(directory, "wave-train-extensions.json.update");
   for (const [index, adapter] of ["orca", "herdr", "herdr-core"].entries()) {

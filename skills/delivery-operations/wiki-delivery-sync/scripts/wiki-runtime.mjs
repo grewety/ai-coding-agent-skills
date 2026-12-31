@@ -668,20 +668,25 @@ export function validRecordsRoot(value, paths = path) {
 // Keep the selected source even when an override fails validation.
 export function fleetRecordsBinding(declarations, project) {
   const rows = declarations?.filter(row => row.project_key === project);
-  if (!rows || rows.length > 1) return { provenance: "unknown" };
+  if (!rows) return { provenance: "unknown", reason: "Unavailable bindings" };
+  if (rows.length > 1) return { provenance: "unknown", reason: "Duplicate project binding" };
   const row = rows[0] ?? {};
   const local = "records_root_" + process.platform;
   if (Object.keys(row).some(key => /^records_root(?:_|$)/.test(key))) {
     const platform = Object.hasOwn(row, local);
     const provenance = platform ? "platform" : Object.hasOwn(row, "records_root") ? "explicit" : "unknown";
-    const root = row.project_path === "projects/" + project ? row[platform ? local : "records_root"] : null;
-    return { provenance, root };
+    if (row.project_path !== "projects/" + project) return { provenance, reason: "Project path mismatch" };
+    return { provenance, root: row[platform ? local : "records_root"] };
   }
-  const { recordsRoot } = standaloneRoots(project, {
-    paths: path, windows: process.platform === "win32", home: homedir(), absolute: validRecordsRoot,
-    get: key => key === "OPENSPEC_DELIVERY_RECORDS_ROOT" ? undefined : process.env[key],
-  });
-  return { provenance: "default", root: recordsRoot };
+  try {
+    const { recordsRoot } = standaloneRoots(project, {
+      paths: path, windows: process.platform === "win32", home: homedir(), absolute: validRecordsRoot,
+      get: key => key === "OPENSPEC_DELIVERY_RECORDS_ROOT" ? undefined : process.env[key],
+    });
+    return { provenance: "default", root: recordsRoot };
+  } catch {
+    return { provenance: "default", root: null, reason: "Unavailable records root" };
+  }
 }
 
 export function recordIdentifier(root, file, credentialPrefix) {

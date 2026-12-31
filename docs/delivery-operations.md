@@ -1330,8 +1330,9 @@ unsafe entries and inconsistent state pins produce scoped diagnostics instead.
 Fleet checks record ownership and private modes on POSIX. On Windows it checks
 paths, identity and readability in process. Writers enforce NTFS ACLs.
 
-Both `wave-plan --emit-rotation` and session rotation require owner-private
-output directories, including the intermediate `waves/`. On POSIX use 0700
+For `wave-plan --emit-handover --handover-file <path>`, `wave-plan --emit-rotation`
+and session rotation, each output file requires an owner-private parent directory.
+The intermediate `waves/` directory must also be private. On POSIX use 0700
 directories and 0600 files. Check explicit output parents and existing files
 before retrying a refused replacement. Windows writers verify private ACLs.
 For `Unsafe record permissions`, read `record` relative to the project records
