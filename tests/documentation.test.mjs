@@ -830,7 +830,7 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.68\.0/);
+      assert.match(source, /1\.69\.0/);
       if (file === "docs/delivery-operations.md") {
         assert.match(source, /default-uninitialized/);
         assert.match(source, /0700\s+directories and 0600 files/);
@@ -1264,7 +1264,7 @@ test("CLI initializes portable provenance and doctor reports offline drift", asy
     ...["now", "next", "later", "parked", "contributed", "shipped"].map((lane) => `projects/wiki/briefs/${lane}/.gitkeep`),
     ...["bootstrap", "lib", "local-config", "record-io", "scaffold", "scaffold-paths", "session-rotation", "session-rotation-adapters", "wiki", "wiki-briefs", "wiki-check", "wiki-claims", "wiki-context", "wiki-contribution-intake",
       "wiki-brief-grooming", "wiki-review-gates", "wiki-markdown", "wiki-check-hygiene", "wiki-contribution-verify", "wiki-env-probe-host",
-      "wiki-env-probe", "wiki-fleet-status", "wiki-heartbeat", "wiki-help", "wiki-issue-intake", "wiki-oss-pr-lifecycle", "wiki-overlap", "wiki-portfolio", "wiki-publication-evidence", "wiki-runtime", "wiki-skill-doctor", "wiki-transition", "wiki-vault-lock", "wiki-bus", "wiki-wave",
+      "wiki-env-probe", "wiki-fleet-status", "wiki-heartbeat", "wiki-help", "wiki-issue-intake", "wiki-oss-pr-lifecycle", "wiki-overlap", "wiki-pitfalls", "wiki-portfolio", "wiki-publication-evidence", "wiki-runtime", "wiki-skill-doctor", "wiki-transition", "wiki-vault-lock", "wiki-bus", "wiki-wave",
       "wiki-wave-recap"].map((script) => `scripts/${script}.mjs`),
   ].sort();
   assert.equal(record.schemaVersion, 1);

@@ -9,6 +9,7 @@ import {
   mkdirSync,
   lstatSync,
   openSync,
+  readSync,
   readdirSync,
   realpathSync,
   readFileSync,
@@ -37,8 +38,9 @@ export {
 
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked", contributed: "Contributed" };
 export const wikiSubcommands = ["local-config", "fleet-status", "inbox-submit", "inbox-drain", "broadcast-release", "init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim",
-  "brief-review-hash", "brief-review-record", "brief-audit", "brief-drop", "brief-reprioritize", "brief-move", "brief-ship", "issue-intake", "log-new", "runtime-state", "view", "context", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "retro-note", "wave-recap", "heartbeat", "portfolio-digest", "skill-doctor", "doctor"];
+  "brief-review-hash", "brief-review-record", "brief-audit", "brief-drop", "brief-reprioritize", "brief-move", "brief-ship", "issue-intake", "log-new", "runtime-state", "view", "context", "pitfalls", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "retro-note", "wave-recap", "heartbeat", "portfolio-digest", "skill-doctor", "doctor"];
 export const issueBodyHashPattern = /^[a-f0-9]{64}$/;
+export const pitfallsPath = "runbooks/pitfalls.md";
 
 const alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
 
@@ -125,12 +127,30 @@ function regularIdentity(stat) {
   return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
 }
 
-export function fileSnapshot(file) {
-  const identity = regularIdentity(lstatSync(file, {bigint: true}));
-  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+export function readBoundedRegular(file, maximum) {
+  return fileSnapshot(file, maximum).bytes;
+}
+
+function readSnapshotBytes(fd, size) {
+  const buffer = Buffer.alloc(size + 1);
+  let length = 0;
+  while (length < buffer.length) {
+    const read = readSync(fd, buffer, length, buffer.length - length, null);
+    if (!read) break;
+    length += read;
+  }
+  if (length !== size) throw new Error("File size changed while reading");
+  return buffer.subarray(0, length);
+}
+
+export function fileSnapshot(file, maximum = Infinity) {
+  const initial = lstatSync(file, {bigint: true});
+  const identity = regularIdentity(initial);
+  if (Number(initial.size) > maximum) throw new Error("File exceeds read limit");
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     if (regularIdentity(fstatSync(fd, {bigint: true})) !== identity) throw new Error("Brief source identity changed");
-    const bytes = readFileSync(fd);
+    const bytes = maximum === Infinity ? readFileSync(fd) : readSnapshotBytes(fd, Number(initial.size));
     if (regularIdentity(fstatSync(fd, {bigint: true})) !== identity ||
         regularIdentity(lstatSync(file, {bigint: true})) !== identity) throw new Error("Brief source identity changed");
     return { identity, digest: sha256Hex(bytes), bytes };

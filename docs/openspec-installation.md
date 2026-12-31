@@ -186,6 +186,8 @@ See the [project configuration example](../docs-lab/customize/project-config.md#
 
 ## CLI and release alignment
 
+For the optional delivery-operations bundle, wiki sync and the npm CLI use version 1.50.0. See the [complete package installation and upgrade routes](delivery-operations.md#install-and-verify).
+
 Check `node --version`, `git --version`, and `openspec --version` in the environment
 where the agent runs commands, not just in a different terminal. Stop on a
 version mismatch; do not silently upgrade the project's pin. After reviewing and

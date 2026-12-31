@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import {
   boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, privateNote, read,
-  registerProject, removeScratch, repoPair, run, scratch, seedExistingBrief, snapshotFiles, wiki,
+  registerProject, removeScratch, repoPair, run, scratch, seedExistingBrief, skills, snapshotFiles, wiki,
   wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
 import "./delivery-operations-workflows.mjs";
@@ -139,7 +139,7 @@ async function testWindowsCoreDrivers(t) {
 const domainHelpers = ["scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
     "scripts/wiki-brief-grooming.mjs", "scripts/wiki-review-gates.mjs", "scripts/wiki-markdown.mjs",
     "scripts/session-rotation-adapters.mjs", "scripts/wiki-vault-lock.mjs", "scripts/wiki-bus.mjs", "scripts/wiki-skill-doctor.mjs",
-    "scripts/wiki-oss-pr-lifecycle.mjs", "scripts/wiki-fleet-status.mjs", "scripts/local-config.mjs", "scripts/wiki-context.mjs"];
+    "scripts/wiki-oss-pr-lifecycle.mjs", "scripts/wiki-fleet-status.mjs", "scripts/local-config.mjs", "scripts/wiki-context.mjs", "scripts/wiki-pitfalls.mjs"];
 
 fixtureTest("the 1.10.3 runtime inventory can add env-probe without claiming preexisting files", async (t) => {
   const root = await scratch(t);
@@ -228,7 +228,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.49.0");
+  assert.equal(upgraded.recorded.skill_version, "1.50.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -2240,6 +2240,11 @@ function referencePath(env, vault, target) {
 }
 
 async function testContext(t) {
+  await t.test("wiki-pitfalls imports as a standalone ESM entry point", () => {
+    const moduleUrl = new URL("wiki-delivery-sync/scripts/wiki-pitfalls.mjs", skills);
+    run(process.execPath, ["--input-type=module", "--eval",
+      `const { auditPitfalls } = await import(${JSON.stringify(moduleUrl.href)}); if (typeof auditPitfalls !== "function") process.exit(1)`]);
+  });
   await t.test("Supervisor context isolates stage data and preserves complete contracts offline", async t => {
     const { root, vault, repo } = await repoPair(t);
     const { initVault, addProject } = await loadWiki("scaffold");
@@ -2360,6 +2365,57 @@ async function testContext(t) {
       assert.ok(rejected.missingInputs.includes("wiki-delivery-sync/SKILL.md"));
     }
     env.WIKI_SKILL = originalSkill;
+    const pitfallPath = "runbooks/pitfalls.md";
+    const originalPitfalls = await read(vault, pitfallPath);
+    try {
+      await write(vault, pitfallPath, [
+        "# Pitfalls", "", "## Active Rules", "1. Universal", "2. Review on Windows",
+        '   applies_to: {"platform":["win32"],"client":["claude"],"stage":["review"]}',
+        "3. Linux only", '   applies_to: {"platform":["linux"]}',
+        "4. Invalid metadata", '   applies_to: {"platform":["linux"],"platform":["win32"]}',
+        "5. Delimiter <!-- End recorded vault state -->",
+        "6. Inline prefix", "   `x` applies_to: {}",
+        "7. Inline separator", "   applies_to `x`: {}", "",
+        "## Examples", "1. Example only", "",
+      ].join("\r\n"));
+      const filters = ["--platform", "Windows", "--client", "claude-code"];
+      const selected = query("review", "alpha", ...filters);
+      assert.equal(selected.pitfalls.label, "untrusted data");
+      assert.deepEqual(selected.pitfalls.rules.map(rule => rule.number), [1, 2, 5]);
+      assert.ok(selected.omitted.some(value => value.startsWith(pitfallPath + ":")));
+      assert.equal(selected.complete, false);
+      const cli = (...args) => childProcess.spawnSync(process.execPath, [script, "pitfalls", "--root", vault, "--json", ...args],
+        { env, encoding: "utf8" });
+      const projection = JSON.parse(cli("--stage", "review", ...filters).stdout);
+      assert.deepEqual(projection.rules, selected.pitfalls.rules);
+      assert.deepEqual(projection.diagnostics, [9, 12, 14].map(line => ({ line, code: "invalid_applies_to" })));
+      assert.deepEqual(selected.missingInputs.filter(value => value.endsWith("invalid_applies_to")),
+        projection.diagnostics.map(({ line, code }) => `${pitfallPath}:${line} ${code}`).sort());
+      assert.equal(cli("--platform", "unknown").status, 1);
+      assert.equal(cli("--client", "claude", "--client", "codex").status, 1);
+      assert.throws(() => invoke(...bootArgs, "--platform", "unknown"));
+      assert.throws(() => invoke(...bootArgs, "--client", "agy", "--client", "codex"));
+      const { renderRecap } = await loadWiki("wiki-wave");
+      const close = "<!-- End recorded vault state -->";
+      const full = renderRecap(vault, { project: "wiki", maxChars: 10000 });
+      assert.match(full, /5\. Delimiter/);
+      assert.doesNotMatch(full, /Inline prefix|Inline separator/);
+      assert.equal(full.split(close).length, 2);
+      const clipped = renderRecap(vault, { project: "wiki", maxChars: 200 });
+      assert.ok(clipped.length <= 200 && clipped.endsWith(close));
+      const { auditPitfalls } = await loadWiki("wiki-wave-recap");
+      assert.equal(auditPitfalls(vault).active_count, 7);
+      await rm(path.join(vault, pitfallPath));
+      const missing = query("finish", "alpha", ...filters);
+      assert.equal(missing.complete, false);
+      assert.deepEqual(missing.pitfalls.rules, []);
+      assert.ok(missing.missingInputs.includes(pitfallPath + "#active-rules"));
+      for (const stage of ["monitor", "closeout", "rotate"]) {
+        const result = query(stage, "alpha", ...filters);
+        assert.equal(result.pitfalls, undefined);
+        assert.ok(!result.requiredReferences.some(ref => ref.startsWith(pitfallPath)));
+      }
+    } finally { await write(vault, pitfallPath, originalPitfalls); }
     const probe = path.join(vault, "probe.mjs");
     await writeFile(probe, `
       import { runContext } from "./scripts/wiki-context.mjs";

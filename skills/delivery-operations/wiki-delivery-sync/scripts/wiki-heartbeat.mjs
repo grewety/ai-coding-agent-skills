@@ -4,14 +4,15 @@ import { readBindings, resolveStore } from "./scaffold-paths.mjs";
 import { lstatSync, opendirSync } from "node:fs";
 import path from "node:path";
 import {
-  atomicWrite, generateChangeId, git, lanes, parseFrontmatter, projectNames, readText,
-  safeVaultPath, sha256Hex, withLock,
+  atomicWrite, generateChangeId, git, lanes, parseFrontmatter, pitfallsPath, projectNames, readText,
+  readBoundedRegular, safeVaultPath, sha256Hex, slugPattern, validChangeId, withLock,
 } from "./lib.mjs";
 import { assertContainedPath, privateRecordsRoot, readPrivateJson } from "./record-io.mjs";
 import { projectFile, readLaneBriefs } from "./wiki-briefs.mjs";
 import { clockSkew, portfolioCheckouts, portfolioClock, portfolioState } from "./wiki-portfolio.mjs";
 import { canonicalCheckoutRoot } from "./wiki-runtime.mjs";
-import { planWave, readPromotedPitfalls } from "./wiki-wave.mjs";
+import { planWave } from "./wiki-wave.mjs";
+import { countActivePitfalls } from "./wiki-pitfalls.mjs";
 import { readRecentRecaps } from "./wiki-wave-recap.mjs";
 
 const day = 86_400_000;
@@ -26,6 +27,9 @@ const metrics = {
   "ci-wall-time": ["ci-wall-time", "seconds"],
   "flaky-tests": ["flaky-tests", "tests"],
   "skill-files": ["skill-files", "files"],
+  "skill-md-bytes": ["skill-md-bytes", "bytes"],
+  "skill-md-lines": ["skill-md-lines", "lines"],
+  "reviewer-chars": ["reviewer-chars", "characters"],
   "script-bytes": ["script-bytes", "bytes"],
   "spec-bytes": ["spec-bytes", "bytes"],
   "pitfalls-count": ["pitfalls-count", "entries"],
@@ -62,7 +66,7 @@ export function managedProjects(vault, { project, "all-projects": all }) {
 
 export function readObservationEvidence(root, project, now, { liveGovernance = false, realClock = false } = {}) {
   const record = readPrivateJson(assertContainedPath(root, `portfolio-${project}-signals.json`), limitBytes);
-  if (record === undefined) return { signals: [], pending: [], headroom: defaultHeadroom };
+  if (record === undefined) return { signals: [], pending: [], headroom: {} };
   const at = typeof record?.updated_at === "string" ? portfolioClock(record.updated_at) : Infinity;
   if (record?.schema_version !== 1 || record.project !== project || at > Date.now() + clockSkew ||
       !Array.isArray(record.signals) || !Array.isArray(record.pending)) throw new Error("Invalid observation record");
@@ -77,15 +81,12 @@ export function readObservationEvidence(root, project, now, { liveGovernance = f
     pendingCounts.set(kind, total);
   }
   const pending = [...pendingCounts].sort().map(([kind, count]) => ({ kind, count }));
-  const overrides = Object.hasOwn(record, "headroom_thresholds") ? record.headroom_thresholds : {};
-  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides) ||
-      Object.entries(overrides).some(([kind, value]) => !Object.hasOwn(defaultHeadroom, kind) ||
-        !Number.isSafeInteger(value) || value <= 0)) throw new Error("Invalid headroom thresholds");
+  const overrides = headroomOverrides(Object.hasOwn(record, "headroom_thresholds") ? record.headroom_thresholds : {});
   const through = realClock ? now + clockSkew : now;
   return {
     signals: at <= through ? signals : [],
     pending: liveGovernance || at <= through ? pending : [],
-    headroom: { ...defaultHeadroom, ...overrides },
+    headroom: overrides,
   };
 }
 
@@ -119,30 +120,111 @@ function onlineMainCi({ repository, host }) {
     .map(([key]) => ({ kind: "main-ci", key, baseline: 1, target: 0 }));
 }
 
-function headroomSignals(root, thresholds, storeRoot) {
-  const tracked = git(root, ["ls-files", "-z", "--", "skills/", "scripts/", "openspec/specs/", "runbooks/pitfalls.md"]).stdout
+const limitsPath = "scripts/limits.json";
+const reviewerPackage = "autonomous-implementation-review";
+const packagePath = /^(skills\/(?:[^/]+\/)*?[^/]+)\/(SKILL\.md|(?:scripts|references|assets|templates|examples)\/.+)$/;
+const specPath = /^openspec\/specs\/.+\/spec\.md$/;
+const rootScriptPath = /^scripts\/[^/]+\.mjs$/;
+const limitsPairs = [
+  ["packageFileWarn", "packageFileMax"], ["packageFileWarn", "defaultPackageFileMax"],
+  ["scriptWarnBytes", "scriptMaxBytes"], ["defaultScriptWarnBytes", "defaultScriptMaxBytes"],
+  ["skillMdWarnBytes", "skillMdMaxBytes"], ["skillMdMaxLines", "skillMdMaxLines"],
+  ["reviewerSkillWarnChars", "reviewerSkillMaxChars"], ["specWarnBytes", "specMaxBytes"],
+];
+const positiveInt = value => Number.isSafeInteger(value) && value > 0;
+const byText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+
+function headroomOverrides(overrides) {
+  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides) ||
+      Object.entries(overrides).some(([kind, value]) => !Object.hasOwn(defaultHeadroom, kind) || !positiveInt(value))) {
+    throw new Error("Invalid headroom thresholds");
+  }
+  return overrides;
+}
+
+function readLimits(bytes) {
+  const limits = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (!limits || typeof limits !== "object" || Array.isArray(limits) ||
+      limitsPairs.some(([warn, max]) => !positiveInt(limits[warn]) || !positiveInt(limits[max]) || limits[warn] > limits[max]) ||
+      !Array.isArray(limits.expandedPackages) ||
+      limits.expandedPackages.some(name => typeof name !== "string" || !slugPattern.test(name)) ||
+      new Set(limits.expandedPackages).size !== limits.expandedPackages.length) throw new Error("Invalid headroom policy");
+  return limits;
+}
+
+function checkoutHeadroomPolicy(root) {
+  try {
+    const file = safeVaultPath(root, limitsPath);
+    if (!lstatSync(file, { throwIfNoEntry: false })) return { source: "defaults" };
+    const tracked = git(root, ["ls-files", "--stage", "--", limitsPath]).stdout.trimEnd();
+    if (!/^100(?:644|755) [a-f0-9]+ 0\tscripts\/limits\.json$/.test(tracked)) throw new Error("Untracked headroom policy");
+    const bytes = readBoundedRegular(file, 64 * 1024);
+    return { source: "repository", limits: readLimits(bytes), sha256: sha256Hex(bytes) };
+  } catch {
+    return { source: "unavailable" };
+  }
+}
+
+function thresholdKeys(kind, key, limits) {
+  const skill = packagePath.exec(kind === "skill-files" ? key + "/SKILL.md" : key);
+  const expanded = skill && limits?.expandedPackages.includes(path.posix.basename(skill[1]));
+  const skillDocument = skill?.[2] === "SKILL.md";
+  const reviewer = skill && path.posix.basename(skill[1]) === reviewerPackage;
+  switch (kind) {
+    case "skill-files": return skill && limitsPairs[expanded ? 0 : 1];
+    case "script-bytes":
+      if (rootScriptPath.test(key)) return ["defaultScriptWarnBytes", null];
+      return skill?.[2].startsWith("scripts/") && (expanded || key.endsWith(".mjs")) && limitsPairs[expanded ? 2 : 3];
+    case "skill-md-bytes": return skillDocument && limitsPairs[4];
+    case "skill-md-lines": return skillDocument && limitsPairs[5];
+    case "reviewer-chars":
+      return reviewer && (skillDocument || skill[2] === "references/terminal-adapters.md#herdr") && limitsPairs[6];
+    case "spec-bytes": return specPath.test(key) && limitsPairs[7];
+    case "pitfalls-count": return key === pitfallsPath && [null, null];
+    default: return null;
+  }
+}
+
+function classifyHeadroom(policy, overrides, { kind, key, value }) {
+  const keys = thresholdKeys(kind, key, policy.limits);
+  if (!keys || !Number.isSafeInteger(value) || value < 0) throw new Error("Invalid headroom measurement");
+  const [warningKey, maximumKey] = keys;
+  const override = Object.hasOwn(overrides, kind);
+  const defaults = policy.source === "defaults" || kind === "pitfalls-count";
+  const warning = override ? overrides[kind] : defaults ? defaultHeadroom[kind] : policy.limits?.[warningKey];
+  const maximum = policy.limits?.[maximumKey] ?? null;
+  if (warning === undefined) return null;
+  return { warning, maximum, source: override ? "override" : defaults ? "defaults" : policy.source,
+    severity: maximum !== null && value > maximum ? "over-limit" : value >= warning ? "warning" : "clear" };
+}
+
+function headroomSignals(root, overrides, storeRoot) {
+  const tracked = git(root, ["ls-files", "-z", "--", "skills/", "scripts/", "openspec/specs/", pitfallsPath]).stdout
     .split("\0").filter(Boolean);
-  const packages = new Map();
+  const policy = checkoutHeadroomPolicy(root);
+  const packages = new Map(tracked.filter(key => packagePath.exec(key)?.[2] === "SKILL.md")
+    .map(key => [path.posix.dirname(key), 0]));
   const signals = [];
   const crossing = (kind, key, baseline) => {
-    const threshold = thresholds[kind];
-    if (baseline >= threshold) signals.push({ kind, key, baseline, target: Math.ceil(threshold * 0.85) - 1 });
+    const headroom = classifyHeadroom(policy, overrides, { kind, key, value: baseline });
+    if (headroom && headroom.severity !== "clear") signals.push({
+      kind, key, baseline, headroom, target: Math.ceil(headroom.warning * 0.85) - 1,
+    });
   };
   if (storeRoot) {
-    const maxDepth = 8, maxEntries = 2000;
     let entries = 0;
     const visit = (relative, depth) => {
-      if (depth > maxDepth) throw new Error("External spec depth limit exceeded");
+      if (depth > 8) throw new Error("External spec depth limit exceeded");
       const dir = safeVaultPath(storeRoot, relative);
       if (!lstatSync(dir, { throwIfNoEntry: false })) return;
       const handle = opendirSync(dir);
       try {
         for (let entry; (entry = handle.readSync());) {
-          if (++entries > maxEntries) throw new Error("External spec entry limit exceeded");
+          if (++entries > 2000) throw new Error("External spec entry limit exceeded");
           const name = relative + "/" + entry.name;
           if (entry.isSymbolicLink()) throw new Error("Linked external spec path");
           if (entry.isDirectory()) visit(name, depth + 1);
-          else if (entry.name === "spec.md" && entry.isFile()) {
+          else if (entry.name === "spec.md" && entry.isFile() && specPath.test(name)) {
             crossing("spec-bytes", name, lstatSync(safeVaultPath(storeRoot, name)).size);
           }
         }
@@ -153,46 +235,158 @@ function headroomSignals(root, thresholds, storeRoot) {
     visit("openspec/specs", 0);
   }
   for (const relative of tracked) {
-    const skill = /^(skills\/(?:[^/]+\/)*[^/]+)\/SKILL\.md$/.exec(relative);
-    if (skill) packages.set(skill[1], 0);
-  }
-  for (const relative of tracked) {
-    const skill = /^(skills\/(?:[^/]+\/)*?[^/]+)\/(?:SKILL\.md|(?:scripts|references|assets|templates|examples)\/.+)$/.exec(relative);
-    if (skill && packages.has(skill[1])) packages.set(skill[1], packages.get(skill[1]) + 1);
-    const script = /^(?:skills\/.+\/)?scripts\/[^/]+\.mjs$/.test(relative);
-    const spec = /^openspec\/specs\/.+\/spec\.md$/.test(relative);
-    if (spec && storeRoot) continue;
-    if (!script && !spec && relative !== "runbooks/pitfalls.md") continue;
+    const skill = packagePath.exec(relative);
+    const inPackage = skill && packages.has(skill[1]);
+    if (inPackage) packages.set(skill[1], packages.get(skill[1]) + 1);
+    const script = rootScriptPath.test(relative) || inPackage && thresholdKeys("script-bytes", relative, policy.limits);
+    const spec = !storeRoot && specPath.test(relative);
+    const doc = policy.limits && inPackage && skill[2] === "SKILL.md";
+    const adapters = policy.limits && inPackage && path.posix.basename(skill[1]) === reviewerPackage &&
+      skill[2] === "references/terminal-adapters.md";
+    if (!script && !spec && !doc && !adapters && relative !== pitfallsPath) continue;
     if (relative.includes("\\")) throw new Error("Invalid tracked path");
     const file = safeVaultPath(root, relative);
     const stat = lstatSync(file);
     if (!stat.isFile()) throw new Error("Invalid tracked file");
     if (script) crossing("script-bytes", relative, stat.size);
     if (spec) crossing("spec-bytes", relative, stat.size);
-    if (relative === "runbooks/pitfalls.md") {
-      crossing("pitfalls-count", relative, readPromotedPitfalls(root).length);
+    if (relative === pitfallsPath) crossing("pitfalls-count", relative, countActivePitfalls(root));
+    if (doc) {
+      const text = readBoundedRegular(file, limitBytes).toString("utf8");
+      crossing("skill-md-bytes", relative, stat.size);
+      crossing("skill-md-lines", relative, text.split(/\r\n?|\n/).length - Number(!text || /[\r\n]$/.test(text)));
+      if (path.posix.basename(skill[1]) === reviewerPackage) crossing("reviewer-chars", relative, text.length);
+    }
+    if (adapters) {
+      const text = readBoundedRegular(file, limitBytes).toString("utf8");
+      const herdr = /<a id="herdr"><\/a>([\s\S]*?)<a id="openspec"><\/a>/.exec(text);
+      if (!herdr) throw new Error("Missing bounded Herdr section");
+      crossing("reviewer-chars", relative + "#herdr", herdr[1].length);
     }
   }
   for (const [skill, count] of packages) crossing("skill-files", skill, count);
-  return signals;
+  const { source, sha256 } = policy;
+  return { signals, status: { source, ...(sha256 && { sha256 }),
+    ...(source === "defaults" && { defaults: defaultHeadroom }),
+    ...(Object.keys(overrides).length && { overrides }) } };
 }
 
 function frictionSignals(recaps) {
   return operationalFriction.flatMap((kind) => {
-    const counts = recaps.map((recap) => recap.friction?.status === "measured" ? recap.friction.counts?.[kind] : 0)
+    const counts = recaps.map(({ headroom, friction }) => {
+      if (kind !== "headroom_near_miss") return friction?.status === "measured" ? friction.counts?.[kind] : 0;
+      if (headroom?.status !== "measured" || !candidatePattern.test(headroom.candidate ?? "") ||
+        !digestPattern.test(headroom.evidence?.candidate_check?.sha256 ?? "") ||
+        !Array.isArray(headroom.measurements)) return 0;
+      return headroom.measurements.filter(row => row?.severity === "warning").length;
+    })
       .filter((count) => Number.isSafeInteger(count) && count > 0);
     return counts.length >= 2 ? [{ kind: "friction", key: kind, baseline: counts.reduce((sum, count) => sum + count, 0), target: 0 }] : [];
   });
 }
 
-function signal(project, { kind, key, baseline, target }, now) {
+const digestPattern = /^[a-f0-9]{64}$/;
+const candidatePattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const measurementKey = /^[a-zA-Z0-9_.#/-]{1,240}$/;
+
+function pinnedBytes(pin, read) {
+  if (!digestPattern.test(pin?.sha256 ?? "")) throw new Error("Missing headroom digest");
+  const bytes = read(pin.source);
+  if (sha256Hex(bytes) !== pin.sha256) throw new Error("Headroom digest mismatch");
+  return bytes;
+}
+
+function verifyGateCap(report, check, row, policy) {
+  // The gate uses repository limits even when the capture has project overrides.
+  const { warning, maximum, severity } = classifyHeadroom(policy, {}, row);
+  const prefix = row.key + ": ";
+  const capped = `${row.value}/${maximum} ${row.unit}`;
+  const warningText = check === "packages" ? capped : `${row.value} bytes (headroom warning at ${warning})`;
+  for (const [findings, expected, message] of [
+    [report.warnings, severity === "warning", warningText],
+    [report.failures, severity === "over-limit", capped],
+  ]) {
+    const matches = findings.filter(item => item.check === check && item.message.startsWith(prefix) &&
+      /^\d+(?:\/\d+)? (?:bytes|characters)(?: |$)/.test(item.message.slice(prefix.length)));
+    if (matches.length !== Number(expected) || expected && matches[0].message !== prefix + message) {
+      throw new Error("Gate cap measurement not verified");
+    }
+  }
+}
+
+function observeGateRow(report, row, change, policy) {
+  const checkName = row.projected ? "archive_projection" :
+    row.kind === "spec-bytes" || rootScriptPath.test(row.key) ? "byte_caps" : "packages";
+  const checks = report.checks.filter(({ name }) => name === checkName);
+  if (checks.length !== 1 || !["passed", "failed"].includes(checks[0].status)) throw new Error("Missing headroom gate");
+  const { details } = checks[0];
+  if (row.projected) {
+    if (row.kind !== "spec-bytes" || !details?.some(item =>
+      item.change === change && item.spec === row.key && item.projectedBytes === row.value)) throw new Error("Projection not verified");
+    return;
+  }
+  if (row.kind === "script-bytes" || row.kind === "spec-bytes" || row.key.endsWith("#herdr")) {
+    verifyGateCap(report, checkName, row, policy);
+    return;
+  }
+  const field = { "skill-files": "files", "skill-md-bytes": "skillBytes", "skill-md-lines": "skillMdLines",
+    "reviewer-chars": "skillChars" }[row.kind];
+  const packageName = path.posix.basename(row.kind === "skill-files" ? row.key : path.posix.dirname(row.key));
+  if (!details?.some(item => item.skill === packageName && item[field] === row.value)) throw new Error("Package measurement not verified");
+}
+
+export function auditCandidateHeadroom(record, read) {
+  const pin = record.candidate_headroom;
+  if (pin === undefined) return { status: "unavailable", reason: "missing" };
+  try {
+    if (!validChangeId(pin.change_id) || !candidatePattern.test(pin.candidate ?? "")) throw new Error("Missing candidate identity");
+    const content = JSON.parse(pinnedBytes(pin, read));
+    const capture = JSON.parse(pinnedBytes(content.candidate_check, read));
+    const sameIdentity = value => value?.schema_version === 1 && value.project === record.project &&
+      value.wave_id === record.wave_id && value.change_id === pin.change_id && value.candidate === pin.candidate;
+    if (!sameIdentity(content) || !sameIdentity(capture) || capture.policy_sha256 !== content.policy?.sha256) {
+      throw new Error("Candidate headroom identity mismatch");
+    }
+    const policy = { source: "repository", limits: readLimits(pinnedBytes(content.policy, read)) };
+    const overrides = headroomOverrides(capture.headroom_thresholds ?? {});
+    const report = JSON.parse(pinnedBytes(capture.report, read));
+    if (typeof report?.ok !== "boolean" || !Array.isArray(report.checks) || !Array.isArray(capture.measurements) ||
+        capture.measurements.length > 2000) throw new Error("Invalid candidate headroom capture");
+    const seen = new Set();
+    const observations = capture.measurements.map(row => {
+      if (typeof row?.kind !== "string" || !Object.hasOwn(metrics, row.kind) || row.kind === "pitfalls-count" ||
+          typeof row.key !== "string" || !measurementKey.test(row.key) ||
+          row.key.split("/").some(part => !part || part === "." || part === "..") ||
+          metrics[row.kind][1] !== row.unit ||
+          row.projected !== undefined && typeof row.projected !== "boolean") throw new Error("Invalid candidate measurement");
+      const { kind, key, value, unit } = row;
+      const projected = row.projected === true;
+      const id = JSON.stringify([kind, key, projected]);
+      if (seen.has(id)) throw new Error("Duplicate candidate measurement");
+      seen.add(id);
+      const result = classifyHeadroom(policy, overrides, row);
+      if (!result) throw new Error("Missing candidate thresholds");
+      observeGateRow(report, row, pin.change_id, policy);
+      return { kind, key, value, unit, ...(projected && { projected }), ...result };
+    }).sort((a, b) => byText(a.kind, b.kind) || byText(a.key, b.key) || Number(!!a.projected) - Number(!!b.projected));
+    return { status: "measured", change_id: pin.change_id, candidate: pin.candidate,
+      evidence: { source: pin.source, sha256: pin.sha256,
+        candidate_check: { source: content.candidate_check.source, sha256: content.candidate_check.sha256 },
+        policy: { source: content.policy.source, sha256: content.policy.sha256 } },
+      measurements: observations };
+  } catch {
+    return { status: "unavailable", reason: "unverified" };
+  }
+}
+
+function signal(project, { kind, key, baseline, target, headroom }, now) {
   const [metric, unit] = metrics[kind];
   const normalized = key.trim().toLowerCase().replace(/\s+/g, " ");
   const fingerprint = sha256Hex(JSON.stringify([kind, normalized]));
   const slug = `signal-${kind}-${fingerprint.slice(0, 20)}`;
   const delta = baseline - target;
   const score = delta > 0 ? delta / baseline : 0;
-  return { project, kind, signal_key: fingerprint, slug,
+  return { project, kind, signal_key: fingerprint, slug, ...(headroom && { headroom }),
     ...(kind === "friction" && { previous_slug: `wave-${normalized.replaceAll("_", "-")}` }),
     change_id: generateChangeId(slug, now, Buffer.from(fingerprint.slice(0, 20), "hex")),
     gate: kind === "security" ? "human-required" : "full-delivery",
@@ -363,8 +557,10 @@ export function heartbeat(root, options = {}, providers = {}) {
       const local = providers.local ? normalizeEvidence(providers.local({ project, now })) : [];
       const online = options.online ? normalizeEvidence((providers.online ?? onlineMainCi)(checkout)) : [];
       const retained = [...evidence.signals, ...normalizeEvidence(telemetry), ...local];
+      const measured = headroomSignals(checkout.root, evidence.headroom, store.openspecStoreRoot);
+      (result.headroom ??= []).push({ project, ...measured.status });
       const rows = [...online, ...retained.filter(({ kind }) => !options.online || kind !== "main-ci"),
-        ...headroomSignals(checkout.root, evidence.headroom, store.openspecStoreRoot), ...frictionSignals(recaps)];
+        ...measured.signals, ...frictionSignals(recaps)];
       const current = new Map();
       for (const row of rows) {
         const item = signal(project, row, now);

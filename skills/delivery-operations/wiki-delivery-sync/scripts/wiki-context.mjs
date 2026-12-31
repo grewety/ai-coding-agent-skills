@@ -3,7 +3,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import {
   assertUnlinkedPath, fileSnapshot, lanes, markdownOutsideCode, matchesBriefIdentity, parseFrontmatter,
-  projectNames, projectRepository, safeVaultPath, sameNativePath, slugPattern, vaultRoot,
+  pitfallsPath, projectNames, projectRepository, safeVaultPath, sameNativePath, slugPattern, vaultRoot,
 } from "./lib.mjs";
 import { extractMarkdownSection, readGoalContract, readLaneBriefs, requireChangeId } from "./wiki-briefs.mjs";
 import { claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
@@ -11,10 +11,11 @@ import { incompatibleEffort, privateSettings } from "./local-config.mjs";
 import { boundRepositoryState, diagnoseBindings } from "./scaffold-paths.mjs";
 import { canonicalCheckoutRoot, checkoutInventory, extractHeadings, matchesHeading, primaryCheckoutProblems, readRuntime } from "./wiki-runtime.mjs";
 import { privateRecordsRoot } from "./record-io.mjs";
+import { pitfallSelectors, projectPitfalls } from "./wiki-pitfalls.mjs";
 
 const dispatch = "runbooks/agent-dispatch-contract.md#agent-dispatch-contract";
 const overrides = "runbooks/supervisor-dispatch.md#local-overrides";
-const rules = "runbooks/pitfalls.md#active-rules";
+const rules = pitfallsPath + "#active-rules";
 const wiki = "wiki-delivery-sync";
 const supervisor = "release-train-supervisor";
 const custody = wiki + "/references/brief-custody.md#";
@@ -39,6 +40,7 @@ function request(args) {
   const string = { type: "string" };
   const { values, tokens } = parseArgs({ args, tokens: true, options: {
     root: string, project: string, stage: string, "records-root": string, "change-id": string, json: { type: "boolean" },
+    platform: string, client: string,
   } });
   if (tokens.some(token => token.kind !== "option") || new Set(tokens.map(t => t.name)).size !== tokens.length ||
       !values.json || !values.project || !slugPattern.test(values.project) || !Object.hasOwn(stages, values.stage) ||
@@ -48,7 +50,7 @@ function request(args) {
   const changeId = values["change-id"];
   if (changeId !== undefined) requireChangeId(changeId, "context");
   return { root: path.resolve(values.root ?? vaultRoot()), project: values.project, stage: values.stage,
-    changeId, recordsRoot: values["records-root"] ?? process.env.RECORDS_ROOT };
+    selectors: pitfallSelectors(values), changeId, recordsRoot: values["records-root"] ?? process.env.RECORDS_ROOT };
 }
 
 function sorted(value) {
@@ -343,7 +345,14 @@ function compileContext(options, readers) {
   } catch {
     return { ...report, complete: false, omitted: [], requiredReferences: [], missingInputs: ["vault root"] };
   }
-  for (const target of stages[stage]) reference(root, target, report);
+  for (const target of stages[stage]) {
+    const text = reference(root, target, report);
+    if (target !== rules) continue;
+    const projection = projectPitfalls(text ?? "", options.selectors);
+    report.pitfalls = { label: projection.label, rules: projection.rules };
+    for (const line of projection.omitted) report.omitted.add(pitfallsPath + ":" + line);
+    for (const { line, code } of projection.diagnostics) report.missingInputs.add(pitfallsPath + ":" + line + " " + code);
+  }
   let local = { bindings: [], contents: "" };
   try {
     local = localState(root, readers, report);

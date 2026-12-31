@@ -25,6 +25,7 @@ import {
   withLock,
 } from "./lib.mjs";
 import { runContext } from "./wiki-context.mjs";
+import { runPitfalls } from "./wiki-pitfalls.mjs";
 import { runFleet } from "./wiki-fleet-status.mjs";
 import { runSkillDoctor } from "./wiki-skill-doctor.mjs";
 import { doctor as localDoctor, renderDoctor } from "./wiki-check.mjs";
@@ -211,6 +212,7 @@ function checkClaimReadiness(root, project, probe) {
 
 export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
   if (argv[0] === "context") return runContext(argv.slice(1), { localWikiNote, reconcileProject }, subcommandHelp.context);
+  if (argv[0] === "pitfalls") return runPitfalls(argv.slice(1), subcommandHelp.pitfalls);
   if (argv[0] === "local-config") return runLocalConfig(argv.slice(1), acquireScaffoldLock, subcommandHelp["local-config"]);
   if (argv[0] === "fleet-status") return runFleet(argv.slice(1));
   if (argv[0] === "skill-doctor") return runSkillDoctor(argv.slice(1), subcommandHelp["skill-doctor"]);
@@ -230,8 +232,8 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
 
   const { positionals, values, tokens } = parsed;
   const command = positionals[0];
-  if (command === "context") {
-    console.error(subcommandHelp.context);
+  if (command === "context" || command === "pitfalls") {
+    console.error(subcommandHelp[command]);
     process.exitCode = 1;
     return;
   }

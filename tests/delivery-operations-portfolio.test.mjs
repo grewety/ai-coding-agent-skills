@@ -4,12 +4,13 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import {
   commitFixture, exampleId, exists, gitIn, loadWiki, markdown, privateNote, read, wiki, write,
 } from "./delivery-operations-fixture.mjs";
 import { portfolioFixture } from "./delivery-operations-wave-train.mjs";
+import candidateLimits from "../scripts/limits.json" with { type: "json" };
 
 const scheduled = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
 
@@ -116,7 +117,7 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   assert.doesNotThrow(() => reconcile(vault));
   assert.doesNotThrow(() => wavePlan(vault, { project: "alpha" }));
   const { inspectVaultBaseline } = await loadWiki("scaffold");
-  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.49.0");
+  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.50.0");
   const args = ["--all-projects"];
   const { heartbeat } = await loadWiki("wiki-heartbeat");
   const at = "2026-01-12T12:00:00Z";
@@ -127,7 +128,9 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   const cliBudgetMs = process.platform === "win32" ? 5000 : 2000;
   assert.ok(elapsed < cliBudgetMs, `offline idle heartbeat took ${elapsed} ms`);
   assert.deepEqual(idle, { schema_version: 1, action: "noop", reason: "idle",
-    signals: [], proposed: [], halts: [], selected: [], projects: ["alpha", "beta"] });
+    signals: [], proposed: [], halts: [], selected: [], projects: ["alpha", "beta"],
+    headroom: ["alpha", "beta"].map(project => ({ project, source: "defaults",
+      defaults: { "skill-files": 46, "script-bytes": 49500, "spec-bytes": 38250, "pitfalls-count": 13 } })) });
   const providers = { online: () => { onlineCalls += 1; return []; } };
   const options = { project: "alpha", "records-root": records, now: at };
   const inProcessStart = performance.now();
@@ -279,6 +282,205 @@ fixtureTest("heartbeat accepts observation clock skew while preserving the expli
 });
 
 fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds Later writes", async (t) => {
+  await t.test("tracked candidate limits and unsafe untracked policy classify independently", async t => {
+    const { repositories, records, portfolio } = await portfolioFixture(t);
+    const root = repositories.alpha;
+    const run = () => portfolio("heartbeat", ["--project", "alpha"]);
+    assert.deepEqual(run().headroom[0], { project: "alpha", source: "defaults",
+      defaults: { "skill-files": 46, "script-bytes": 49500, "spec-bytes": 38250, "pitfalls-count": 13 } });
+    const policy = { ...candidateLimits, expandedPackages: ["fixture", "wide"], scriptWarnBytes: 100, scriptMaxBytes: 110,
+      defaultScriptWarnBytes: 125, defaultScriptMaxBytes: 130, packageFileWarn: 5, defaultPackageFileMax: 7,
+      packageFileMax: 8, skillMdWarnBytes: 20, skillMdMaxBytes: 24, skillMdMaxLines: 4,
+      reviewerSkillWarnChars: 10, reviewerSkillMaxChars: 12, specWarnBytes: 40, specMaxBytes: 44 };
+    await mkdir(path.join(root, "scripts"));
+    const exclude = await read(root, ".git/info/exclude");
+    await write(root, ".git/info/exclude", exclude + "\n/scripts/limits.json\n");
+    await write(root, "scripts/limits.json", JSON.stringify(policy));
+    assert.equal(run().headroom[0].source, "unavailable");
+    await write(root, ".git/info/exclude", exclude);
+    gitIn(root, "add", "scripts/limits.json");
+    const packages = path.join(root, "skills/category");
+    for (const [name, sizes] of [["fixture", [99, 100, 110, 111]], ["other", [124, 125, 130, 131]]]) {
+      await mkdir(path.join(packages, name, "scripts"), { recursive: true });
+      await write(packages, name + "/SKILL.md", "# Fixture");
+      for (const size of sizes) await write(packages, name + "/scripts/" + size + ".mjs", " ".repeat(size));
+    }
+    await write(packages, "fixture/scripts/expanded.txt", " ".repeat(110));
+    await write(packages, "other/scripts/default.txt", " ".repeat(131));
+    for (const [name, files, bytes, lines] of [
+      ["below", 4, 19, 3], ["at-warning", 5, 20, 4], ["at-limit", 7, 24, 4], ["over-limit", 8, 25, 5],
+      ["wide", 8, 19, 3],
+    ]) {
+      await mkdir(path.join(packages, name, "references"), { recursive: true });
+      const ending = "\r\n".repeat(lines - 1);
+      await write(packages, name + "/SKILL.md", ending + "é" + " ".repeat(bytes - ending.length - 2));
+      for (let index = 1; index < files; index++) await write(packages, `${name}/references/${index}.md`, "Fixture");
+    }
+    const reviewer = "autonomous-implementation-review";
+    await mkdir(path.join(packages, reviewer, "references"), { recursive: true });
+    const writeReviewer = async (doc, section) => {
+      await write(packages, reviewer + "/SKILL.md", "é".repeat(doc));
+      await write(packages, reviewer + "/references/terminal-adapters.md",
+        '<a id="herdr"></a>' + "é".repeat(section) + '<a id="openspec"></a>');
+    };
+    await writeReviewer(9, 10);
+    for (const size of [39, 40, 44, 45]) {
+      const dir = `openspec/specs/fixture-${size}`;
+      await mkdir(path.join(root, dir), { recursive: true });
+      await write(root, dir + "/spec.md", " ".repeat(size));
+    }
+    gitIn(root, "add", "skills", "openspec/specs");
+    commitFixture(root);
+    const result = run();
+    assert.equal(result.headroom[0].source, "repository");
+    const crossings = (kind, observation = result) => observation.signals.filter(row => row.kind === kind)
+      .map(row => [row.roi_metric.baseline, row.headroom.severity])
+      .sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]));
+    assert.deepEqual(crossings("script-bytes"), [[100, "warning"], [110, "warning"], [110, "warning"], [111, "over-limit"],
+      [125, "warning"], [130, "warning"], [131, "over-limit"]]);
+    assert.deepEqual(crossings("skill-files"), [[5, "warning"], [6, "warning"], [6, "warning"], [7, "warning"],
+      [8, "over-limit"], [8, "warning"]]);
+    assert.deepEqual(crossings("skill-md-bytes"), [[20, "warning"], [24, "warning"], [25, "over-limit"]]);
+    assert.deepEqual(crossings("skill-md-lines"), [[4, "warning"], [4, "warning"], [5, "over-limit"]]);
+    assert.deepEqual(crossings("reviewer-chars"), [[10, "warning"]]);
+    assert.deepEqual(crossings("spec-bytes"), [[40, "warning"], [44, "warning"], [45, "over-limit"]]);
+    await writeReviewer(12, 13);
+    gitIn(root, "add", "skills");
+    commitFixture(root);
+    assert.deepEqual(crossings("reviewer-chars", run()), [[12, "warning"], [13, "over-limit"]]);
+
+    await write(records, "portfolio-alpha-signals.json", JSON.stringify({
+      schema_version: 1, project: "alpha", updated_at: "2026-01-12T12:00:00Z", signals: [], pending: [],
+      headroom_thresholds: { "spec-bytes": 45 },
+    }));
+    const assertUnavailable = () => {
+      const observation = run();
+      assert.deepEqual(observation.headroom[0],
+        { project: "alpha", source: "unavailable", overrides: { "spec-bytes": 45 } });
+      assert.ok(!observation.signals.some(row => row.kind === "script-bytes"));
+      assert.deepEqual(crossings("spec-bytes", observation), [[45, "warning"]]);
+      assert.deepEqual(observation.signals.find(row => row.kind === "spec-bytes").headroom,
+        { source: "override", warning: 45, maximum: null, severity: "warning" });
+    };
+    const limitPath = "scripts/limits.json";
+    await write(root, "scripts/limits-copy.json", JSON.stringify(policy));
+    await rm(path.join(root, limitPath));
+    await symlink(path.join(root, "scripts/limits-copy.json"), path.join(root, limitPath), "file");
+    gitIn(root, "add", limitPath, "scripts/limits-copy.json");
+    commitFixture(root);
+    assertUnavailable();
+    await rm(path.join(root, limitPath));
+    for (const invalid of ["{", JSON.stringify({ ...policy, specWarnBytes: 45 }), JSON.stringify(policy) + " ".repeat(65_536)]) {
+      await write(root, limitPath, invalid);
+      gitIn(root, "add", limitPath);
+      commitFixture(root);
+      assertUnavailable();
+    }
+  });
+  await t.test("candidate headroom replay uses a pinned capture, excludes legacy recurrence and preserves audit counts", async t => {
+    const { records, vault, portfolio } = await portfolioFixture(t);
+    const { sha256Hex } = await loadWiki("lib");
+    const { auditWave } = await loadWiki("wiki-wave-recap");
+    const args = ["--project", "alpha"];
+    await mkdir(path.join(vault, "logs/wave-recaps/alpha"), { recursive: true });
+    const candidate = "a".repeat(40);
+    const change_id = exampleId;
+    const pin = async (source, value) => {
+      const text = JSON.stringify(value);
+      await write(records, source, text);
+      return { source, sha256: sha256Hex(text) };
+    };
+    for (const [wave_id, date] of [["legacy-first", "2026-01-10"], ["legacy-second", "2026-01-11"]]) {
+      const identity = { schema_version: 1, project: "alpha", wave_id };
+      const friction_log = await pin(wave_id + "-friction.json", {
+        ...identity, complete: true, events: ["headroom_near_miss", "headroom_near_miss"],
+      });
+      const waveRecord = wave_id + ".json";
+      const record = { ...identity, date, state: "completed", friction_log };
+      await pin(waveRecord, record);
+      const run = () => auditWave(vault, { project: "alpha", evidenceRoot: records, waveRecord });
+      const legacy = run();
+      assert.equal(legacy.headroom.status, "unavailable");
+      assert.equal(legacy.headroom.legacy_reported, 2);
+      assert.deepEqual(legacy.candidates, []);
+      await write(vault, "logs/wave-recaps/alpha/" + waveRecord, JSON.stringify(legacy));
+    }
+    assert.ok(!portfolio("heartbeat", args).signals.some(row => row.kind === "friction"));
+    const waveRecord = "legacy-second.json";
+    const record = JSON.parse(await read(records, waveRecord));
+    const identity = { schema_version: 1, project: "alpha", wave_id: record.wave_id, change_id, candidate };
+    const policy = await pin("policy.json", { ...candidateLimits, defaultScriptWarnBytes: 100 });
+    const spec = "openspec/specs/fixture/spec.md";
+    const report = await pin("candidate-report.json", { ok: true, warnings: [
+      { check: "byte_caps", message: "scripts/example.mjs: 100 bytes (headroom warning at 100)" },
+    ], failures: [], checks: [
+      { name: "byte_caps", status: "passed" },
+      { name: "archive_projection", status: "passed", details: [{ change: change_id, spec, projectedBytes: 38250 }] },
+    ] });
+    const measurements = [
+      { kind: "script-bytes", key: "scripts/example.mjs", value: 100, unit: "bytes" },
+      { kind: "spec-bytes", key: spec, value: 38250, unit: "bytes", projected: true },
+    ];
+    const capture = { ...identity, policy_sha256: policy.sha256, report, measurements };
+    const candidate_check = await pin("capture.json", capture);
+    const observation = await pin("headroom.json", { ...identity, policy, candidate_check });
+    await pin(waveRecord, { ...record, candidate_headroom: { ...observation, change_id, candidate } });
+    const run = () => auditWave(vault, { project: "alpha", evidenceRoot: records, waveRecord });
+    const verified = run();
+    assert.equal(verified.headroom.status, "measured");
+    assert.deepEqual(verified.headroom.measurements.map(row => row.severity), ["warning", "warning"]);
+    assert.equal(verified.candidates[0].count, 2);
+    assert.equal(verified.headroom.legacy_reported, 2);
+    await pin("capture.json", { ...capture, candidate: "b".repeat(40) });
+    assert.equal(run().headroom.status, "unavailable");
+    assert.deepEqual(run().candidates, []);
+  });
+  await t.test("candidate headroom rejects contradicted cap warnings and failures", async () => {
+    const { auditCandidateHeadroom } = await loadWiki("wiki-heartbeat");
+    const { sha256Hex } = await loadWiki("lib");
+    const identity = { schema_version: 1, project: "alpha", wave_id: "wave-cap", change_id: exampleId, candidate: "a".repeat(40) };
+    const files = new Map();
+    const pin = (source, value) => {
+      const bytes = Buffer.from(JSON.stringify(value));
+      files.set(source, bytes);
+      return { source, sha256: sha256Hex(bytes) };
+    };
+    const policy = pin("policy.json", { ...candidateLimits, expandedPackages: ["fixture"], scriptWarnBytes: 100,
+      scriptMaxBytes: 110, defaultScriptWarnBytes: 125 });
+    const replay = (check, row, warnings, failures) => {
+      const report = pin("report.json", { ok: !failures.length, warnings, failures,
+        checks: [{ name: check, status: failures.length ? "failed" : "passed" }] });
+      const candidate_check = pin("capture.json", { ...identity, policy_sha256: policy.sha256,
+        report, measurements: [row] });
+      const { change_id, candidate } = identity;
+      const candidate_headroom = { ...pin("headroom.json", { ...identity, policy, candidate_check }), change_id, candidate };
+      return auditCandidateHeadroom({ ...identity, candidate_headroom }, source => files.get(source));
+    };
+    const examples = [
+      ["byte_caps", "script-bytes", "scripts/example.mjs", "bytes", 125, "125 bytes (headroom warning at 125)"],
+      ["packages", "script-bytes", "skills/fixture/scripts/example.mjs", "bytes", 111, "111/110 bytes", true],
+      ["byte_caps", "spec-bytes", "openspec/specs/fixture/spec.md", "bytes", 38_250, "38250 bytes (headroom warning at 38250)"],
+      ["byte_caps", "spec-bytes", "openspec/specs/fixture/spec.md", "bytes", 45_001, "45001/45000 bytes", true],
+      ["packages", "reviewer-chars", "skills/autonomous-implementation-review/references/terminal-adapters.md#herdr",
+        "characters", 5_800, "5800/6499 characters"],
+    ];
+    for (const [check, kind, key, unit, value, message, failed] of examples) {
+      const row = { kind, key, value, unit };
+      const findings = [{ check, message: key + ": " + message }];
+      const warnings = failed ? [] : findings;
+      const failures = failed ? findings : [];
+      assert.equal(replay(check, row, warnings, failures).measurements?.[0].severity,
+        failed ? "over-limit" : "warning", key);
+      for (const observation of [replay(check, { ...row, value: value + 1 }, warnings, failures),
+        replay(check, row, [], []), replay(check, row, failures, warnings)]) {
+        assert.deepEqual(observation, { status: "unavailable", reason: "unverified" }, key);
+      }
+    }
+    const key = "scripts/example.mjs";
+    const row = { kind: "script-bytes", key, value: 124, unit: "bytes" };
+    const warnings = [{ check: "byte_caps", message: key + ": 901 lines (advisory threshold 900). Consider a split by domain." }];
+    assert.equal(replay("byte_caps", row, warnings, []).measurements?.[0].severity, "clear");
+  });
   await t.test("external store headroom measures untracked store specs", async t => {
     const { primary, portfolio } = await portfolioFixture(t);
     const store = path.join(path.dirname(primary), "store");
@@ -316,7 +518,8 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
   }
   await write(repositories.alpha, "scripts/large.mjs", " ".repeat(50_000));
   await write(repositories.alpha, "openspec/specs/fixture/spec.md", " ".repeat(43_000));
-  await write(repositories.alpha, "runbooks/pitfalls.md", "1. Rule\n".repeat(14));
+  await write(repositories.alpha, "runbooks/pitfalls.md",
+    "1. Rule\n".repeat(12) + "13. Prefix\n    `x` applies_to: {}\n14. Separator\n    applies_to `x`: {}\n");
   await write(repositories.alpha, "skills/category/fixture/SKILL.md", "# Fixture");
   for (let index = 0; index < 45; index += 1) {
     await write(repositories.alpha, `skills/category/fixture/references/note-${index}.md`, "fixture");
@@ -355,6 +558,7 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
     ...rows.map(({ kind }) => kind), "script-bytes", "spec-bytes", "pitfalls-count", "skill-files", "friction",
   ]));
   const signalByKind = (kind) => found.signals.find((item) => item.kind === kind);
+  assert.equal(signalByKind("pitfalls-count").roi_metric.baseline, 14);
   assert.equal(signalByKind("ci-wall-time").roi_metric.baseline, 100);
   assert.equal(signalByKind("security").gate, "human-required");
   assert.deepEqual(signalByKind("skill-files").roi_metric,

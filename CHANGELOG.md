@@ -4,6 +4,8 @@
 
 ### Features
 
+- Apply candidate headroom policy in heartbeat, replay verified wave measurements, and filter active pitfalls without narrowing runbook audits in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.50.0 (`delivery-operations` 1.69.0) (#1296).
+
 - Detect stalled Herdr Core and Orca Supervisors, isolate concurrent slot holds and send local Decision Card alerts in `release-train-supervisor` 1.37.0 (`delivery-operations` 1.68.0). Upgrade ledger readers together and qualify host containment before enabling recovery (#1288).
 
 - Publish private rotation documents and distinguish clean handovers and unused default records from runner failures in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.49.0 (`delivery-operations` 1.67.0) (#1292).

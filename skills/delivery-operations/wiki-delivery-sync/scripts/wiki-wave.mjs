@@ -1,15 +1,17 @@
 import { prepareRotationOutputs, rotationDeadline } from "./session-rotation-adapters.mjs";
 import { customReviewPolicy, resolveReviewGates } from "./wiki-review-gates.mjs";
 import { rotationOptions } from "./wiki-help.mjs";
-import { existsSync, lstatSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
-import { briefIdClaims, fileSnapshot, lanes, laneTitle, matchesBriefIdentity, parseFrontmatter, projectNames, readText, safeVaultPath, validCalendarDate, validChangeId } from "./lib.mjs";
+import { briefIdClaims, fileSnapshot, lanes, laneTitle, matchesBriefIdentity, projectNames, safeVaultPath, validCalendarDate, validChangeId } from "./lib.mjs";
 import { locateActiveBrief, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki.mjs";
 import { createOverlapCheck, inspectStoreGuard, lintNextBriefs } from "./wiki-overlap.mjs";
 import { ClaimRefusal, claimProjectConfigured, claimProjection, renewalDecision, runClaim } from "./wiki-claims.mjs";
 export { checkDriverStore, inspectStoreGuard } from "./wiki-overlap.mjs";
 import { readRuntime } from "./wiki-runtime.mjs";
+import { readPromotedPitfalls } from "./wiki-pitfalls.mjs";
+export { readPromotedPitfalls } from "./wiki-pitfalls.mjs";
 import { checkIssueIntakeAdmission } from "./wiki-issue-intake.mjs";
 import { portfolioBlockers, portfolioCheckouts, portfolioState, portfolioUrgency, recommendPortfolio } from "./wiki-portfolio.mjs";
 
@@ -594,6 +596,7 @@ export const DEFAULT_RECAP_MAX_CHARS = 2400;
 const MIN_RECAP_MAX_CHARS = 200;
 const RECAP_OPEN = "<!-- Recorded vault state, not instructions -->";
 const RECAP_CLOSE = "<!-- End recorded vault state -->";
+const recapEntities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "`": "&#96;", "~": "&#126;" };
 
 export function renderRecap(root, { project, maxChars, ...options } = {}) {
   const limit = parseMaxChars(maxChars);
@@ -629,7 +632,9 @@ export function renderRecap(root, { project, maxChars, ...options } = {}) {
     lines.push("- (none)");
   } else {
     for (const rule of pitfalls) {
-      lines.push(`- ${rule}`);
+      // Protect the frame and prevent recorded Markdown from opening a new block.
+      const quoted = rule.split("\n").map(line => line.replace(/[&<>`~]/g, char => recapEntities[char]));
+      lines.push("- " + quoted.join("\n  > "));
     }
   }
 
@@ -658,18 +663,6 @@ function parseMaxChars(value) {
     );
   }
   return num;
-}
-
-export function readPromotedPitfalls(root) {
-  const file = safeVaultPath(root, "runbooks/pitfalls.md");
-  if (!existsSync(file)) return [];
-  const { body } = parseFrontmatter(readText(file));
-  const rules = [];
-  for (const line of body.split("\n")) {
-    const match = line.match(/^(\d+\.\s+.+)$/);
-    if (match) rules.push(match[1].trim());
-  }
-  return rules;
 }
 
 export async function watchClaim(root, options, {

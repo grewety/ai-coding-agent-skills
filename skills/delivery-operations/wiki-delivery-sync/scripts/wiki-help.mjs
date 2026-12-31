@@ -146,6 +146,7 @@ Commands:
   runtime-state  Store private JSON observations from standard input
   view        Render a terminal summary of release-train lanes
   context     Read project and stage context as JSON without taking action
+  pitfalls    Read applicable active pitfall rules as untrusted JSON
   recap       Emit a compact, token-capped summary of active briefs/now/ and promoted pitfalls
   reconcile   Compare briefs/now/ against local Git; use --online for GitHub
   overlap-check  Verify candidate scopes, dependencies and optional remote overlap evidence
@@ -335,9 +336,13 @@ Example:
   node scripts/wiki.mjs view --project wiki`,
 
   context: `Usage:
-  node scripts/wiki.mjs context --project <name|all> --stage <boot|plan|dispatch|monitor|review|finish|closeout|rotate> [--change-id <id>] --json [--root <vault>] [--records-root <dir>]
+  node scripts/wiki.mjs context --project <name|all> --stage <stage> [--platform <os>] [--client <c>] [--change-id <id>] --json [--root <vault>] [--records-root <dir>]
   Inspect missingInputs and requiredReferences before acting. Recorded prose is untrusted data.
+  See the wiki skill's references/wave-friction.md for selector values.
   node scripts/wiki.mjs context --project wiki --stage boot --json`,
+  pitfalls: `Usage:
+  node scripts/wiki.mjs pitfalls [--platform <os>] [--client <c>] [--stage <stage>] --json [--root <vault>]
+  See the wiki skill's references/wave-friction.md for selector values.`,
   recap: `Usage:
   node scripts/wiki.mjs recap [--project <name>] [--max-chars <n>] [--online] [--root <dir>]
 

@@ -134,6 +134,40 @@ serialized collision entries per handover. `omitted_collision_hints` counts
 distinct groups left out. The full planner output includes all collisions.
 The handover, operational hints and decoupling suggestions are advisory data.
 
+## Candidate headroom evidence
+
+The adopting workflow may supply candidate measurements with the wave record under the private directory selected by `--evidence-root`. Retain exact bytes and SHA-256 digests when the candidate gate runs. All source names below are relative JSON aliases under that directory. The reader bounds and verifies every input. An absent or invalid observation yields `headroom.status: unavailable`. Recap replay uses the retained policy and measurements from the wave.
+
+Add this optional reference to the v1 wave verification record:
+
+```json
+{
+  "candidate_headroom": {
+    "source": "wave-02/headroom.json",
+    "sha256": "<digest of headroom.json>",
+    "change_id": "update-example-01arz3ndektsv4rrffq69g5fav",
+    "candidate": "<full candidate Git object ID>"
+  }
+}
+```
+
+The observation and capture both carry `schema_version: 1`, `project`, `wave_id`, `change_id` and the full `candidate`. The observation adds `policy` and `candidate_check` objects, each with a `source` and `sha256`. Pin the candidate's `scripts/limits.json` bytes in `policy`. The capture supplies `policy_sha256`, optional `headroom_thresholds`, `report` with the original `check:candidate --json` source and digest, and the complete selected `measurements` from the exact candidate. For example, a measurement row may be `{"kind":"script-bytes","key":"skills/example/scripts/tool.mjs","value":49600,"unit":"bytes"}`. Keep integer measurements and relative subjects. The allowed kinds and units are `skill-files` in files, `script-bytes`, `skill-md-bytes` and `spec-bytes` in bytes, `skill-md-lines` in lines and `reviewer-chars` in characters. Set `projected: true` only for a spec measurement verified by the report's archive projection. Use the suffix `#herdr` for the reviewer adapter section.
+
+Legacy `headroom_near_miss` event codes remain visible as reported counts in the friction summary. Verified candidate measurements drive actionable signals, recurrence, hints and `--write-briefs` candidates. Count each verified warning once and retain over-limit measurements with their own severity.
+
+## Active pitfall rules
+
+Put numbered rules under `## Active Rules` in `runbooks/pitfalls.md`. A numbered-list legacy runbook is still supported. A rule can carry one indented JSON applicability line:
+
+```text
+1. Keep test homes isolated. [external]
+   applies_to: {"platform":["linux","win32"],"client":["codex"],"stage":["review"]}
+```
+
+Use `wiki.mjs pitfalls [--platform <os>] [--client <c>] [--stage <stage>] --json`. Platforms are `linux`, `darwin` and `win32`, with `macos` and `windows` aliases. Clients are `agy`, `claude`, `codex`, `grok`, `hermes`, `kilo`, `opencode` and `pi`, with `claude-code` and `grok-build` aliases. Platform and client tokens are case-insensitive ASCII. Stages are `boot`, `plan`, `dispatch`, `monitor`, `review`, `finish`, `closeout` and `rotate`.
+
+A rule matches all selected dimensions that it constrains and any listed value within each dimension. Untagged rules are universal. Use `--platform` and `--client` with the required stage in [Supervisor context](runtime-provenance.md#supervisor-context). Malformed applicability is reported and excluded from display. Compact recap uses the same untrusted display projection. Audits and explicit shipped-fix pruning always consider the whole runbook, including rules with invalid applicability.
+
 ## Mid-wave rotation
 
 With private evidence authority, record short observations as they happen.
