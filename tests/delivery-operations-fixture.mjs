@@ -29,15 +29,49 @@ export async function checkAgyHooks(t, inspect) {
   const config = entry => JSON.stringify({ PreToolUse: [entry] });
   for (const root of [HOME, USERPROFILE]) await mkdir(path.dirname(hooks(root)), { recursive: true });
   await mkdir(path.dirname(script), { recursive: true });
-  const check = async status => {
+  const check = async (status, reason) => {
     const before = await Promise.all([HOME, USERPROFILE].map(root => snapshotFiles(root)));
     const result = await inspect(env);
     assert.equal(result.status, status);
+    if (reason) assert.ok(result.reasons?.includes(reason) || result.message?.includes(reason), reason);
     assert.doesNotMatch(JSON.stringify(result), /private-token|private\.sh|\.gemini|agent-hooks/);
     assert.deepEqual(await Promise.all([HOME, USERPROFILE].map(root => snapshotFiles(root))), before);
     assert.equal(fs.existsSync(marker), false);
   };
   await check("ready");
+  const profileScript = path.join(USERPROFILE, ".orca/agent-hooks/private.sh");
+  await mkdir(path.dirname(profileScript), { recursive: true });
+  await writeFile(profileScript, "exit 0");
+  for (const prefix of ["~", "$HOME"]) {
+    await writeFile(hooks(USERPROFILE), config({ command: "sh " + prefix + "/.orca/agent-hooks/private.sh" }));
+    await check("indeterminate", "unverified_pretooluse_hook");
+    await writeFile(script, 'echo \'{"decision":"ask"}\'');
+    await check("blocked", "blocking_pretooluse_hook");
+    await rm(script);
+  }
+  await writeFile(hooks(USERPROFILE), JSON.stringify({ SessionStart: [], PostToolUse: [], Stop: [] }));
+  await check("ready");
+  for (const event of ["hooks", "pre_tool_use", "pretooluse", "Unknown"]) {
+    await writeFile(hooks(USERPROFILE), JSON.stringify({ [event]: [] }));
+    await check("indeterminate", "unverified_agy_config");
+  }
+  await writeFile(hooks(USERPROFILE), "{}");
+  for (const decision of ["ask", "force_ask"]) {
+    const escaped = 'echo "' + JSON.stringify({ decision }).replaceAll('"', '\\"') + '"';
+    await writeFile(hooks(HOME), config({ command: escaped }));
+    await check("blocked", "blocking_pretooluse_hook");
+    await writeFile(hooks(HOME), config({ command }));
+    await writeFile(script, escaped);
+    await check("blocked", "blocking_pretooluse_hook");
+  }
+  for (const shell of ["sh", "bash"]) {
+    await writeFile(hooks(HOME), config({ command: command.replace("sh ", shell + " ") }));
+    for (const text of ["exit 0\r\n", "\uFEFFexit 0\n"]) {
+      await writeFile(script, text);
+      await check("indeterminate", "unverified_pretooluse_hook");
+    }
+  }
+  await rm(script);
   await writeFile(hooks(HOME), config({ enabled: false, command: "ask" }));
   await check("ready");
   for (const invalid of ["{", "null", "[]", '{"PreToolUse":{}}', config(null), config({ enabled: 0, command }),
@@ -62,7 +96,7 @@ export async function checkAgyHooks(t, inspect) {
     ["bash", "exit 0"], ["node", "console.log('{\"decision\":\"allow\"}')"],
     ["pwsh -NoProfile -File", "Write-Output '{\"continue\":true}'"],
   ]) {
-    await writeFile(script, body);
+    await writeFile(script, interpreter === "bash" ? body : body + "\r\n");
     await writeFile(hooks(HOME), config({ command: interpreter + " $HOME/.orca/agent-hooks/private.sh" }));
     await check("ready");
   }

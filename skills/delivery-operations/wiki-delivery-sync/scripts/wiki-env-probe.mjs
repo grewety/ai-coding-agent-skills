@@ -202,7 +202,7 @@ function vaultObservation(root, context, hooks) {
 
 const supervisorTools = ["command", "write_file", "read_file", "mcp"];
 
-function collectAgySettings(data, { root, bindings, paths, blocked, interactive, actions, unknown }) {
+function collectAgySettings(data, { root, bindings, paths, absolute, blocked, interactive, actions, unknown }) {
   const { toolPermission, trustedWorkspaces, allowNonWorkspaceAccess, permissions } = data;
   if (toolPermission === "strict") blocked.add("tool_permission_strict");
   else if (toolPermission !== undefined && toolPermission !== "always-proceed") {
@@ -210,8 +210,7 @@ function collectAgySettings(data, { root, bindings, paths, blocked, interactive,
     else interactive.add("tool_permission_not_always_proceed");
   }
   if (trustedWorkspaces !== undefined) {
-    if (!Array.isArray(trustedWorkspaces) || !trustedWorkspaces.every(value =>
-      typeof value === "string" && paths.isAbsolute(value) && !controls.test(value))) unknown.add("invalid_trusted_workspaces");
+    if (!Array.isArray(trustedWorkspaces) || !trustedWorkspaces.every(absolute)) unknown.add("invalid_trusted_workspaces");
     else if (!trustedWorkspaces.some(value => paths.relative(root, value) === "")) interactive.add("wiki_not_trusted");
   }
   if (allowNonWorkspaceAccess !== undefined && typeof allowNonWorkspaceAccess !== "boolean") {
@@ -246,7 +245,7 @@ function collectAgySettings(data, { root, bindings, paths, blocked, interactive,
 
 export function agyReadiness(root, bindings, options, discovery) {
   const context = probeContext(options);
-  const { paths, get, windows } = context;
+  const { paths, get, windows, absolute } = context;
   const skipped = discovery === "missing" || (discovery === undefined && !executable("agy", context));
   const blocked = new Set();
   const unknown = new Set();
@@ -255,9 +254,10 @@ export function agyReadiness(root, bindings, options, discovery) {
   if (!skipped) {
     const home = get("HOME");
     const profile = get(windows ? "USERPROFILE" : "HOME") ?? options.home ?? context.home;
-    const roots = windows && home ? [profile, home] : [profile];
+    const resolvedRoot = paths.resolve(root);
+    const roots = { profile, runtime: home || profile };
     const findings = inspectAgyHomes(roots, context, data =>
-      collectAgySettings(data, { root, bindings, paths, blocked, interactive, actions, unknown }));
+      collectAgySettings(data, { root: resolvedRoot, bindings, paths, absolute, blocked, interactive, actions, unknown }));
     for (const reason of findings) {
       if (reason === "blocking_pretooluse_hook") blocked.add(reason);
       else unknown.add(reason);
@@ -359,7 +359,7 @@ export function envProbe(root, hooks = {}) {
       hostConfig: hostSummary(roots.configRoot, context), worktreePolicy: policy };
   });
   return { schemaVersion: 1, platform: { os: context.platform, arch: context.arch, shell: shellName(context) },
-    agyReadiness: agyReadiness(root, local.projects, hooks, inventory.agy.status),
+    agyReadiness: agyReadiness(vault.root, local.projects, hooks, inventory.agy.status),
     vault, tools: inventory, multiplexers: { ...multiplexerInventory, workspaces, worktrunk },
     ssh: sshAgent(context), projects, localConfig: local.state, verification };
 }

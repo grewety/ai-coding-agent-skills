@@ -4,7 +4,7 @@
 
 ### Features
 
-- Check AgY approval settings and global hooks before Supervisor rotation in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.47.0 (`delivery-operations` 1.65.0). Host reviews reject unsafe hooks and use supported read-only grants (#1280).
+- Check AgY approval settings and global hooks before Supervisor rotation in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.47.0 (`delivery-operations` 1.65.0). Host reviews reject unsafe hooks and use supported read-only grants. Passive discovery leaves `tools.agy.version` null to avoid starting AgY (#1280).
 
 - Run advisory brief and diff reviews with `review-dispatch.mjs` in `autonomous-implementation-review` 0.42.0 (`autonomous-orchestration` 1.32.0). Sealed candidate review stays separate (#1271).
 

@@ -1281,6 +1281,8 @@ missing predecessor evidence before dispatching under the same grant.
 
 Before launching AgY, inspect `agyReadiness` with `node scripts/wiki.mjs env-probe --report`. Doctor warns on either unsafe mode. Herdr, Herdr Core, Orca and plain-terminal preparation reject a blocked or indeterminate selected mode, even when passive discovery skipped AgY. Follow [private AgY checks](../skills/delivery-operations/wiki-delivery-sync/references/local-environment-onboarding.md#agy-readiness).
 
+Passive discovery checks for the executable without running `agy --version`, so `tools.agy.version` is always `null`.
+
 On Windows, the first private record check starts a local PowerShell reader.
 Each check reads live ownership and permissions and rejects reparse points.
 Startup has a 20-second limit and subsequent requests have 10 seconds.

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { assertUnlinkedPath, discoverWorktrees, git, sameNativePath } from "./lib.mjs";
@@ -508,6 +509,7 @@ function inspectHerdr(entry, inventory, context) {
 
 // Keep the portable and host-review readers aligned via the shared hook fixtures.
 const agyLimit = 64 * 1024;
+const agyEvents = new Set(["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "PostInvocation", "Stop"]);
 
 function agyRequire(condition) {
   if (!condition) throw new Error("Unverified AgY input");
@@ -522,27 +524,54 @@ function agyDirectory(directory, io, paths) {
   for (const part of paths.normalize(directory).slice(root.length).split(paths.sep)) {
     if (!part) continue;
     current = paths.join(current, part);
-    agyRequire(io.lstatSync(current).isDirectory());
+    agyRequire(io.lstatSync(current, { bigint: true }).isDirectory());
   }
   const canonical = io.realpathSync(directory);
   agyRequire(paths.relative(directory, canonical) === "");
   return canonical;
 }
 
-function agyBytes(home, file, context, optional = false) {
-  const { paths, filesystem } = context;
-  agyRequire(containsDirectory(home, file, paths, true));
-  assertUnlinkedPath(paths.dirname(file), paths, directory => {
-    const info = filesystem.lstatSync(directory, { throwIfNoEntry: false });
-    if (info) agyRequire(info.isDirectory());
-    return info ?? { isSymbolicLink: () => false };
-  });
-  const leaf = filesystem.lstatSync(file, { throwIfNoEntry: false });
-  if (optional && !leaf && filesystem.statSync(home).isDirectory()) return;
-  agyRequire(leaf?.isFile() && leaf.size <= agyLimit);
-  const bytes = context.readFileBytes(context.containedPath(home, file), agyLimit);
-  agyRequire(bytes.length === leaf.size);
-  return bytes;
+function agyBytes(home, file, { filesystem: io, paths }, optional = false) {
+  const relative = paths.relative(home, file);
+  agyRequire(relative && !paths.isAbsolute(relative) && !relative.split(paths.sep).includes(".."));
+  const stat = { bigint: true };
+  const inspect = () => {
+    agyDirectory(home, io, paths);
+    let parent = home;
+    for (const part of relative.split(paths.sep).slice(0, -1)) {
+      parent = paths.join(parent, part);
+      agyRequire(io.lstatSync(parent, stat).isDirectory());
+    }
+    const info = io.lstatSync(file, stat);
+    agyRequire(info.isFile() && info.nlink === 1n && info.ino !== 0n && info.size <= BigInt(agyLimit));
+    agyRequire(paths.relative(file, io.realpathSync(file)) === "");
+    return info;
+  };
+  let before;
+  try {
+    before = inspect();
+  } catch (error) {
+    if (optional && error.code === "ENOENT" && agyDirectory(home, io, paths)) return;
+    throw error;
+  }
+  const same = info => info.isFile() && ["dev", "ino", "nlink", "size", "mtimeNs", "ctimeNs"]
+    .every(key => info[key] === before[key]);
+  const fd = io.openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+  try {
+    agyRequire(same(io.fstatSync(fd, stat)) && same(inspect()));
+    const size = Number(before.size);
+    const bytes = Buffer.alloc(size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = io.readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (count === 0) break;
+      offset += count;
+    }
+    agyRequire(offset === size && same(io.fstatSync(fd, stat)) && same(inspect()));
+    return bytes.subarray(0, offset);
+  } finally {
+    io.closeSync(fd);
+  }
 }
 
 function agyDocument(home, name, context) {
@@ -561,6 +590,7 @@ function harmlessScript(source, interpreter) {
     node ? output + "('" + json + "')" : output + " '" + json + "'"));
   if (!node) allowed.add("exit 0");
   if (!node && !powershell) {
+    if (source.includes("\r")) return false;
     allowed.add("printf '%s' '{\"decision\":\"allow\"}'");
     allowed.add("printf '%s' '{\"continue\":true}'");
   }
@@ -576,13 +606,13 @@ function harmlessScript(source, interpreter) {
   return true;
 }
 
-function inspectAgyHook(entry, home, context, findings) {
+function inspectAgyHook(entry, home, runtimeHome, context, findings) {
   agyRequire(entry && typeof entry === "object" && !Array.isArray(entry) &&
     (entry.enabled === undefined || typeof entry.enabled === "boolean"));
   if (entry.enabled === false) return;
   const command = entry.command;
   agyRequire(typeof command === "string");
-  const prompt = /["']?decision["']?\s*:\s*["'](?:ask|force_ask)["']/;
+  const prompt = /["']?decision(?:\\*["'])?\s*:\s*\\*["'](?:ask|force_ask)\\*["']/;
   if (prompt.test(command)) return findings.add("blocking_pretooluse_hook");
   agyRequire(Object.keys(entry).every(key => ["enabled", "command", "matcher", "type"].includes(key)) &&
     (entry.type === undefined || entry.type === "command") &&
@@ -598,18 +628,22 @@ function inspectAgyHook(entry, home, context, findings) {
     (paths.sep === "\\" || !local.includes("\\")));
   if (prefix) agyRequire(!paths.isAbsolute(local) && !local.includes(":"));
   else agyRequire(paths.isAbsolute(local) && (paths.sep !== "\\" || /^[A-Za-z]:[\\/]/.test(local)));
-  const file = prefix ? paths.join(home, local) : local;
-  const source = new TextDecoder("utf-8", { fatal: true }).decode(agyBytes(home, file, context));
+  const base = prefix ? runtimeHome : home;
+  const file = prefix ? paths.join(base, local) : local;
+  const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(agyBytes(base, file, context));
   if (prompt.test(source)) return findings.add("blocking_pretooluse_hook");
   agyRequire(harmlessScript(source, match[1]));
 }
 
-export function inspectAgyHomes(roots, context, settings) {
+export function inspectAgyHomes({ profile, runtime }, context, settings) {
   const findings = new Set();
   const seen = new Set();
-  for (const root of roots) {
+  // Expand ~/ and $HOME/ against the launch environment even in profile hooks.
+  let runtimeHome;
+  for (const root of new Set([runtime, profile])) {
     try {
       const home = agyDirectory(root, context.filesystem, context.paths);
+      if (root === runtime) runtimeHome = home;
       if (seen.has(home)) continue;
       seen.add(home);
       if (settings) {
@@ -622,15 +656,14 @@ export function inspectAgyHomes(roots, context, settings) {
         }
       }
       const hooks = agyDocument(home, "config/hooks.json", context);
-      if (Object.entries(hooks).some(([event, entries]) =>
-        event !== "PreToolUse" && (!Array.isArray(entries) || event.toLowerCase() === "pretooluse"))) {
+      if (Object.entries(hooks).some(([event, entries]) => !agyEvents.has(event) || !Array.isArray(entries))) {
         findings.add("unverified_agy_config");
       }
       if (hooks.PreToolUse === undefined) continue;
       agyRequire(Array.isArray(hooks.PreToolUse));
       for (const entry of hooks.PreToolUse) {
         try {
-          inspectAgyHook(entry, home, context, findings);
+          inspectAgyHook(entry, home, runtimeHome, context, findings);
         } catch {
           findings.add("unverified_pretooluse_hook");
         }

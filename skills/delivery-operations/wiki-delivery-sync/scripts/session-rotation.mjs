@@ -265,7 +265,9 @@ export function checkSessionSize(options = {}) {
 }
 
 export function buildAgentLaunchCommand(options) {
-  return launchCommand(rotationSettings(options), options);
+  const wikiRoot = path.resolve(options.wikiRoot ?? vaultRoot());
+  const settings = rotationSettings({ ...options, wikiRoot });
+  return launchCommand(settings, settings.agent === "agy" ? { ...options, wikiRoot } : options);
 }
 
 function launchCommand({ agent, zeroTouch, model, effort, profile, bindings }, options) {
@@ -322,7 +324,7 @@ function launchCommand({ agent, zeroTouch, model, effort, profile, bindings }, o
     else flags.push("--effort", effort);
   }
   args.splice(1, 0, ...flags);
-  if (agent === "agy") checkAgyLaunch(wikiRoot ?? vaultRoot(), bindings, options, args);
+  if (agent === "agy") checkAgyLaunch(wikiRoot, bindings, options, args);
   for (const token of args) {
     if (FORBIDDEN_FLAGS.has(token)) {
       throw new Error(`Forbidden rotation token "${token}" detected.`);

@@ -476,6 +476,63 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
 });
 
 fixtureTest("env-probe preserves private YAML and projects only allowed host configuration fields", async (t) => {
+  await t.test("AgY uses injected Windows paths and descriptors for the entire read", async () => {
+    const { agyReadiness } = await loadWiki("wiki-env-probe");
+    const paths = path.win32;
+    const home = paths.join("C:", "\\", "Fixture");
+    const vault = paths.join(home, "wiki");
+    const config = paths.join(home, ".gemini/config/config.json");
+    let bytes;
+    let closed = 0;
+    let changed = false;
+    const file = () => ({ isFile: () => true, dev: 1n, ino: 9007199254740992n,
+      size: BigInt(bytes.length), nlink: 1n, mtimeNs: 1n, ctimeNs: 2n });
+    const directory = { isDirectory: () => true, isSymbolicLink: () => false };
+    const filesystem = {
+      realpathSync: value => value,
+      statSync: () => directory,
+      lstatSync(value, options) {
+        if (value === config) {
+          assert.equal(options?.bigint, true);
+          return file();
+        }
+        if (!value.endsWith(".json")) return directory;
+        if (options?.throwIfNoEntry !== false) throw Object.assign(new Error("Absent"), { code: "ENOENT" });
+      },
+      openSync(value) {
+        assert.equal(value, config);
+        return 42;
+      },
+      fstatSync(fd, options) {
+        assert.equal(fd, 42);
+        assert.equal(options.bigint, true);
+        return changed ? { ...file(), ino: 9007199254740993n } : file();
+      },
+      readSync(fd, buffer, offset, length, position) {
+        assert.equal(fd, 42);
+        assert.equal(position, offset);
+        return bytes.copy(buffer, offset, position, position + Math.min(length, 3));
+      },
+      closeSync(fd) {
+        assert.equal(fd, 42);
+        closed++;
+      },
+    };
+    const observe = trusted => {
+      bytes = Buffer.from(JSON.stringify({ trustedWorkspaces: [trusted] }));
+      const options = { platform: "win32", env: { USERPROFILE: home }, filesystem };
+      return agyReadiness(vault, [], options, "found");
+    };
+    assert.equal(observe(vault).status, "ready");
+    for (const invalid of ["/wiki", "\\wiki", paths.join("\\\\server", "share", "wiki")]) {
+      const result = observe(invalid);
+      assert.equal(result.zeroTouchStatus, "indeterminate");
+      assert.deepEqual(result.reasons, ["invalid_trusted_workspaces"]);
+    }
+    changed = true;
+    assert.equal(observe(vault).status, "indeterminate");
+    assert.equal(closed, 5);
+  });
   await t.test("AgY modes use bounded static inspection and sanitized reasons", async t => {
     const { checkAgyHooks } = await import("./delivery-operations-fixture.mjs");
     const { agyReadiness, envProbe, renderOverview } = await import(
@@ -488,7 +545,11 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     await checkAgyHooks(t, env => agyReadiness(vault, [], { platform: "win32", paths: path, env }, "found"));
     const home = await scratch(t);
     const env = { HOME: home, USERPROFILE: home, PATH: home };
-    const options = { env, home, command: () => ({ status: 1 }) };
+    const programs = [];
+    const options = { env, home, command: program => {
+      programs.push(program);
+      return { status: 1 };
+    } };
     const launch = zeroTouch => buildAgentLaunchCommand({ wikiRoot: vault, env, zeroTouch,
       pointer: "Continue --dangerously-skip-permissions", agent: "agy" });
     const check = () => doctor(vault, options).checks.find(row => row.name === "agyReadiness");
@@ -505,6 +566,9 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     await set(settings, { toolPermission: "request-review" });
     await writeFile(path.join(home, process.platform === "win32" ? "agy.exe" : "agy"), "", { mode: 0o755 });
     const report = envProbe(vault, options);
+    assert.equal(report.tools.agy.status, "found");
+    assert.equal(report.tools.agy.version, null);
+    assert.ok(!programs.includes(report.tools.agy.path));
     const result = report.agyReadiness;
     assert.equal(result.status, "blocked");
     assert.equal(result.zeroTouchReady, true);
@@ -543,6 +607,16 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     await set(config, { trustedWorkspaces: [vault] });
     assert.equal(check().status, "ok");
     assert.equal(observe().status, "ready");
+    await set(config, { trustedWorkspaces: [process.cwd()], allowNonWorkspaceAccess: false });
+    assert.equal(agyReadiness(".", [{ repository_root: process.cwd() }], options, "found").status, "ready");
+    assert.equal(agyReadiness(".", [{ repository_root: path.dirname(process.cwd()) }], options, "found")
+      .interactiveStatus, "blocked");
+    await set(config, { trustedWorkspaces: [vault] });
+    const relative = path.relative(process.cwd(), vault);
+    assert.equal(buildAgentLaunchCommand({ wikiRoot: relative, env, zeroTouch: false,
+      pointer: "Continue", agent: "agy" }).agent, "agy");
+    const alias = path.join(home, "alias");
+    assert.equal(envProbe(alias, { ...options, vaultRoot: () => vault }).agyReadiness.status, "ready");
   });
   await t.test("Wave-Train preflight needs no config root or intake pin", async t => {
     const { vault, repo } = await repoPair(t, "https://github.com/example/app.git");

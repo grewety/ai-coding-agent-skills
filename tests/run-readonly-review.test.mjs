@@ -3,6 +3,7 @@ import limits from "../scripts/limits.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1135,6 +1136,26 @@ test("review transport uses the read-only adapters and validates mock subprocess
         await assert.rejects(lstat(path.join(scratch, "agy-settings.json")), { code: "ENOENT" });
         return { status: error.message.split(/[ :]/)[1], message: error.message };
       }
+    });
+    await t.test("host hook reads handle short reads and detect growth", async t => {
+      const home = await mkdtemp(path.join(root, "partial-profile-"));
+      await mkdir(path.join(home, ".gemini/config"), { recursive: true });
+      const file = path.join(home, ".gemini/config/hooks.json");
+      await writeFile(file, JSON.stringify({ PreToolUse: [] }));
+      const original = fs.readSync;
+      let overflow = false;
+      let reads = 0;
+      t.mock.method(fs, "readSync", (fd, buffer, offset, length, position) => {
+        reads++;
+        const count = original(fd, buffer, offset, Math.min(3, length), position);
+        return overflow && count === 0 ? 1 : count;
+      });
+      const prepare = async () => prepareHostAgy({ settings: { model: "fixture" }, prompt: preview },
+        await mkdtemp(path.join(root, "short-read-")), { platform: "linux", hostEnv: { HOME: home }, excluded: [reviewRepo] });
+      await prepare();
+      assert.ok(reads > 2);
+      overflow = true;
+      await assert.rejects(prepare(), /AgY indeterminate: unverified_agy_config/);
     });
     const blockedHome = await mkdtemp(path.join(root, "blocked-profile-"));
     await mkdir(path.join(blockedHome, ".gemini/config"), { recursive: true });
