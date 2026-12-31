@@ -7,6 +7,8 @@ and stdin or a private prompt file. It can select Claude Code, Codex, Grok,
 AgY, OpenCode or Kilo for a separately authorized cross-family review of a
 clean exact candidate.
 
+For `scripts/run-readonly-review.mjs --client agy --host-auth`, native login inherits global PreToolUse hooks. Preparation checks HOME and the Windows profile without running hooks. A prompt or unverifiable hook stops the review before launch. Inspect the reported codes privately using [AgY readiness](../skills/delivery-operations/wiki-delivery-sync/references/local-environment-onboarding.md#agy-readiness). Sandboxed plan mode uses scratch settings that allow only `read_file(*)`, ask for nothing and deny `command(*)`, `write_file(*)`, `read_url(*)` and `mcp(*)`.
+
 For a sandbox or reviewer installed under `~/.codex/packages/`, the runner grants
 read access only to each resolved executable, including through a PATH symlink.
 The sandbox may list only `packages` in the resulting `.codex` directory.

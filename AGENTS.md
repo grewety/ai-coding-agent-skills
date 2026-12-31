@@ -24,13 +24,13 @@ npm run check:candidate -- --base origin/main --json
 Use [environment preparation](docs/environment-preparation.md) for prerequisites and [OpenSpec installation](docs/openspec-installation.md) for the approved CLI.
 On Windows, full unsharded `npm test` requires explicit operator request.
 Follow [native verification and release checks](CONTRIBUTING.md#native-verification-and-release-checks).
-Isolate fixtures. Preserve duration parity, behavioral, security and aggregate coverage evidence.
+Isolate fixtures, including AgY homes. Preserve duration parity, behavioral, security and aggregate coverage evidence.
 
 ## Always
 
-- Read applicable parent and child AGENTS.md files before editing. Update owning contracts and child indexes after changing durable responsibilities or workflows.
+- Read applicable parent and child AGENTS.md before edits. Update contracts and child indexes when responsibilities or workflows change.
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) and its [documentation and distribution ownership](CONTRIBUTING.md#documentation-and-distribution-ownership) rules. Synchronize README and affected installation and SDLC guides in the same change. Block stale or contradictory guidance and rerun affected checks.
-- Use the [marketplace](.claude-plugin/marketplace.json) for bundle versions, canonical `SKILL.md` frontmatter for skill versions and [repository limits](scripts/limits.json) for headroom. Keep shared delivery helpers byte-identical across packages. Use uniform two-space indentation across skill scripts.
+- Read bundle versions from the [marketplace](.claude-plugin/marketplace.json), skill versions from canonical `SKILL.md` frontmatter and headroom from [limits](scripts/limits.json). Keep shared delivery helpers byte-identical. Indent skill scripts with two spaces.
 - Follow [portable package publication](CONTRIBUTING.md#portable-package-publication). Bump affected plugins, isolate bundles and ship complete canonical packages. Use synthetic examples. Project policy outranks skills.
 - Document current design. Git retains history.
 

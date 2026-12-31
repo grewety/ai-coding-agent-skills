@@ -14,7 +14,7 @@ import { boundRepositoryState, inspectVaultBaseline } from "./scaffold.mjs";
 import { incompatibleEffort, permissionRemedy, privateSettings } from "./local-config.mjs";
 import { findLocalWorktreeBindings, localWikiNote, projectFile } from "./wiki.mjs";
 import { lintNextBriefs } from "./wiki-overlap.mjs";
-import { supervisorReadiness } from "./wiki-env-probe.mjs";
+import { agyReadiness, supervisorReadiness } from "./wiki-env-probe.mjs";
 import { checkOwnerEdits, claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
 import { validChangeId } from "./lib.mjs";
 import {
@@ -386,9 +386,15 @@ export function doctor(root, options = {}) {
     checks.push({ name: "wiki-check", status: "ok", message: "0 failures, 0 warnings" });
   }
 
+  const readiness = agyReadiness(root, diagnostic?.bindings ?? [], options);
+  checks.push({
+    name: "agyReadiness",
+    status: readiness.status === "skipped" ? "skip" : readiness.status === "ready" ? "ok" : "warn",
+    message: JSON.stringify(readiness),
+  });
   return {
     ok: checks.every((check) => check.status !== "fail"),
-    checks, baseline, ...(invalidProject && { invalidProject }),
+    checks, baseline, agyReadiness: readiness, ...(invalidProject && { invalidProject }),
   };
 }
 

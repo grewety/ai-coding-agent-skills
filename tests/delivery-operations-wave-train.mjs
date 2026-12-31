@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import fs, { fstatSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import path from "node:path";
@@ -539,7 +538,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.46.0");
+    assert.equal(recorded?.skill_version, "1.47.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -1894,14 +1893,24 @@ export function testOfflineCustody() {
   });
 }
 
+function deadPid() {
+  for (let pid = 2147483647; pid > 2147483600; pid--) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error.code === "ESRCH") return pid;
+    }
+  }
+  assert.fail("Cannot confirm an unused PID");
+}
+
 export function testRestartCustody() {
   test("runner: manual restart and patrol settlement", async t => {
     const { root, grant, integration, tick, wrapper, slot, directory, here, readSlot } = await turn(t);
     const manual = await tick.acquireTick(root);
     assert.equal(await tick.acquireTick(root), null);
     await manual.release();
-    const dead = spawnSync(process.execPath, ["-e", ""]);
-    const owner = { ...here, launch_id: slot.launch_id, pid: dead.pid, start_token: digest("former process") };
+    const owner = { ...here, launch_id: slot.launch_id, pid: deadPid(), start_token: digest("former process") };
     wrapper.claimLaunch(directory, owner);
     assert.throws(() => wrapper.claimLaunch(directory, { ...owner, pid: process.pid }));
     wrapper.save(path.join(directory, "result.json"), { ...owner, operation: slot.tick.operation,

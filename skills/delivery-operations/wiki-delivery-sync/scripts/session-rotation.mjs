@@ -9,6 +9,7 @@ import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs
 import { assertUnlinkedPath, fileSnapshot, localGitEnv, sameNativePath, projectNames, safeVaultPath, vaultRoot } from "./lib.mjs";
 import { rotationBounds } from "./wiki-fleet-status.mjs";
 import { rotationSettings } from "./local-config.mjs";
+import { checkAgyLaunch } from "./wiki-env-probe.mjs";
 import {
   CORE_COMMAND_TIMEOUT_MS, VERIFIED_YOLO_SUPERVISOR_AGENTS, chooseAdapter, closeCorePredecessors,
   closeStaleSupervisorPanes, coreAttachment, coreLaunchConflict, openCoreSuccessor, orcaScreenText,
@@ -264,10 +265,13 @@ export function checkSessionSize(options = {}) {
 }
 
 export function buildAgentLaunchCommand(options) {
-  return launchCommand(rotationSettings(options), options);
+  const wikiRoot = path.resolve(options.wikiRoot ?? vaultRoot());
+  const settings = rotationSettings({ ...options, wikiRoot });
+  return launchCommand(settings, settings.agent === "agy" ? { ...options, wikiRoot } : options);
 }
 
-function launchCommand({ agent, zeroTouch, model, effort, profile }, { pointer, wikiRoot, core = false }) {
+function launchCommand({ agent, zeroTouch, model, effort, profile, bindings }, options) {
+  const { pointer, wikiRoot, core = false } = options;
   if (!pointer || typeof pointer !== "string" || !pointer.trim()) {
     throw new Error("A non-empty rotation pointer is required.");
   }
@@ -320,6 +324,7 @@ function launchCommand({ agent, zeroTouch, model, effort, profile }, { pointer, 
     else flags.push("--effort", effort);
   }
   args.splice(1, 0, ...flags);
+  if (agent === "agy") checkAgyLaunch(wikiRoot, bindings, options, args);
   for (const token of args) {
     if (FORBIDDEN_FLAGS.has(token)) {
       throw new Error(`Forbidden rotation token "${token}" detected.`);
@@ -538,7 +543,13 @@ export function executeRotation(options = {}, runner = defaultRunner) {
             fileSnapshot(safeVaultPath(wikiRoot, item.source)).digest !== item.sha256;
         })) return rotationFailure("Mid-wave Now evidence changed during rotation preflight");
   }
-  const launch = launchCommand(settings, { pointer, wikiRoot, core: Boolean(core) });
+  let launch;
+  try {
+    launch = launchCommand(settings, { ...options, env, pointer, wikiRoot, core: Boolean(core) });
+  } catch (error) {
+    if (error.message.startsWith("AgY ")) return rotationFailure(error.message);
+    throw error;
+  }
   const name = core && "supervisor-" + createHash("sha256").update(JSON.stringify([wikiRoot, wave])).digest("hex").slice(0, 20);
   const launchArgs = core && ["run", "--bg", "--name", name, "--cwd", wikiRoot, "--no-parent", "--no-notify",
     "--outlive-parent", "--label", "role=supervisor", ...core.labelArgs];

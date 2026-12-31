@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { assertUnlinkedPath, discoverWorktrees, git, sameNativePath } from "./lib.mjs";
-import { assertContainedPath, readBytes } from "./record-io.mjs";
+import { assertContainedPath, parseRecordJson, readBytes } from "./record-io.mjs";
 
 const herdrAgents = ["codex", "claude", "grok", "hermes", "opencode", "omp", "mastracode", "pi", "kilo"];
 const tools = ["codex", "claude", "agy", "grok", "hermes", "gemini", "opencode",
@@ -90,7 +91,8 @@ export function directExecutable(file, context) {
 
 function toolRecord(command, context, file = executable(command, context), options) {
   if (command === "openspec") return openSpecRecord(file, openSpecCommand(file, context), options?.online === true);
-  const result = directExecutable(file, context) ? context.run(file, [command === "tmux" ? "-V" : "--version"], options) : {};
+  const result = command !== "agy" && directExecutable(file, context)
+    ? context.run(file, [command === "tmux" ? "-V" : "--version"], options) : {};
   const output = result.stdout?.trim();
   const version = result.status === 0 && !result.error ?
     output?.match(/^(?:[\w][\w -]{0,40}[ \t])?v?(\d{1,8}\.\d{1,8}(?:\.\d{1,8})?[a-z]?)(?=$|[\s.+(-])/i)?.[1] ?? null : null;
@@ -503,6 +505,206 @@ function inspectHerdr(entry, inventory, context) {
   }
   const integrations = Object.fromEntries(agents.map((agent) => [agent, statuses.get(agent) ?? "unverified"]));
   return { mode, status: runtimeStatus(entry, rows), integrations, rows };
+}
+
+// Keep the portable and host-review readers aligned via the shared hook fixtures.
+const agyLimit = 64 * 1024;
+const agyEvents = new Set(["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "PostInvocation", "Stop"]);
+
+function agyRequire(condition) {
+  if (!condition) throw new Error("Unverified AgY input");
+}
+
+function agyDirectory(directory, io, paths) {
+  agyRequire(typeof directory === "string" && paths.isAbsolute(directory) &&
+    !/^(?:[\\/]{2})|(?:^|[\\/])\.\.(?:[\\/]|$)|[\x00-\x1f]/.test(directory));
+  const root = paths.parse(directory).root;
+  agyRequire(paths.sep !== "\\" || /^[A-Za-z]:[\\/]$/.test(root));
+  let current = root;
+  for (const part of paths.normalize(directory).slice(root.length).split(paths.sep)) {
+    if (!part) continue;
+    current = paths.join(current, part);
+    agyRequire(io.lstatSync(current, { bigint: true }).isDirectory());
+  }
+  const canonical = io.realpathSync(directory);
+  agyRequire(paths.relative(directory, canonical) === "");
+  return canonical;
+}
+
+function agyBytes(home, file, { filesystem: io, paths }, optional = false) {
+  const relative = paths.relative(home, file);
+  agyRequire(relative && !paths.isAbsolute(relative) && !relative.split(paths.sep).includes(".."));
+  const stat = { bigint: true };
+  const inspect = () => {
+    agyDirectory(home, io, paths);
+    let parent = home;
+    for (const part of relative.split(paths.sep).slice(0, -1)) {
+      parent = paths.join(parent, part);
+      agyRequire(io.lstatSync(parent, stat).isDirectory());
+    }
+    const info = io.lstatSync(file, stat);
+    agyRequire(info.isFile() && info.nlink === 1n && info.ino !== 0n && info.size <= BigInt(agyLimit));
+    agyRequire(paths.relative(file, io.realpathSync(file)) === "");
+    return info;
+  };
+  let before;
+  try {
+    before = inspect();
+  } catch (error) {
+    if (optional && error.code === "ENOENT" && agyDirectory(home, io, paths)) return;
+    throw error;
+  }
+  const same = info => info.isFile() && ["dev", "ino", "nlink", "size", "mtimeNs", "ctimeNs"]
+    .every(key => info[key] === before[key]);
+  const fd = io.openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+  try {
+    agyRequire(same(io.fstatSync(fd, stat)) && same(inspect()));
+    const size = Number(before.size);
+    const bytes = Buffer.alloc(size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = io.readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (count === 0) break;
+      offset += count;
+    }
+    agyRequire(offset === size && same(io.fstatSync(fd, stat)) && same(inspect()));
+    return bytes.subarray(0, offset);
+  } finally {
+    io.closeSync(fd);
+  }
+}
+
+function agyDocument(home, name, context) {
+  const bytes = agyBytes(home, context.paths.join(home, ".gemini", name), context, true);
+  if (!bytes) return {};
+  const data = parseRecordJson(bytes);
+  agyRequire(data && typeof data === "object" && !Array.isArray(data));
+  return data;
+}
+
+function harmlessScript(source, interpreter) {
+  const node = interpreter === "node";
+  const powershell = interpreter === "pwsh";
+  const output = node ? "console.log" : powershell ? "Write-Output" : "echo";
+  const allowed = new Set(['{"decision":"allow"}', '{"continue":true}'].map(json =>
+    node ? output + "('" + json + "')" : output + " '" + json + "'"));
+  if (!node) allowed.add("exit 0");
+  if (!node && !powershell) {
+    if (source.includes("\r")) return false;
+    allowed.add("printf '%s' '{\"decision\":\"allow\"}'");
+    allowed.add("printf '%s' '{\"continue\":true}'");
+  }
+  if (/\b(?:ask|force_ask|eval|exec|source)\b|[\x00-\x08\x0b\x0c\x0e-\x1f\u2028\u2029]|\\|\x60|\$/i.test(source)) return false;
+  let statement = false;
+  for (const line of source.split(/\r?\n/)) {
+    if (line.includes("\r")) return false;
+    const text = line.replace(/^[ \t]+|[ \t]+$/g, "");
+    if (!text || text.startsWith(node ? "//" : "#") && !/^#(?:!|requires\b)/i.test(text)) continue;
+    if (statement || !allowed.has(text)) return false;
+    statement = true;
+  }
+  return true;
+}
+
+function agyObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function agyHandler(value) {
+  return agyObject(value) && Object.keys(value).every(key => ["type", "command", "timeout"].includes(key)) &&
+    typeof value.command === "string" && (value.type === undefined || value.type === "command") &&
+    (value.timeout === undefined || (Number.isFinite(value.timeout) && value.timeout > 0));
+}
+
+function agyToolGroup(value) {
+  return agyObject(value) && Object.keys(value).every(key => key === "matcher" || key === "hooks") &&
+    (value.matcher === undefined || typeof value.matcher === "string") && Array.isArray(value.hooks);
+}
+
+// Validate all events, including disabled hooks. Keep scanning siblings for known blockers.
+function* agyPreToolHandlers(hooks, findings) {
+  const invalid = () => findings.add("unverified_agy_config");
+  for (const [name, definition] of Object.entries(hooks)) {
+    if (["inherits", "entries", "exclude"].includes(name) || !agyObject(definition) ||
+      (definition.enabled !== undefined && typeof definition.enabled !== "boolean")) {
+      invalid();
+      continue;
+    }
+    for (const [event, entries] of Object.entries(definition)) {
+      if (event === "enabled") continue;
+      if (!agyEvents.has(event) || !Array.isArray(entries)) {
+        invalid();
+        continue;
+      }
+      const grouped = event === "PreToolUse" || event === "PostToolUse";
+      for (const entry of entries) {
+        if (grouped && !agyToolGroup(entry)) {
+          invalid();
+          continue;
+        }
+        for (const handler of grouped ? entry.hooks : [entry]) {
+          if (!agyHandler(handler)) invalid();
+          else if (event === "PreToolUse" && definition.enabled !== false) yield handler;
+        }
+      }
+    }
+  }
+}
+
+function inspectAgyHook({ command }, home, runtimeHome, context, findings) {
+  const prompt = /["']?decision(?:\\*["'])?\s*:\s*\\*["'](?:ask|force_ask)\\*["']/;
+  if (prompt.test(command)) return findings.add("blocking_pretooluse_hook");
+  const match = /^(sh|bash|node|pwsh)([ \t]+-NoProfile)?([ \t]+-File)?[ \t]+(\S+)$/.exec(command);
+  agyRequire(match && (match[1] === "pwsh" || !(match[2] || match[3])));
+  const operand = match[4];
+  const prefix = /^(?:~|\$HOME)\//.exec(operand);
+  const local = operand.slice(prefix?.[0].length ?? 0);
+  const { paths } = context;
+  agyRequire(/^(?:[a-zA-Z]:)?[a-zA-Z0-9._/\\-]+$/.test(local) &&
+    !local.split(/[\\/]/).includes("..") && !/^[\\/]{2}/.test(local) &&
+    (paths.sep === "\\" || !local.includes("\\")));
+  if (prefix) agyRequire(!paths.isAbsolute(local) && !local.includes(":"));
+  else agyRequire(paths.isAbsolute(local) && (paths.sep !== "\\" || /^[A-Za-z]:[\\/]/.test(local)));
+  const base = prefix ? runtimeHome : home;
+  const file = prefix ? paths.join(base, local) : local;
+  const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(agyBytes(base, file, context));
+  if (prompt.test(source)) return findings.add("blocking_pretooluse_hook");
+  agyRequire(harmlessScript(source, match[1]));
+}
+
+export function inspectAgyHomes({ profile, runtime }, context, settings) {
+  const findings = new Set();
+  const seen = new Set();
+  // Expand ~/ and $HOME/ against the launch environment even in profile hooks.
+  let runtimeHome;
+  for (const root of new Set([runtime, profile])) {
+    try {
+      const home = agyDirectory(root, context.filesystem, context.paths);
+      if (root === runtime) runtimeHome = home;
+      if (seen.has(home)) continue;
+      seen.add(home);
+      if (settings) {
+        for (const name of ["antigravity-cli/settings.json", "config/config.json"]) {
+          try {
+            settings(agyDocument(home, name, context));
+          } catch {
+            findings.add("invalid_agy_settings");
+          }
+        }
+      }
+      const hooks = agyDocument(home, "config/hooks.json", context);
+      for (const entry of agyPreToolHandlers(hooks, findings)) {
+        try {
+          inspectAgyHook(entry, home, runtimeHome, context, findings);
+        } catch {
+          findings.add("unverified_pretooluse_hook");
+        }
+      }
+    } catch {
+      findings.add("unverified_agy_config");
+    }
+  }
+  return findings;
 }
 
 export function observeHost(context, hooks) {

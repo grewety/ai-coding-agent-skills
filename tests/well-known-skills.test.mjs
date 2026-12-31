@@ -78,7 +78,7 @@ test("well-known build publishes every skill and all advertised files", async ()
     assert.ok(index.skills.every(({ name }) => name !== "openspec"), "The upstream router stays outside the companion catalog");
 
     const marketplace = JSON.parse(await readFile(path.join(root, ".claude-plugin/marketplace.json"), "utf8"));
-    assert.equal(marketplace.plugins.find(plugin => plugin.name === "delivery-operations").version, "1.64.1");
+    assert.equal(marketplace.plugins.find(plugin => plugin.name === "delivery-operations").version, "1.65.0");
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
     assert.equal(frontmatterField(supervisorSkill, "version"), "1.36.1");
@@ -129,7 +129,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.46.0");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.47.0");
     assert.ok(Buffer.byteLength(wikiSkill) <= 18_450);
     assert.equal(wiki.files.length, 57);
     for (const reference of ["brief-custody.md", "wave-friction.md"]) {

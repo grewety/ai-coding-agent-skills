@@ -48,6 +48,8 @@ Generate and verify the static well-known skill endpoint and Claude upload packa
 
 ## Work Guidance
 
+Keep host AgY review preparation in `readonly-review-env.mjs`. Check inherited hooks before scratch writes and prove parity with wiki fixtures. Only the scratch settings define review grants.
+
 Add behavior tests before changing the public index or safety boundary. Use explicit parser dependencies rather than treating regex as a YAML parser.
 
 ## Verification

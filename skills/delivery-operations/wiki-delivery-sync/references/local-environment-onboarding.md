@@ -12,6 +12,16 @@ avoid attributing a shared override to multiple projects.
 
 For an adopted project, declare a higher minimum on one line in root AGENTS.md, for example `<!-- openspec-minimum: 2.5.0 -->`. Verify PATH with `openspec version --json`. The first npm or standalone executable must satisfy both the pin and 2.4.2. Use `env-probe --online` only for authorized registry lookup. Rerun doctor and wave-plan --readiness-lint after operator remediation.
 
+## AgY readiness
+
+Run `node scripts/wiki.mjs env-probe --report` or use `--json` for `agyReadiness`. Doctor skips missing AgY and warns if either mode is blocked or indeterminate. Read the shared and mode-specific reason codes privately. A missing binary skips passive checks only. Launch preparation evaluates the selected mode again.
+
+The probe checks PATH without starting AgY. It leaves `tools.agy.version` at `null` even when the executable is present.
+
+Inspect `.gemini/config/hooks.json`, `.gemini/antigravity-cli/settings.json` and `.gemini/config/config.json` under HOME and, on Windows, USERPROFILE. Do not paste paths, rules or scripts into a brief. A global PreToolUse prompt can stall even zero-touch sessions. Only named hooks with `enabled: false` and proven simple local scripts pass. The whole file must still match the documented schema. The reader rejects linked files, inputs over 64 KiB, inline commands and delegated or computed decisions. It never runs hooks or repairs profiles.
+
+Strict permissions and matching deny or ask rules block both modes. Invalid settings prevent launch. Check explicit workspace trust, sibling repository access and request-review when only interactive mode is blocked. Only an emitted `--dangerously-skip-permissions` exempts these interactive checks. Resolve the cause with the profile owner before retrying. No launch or permission change is authorized by a report.
+
 ## Private role settings
 
 Upgrade **all readers** to 1.43.0 or later before adding optional top-level sections. Older readers reject them. Keep `projects:` in either supported format. In the primary vault, keep `_meta/local.md` ignored and untracked. Rotation still reads projects-only notes at mode 0644.

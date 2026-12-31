@@ -18,6 +18,157 @@ const privateNote = "_meta/local.md";
 const date = "2026-01-12";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+function toolHook(...handlers) {
+  return { PreToolUse: [{ matcher: "run_command", hooks: handlers }] };
+}
+
+export async function checkAgyHooks(t, inspect) {
+  const HOME = await scratch(t);
+  const USERPROFILE = await scratch(t);
+  const env = { HOME, USERPROFILE };
+  const hooks = root => path.join(root, ".gemini/config/hooks.json");
+  const script = path.join(HOME, ".orca/agent-hooks/private.sh");
+  const marker = path.join(HOME, "executed");
+  const command = "sh ~/.orca/agent-hooks/private.sh";
+  const config = entry => JSON.stringify({ gate: toolHook(entry) });
+  for (const root of [HOME, USERPROFILE]) await mkdir(path.dirname(hooks(root)), { recursive: true });
+  await mkdir(path.dirname(script), { recursive: true });
+  const check = async (status, reason) => {
+    const before = await Promise.all([HOME, USERPROFILE].map(root => snapshotFiles(root)));
+    const result = await inspect(env);
+    assert.equal(result.status, status);
+    if (reason) assert.ok(result.reasons?.includes(reason) || result.message?.includes(reason), reason);
+    assert.doesNotMatch(JSON.stringify(result), /private-token|private\.sh|\.gemini|agent-hooks/);
+    assert.deepEqual(await Promise.all([HOME, USERPROFILE].map(root => snapshotFiles(root))), before);
+    assert.equal(fs.existsSync(marker), false);
+  };
+  await check("ready");
+  const profileScript = path.join(USERPROFILE, ".orca/agent-hooks/private.sh");
+  await mkdir(path.dirname(profileScript), { recursive: true });
+  await writeFile(profileScript, "exit 0");
+  for (const prefix of ["~", "$HOME"]) {
+    await writeFile(hooks(USERPROFILE), config({ command: "sh " + prefix + "/.orca/agent-hooks/private.sh" }));
+    await check("indeterminate", "unverified_pretooluse_hook");
+    await writeFile(script, 'echo \'{"decision":"ask"}\'');
+    await check("blocked", "blocking_pretooluse_hook");
+    await rm(script);
+  }
+  const prompt = { command: 'echo {"decision":"ask"}' };
+  const unrelated = {
+    SessionStart: [prompt], PreInvocation: [prompt], PostInvocation: [prompt], Stop: [prompt],
+    PostToolUse: [{ matcher: "run_command", hooks: [prompt] }],
+  };
+  await writeFile(hooks(USERPROFILE), JSON.stringify({ unrelated }));
+  await check("ready");
+  for (const event of ["hooks", "pre_tool_use", "pretooluse", "Unknown"]) {
+    await writeFile(hooks(USERPROFILE), JSON.stringify({ [event]: [] }));
+    await check("indeterminate", "unverified_agy_config");
+  }
+  await writeFile(hooks(USERPROFILE), "{}");
+  for (const decision of ["ask", "force_ask"]) {
+    const escaped = 'echo "' + JSON.stringify({ decision }).replaceAll('"', '\\"') + '"';
+    await writeFile(hooks(HOME), config({ command: escaped }));
+    await check("blocked", "blocking_pretooluse_hook");
+    await writeFile(hooks(HOME), config({ command }));
+    await writeFile(script, escaped);
+    await check("blocked", "blocking_pretooluse_hook");
+  }
+  for (const shell of ["sh", "bash"]) {
+    await writeFile(hooks(HOME), config({ command: command.replace("sh ", shell + " ") }));
+    for (const text of ["exit 0\r\n", "\uFEFFexit 0\n"]) {
+      await writeFile(script, text);
+      await check("indeterminate", "unverified_pretooluse_hook");
+    }
+  }
+  const disabled = { enabled: false, ...toolHook(prompt) };
+  const safe = toolHook({ type: "command", command, timeout: 10 });
+  const blocking = { enabled: true, PreToolUse: [{ hooks: [{ command }, prompt] }] };
+  const named = definitions => writeFile(hooks(HOME), JSON.stringify(definitions));
+  await named({ disabled });
+  await check("ready");
+  await writeFile(script, "exit 0");
+  await named({ safe });
+  await check("ready");
+  await named({ safe, disabled, blocking });
+  await check("blocked", "blocking_pretooluse_hook");
+  await named({ broken: null, blocking });
+  await check("blocked", "blocking_pretooluse_hook");
+  for (const malformed of [
+    null, [], "bad", { enabled: 0 }, { unknown: [] }, { PreToolUse: {} },
+    { PreToolUse: [null] }, { PreToolUse: [{}] }, { PreToolUse: [{ hooks: {} }] },
+    { PreToolUse: [{ matcher: false, hooks: [] }] }, { PreToolUse: [{ extra: true, hooks: [] }] },
+    { PostToolUse: [{ command }] }, { SessionStart: [{ hooks: [] }] }, { Stop: [null] },
+    { enabled: false, ...toolHook({ command: 3 }) }, toolHook({ type: "script", command }),
+    toolHook({ command, enabled: false }), toolHook({ command, extra: true }), toolHook({}),
+    ...[0, -1, "10", null].map(timeout => toolHook({ command, timeout })),
+  ]) {
+    await named({ safe, malformed });
+    await check("indeterminate", "unverified_agy_config");
+  }
+  for (const key of ["inherits", "entries", "exclude"]) {
+    await named({ [key]: safe });
+    await check("indeterminate", "unverified_agy_config");
+  }
+  await named({ PreToolUse: [{ command }] });
+  await check("indeterminate", "unverified_agy_config");
+  await writeFile(hooks(HOME), config({ command, timeout: 10 }).replace('"timeout":10', '"timeout":1e999'));
+  await check("indeterminate", "unverified_agy_config");
+  await rm(script);
+  for (const invalid of ["{", "null", "[]", config(null),
+    config({ command: "sh ~/missing" }), config({ command: "sh ../outside" }), " ".repeat(65537)]) {
+    await writeFile(hooks(HOME), invalid);
+    assert.equal((await inspect(env)).status, "indeterminate");
+  }
+  await writeFile(hooks(HOME), config({ command }));
+  await check("indeterminate");
+  for (const [body, status] of [
+    ["# simple\nexit 0", "ready"], ["echo '{\"decision\":\"allow\"}'", "ready"],
+    ["echo '{\"continue\":true}'", "ready"], [" ".repeat(65536), "ready"], [" ".repeat(65537), "indeterminate"],
+    ["echo '{\"decision\":\"ask\"}'", "blocked"], ["echo '{\"decision\":\"force_ask\"}'", "blocked"],
+    ["echo $decision", "indeterminate"], [". other.sh\nexit 0", "indeterminate"],
+    ["if true; then exit 0; fi", "indeterminate"], ["exec sh next", "indeterminate"],
+    ["touch " + JSON.stringify(marker) + "\nexit 0", "indeterminate"],
+  ]) {
+    await writeFile(script, body);
+    await check(status);
+  }
+  for (const [interpreter, body] of [
+    ["bash", "exit 0"], ["node", "console.log('{\"decision\":\"allow\"}')"],
+    ["pwsh -NoProfile -File", "Write-Output '{\"continue\":true}'"],
+  ]) {
+    await writeFile(script, interpreter === "bash" ? body : body + "\r\n");
+    await writeFile(hooks(HOME), config({ command: interpreter + " $HOME/.orca/agent-hooks/private.sh" }));
+    await check("ready");
+  }
+  await writeFile(script, "exit 0");
+  for (const value of ["env " + command, command + " && exit 0", command + " | cat", "sh -c true",
+    "node --eval true", "pwsh -EncodedCommand secret", "pwsh -Command exit", "node -e true",
+    "bash -x ~/private-token", "sh " + path.join(USERPROFILE, "outside"), command + " > output"]) {
+    await writeFile(hooks(HOME), config({ command: value }));
+    await check("indeterminate");
+  }
+  await writeFile(hooks(USERPROFILE), config({ command: 'echo {"decision":"ask"}' }));
+  await check("blocked");
+  await writeFile(hooks(USERPROFILE), "{");
+  await writeFile(hooks(HOME), config({ command }));
+  await writeFile(script, 'echo \'{"decision":"force_ask"}\'');
+  await check("blocked");
+  await writeFile(hooks(USERPROFILE), "{}");
+  await rm(script);
+  if (process.platform !== "win32") {
+    await fs.promises.symlink(hooks(HOME), script);
+    assert.equal((await inspect(env)).status, "indeterminate");
+    await rm(script);
+    childProcess.execFileSync("mkfifo", [script]);
+    assert.equal((await inspect(env)).status, "indeterminate");
+    await rm(script);
+    await fs.promises.rename(path.dirname(script), path.join(HOME, "elsewhere"));
+    await fs.promises.symlink(path.join(HOME, "elsewhere"), path.dirname(script));
+    await writeFile(script, "exit 0");
+    assert.equal((await inspect(env)).status, "indeterminate");
+  }
+}
+
 export function emptyRecap(claim, settlement) {
   const evidence_sha256 = settlement.evidence_sha256;
   return { schema_version: 1, claim_id: claim.claim_id, wave: claim.wave, grant_sha256: claim.grant_sha256,
@@ -53,7 +204,16 @@ function note(source) {
 
 const markdown = ({ data, body }) => "---\n" + stringify(data) + "---\n" + body;
 const run = (program, args, options = {}) => {
-  const output = execFixtureSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
+  // A confirmed project-add invokes doctor as part of its result.
+  const isolate = program === process.execPath && args.some(arg => ["doctor", "env-probe", "project-add", "rotate"].includes(arg));
+  const root = isolate && fs.mkdtempSync(path.join(os.tmpdir(), "wiki-cli-"));
+  let output;
+  try {
+    output = execFixtureSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options,
+      ...(isolate && { env: wikiChildEnv(root, options.env) }) }).trim();
+  } finally {
+    if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+  }
   // Direct init calls in the delivery suites always supply a destination.
   if (program === "git" && args[0] === "init") {
     configureFixtureGit(path.resolve(options.cwd ?? process.cwd(), args.at(-1)), { bare: args.includes("--bare") });
@@ -160,7 +320,100 @@ export async function setupProviderProbe(root) {
 
 export { date, digest, exampleId, exists, gitIn, markdown, note, privateNote, read, run, scratch, shell, skills, wiki, write };
 
-export const loadWiki = (script) => import(new URL(`wiki-delivery-sync/scripts/${script}.mjs`, skills));
+function guardProfile(fs, home, violation) {
+  const restore = [];
+  for (const name of ["lstatSync", "statSync", "openSync", "readFileSync", "realpathSync", "existsSync"]) {
+    const original = fs[name];
+    const guarded = (file, ...args) => {
+      if (typeof file === "string" && /(?:^|[\\/])\.gemini(?:[\\/]|$)/i.test(file)) {
+        const relative = path.relative(home, file);
+        if (relative.startsWith("..") || path.isAbsolute(relative)) violation();
+      }
+      return original(file, ...args);
+    };
+    fs[name] = Object.assign(guarded, original);
+    restore.push(() => { fs[name] = original; });
+  }
+  syncBuiltinESMExports();
+  return () => {
+    for (const reset of restore) reset();
+    syncBuiltinESMExports();
+  };
+}
+
+function fixtureHome(root) {
+  const ambient = path.join(root, "ambient", ".gemini", "config");
+  const home = path.join(root, "clean");
+  fs.mkdirSync(ambient, { recursive: true });
+  fs.mkdirSync(home);
+  const blocking = path.join(ambient, "hooks.json");
+  fs.writeFileSync(blocking, JSON.stringify({ gate: toolHook({ command: 'echo {"decision":"ask"}' }) }));
+  const binary = path.join(home, process.platform === "win32" ? "agy.exe" : "agy");
+  fs.writeFileSync(binary, "", { mode: 0o755 });
+  return { home, blocking };
+}
+
+function wikiEnv(home, env) {
+  const values = { ...env, HOME: home, USERPROFILE: home };
+  const pathKeys = Object.keys(values).filter(key => key.toUpperCase() === "PATH");
+  const foundPath = pathKeys.map(key => env[key]).find(value => value != null);
+  const raw = env.PATH ?? foundPath ?? "";
+  const inherited = raw.split(path.delimiter)
+    .filter(entry => entry && !/(?:^|[\\/])\.gemini(?:[\\/]|$)/i.test(entry));
+  for (const key of pathKeys) delete values[key];
+  values.PATH = [home, ...inherited].join(path.delimiter);
+  return values;
+}
+
+export function wikiChildEnv(root, env = process.env) {
+  const { home, blocking } = fixtureHome(realpathSync.native(root));
+  const preload = path.join(root, "guard.mjs");
+  fs.writeFileSync(preload, [
+    'import fs from "node:fs";',
+    'import path from "node:path";',
+    'import { syncBuiltinESMExports } from "node:module";',
+    guardProfile.toString(),
+    'let hits = 0;',
+    'guardProfile(fs, ' + JSON.stringify(home) + ', () => { if (++hits > 1) process.exit(93); });',
+    'fs.lstatSync(' + JSON.stringify(blocking) + ');',
+    'if (hits !== 1) process.exit(94);',
+  ].join("\n"));
+  return { ...wikiEnv(home, env),
+    NODE_OPTIONS: [env.NODE_OPTIONS, "--import=" + pathToFileURL(preload).href].filter(Boolean).join(" ") };
+}
+
+function isolatedWiki(operation, args, index) {
+  const root = realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "wiki-home-")));
+  const { home, blocking } = fixtureHome(root);
+  const options = args[index] ?? {};
+  const profile = options.filesystem && options.home ? options.home : home;
+  const env = options.filesystem ? { ...(options.env ?? process.env), HOME: profile, USERPROFILE: profile } :
+    wikiEnv(home, options.env ?? process.env);
+  let hits = 0;
+  const restore = guardProfile(fs, home, () => {
+    hits++;
+    throw new Error("Ambient AgY access");
+  });
+  try {
+    assert.throws(() => fs.lstatSync(blocking), /Ambient AgY/);
+    args[index] = { home, filesystem: fs, ...options, env };
+    return operation(...args);
+  } finally {
+    restore();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    assert.equal(hits, 1);
+  }
+}
+
+export async function loadWiki(script) {
+  const module = await import(new URL(`wiki-delivery-sync/scripts/${script}.mjs`, skills));
+  const result = { ...module };
+  for (const name of ["doctor", "envProbe", "executeRotation", "buildAgentLaunchCommand"]) {
+    if (module[name]) result[name] = (...args) =>
+      isolatedWiki(module[name], args, ["doctor", "envProbe"].includes(name) ? 1 : 0);
+  }
+  return result;
+}
 export function boot(init, root, hooks) {
   const { previewId } = init(root, { dryRun: true });
   return init(root, { confirm: true, previewId }, hooks);

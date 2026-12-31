@@ -228,7 +228,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.46.0");
+  assert.equal(upgraded.recorded.skill_version, "1.47.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -997,7 +997,9 @@ fixtureTest("provider hosts and unborn checkouts are handled through project-add
   boot(initVault, vault);
   const args = [wikiCli, "project-add", "--root", vault, "--project", "alpha", "--repository", "team/alpha", "--repository-root", repo, "--repository-host", "git.example.test", "--confirm"];
   assert.match(await registerProject(root, vault, () => run(process.execPath, args)), /checkout has no commits/);
-  assert.match(run(process.execPath, args), /checkout has no commits/);
+  const added = run(process.execPath, args);
+  assert.match(added, /checkout has no commits/);
+  assert.equal(JSON.parse(added).doctor.agyReadiness.status, "ready");
   assert.equal(readBindings(await read(vault, "_meta/local.md"))[0].repository_host, "git.example.test");
   assert.equal(verifyBoundRepository(repo, "team/alpha", "github.com"), false);
   assert.equal(verifyBoundRepository(repo, "team/alpha", "git.example.test"), true);

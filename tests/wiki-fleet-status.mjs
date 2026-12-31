@@ -397,6 +397,34 @@ export async function testFleet(t) {
     return { status: 0, stdout: argv.includes("--pointer") ? "Resume" : JSON.stringify(payload) };
   });
   assert.equal(attempt(true).ok, true);
+  const rotation = await import("../skills/delivery-operations/wiki-delivery-sync/scripts/session-rotation.mjs");
+  const home = await scratch(t);
+  const agyEnv = { HOME: home, USERPROFILE: home };
+  const hooks = join(home, ".gemini/config/hooks.json");
+  for (const [command, code] of [['echo {"decision":"force_ask"}', "blocking_pretooluse_hook"],
+    ["sh ~/unknown-private-script", "unverified_pretooluse_hook"]]) {
+    put(hooks, { gate: { PreToolUse: [{ hooks: [{ command }] }] } });
+    for (const zeroTouch of [false, true]) {
+      const launch = { ...options, env: agyEnv, midWave: true, dryRun: false, zeroTouch, agent: "agy" };
+      assert.throws(() => rotation.buildAgentLaunchCommand({ ...launch, wikiRoot: home, pointer: "Resume" }), new RegExp(code));
+      assert.equal(rotation.buildAgentLaunchCommand({ ...launch, wikiRoot: home, pointer: "Resume", agent: "codex" }).agent, "codex");
+      for (const adapter of ["orca", "herdr", "herdr-core"]) {
+        const refused = rotation.executeRotation({ ...launch, adapter }, (command, argv) => {
+          if (command === process.execPath) {
+            return { status: 0, stdout: argv.includes("--pointer") ? "Resume" : JSON.stringify(payload) };
+          }
+          assert.equal(command, "hc");
+          if (argv[0] === "server") return { status: 0, stdout: JSON.stringify({ version: "0.1.23", core: { id: "a".repeat(32) } }) };
+          assert.equal(argv[0], "get");
+          return { status: 3, stdout: JSON.stringify({ kind: "not_found" }) };
+        });
+        assert.equal(refused.ok, false);
+        assert.equal(refused.safeToRetirePredecessor, false);
+        assert.match(refused.reason, new RegExp(code));
+        assert.doesNotMatch(refused.reason, /unknown-private-script/);
+      }
+    }
+  }
   const guard = join(directory, "wave-train-extensions.json.update");
   for (const adapter of ["orca", "herdr", "herdr-core"]) {
     const result = executeRotation({ ...options, adapter, env: {}, midWave: true, dryRun: false }, (command, argv) => {

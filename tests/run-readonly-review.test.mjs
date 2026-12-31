@@ -3,6 +3,7 @@ import limits from "../scripts/limits.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1122,6 +1123,53 @@ test("review transport uses the read-only adapters and validates mock subprocess
       denied_actions: [],
     };
     const signal = new AbortController().signal;
+    const { checkAgyHooks } = await import("./delivery-operations-fixture.mjs");
+    const { prepareHostAgy } = await import("../scripts/readonly-review-env.mjs");
+    await checkAgyHooks(t, async hostEnv => {
+      const scratch = await mkdtemp(path.join(root, "hook-preflight-"));
+      try {
+        await prepareHostAgy({ settings: { model: "fixture" }, prompt: preview }, scratch,
+          { platform: "win32", hostEnv, excluded: [reviewRepo] });
+        return { status: "ready" };
+      } catch (error) {
+        assert.match(error.message, /^AgY (blocked|indeterminate): [a-z_,]+$/);
+        await assert.rejects(lstat(path.join(scratch, "agy-settings.json")), { code: "ENOENT" });
+        return { status: error.message.split(/[ :]/)[1], message: error.message };
+      }
+    });
+    await t.test("host hook reads handle short reads and detect growth", async t => {
+      const home = await mkdtemp(path.join(root, "partial-profile-"));
+      await mkdir(path.join(home, ".gemini/config"), { recursive: true });
+      const file = path.join(home, ".gemini/config/hooks.json");
+      await writeFile(file, JSON.stringify({ gate: { PreToolUse: [{ hooks: [] }] } }));
+      const original = fs.readSync;
+      let overflow = false;
+      let reads = 0;
+      t.mock.method(fs, "readSync", (fd, buffer, offset, length, position) => {
+        reads++;
+        const count = original(fd, buffer, offset, Math.min(3, length), position);
+        return overflow && count === 0 ? 1 : count;
+      });
+      const prepare = async () => prepareHostAgy({ settings: { model: "fixture" }, prompt: preview },
+        await mkdtemp(path.join(root, "short-read-")), { platform: "linux", hostEnv: { HOME: home }, excluded: [reviewRepo] });
+      await prepare();
+      assert.ok(reads > 2);
+      overflow = true;
+      await assert.rejects(prepare(), /AgY indeterminate: unverified_agy_config/);
+    });
+    const blockedHome = await mkdtemp(path.join(root, "blocked-profile-"));
+    await mkdir(path.join(blockedHome, ".gemini/config"), { recursive: true });
+    const blockedFile = path.join(blockedHome, ".gemini/config/hooks.json");
+    for (const [source, expected] of [["{", /AgY indeterminate: unverified_agy_config/],
+      [JSON.stringify({ gate: { PreToolUse: [{ hooks: [{ command: 'echo {"decision":"ask"}' }] }] } }),
+        /AgY blocked: blocking_pretooluse_hook/]]) {
+      await writeFile(blockedFile, source);
+      await assert.rejects(runReview(hostArgs, {
+        platform: "linux", hostEnv: { HOME: blockedHome }, signal,
+        resolveExecutable: () => process.execPath, resolvePython: () => process.execPath,
+        superviseExtended: () => assert.fail("Unverified hook reached launch"),
+      }), expected);
+    }
     const windowsHome = path.join(root, "windows-home");
     await mkdir(windowsHome);
     const missingHome = path.join(root, "missing-home");
@@ -1205,9 +1253,9 @@ test("review transport uses the read-only adapters and validates mock subprocess
             title: { enabled: false },
             statusLine: { enabled: false },
             permissions: {
-              allow: ["read_file(*)", "grep_search(*)", "find_by_name(*)", "list_dir(*)"],
+              allow: ["read_file(*)"],
               ask: [],
-              deny: ["command(*)", "write_file(*)", "edit_file(*)", "read_url(*)", "mcp(*)"],
+              deny: ["command(*)", "write_file(*)", "read_url(*)", "mcp(*)"],
             },
           });
           assert.equal(await readFile(prompt, "utf8"), preview);
