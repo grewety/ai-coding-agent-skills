@@ -526,6 +526,24 @@ fixtureTest("portfolio ranking rounds across repositories, honors priorities and
 });
 
 fixtureTest("portfolio counts both repositories' active Now briefs against the global Driver cap", async (t) => {
+  await t.test("all-project mid-wave rotation requires both active projects to pass inspection", async child => {
+    const { vault, put, invoke } = await portfolioFixture(child);
+    const alpha = await put("alpha", "first", {}, "now");
+    const beta = await put("beta", "second", {}, "now");
+    const resume = () => JSON.parse(invoke("wave-plan", "--project", "all", "--emit-rotation",
+      "--mid-wave", "--dry-run", "--json")).handover;
+    gitIn(vault, "add", ".");
+    commitFixture(vault);
+    assert.deepEqual(scheduled(resume()), [alpha, beta]);
+
+    const file = "projects/beta/PROJECT.md";
+    const source = await read(vault, file);
+    await write(vault, file, source.replace("---\n", "---\nnext_promotion_policy: unknown\n"));
+    gitIn(vault, "add", file);
+    commitFixture(vault);
+    assert.throws(resume, /beta.*PROJECT\.md/);
+  });
+
   await t.test("ordinary and portfolio plans isolate broken project profiles", async child => {
     const { vault, put, plan, invoke } = await portfolioFixture(child);
     const healthy = await put("alpha", "healthy");

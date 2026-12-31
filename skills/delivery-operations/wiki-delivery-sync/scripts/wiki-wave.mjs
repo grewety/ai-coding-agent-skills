@@ -252,7 +252,7 @@ export function planWave(root, { project, maxDrivers = "3", readinessLint = fals
   if (options["mid-wave"]) {
     if (!options["emit-rotation"] || portfolio || heartbeat) throw new Error("Expected mid-wave rotation");
     const briefs = projects.flatMap(name => {
-      if (failures?.has(name)) return [];
+      if (failures?.has(name)) throw new Error(`${name}: ${failures.get(name)}`);
       const guard = inspectStoreGuard(root, name, undefined, options.listStores);
       if (guard?.blocked) throw new Error(guard.message);
       const probe = options.prerequisites?.get(name);
