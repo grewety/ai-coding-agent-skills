@@ -6,7 +6,7 @@ import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { directReviewSettings } from "./agent-role-adapters.mjs";
 import { opinionFamily, validatedReviewHost } from "./agent-role-config.mjs";
 import { need } from "./role-config.mjs";
-import { absolute, equal, jsonBytes, separate, utf8, within, fields, text, uuid } from "./review-schemas.mjs";
+import { canonicalProtectedPath, absolute, equal, jsonBytes, separate, utf8, within, fields, text, uuid } from "./review-schemas.mjs";
 export { auditClaudeStream, auditPiStream, extractCostTelemetry, extractTokenTelemetry } from "./review-stream-audit.mjs";
 
 const noMcp = '{"mcpServers":{}}';
@@ -309,16 +309,6 @@ const settingsFile = ".gemini/antigravity-cli/settings.json";
 const agyInput = (content) => JSON.stringify({ event: "user", message: { content } }) + "\n";
 const hostAuthClients = new Set(["claude", "codex", "pi"]);
 
-function canonicalProtectedPath(file) {
-  try { return realpathSync.native(file); }
-  catch (error) {
-    const parent = path.dirname(file);
-    // The export or retained output may still be absent before dispatch.
-    if (error.code !== "ENOENT" || parent === file || lstatSync(file, { throwIfNoEntry: false })) throw error;
-    return path.join(canonicalProtectedPath(parent), path.basename(file));
-  }
-}
-
 export function reviewerAuthHome(config, { env = process.env, excluded = [], scratch } = {}) {
   const { client } = config.reviewer;
   if (config.authentication?.mode === "api-key") return {};
@@ -362,7 +352,7 @@ export function packetContent(prompt, files) {
     JSON.stringify([...files].map(([name, bytes]) => ({ name, text: utf8(bytes) })));
 }
 
-export function invocation({ config, executable, session, prompt, files, cwd, promptFile,
+export function invocation({ config, reservationDigest, executable, session, prompt, files, cwd, promptFile,
   environmentRoots, environmentRootsSha256, env = process.env, excluded, maxTurns, packetVersion = 2, supplement = "" }) {
   const { reviewer, maxBudgetUsd, proofLevel, authentication: authBinding } = config;
   const adapter = directAdapter(reviewer, session, maxBudgetUsd, proofLevel, authBinding, maxTurns, packetVersion);
@@ -413,7 +403,8 @@ export function invocation({ config, executable, session, prompt, files, cwd, pr
       break;
   }
   const portablePaths = new Map([[promptFile, "<packet-prompt>"], [agySettingsPath, "<agy-settings>"]]);
-  const fingerprint = hash(jsonBytes({ argv: args.map((arg) => portablePaths.get(arg) ?? arg),
+  const fingerprint = hash(jsonBytes({ ...(paid && { reservationDigest }),
+    argv: args.map((arg) => portablePaths.get(arg) ?? arg),
     format, stdinSha256: hash(Buffer.from(input)),
     attachmentSha256: attachment === undefined ? null : hash(Buffer.from(attachment)),
     config: filesToWrite ?? null, environmentSha256 }));

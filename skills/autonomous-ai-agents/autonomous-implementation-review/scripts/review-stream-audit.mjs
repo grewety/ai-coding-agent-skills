@@ -553,7 +553,15 @@ export function quotaFrames(events, { runtime, session }, cwd) {
     path.normalize(data.cwd) === path.normalize(cwd);
   // Text may veto a transition. Only native typed fields can authorize it.
   const conflict = /\b(?:401|403|529|unauthenticated|unauthorized|forbidden|permission_denied|authentication_error|overloaded_error|model_unavailable)\b|model.{0,80}unavailable|allowed_warning|cancel(?:ed|led)|auth(?:entication)? failed/i;
-  if (events.some(event => !event || conflict.test(JSON.stringify(event)) || event.isUsingOverage ||
+  const diagnosticKeys = ["error", "status", "subtype", "message", "result", "code", "type", "reason"];
+  const conflicts = value => {
+    if (Array.isArray(value)) return value.some(conflicts);
+    if (value && typeof value === "object") {
+      return diagnosticKeys.some(key => Object.hasOwn(value, key) && conflicts(value[key]));
+    }
+    return conflict.test(String(value));
+  };
+  if (events.some(event => !event || conflicts(event) || event.isUsingOverage ||
     event.success || event.parent_tool_use_id || event.permission_denials?.length || event.denied_actions?.length ||
     /success/i.test(event.subtype ?? "") || /success/i.test(event.status ?? ""))) return;
   if (client === "claude") {
@@ -562,6 +570,7 @@ export function quotaFrames(events, { runtime, session }, cwd) {
         first.session_id !== session || last.session_id !== session ||
         rate.type !== "rate_limit_event" || rate.session_id !== undefined && rate.session_id !== session ||
         rate.rate_limit_info?.status !== "rejected" || rate.rate_limit_info.isUsingOverage ||
+        ["allowed", "allowed_warning"].includes(rate.rate_limit_info.overageStatus) ||
         last.type !== "result" || last.is_error !== true || last.subtype !== undefined &&
           (typeof last.subtype !== "string" || !/^error(?:_|$)/.test(last.subtype)) ||
         first.claude_code_version !== undefined && first.claude_code_version !== runtime.version ||

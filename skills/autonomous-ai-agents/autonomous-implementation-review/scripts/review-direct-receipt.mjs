@@ -84,7 +84,8 @@ export function verifyDirectPacket({ request, context, prepared, index, launch, 
   const legacyCitations = launch.canonicalCitations === undefined;
   const prompt = directPacketPrompt(request, context, prepared, index, launch.session, settings, maxBudgetUsd, proofLevel,
     legacyCitations, launch.planningRubric === undefined);
-  const { format, fingerprint, input } = invocation({ packetVersion: launch.schemaVersion, supplement, config: { reviewer: settings, maxBudgetUsd, proofLevel,
+  const { format, fingerprint, input } = invocation({ reservationDigest: launch.reservationDigest,
+    packetVersion: launch.schemaVersion, supplement, config: { reviewer: settings, maxBudgetUsd, proofLevel,
     ...(runtime.authenticationMode ? { authentication: { mode: runtime.authenticationMode } } : {}) }, session: launch.session,
     prompt, files, cwd: "packet", promptFile: "packet-prompt.txt", environmentRootsSha256: runtime.environmentRootsSha256, maxTurns: launch.maxTurns });
   if (paired && currentAgy && launch.invocationSha256 !== null) {

@@ -7,7 +7,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
 import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, text } from "./review-inputs.mjs";
 import { reviewAuthority, reviewPacketCount, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
-import { reservationFields, sameScope, validReservation, verifyGrant, withinPacketAllowance, samePhase, tokenCharge, unused,
+import { verifyFailoverEntry, reservationFields, sameScope, validReservation, verifyGrant, withinPacketAllowance, samePhase, tokenCharge, unused,
   checkReservationCaps, qualificationDigests, reviewSpendScope } from "./review-schemas.mjs";
 export { reviewSpendScope };
 import { checkConcurrencyQualification, qualifiedTokenLimits } from "./review-preflight.mjs";
@@ -202,9 +202,10 @@ export async function withDirectReviewSettlement(spend, run) {
   return withActiveMarker(root, excluded, () => runMarker(root, scope.change),
     unsettledReview, async () => {
       if (spend.paid) {
-        const prior = await previousCommitment(root, scope.change, excluded);
+        const commitments = await retainedCommitments(root, scope.change, excluded);
+        const prior = commitments.at(-1) ?? null;
         need(equal(prior, spend.prior), "Stale USD failover admission");
-        spend.failover = await failoverLedger(spend, spend.paid, prior);
+        spend.failover = await failoverLedger(spend, spend.paid, prior, true, commitments);
       }
       await claimReviewRun({ ...spend, [ownedMarker]: true });
     }, () => run(spend.failover), (result) => settleReviewRun(spend, result));
@@ -436,6 +437,8 @@ export function verifyNativeQualifications(config, expect, admission) {
       if (terminal) need(qualification.authenticationMode === "api-key" &&
         qualification.maxBudgetUsd === paid.maxBudgetUsd && runtime.authenticationMode === "api-key" &&
         qualification.reference !== nativeQualification?.reference &&
+        qualification.accountReference !== nativeQualification?.accountReference &&
+        qualification.accountReference !== admission.fallbackQualification?.accountReference &&
         qualification.reference !== admission.fallbackQualification?.reference, "Invalid paid qualification");
       if (staticAgy) verifyAgyCommandDenial(stage, qualification.commandDenial);
     }
@@ -479,9 +482,10 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   const scope = reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin);
   if (paid) {
     need(separate(ledger, paid.authentication.envFile), "Credential overlaps review ledger");
-    const prior = await previousCommitment(ledger, scope.change, excluded);
+    const commitments = await retainedCommitments(ledger, scope.change, excluded);
+    const prior = commitments.at(-1) ?? null;
     need(equal(prior, admission.failoverCommitment ?? null), "Stale USD failover admission");
-    await failoverLedger({ root: ledger, scope, excluded, identityPin }, paid, prior, false);
+    await failoverLedger({ root: ledger, scope, excluded, identityPin }, paid, prior, false, commitments);
   }
   const isExecution = checkReviewGrants({ expect, authority, standalone, grant, identityPin, scope, request, mode, phase,
     executionReference, explicitGrant, retryGrant, extensionFiles });
@@ -576,7 +580,7 @@ export async function writeReviewAdmission({ template, costControl, ...context }
   }
   if (context.config.apiKeyFailover) {
     await protectedLedger(admission.ledger, ledgerExcluded);
-    const prior = await previousCommitment(admission.ledger, context.request.worker.identity.change, ledgerExcluded);
+    const prior = (await retainedCommitments(admission.ledger, context.request.worker.identity.change, ledgerExcluded)).at(-1) ?? null;
     need(value.failoverCommitment === undefined || equal(prior, value.failoverCommitment), "Stale USD failover template");
     if (prior) admission.failoverCommitment = prior;
   }
@@ -624,12 +628,12 @@ export async function writeReviewAdmission({ template, costControl, ...context }
 
 // Primary settlements are the immutable cross-run witness. The active marker
 // serializes runs, while the queue below serializes concurrent packet updates.
-async function previousCommitment(root, change, excluded) {
+async function retainedCommitments(root, change, excluded) {
   const directory = path.join(root, change);
   try { await lstat(directory); }
   catch (error) {
     if (error.code !== "ENOENT") throw error;
-    return null;
+    return [];
   }
   await changeLedger(root, change, excluded);
   const names = await readdir(directory);
@@ -638,10 +642,10 @@ async function previousCommitment(root, change, excluded) {
   const settlements = await retainedSettlements(directory, names, records);
   need(records.length === settlements.size, unsettledReview);
   return [...settlements.values()].map(item => item.failoverCommitment).filter(Boolean)
-    .sort((left, right) => right.sequence - left.sequence)[0] ?? null;
+    .sort((left, right) => left.sequence - right.sequence);
 }
 
-export async function failoverLedger(spend, caps, prior, active = true) {
+export async function failoverLedger(spend, caps, prior, active = true, commitments = []) {
   const { root, excluded, identityPin, scope } = spend;
   const { change, attempt, requestSha256, configurationSha256 } = scope;
   const { maxBudgetUsd, maxRunUsd, maxChangeUsd } = caps;
@@ -661,7 +665,7 @@ export async function failoverLedger(spend, caps, prior, active = true) {
   };
   const verify = async () => {
     await checkLedgerPin(root, excluded, identityPin);
-    if (active) need(await ledgerIdentity(marker, excluded) === markerPin, unsettledReview);
+    need(active ? await ledgerIdentity(marker, excluded) === markerPin : await absent(marker), unsettledReview);
     if (!head) {
       need(await absent(directory) && await absent(anchor), invalid);
       return null;
@@ -675,6 +679,7 @@ export async function failoverLedger(spend, caps, prior, active = true) {
     need(names.length === head.sequence && names.length <= maximumEntries * maximumInvocations(), invalid);
     let previous = null;
     let committed = 0;
+    let prefix = 0;
     const pending = new Map();
     const runTotals = new Map();
     for (const [index, name] of names.entries()) {
@@ -684,25 +689,21 @@ export async function failoverLedger(spend, caps, prior, active = true) {
       const entry = parseStrictJson(bytes);
       need(privatePath(file) && entry.change === change && entry.previous === previous &&
         bytes.equals(jsonBytes(entry)), invalid);
-      const { reservationId, runId, packet, deltaMicros } = entry;
-      need(entry.sequence === index + 1 && reservationId === jsonHash([runId, packet]) &&
-        runId === jsonHash([change, entry.attempt, entry.requestSha256]) && Number.isSafeInteger(deltaMicros), invalid);
-      if (entry.kind === "reservation") {
-        need(!pending.has(reservationId) && deltaMicros === usdMicros(entry.maxBudgetUsd), invalid);
-        pending.set(reservationId, deltaMicros);
-      } else {
-        need(entry.kind === "settlement" && positive(pending.get(reservationId)) &&
-          pending.get(reservationId) >= -deltaMicros && deltaMicros <= 0, invalid);
-        pending.set(reservationId, null);
-      }
+      verifyFailoverEntry(entry, index + 1, pending);
+      const { runId, deltaMicros } = entry;
       const total = (runTotals.get(runId) ?? 0) + deltaMicros;
       need(total >= 0 && total <= usdMicros(entry.maxRunUsd), invalid);
       runTotals.set(runId, total);
       committed += deltaMicros;
       need(committed <= usdMicros(entry.maxChangeUsd), invalid);
       previous = jsonHash([hash(bytes), reviewLedgerIdentity(file, await lstat(file, { bigint: true }))]);
+      while (commitments[prefix]?.sequence === entry.sequence) {
+        const witness = commitments[prefix++];
+        need(witness.identity === identity && witness.failoverLedgerDigest === previous &&
+          witness.committedSpendMicros === committed, invalid);
+      }
     }
-    need(committed === head.committedSpendMicros && previous === head.failoverLedgerDigest && head.payload.failoverLedgerDigest === previous &&
+    need(prefix === commitments.length && committed === head.committedSpendMicros && previous === head.failoverLedgerDigest && head.payload.failoverLedgerDigest === previous &&
       head.payload.committedSpendMicros === head.committedSpendMicros, invalid);
     return head;
   };
@@ -714,7 +715,7 @@ export async function failoverLedger(spend, caps, prior, active = true) {
     const operation = queue.then(async () => {
       need(active && positive(packet), invalid);
       await verify();
-      need(!spend.paid || telemetry !== undefined || digest(freeAttemptsSha256), "Missing free-stage evidence");
+      need(telemetry !== undefined || digest(freeAttemptsSha256), "Missing free-stage evidence");
       const reservationId = jsonHash([runId, packet]);
       let delta = amount;
       const settlement = telemetry !== undefined;

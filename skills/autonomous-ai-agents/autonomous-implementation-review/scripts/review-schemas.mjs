@@ -1,5 +1,6 @@
 import { reviewBudget, reviewPacketCount, reviewPacketLimit, reviewRunTokenReservation, sha256Value as digest, usdMicros } from "./low-touch-policy.mjs";
 import path from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
 import { hashBytes as hash } from "./agent-configuration.mjs";
 import { need, object as plain } from "./role-config.mjs";
 import { absolute, canonical, equal, fields, jsonBytes, planningPrefix, relative, separate, utf8 } from "./run-implementer.mjs";
@@ -502,3 +503,39 @@ export function checkRetryPackets(verified, prepared, request, expect, binding) 
 
 export const totalLimit = 8 * 1024 * 1024;
 export const maxPackets = 32;
+
+export function canonicalProtectedPath(file) {
+  try { return realpathSync.native(file); }
+  catch (error) {
+    const parent = path.dirname(file);
+    // The export or retained output may still be absent before dispatch.
+    if (error.code !== "ENOENT" || parent === file || lstatSync(file, { throwIfNoEntry: false })) throw error;
+    return path.join(canonicalProtectedPath(parent), path.basename(file));
+  }
+}
+
+export function verifyFailoverEntry(entry, sequence, pending) {
+  const keys = ["change", "attempt", "requestSha256", "configurationSha256", "runId", "packet",
+    "reservationId", "maxBudgetUsd", "maxRunUsd", "maxChangeUsd"];
+  const reservation = entry.kind === "reservation";
+  fields(entry, [...keys, "kind", "sequence", "previous", "deltaMicros", ...(reservation ? ["freeAttemptsSha256"] : [])],
+    "USD failover entry");
+  const { change, attempt, requestSha256, configurationSha256, runId, packet, reservationId, deltaMicros } = entry;
+  const amount = usdMicros(entry.maxBudgetUsd);
+  const run = usdMicros(entry.maxRunUsd);
+  const limit = usdMicros(entry.maxChangeUsd);
+  need(text(change) && text(attempt) && positive(packet) && digest(requestSha256) && digest(configurationSha256) &&
+    entry.sequence === sequence && runId === jsonHash([change, attempt, requestSha256]) &&
+    reservationId === jsonHash([runId, packet]) && Number.isSafeInteger(deltaMicros) &&
+    amount <= 10000000 && amount <= run && run <= limit && limit <= 25000000, "Invalid USD failover binding");
+  if (reservation) {
+    need(!pending.has(reservationId) && digest(entry.freeAttemptsSha256) && deltaMicros === amount,
+      "Invalid USD failover reservation");
+    pending.set(reservationId, entry);
+  } else {
+    const held = pending.get(reservationId);
+    need(entry.kind === "settlement" && held && keys.every(key => held[key] === entry[key]) &&
+      deltaMicros <= 0 && -deltaMicros <= amount, "Invalid USD failover settlement");
+    pending.set(reservationId, null);
+  }
+}

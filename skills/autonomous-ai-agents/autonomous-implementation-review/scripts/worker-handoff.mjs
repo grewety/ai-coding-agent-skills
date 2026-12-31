@@ -11,7 +11,7 @@ import { artifactAbsolute as absolute, artifactKeys as keys, artifactList as lis
   artifactRelative as relative, artifactText as text, validateRequest } from "./run-implementer.mjs";
 import { need } from "./role-config.mjs";
 import { sha256Value as digest } from "./low-touch-policy.mjs";
-import { absolute as reviewAbsolute, fileLimit, jsonBytes as reviewJsonBytes, relative as reviewRelative,
+import { canonicalProtectedPath, absolute as reviewAbsolute, fileLimit, jsonBytes as reviewJsonBytes, relative as reviewRelative,
   legacyReviewIdentity, separate, utf8, validateExportHostPaths, within } from "./review-schemas.mjs";
 export { validateRequest };
 export { legacyReviewFields, legacyReviewIdentity } from "./review-schemas.mjs";
@@ -483,13 +483,17 @@ export async function readFailoverKey(file, excluded) {
   try {
     need(reviewAbsolute(file) && excluded.every(root => separate(root, file)) &&
       (process.platform === "win32" || Number.isInteger(constants.O_NOFOLLOW)), "Unsafe credential location");
+    const roots = excluded.map(canonicalProtectedPath);
+    need(roots.every(root => separate(root, file)), "Credential overlaps protected path");
     const verify = async stat => {
       await safePath(file);
+      const realFile = await realpath(file);
+      need(roots.every(root => separate(root, realFile)), "Credential overlaps protected path");
       const current = await lstat(file);
       need(current.dev === stat.dev && current.ino === stat.ino && current.isFile() &&
         current.nlink === 1 && stat.nlink === 1 && privatePath(file, stat) &&
         (process.platform === "win32" || (stat.mode & 0o7777) === 0o600) &&
-        path.relative(file, await realpath(file)) === "", "Unsafe credential file");
+        path.relative(file, realFile) === "", "Unsafe credential file");
     };
     bytes = await readClosed(file, 16384, false, verify);
     const match = /^ANTHROPIC_API_KEY=([A-Za-z0-9._-]+)(?:\r?\n)?$/.exec(utf8(bytes));

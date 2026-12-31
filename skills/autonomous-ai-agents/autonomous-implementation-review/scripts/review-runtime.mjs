@@ -211,7 +211,8 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
         await writeClosed(file, bytes, true);
       }
-      const command = invocation({ config, executable, session, prompt, files, cwd, promptFile, environmentRoots, excluded, maxTurns, supplement });
+      const command = invocation({ config, reservationDigest: launch.reservationDigest, executable, session, prompt,
+        files, cwd, promptFile, environmentRoots, excluded, maxTurns, supplement });
       if (config.tokenLimit) checkCommandLimit(command, config.tokenLimit, config.reviewer, session,
         maxBudgetUsd, config.proofLevel, files, prompt);
       if (client === "agy" && expect.secondOpinionRuntime) {
@@ -424,7 +425,7 @@ export function reviewExportPreflight({ prepared, command, request, config, expe
 }
 
 export async function prepareDirectExport({ request, options, expect, hostFile, configurationSha256, exportDirectory,
-  launchRoots, observed, secondObserved, excluded, repositoryRoots, runtimeReadback, policy, config, autoWorkspace, preflight }) {
+  launchRoots, observed, secondObserved, stageExecutables, excluded, repositoryRoots, runtimeReadback, policy, config, autoWorkspace, preflight }) {
   const { python } = observed;
   let staticAgy;
   const stagePaths = [];
@@ -465,12 +466,15 @@ export async function prepareDirectExport({ request, options, expect, hostFile, 
     const prepared = await checkExport(exportDirectory, exportSha256, request);
     const spendContext = { transport: "direct-cli", file: options.admission, policy, request,
       expect: { ...expect, ...runtimeReadback, exportSha256 }, prepared, config,
-      excluded: [...excluded, ...repositoryRoots, hostFile, observed.executable, python, ...(secondObserved ? [secondObserved.executable] : [])],
+      excluded: [...excluded, ...repositoryRoots, hostFile, observed.executable, python, ...stageExecutables],
       extensionFiles: options["operator-key"] && { key: options["operator-key"], sha256: options["operator-key-sha256"],
         record: options["budget-extension"] } };
     const checkEnvironment = (spend) => {
       if (spend.tokenLimits) checkPacketInputs(request, prepared, config, spend.tokenLimits);
       reviewerAuthHome(config, { excluded: [...launchRoots, spend.root] });
+      if (config.client === "claude" && config.fallbackReviewer) {
+        reviewerAuthHome(stageConfig(config, config.fallbackReviewer), { excluded: [...launchRoots, spend.root] });
+      }
       if (secondObserved) reviewerAuthHome(secondConfig(config), { excluded: [...launchRoots, spend.root] });
     };
     if (options.template) {

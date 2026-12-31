@@ -300,6 +300,8 @@ test("offline --admit binds runtime limits and ledger, publishes privately and r
       await assert.rejects(readFailoverKey(alias, []), rejected);
       await fsPromises.unlink(alias);
       await fsPromises.symlink(root, alias);
+      await assert.rejects(readFailoverKey(file, [alias]), rejected);
+      await assert.rejects(readFailoverKey(file, [path.join(alias, "secret-location", "missing")]), rejected);
       await assert.rejects(readFailoverKey(path.join(alias, "secret-location"), []), rejected);
     }
   });

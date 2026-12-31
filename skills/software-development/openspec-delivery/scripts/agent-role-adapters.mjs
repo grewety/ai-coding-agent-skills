@@ -1,3 +1,4 @@
+import { disjoint } from "./agent-configuration.mjs";
 import { validateHarnessBinding } from "./harness-result.mjs";
 import { absolute, fields, need, roleConfig } from "./role-config.mjs";
 
@@ -128,7 +129,7 @@ export function failoverSettings(host, primary) {
   const { authentication: auth, ...settings } = free;
   if (oauth) fields(auth, ["mode", "home"], [], "AgY fallback authentication");
   need(free.client === "agy" && proofLevel === "receipt-only" && (oauth ?
-    auth.mode === "native-home" && absolute(auth.home) && auth.home !== authentication?.home :
+    auth.mode === "native-home" && absolute(auth.home) && (!authentication?.home || disjoint(auth.home, authentication.home)) :
     primary.client === "agy" && primary.model === "claude-opus-5-5-medium" &&
     free.model === "gemini-4-carbon-medium" && authentication?.mode === "native-home"),
   "Unsupported pinned reviewer fallback");

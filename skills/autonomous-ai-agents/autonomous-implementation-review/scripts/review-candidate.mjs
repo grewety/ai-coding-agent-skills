@@ -470,8 +470,9 @@ async function directCommand(command, mode, options) {
   if (secondObserved) {
     if (expect.runtime) need(equal(expect.secondOpinionRuntime, secondObserved.runtime),
       "Installed second opinion runtime differs");
-    launchRoots.push(secondObserved.executable);
   }
+  const stageExecutables = [secondObserved, fallbackObserved, paidObserved].filter(Boolean).map(stage => stage.executable);
+  launchRoots.push(...stageExecutables);
   if (expect.runtime) need(equal(expect.runtime, runtime), "Installed Direct-CLI runtime differs from independent expectation");
   const runtimeReadback = { runtime,
     ...(secondObserved && { secondOpinionRuntime: secondObserved.runtime }),
@@ -492,7 +493,7 @@ async function directCommand(command, mode, options) {
       if (citation) await citationReview(request, bound, prepared, [], [], verifyDirect);
     }
     return prepareDirectExport({ request, options, expect, hostFile, configurationSha256,
-      exportDirectory, launchRoots, observed, secondObserved, excluded, repositoryRoots, runtimeReadback, policy, config, autoWorkspace, preflight });
+      exportDirectory, launchRoots, observed, secondObserved, stageExecutables, excluded, repositoryRoots, runtimeReadback, policy, config, autoWorkspace, preflight });
   }
   const { retry, prepared, localParent } = await loadEvidence();
   preflight(prepared);
@@ -501,11 +502,12 @@ async function directCommand(command, mode, options) {
   receiptContext(request, prepared);
   await checkPrior(request, expect, prepared);
   const spendContext = { transport: "direct-cli", file: admission, policy, request, expect: bound, prepared, config,
-    excluded: [...excluded, hostFile, executable, python, ...(secondObserved ? [secondObserved.executable] : [])],
+    excluded: [...excluded, hostFile, executable, python, ...stageExecutables],
     extensionFiles: operatorKey && { key: operatorKey, sha256: options["operator-key-sha256"], record: extension } };
   const checkEnvironment = (spend) => {
     if (spend.policy.budget?.mode === "tokens") checkPacketInputs(request, prepared, config, spend.tokenLimits);
     reviewerAuthHome(config, { excluded: [...launchRoots, spend.root] });
+    if (cross) reviewerAuthHome(stageConfig(config, cross), { excluded: [...launchRoots, spend.root] });
     if (secondObserved) reviewerAuthHome(secondConfig(config), { excluded: [...launchRoots, spend.root] });
   };
   if (command === "--admit") {
@@ -521,7 +523,7 @@ async function directCommand(command, mode, options) {
   need(expect.runtime && expect.statusSha256 === undefined && spend, "Missing runtime expectation or durable review reservation");
   const retainedInputs = [hostFile, exportDirectory, requestFile, expectFile, admission];
   need(evidenceRoots.includes(directory) &&
-    [...repositoryRoots, ...retainedInputs, executable, python]
+    [...repositoryRoots, ...retainedInputs, executable, python, ...stageExecutables]
       .every((root) => separate(directory, root)), "Direct-CLI output overlaps protected host or review paths");
   await protectedParent(directory);
   await newAttemptPath(directory);
@@ -535,7 +537,7 @@ async function directCommand(command, mode, options) {
     config: { ...config, tokenAccounting: spend.tokenLimits && spend.policy.budget, maxRequests: spend.tokenLimits?.[0].maxRequests },
     python, executable, exportDirectory, repositoryRoots, retry, localParent,
     excluded: [workspace, ...retainedInputs, spend.root,
-      operatorKey, extension, executable, python, secondObserved?.executable, ...localRoots].filter(Boolean) }));
+      operatorKey, extension, executable, python, ...stageExecutables, ...localRoots].filter(Boolean) }));
 }
 
 const { checkPrior, directProbe } = createReviewCommands({ loadDirectInputs, loadInputs, packetConcurrency, verifyDirect, verify, convergenceDecision, trustedJson, directReviewHost, observeDirectRuntime, performance, checkProbeSpend, protectedParent, newAttemptPath, reviewerAuthHome, withProbeSettlement, receiptContext, directPacketPrompt, runDirectPacket, directPacket, writeJson, writeClosed, sealDirectories });

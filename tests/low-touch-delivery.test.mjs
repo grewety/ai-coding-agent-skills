@@ -637,6 +637,12 @@ test("local harness admits only the legacy schema 1 and validated Direct-CLI sch
   const apiKeyFailover = { client: "claude", model: "claude-paid", maxBudgetUsd: 1, maxRunUsd: 2, maxChangeUsd: 3,
     authentication: { mode: "api-key", envFile: path.join(f.root, "absent") } };
   assert.equal(readHost("paid", { schemaVersion: 4, proofLevel: "receipt-only", reviewer, apiKeyFailover }), null);
+  if (process.platform !== "win32") {
+    const file = path.join(f.root, "paid.json");
+    chmodSync(file, 0o640);
+    assert.throws(() => verifyReviewHostHarness({ directReviewer: true, proofLevel: "receipt-only" },
+      { hostConfiguration: { file, sha256: sha256(readFileSync(file)) }, excluded: [f.repo] }), /untrusted/);
+  }
   assert.throws(() => readHost("invalid-paid", { schemaVersion: 4, reviewer, apiKeyFailover: { ...apiKeyFailover, maxRunUsd: 0 } }));
   assert.throws(() => readHost("mixed-accounting", { schemaVersion: 4, reviewer, maxBudgetUsd: 0.25 }), /Direct-CLI host configuration/);
 });

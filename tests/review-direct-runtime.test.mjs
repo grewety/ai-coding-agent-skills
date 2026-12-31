@@ -1250,6 +1250,11 @@ test("Claude OAuth keeps paired whole-file reads with conflicting ambient creden
       assert.throws(() => check(false), /adopted/);
       assert.equal(check(true).apiKeyFailover?.maxBudgetUsd, value.apiKeyFailover?.maxBudgetUsd);
     }
+    const home = fallbackReviewer.authentication.home;
+    for (const other of [home + path.sep, path.join(home, "child"), path.dirname(home)]) {
+      assert.throws(() => directReviewHost({ ...host, fallbackReviewer,
+        authentication: { mode: "native-home", home: other } }));
+    }
     for (const bad of [{ maxBudgetUsd: 0 }, { maxBudgetUsd: 0.0000001 }, { maxBudgetUsd: 11 },
       { maxRunUsd: undefined }, { maxRunUsd: 1 }, { maxChangeUsd: 26 }, { maxChangeUsd: undefined },
       { authentication: { mode: "api-key", envFile: "relative" } }, { client: "agy" }]) {
@@ -1263,15 +1268,23 @@ test("Claude OAuth keeps paired whole-file reads with conflicting ambient creden
     const session = "01234567-89ab-4cde-8012-3456789abcde";
     const conversation_id = "11234567-89ab-4cde-8012-3456789abcde";
     const cwd = path.resolve("packet"), model = "example";
-    const proof = (client, events, stderr = "") => supervisor.quotaProof({
+    const proof = (client, events, stderr = "", version) => supervisor.quotaProof({
       stdout: Buffer.from(events.map(e => JSON.stringify(e) + "\n").join("")), stderr: Buffer.from(stderr),
       code: 1, signal: null, outcome: "exit", quiescent: true
-    }, { session, runtime: { model, client } }, cwd);
+    }, { session, runtime: { model, client, version } }, cwd);
     const init = { type: "system", subtype: "init", cwd, model, session_id: session };
     const rate = { type: "rate_limit_event", session_id: session, rate_limit_info: { status: "rejected" } };
     const last = { type: "result", session_id: session, subtype: "error", is_error: true };
     const frames = [init, rate, last];
     assert.equal(proof("claude", frames).failureEvidence.reasonCode, "quota_exhausted");
+    const version = "2.1.529";
+    assert.ok(proof("claude", [{ ...init, claude_code_version: version }, rate,
+      { ...last, duration_api_ms: 401, duration_ms: 403 }], "", version));
+    for (const overageStatus of ["allowed", "allowed_warning"]) {
+      assert.equal(proof("claude", [init, { ...rate, rate_limit_info: { status: "rejected",
+        isUsingOverage: false, overageStatus } }, last]), undefined);
+    }
+    assert.equal(proof("claude", [init, rate, { ...last, result: { message: "upstream 529" } }]), undefined);
     for (const bad of [[init, last], [...frames, last], [init, rate, { ...last, subtype: "success" }],
       [init, { ...rate, rate_limit_info: { status: "rejected", isUsingOverage: true, overageStatus: "allowed" } }, last],
       [init, rate, { ...last, error: { code: 401 } }], [{ ...init, model: "other" }, rate, last]]) {
