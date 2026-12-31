@@ -444,12 +444,15 @@ function interactiveHost(host) {
 }
 
 isolated("alert failures preserve pending holds and eligible peers in tick and patrol", async t => {
+  const { root, tick, host, registry } = await migratedPilot(t);
+  host.members.push(repository(root, "first"), repository(root, "second"));
+  await tick();
+  interactiveHost(host);
+  const { localAlert } = host;
+  const context = { recordsRoot: root, project: "demo" };
   for (const mode of ["missing", "failed", "expired"]) {
-    const { root, tick, host, registry } = await migratedPilot(t);
-    host.members.push(repository(root, "first"), repository(root, "second"));
-    await tick();
-    interactiveHost(host);
-    const context = { recordsRoot: root, project: "demo" };
+    host.localAlert = { ...localAlert };
+    host.challenges.length = 0;
     const now = Date.now();
     const card = createDecisionCard({ ...context, clock: () => now - 2000 }, {
       scope: "slot", changeId: "first", gateType: "governance-stop",
@@ -469,6 +472,9 @@ isolated("alert failures preserve pending holds and eligible peers in tick and p
     assert.equal(result.slots.length, 2);
     assert.deepEqual(host.moves, ["second"]);
     assert.equal(inspectDecisionCard(context, card.cardId).status, "pending");
+    // The pilot stops before moving briefs. Reset the card and patrol observation for the next mode.
+    fs.unlinkSync(path.join(root, card.stateFile));
+    fs.unlinkSync(path.join(root, "stall-guard", "guard.json"));
   }
 });
 
