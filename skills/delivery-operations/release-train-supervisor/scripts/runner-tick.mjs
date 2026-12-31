@@ -15,7 +15,8 @@ import { sameNode, readBytes, parseRecordJson, withPrivateRecordUpdate } from ".
 import { closeWave, finishRebase, ownedLock, reconcileMember, settlement, untrusted, tickPosition, legacyEvidence } from "./runner-integration.mjs";
 import { loadGrant, loadTickGrant, observe, enrolledHost, reapHost, hostBytes, wavePolicy, selection }
   from "./wave-train-runner.mjs";
-import { containment, validCore, machine, mono, shell, python, record, save, detach, launchDir, claimLaunch, terminate } from "./runner-wrapper.mjs";
+import { containment, validCore, machine, mono, shell, python, record, save, detach, launchDir, claimLaunch,
+  terminate, prepareGuard } from "./runner-wrapper.mjs";
 
 const exists = file => fs.lstatSync(file, { throwIfNoEntry: false });
 const stamp = ms => new Date(ms).toISOString();
@@ -105,20 +106,10 @@ function turnover(error) {
 }
 
 export async function acquireTick(root, name = "tick", fault = "") {
-  inspectRoot(root);
   check(["tick", "portfolio"].includes(name));
   const guard = path.join(root, name + ".guard");
   const target = path.join(root, name + ".lock");
-  if (!exists(guard)) {
-    try { save(guard, { version: 1 }); }
-    catch (error) { if (error.code !== "EEXIST") throw error; }
-  }
-  try {
-    check(record(guard).version === 1);
-  } catch (error) {
-    if (turnover(error) || windows && error.code === "EBUSY") return null;
-    throw error;
-  }
+  if (!await prepareGuard(root, guard)) return null;
   const lockNode = () => fs.lstatSync(target, { bigint: true, throwIfNoEntry: false });
   const beforeRead = lockNode();
   let old;

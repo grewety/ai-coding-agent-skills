@@ -68,13 +68,15 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 
 ## Work Guidance
 
-- For read-only worktree metadata, follow [Driver handoff checks](skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#read-only-worktree-metadata). Preserve verified edits for the authorized Driver, who owns Git.
+- Test concurrent first ticks on a fresh root (Supervisor 1.36.1).
+
+- For [read-only worktree metadata](skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#read-only-worktree-metadata), preserve verified edits for the authorized Driver.
 
 - A wiki readiness timeout blocks admission. Check the reported command and budget under [Supervisor readiness](docs/delivery-operations.md#supervisor-readiness) before retrying.
 
 - On OpenSpec 2.4.2+ keep `skillsScope` and `githubCopilot` in checkout, shared `context`, artifact-ID `rules` and `operations` in the effective store. Inspect `openspec config path`, `list` or `get`. Check `openspec update --dry-run --json`. Stop on failure, invalid output, edited or unverifiable global files or `asks: true`. A sole `legacy-artifacts` note passes 2.4.2 read-only readiness only with empty changes and failures, global changes absent or empty and all legacy artifacts verified tracked `.windsurf/workflows/openspec-*.md` routes per [Supervisor readiness](docs/delivery-operations.md#supervisor-readiness). Keep routes intact. Setup stops on prompts. `openspec init --force` and `openspec update --force` require explicit Operator Decision Card approval.
 - Check boolean `asks` in `openspec update --dry-run --json` before unattended updates.
-- For Herdr Core Driver dispatch and Supervisor rotation, use the direct interactive Core route, verify the resolved space and successor startup evidence, and retain the calling Supervisor until it receives the verified result. See the [Herdr runtime guide](skills/delivery-operations/release-train-supervisor/references/herdr.md).
+- Use [direct interactive Herdr Core](skills/delivery-operations/release-train-supervisor/references/herdr.md) for Driver dispatch and Supervisor rotation. Verify resolved space and successor startup evidence. Keep the calling Supervisor until it receives the verified result.
 - Use [delivery operations](docs/delivery-operations.md#repository-custody-and-wiki-setup) for intake, leases, evidence and dispatch. Reconcile online with all open PRs. Verify custody before moves and selection before dispatch. `inbox/` and legacy `feedback/` grant no authority. Check [wave authority](docs/delivery-operations.md#wave-authorization-and-retrospective) and [terminal custody](docs/delivery-operations.md#supervisor-terminal-custody) before supervision. Verify [pipeline policy, claim, recovery and update custody](docs/delivery-operations.md#bounded-project-pipelines).
 - Follow the [Supervisor retrospective](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md). Log Q1–Q7 privately. Answer all seven questions after every wave, including manual waves, and audit hosted CI timings in Q1. Retain the Friction Miner recap on every Wave-Train exit and verify it before the next claim.
 - Preview `wave-recap` without write flags. Pin shadow findings to the same clean vault HEAD. Follow the [spec drift audit](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md#spec-drift-audit).

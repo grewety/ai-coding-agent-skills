@@ -6,7 +6,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { execute, processIdentity } from "./agent-adapters.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 import { inspectRoot, powerShell, id, readCheckpoint, requireEvidence as check } from "./runner-custody.mjs";
-import { readBytes, parseRecordJson, publishBytes, sameNode } from "./record-io.mjs";
+import { readBytes, parseRecordJson, publishBytes, sameNode, verifyPrivateDirectory } from "./record-io.mjs";
 import { syncDirectory } from "./wave-train-lifecycle.mjs";
 
 const script = fileURLToPath(import.meta.url);
@@ -61,6 +61,58 @@ export function save(file, value, replace = false) {
   check(bytes.length <= 1048576);
   publishBytes(file, bytes, { replace });
   syncDirectory(path.dirname(file));
+}
+
+export async function prepareGuard(root, guard) {
+  const parent = fs.lstatSync(root, { bigint: true });
+  inspectRoot(root);
+  const verifyParent = () => check(sameNode(parent, verifyPrivateDirectory(root)));
+  const leaf = () => fs.lstatSync(guard, { bigint: true, throwIfNoEntry: false });
+  const retries = 5;
+  for (let attempt = 0; ; attempt++) {
+    if (attempt) await wait(10 * attempt);
+    verifyParent();
+    let before;
+    let missingRead = false;
+    let publishing = false;
+    try {
+      before = leaf();
+      if (!before) {
+        publishing = true;
+        save(guard, { version: 1 });
+        publishing = false;
+      } else {
+        check(before.isFile());
+      }
+      const value = record(guard);
+      if (value !== null) {
+        check(value?.version === 1);
+        verifyParent();
+        return true;
+      }
+      missingRead = true;
+    } catch (error) {
+      // A losing publisher can see the winner's staging link before EEXIST.
+      // Retry the confined read, never accept the error itself as proof.
+      const collision = publishing && (error.code === "EEXIST" ||
+        error.message === "Redirected or missing directory");
+      const linked = error.message.startsWith("Expected a confined regular file");
+      const turnover = error.code === "ENOENT" || /^Record identity changed/.test(error.message) ||
+        windows && error.code === "EBUSY";
+      if (!collision && !linked && !turnover) throw error;
+      if (attempt === retries && !turnover) throw error;
+    }
+    if (attempt === retries) {
+      verifyParent();
+      const current = leaf();
+      // A stable JSON null or an outstanding hard link is invalid, not busy.
+      if (current) {
+        check(current.isFile() && current.nlink === 1n);
+        check(!missingRead || !sameNode(before, current));
+      }
+      return false;
+    }
+  }
 }
 
 export function launchDir(root, slot) {
