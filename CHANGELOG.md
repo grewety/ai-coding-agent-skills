@@ -4,6 +4,8 @@
 
 ### Features
 
+- Run advisory brief and diff reviews with `review-dispatch.mjs` in `autonomous-implementation-review` 0.42.0 (`autonomous-orchestration` 1.32.0). Sealed candidate review stays separate (#1271).
+
 - Inspect Driver handovers and Supervisor decisions offline with `handover-write.mjs --schema`, `describe` and synthetic `--template` examples in `release-train-supervisor` 1.36.0 (`delivery-operations` 1.64.0) (#1263).
 
 - Require two current approvals with `brief_review_gate: dual`, record each decision with `brief-review-record` and inspect possible duplicate Later briefs in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.46.0 (`delivery-operations` 1.63.0). Upgrade all readers before enabling dual review (#1262).

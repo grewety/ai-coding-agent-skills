@@ -65,7 +65,7 @@ claim and does not deliver the implementation request.
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
    complete delivery 1.32.0 and next 0.11.6 packages from the
    `openspec-development` 1.32.0 bundle and the separately selected
-   orchestration 0.41.1 package from `autonomous-orchestration` 1.31.1.
+   orchestration 0.42.0 package from `autonomous-orchestration` 1.32.0.
    The delivery verifier recognizes the consolidated inventory and continues to
    verify historical packages against their original pins.
    Windows shell shim discovery uses trusted native Python and a Windows Job Object.
@@ -241,7 +241,8 @@ native phase receiver and Driver checkpoint.
 | `autonomous-implementation-review/scripts/review-schemas.mjs` and `scripts/review-stream-audit.mjs` | Pure reservation, packet retry, request, prompt and export path checks, native stream audits and compatible telemetry exports. Keep both in the runtime digest. |
 | `autonomous-implementation-review/scripts/worker-handoff.mjs` and `references/worker-handoff.md#artifact-first-worker-handoff` | Portable strict request/result schemas, adapter-only local publication, complete retained-artifact admission, and compatible exports for sealed I/O and Git snapshots. |
 | `autonomous-implementation-review/scripts/terminal-adapters.mjs`, `references/terminal-adapters.md` and `references/terminal-adapters.md#profile-preparation` | Candidate qualification checks, terminal worker adapters (`hermes`, `claude-code`, `codex`, `grok-build`), role/model bindings, non-argv transport, process supervision, same-session interaction exposure, bootstrap-exception expiry, Hermes profile preparation and legacy-route retirement. |
-| `autonomous-implementation-review/scripts/review-candidate.mjs`, `scripts/review-*.mjs` in that package, and `references/worker-handoff.md#direct-cli-candidate-and-approach-review` | Direct-CLI review, ordered second opinions, optional post-review cross-critique, exact host admission, candidate and charter-v1 exports, native process settlement, private authentication, bounded compatibility probes and sealed proof replay. |
+| `autonomous-implementation-review/scripts/review-dispatch.mjs` | [Standalone advisory reviews](claude-reviewer.md#advisory-dispatch) with fresh read-only clients and external JSON. Never supplies sealed receipts. |
+| `autonomous-implementation-review/scripts/review-candidate.mjs`, its direct review helpers, and `references/worker-handoff.md#direct-cli-candidate-and-approach-review` | Direct-CLI review, ordered second opinions, optional post-review cross-critique, exact host admission, candidate and charter-v1 exports, native process settlement, private authentication, bounded compatibility probes and sealed proof replay. |
 | `autonomous-implementation-review/scripts/run-implementer.mjs`, its `implementer-*.mjs`, `implementer-supervisor.py` and `worker-runtime-policy.mjs` helpers, and `references/terminal-adapters.md#packaged-implementer-command` and `references/terminal-adapters.md#worker-runtime` | Exclusive Linux runtime, host assignment and physical slot ownership, pinned role pairs, native Codex and Antigravity preflight, durable supervision and original handover recovery. Worker runtime policy also checks review grants. |
 | `autonomous-implementation-review/scripts/worker-handoff.mjs` and `scripts/bounded-worker.py` in that package | Shared bounded process-tree supervision and stream capture. |
 | `autonomous-implementation-review/scripts/review-inputs.mjs` | Verified Git roots and bounded Git reads. Direct adapters classify native diagnostics. Worker handoff owns sealed file I/O. The direct supervisor owns snapshot caching, batch validation and task normalization. |
