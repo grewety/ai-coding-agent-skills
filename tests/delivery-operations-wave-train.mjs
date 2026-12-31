@@ -571,7 +571,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const manifestFile = "scripts/runtime-manifest.json";
     const recorded = inspectVaultBaseline(root).recorded;
     const recordedPath = "_meta/baseline/1.json";
-    assert.equal(recorded?.skill_version, "1.49.0");
+    assert.equal(recorded?.skill_version, "1.50.0");
     const recordedBytes = await read(root,recordedPath);
     await write(root,recordedPath,recordedBytes.replace(`"skill_version": "${recorded.skill_version}"`, '"skill_version": "1.7.2"'));
     assert.equal(inspectVaultBaseline(root).recorded.skill_version,"1.7.2");
@@ -581,7 +581,7 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
       "scripts/wiki-portfolio.mjs", "scripts/wiki-heartbeat.mjs", "scripts/wiki-issue-intake.mjs", "scripts/wiki-contribution-intake.mjs", "scripts/session-rotation.mjs",
       "scripts/wiki-env-probe-host.mjs", "scripts/wiki-check-hygiene.mjs", "scripts/wiki-contribution-verify.mjs",
       "scripts/wiki-brief-grooming.mjs", "scripts/wiki-review-gates.mjs", "scripts/wiki-markdown.mjs",
-      "scripts/session-rotation-adapters.mjs", "scripts/wiki-vault-lock.mjs", "scripts/wiki-bus.mjs", "scripts/wiki-fleet-status.mjs", "scripts/local-config.mjs", "scripts/wiki-context.mjs"]) {
+      "scripts/session-rotation-adapters.mjs", "scripts/wiki-vault-lock.mjs", "scripts/wiki-bus.mjs", "scripts/wiki-fleet-status.mjs", "scripts/local-config.mjs", "scripts/wiki-context.mjs", "scripts/wiki-pitfalls.mjs"]) {
       delete manifest[file];
       await rm(path.join(root, file));
     }
@@ -1117,7 +1117,10 @@ export function testWaveTrain({ loadWiki, waveFixture, recommendedIds, blockersF
     const result = recap();
     assert.equal(result.friction.receipt_retries, 2);
     assert.equal(result.friction.counts.shell_startup_race, 1);
-    assert.equal(result.provisional_hints.length, 6);
+    assert.equal(result.provisional_hints.length, 5);
+    assert.equal(result.headroom.legacy_reported, 1);
+    assert.equal(result.headroom.status, "unavailable");
+    assert.ok(!result.candidates.some(({ kind }) => kind === "headroom_near_miss"));
     const governance = result.candidates.filter(({ gate }) => gate === "human-required");
     assert.equal(governance.length, 6);
     assert.ok(governance.every(({ status }) => status === "observation"));

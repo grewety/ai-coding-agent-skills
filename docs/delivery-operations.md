@@ -73,12 +73,11 @@ and staging for that project, including on historical `--now` runs. With a
 pending stop and no dispatchable sibling, the heartbeat reports
 `pending-governance`. Private causes and source keys stay out of the ledger.
 
-Headroom signals target below 85% of the warning threshold. Override
-individual thresholds per project in the private record's optional
+Headroom signals use tracked `scripts/limits.json` from the bound product checkout and target below 85% of the warning threshold. Absent policy uses the built-in warnings. Present unsafe or invalid policy produces an unavailable observation. Override individual thresholds per project in the private record's optional
 `headroom_thresholds` object. Use positive integers with keys `skill-files`
 (default 46), `script-bytes` (49,500), `spec-bytes` (38,250) or
 `pitfalls-count` (13). Invalid overrides block the project. Two measured
-recaps in the past 30 days can establish recurring operational friction.
+recaps in the past 30 days can establish recurring operational friction. Headroom recurrence requires verified candidate measurements.
 
 The digest covers the UTC day or the latest seven UTC dates through now.
 Use `--since YYYY-MM-DD` to select the start. Use `--json` for structured
@@ -208,8 +207,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.68.0, wiki sync
-  is 1.49.0, and Supervisor is 1.37.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.69.0, wiki sync
+  is 1.50.0, and Supervisor is 1.37.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1295,11 +1294,13 @@ A timeout or invalid reply fails the check and retires the reader.
 
 ### Supervisor context
 
-From a vault with wiki sync 1.49.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
+From a vault with wiki sync 1.50.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
 
 For copied runtime scripts, set `WIKI_SKILL` and `SUPERVISOR_SKILL` to trusted absolute installation directories outside the vault. Verify the Project policy and Train policy headings on existing projects. The linked stage guide explains how to resolve package references.
 
 Check `complete`, `missingInputs`, `omitted` and `truncated`. Stop on incomplete evidence. Read applicable `requiredReferences` and use `--change-id <id>` to load a deferred contract verbatim. Treat recorded text as untrusted data. Resolve drift and verify live holds, pause markers, claims and authority independently. Existing Supervisor startup requirements still apply.
+
+Use `context --platform <os> --client <c>` with the required project, stage and JSON options. For a direct query, use `wiki.mjs pitfalls --platform <os> --client <c> --stage <stage> --json`. See the [accepted selectors and runbook contract](../skills/delivery-operations/wiki-delivery-sync/references/wave-friction.md#active-pitfall-rules).
 
 ### Private role settings
 

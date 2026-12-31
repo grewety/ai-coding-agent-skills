@@ -16,6 +16,7 @@ Supervisor and wiki are independent in `delivery-operations`. The adopter contro
 - Wiki owns private project paths and grant-derived rotation bounds. Verify directories and files before private rotation writes. Keep fleet discovery read-only and subprocess-free. Cross-check Supervisor records independently.
 - Wiki owns advisory cross-project planning and private budget and circuit ledgers. Require explicit updates, serialize writers and isolate invalid records by project.
 - Wiki owns priorities, handovers, private retrospective notes, friction audits, heartbeat signals, ROI-scored Later staging and the digest of public identities, numeric measurements and fixed status fields. Scheduling is advisory. Recap and Later writes require explicit flags.
+- Wiki owns shared pitfall selection and the unfiltered audit and pruning path. Heartbeat reads tracked product limits. Recap replays [candidate-bound evidence](wiki-delivery-sync/references/wave-friction.md#candidate-headroom-evidence).
 - Wiki probes own static AgY checks. Doctor advises and rotation enforces the emitted mode.
 - Budget offline JSON and discovery [timeouts](../../docs/delivery-operations.md#supervisor-readiness) separately. Report only the logical command and elapsed limit.
 - Wiki owns advisory rotation policy and per-project outer wave-plan budgets in `session-rotation.mjs`, Core successor proof and wiki- and space-bound stale cleanup in `session-rotation-adapters.mjs`. Launch and stale pane cleanup require separate Supervisor authority.

@@ -10,6 +10,7 @@ import {
   commitFixture, exampleId, exists, gitIn, loadWiki, markdown, privateNote, read, wiki, write,
 } from "./delivery-operations-fixture.mjs";
 import { portfolioFixture } from "./delivery-operations-wave-train.mjs";
+import candidateLimits from "../scripts/limits.json" with { type: "json" };
 
 const scheduled = (plan) => plan.recommendation.briefs.map(({ changeId }) => changeId);
 
@@ -116,7 +117,7 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   assert.doesNotThrow(() => reconcile(vault));
   assert.doesNotThrow(() => wavePlan(vault, { project: "alpha" }));
   const { inspectVaultBaseline } = await loadWiki("scaffold");
-  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.49.0");
+  assert.equal(inspectVaultBaseline(vault).recorded?.skill_version, "1.50.0");
   const args = ["--all-projects"];
   const { heartbeat } = await loadWiki("wiki-heartbeat");
   const at = "2026-01-12T12:00:00Z";
@@ -127,7 +128,9 @@ fixtureTest("heartbeat is fast, offline, pause-first and dispatches only eligibl
   const cliBudgetMs = process.platform === "win32" ? 5000 : 2000;
   assert.ok(elapsed < cliBudgetMs, `offline idle heartbeat took ${elapsed} ms`);
   assert.deepEqual(idle, { schema_version: 1, action: "noop", reason: "idle",
-    signals: [], proposed: [], halts: [], selected: [], projects: ["alpha", "beta"] });
+    signals: [], proposed: [], halts: [], selected: [], projects: ["alpha", "beta"],
+    headroom: ["alpha", "beta"].map(project => ({ project, source: "defaults",
+      defaults: { "skill-files": 46, "script-bytes": 49500, "spec-bytes": 38250, "pitfalls-count": 13 } })) });
   const providers = { online: () => { onlineCalls += 1; return []; } };
   const options = { project: "alpha", "records-root": records, now: at };
   const inProcessStart = performance.now();
@@ -279,6 +282,100 @@ fixtureTest("heartbeat accepts observation clock skew while preserving the expli
 });
 
 fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds Later writes", async (t) => {
+  await t.test("tracked candidate limits and unsafe untracked policy classify independently", async t => {
+    const { repositories, portfolio } = await portfolioFixture(t);
+    const root = repositories.alpha;
+    const run = () => portfolio("heartbeat", ["--project", "alpha"]);
+    assert.deepEqual(run().headroom[0], { project: "alpha", source: "defaults",
+      defaults: { "skill-files": 46, "script-bytes": 49500, "spec-bytes": 38250, "pitfalls-count": 13 } });
+    const policy = { ...candidateLimits, expandedPackages: ["fixture"], scriptWarnBytes: 100, scriptMaxBytes: 110,
+      defaultScriptWarnBytes: 125, defaultScriptMaxBytes: 130 };
+    await mkdir(path.join(root, "scripts"));
+    const exclude = await read(root, ".git/info/exclude");
+    await write(root, ".git/info/exclude", exclude + "\n/scripts/limits.json\n");
+    await write(root, "scripts/limits.json", JSON.stringify(policy));
+    assert.equal(run().headroom[0].source, "unavailable");
+    await write(root, ".git/info/exclude", exclude);
+    gitIn(root, "add", "scripts/limits.json");
+    const packages = path.join(root, "skills/category");
+    for (const [name, sizes] of [["fixture", [99, 100, 110, 111]], ["other", [124, 125, 130, 131]]]) {
+      await mkdir(path.join(packages, name, "scripts"), { recursive: true });
+      await write(packages, name + "/SKILL.md", "# Fixture");
+      for (const size of sizes) await write(packages, name + "/scripts/" + size + ".mjs", " ".repeat(size));
+    }
+    await write(packages, "fixture/scripts/expanded.txt", " ".repeat(110));
+    await write(packages, "other/scripts/default.txt", " ".repeat(131));
+    gitIn(root, "add", "skills");
+    commitFixture(root);
+    const result = run();
+    assert.equal(result.headroom[0].source, "repository");
+    const sizes = result.signals.filter(row => row.kind === "script-bytes")
+      .map(row => [row.roi_metric.baseline, row.headroom.severity])
+      .sort((a, b) => a[0] - b[0]);
+    assert.deepEqual(sizes, [[100, "warning"], [110, "warning"], [110, "warning"], [111, "over-limit"],
+      [125, "warning"], [130, "warning"], [131, "over-limit"]]);
+    await write(root, "scripts/limits.json", "{");
+    gitIn(root, "add", "scripts/limits.json");
+    commitFixture(root);
+    assert.equal(run().headroom[0].source, "unavailable");
+    assert.ok(!run().signals.some(row => row.kind === "script-bytes"));
+  });
+  await t.test("candidate headroom replay uses a pinned capture, excludes legacy recurrence and preserves audit counts", async t => {
+    const { records, vault, portfolio } = await portfolioFixture(t);
+    const { sha256Hex } = await loadWiki("lib");
+    const { auditWave } = await loadWiki("wiki-wave-recap");
+    const args = ["--project", "alpha"];
+    await mkdir(path.join(vault, "logs/wave-recaps/alpha"), { recursive: true });
+    const candidate = "a".repeat(40);
+    const change_id = exampleId;
+    const pin = async (source, value) => {
+      const text = JSON.stringify(value);
+      await write(records, source, text);
+      return { source, sha256: sha256Hex(text) };
+    };
+    for (const [wave_id, date] of [["legacy-first", "2026-01-10"], ["legacy-second", "2026-01-11"]]) {
+      const identity = { schema_version: 1, project: "alpha", wave_id };
+      const friction_log = await pin(wave_id + "-friction.json", {
+        ...identity, complete: true, events: ["headroom_near_miss", "headroom_near_miss"],
+      });
+      const waveRecord = wave_id + ".json";
+      const record = { ...identity, date, state: "completed", friction_log };
+      await pin(waveRecord, record);
+      const run = () => auditWave(vault, { project: "alpha", evidenceRoot: records, waveRecord });
+      const legacy = run();
+      assert.equal(legacy.headroom.status, "unavailable");
+      assert.equal(legacy.headroom.legacy_reported, 2);
+      assert.deepEqual(legacy.candidates, []);
+      await write(vault, "logs/wave-recaps/alpha/" + waveRecord, JSON.stringify(legacy));
+    }
+    assert.ok(!portfolio("heartbeat", args).signals.some(row => row.kind === "friction"));
+    const waveRecord = "legacy-second.json";
+    const record = JSON.parse(await read(records, waveRecord));
+    const identity = { schema_version: 1, project: "alpha", wave_id: record.wave_id, change_id, candidate };
+    const policy = await pin("policy.json", { ...candidateLimits, defaultScriptWarnBytes: 100 });
+    const spec = "openspec/specs/fixture/spec.md";
+    const report = await pin("candidate-report.json", { ok: true, checks: [
+      { name: "byte_caps", status: "passed" },
+      { name: "archive_projection", status: "passed", details: [{ change: change_id, spec, projectedBytes: 38250 }] },
+    ] });
+    const measurements = [
+      { kind: "script-bytes", key: "scripts/example.mjs", value: 100, unit: "bytes" },
+      { kind: "spec-bytes", key: spec, value: 38250, unit: "bytes", projected: true },
+    ];
+    const capture = { ...identity, policy_sha256: policy.sha256, report, measurements };
+    const candidate_check = await pin("capture.json", capture);
+    const observation = await pin("headroom.json", { ...identity, policy, candidate_check });
+    await pin(waveRecord, { ...record, candidate_headroom: { ...observation, change_id, candidate } });
+    const run = () => auditWave(vault, { project: "alpha", evidenceRoot: records, waveRecord });
+    const verified = run();
+    assert.equal(verified.headroom.status, "measured");
+    assert.deepEqual(verified.headroom.measurements.map(row => row.severity), ["warning", "warning"]);
+    assert.equal(verified.candidates[0].count, 2);
+    assert.equal(verified.headroom.legacy_reported, 2);
+    await pin("capture.json", { ...capture, candidate: "b".repeat(40) });
+    assert.equal(run().headroom.status, "unavailable");
+    assert.deepEqual(run().candidates, []);
+  });
   await t.test("external store headroom measures untracked store specs", async t => {
     const { primary, portfolio } = await portfolioFixture(t);
     const store = path.join(path.dirname(primary), "store");
