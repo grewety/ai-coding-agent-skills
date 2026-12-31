@@ -18,6 +18,10 @@ const privateNote = "_meta/local.md";
 const date = "2026-01-12";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+function toolHook(...handlers) {
+  return { PreToolUse: [{ matcher: "run_command", hooks: handlers }] };
+}
+
 export async function checkAgyHooks(t, inspect) {
   const HOME = await scratch(t);
   const USERPROFILE = await scratch(t);
@@ -26,7 +30,7 @@ export async function checkAgyHooks(t, inspect) {
   const script = path.join(HOME, ".orca/agent-hooks/private.sh");
   const marker = path.join(HOME, "executed");
   const command = "sh ~/.orca/agent-hooks/private.sh";
-  const config = entry => JSON.stringify({ PreToolUse: [entry] });
+  const config = entry => JSON.stringify({ gate: toolHook(entry) });
   for (const root of [HOME, USERPROFILE]) await mkdir(path.dirname(hooks(root)), { recursive: true });
   await mkdir(path.dirname(script), { recursive: true });
   const check = async (status, reason) => {
@@ -49,7 +53,12 @@ export async function checkAgyHooks(t, inspect) {
     await check("blocked", "blocking_pretooluse_hook");
     await rm(script);
   }
-  await writeFile(hooks(USERPROFILE), JSON.stringify({ SessionStart: [], PostToolUse: [], Stop: [] }));
+  const prompt = { command: 'echo {"decision":"ask"}' };
+  const unrelated = {
+    SessionStart: [prompt], PreInvocation: [prompt], PostInvocation: [prompt], Stop: [prompt],
+    PostToolUse: [{ matcher: "run_command", hooks: [prompt] }],
+  };
+  await writeFile(hooks(USERPROFILE), JSON.stringify({ unrelated }));
   await check("ready");
   for (const event of ["hooks", "pre_tool_use", "pretooluse", "Unknown"]) {
     await writeFile(hooks(USERPROFILE), JSON.stringify({ [event]: [] }));
@@ -71,10 +80,41 @@ export async function checkAgyHooks(t, inspect) {
       await check("indeterminate", "unverified_pretooluse_hook");
     }
   }
-  await rm(script);
-  await writeFile(hooks(HOME), config({ enabled: false, command: "ask" }));
+  const disabled = { enabled: false, ...toolHook(prompt) };
+  const safe = toolHook({ type: "command", command, timeout: 10 });
+  const blocking = { enabled: true, PreToolUse: [{ hooks: [{ command }, prompt] }] };
+  const named = definitions => writeFile(hooks(HOME), JSON.stringify(definitions));
+  await named({ disabled });
   await check("ready");
-  for (const invalid of ["{", "null", "[]", '{"PreToolUse":{}}', config(null), config({ enabled: 0, command }),
+  await writeFile(script, "exit 0");
+  await named({ safe });
+  await check("ready");
+  await named({ safe, disabled, blocking });
+  await check("blocked", "blocking_pretooluse_hook");
+  await named({ broken: null, blocking });
+  await check("blocked", "blocking_pretooluse_hook");
+  for (const malformed of [
+    null, [], "bad", { enabled: 0 }, { unknown: [] }, { PreToolUse: {} },
+    { PreToolUse: [null] }, { PreToolUse: [{}] }, { PreToolUse: [{ hooks: {} }] },
+    { PreToolUse: [{ matcher: false, hooks: [] }] }, { PreToolUse: [{ extra: true, hooks: [] }] },
+    { PostToolUse: [{ command }] }, { SessionStart: [{ hooks: [] }] }, { Stop: [null] },
+    { enabled: false, ...toolHook({ command: 3 }) }, toolHook({ type: "script", command }),
+    toolHook({ command, enabled: false }), toolHook({ command, extra: true }), toolHook({}),
+    ...[0, -1, "10", null].map(timeout => toolHook({ command, timeout })),
+  ]) {
+    await named({ safe, malformed });
+    await check("indeterminate", "unverified_agy_config");
+  }
+  for (const key of ["inherits", "entries", "exclude"]) {
+    await named({ [key]: safe });
+    await check("indeterminate", "unverified_agy_config");
+  }
+  await named({ PreToolUse: [{ command }] });
+  await check("indeterminate", "unverified_agy_config");
+  await writeFile(hooks(HOME), config({ command, timeout: 10 }).replace('"timeout":10', '"timeout":1e999'));
+  await check("indeterminate", "unverified_agy_config");
+  await rm(script);
+  for (const invalid of ["{", "null", "[]", config(null),
     config({ command: "sh ~/missing" }), config({ command: "sh ../outside" }), " ".repeat(65537)]) {
     await writeFile(hooks(HOME), invalid);
     assert.equal((await inspect(env)).status, "indeterminate");
@@ -307,7 +347,7 @@ function fixtureHome(root) {
   fs.mkdirSync(ambient, { recursive: true });
   fs.mkdirSync(home);
   const blocking = path.join(ambient, "hooks.json");
-  fs.writeFileSync(blocking, JSON.stringify({ PreToolUse: [{ command: 'echo {"decision":"ask"}' }] }));
+  fs.writeFileSync(blocking, JSON.stringify({ gate: toolHook({ command: 'echo {"decision":"ask"}' }) }));
   const binary = path.join(home, process.platform === "win32" ? "agy.exe" : "agy");
   fs.writeFileSync(binary, "", { mode: 0o755 });
   return { home, blocking };

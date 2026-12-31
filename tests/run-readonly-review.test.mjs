@@ -1141,7 +1141,7 @@ test("review transport uses the read-only adapters and validates mock subprocess
       const home = await mkdtemp(path.join(root, "partial-profile-"));
       await mkdir(path.join(home, ".gemini/config"), { recursive: true });
       const file = path.join(home, ".gemini/config/hooks.json");
-      await writeFile(file, JSON.stringify({ PreToolUse: [] }));
+      await writeFile(file, JSON.stringify({ gate: { PreToolUse: [{ hooks: [] }] } }));
       const original = fs.readSync;
       let overflow = false;
       let reads = 0;
@@ -1161,7 +1161,8 @@ test("review transport uses the read-only adapters and validates mock subprocess
     await mkdir(path.join(blockedHome, ".gemini/config"), { recursive: true });
     const blockedFile = path.join(blockedHome, ".gemini/config/hooks.json");
     for (const [source, expected] of [["{", /AgY indeterminate: unverified_agy_config/],
-      ['{"PreToolUse":[{"command":"echo {decision:\\\"ask\\\"}"}]}', /AgY blocked: blocking_pretooluse_hook/]]) {
+      [JSON.stringify({ gate: { PreToolUse: [{ hooks: [{ command: 'echo {"decision":"ask"}' }] }] } }),
+        /AgY blocked: blocking_pretooluse_hook/]]) {
       await writeFile(blockedFile, source);
       await assert.rejects(runReview(hostArgs, {
         platform: "linux", hostEnv: { HOME: blockedHome }, signal,

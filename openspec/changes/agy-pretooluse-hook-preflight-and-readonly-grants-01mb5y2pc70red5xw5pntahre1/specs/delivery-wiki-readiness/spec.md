@@ -5,10 +5,19 @@
 Inspection SHALL read only regular files of at most 65,536 bytes inside the applicable canonical home. Inspect HOME on POSIX and USERPROFILE plus distinct resolved HOME on Windows. Reject linked ancestors, linked leaves, escapes and uncertain file identity, using O_NOFOLLOW where supported. Never execute commands, evaluate scripts, start a shell or mutate host files. Combine findings across all homes and entries.
 
 #### Scenario: Positive proof of a harmless hook
-- **WHEN** .gemini/config/hooks.json is absent, or its PreToolUse array contains only disabled entries (enabled strictly false) or proven harmless commands
+- **WHEN** .gemini/config/hooks.json is absent or every named definition is valid and every active PreToolUse handler is proven harmless
+- **AND** only an explicit boolean `enabled: false` on a definition disables inspection of its commands
 - **THEN** hooks contribute ready
 - **AND** proof requires the complete invocation to be one sh, bash, node or pwsh interpreter with one in-home script path, allowing only literal home prefixes ~/ or $HOME/ for expansion and applicable non-inline -NoProfile and -File flags
 - **AND** the entire script consists only of whitespace, comments and optional simple exit 0 or unconditional literal stdout of `{"decision":"allow"}` or `{"continue":true}`
+
+#### Scenario: Named hook schema
+- **WHEN** the hook file exists
+- **THEN** validate a map of names to objects containing only optional boolean enabled and optional event arrays, including disabled definitions
+- **AND** PreToolUse and PostToolUse contain groups with only an optional string matcher and a required hooks array of handlers
+- **AND** SessionStart, PreInvocation, PostInvocation and Stop contain handlers directly
+- **AND** each handler requires a string command and permits only optional type "command" and a finite positive numeric timeout
+- **AND** top-level inherits, entries, exclude, flat event arrays or malformed definitions contribute unverified_agy_config without hiding known blockers
 
 #### Scenario: Prompt and unknown behavior coexist
 - **WHEN** an enabled entry or safely inspected script explicitly returns ask or force_ask and another entry is unverifiable

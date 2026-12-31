@@ -194,17 +194,54 @@ function harmlessScript(source, interpreter) {
   return true;
 }
 
-function inspectAgyHook(entry, home, runtimeHome, context, findings) {
-  agyRequire(entry && typeof entry === "object" && !Array.isArray(entry) &&
-    (entry.enabled === undefined || typeof entry.enabled === "boolean"));
-  if (entry.enabled === false) return;
-  const command = entry.command;
-  agyRequire(typeof command === "string");
+function agyObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function agyHandler(value) {
+  return agyObject(value) && Object.keys(value).every(key => ["type", "command", "timeout"].includes(key)) &&
+    typeof value.command === "string" && (value.type === undefined || value.type === "command") &&
+    (value.timeout === undefined || (Number.isFinite(value.timeout) && value.timeout > 0));
+}
+
+function agyToolGroup(value) {
+  return agyObject(value) && Object.keys(value).every(key => key === "matcher" || key === "hooks") &&
+    (value.matcher === undefined || typeof value.matcher === "string") && Array.isArray(value.hooks);
+}
+
+// Validate all events, including disabled hooks. Keep scanning siblings for known blockers.
+function* agyPreToolHandlers(hooks, findings) {
+  const invalid = () => findings.add("unverified_agy_config");
+  for (const [name, definition] of Object.entries(hooks)) {
+    if (["inherits", "entries", "exclude"].includes(name) || !agyObject(definition) ||
+      (definition.enabled !== undefined && typeof definition.enabled !== "boolean")) {
+      invalid();
+      continue;
+    }
+    for (const [event, entries] of Object.entries(definition)) {
+      if (event === "enabled") continue;
+      if (!agyEvents.has(event) || !Array.isArray(entries)) {
+        invalid();
+        continue;
+      }
+      const grouped = event === "PreToolUse" || event === "PostToolUse";
+      for (const entry of entries) {
+        if (grouped && !agyToolGroup(entry)) {
+          invalid();
+          continue;
+        }
+        for (const handler of grouped ? entry.hooks : [entry]) {
+          if (!agyHandler(handler)) invalid();
+          else if (event === "PreToolUse" && definition.enabled !== false) yield handler;
+        }
+      }
+    }
+  }
+}
+
+function inspectAgyHook({ command }, home, runtimeHome, context, findings) {
   const prompt = /["']?decision(?:\\*["'])?\s*:\s*\\*["'](?:ask|force_ask)\\*["']/;
   if (prompt.test(command)) return findings.add("blocking_pretooluse_hook");
-  agyRequire(Object.keys(entry).every(key => ["enabled", "command", "matcher", "type"].includes(key)) &&
-    (entry.type === undefined || entry.type === "command") &&
-    (entry.matcher === undefined || typeof entry.matcher === "string"));
   const match = /^(sh|bash|node|pwsh)([ \t]+-NoProfile)?([ \t]+-File)?[ \t]+(\S+)$/.exec(command);
   agyRequire(match && (match[1] === "pwsh" || !(match[2] || match[3])));
   const operand = match[4];
@@ -235,12 +272,7 @@ function inspectAgyHomes({ profile, runtime }, context) {
       if (seen.has(home)) continue;
       seen.add(home);
       const hooks = agyDocument(home, "config/hooks.json", context);
-      if (Object.entries(hooks).some(([event, entries]) => !agyEvents.has(event) || !Array.isArray(entries))) {
-        findings.add("unverified_agy_config");
-      }
-      if (hooks.PreToolUse === undefined) continue;
-      agyRequire(Array.isArray(hooks.PreToolUse));
-      for (const entry of hooks.PreToolUse) {
+      for (const entry of agyPreToolHandlers(hooks, findings)) {
         try {
           inspectAgyHook(entry, home, runtimeHome, context, findings);
         } catch {

@@ -582,6 +582,11 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     await writeFile(hooks, "{");
     assert.equal(observe().interactiveStatus, "blocked");
     assert.equal(observe().zeroTouchStatus, "indeterminate");
+    const gate = { PreToolUse: [{ hooks: [{ command: 'echo {"decision":"force_ask"}' }] }] };
+    await set(hooks, { gate });
+    assert.throws(() => launch(true), /blocking_pretooluse_hook/);
+    await set(hooks, { gate: { enabled: false, ...gate } });
+    assert.ok(launch(true).zeroTouch);
     await set(hooks, {});
     for (const file of [settings, config]) {
       for (const invalid of ["{", "[]", '{"toolPermission":null}', '{"permissions":{"ask":1}}',

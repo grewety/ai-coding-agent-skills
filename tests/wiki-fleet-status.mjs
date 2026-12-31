@@ -403,7 +403,7 @@ export async function testFleet(t) {
   const hooks = join(home, ".gemini/config/hooks.json");
   for (const [command, code] of [['echo {"decision":"force_ask"}', "blocking_pretooluse_hook"],
     ["sh ~/unknown-private-script", "unverified_pretooluse_hook"]]) {
-    put(hooks, { PreToolUse: [{ command }] });
+    put(hooks, { gate: { PreToolUse: [{ hooks: [{ command }] }] } });
     for (const zeroTouch of [false, true]) {
       const launch = { ...options, env: agyEnv, midWave: true, dryRun: false, zeroTouch, agent: "agy" };
       assert.throws(() => rotation.buildAgentLaunchCommand({ ...launch, wikiRoot: home, pointer: "Resume" }), new RegExp(code));
