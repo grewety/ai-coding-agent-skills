@@ -205,7 +205,7 @@ Sharded, targeted and full macOS CI runs SHALL emit one final JSON summary sorte
 
 ### Requirement: Duration-weighted test-file partitioning with hotspot separation
 
-The CLI SHALL first assign whole files to the lightest eligible shard and infer missing weights from fixtures. Windows and macOS SHALL enforce named separations. Shards SHALL be deterministic, disjoint and nonempty. The CLI SHALL reject invalid selections pre-run and list files or JSON without running tests. Regression tests SHALL check named placements independently of the scheduler. Paired layouts mean eight Windows shards and four-shard macOS replay.
+The CLI SHALL place whole files on the lightest eligible shard using fixture estimates for unknowns. Shards SHALL be deterministic, disjoint, nonempty and respect named separations. Reject invalid selections before execution. List files or JSON without testing. Test named placements independently. Paired layouts mean eight Windows and four macOS replay shards.
 
 #### Scenario: Inspect weighted shards
 
@@ -266,15 +266,15 @@ The CLI SHALL first assign whole files to the lightest eligible shard and infer 
 
 #### Scenario: Separate former native tail cohorts
 
-- **WHEN** checking either paired layout
-- **THEN** Windows splits Briefs, Receipts and Delivery Operations across distinct shards
+- **WHEN** testing paired layouts
+- **THEN** Windows separates Briefs, Receipts and Delivery Operations
 - **AND** Windows separates Briefs from Review Runtime and Supervisor from Delivery Runtime and Low-Touch Delivery
 - **AND** macOS separates Review Runtime from low-touch delivery
 - **AND** macOS separates incremental review from protected finish
 
 #### Scenario: Separate Wave 25 tail cohorts
 
-- **WHEN** checking either paired layout
+- **WHEN** testing paired layouts
 - **THEN** Windows separates Briefs from Task-Guided and gate capture
 - **AND** macOS separates incremental review from low-touch delivery and Briefs
 
@@ -285,19 +285,19 @@ The CLI SHALL first assign whole files to the lightest eligible shard and infer 
 
 #### Scenario: Separate the Wave 34 review cohorts
 
-- **WHEN** checking either paired layout
+- **WHEN** testing paired layouts
 - **THEN** Windows separates incremental review from OpenSpec integration
 - **AND** macOS separates incremental review from delivery runtime
 
 #### Scenario: Separate the Wave 35 review hotspots
 
-- **WHEN** checking either paired layout
+- **WHEN** testing paired layouts
 - **THEN** Windows separates incremental review from Receipts
 - **AND** macOS separates Goal-First from Review Runtime
 
 #### Scenario: Separate the Wave 36 native hotspots
 
-- **WHEN** checking either paired layout
+- **WHEN** testing paired layouts
 - **THEN** Windows separates OpenSpec integration from Receipts
 - **AND** macOS separates Task-Guided from delivery runtime
 
@@ -308,7 +308,7 @@ The CLI SHALL first assign whole files to the lightest eligible shard and infer 
 
 #### Scenario: Separate the Wave 39 native tails
 
-- **WHEN** checking either paired layout
+- **WHEN** testing paired layouts
 - **THEN** Windows separates Low-Touch Delivery from Briefs, Operator Workflow, both lineage suites, read-only review, Protected Finish and OpenSpec integration
 - **AND** macOS separates read-only review from incremental review, Low-Touch Delivery, Receipts and Task-Guided
 
@@ -319,21 +319,21 @@ The CLI SHALL first assign whole files to the lightest eligible shard and infer 
 
 #### Scenario: Separate the Wave 41 native tails
 
-- **WHEN** checking either paired layout
-- **THEN** Windows assigns distinct shards to Briefs, incremental review, candidate review and documentation
-- **AND** Windows assigns distinct shards to read-only review, Supervisor and Receipts
-- **AND** macOS assigns distinct shards to Low-Touch Delivery, Receipts and Goal-First
+- **WHEN** testing paired layouts
+- **THEN** Windows separates Briefs, incremental review, candidate review and documentation
+- **AND** Windows separates read-only review, Supervisor and Receipts
+- **AND** macOS separates Low-Touch Delivery, Receipts and Goal-First
 
 #### Scenario: Separate the Wave 42 native tails
 
-- **WHEN** checking either paired layout
-- **THEN** Windows assigns distinct shards to Protected Finish, Supervisor and incremental review
+- **WHEN** testing paired layouts
+- **THEN** Windows separates Protected Finish, Supervisor and incremental review
 - **AND** Windows separates low-touch delivery from delivery runtime
 - **AND** macOS separates operator workflow from Receipts
 
 #### Scenario: Separate the Wave 43 native tails
 
-- **WHEN** checking either paired layout
+- **WHEN** testing paired layouts
 - **THEN** Windows separates read-only review from Goal-First and gives integration, Supervisor and the remaining delivery-operations suite distinct shards
 - **AND** Windows separates delivery runtime from the remaining delivery-operations suite and Task-Guided from documentation
 - **AND** macOS separates read-only review from Operator Workflow and protected finish from low-touch delivery and Task-Guided
@@ -500,7 +500,7 @@ The runner SHALL schedule all 23 top-level read-only review cases by measured du
 
 ### Requirement: Deterministic native verification matrix
 
-Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs SHALL use the existing platform fixture scheduler and build the distribution. Native `verify` SHALL require every selected job to pass.
+Each native matrix SHALL run each discovered `tests/*.test.mjs` once per OS using the platform fixture scheduler. Every job SHALL build the distribution and pass for `verify` to succeed.
 
 #### Scenario: Complete native matrix
 
@@ -534,16 +534,14 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 
 #### Scenario: Calibrate Blacksmith shard estimates
 
-- **WHEN** splitting two macOS or twelve Windows Blacksmith jobs
-- **THEN** round same-OS Blacksmith median file spans up to 100 ms multiples for macOS and Windows
-- **AND** for `win32/12` and `darwin/2` use same-OS file spans from post-#1252 run `52834254255`, refreshed from the live Blacksmith run on this PR before final review
-- **AND** for a missing or null active span use the rounded same-OS Blacksmith median, then the fixture estimator if unavailable
-- **AND** retain `52749950330` only as historical baseline evidence
-- **AND** keep `win32/6`, `win32/8` and `darwin/4` unchanged
-- **AND** retain `52506583519` as the Windows historical replay baseline and source of Supervisor worker peaks, keeping runs `52442292922`, `52399320030` and pipeline policy measurements from `52464123191` as historical calibration evidence
-- **AND** retain runs `52266799586` and `52274185213` as historical whole-shard observations, distinguished from file estimates
-- **AND** for calibrated suites, `estimateShardFileDuration(name, "win32", 12)` and `estimateShardFileDuration(name, "darwin", 2)` continue to return rounded same-OS Blacksmith medians independently of placement
-- **AND** keep Wave 57–59 hosted smoothing for four-shard macOS replay and eight-shard Windows
+- **WHEN** placing Blacksmith win32/12 or darwin/2
+- **THEN** use all 95 measured spans per OS from run `52972684484`, attempt 1
+- **AND** fall back from absent or null spans to same-OS Blacksmith medians rounded up to 100 ms, then fixture estimates
+- **AND** for calibrated files on both layouts, `estimateShardFileDuration` returns those rounded medians independently of placement
+- **AND** preserve historical inventories, spans and replay digests for `52749950330` and `52834254255`
+- **AND** retain Windows baseline and Supervisor worker peaks from `52506583519`, calibration from `52442292922`, `52399320030` and pipeline policy measurements from `52464123191`
+- **AND** keep `52266799586` and `52274185213` as whole-shard evidence only
+- **AND** preserve win32/6 and hosted Wave 57–59 smoothing on win32/8 and darwin/4
 
 #### Scenario: Current shard calibration coverage
 
@@ -587,7 +585,7 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 
 #### Scenario: Credit the hosted performance target
 
-- **WHEN** assessing hosted baselines below, hosted job targets (225/195 s, formerly 270/225 s) or the five-minute matrix target
+- **WHEN** assessing hosted baselines, 225/195 s job targets or the five-minute matrix target
 - **THEN** credit only with comparable hosted wall times for all required jobs and all eleven historical jobs below five minutes
 - **AND** Windows/macOS ranges for Waves 47 and 48 are 2m19s–4m42s/3m03s–3m43s and 2m09s–5m09s/2m08s–3m43s
 - **AND** Windows/macOS ranges in seconds for Waves 53–55 are 171–241/104–245, 148–253/140–205 and 175–324/197–255
@@ -597,20 +595,20 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 
 #### Scenario: Replay the three Windows timing inputs
 
-- **WHEN** replaying eight Windows shards with hosted spans from `48479797995`, `48490642657`, and `48494840076`
+- **WHEN** replaying eight Windows shards with the Wave 57–59 hosted inputs above
 - **THEN** cap two-lane peak/shard sum respectively at 195/350, 200/330 and 180/330 s
 
 #### Scenario: Replay the three macOS timing inputs
 
-- **WHEN** replaying four macOS shards with hosted spans from `48479797995`, `48490642657`, and `48494840076`
+- **WHEN** replaying four macOS shards with the Wave 57–59 hosted inputs above
 - **THEN** cap two-lane peak/shard sum respectively at 145/280, 160/315 and 150/290 s
 
 #### Scenario: Place measured Windows shards
 
 - **WHEN** splitting twelve Windows Blacksmith jobs
-- **THEN** for reserved slots, Briefs and companions use the active span, then the rounded same-OS median, and the fixture estimator only if both are unavailable
+- **THEN** for anchors and companions use active spans, then rounded same-OS medians, and fixture estimates only if both are unavailable
 - **AND** on the `52506583519` replay cap maximum load at 511,239 ms, companions of anchors ≥ 488,000 ms at 2,500 ms and all remaining sums below 485,000 ms with max/min ≤ 1.35
-- **AND** rebalance eligible companions without weakening separations or historical replay ceilings
+- **AND** fix replay anchors. Separate live Supervisor suites and spread Briefs, integration, Goal-First and Low-Touch
 
 ### Requirement: Blacksmith Windows replay seed validation
 
@@ -703,16 +701,30 @@ The scheduler SHALL account for imported fixture work in its owning suite when b
 
 ### Requirement: Predict long native suites
 
-The scheduler SHALL discover docs-site, openspec-policy-context, wave-train-watchdog, wave-train-runner-derivation and wave-train-runner-tick as independent test sources alongside documentation.
+The scheduler SHALL independently discover documentation, docs-site, openspec-policy-context, wave-train-watchdog, wave-train-runner-derivation and the base, custody, closeout, recovery, guards and settlement suites of wave-train-runner-tick.
 
 #### Scenario: Linux batches small suites
 
 - **WHEN** scheduling the complete inventory
 - **THEN** each promoted suite runs outside shared batches and documentation runs without importing them
 
+#### Scenario: Split tick work
+
+- **WHEN** scheduling the six tick suites on Windows twelve ways
+- **THEN** assign distinct shards, exclude the helper and keep companions below 45 s each and below 15 s combined for settlement
+- **AND** separate Protected Finish, Candidate Review and Goal-First
+- **AND** separate Task-Guided, Protected Finish and Portfolio
+- **AND** preserve every case, assertion, bounded child isolation and positive recursive removal retries
+
+#### Scenario: Measure Linux separately
+
+- **WHEN** calibrating tick files on Linux
+- **THEN** collect TEST_SHARD_TIMINGS_MS via isolated targeted runs and keep small-suite batching in ordinary Linux CI
+- **AND** require all 15 live Blacksmith PR jobs green within 270 seconds each to accept the split
+
 #### Scenario: Check Blacksmith Windows and macOS partitions
 
-- **WHEN** replaying calibrated files on deterministic shards
-- **THEN** candidate checks score single workers by measured file span and parallel suites by maximum modeled worker duration
+- **WHEN** replaying the active placement calibration on deterministic shards
+- **THEN** score single workers by file span and parallel suites by peak worker estimate bounded by the measured same-OS file span
 - **AND** warn above 200000 ms and escalate the warning above 240000 ms without failing on duration
 - **AND** missing or stale calibration fails validation

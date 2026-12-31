@@ -235,6 +235,12 @@ Delivery SHALL derive phase policy only from the verified integrated parent. Mat
 - **WHEN** an operator requests help for `delivery-cli.mjs policy-context --change <id> --phase <planning|execution|finish> [--json]` or supplies a missing change or invalid phase
 - **THEN** help shows the supported forms without requiring records and invalid invocations exit unsuccessfully without side effects
 
+#### Scenario: Fixture isolation prevents detached git maintenance races
+
+- **WHEN** a disposable `policy-context` test fixture successfully completes `git init`
+- **THEN** it immediately calls `configureFixtureGit(repo)` before any commit to set and verify local `maintenance.auto=false` and `gc.auto=0` without modifying enclosing checkouts
+- **AND** full `snapshot(root)` equality before and after each query detects changes to working-tree files, the index, `HEAD`, refs and delivery configuration or records
+
 ### Requirement: Report only supported remaining allowances
 
 Delivery SHALL account for applicable tighter bounds, verified consumption and outstanding reservations in supplied or discovered active records for the selected change. It SHALL distinguish unavailable values from zero and SHALL never infer fresh capacity from absent, conflicting or invalid evidence.
