@@ -431,6 +431,40 @@ const macosComparison = {
   ],
 };
 
+test("fully measured tick layouts seed rounded weights without provisionalMs", () => {
+  // Change only the child's JSON module before the scheduler reads it at import.
+  const output = runFixtureCode(`
+    import weights from "${testUrl("../scripts/shard-weights.json")}" with { type: "json" };
+    const ticks = ${JSON.stringify(ticks)};
+    for (const layout of ["win32/12", "darwin/2"]) {
+      const row = weights.calibration.blacksmithActive[layout];
+      delete row.provisionalMs;
+      for (const [i, file] of ticks.entries()) row.spansMs[file] = 1001 + i * 100;
+    }
+    const { estimateShardFileDuration } = await import("${testUrl("../scripts/test-shard.mjs")}");
+    console.log(JSON.stringify([["win32", 12], ["darwin", 2]].map(([platform, total]) =>
+      ticks.map(file => estimateShardFileDuration(file, platform, total)))));
+  `);
+  deepEqual(JSON.parse(output), [[1100, 1200, 1300, 1400], [1100, 1200, 1300, 1400]]);
+});
+
+test("tick child mode rejects missing and empty names without registering parent tests", () => {
+  const code = `
+    import { tickCases } from "${testUrl("./wave-train-runner-tick-helpers.mjs")}";
+    const suite = tickCases(() => { throw Error("unexpected test registration"); }, import.meta.url);
+    suite.test("parent", () => {});
+    suite.isolated("known", () => {});
+    suite.runIsolated();
+  `;
+  for (const args of [[], [""]]) {
+    const result = runNode([
+      "--input-type=module", "--eval", code, "--", fileURLToPath(testUrl(ticks[0])), "--tick-case", ...args,
+    ]);
+    equal(result.status, 1, result.stderr);
+    match(result.stderr, /Missing or unknown tick case/);
+  }
+});
+
 test("active placement uses the complete PR #1279 snapshot without historical fallback", () => {
   equal(inventory.length, 93);
   equal(recordedInventory.length, 89);

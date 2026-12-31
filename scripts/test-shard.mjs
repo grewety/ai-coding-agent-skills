@@ -176,7 +176,7 @@ const current = activeCalibration(shardWeights.calibration);
 // Keep the older median tables on their original replay scale. Seed the
 // live Blacksmith estimates from the split spans, rounded up to 100 ms.
 for (const layout of ["win32/12", "darwin/2"]) {
-  const { spansMs, provisionalMs } = current[layout];
+  const { spansMs, provisionalMs = {} } = current[layout];
   for (const name of tickSuites) {
     const ms = provisionalMs[name] ?? spansMs[name];
     if (ms > 0) blacksmithFileDurations.get(layout).set(name, Math.ceil(ms / 100) * 100);

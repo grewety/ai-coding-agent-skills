@@ -18,7 +18,8 @@ import { emptyRecap } from "./delivery-operations-fixture.mjs";
 // A separate process per case isolates spawnSync mocks and host globals, and
 // lets synchronous Git and Windows ACL probes run on different CPUs.
 export function tickCases(nodeTest, suiteUrl) {
-  const childCase = process.argv[2] === "--tick-case" && process.argv[3];
+  const isChild = process.argv[2] === "--tick-case";
+  const childCase = isChild ? process.argv[3] : null;
   const isolatedCases = new Map();
   function isolated(name, run) {
     assert.ok(!isolatedCases.has(name), name);
@@ -26,12 +27,12 @@ export function tickCases(nodeTest, suiteUrl) {
   }
 
   function test(...args) {
-    if (!childCase) return nodeTest(...args);
+    if (!isChild) return nodeTest(...args);
   }
 
   function runIsolated() {
-    if (childCase) {
-      assert.ok(isolatedCases.has(childCase), childCase);
+    if (isChild) {
+      assert.ok(childCase && isolatedCases.has(childCase), "Missing or unknown tick case " + JSON.stringify(childCase));
       nodeTest(childCase, isolatedCases.get(childCase));
     } else {
       nodeTest("isolated wave-train ticks", { concurrency: Math.min(4, os.availableParallelism()) }, async t => {
