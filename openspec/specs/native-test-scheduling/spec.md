@@ -536,7 +536,9 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 
 - **WHEN** splitting two macOS or twelve Windows Blacksmith jobs
 - **THEN** round same-OS Blacksmith median file spans up to 100 ms multiples for macOS and Windows
-- **AND** for `win32/12` and `darwin/2` placement use the measured `52749950330` file span first, then the rounded same-OS Blacksmith median if the span is missing or null, then the fixture estimator if the median is unavailable
+- **AND** for `win32/12` and `darwin/2` use same-OS file spans from post-#1252 run `52834254255`, refreshed from the live Blacksmith run on this PR before final review
+- **AND** for a missing or null active span use the rounded same-OS Blacksmith median, then the fixture estimator if unavailable
+- **AND** retain `52749950330` only as historical baseline evidence
 - **AND** keep `win32/6`, `win32/8` and `darwin/4` unchanged
 - **AND** retain `52506583519` as the Windows historical replay baseline and source of Supervisor worker peaks, keeping runs `52442292922`, `52399320030` and pipeline policy measurements from `52464123191` as historical calibration evidence
 - **AND** retain runs `52266799586` and `52274185213` as historical whole-shard observations, distinguished from file estimates
@@ -606,7 +608,7 @@ Each native matrix SHALL run all discovered `tests/*.test.mjs` once per OS. Jobs
 #### Scenario: Place measured Windows shards
 
 - **WHEN** splitting twelve Windows Blacksmith jobs
-- **THEN** for reserved slots, Briefs and companions use the explicit estimate precedence of the measured `52749950330` span first, the rounded same-OS Blacksmith median for a missing or null span, and the fixture estimator only when both are unavailable
+- **THEN** for reserved slots, Briefs and companions use the active span, then the rounded same-OS median, and the fixture estimator only if both are unavailable
 - **AND** on the `52506583519` replay cap maximum load at 511,239 ms, companions of anchors ≥ 488,000 ms at 2,500 ms and all remaining sums below 485,000 ms with max/min ≤ 1.35
 - **AND** rebalance eligible companions without weakening separations or historical replay ceilings
 
@@ -698,3 +700,19 @@ The scheduler SHALL account for imported fixture work in its owning suite when b
 - **WHEN** supplying the same inventory in forward and reverse order for each target layout on any supported host
 - **THEN** ordered shard contents match for that layout and every suite occurs once
 - **AND** estimates remain independent of live timings, host speed and local paths
+
+### Requirement: Predict long native suites
+
+The scheduler SHALL discover docs-site, openspec-policy-context, wave-train-watchdog, wave-train-runner-derivation and wave-train-runner-tick as independent test sources alongside documentation.
+
+#### Scenario: Linux batches small suites
+
+- **WHEN** scheduling the complete inventory
+- **THEN** each promoted suite runs outside shared batches and documentation runs without importing them
+
+#### Scenario: Check Blacksmith Windows and macOS partitions
+
+- **WHEN** replaying calibrated files on deterministic shards
+- **THEN** candidate checks score single workers by measured file span and parallel suites by maximum modeled worker duration
+- **AND** warn above 200000 ms and escalate the warning above 240000 ms without failing on duration
+- **AND** missing or stale calibration fails validation
