@@ -146,6 +146,36 @@ export async function testFleet(t) {
   fs.renameSync(notes, join(root, "saved-notes"));
   fs.renameSync(state, join(root, "saved-state"));
   assert.deepEqual(check(), clean);
+  const defaultParent = join(process.env.XDG_STATE_HOME, "openspec-delivery");
+  const defaultRoot = join(defaultParent, "alpha");
+  const missing = (provenance, severity = "error") => {
+    const result = check();
+    const item = result.wikis[0].projects[0];
+    assert.deepEqual([item.train, item.budget, item.inbox.pending_notes], [null, null, null]);
+    const diagnostic = result.diagnostics.find(d => d.field === "records_root");
+    assert.equal(diagnostic.provenance, provenance);
+    assert.equal(diagnostic.severity, severity);
+    assert.doesNotMatch(JSON.stringify(result), /isolated|_meta/);
+  };
+  put(local, note([]));
+  missing("default");
+  mkdir(defaultParent);
+  missing("default-uninitialized", "advisory");
+  put(join(briefs, "now/active.md"));
+  missing("default");
+  fs.unlinkSync(join(briefs, "now/active.md"));
+  fs.rmdirSync(join(briefs, "now"));
+  fs.rmdirSync(briefs);
+  missing("default");
+  mkdir(briefs);
+  mkdir(defaultRoot);
+  assert.deepEqual(check(), clean);
+  fs.rmdirSync(defaultRoot);
+  for (const [key, source] of [["records_root", "explicit"], ["records_root_" + process.platform, "platform"]]) {
+    put(local, note([{ project_key: "alpha", project_path: "projects/alpha", repository: "team/alpha", [key]: defaultRoot }]));
+    missing(source);
+  }
+  put(local, note([binding]));
   // Keep the real filesystem identity while simulating Windows canonical casing.
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   const native = fs.realpathSync.native;
@@ -211,7 +241,16 @@ export async function testFleet(t) {
       const mode = fs.statSync(file).mode & 0o777;
       for (const unsafe of [0, mode | 0o040]) {
         fs.chmodSync(file, unsafe);
-        try { unavailable(field); } finally { fs.chmodSync(file, mode); }
+        try {
+          unavailable(field);
+          if (unsafe) {
+            const [issue] = check().diagnostics;
+            assert.equal(issue.reason, "Unsafe record permissions");
+            assert.equal(issue.record, path.relative(directory, file).split(path.sep).join("/") || ".");
+            assert.equal(issue.severity, "error");
+            assert.match(issue.remediation, /ownership.*0700.*0600/);
+          }
+        } finally { fs.chmodSync(file, mode); }
       }
       const lstat = fs.lstatSync;
       const wrongOwner = t.mock.method(fs, "lstatSync", (target, options) => {
@@ -273,11 +312,23 @@ export async function testFleet(t) {
   const wave = join(directory, "waves/wave-1");
   const handover = join(wave, "handover.md");
   put(handover, "private-canary");
+  if (process.platform !== "win32") {
+    fs.chmodSync(handover, 0o644);
+    assert.equal(check().diagnostics[0].record, "waves/wave-1/handover.md");
+    fs.chmodSync(handover, 0o600);
+    const hostile = join(notes, "private-canary\\..\n.md");
+    put(hostile);
+    fs.chmodSync(hostile, 0o644);
+    const result = check();
+    assert.equal(result.diagnostics[0].record, "[redacted]");
+    assert.doesNotMatch(JSON.stringify(result), /private-canary/);
+    fs.unlinkSync(hostile);
+  }
   const reason = "handover-without-grant";
   const checkHandover = () => {
     const result = check();
     assert.deepEqual(result.wikis[0].projects[0].train, { ...idle, state: "unverified", reason });
-    assert.deepEqual(result.diagnostics, [{ vault, project: "alpha", field: "train", reason }]);
+    assert.deepEqual(result.diagnostics, [{ vault, project: "alpha", field: "train", reason, severity: "advisory" }]);
     assert.doesNotMatch(JSON.stringify(result), /private-canary/);
   };
   checkHandover();
@@ -287,17 +338,23 @@ export async function testFleet(t) {
   put(pause);
   for (const conflict of ["waves/wave-2/state.json", "train-wave-1.claim.json", "train-wave-1.settled.json",
     "wave-train-extensions.json", "wave-train-extensions.json.update", "wave-train-extension-receipt-1.json",
-    "runner.lock", "grant.json"]) {
+    "runner.lock", "grant.json", exampleId + "/runner-slot.json", "waves/train-wave-1.json"]) {
     const target = join(directory, conflict);
     put(target, "{");
     const result = check();
     assert.deepEqual(result.wikis[0].projects[0].train,
       { ...idle, state: "unverified", reason: "invalid-evidence", paused: true });
-    assert.ok(result.diagnostics.some(item => item.field === "train"));
+    assert.ok(result.diagnostics.some(item => item.field === "train" && item.severity === "error"));
     fs.unlinkSync(target);
   }
   fs.unlinkSync(pause);
   fs.unlinkSync(handover);
+  for (const conflict of [exampleId + "/runner-slot.json", "waves/train-wave-1.json"]) {
+    const target = join(directory, conflict);
+    put(target);
+    assert.deepEqual(readOnly(t, train), { ...idle, state: "unverified", reason: "invalid-evidence" });
+    fs.unlinkSync(target);
+  }
   fs.rmSync(wave, { recursive: true, maxRetries: 6, retryDelay: 50 });
   assert.deepEqual(train(), idle);
   for (const lane in lanes) mkdir(join(vault, "projects/wiki/briefs", lane));
@@ -425,25 +482,53 @@ export async function testFleet(t) {
       }
     }
   }
+  const rejected = () => executeRotation({ ...options, env: {}, midWave: true, dryRun: false }, (command, argv) => {
+    assert.equal(command, process.execPath, "unsafe output must block launch");
+    return { status: 0, stdout: argv.includes("--pointer") ? "Resume" : JSON.stringify(payload) };
+  });
+  const promptFile = join(wave, "rotation-prompt.md");
+  fs.symlinkSync(vault, promptFile, "junction");
+  assert.throws(rejected, /Symbolic link|junction/);
+  fs.unlinkSync(promptFile);
+  if (process.platform !== "win32") {
+    const waves = path.dirname(wave);
+    fs.chmodSync(waves, 0o755);
+    assert.throws(rejected, /owner-private directory/);
+    fs.chmodSync(waves, 0o700);
+    put(promptFile, "original");
+    fs.chmodSync(promptFile, 0o644);
+    assert.throws(rejected, /permissions/);
+    assert.equal(fs.readFileSync(promptFile, "utf8"), "original");
+    assert.equal(fs.existsSync(handover), false);
+    fs.unlinkSync(promptFile);
+  }
   const guard = join(directory, "wave-train-extensions.json.update");
-  for (const adapter of ["orca", "herdr", "herdr-core"]) {
-    const result = executeRotation({ ...options, adapter, env: {}, midWave: true, dryRun: false }, (command, argv) => {
-      if (command === process.execPath) {
-        return { status: 0, stdout: argv.includes("--pointer") ? "Resume" : JSON.stringify(payload) };
-      }
-      if (command === "hc") {
-        if (argv[0] === "server") return { status: 0, stdout: JSON.stringify({ version: "0.1.23", core: { id: "a".repeat(32) } }) };
-        if (argv[0] === "get") return { status: 3, stdout: JSON.stringify({ kind: "not_found" }) };
-        assert.equal(argv[0], "run");
-        mkdir(guard);
-        return { status: 0, stdout: JSON.stringify({ address: "t2" }) };
-      }
-      assert.equal(command, adapter);
-      if (argv[1] === "read") mkdir(guard);
-      const stdout = adapter === "orca" ? JSON.stringify({ result: { handle: "t2", screen: "Working" } }) :
-        argv[1] === "split" ? "t2" : "Working";
-      return { status: 0, stdout };
-    });
+  for (const [index, adapter] of ["orca", "herdr", "herdr-core"].entries()) {
+    const mask = process.umask([0o002, 0o022, 0o077][index]);
+    let result;
+    try {
+      result = executeRotation({ ...options, adapter, env: {}, midWave: true, dryRun: false }, (command, argv) => {
+        if (command === process.execPath) {
+          return { status: 0, stdout: argv.includes("--pointer") ? "Resume" : JSON.stringify(payload) };
+        }
+        if (command === "hc") {
+          if (argv[0] === "server") return { status: 0, stdout: JSON.stringify({ version: "0.1.23", core: { id: "a".repeat(32) } }) };
+          if (argv[0] === "get") return { status: 3, stdout: JSON.stringify({ kind: "not_found" }) };
+          assert.equal(argv[0], "run");
+          mkdir(guard);
+          return { status: 0, stdout: JSON.stringify({ address: "t2" }) };
+        }
+        assert.equal(command, adapter);
+        if (argv[1] === "read") mkdir(guard);
+        const stdout = adapter === "orca" ? JSON.stringify({ result: { handle: "t2", screen: "Working" } }) :
+          argv[1] === "split" ? "t2" : "Working";
+        return { status: 0, stdout };
+      });
+    } finally { process.umask(mask); }
+    if (process.platform !== "win32") {
+      for (const file of [handover, join(wave, "rotation-prompt.md")]) assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      for (const dir of [wave, path.dirname(wave)]) assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+    }
     assert.equal(result.ok, false);
     assert.equal(result.newHandle, "t2");
     assert.equal(result.safeToRetirePredecessor, false);

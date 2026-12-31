@@ -4,6 +4,8 @@
 
 ### Features
 
+- Publish private rotation documents and distinguish clean handovers and unused default records from runner failures in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.49.0 (`delivery-operations` 1.67.0) (#1292).
+
 - Revisit Later after each shipment and allow reviewed briefs into Next while siblings run. Set `next_promotion_policy: after-wave` to wait for an empty Now lane in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.48.0 (`delivery-operations` 1.66.0) (#1287).
 
 - Add optional USD-capped Claude API failover after verified quota exhaustion in `autonomous-implementation-review` 0.43.0 and `openspec-delivery` 1.33.0. Both `autonomous-orchestration` and `openspec-development` move to 1.33.0 (#1281).

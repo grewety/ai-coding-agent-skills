@@ -29,7 +29,7 @@ Isolate fixtures, including AgY homes. Preserve duration parity, behavioral, sec
 ## Always
 
 - Read parent and child AGENTS.md before editing. Update contracts and child indexes for durable ownership or workflow changes.
-- Follow [CONTRIBUTING.md](CONTRIBUTING.md), including [documentation and distribution ownership](CONTRIBUTING.md#documentation-and-distribution-ownership). Sync README and affected installation and SDLC guides together. Block stale or conflicting guidance and rerun checks.
+- Follow [CONTRIBUTING.md](CONTRIBUTING.md#documentation-and-distribution-ownership). Sync README and affected installation and SDLC guides. Block stale or conflicting guidance and rerun checks.
 - Use the [marketplace](.claude-plugin/marketplace.json) for bundle versions, canonical `SKILL.md` frontmatter for skill versions and [repository limits](scripts/limits.json) for headroom. Keep shared helpers byte-identical across packages. Indent skill scripts with two spaces.
 - Follow [portable package publication](CONTRIBUTING.md#portable-package-publication). Bump affected plugins, isolate bundles and ship complete canonical packages. Use synthetic examples. Project policy outranks skills.
 - Document current design. Git retains history.
@@ -68,6 +68,7 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 
 ## Work Guidance
 
+- Test rotation under umasks 002, 022 and 077.
 - Run all six tick suites. Cap Blacksmith PR jobs at 300s.
 
 - For [read-only worktree metadata](skills/delivery-operations/release-train-supervisor/references/driver-safeguards.md#read-only-worktree-metadata), preserve verified edits for the authorized Driver.

@@ -208,8 +208,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.66.0, wiki sync
-  is 1.48.0, and Supervisor is 1.36.1. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.67.0, wiki sync
+  is 1.49.0, and Supervisor is 1.36.1. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1292,7 +1292,7 @@ A timeout or invalid reply fails the check and retires the reader.
 
 ### Supervisor context
 
-From a vault with wiki sync 1.48.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
+From a vault with wiki sync 1.49.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
 
 For copied runtime scripts, set `WIKI_SKILL` and `SUPERVISOR_SKILL` to trusted absolute installation directories outside the vault. Verify the Project policy and Train policy headings on existing projects. The linked stage guide explains how to resolve package references.
 
@@ -1330,10 +1330,24 @@ unsafe entries and inconsistent state pins produce scoped diagnostics instead.
 Fleet checks record ownership and private modes on POSIX. On Windows it checks
 paths, identity and readability in process. Writers enforce NTFS ACLs.
 
+Both `wave-plan --emit-rotation` and session rotation require owner-private
+output directories, including the intermediate `waves/`. On POSIX use 0700
+directories and 0600 files. Check explicit output parents and existing files
+before retrying a refused replacement. Windows writers verify private ACLs.
+For `Unsafe record permissions`, read `record` relative to the project records
+root (`.` for the root, `[redacted]` for unsafe names) and follow `remediation`.
+Fleet inspection never changes permissions.
+
+A missing default project directory under an accessible parent has
+`provenance: "default-uninitialized"` and `severity: "advisory"` only with
+verified lanes and zero Now briefs. Train, budget and pending notes remain
+null. Errors identify the binding source as default, platform, explicit or
+unknown. Check the selected binding and parent before initializing storage.
+
 An interactive handover without a grant reports `unverified` and
-`handover-without-grant` in both the train reason and its diagnostic. Rotation
+`handover-without-grant` in both the train reason and its advisory diagnostic. Rotation
 companions do not change this result. A conflicting lock, wave state, claim,
-settlement, extension or invalid grant takes precedence as `invalid-evidence`.
+settlement, extension, receipt, runner slot, wave checkpoint or invalid grant takes precedence as `invalid-evidence`.
 
 Train state gives invalid evidence priority over local runner liveness, open
 claims, expiry or exhaustion, unused grants and idle status. Pause is separate.
