@@ -6,7 +6,7 @@ import path from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
-import { acquireTick, assertLegacy, intent, runTick, reap, inspectDiff, observeSlots, supervisorExited }
+import { acquireTick, assertLegacy, intent, runTick, reap, observeSlots, supervisorExited }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-tick.mjs";
 import { adapterWorkload, containment, validCore, claimLaunch, launchDir, nativeWorkload, machine, mono, record, save, terminate }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-wrapper.mjs";
@@ -14,7 +14,7 @@ import { processIdentity } from "../skills/delivery-operations/release-train-sup
 import { ownerObservation, readCheckpoint, writeCheckpoint }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-custody.mjs";
 import { hash } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-recap-proof.mjs";
-import { tickCases, scripts, cli, native, wave, mkdir, initial, removeScratch, scratch, until, repository }
+import { tickCases, scripts, cli, native, wave, mkdir, initial, removeScratch, scratch, until }
   from "./wave-train-runner-tick-helpers.mjs";
 
 const { test, isolated, runIsolated } = tickCases(nodeTest, import.meta.url);
@@ -215,27 +215,6 @@ test("normal subreaper completion waits for a new session and verifies exit", na
   assert.equal(fs.readFileSync(path.join(root, "done"), "utf8"), "yes");
 });
 
-isolated("dirty recovery snapshots binary changes once and preserves ambiguous edits", t => {
-  const root = scratch(t);
-  const m = repository(root, "sample");
-  const slot = intent({ ...initial("sample"), head: m.initial_head }, "phase2-apply", 1, 20000, machine(), false);
-  const file = path.join(m.worktree, "sample");
-  fs.writeFileSync(file, Buffer.from([0, 1, 2]));
-  inspectDiff(m, slot, root, true);
-  const snapshot = record(path.join(root, fs.readdirSync(root).find(f => f.startsWith("recovery-"))));
-  assert.match(snapshot.unstaged, /GIT binary patch/);
-  const retry = intent(slot, "phase2-apply", 1, 20000, machine(), true);
-  assert.throws(() => intent(retry, "phase2-apply", 1, 20000, machine(), true));
-  assert.ok(retry.tick.recovery_launch);
-  const gates = intent(retry, "run-gates", 1, 20000, machine(), false);
-  assert.ok(gates.tick.recovery_consumed);
-  assert.equal(gates.tick.recovery_launch, false);
-  assert.throws(() => inspectDiff(m, gates, root, gates.tick.recovery_launch && "verify"));
-  fs.writeFileSync(path.join(m.worktree, "escape"), "keep");
-  assert.throws(() => inspectDiff(m, slot, root, true));
-  assert.deepEqual(fs.readFileSync(file), Buffer.from([0, 1, 2]));
-});
-
 test("wrapper crash leaves subreaper supervising a setsid child until verified shutdown", native, async t => {
   const directory = scratch(t);
   const marker = path.join(directory, "orphan");
@@ -253,28 +232,6 @@ test("wrapper crash leaves subreaper supervising a setsid child until verified s
   await until(() => record(path.join(directory, "empty.json")));
   assert.equal(processIdentity(child), null);
   assert.equal(record(path.join(directory, "result.json")), null);
-});
-
-isolated("Tick reaps only proven owners", async t => {
-  for (const foreign of [true, false]) {
-    const root = scratch(t);
-    const here = machine();
-    const identity = foreign ? { ...here, boot_id: "other", host_id: "elsewhere" } : here;
-    const slot = intent(initial("sample"), "run-gates", 1, 5, identity, false, Date.now() - 1500);
-    mkdir(path.join(root, slot.change_id));
-    const directory = launchDir(root, slot);
-    mkdir(directory);
-    writeCheckpoint(root, slot);
-    claimLaunch(directory, { ...identity, launch_id: slot.launch_id, pid: process.pid,
-      start_token: foreign ? processIdentity(process.pid).start : "f".repeat(64) });
-    save(path.join(directory, "containment.json"), { kind: "core", terminal: "t22q", server: "demo", space: "s1", attempt: slot.launch_id });
-    let calls = 0;
-    await reap(root, slot, here, "demo", () => { calls++; });
-    assert.equal(calls, 0);
-    const retained = readCheckpoint(root, "slot", "sample");
-    assert.ok(retained.tick.hold);
-    assert.equal(retained.tick.consumed, false);
-  }
 });
 
 test("private lock ACL failure is contention only when the observed node disappeared or changed", async t => {

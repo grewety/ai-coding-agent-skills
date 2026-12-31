@@ -172,7 +172,7 @@ Each native matrix SHALL run each discovered `tests/*.test.mjs` once per OS usin
 #### Scenario: Calibrate Blacksmith shard estimates
 
 - **WHEN** placing Blacksmith win32/12 or darwin/2
-- **THEN** use run `52956563539` spans with separate provisional tick estimates and refresh from live PR timings before final review
+- **THEN** use run `52960015540` spans with separate provisional tick estimates and refresh from live PR timings before final review
 - **AND** fall back from absent or null spans to same-OS Blacksmith medians rounded up to 100 ms, then fixture estimates
 - **AND** for calibrated files on both layouts, `estimateShardFileDuration` returns those rounded medians independently of placement
 - **AND** preserve historical inventories, spans and replay digests for `52749950330` and `52834254255`

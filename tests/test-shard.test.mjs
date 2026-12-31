@@ -228,12 +228,22 @@ for (const total of [1, 2, 3, 4, 6, 8]) {
   });
 
   test(`partitioning into ${total} shard(s) balances Windows and macOS duration estimates`, () => {
-    for (const platform of ["win32", "darwin"]) {
-      const duration = estimatedDuration(platform, total);
-      const weights = inventoryFor(total, platform).map(duration);
+    function checkBalance(platform, files, duration) {
+      const weights = files.map(duration);
       const lowerBound = Math.max(sum(weights) / total, max(weights));
-      const loads = shardsFor(total, platform).map(files => sum(files.map(duration)));
+      const loads = partitionTestFiles(files, total, platform).map(shard => sum(shard.map(duration)));
       ok(max(loads) <= 1.15 * lowerBound, `${platform} estimated loads: ${loads.join(", ")}`);
+    }
+    for (const platform of ["win32", "darwin"]) {
+      const active = activeCalibration(calibration)[`${platform}/${total}`];
+      const estimate = estimatedDuration(platform, total);
+      if (active) {
+        // Score the replay with historical medians and the live layout with its own spans.
+        checkBalance(platform, recordedInventory, estimate);
+        checkBalance(platform, inventory, file => active.provisionalMs?.[file] ?? active.spansMs[file]);
+      } else {
+        checkBalance(platform, inventoryFor(total, platform), estimate);
+      }
     }
   });
 }
@@ -469,24 +479,24 @@ test("active placement uses the complete PR #1279 snapshot without historical fa
   equal(inventory.length, 93);
   equal(recordedInventory.length, 89);
   const active = activeCalibration(calibration);
-  equal(active.run, "52956563539");
+  equal(active.run, "52960015540");
   throws(() => activeCalibration({}), /Missing active Blacksmith run/);
   const digests = {
-    "win32/12": "1a86fb73e3b8822f745164dc9d9d64ce73a26b1f72b36223d3f8a2e911f1b31a",
-    "darwin/2": "9dc5d03807a65a8b1a71099ca6327e9f6b11c998018b7cc26e384462e6de0411",
+    "win32/12": "6069bcd18873ae73be1c37a62dc5052eda8d0dcec246fdf73e8b18227c8c8d47",
+    "darwin/2": "e95d581c05add735d4687b42f674506a6ce703680c7e9fc4445ae6792ed16ccd",
   };
   for (const [layout, dispatch, observed, seeds] of [
-    ["win32/12", 20831, [245811, 312071, 320115], [190000, 195000, 185000, 185000]],
-    ["darwin/2", 7000, [7525, 8342, 12960], [null, 8000, 9000, 10000]],
+    ["win32/12", 18392, [239904, 262030, 111326, 326715], [215000, 215000, 215000, 215000]],
+    ["darwin/2", 4645, [8482, 5442, 9982, 13953], [null, 5442, 13000, 11000]],
   ]) {
     const [platform, total] = layout.split("/");
     const { spansMs, provisionalMs, previousTickMs, jobIds } = active[layout];
     equal(new Set(jobIds).size, Number(total));
     const measured = { ...spansMs, ...previousTickMs };
-    equal(Object.keys(measured).length, 92);
+    deepEqual(Object.keys(measured).sort(), inventory);
     equal(createHash("sha256").update(JSON.stringify(measured, Object.keys(measured).sort())).digest("hex"), digests[layout]);
     equal(spansMs[dispatchSuite], dispatch);
-    deepEqual(ticks.slice(0, 3).map(file => previousTickMs[file] ?? spansMs[file]), observed);
+    deepEqual(ticks.map(file => previousTickMs[file] ?? spansMs[file]), observed);
     deepEqual(ticks.map(file => provisionalMs[file] ?? null), seeds);
     deepEqual([...Object.keys(spansMs), ...Object.keys(provisionalMs)].sort(), inventory);
     const costs = { ...spansMs, ...provisionalMs };
@@ -610,6 +620,7 @@ test("twelve Blacksmith Windows shards separate split suites and bound recorded 
   assertCohortsSeparated(shards, cohorts);
   assertCohortsSeparated(live, cohorts);
   assertSeparated(live, [...ticks, supervisor, preclaim]);
+  assertSeparated(live, [operations, protectedFinish]);
   const active = activeCalibration(calibration)["win32/12"];
   const costs = { ...active.spansMs, ...active.provisionalMs };
   const predicted = live.map(files => sum(files.map(file => costs[file])));
