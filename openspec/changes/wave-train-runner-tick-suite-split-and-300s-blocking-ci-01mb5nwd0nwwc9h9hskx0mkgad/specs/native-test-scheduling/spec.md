@@ -172,7 +172,7 @@ Each native matrix SHALL run each discovered `tests/*.test.mjs` once per OS usin
 #### Scenario: Calibrate Blacksmith shard estimates
 
 - **WHEN** placing Blacksmith win32/12 or darwin/2
-- **THEN** use run `52962449603` spans with separate provisional tick estimates and refresh from live PR timings before final review
+- **THEN** use run `52966596431` spans with provisional closeout and settlement estimates and refresh from live PR timings before final review
 - **AND** fall back from absent or null spans to same-OS Blacksmith medians rounded up to 100 ms, then fixture estimates
 - **AND** for calibrated files on both layouts, `estimateShardFileDuration` returns those rounded medians independently of placement
 - **AND** preserve historical inventories, spans and replay digests for `52749950330` and `52834254255`
@@ -245,7 +245,7 @@ Each native matrix SHALL run each discovered `tests/*.test.mjs` once per OS usin
 - **WHEN** splitting twelve Windows Blacksmith jobs
 - **THEN** for anchors and companions use active spans, then rounded same-OS medians, and fixture estimates only if both are unavailable
 - **AND** on the `52506583519` replay cap maximum load at 511,239 ms, companions of anchors ≥ 488,000 ms at 2,500 ms and all remaining sums below 485,000 ms with max/min ≤ 1.35
-- **AND** keep replay anchors fixed. For live jobs separate Supervisor suites and separately spread Briefs, integration, Goal-First and Low-Touch
+- **AND** fix replay anchors. Separate live Supervisor suites and spread Briefs, integration, Goal-First and Low-Touch
 
 ### Requirement: Predict long native suites
 
@@ -259,7 +259,8 @@ The scheduler SHALL independently discover documentation, docs-site, openspec-po
 #### Scenario: Split tick work
 
 - **WHEN** scheduling the six tick suites on Windows twelve ways
-- **THEN** assign distinct shards, avoid companions ≥45 s and exclude the helper from discovery
+- **THEN** assign distinct shards, exclude the helper and keep companions below 45 s each and below 15 s combined for settlement
+- **AND** separate Protected Finish, Candidate Review and Goal-First
 - **AND** preserve every case, assertion, bounded child isolation and positive recursive removal retries
 
 #### Scenario: Measure Linux separately

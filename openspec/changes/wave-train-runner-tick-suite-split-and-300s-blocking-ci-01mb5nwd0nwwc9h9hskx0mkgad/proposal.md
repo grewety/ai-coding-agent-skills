@@ -8,7 +8,7 @@ github_issue: https://github.com/grewety/ai-coding-agent-skills/issues/1276
 
 ## Why
 
-Windows 9/12 took 644 seconds on #1272, 571 on main run 52932976135 and 640 on #1273. The scheduler cannot distribute a single tick file across jobs. On PR #1279 the four-suite split left Windows jobs at 293, 297 and 397 seconds. The 397-second job blocked verification.
+Windows 9/12 took 644 seconds on #1272, 571 on main run 52932976135 and 640 on #1273. The scheduler cannot distribute a single tick file across jobs. PR #1279 run 52966596431 left two Windows jobs above the 270-second target. Settlement shared a 345-second job with other suites. Protected Finish, Candidate Review and Goal-First shared a 299-second job.
 
 ## What Changes
 
@@ -64,7 +64,7 @@ The brief ceilings are 120 minutes, budgetMode `unlimited`, 12 reviews, 4 rounds
     "Preserve all cases, assertions, platform guards, isolated children, concurrency bounds, positive maxRetries on recursive rmSync, fixture duration parity, security and aggregate V8 coverage.",
     "Run all 22 focused suites unconditionally on the fast path. Preserve exact native coverage per OS, Linux batching, historical replay digests and limits for 52749950330 and 52834254255.",
     "Keep verify restricted to actions: read, with no expression interpolation in run scripts. Select latest attempts per job, poll five times at three-second intervals and fail every eligible overrun.",
-    "Both projected specs must remain below 38,250 UTF-8 bytes with historical replay intact. For live win32/12, replace fixed anchor positions with separate Supervisor and Briefs groups so no tick companion reaches 45 s."
+    "Both projected specs must remain below 38,250 UTF-8 bytes with historical replay intact. Keep live Windows tick companions below 45 s each and settlement companions below 15 s combined. Separate Protected Finish, Candidate Review and Goal-First."
   ],
   "nonGoals": [
     "No skills/delivery-operations/** changes, new seats, benchmark edits or changes to tests/openspec-policy-context.test.mjs owned by #1277.",

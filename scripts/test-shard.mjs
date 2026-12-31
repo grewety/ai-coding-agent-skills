@@ -159,13 +159,14 @@ const windowsAnchors = [
 // Preserve the historical Windows replay scale and Supervisor worker peaks.
 const baseline = shardWeights.calibration.blacksmithRun52749950330;
 export const measuredRun = shardWeights.calibration.blacksmithRun52834254255;
+const settlementSuite = "wave-train-runner-tick-settlement.test.mjs";
 const tickSuites = [
   "wave-train-runner-tick.test.mjs",
   "wave-train-runner-tick-custody.test.mjs",
   "wave-train-runner-tick-closeout.test.mjs",
   "wave-train-runner-tick-recovery.test.mjs",
   "wave-train-runner-tick-guards.test.mjs",
-  "wave-train-runner-tick-settlement.test.mjs",
+  settlementSuite,
 ];
 
 // A complete PR snapshot replaces the earlier overlay. Do not silently
@@ -387,7 +388,8 @@ function placeJobs(jobs, bins, separate, together, layout) {
   for (const { name, duration } of jobs) {
     const cohort = together.find(group => group.includes(name));
     const assigned = cohort && bins.find(bin => cohort.some(file => bin.files.includes(file)));
-    const eligible = assigned ? [assigned] : bins.filter(bin => canShareShard(name, bin.files, separate));
+    const eligible = assigned ? [assigned] : bins.filter(bin =>
+      (bin.limit === undefined || bin.duration + duration < bin.limit) && canShareShard(name, bin.files, separate));
     if (eligible.length === 0) throw new Error(`No eligible shard for ${name} with ${layout} hotspot constraints`);
     const bin = eligible.reduce((lightest, candidate) => candidate.duration < lightest.duration ||
       (candidate.duration === lightest.duration && !candidate.files.length && lightest.files.length) ? candidate : lightest);
@@ -750,25 +752,30 @@ export function partitionTestFiles(filenames, total, platform = process.platform
   const bins = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
   const together = colocatedGroups.get(layout) ?? [];
   if (layout === "win32/12" && !recorded && tickSuites.some(name => filenames.includes(name))) {
-    // Ten historical anchors now exceed the companion limit. Reserve the
+    // Historical anchors can exceed the companion limits. Reserve the
     // tick bins first, then balance other suites in descending span order.
     const ticks = jobs.filter(job => tickSuites.includes(job.name));
     const companions = jobs.filter(job => !tickSuites.includes(job.name));
     const heavy = companions.filter(job => job.duration >= 45_000);
+    const finishGroup = ["protected-finish.test.mjs", "review-candidate.test.mjs", lineageSuites[0]];
     const groups = [
       ...separate.filter(group => group !== windowsAnchors),
       Object.keys(supervisorSplit.fixtureTotalsMs),
       [...Object.keys(briefsSplit.fixtureTotalsMs), lowTouchSuite, lineageSuites[0], "openspec-integration.test.mjs"],
       ["delivery-operations.test.mjs", "protected-finish.test.mjs"],
+      finishGroup,
       ...heavy.map(job => [...tickSuites, job.name]),
     ];
     placeJobs(ticks, bins, groups, [], layout);
+    // Bound the combined work too, so small suites cannot accumulate beside merge restart.
+    const settlement = bins.find(bin => bin.files.includes(settlementSuite));
+    if (settlement) settlement.limit = settlement.duration + 15_000;
     companions.sort((a, b) => b.duration - a.duration);
     // Seed each free bin, then place the review group while it still has
     // enough eligible shards for all four members.
     const first = companions.splice(0, bins.length - ticks.length);
     placeJobs(first, bins, groups, [], layout);
-    const constrained = job => Number(windowsReviewGroup.includes(job.name));
+    const constrained = job => 2 * Number(windowsReviewGroup.includes(job.name)) + Number(finishGroup.includes(job.name));
     companions.sort((a, b) => constrained(b) - constrained(a));
     placeJobs(companions, bins, groups, [], layout);
     // Minimize the two-lane peak within the bins eligible for heavy work.

@@ -55,6 +55,7 @@ const promoted = new Set([
 const dispatchSuite = testFile("review-dispatch");
 const ticks = testFiles("wave-train-runner-tick", "wave-train-runner-tick-custody", "wave-train-runner-tick-closeout",
   "wave-train-runner-tick-recovery", "wave-train-runner-tick-guards", "wave-train-runner-tick-settlement");
+const settlement = testFile("wave-train-runner-tick-settlement");
 const additions = new Set([dispatchSuite, ...ticks.slice(1)]);
 const recordedInventory = inventory.filter(file => !additions.has(file));
 const bundled = recordedInventory.filter(name => !promoted.has(name));
@@ -479,25 +480,28 @@ test("active placement uses the complete PR #1279 snapshot without historical fa
   equal(inventory.length, 95);
   equal(recordedInventory.length, 89);
   const active = activeCalibration(calibration);
-  equal(active.run, "52962449603");
+  equal(active.run, "52966596431");
   throws(() => activeCalibration({}), /Missing active Blacksmith run/);
   const digests = {
-    "win32/12": "90e0133d70c3f3bcd0a8adecaebf389c99430dd6d2ebfd4d10d88ac5b2faec9d",
-    "darwin/2": "f6112423c784f3aaba13cf71a30cd7f19ed06748c17d70afac9c76fc49d18927",
+    "win32/12": "ae938c8fbb50c541bf1e67653216bbea50390ff1d63a7a0f775e0cd1a48bb6b4",
+    "darwin/2": "b152dc1fdaa561cac27ad372ba9d7642c4420ff4f627315acd41479207c67b9f",
   };
   for (const [layout, dispatch, observed, seeds] of [
-    ["win32/12", 21208, [202417, 257122, 326440, 99875], [155000, 135000, 90000, 150000, 150000, 155000]],
-    ["darwin/2", 8562, [6095, 3973, 14971, 8749], [7500, 3500, 5500, 9000, 3500, 8000]],
+    ["win32/12", 32220, [197219, 130734, 35626, 180417, 170124, 306047], [140000, 210000]],
+    ["darwin/2", 5663, [5884, 1568, 8792, 7909, 2275, 7357], [13000, 7400]],
   ]) {
     const [platform, total] = layout.split("/");
     const { spansMs, provisionalMs, previousTickMs, jobIds } = active[layout];
     equal(new Set(jobIds).size, Number(total));
     const measured = { ...spansMs, ...previousTickMs };
-    deepEqual(Object.keys(measured).sort(), inventory.filter(file => !ticks.slice(4).includes(file)));
+    deepEqual(Object.keys(measured).sort(), inventory);
     equal(createHash("sha256").update(JSON.stringify(measured, Object.keys(measured).sort())).digest("hex"), digests[layout]);
     equal(spansMs[dispatchSuite], dispatch);
-    deepEqual(ticks.slice(0, 4).map(file => previousTickMs[file]), observed);
-    deepEqual(ticks.map(file => provisionalMs[file] ?? null), seeds);
+    deepEqual(ticks.map(file => previousTickMs[file] ?? spansMs[file]), observed);
+    deepEqual(provisionalMs, {
+      "wave-train-runner-tick-closeout.test.mjs": seeds[0],
+      "wave-train-runner-tick-settlement.test.mjs": seeds[1],
+    });
     deepEqual([...Object.keys(spansMs), ...Object.keys(provisionalMs)].sort(), inventory);
     const costs = { ...spansMs, ...provisionalMs };
     ok(Object.values(costs).every(positiveDuration));
@@ -510,28 +514,32 @@ test("active placement uses the complete PR #1279 snapshot without historical fa
       const lanes = scheduleLanes(files.map(file => costs[file]), windows ? 2 : 3);
       ok(max(lanes) <= (windows ? 215000 : 205000), layout + " peak " + max(lanes));
       if (windows && files.some(file => ticks.includes(file))) {
-        for (const file of files) ok(ticks.includes(file) || costs[file] < 45000, file);
+        const limit = files.includes(settlement) ? 15_000 : 45_000;
+        for (const file of files) ok(ticks.includes(file) || costs[file] < limit, file);
       }
     }
   }
 });
 
-test("Windows tick companions stop at 45 seconds even with a partial inventory", () => {
+test("Windows tick companion limits exclude the exact boundary even with a partial inventory", () => {
   const output = runFixtureCode(`
     import weights from "${testUrl("../scripts/shard-weights.json")}" with { type: "json" };
     const ticks = ${JSON.stringify(ticks)};
     const { spansMs } = weights.calibration.blacksmithActive["win32/12"];
-    const heavy = Array.from({ length: 6 }, (_, index) => "heavy-" + index + ".test.mjs");
-    for (const file of heavy) spansMs[file] = 180000;
+    const heavy = Array.from({ length: 11 }, (_, index) => "heavy-" + index + ".test.mjs");
+    for (const file of heavy) spansMs[file] = 240000;
     const { partitionTestFiles } = await import("${testUrl("../scripts/test-shard.mjs")}");
-    const files = [...ticks, ...heavy, "probe.test.mjs"];
-    console.log(JSON.stringify([44999, 45000].map(ms => {
-      spansMs["probe.test.mjs"] = ms;
-      const shards = partitionTestFiles(files, 12, "win32");
-      return shards.find(group => group.includes("probe.test.mjs")).some(file => ticks.includes(file));
-    })));
+    const results = ticks.map(tick => {
+      const limit = tick === "${settlement}" ? 15000 : 45000;
+      return [limit - 1, limit].map(ms => {
+        spansMs["probe.test.mjs"] = ms;
+        const shards = partitionTestFiles([tick, ...heavy, "probe.test.mjs"], 12, "win32");
+        return shards.find(group => group.includes("probe.test.mjs")).includes(tick);
+      });
+    });
+    console.log(JSON.stringify(results));
   `);
-  deepEqual(JSON.parse(output), [true, false]);
+  deepEqual(JSON.parse(output), ticks.map(() => [true, false]));
 });
 
 test("current layouts cover every suite exactly once in either discovery order", () => {
@@ -639,6 +647,8 @@ test("twelve Blacksmith Windows shards separate split suites and bound recorded 
   assertCohortsSeparated(live, [...cohorts, supervisorFiles, [...briefsFiles, goalFirst, lowTouch, integration]]);
   assertSeparated(live, [...ticks, supervisor, preclaim]);
   assertSeparated(live, [operations, protectedFinish]);
+  assertSeparated(live, [protectedFinish, candidateReview, goalFirst]);
+  ok(live[0].includes(settlement));
   const active = activeCalibration(calibration)["win32/12"];
   const costs = { ...active.spansMs, ...active.provisionalMs };
   const partial = inventory.filter(file => file !== testFile("delivery-operations-supervisor-runner-recovery"));
@@ -649,11 +659,14 @@ test("twelve Blacksmith Windows shards separate split suites and bound recorded 
   const otherJobs = live.filter(files => !tickJobs.includes(files));
   equal(tickJobs.length, 6);
   equal(otherJobs.length, 6);
-  const predicted = tickJobs.map(files => sum(files.map(file => costs[file])));
+  const companions = live[0].filter(file => file !== settlement);
+  ok(sum(companions.map(file => costs[file])) < 15_000);
+  const predicted = tickJobs.filter(files => !files.includes(settlement))
+    .map(files => sum(files.map(file => costs[file])));
   ok(max(predicted) <= 1.005 * Math.min(...predicted), predicted.join(", "));
   const peaks = otherJobs.map(files => max(scheduleLanes(files.map(file => costs[file]), 2)));
   ok(max(peaks) <= 1.15 * Math.min(...peaks), peaks.join(", "));
-  const heavy = Object.keys(active.spansMs).filter(file => costs[file] >= 45_000);
+  const heavy = Object.keys(active.spansMs).filter(file => !ticks.includes(file) && costs[file] >= 45_000);
   for (const file of heavy) ok(otherJobs.some(files => files.includes(file)), file);
   assertSeparated(live, heavy.toSorted((a, b) => costs[b] - costs[a]).slice(0, 6));
   const anchors = [
