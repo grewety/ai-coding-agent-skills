@@ -255,3 +255,61 @@ test("regular integrated Windows Core runs require the matching handover as well
   assert.equal(observeAgentCompletion({ ...run, profile: "test" }, run.marker, null, null), false);
   assert.equal(observeAgentCompletion({ ...run, route: "plain" }, run.marker, null, { attempt: run.attempt, code: 0 }), true);
 });
+
+test("Herdr local decisions expose only qualified bounded metadata after durable publication", async t => {
+  const { createSlotHold, inspectDecisionCard, decisionGateCli, alertPendingDecisions } =
+    await import("../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs");
+  const recordsRoot = await mkdtemp(path.join(os.tmpdir(), "local-card-"));
+  t.after(() => rm(recordsRoot, { recursive: true, force: true, maxRetries: 5 }));
+  const context = { project: "test", recordsRoot };
+  const card = createSlotHold(context, "private-change", "b".repeat(64));
+  const alert = { adapter: "herdr", qualified: true, deliver: message => {
+    assert.deepEqual(message, { cardId: card.cardId, gateType: "governance-stop", number: "A" });
+    return { delivered: true };
+  } };
+  for (const bad of [null, { ...alert, qualified: false }, { ...alert, deliver: () => true },
+    { ...alert, deliver: () => { throw Error("offline"); } }]) {
+    assert.throws(() => alertPendingDecisions(context, bad), /local-alert/);
+    assert.equal(inspectDecisionCard(context).status, "pending");
+  }
+  assert.equal(alertPendingDecisions(context, alert), 1);
+  const { gateType, dangerTag, summary, options } = card;
+  const input = { gateType, dangerTag, summary, options, scope: "slot", changeId: "second" };
+  const result = await decisionGateCli(["create", "--project", "test", "--records-root", recordsRoot,
+    "--card", JSON.stringify(input)], { localAlert: { ...alert, deliver: () => false } });
+  assert.equal(result.card.localAlertError, "local-alert-failed");
+  assert.notEqual(result.card.cardId, card.cardId);
+  assert.equal(inspectDecisionCard(context, result.card.cardId).status, "pending");
+});
+
+test("Herdr retries reach later pending cards while reporting the first failure", async t => {
+  const { createDecisionCard, createSlotHold, alertPendingDecisions, reconcileAttention } =
+    await import("../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs");
+  const recordsRoot = await mkdtemp(path.join(os.tmpdir(), "local-cards-"));
+  t.after(() => rm(recordsRoot, { recursive: true, force: true, maxRetries: 5 }));
+  let now = Date.now();
+  const context = { project: "test", recordsRoot, clock: () => now };
+  const expired = createDecisionCard(context, {
+    scope: "slot", changeId: "first", gateType: "governance-stop",
+    dangerTag: "Door: two-way · Blast radius: one slot", summary: "Check custody",
+    expiresAt: new Date(now + 1000).toISOString(),
+    options: [{ code: "A1", label: "Stop", recommended: true, outcome: "halt" },
+      { code: "A2", label: "Continue", recommended: false, outcome: "proceed" }],
+  });
+  now += 2000;
+  const offline = createSlotHold(context, "second", "b".repeat(64));
+  const valid = createSlotHold(context, "third", "c".repeat(64));
+  const calls = [];
+  const route = { adapter: "herdr", qualified: true, deliver({ cardId }) {
+    calls.push(cardId);
+    if (cardId === offline.cardId) throw Error("offline");
+    return { delivered: true };
+  } };
+  assert.throws(() => alertPendingDecisions(context, route, expired.cardId), /card-expired/);
+  assert.deepEqual(calls, []);
+  assert.throws(() => alertPendingDecisions(context, route), /card-expired/);
+  assert.deepEqual(calls, [offline.cardId, valid.cardId]);
+  calls.length = 0;
+  assert.deepEqual(reconcileAttention(context, route), { localAlertError: "card-expired" });
+  assert.deepEqual(calls, [offline.cardId, valid.cardId]);
+});

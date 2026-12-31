@@ -287,3 +287,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     process.stdout.write(JSON.stringify({ ok: true, executable: resolved.executable, shellFree: resolved.shellFree }) + "\n");
   } catch (error) { process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + "\n"); process.exitCode = 1; }
 }
+
+export function orcaAttention(route, unread) {
+  const live = route.current();
+  if (typeof unread !== "boolean" || route.qualified !== true || !identifier(route.worktree) ||
+      live?.verified !== true || live.role !== "supervisor" || live.dedicated !== true ||
+      live.worktree !== route.worktree) throw new Error("Unverified Supervisor workspace");
+  return route.run(["worktree", "set", "--worktree", "current", unread ? "--unread" : "--read"])?.status === 0;
+}
+
+export function orcaRecoveryPane(pane, placement) {
+  return identifier(pane.pane) && identifier(placement) && pane.placement === placement && pane.workspaceVerified === true;
+}

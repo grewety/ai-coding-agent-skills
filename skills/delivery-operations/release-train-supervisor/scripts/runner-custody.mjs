@@ -1,3 +1,4 @@
+import { createSlotHold, inspectDecisionCard, requireRemoteBindings } from "./decision-gate-bridge.mjs";
 import { machine } from "./runner-wrapper.mjs";
 import { processIdentity } from "./agent-adapters.mjs";
 import fs from "node:fs";
@@ -68,10 +69,55 @@ function receipt(r, slot, verdicts) {
     label(r.identity) && verdicts.includes(r.verdict) && digest(r.evidence);
 }
 
+function incident(slot, sequence) {
+  return sha256(JSON.stringify([slot.wave_id, slot.change_id, slot.launch_id, sequence]));
+}
+
+function persistHold(root, slot) {
+  requireEvidence(writeCheckpoint(root, slot) !== "hold");
+}
+
+export function requestHold(root, project, slot, reason) {
+  const { tick } = slot;
+  if (tick.hold === null) {
+    tick.hold_count = (tick.hold_count ?? 0) + 1;
+    tick.hold_id = incident(slot, tick.hold_count);
+    tick.hold = reason;
+  }
+  persistHold(root, slot);
+  if (!project || tick.card || !tick.hold_id) return;
+  let card;
+  try {
+    card = createSlotHold({ recordsRoot: root, project }, slot.change_id, tick.hold_id);
+  } catch { return; } // Durable hold survives an unavailable or conflicting ledger.
+  tick.card = card.cardId;
+  persistHold(root, slot);
+}
+
+export function reconcileCard(root, project, slot) {
+  const { tick } = slot;
+  if (!project || !tick.hold) return;
+  if (!tick.card) return requestHold(root, project, slot, tick.hold);
+  let card;
+  try {
+    card = inspectDecisionCard({ recordsRoot: root, project }, tick.card);
+    requireRemoteBindings(card);
+  } catch { return; }
+  if (card.status !== "resolved" || card.changeId !== slot.change_id || card.scope !== "slot" ||
+      card.hold_id !== tick.hold_id ||
+      card.options.find(o => o.code === card.selectedOption)?.outcome !== "proceed") return;
+  const cleared = { ...tick, hold: null, card: null, hold_id: null, hold_count: tick.hold_count ?? 0 };
+  persistHold(root, { ...slot, tick: cleared });
+  Object.assign(tick, cleared);
+}
+
 export function validateSlot(s) {
   if (s?.schema_version === 2) {
     const { tick, ...base } = s;
-    requireEvidence(fields(tick, "operation containment cost timeout_ms recovery_consumed recovery_launch elapsed grace hold card consumed") &&
+    const keys = "operation containment cost timeout_ms recovery_consumed recovery_launch elapsed grace hold card consumed";
+    const current = fields(tick, keys + " hold_id hold_count") && count(tick.hold_count) &&
+      (tick.hold === null ? tick.hold_id === null : tick.hold_count > 0 && tick.hold_id === incident(s, tick.hold_count));
+    requireEvidence((current || fields(tick, keys)) && (tick.hold !== null || tick.card === null) &&
       ["phase1-propose", "phase2-apply", "run-gates", "dispatch-review", "review-fix"].includes(tick.operation) &&
       ["subreaper", "job", "core", "windows"].includes(tick.containment) &&
       count(tick.cost) && tick.cost > 0 && tick.cost <= base.spend && count(tick.elapsed) &&

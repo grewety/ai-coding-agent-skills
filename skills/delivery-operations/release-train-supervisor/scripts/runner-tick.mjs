@@ -5,9 +5,9 @@ import { setTimeout as wait } from "node:timers/promises";
 import { isDeepStrictEqual as equal } from "node:util";
 import { boundedTurn, execute, processIdentity, scrub, checkDiff } from "./agent-adapters.mjs";
 import { candidate as approvedCandidate, inspectRoot, id, count, oid, scopes, inSlotScope, lockObservation, resolveBrief, gitObservation, readCheckpoint,
-  writeCheckpoint, validateWave, validateSlot, requireEvidence as check } from "./runner-custody.mjs";
+  requestHold, reconcileCard, writeCheckpoint, validateWave, validateSlot, requireEvidence as check } from "./runner-custody.mjs";
 import { inspectMember } from "./runner-derivation.mjs";
-import { assertDecisionAllowsWave, assertTickAllowed, createSlotHold, inspectDecisionCard } from "./decision-gate-bridge.mjs";
+import { reconcileAttention, assertDecisionAllowsWave, assertTickAllowed } from "./decision-gate-bridge.mjs";
 import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
@@ -181,6 +181,7 @@ export function intent(slot, operation, cost, timeout, here, recovery, now = Dat
     pid: null, start_token: null, attempts: slot.attempts + 1, spend: slot.spend + cost,
     tick: { operation, containment: kind, cost, timeout_ms: timeout, elapsed: mono(),
       recovery_consumed: recovery || Boolean(slot.tick?.recovery_consumed), recovery_launch: recovery,
+      hold_count: slot.tick?.hold_count ?? 0, hold_id: null,
       grace: false, hold: null, card: null, consumed: false } });
 }
 
@@ -202,17 +203,7 @@ export function sample(slot, now, elapsed) {
   return { rollback, overdue: effective >= deadline, startupExpired: effective - Date.parse(slot.launched_at) >= 15000 };
 }
 
-export function requestHold(root, project, slot, reason) {
-  slot.tick.hold = reason;
-  persist(root, slot);
-  if (!slot.tick.card && project) {
-    try {
-      const card = createSlotHold({ recordsRoot: root, project }, slot.change_id);
-      slot.tick.card = card.cardId;
-      persist(root, slot);
-    } catch { /* A pending project decision leaves durable, retryable custody. */ }
-  }
-}
+export { requestHold };
 
 function ingest(slot, result, owner) {
   check(result && Object.keys(owner).every(k => result[k] === owner[k]) &&
@@ -243,20 +234,6 @@ function ingest(slot, result, owner) {
     }
   } else check(result.result === null);
   return validateSlot(next);
-}
-
-function reconcileCard(root, project, slot) {
-  if (!project || !slot.tick.hold) return;
-  if (!slot.tick.card) return requestHold(root, project, slot, slot.tick.hold);
-  let card;
-  try { card = inspectDecisionCard({ recordsRoot: root, project }, slot.tick.card); }
-  catch { return; }
-  if (card.status === "resolved" && card.changeId === slot.change_id && card.scope === "slot" &&
-      card.options.find(o => o.code === card.selectedOption)?.outcome === "proceed") {
-    slot.tick.hold = null;
-    slot.tick.card = null;
-    persist(root, slot);
-  }
 }
 
 function consume(root, slot) {
@@ -883,7 +860,11 @@ export async function runTick(root, pin, state, selected) {
     const host = await boundedTurn(AbortSignal.timeout(windows ? 30000 : 5000),
       () => enrolledHost(root, pin, state, selected));
     check(host.grant === grantDigest(grant));
-    return await act({ root, grant, host, lease, state, pin, signal, selected });
+    let result;
+    try { result = await act({ root, grant, host, lease, state, pin, signal, selected }); }
+    catch { result = { status: "held" }; }
+    if (!host.stallGuard && !host.localAlert) return result;
+    return { ...result, ...reconcileAttention({ recordsRoot: root, project: grant.project }, host.localAlert) };
   } catch {
     return { status: "held" };
   } finally { await lease.release(); }

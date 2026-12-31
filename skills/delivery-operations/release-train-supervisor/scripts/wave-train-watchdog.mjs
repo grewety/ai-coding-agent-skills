@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-import { statusPosition } from "./runner-tick.mjs";
+import { readCheckpoint } from "./runner-custody.mjs";
+import { coreRecoveryPane } from "./herdr-core-launch.mjs";
+import { orcaRecoveryPane } from "./orca-driver-adapter.mjs";
+import { acquireTick, statusPosition } from "./runner-tick.mjs";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import { createServer } from "node:http";
@@ -8,14 +11,14 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { assertDecisionAllowsWave, waveProjectKey } from "./decision-gate-bridge.mjs";
+import { reconcileAttention, assertTickAllowed, assertDecisionAllowsWave, waveProjectKey } from "./decision-gate-bridge.mjs";
 import { requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, readBytes, parseRecordJson, readPrivateJson,
   verifyPrivateDirectory, publishBytes, sameNode } from "./record-io.mjs";
 import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
 import { hash } from "./wave-recap-proof.mjs";
-import { boundedTurn, execute, internalEnvironment, withProgress, processStartMs, uuidPattern } from "./agent-adapters.mjs";
+import { diagnosticLaunch, boundedTurn, execute, internalEnvironment, withProgress, processStartMs, uuidPattern } from "./agent-adapters.mjs";
 import { hostBytes, loadTickGrant, observe, put, verifiedHost, wavePolicy } from "./wave-train-runner.mjs";
 import { checkPipeline, configuration, globalRoot } from "./pipeline-resolve.mjs";
 import { watchIssue, watchPull } from "./pr-watch-snapshot.mjs";
@@ -88,7 +91,7 @@ async function transaction(file, create, action) {
   });
 }
 
-function controls(row, reconciliation = false) {
+function projectControls(row) {
   const { root, project, vault, bus } = row;
   need(privateRecordsRoot(root) === root && canonical(vault) && (!bus || canonical(bus)), "Root drift");
   const grant = loadTickGrant(root);
@@ -98,8 +101,13 @@ function controls(row, reconciliation = false) {
   const position = statusPosition(root, grant, effectiveBounds(root, grant, row.grant_sha256).max_waves);
   need(!position?.exhausted && !exists(path.join(root, "runner.lock")) &&
     !exists(path.join(root, "watchdog.pending.json")), "Outstanding or inactive custody");
-  assertDecisionAllowsWave(root, project, Date.now());
   return { grant, wave: position?.wave ?? 1, current: position?.current };
+}
+
+function controls(row) {
+  const context = projectControls(row);
+  assertDecisionAllowsWave(row.root, row.project, Date.now());
+  return context;
 }
 
 function checkPolicy(ctx) {
@@ -107,8 +115,8 @@ function checkPolicy(ctx) {
   else checkPipeline(ctx);
 }
 
-async function bind(row, reconciliation = false) {
-  const context = controls(row, reconciliation);
+async function bind(row, reconciliation = false, patrolMode = false) {
+  const context = patrolMode ? projectControls(row) : controls(row);
   const host = await bounded(() => verifiedHost(row.root, row.host_sha256,
     row.explicit_root === false ? undefined : row.global_config_root, row.global_config_root));
   need(["herdr", "orca", "antigravity"].includes(host.adapter) && Array.isArray(host.pipelines) &&
@@ -119,6 +127,7 @@ async function bind(row, reconciliation = false) {
   const config = configuration(global_config_root, host.policy_required, enrolledRoot);
   need(!row.global_config_root || row.global_config_root === config.root, "Enrolled root drift");
   const ctx = { ...context, root: row.root, config, host: { ...host, global_config_root, enrolledRoot, host_sha256: row.host_sha256 } };
+  if (patrolMode && host.stallGuard === undefined) controls(row);
   checkPolicy(ctx);
   return ctx;
 }
@@ -200,11 +209,264 @@ export async function observations(host, transport, ctx = {}) {
 }
 
 // Do not hold registry.update while a tick acquires portfolio custody.
+const opaque = value => typeof value === "string" && /^[a-z0-9._:-]{1,128}$/i.test(value);
+const instant = value => Number.isSafeInteger(value) && value >= 0;
+const inactive = ["idle", "done", "exited"];
+
+function guardState(file, now) {
+  const bytes = readBytes(file, 8192, { missing: true, ownerOnly: true });
+  const state = bytes ? parseRecordJson(bytes) :
+    { version: 1, reservations: [], sample: null, attempt: null, last: 0 };
+  const exact = (record, keys) => record && Object.keys(record).sort().join(" ") === keys;
+  const { sample, attempt, reservations } = state;
+  need(exact(state, "attempt last reservations sample version") && state.version === 1 &&
+    instant(state.last) && state.last <= now && Array.isArray(reservations) && reservations.length <= 3 &&
+    reservations.every(time => instant(time) && time <= state.last) &&
+    (sample === null || (exact(sample, "binding first nonce") && sha(sample.binding) &&
+      instant(sample.first) && sample.first <= state.last && uuidPattern.test(sample.nonce))) &&
+    (attempt === null || (sample && reservations.length && exact(attempt, "analyzer id stage successor") && uuidPattern.test(attempt.id) &&
+      ["reserved", "analyzing", "analyzer-started", "starting", "acquiring", "enabling", "retiring"].includes(attempt.stage) &&
+      (attempt.stage === "reserved" ? attempt.analyzer === null : opaque(attempt.analyzer)) &&
+      (["reserved", "analyzing", "analyzer-started", "starting"].includes(attempt.stage) ? attempt.successor === null :
+        opaque(attempt.successor) && attempt.successor !== attempt.analyzer))),
+  "Unverified stall history");
+  return state;
+}
+
+function recoveryMembers(row, ctx) {
+  const live = projectControls(row);
+  need(live.current && JSON.stringify(live.current) === JSON.stringify(ctx.current), "Frozen wave changed");
+  checkPolicy(ctx);
+  const members = live.current.members.map(member => member.change_id);
+  const eligible = [];
+  for (const key of members) {
+    const file = path.join(row.root, key, "runner-slot.json");
+    if (exists(file)) {
+      const slot = readCheckpoint(row.root, "slot", key);
+      need(slot.wave_id === live.current.wave_id, "Foreign slot");
+      need(!["launching", "running"].includes(slot.state), "Driver in flight");
+      if (slot.tick?.hold) continue;
+    }
+    try { assertTickAllowed(row.root, row.project, key, members); }
+    catch (error) {
+      if (["pending-decision-card", "decision-does-not-permit-continuation"].includes(error.decisionGateCode)) continue;
+      throw error;
+    }
+    eligible.push(key);
+  }
+  need(eligible.length, "No eligible recovery peer");
+  return eligible;
+}
+
+async function interactivePatrol(file, row, ctx, result) {
+  const { stallGuard, adapter, localAlert } = ctx.host;
+  need(ctx.current && stallGuard?.adapter === adapter, "Unbound interactive recovery");
+  const lease = await acquireTick(row.root);
+  need(lease, "Active tick");
+  try {
+    const verify = () => {
+      lease.verifyOwner();
+      need(!exists(file + ".update") && readRegistry(file).some(item =>
+        JSON.stringify(item) === JSON.stringify(row)), "Enrollment changed");
+      return recoveryMembers(row, ctx);
+    };
+    const route = localAlert?.adapter === adapter ? localAlert : undefined;
+    Object.assign(result, reconcileAttention({ recordsRoot: row.root, project: row.project }, route));
+    return await guardSupervisor(row, ctx.current.wave_id, stallGuard, verify,
+      request => observe(ctx, request), Date.now, result.localAlertError);
+  } finally { await lease.release(); }
+}
+
+function invalidateSample(root) {
+  return withGuardState(root, Date.now, false, (state, save) => {
+    if (state.sample && !state.attempt) {
+      state.sample = null;
+      save();
+    }
+  });
+}
+
+function withGuardState(root, clock, create, action) {
+  need(privateRecordsRoot(root) === root, "Unsafe stall root");
+  const dir = path.join(root, "stall-guard");
+  if (!create && !exists(dir)) return;
+  if (!exists(dir)) mkdirSync(dir, { mode: 0o700 });
+  const directory = verifyPrivateDirectory(dir);
+  need(process.platform === "win32" || (directory.mode & 0o7777n) === 0o700n, "Unsafe stall directory");
+  return exclusive(path.join(dir, "patrol.lock"), async () => {
+    const file = path.join(dir, "guard.json");
+    const state = guardState(file, clock());
+    const save = () => {
+      need(sameNode(directory, verifyPrivateDirectory(dir)), "Stall directory changed");
+      state.last = clock();
+      put(file, state, true);
+    };
+    return action(state, save, dir);
+  });
+}
+
+// Called with an authenticated host and frozen membership proof. A failed
+// launch remains reserved until the host proves the entire attempt absent.
+export async function guardSupervisor(row, wave, route, verify, observeLive, clock = Date.now, localAlertError) {
+  const { root, project, host_sha256, grant_sha256 } = row;
+  need(privateRecordsRoot(root) === root && ["herdr", "orca"].includes(route.adapter), "Unknown recovery route");
+  return withGuardState(root, clock, true, async (state, save, dir) => {
+    const reset = () => {
+      if (!state.attempt) {
+        state.sample = null;
+        save();
+      }
+      return "held";
+    };
+    const adapter = route.adapter;
+    const validPane = adapter === "herdr" ? coreRecoveryPane : orcaRecoveryPane;
+    let frozen;
+    const check = () => {
+      const members = verify();
+      need(Array.isArray(members) && members.length > 0, "No verified members");
+      frozen ??= JSON.stringify(members);
+      need(JSON.stringify(members) === frozen, "Eligible peers changed");
+      return members;
+    };
+    const request = async stage => {
+      const members = check();
+      const challenge = { operation: "supervisor-recovery", stage, project, wave, host_sha256, grant_sha256,
+        nonce: randomUUID(), attempt: state.attempt?.id ?? "", analyzer_pane: state.attempt?.analyzer ?? "",
+        successor_pane: state.attempt?.successor ?? "", members_sha256: hash(JSON.stringify(members)) };
+      const start = clock();
+      const reply = await bounded(() => observeLive(challenge));
+      need(Object.entries(challenge).every(([key, value]) => reply[key] === value) &&
+        reply.evidence_verified === true && (stage === "observe" || reply.trigger_authorized === true) &&
+        instant(reply.observed_at) && reply.observed_at >= start &&
+        reply.observed_at <= clock() && start >= state.last &&
+        challenge.members_sha256 === hash(JSON.stringify(check())), "Stale recovery evidence");
+      const owner = reply.supervisor;
+      need(owner?.verified === true && owner.caller === false && owner.role === "supervisor" && owner.agent === "agy" &&
+        [owner.pane, owner.boot, owner.start, owner.progress].every(opaque) &&
+        typeof owner.placement === "string" && owner.placement.length > 0 && owner.placement.length <= 256 &&
+        Number.isSafeInteger(owner.pid) && owner.pid > 0 && owner.waitsVerified === true &&
+        owner.driverActive === false && instant(owner.monitorUntil) && owner.monitorUntil <= start &&
+        owner.resumed === false && owner.terminationFailed === false && inactive.includes(owner.status),
+      "Unconfirmed stall");
+      const binding = hash(JSON.stringify([project, wave, host_sha256, grant_sha256, members, adapter,
+        owner.pane, owner.placement, owner.pid, owner.boot, owner.start, owner.progress]));
+      return { reply, owner, binding, members };
+    };
+    try {
+      const { reply, owner, binding, members } = await request("observe");
+      const now = reply.observed_at;
+      if (state.attempt) {
+        if (reply.attemptAbsent === true && reply.noEffects === true && reply.custodyClear === true) {
+          state.attempt = null;
+          return reset();
+        }
+        need(state.sample.binding === binding && ["analyzing", "analyzer-started"].includes(state.attempt.stage),
+          "Reconcile interrupted recovery");
+      } else {
+        const previous = state.sample;
+        need(!previous || (previous.nonce !== reply.nonce && now > state.last), "Repeated observation");
+        // An alert failure invalidates earlier evidence. Stable delivery outages
+        // still permit independent confirmation for the same eligible peers.
+        const observation = hash(JSON.stringify([binding, owner.status, localAlertError]));
+        const first = previous?.binding === observation && now - state.last <= 420000 ? previous.first : now;
+        state.sample = { binding: observation, first, nonce: reply.nonce };
+        save();
+        if (now - first < 360000) return "observed";
+        const reserve = await request("reserve");
+        need(reserve.binding === binding && reserve.owner.status === owner.status, "Supervisor changed");
+        const time = clock();
+        state.reservations = state.reservations.filter(t => time - t < 900000);
+        need(row.restarts.every(t => t <= time) &&
+          row.restarts.filter(t => time - t < 900000).length + state.reservations.length < 3, "Restart cap");
+        const id = randomUUID();
+        const snapshot = id + ".json";
+        diagnosticLaunch(route.sandbox, id, snapshot);
+        state.sample.binding = binding;
+        state.reservations.push(time);
+        state.attempt = { id, stage: "reserved", analyzer: null, successor: null };
+        save();
+        const evidence = { version: 1, adapter, status: owner.status, first, observed: now,
+          eligible: members.length, identity: binding, attempts: state.reservations.length };
+        need(Buffer.byteLength(JSON.stringify(evidence)) < 8192, "Oversized diagnostic");
+        const snapshotHash = put(path.join(dir, snapshot), evidence);
+        const live = await request("diagnose");
+        need(live.binding === binding && live.owner.status === owner.status, "Changed launch evidence");
+        need(hash(readBytes(path.join(dir, snapshot), 8192, { ownerOnly: true })) === snapshotHash, "Changed snapshot");
+        const launch = diagnosticLaunch(route.sandbox, id, snapshot);
+        const launched = await bounded(() => route.launch({ ...launch,
+          placement: owner.placement, outliveParent: adapter === "herdr" }));
+        need(launched.attempt === id && opaque(launched.pane) && launched.pane !== owner.pane, "Unverified analyzer");
+        state.attempt.analyzer = launched.pane;
+        state.attempt.stage = "analyzing";
+        save();
+      }
+      const attempt = state.attempt;
+      const inspect = async (stage, successor = false, exclusive = false) => {
+        const live = await request(stage);
+        const { analyzer, successor: next } = live.reply;
+        const prior = live.owner;
+        const owned = (pane, expected) => pane?.pane === expected && pane.visible === true &&
+          pane.owned === true && pane.agent === "agy" && validPane(pane, owner.placement);
+        need(binding === live.binding && owned(analyzer, attempt.analyzer) &&
+          analyzer.contained === true && analyzer.violations === 0,
+        "Unverified diagnostic result");
+        if (attempt.stage === "analyzing") {
+          need(analyzer.activeTurn === true, "Unverified diagnostic startup");
+          attempt.stage = "analyzer-started";
+          save();
+        }
+        if (stage === "replace" && analyzer.complete === false) return false;
+        need(analyzer.complete === true, "Unverified diagnostic completion");
+        need(prior.exited === true && prior.treeEmpty === true && ["released", "fenced"].includes(prior.custody) &&
+          prior.gitVerified === true && prior.githubVerified === true, "Unverified predecessor exit or reconciliation");
+        if (successor) need(owned(next, attempt.successor) && next.activeTurn === true && (!exclusive || next.exclusive === true),
+          "Unverified successor");
+        return true;
+      };
+      if (!await inspect("replace")) return "held";
+      attempt.stage = "starting";
+      save();
+      check();
+      const launched = await bounded(() => route.launch({ role: "successor", visible: true,
+        placement: owner.placement, outliveParent: adapter === "herdr", attempt: attempt.id, dispatch: false, readOnly: true }));
+      need(launched.attempt === attempt.id && opaque(launched.pane) &&
+        ![owner.pane, attempt.analyzer].includes(launched.pane), "Ambiguous successor");
+      attempt.successor = launched.pane;
+      attempt.stage = "acquiring";
+      save();
+      await inspect("acquire", true);
+      const target = { attempt: attempt.id, pane: attempt.successor };
+      check();
+      const lease = await bounded(() => route.acquire({ ...target }));
+      need(lease?.exclusive === true && lease.attempt === attempt.id && lease.pane === target.pane,
+        "No exclusive successor custody");
+      attempt.stage = "enabling";
+      save();
+      await inspect("enable", true, true);
+      need(await bounded(() => route.enable({ ...target, members: check() })) === true, "Activation unverified");
+      attempt.stage = "retiring";
+      save();
+      await inspect("retire", true, true);
+      check();
+      need(await bounded(() => route.retire({ attempt: attempt.id, pane: owner.pane, pid: owner.pid,
+        start: owner.start, boot: owner.boot, placement: owner.placement })) === true, "Retirement unverified");
+      state.attempt = null;
+      state.sample = null;
+      save();
+      return "recovered";
+    } catch (error) {
+      reset();
+      throw error;
+    }
+  });
+}
+
 export async function patrol(file, runtime = {}) {
   const rows = readRegistry(file);
   const results = [];
   for (const row of rows) {
     let status = "held";
+    const attention = {};
     try {
       const now = Date.now();
       const selected = runtime.global_config_root ?? process.env.OPENSPEC_DELIVERY_GLOBAL_CONFIG_ROOT;
@@ -212,7 +474,12 @@ export async function patrol(file, runtime = {}) {
       need(!["held", "suspect", "backoff"].includes(row.status) &&
         row.restarts.every(time => time <= now) && row.restarts.filter(time => now - time < 900000).length < 3,
       "Recovery hold");
-      const ctx = await bind(row);
+      const ctx = await bind(row, false, true);
+      if (ctx.host.stallGuard !== undefined) {
+        status = await interactivePatrol(file, row, ctx, attention);
+        results.push({ project: row.project, status, ...attention });
+        continue;
+      }
       const events = await observations(ctx.host, runtime.transport, ctx);
       const reply = await observe(ctx, { operation: "watchdog-tick", project: row.project, nonce: randomUUID(),
         grant_sha256: row.grant_sha256, wave: ctx.wave, observations_sha256: hash(JSON.stringify(events)) });
@@ -226,14 +493,21 @@ export async function patrol(file, runtime = {}) {
       const data = await (runtime.execute ?? execute)(process.execPath, args, { cwd: row.root, env, timeout: process.platform === "win32" ? 290000 : 110000 });
       const result = parseRecordJson(Buffer.from(data));
       if (["idle", "observed", "busy", "exhausted", "settled"].includes(result.status)) status = result.status;
-    } catch { /* No fallback launch, ticket replay or silent registry edits. */ }
-    results.push({ project: row.project, status });
+      if (["local-alert-failed", "local-alert-clear-failed", "card-expired"].includes(result.localAlertError)) {
+        attention.localAlertError = result.localAlertError;
+      }
+    } catch {
+      try { await invalidateSample(row.root); }
+      catch { /* Unsafe or busy history remains held. */ }
+    }
+    results.push({ project: row.project, status, ...attention });
   }
   return summary(results);
 }
 
 function summary(rows) {
-  return rows.map(({ project, status }) => ({
+  return rows.map(({ project, status, localAlertError }) => ({
+    ...(localAlertError && { localAlertError }),
     project: /(?:^sk-|token|password|secret|credential|[a-f0-9]{32})/i.test(project) ?
       "project-" + hash(project).slice(0, 12) : project, status,
   }));

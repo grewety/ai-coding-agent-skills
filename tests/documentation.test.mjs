@@ -50,9 +50,8 @@ test("portable Driver guidance preserves custody, stream framing and safe closeo
   const retirement = herdr.split(/^## /m).find(section => section.startsWith("Retire finished Drivers"));
   assert.match(retirement, /hc kill <addr>.*confirm exit.*hc rm <addr>/i);
   assert.match(retirement, /already exited.*only `hc rm <addr>`/i);
-  const warning = "`hc stop` does not exist";
-  assert.ok(retirement.includes(warning));
-  for (const [name, source] of Object.entries({ herdr: herdr.replace(warning, ""), cli, dispatch, skill })) {
+  assert.ok(retirement.includes("Core has no stop subcommand."));
+  for (const [name, source] of Object.entries({ herdr, cli, dispatch, skill })) {
     assert.doesNotMatch(source, /\bhc\s+stop\b/i, `Unsupported Core command in ${name}`);
   }
   assert.ok(cli.includes("[Driver retirement](herdr.md#retire-finished-drivers)"));
@@ -831,12 +830,12 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.67\.0/);
+      assert.match(source, /1\.68\.0/);
       if (file === "docs/delivery-operations.md") {
         assert.match(source, /default-uninitialized/);
         assert.match(source, /0700\s+directories and 0600 files/);
       }
-      assert.match(source, /Supervisor is 1\.36\.1/);
+      assert.match(source, /Supervisor is 1\.37\.0/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.36.1
+version: 1.37.0
 ---
 
 # Supervise a release train
@@ -12,6 +12,8 @@ Inspect [handover and decision contracts offline](references/handover.md#inspect
 Use the [portable dispatch protocol and request templates](references/dispatch.md) for parallel or sequential choices, monitoring and escalation.
 
 Use [one bounded tick](references/wave-train.md#one-bounded-tick) only with a pinned host, exclusive grant and private portfolio. Use [pinned JSON or custom hosts](references/handover.md#operator-binding). Drain the old engine before cutover. Continue observing and reaping during pauses. Require full workload exit before replacement.
+
+For [interactive stall recovery](references/wave-train.md#interactive-stall-recovery), qualify read-only diagnosis separately on Core or Orca. Verify full predecessor exit, live reconciliation and exclusive successor startup. Local alerts never resolve a card. Inspect concurrent holds by exact ID.
 
 Inspect with `wave-train-runner.mjs status`, `explain-slot <change_id>` or `doctor --timer-context`. See [read-only inspection](references/wave-train.md#read-only-inspection) and [handover trust](references/handover.md#inspection-evidence).
 

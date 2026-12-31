@@ -705,7 +705,7 @@ to a promoted improvement before recommending merge.
 ## Async governance decisions
 
 Use `scripts/decision-gate-bridge.mjs` directly or through
-`wave-train.mjs decision-gate`. The bridge keeps one pending card per project in
+`wave-train.mjs decision-gate`. The bridge keeps one pending wave card and one pending card per distinct held slot in
 the private directory passed explicitly as `--records-root <dir>`.
 Use the grant's canonical project key, such as `sample-widget`. Put
 `decisionRecordsRoot` in the grant when the ledger lives outside the claim
@@ -733,6 +733,10 @@ codes from A1–A4 for the first card of a change and the next letter for each
 later card. The bridge assigns cardId. The optional UTC expiresAt must be
 strictly after createdAt and can extend up to seven days. An expired pending
 card still blocks the train until an authorized cancellation.
+
+Supply the exact cardId for out-of-order replies, cancellations and inspection. Implicit inspection requires at most one pending card. Reserve enough bytes for all replies together. A wave proceed cannot override a slot halt for the same change.
+
+Tick saves a deterministic `tick.hold_id` and incremented hold_count with each new hold in runner-slot.json before publishing the card. Retry the same incident ID after interrupted association even if the card already resolved. Clear it with the hold after verified proceed. Stop on ambiguous matches or an unlinked legacy incident. Upgrade all readers together before publishing concurrent cards.
 
 Read back selectedOption, find that exact code in options, and reconcile its
 label, scope, candidate and outcome before acting. The record carries
@@ -822,6 +826,20 @@ node wave-train-watchdog.mjs --registry "$STATE_ROOT/registry.json" --unenroll -
 Include `--bus "$BUS_ROOT"` for a bound Target-Hosted Bus. Enroll explicitly. Pass --registry or set STATE_ROOT. Review loginctl enable-linger for systemd --user. For WSL2 arrange a Windows Task Scheduler wake before the Linux timer and use native ext4. Windows uses IgnoreNew and Job Object containment. Explicitly re-enroll changed pins. Unenroll before rebinding roots. The service option only prints templates for user systemd, cron, launchd, Task Scheduler and Herdr or Orca. Include `--registry "$STATE_ROOT/registry.json"` to render native paths. Keep KillMode=process and AbandonProcessGroup for detached workers and skip overlapping Windows runs. Review service installation, external polling and launch authority separately. For local observation run a separate process with --registry and `--listen 127.0.0.1 --port 8787` or ::1. Only GET /api/v1/state returns project keys and status.
 
 Patrol requests one bounded tick per eligible registry row. Authenticate issue approvers by login and numeric ID, recheck admission, PR observations, grant, custody, approval and pending decisions before launch. Never interpret comments as authority. Preserve the registry on unknown evidence. Three restarts in fifteen minutes block recovery. Under a hold continue direct ticks for observation and overdue workload reaping.
+
+## Interactive stall recovery
+
+Opt in through a separately qualified, hash-pinned runner-host.mjs with a `stallGuard` matching host.adapter (herdr or orca). This selects recovery for a claimed tick wave during --once. Keep scheduling direct ticks for Driver observation and reaping. Without this binding, ordinary patrol applies. Never use a failed check to switch routes.
+
+Under tick and project exclusion, verify positive remaining waves, both pauses absent, UTC deadline and live pins. Only eligible peers in the verified frozen wave may recover around slot holds. Wave, omitted, malformed or foreign scope blocks recovery. Recheck at every transition. Observe two fresh independent idle, done or exited samples at least 360 seconds apart with identical identity and progress. Restart the interval after a gap over 420 seconds, failed admission or a change in local alert failure status. A persistent delivery outage leaves eligible peers observable. Prove no Driver turn or monitor wait explains inactivity. Unknown evidence holds.
+
+Keep `stall-guard/guard.json` and redacted attempt snapshots outside Git under the private project root (0700/0600 or verified equivalent ACLs). The runner reserves child `state.json` files for legacy evidence. Reserve before launching. Count failed attempts and registry restarts toward three in 15 minutes. Reconcile an interrupted attempt by UUID and live handles. Require proven absence, no effects and clear custody before abandoning it. Never replay a launch from a journal.
+
+For each supervisor-recovery challenge, host.observe must echo all fields and independently verify the live project and requested attempt. Return evidence_verified and a verified supervisor with caller false, role, AgY identity, placement, pane, boot, PID, start, progress, status, waitsVerified, driverActive, monitorUntil (epoch ms, zero if absent), resumed and terminationFailed. Require trigger_authorized for each effect after observation. Reconcile current Git, all open PRs and outstanding actions before asserting gitVerified and githubVerified. Never derive these values from terminal text.
+
+Provide a fresh empty private sandbox.home and prove isolated, qualified enforcement of readOnly, noNetwork, noCredentials, noShell and verified PreToolUse settings. Implement bounded launch, acquire, enable and retire callbacks. Launch only the fixed visible analyzer with the supplied clean environment, read-only snapshot and deny-by-default tool policy. Treat every field as untrusted. Return the attempt and pane. Independently prove owned placement, visibility, agent and turn for analyzer and successor. Record the analyzer’s active turn at startup. Its completed turn may be inactive. Report containment, zero violations and completed diagnosis before replacement.
+
+Require verified full process tree exit and released or fenced custody. Leave a live predecessor alone. Launch the successor without dispatch, acquire exclusive custody for its exact attempt and pane, verify live startup and recheck controls before enabling eligible peers. Recheck exact identity inside each callback, especially before retiring the exited predecessor pane. Preserve Drivers, shells and ambiguous panes. Never promote the analyzer. Missing live qualification disables recovery. Disable the route and settle all concurrent cards before reverting readers.
 
 ## Pipeline prompts
 
@@ -931,7 +949,7 @@ Qualify containment before charging an attempt. Linux uses a kernel subreaper an
 
 Keep ticking under pause, expiry and pending decisions. Phase A observes all owners and reaps overdue workloads before new action checks. Verify OS, machine, distro, boot and native process start identity. A sleep gap over one minute grants one 30-second deadline extension per launch. Material rollback holds actions. A new boot on the same verified machine or distro invalidates an old tick lock without granting cross-boot signal authority. Consumed exits remain final. Under portfolio exclusion release reservations for proven exits and interrupted intents whose predecessor still matches, even during holds and after closeout. Preserve the original records and reconcile ambiguous outcomes with an operator.
 
-Phase B freezes disjoint paths and members before moving briefs. Reserve capacity before publishing the launching slot. Patrol and direct entry share tick exclusion. Always include the member’s own openspec/changes/<change_id>/ in scope checks and exclude sibling plans, even under a broad openspec scope. Shared portfolio exclusion serializes wiki moves. Do not backfill or count a partially moved wave twice. Only explicit slot decisions permit unrelated members of that same wave to proceed. Pending decisions block patrol and new claims. A second held member retains its checkpoint until its card can be published. Never reset, clean, stash or commit dirty work automatically. Inspect private status, binary patches and untracked snapshots before the single permitted same-stage retry. Subsequent gates, review and fixes require a clean worktree.
+Phase B freezes disjoint paths and members before moving briefs. Reserve capacity before publishing the launching slot. Patrol and direct entry share tick exclusion. Always include the member’s own openspec/changes/<change_id>/ in scope checks and exclude sibling plans, even under a broad openspec scope. Shared portfolio exclusion serializes wiki moves. Do not backfill or count a partially moved wave twice. Only explicit slot decisions permit unrelated members of that same wave to proceed. Pending decisions block ordinary patrol and new claims. Each held member retains its checkpoint and independent card. Never reset, clean, stash or commit dirty work automatically. Inspect private status, binary patches and untracked snapshots before the single permitted same-stage retry. Subsequent gates, review and fixes require a clean worktree.
 
 The last open wave remains current at the grant limit. Only verified signed terminal evidence permits advancement. After final closeout, status omits slots and explain-slot can still inspect a named final member.
 

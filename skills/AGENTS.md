@@ -12,7 +12,7 @@ Own optional, versioned agent playbooks that contributors can install and reuse 
 | Path | Owns |
 | --- | --- |
 | `autonomous-ai-agents/` | Optional portable outcome/review core, qualified terminal worker adapters, and operator role/model configuration. |
-| `delivery-operations/` | Optional Supervisor dispatch, reactive monitoring, handoff and evidence-bound wiki upkeep. |
+| `delivery-operations/` | Opt-in Supervisor dispatch, monitoring, recovery, alerts, handoff and evidence-bound wiki upkeep. |
 | `software-development/` | OpenSpec delivery modes, observation-driven routing, protected integration, commit batches and wireframes. |
 
 ## Local Contracts

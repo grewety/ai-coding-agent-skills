@@ -37,6 +37,8 @@ async function releaseSource(directory, source = root) {
   assert.match(roles ?? "", /1\.43\.0[\s\S]*1\.58\.0/u);
   const context = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1245)"));
   const handover = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1263)"));
+  const stall = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1288)"));
+  assert.match(stall ?? "", /stall.*1\.37\.0.*1\.68\.0/u);
   const guard = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1270)"));
   assert.match(guard ?? "", /tick\.guard.*1\.36\.1.*1\.64\.1/u);
   assert.match(handover ?? "", /--schema.*1\.36\.0.*1\.64\.0/u);
@@ -65,8 +67,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /OpenSpec 2\.4\.2 on Node 22\.20\.0\+/);
   assert.match(first, /\| capability-wireframes \| 1\.5\.2 \|/);
   assert.match(first, /\| openspec-next \| 0\.11\.6 \|/);
-  assert.match(first, /\| release-train-supervisor \| 1\.36\.1 \| 50 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.67\.0 \| 2 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.37\.0 \| 50 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.68\.0 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.49\.0 \| 57 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.33\.0 \| 50 \|/);
   assert.match(first, /\| openspec-development \| 1\.33\.0 \| 4 \|/);
