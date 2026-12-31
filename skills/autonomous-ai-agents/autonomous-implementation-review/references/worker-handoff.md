@@ -381,7 +381,7 @@ For a blocker, `convergenceDecision` checks the retained record, exact grant obs
 ## Offline token admission
 
 After `--prepare`, retain its `runtime`, `proofLevel` and `exportSha256` in
-the independent expectation. Also retain `fallbackRuntime` when returned.
+the independent expectation. Also retain `fallbackRuntime` and the entire independent `apiKeyFailover` expectation when returned. Schema 4 Claude host OAuth can use an approved free AgY native home before one terminal Claude API attempt. Require integrated fallback adoption, independent `fallbackQualification` with command denial for AgY and `apiKeyQualification` for the paid model and cap. Verify structured quota failures on every free attempt. Overload permits only the free transition. Reserve the full paid cap against shared run and change limits before reading the private key file. Keep its path and contents out of handovers. Preserve the sibling USD ledger, anchor and primary settlement together for recovery.
 Use the reviewed host configuration and a private template containing the
 existing admission fields: schema version 2,
 the host configuration pin, phase, ledger directory, schema-2 token budget,

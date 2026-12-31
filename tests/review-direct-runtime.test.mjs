@@ -1237,6 +1237,61 @@ test("single authorized smoke probe reserves finite cost and seals only syntheti
   });
 
 test("Claude OAuth keeps paired whole-file reads with conflicting ambient credential variables", async (t) => {
+  await t.test("Claude terminal failover requires bounded versioned host and integrated adoption", () => {
+    const apiKeyFailover = { client: "claude", model: "claude-paid", maxBudgetUsd: 1.25, maxRunUsd: 2, maxChangeUsd: 3,
+      authentication: { mode: "api-key", envFile: path.resolve("synthetic.key") } };
+    const host = { schemaVersion: 4, proofLevel: "receipt-only", reviewer: { client: "claude", model: "claude-free" }, apiKeyFailover };
+    const fallbackReviewer = { client: "agy", model: "gemini-example",
+      authentication: { mode: "native-home", home: path.resolve("synthetic-home") } };
+    for (const value of [host, { ...host, fallbackReviewer }, { ...host, apiKeyFailover: undefined, fallbackReviewer }]) {
+      const config = directReviewHost(value);
+      const check = fallbackAllowed => preflight.checkedHostConfig({}, { model: host.reviewer.model },
+        { proofLevel: host.proofLevel, fallbackAllowed }, true, config);
+      assert.throws(() => check(false), /adopted/);
+      assert.equal(check(true).apiKeyFailover?.maxBudgetUsd, value.apiKeyFailover?.maxBudgetUsd);
+    }
+    for (const bad of [{ maxBudgetUsd: 0 }, { maxBudgetUsd: 0.0000001 }, { maxBudgetUsd: 11 },
+      { maxRunUsd: undefined }, { maxRunUsd: 1 }, { maxChangeUsd: 26 }, { maxChangeUsd: undefined },
+      { authentication: { mode: "api-key", envFile: "relative" } }, { client: "agy" }]) {
+      assert.throws(() => directReviewHost({ ...host, apiKeyFailover: { ...apiKeyFailover, ...bad } }));
+    }
+    assert.throws(() => directReviewHost({ ...host, secondOpinionReviewer: fallbackReviewer }));
+    assert.throws(() => directReviewHost({ ...host, schemaVersion: 3, maxBudgetUsd: 1 }));
+  });
+
+  await t.test("quota proof binds native identities and excludes conflicting frames", () => {
+    const session = "01234567-89ab-4cde-8012-3456789abcde";
+    const conversation_id = "11234567-89ab-4cde-8012-3456789abcde";
+    const cwd = path.resolve("packet"), model = "example";
+    const proof = (client, events, stderr = "") => supervisor.quotaProof({
+      stdout: Buffer.from(events.map(e => JSON.stringify(e) + "\n").join("")), stderr: Buffer.from(stderr),
+      code: 1, signal: null, outcome: "exit", quiescent: true
+    }, { session, runtime: { model, client } }, cwd);
+    const init = { type: "system", subtype: "init", cwd, model, session_id: session };
+    const rate = { type: "rate_limit_event", session_id: session, rate_limit_info: { status: "rejected" } };
+    const last = { type: "result", session_id: session, subtype: "error", is_error: true };
+    const frames = [init, rate, last];
+    assert.equal(proof("claude", frames).failureEvidence.reasonCode, "quota_exhausted");
+    for (const bad of [[init, last], [...frames, last], [init, rate, { ...last, subtype: "success" }],
+      [init, { ...rate, rate_limit_info: { status: "rejected", isUsingOverage: true, overageStatus: "allowed" } }, last],
+      [init, rate, { ...last, error: { code: 401 } }], [{ ...init, model: "other" }, rate, last]]) {
+      assert.equal(proof("claude", bad), undefined);
+    }
+    for (const stderr of ["529", "403", "401", "model unavailable"]) assert.equal(proof("claude", frames, stderr), undefined);
+    const first = { event: "init", conversation_id, init: { model, cwd } };
+    const error = { event: "error", conversation_id, error: { code: 429 } };
+    assert.equal(proof("agy", [first, error]).failureEvidence.eventType, "error_frame");
+    assert.equal(proof("agy", [first, { event: "result", result: { conversation_id, status: "RESOURCE_EXHAUSTED" } }])
+      .failureEvidence.eventType, "result_error");
+    for (const invalid of [{ ...first, init: { cwd, model: "other" } }, { ...first, init: { cwd: "other", model } },
+      { event: "init", init: { cwd, model, conversation_id } }, { ...first, conversation_id: session }]) {
+      assert.equal(proof("agy", [invalid, error]), undefined);
+    }
+    for (const invalid of [{ ...error, conversation_id: session }, { ...error, success: true },
+      { ...error, result: { status: "SUCCESS" } }, { ...error, error: { code: 429, status: "CANCELLED" } }]) {
+      assert.equal(proof("agy", [first, invalid]), undefined);
+    }
+  });
   const f = await directFixture(t, "ok", { proofLevel: "whole-file-read", authMode: "native-home" });
   const prep = await prepareFixture(f);
   assert.match((await runFixture(f, "--check", ...f.flags, ...f.hostFlags, ...f.admissionFlags)).error, /reviewer qualification/);

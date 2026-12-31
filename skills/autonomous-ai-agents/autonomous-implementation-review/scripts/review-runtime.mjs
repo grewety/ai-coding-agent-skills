@@ -7,20 +7,21 @@ import { verifyHarnessSeal } from "./harness-result.mjs";
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { homedir, userInfo } from "node:os";
-import { extractCostTelemetry, extractTokenTelemetry, installedReviewer, invocation, packetContent, secondConfig, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
+import { stageConfig, extractCostTelemetry, extractTokenTelemetry, installedReviewer, invocation, packetContent, secondConfig, reviewerAuthHome, reviewerAuthVariable, reviewerEnvironmentDigest, reviewerEnvironmentRoots, reviewerHelp,
   reviewerMetadataEnvironment, reviewerProvider } from "./review-direct-adapters.mjs";
 import { admitReceipt, classifyNativeOutputError, describeFile, directPacketPrompt, checkPacketInputs, checkCommandLimit, verifyStaticStages, checkStaticAgyPackets, packetIdentity, receiptContext, sanitizeNative } from "./review-direct-receipt.mjs";
 import { randomUUID } from "node:crypto";
-import { observeSupervisor, reviewBackends, superviseReview, supervisorCommand, unavailableProcess } from "./review-direct-supervisor.mjs";
+import { quotaProof, observeSupervisor, reviewBackends, superviseReview, supervisorCommand, unavailableProcess } from "./review-direct-supervisor.mjs";
 import { observeWorktree } from "./review-direct-worktree.mjs";
 import { checkExport, digest, equal, fields, fileLimit, hash, jsonBytes, need, prepareExport, readJson, separate, totalLimit, uuid, validateReviewRequest } from "./review-inputs.mjs";
-import { legacyReviewFields, legacyReviewIdentity, readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
+import { readFailoverKey, legacyReviewFields, legacyReviewIdentity, readClosed, safePath, writeClosed } from "./worker-handoff.mjs";
 import { inspectPinnedFile, privatePath, privateTemporaryDirectory } from "./agent-configuration.mjs";
 import { auditVersion, reportedVersion } from "./runtime-version.mjs";
 export { extractCostTelemetry, extractTokenTelemetry } from "./review-direct-adapters.mjs";
 export { checkPacketInputs, checkStaticAgyPackets };
 export { checkConcurrencyQualification, qualifiedTokenLimits } from "./review-preflight.mjs";
 
+const paidReservation = Symbol("durable USD reservation");
 const upstreamSignals = {
   "upstream-rate-limited": /rate.limit|\b429\b/i,
   "upstream-overloaded": /overload|\b529\b/i,
@@ -115,7 +116,7 @@ export async function observeDirectRuntime(config, excluded, { probe = false, de
     const versionArgs = client === "grok" ? ["--no-auto-update", "--version"] : ["--version"];
     const version = reportedVersion((await metadata(versionArgs, "version")).stdout.toString("utf8"), label);
     need(version, "Unable to bind native version for " + client);
-    const { args, flags } = reviewerHelp(config.reviewer, version, config.proofLevel);
+    const { args, flags } = reviewerHelp(config.reviewer, version, config.proofLevel, config.authentication?.mode);
     const help = (await metadata(args, "help")).stdout.toString("utf8");
     const supported = new Set(help.match(/(?<![\w-])--[\w-]+/g));
     const claudeProbe = probe && client === "claude";
@@ -134,6 +135,7 @@ export async function observeDirectRuntime(config, excluded, { probe = false, de
     }
     need(pinFile().sha256 === executableSha256, "Installed reviewer changed during native capability preflight");
     return { executable, python, runtime: { ...config.reviewer, provider: reviewerProvider(config.reviewer), version, executableSha256,
+      ...(config.authentication?.mode === "api-key" && { authenticationMode: "api-key" }),
       ...(client === "agy" && config.authentication?.mode === "native-home" ? { authenticationMode: "native-home" } : {}),
       environmentRootsSha256: reviewerEnvironmentDigest(roots, config),
       capabilitySha256: hash(jsonBytes(capabilities)), supervisor } };
@@ -168,7 +170,7 @@ async function packetCopyStatus(root, files) {
 }
 
 export async function runDirectPacket({ request, expect, prepared, config, executable, python, exportDirectory,
-  excluded, index, session, prompt, supplement = "", begin, signal, probe = false, deadline, expectedBefore }) {
+  excluded, index, session, prompt, checkHostPin, supplement = "", begin, signal, probe = false, deadline, expectedBefore }) {
   const { runtime } = expect;
   const { client, maxBudgetUsd, timeoutMs, tokenAccounting } = config;
   const workspace = probe ? null : request.worker.identity.workspace;
@@ -182,6 +184,7 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
   const maxTurns = client === "claude" && config.maxRequests !== undefined ? Math.min(128, config.maxRequests) : undefined;
   const launch = { schemaVersion: client === "agy" ? 2 : 1, packet: index + 1, ...packetIdentity(prepared, index, session), invocationSha256: null,
     ...(request.mode === "approach" ? { planningRubric } : {}),
+    ...(config[paidReservation] && { reservationDigest: config[paidReservation] }),
     ...(config.schemaVersion === 4 ? { canonicalCitations: true } : {}),
     ...(maxTurns === undefined ? {} : { maxTurns }),
     backend: reviewBackends[process.platform], runtime, timeoutMs: 0,
@@ -250,6 +253,12 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         launch.diagnostic = "canceled";
       } else {
         launch.timeoutMs = remaining;
+        if (runtime.authenticationMode === "api-key") {
+          need(digest(config[paidReservation]), "Missing paid reservation");
+          await checkHostPin();
+          command.env.ANTHROPIC_API_KEY = await readFailoverKey(config.authentication.envFile, excluded);
+          need(!signal?.aborted, "Canceled paid launch");
+        }
         const proc = await superviseReview(python, command, { cwd, timeoutMs: remaining, signal, noFork });
         costTelemetry = tokenAccounting && proc.quiescent && proc.outcome === "exit" && proc.code === 0
           ? extractTokenTelemetry(proc.stdout, command.format, session)
@@ -261,11 +270,16 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         settlementUncertain = !proc.quiescent;
         const { code, quiescent, signal: processSignal, outcome } = proc;
         launch.process = { code, quiescent, signal: processSignal, outcome };
-        if (tokenAccounting && costTelemetry.state === "malformed") launch.diagnostic = "invalid-native-output";
+        const quota = config.captureQuota && !signal?.aborted && quotaProof(proc, launch, cwd);
+        if (quota) {
+          launch.diagnostic = "upstream-rate-limited";
+          Object.assign(launch, quota);
+          if (tokenAccounting) costTelemetry = { state: "absent" };
+        } else if (tokenAccounting && costTelemetry.state === "malformed") launch.diagnostic = "invalid-native-output";
         else if (deadline !== undefined && performance.now() >= deadline) launch.diagnostic = "timeout";
         else if (outcome !== "exit" || code !== 0 || !quiescent) {
           launch.diagnostic = directDiagnostic(proc);
-          if (config.fallbackReviewer && Object.hasOwn(upstreamSignals, launch.diagnostic)) {
+          if (config.fallbackReviewer && (client !== "claude" || !proc.stdout.length) && Object.hasOwn(upstreamSignals, launch.diagnostic)) {
             const message = proc.stderr.toString("utf8").trim();
             const expected = { "upstream-rate-limited": "upstream 429 rate limited", "upstream-overloaded": "upstream 529 overloaded",
               "upstream-model-unavailable": `upstream model ${config.reviewer.model} unavailable` }[launch.diagnostic];
@@ -275,7 +289,9 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         }
         else {
           try {
-            const redactions = [workspace, scratch, homedir(), command.env.HOME, command.env.USERPROFILE, command.env.GROK_HOME,
+            const redactions = [
+              ...(config[paidReservation] ? [config.authentication.envFile, command.env.ANTHROPIC_API_KEY] : []),
+              workspace, scratch, homedir(), command.env.HOME, command.env.USERPROFILE, command.env.GROK_HOME,
               ...Object.entries(command.env)
               .filter(([key, value]) => /KEY|TOKEN|CREDENTIAL/.test(key) && value.length >= 8).map(([, value]) => value)];
             stdout = sanitizeNative({ stdout: proc.stdout, format: command.format, cwd, files, redactions,
@@ -308,6 +324,8 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
         delete launch.diagnosticReason;
         delete launch.diagnosticDetail;
         delete launch.diagnosticEvidence;
+        delete launch.failureEvidence;
+        delete launch.failureFrames;
         stdout = Buffer.alloc(0);
       }
     }
@@ -320,34 +338,78 @@ export async function runDirectPacket({ request, expect, prepared, config, execu
   }
 }
 
-export async function runDirectWithFallback(options, context, clock) {
-  const first = await runDirectPacket(options);
-  const { expect, request, prepared, index } = options;
-  const runtime = expect.fallbackRuntime;
-  if (!first || !runtime) return first;
-  const { launch } = first;
+function settledFailure(launch) {
   const { code, outcome, quiescent, signal } = launch.process;
-  if (!Object.hasOwn(upstreamSignals, launch.diagnostic) || !launch.diagnosticEvidence ||
-      quiescent !== true || outcome !== "exit" || !Number.isSafeInteger(code) || code <= 0 || signal !== null ||
-      !equal(launch.before, launch.after) ||
-      !launch.exportBefore || !launch.exportAfter || !launch.copyBefore || !launch.copyAfter) return first;
-  const settings = Object.fromEntries(["client", "model", "reasoningEffort", "timeoutMs", "packetConcurrency"]
-    .filter((name) => Object.hasOwn(runtime, name)).map((name) => [name, runtime[name]]));
-  const config = { ...options.config, ...settings, reviewer: settings };
-  const session = randomUUID();
-  const prompt = directPacketPrompt(request, context, prepared, index, session, settings, config.maxBudgetUsd, expect.proofLevel);
-  const second = await runDirectPacket({ ...options, config, session, prompt, expectedBefore: launch.after,
-    expect: { ...expect, runtime }, begin: () => options.signal?.aborted ? 0 : clock.remaining() });
-  if (!second) return first;
-  launch.fallback = second.launch;
-  return { launch, stdout: second.stdout, costTelemetry: [first.costTelemetry, second.costTelemetry] };
+  return outcome === "exit" && quiescent === true && signal === null && Number.isSafeInteger(code) &&
+    (code > 0 || code === 0 && launch.failureEvidence) && launch.before && equal(launch.before, launch.after) &&
+    launch.exportBefore && launch.exportAfter && launch.copyBefore && launch.copyAfter;
+}
+
+export async function runDirectWithFallback(options, context, clock) {
+  const { expect, request, prepared, index, config, tokenLimits, usedSessions, signal } = options;
+  const cross = options.fallbackObserved;
+  const terminal = options.paidObserved;
+  const first = await runDirectPacket({ ...options, config: { ...config, captureQuota: Boolean(cross || terminal) } });
+  if (!first || !expect.fallbackRuntime && !terminal) return first;
+  const { launch } = first;
+  if (!settledFailure(launch)) return first;
+  const telemetry = [first.costTelemetry];
+  let previous = launch;
+  const execute = (stage, observed, runtime) => {
+    const session = randomUUID();
+    need(!usedSessions?.has(session), "Reused reviewer session");
+    usedSessions?.add(session);
+    const prompt = directPacketPrompt(request, context, prepared, index, session, stage.reviewer, stage.maxBudgetUsd, expect.proofLevel);
+    return runDirectPacket({ ...options, ...observed, config: stage, session, prompt, expectedBefore: previous.after,
+      expect: { ...expect, runtime }, begin: () => signal?.aborted ? 0 : clock.remaining() });
+  };
+  if (expect.fallbackRuntime) {
+    const eligible = launch.failureEvidence || launch.diagnosticEvidence &&
+      ["upstream-rate-limited", "upstream-overloaded", ...(!cross ? ["upstream-model-unavailable"] : [])].includes(launch.diagnostic);
+    if (!eligible) return first;
+    const runtime = expect.fallbackRuntime;
+    const { reasoningEffort, ...primary } = config.reviewer;
+    const reviewer = { ...primary, ...config.fallbackReviewer };
+    const stage = cross ? stageConfig(config, config.fallbackReviewer) : { ...config, ...reviewer, reviewer };
+    const second = await execute({ ...stage, captureQuota: Boolean(terminal), tokenAccounting: config.tokenAccounting,
+      tokenLimit: tokenLimits?.[1] }, cross, runtime);
+    if (!second) return first;
+    previous = launch.fallback = second.launch;
+    telemetry.push(second.costTelemetry);
+    first.costTelemetry = telemetry;
+    first.stdout = second.stdout;
+    const nativeSession = previous.failureFrames?.[0]?.conversation_id;
+    if (nativeSession) {
+      need(!usedSessions.has(nativeSession), "Reused AgY failure session");
+      usedSessions.add(nativeSession);
+    }
+  }
+  if (!terminal || !launch.failureEvidence || !previous.failureEvidence || !settledFailure(previous) ||
+      signal?.aborted || clock.remaining() <= 0) return first;
+  const paid = stageConfig(config, config.apiKeyFailover);
+  await options.checkHostPin();
+  let reservation;
+  try { reservation = await options.failover.reserve(index + 1, hash(jsonBytes(launch))); }
+  catch (error) {
+    if (error.code === "USD_CAP") return first;
+    throw error;
+  }
+  if (signal?.aborted || clock.remaining() <= 0) return first;
+  const last = await execute({ ...paid, [paidReservation]: reservation.failoverLedgerDigest }, terminal, terminal.runtime);
+  if (!last) return first;
+  launch.paid = last.launch;
+  if (last.launch.process.quiescent) {
+    const measured = last.launch.diagnostic === null && last.costTelemetry.state === "present";
+    await options.failover.settle(index + 1, measured ? last.costTelemetry : { state: "absent" });
+  }
+  return { launch, stdout: last.stdout, costTelemetry: telemetry };
 }
 
 export function reviewExportPreflight({ prepared, command, request, config, expect, options,
   excluded, hostFile, source, directory, configurationSha256 }) {
   const { proofLevel } = config;
   if (command === "--prepare" || request.reviewProtocol === "incremental-v1") {
-    checkExportHostPaths(prepared, [...excluded, hostFile, source, process.env.USERPROFILE, process.env.HOME]);
+    checkExportHostPaths(prepared, [...excluded, hostFile, config.apiKeyFailover?.authentication.envFile, source, process.env.USERPROFILE, process.env.HOME]);
   }
   if (config.client === "claude" && proofLevel !== "receipt-only") checkPacketTurns(prepared, 128);
   checkPacketInputs(request, prepared, config);

@@ -28,9 +28,9 @@ Isolate fixtures, including AgY homes. Preserve duration parity, behavioral, sec
 
 ## Always
 
-- Read applicable parent and child AGENTS.md before edits. Update contracts and child indexes when responsibilities or workflows change.
-- Follow [CONTRIBUTING.md](CONTRIBUTING.md) and its [documentation and distribution ownership](CONTRIBUTING.md#documentation-and-distribution-ownership) rules. Synchronize README and affected installation and SDLC guides in the same change. Block stale or contradictory guidance and rerun affected checks.
-- Read bundle versions from the [marketplace](.claude-plugin/marketplace.json), skill versions from canonical `SKILL.md` frontmatter and headroom from [limits](scripts/limits.json). Keep shared delivery helpers byte-identical. Indent skill scripts with two spaces.
+- Before editing, read applicable parent and child AGENTS.md files. Update contracts and child indexes for durable ownership or workflow changes.
+- Follow [CONTRIBUTING.md](CONTRIBUTING.md), including [documentation and distribution ownership](CONTRIBUTING.md#documentation-and-distribution-ownership). Sync README and affected installation and SDLC guides together. Block stale or conflicting guidance and rerun checks.
+- Use the [marketplace](.claude-plugin/marketplace.json) for bundle versions, canonical `SKILL.md` frontmatter for skill versions and [repository limits](scripts/limits.json) for headroom. Keep shared helpers byte-identical across packages. Indent skill scripts with two spaces.
 - Follow [portable package publication](CONTRIBUTING.md#portable-package-publication). Bump affected plugins, isolate bundles and ship complete canonical packages. Use synthetic examples. Project policy outranks skills.
 - Document current design. Git retains history.
 
@@ -63,7 +63,7 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 - When the verified integrated plan parent contains this contract, use Goal-First for eligible reversible local work and Task-Guided for prescribed methods, ordered dependencies and staged authority. Apply pre-execution-review, charter-v1 and continuous-goal under the workflow. Existing frozen approvals and authority stay bound to their integrated parent.
 - Follow [identity metadata](docs/openspec-metadata.md). Bind one verified proposal-time `github_issue` before approval. Offline drafts remain pending. Preserve full names, frozen plans and post-merge receipts.
 - Preserve optional annotated diff replay and legacy review evidence.
-- Follow [Direct-CLI review](docs/claude-reviewer.md). Test Linux mounts. `review-dispatch.mjs` is advisory. Supervisor owns `scripts/run-readonly-review.mjs --host-auth` for authorized read-only Claude host OAuth. `review-candidate.mjs` with `budget.mode: "tokens"` requires the exact `tokenQualification` runtime digest.
+- Follow [Direct-CLI review](docs/claude-reviewer.md). Test Linux mounts and offline Claude failover replay without a key file. `review-dispatch.mjs` is advisory. Supervisor owns `scripts/run-readonly-review.mjs --host-auth` for authorized read-only Claude host OAuth. `review-candidate.mjs` with `budget.mode: "tokens"` requires the exact `tokenQualification` runtime digest.
 - Apply [review policy](docs/openspec-review-configuration.md#repository-review-and-spend-policy), [runbook](docs/openspec-operator-runbook.md#repository-custody-and-closeout) and [retention rules](docs/openspec-operator-runbook.md#records-and-scratch-retention). Read limits via `policy-context`. Verify exact evidence before advancing. Hold unverified usage.
 
 ## Work Guidance

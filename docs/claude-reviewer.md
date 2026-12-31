@@ -62,7 +62,7 @@ Inspect `verdict` and ordered `reviews` even on exit zero. A veto or critical, h
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.42.0 from the optional `autonomous-orchestration` 1.32.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.43.0 from the optional `autonomous-orchestration` 1.33.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Windows native help probes recheck incomplete Job membership snapshots within
 the existing deadline. Help requires a zero exit and confirmed settlement.
@@ -109,7 +109,7 @@ The synthetic Direct-CLI fixtures were exercised in both full native test runs a
 | `kilo` | Headless run with a text attachment and `--variant` when selected | Supported provider environment key, embedded runtime with daemon discovery disabled, receipt-only |
 | `agy` | A single JSONL user message with `--effort` when selected | Approved native home or `GEMINI_API_KEY`, native `--settings` support with strict permissions and no interactive approvals, strict-mode and model readback, receipt-only |
 
-Claude, Codex and Pi can use their qualified host authentication. On Windows, omit `authentication` for standard Claude host OAuth. An explicitly approved private Claude home can use `"authentication":{"mode":"native-home","home":"/absolute/approved/home"}` in the external host configuration. Generate schema 4 for token and unlimited candidate reviews using `versionedReviewBudget: true` in setup. Schema 3 serves frozen USD plans. Both Anthropic credential variables are omitted from the client environment, and Level 2 still requires structured whole-file Read. Grok Level 1 accepts the same setting with the approved native Grok directory as its `GROK_HOME`. Select `"authentication":{"mode":"xai-api-key"}` for an explicit disposable Grok profile and supply `XAI_API_KEY` in the authorized launch environment. Antigravity receipt-only also accepts an approved private `native-home`; that route omits `GEMINI_API_KEY` and the Gemini provider override. Its disposable API-key route retains both requirements. Native-home execution and its live probe still require exact independent qualification and a separate grant. OpenCode and Kilo use disposable profiles with supported environment credentials. Keep the configuration and auth locations private. The runner does not copy login state. The provider-qualified OpenCode and Kilo routes accept `anthropic`, `openai`, `openrouter`, `xai`, `google`, `opencode` and `opencode-go` where the selected CLI supports that provider. A configured variant must exist for the selected model. [Grok headless](https://docs.x.ai/build/cli/headless-scripting), [Hermes classic CLI gateway](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/developer-guide/gateway-classic-cli.md), [OpenCode models and variants](https://opencode.ai/docs/models/), [Kilo CLI reference](https://kilo.ai/docs/code-with-ai/platforms/cli-reference), [Antigravity headless](https://antigravity.google/docs/cli/headless/), [Antigravity authentication](https://antigravity.google/docs/cli/install/).
+Claude, Codex and Pi can use their qualified host authentication. On Windows, omit `authentication` for standard Claude host OAuth. An explicitly approved private Claude home can use `"authentication":{"mode":"native-home","home":"/absolute/approved/home"}` in the external host configuration. Generate schema 4 for token and unlimited candidate reviews using `versionedReviewBudget: true` in setup. Schema 3 serves frozen USD plans. For schema 4 OAuth or an approved private Claude home, both Anthropic credential variables are omitted from the client environment, and Level 2 still requires structured whole-file Read. Grok Level 1 accepts the same setting with the approved native Grok directory as its `GROK_HOME`. Select `"authentication":{"mode":"xai-api-key"}` for an explicit disposable Grok profile and supply `XAI_API_KEY` in the authorized launch environment. Antigravity receipt-only also accepts an approved private `native-home`; that route omits `GEMINI_API_KEY` and the Gemini provider override. Its disposable API-key route retains both requirements. Native-home execution and its live probe still require exact independent qualification and a separate grant. OpenCode and Kilo use disposable profiles with supported environment credentials. Keep the configuration and auth locations private. The runner does not copy login state. The provider-qualified OpenCode and Kilo routes accept `anthropic`, `openai`, `openrouter`, `xai`, `google`, `opencode` and `opencode-go` where the selected CLI supports that provider. A configured variant must exist for the selected model. [Grok headless](https://docs.x.ai/build/cli/headless-scripting), [Hermes classic CLI gateway](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/developer-guide/gateway-classic-cli.md), [OpenCode models and variants](https://opencode.ai/docs/models/), [Kilo CLI reference](https://kilo.ai/docs/code-with-ai/platforms/cli-reference), [Antigravity headless](https://antigravity.google/docs/cli/headless/), [Antigravity authentication](https://antigravity.google/docs/cli/install/).
 
 Under a `propose-to-finish-ready` integrated parent, an Antigravity receipt-only
 native-home host may pin `fallbackReviewer` to `agy` / `gemini-4-carbon-medium`
@@ -120,6 +120,28 @@ failures stop. Offline replay verifies the primary failure, fallback runtime,
 actual model and packet evidence against the independently retained pins.
 
 Use Node 22+, native Git and Python 3 on the review host. Linux requires procfs and Python with pidfd support. Windows requires native `.exe` launchers, an NTFS evidence location, Windows PowerShell for read-only access checks and a process that can enter a nested Job Object. macOS requires unprivileged execution and `/usr/bin/git` with the Command Line Tools available. Keep the Git checkout, host configuration, evidence, and disposable packet directories at distinct canonical locations. The reviewer has ordinary host permissions. The packet boundary, capability restrictions and before/after comparisons detect specific integrity failures under those permissions.
+
+## Bounded Claude failover
+
+With integrated reviewer fallback enabled, schema 4 Claude host OAuth can use a separate receipt-only AgY `fallbackReviewer`, a terminal `apiKeyFailover`, or both. Add only the desired entries to the private host. For example, the following fragment allows one dollar per packet, two per run and five across the change. Replace both synthetic locations with private absolute paths.
+
+```json
+{
+  "fallbackReviewer": {
+    "client": "agy", "model": "gemini-4-carbon-medium",
+    "authentication": { "mode": "native-home", "home": "/absolute/approved/agy" }
+  },
+  "apiKeyFailover": {
+    "client": "claude", "model": "claude-opus-5-5",
+    "authentication": { "mode": "api-key", "envFile": "/absolute/approved/review.env" },
+    "maxBudgetUsd": 1, "maxRunUsd": 2, "maxChangeUsd": 5
+  }
+}
+```
+
+Keep the file outside checkout, exports and evidence. Use one literal `ANTHROPIC_API_KEY` assignment without quotes, shell syntax or additional variables. Require a regular file of at most 16 KiB, one link, no symlink ancestors, POSIX 0600 or owner-private NTFS ACL. Only the disposable paid child receives the key. Schema 4 OAuth ignores ambient `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`.
+
+Free AgY may follow a settled Claude 429, 529 or verified quota exhaustion. Only authenticated quota failures at **all** preceding stages allow billing. A 529 then 429, unavailable model, overage continuation, auth failure, text alone, cancellation or conflicting success stops payment. Omit second opinions and cross-critique. Standalone probes reject paid hosts. See [qualification and balances](openspec-review-configuration.md#claude-failover-accounting).
 
 ## Select review proof
 
@@ -151,7 +173,7 @@ original reviewer and verifier. A Grok configuration with packet concurrency 2 o
 ## Prepare and launch
 
 Use [external AI roles and backend setup](configurable-backends.md) to preview the client, model, optional effort, timeout and concurrency. The host pin binds the resulting bytes. Start with an independent schema 2 expectation holding `requestSha256`, `exportSha256` (initially null), `configurationSha256` and `model`. Retain the returned `exportSha256`, `runtime`, and any returned `proofLevel`
-or `fallbackRuntime` in the independent expectation. For frozen USD
+or `fallbackRuntime` and `apiKeyFailover` in the independent expectation. For frozen USD
 authority, also retain the returned `maxBudgetUsd`. For token or unlimited
 mode, retain the exact budget in the separate schema-2 admission. Token mode
 carries the three token caps, and unlimited mode carries its finite

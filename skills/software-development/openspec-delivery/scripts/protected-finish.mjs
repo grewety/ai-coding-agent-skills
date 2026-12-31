@@ -9,7 +9,7 @@ import { evidenceCommand } from "./evidence-cli.mjs";
 import { readBounded, sha256, verifyGateRun, verifyRepresentation, scopedPath, separate, verifyChildGatePolicy } from "./evidence-retention.mjs";
 import { verifyLocalHarness } from "./local-harness.mjs";
 import { verifyHarnessSeal } from "./harness-result.mjs";
-import { validateDirectHost } from "./agent-role-adapters.mjs";
+import { validatedReviewHost } from "./agent-role-config.mjs";
 import { parseStrictJson } from "./agent-configuration.mjs";
 import { protectedRemediation, verifyPrFixIntegration, verifyPrFixLineage, verifyRemediationEvidence } from "./pr-fix-lineage.mjs";
 import { finishObservationBound as bound, finishReadbackWindow as readbackWindow, finishTimestamp as time,
@@ -55,11 +55,12 @@ export function verifyReviewHostHarness(policy, options) {
     (process.getuid === undefined || [process.getuid(), 0].includes(stat.uid)), "Host file is untrusted");
   const bytes = readBounded(filename, 64 * 1024);
   need(sha256(bytes) === ref.sha256, "Host file SHA-256 mismatch");
-  const { proofLevel, authentication, ...host } = parseStrictJson(bytes);
+  const host = parseStrictJson(bytes);
+  const { proofLevel, authentication } = host;
   if (proofLevel === undefined && authentication === undefined) return verifyLocalHarness(options);
   need(proofLevel === undefined || proofLevel === (policy.proofLevel ?? "whole-file-read"),
     "Host proof level differs from the integrated parent");
-  const { localHarness: binding } = validateDirectHost(host);
+  const { localHarness: binding } = validatedReviewHost(host);
   if (!binding) {
     need(!harness, "Unexpected harness evidence without a host binding");
     return null;

@@ -130,7 +130,7 @@ Token-mode admission requires an independently verified `tokenQualification`
 in the private schema-2 admission. Use `schemaVersion: 1`,
 `kind: "bounded-review-tokens"`, `verified: true`, an independent
 `reference`, an `enforcementReference` and the matching
-`configurationSha256`. List the primary followed by the second opinion or any configured fallback in
+`configurationSha256`. List the primary followed by the second opinion or a configured free fallback in
 `tokenQualification.runtimes`. Each entry binds `runtimeSha256` to the canonical runtime
 JSON and declares the enforced `maxInputTokens`, `maxOutputTokens`,
 `maxRequests`, tokenizer upper bound `tokensPerByte`, and
@@ -465,3 +465,11 @@ approval. A missing or stale inventory blocks activation.
 Use `review-cross-critique.mjs --cross-critique` only after two independent sealed Round-1 candidate reviews of the same snapshot. The existing sequential second opinion is a separate workflow. Agreement skips both calls. On divergence check the full two-call allowance and one-round cap before launch. Cross-critique consumes 1 candidate round, 1 review, and 1 packet (2 invocations) under versioned accounting. Two separately reserved Round-1 reviews require `maxRounds >= 3`. Legacy USD ledgers conservatively count both invocations toward any packet ceiling.
 
 Use the [binding and admission procedure](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#optional-cross-critique). Keep the original ledger, both runtime qualifications and any required exact single-run grant. Planning and verification grant no execution authority.
+
+## Claude failover accounting
+
+Use [bounded Claude failover](claude-reviewer.md#bounded-claude-failover) only with integrated fallback adoption. Retain the whole `configurationSha256` pin. Copy the full `apiKeyFailover` expectation from preparation, including the independent runtime with `authenticationMode` set to `api-key`, proof level and packet cap. Requalify after any host change. Never copy the credential locator or its hash into the expectation.
+
+Supply `apiKeyQualification` using the native qualification fields with its own account and reference, exact runtime and host digests, proof level, `authenticationMode: "api-key"` and `maxBudgetUsd`. For Claude-to-AgY add `fallbackQualification` using the native AgY qualification with `commandDenial` and a separate native home. Pin each free runtime in order for token accounting. The paid runtime must support `--max-budget-usd`.
+
+Use positive USD decimals with at most six fractional digits, `maxBudgetUsd <= 10` and `maxBudgetUsd <= maxRunUsd <= maxChangeUsd <= 25`. For N packets, reserve N free invocations or 2N with AgY. The estimate includes up to N extra paid launches and caps `estimatedFailoverUsd` at the smallest of N times the packet cap, the run cap and the change cap. Explicit and automatic reviews share one change balance. Unlimited token policy retains all three USD limits.

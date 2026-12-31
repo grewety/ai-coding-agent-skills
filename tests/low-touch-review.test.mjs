@@ -1296,3 +1296,45 @@ test("only criteria and canonical finding paths belonging to a packet are admitt
     assert.throws(() => admitReceipt(request, context, finding(invalid), 0, "report", packet), /finding/i);
   }
 });
+
+test("paid USD reservations serialize and detect loss of a complete pair", async t => {
+  const { failoverLedger } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs");
+  const root = makePrivateTempDir("usd-ledger-", t);
+  const scope = { change: "synthetic", attempt: "review-a", requestSha256: digest, configurationSha256: digest };
+  const spend = { root, scope, identityPin: await ledgerIdentity(root, []), excluded: [] };
+  const caps = { maxBudgetUsd: 1, maxRunUsd: 1, maxChangeUsd: 1 };
+  const marker = path.join(root, ".direct-review-" + hash(jsonBytes(scope.change)));
+  await mkdir(marker, { mode: 0o700 });
+  const ledger = await failoverLedger(spend, caps, null);
+  const results = await Promise.allSettled([ledger.reserve(1), ledger.reserve(2)]);
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  await ledger.settle(1, { state: "absent" });
+  await ledger.settle(1, { state: "absent" });
+  const head = await ledger.verify();
+  assert.equal(head.committedSpendMicros, 1000000);
+  assert.equal(head.sequence, 2);
+  await assert.rejects(ledger.reserve(1));
+  const folder = path.join(root, ".failover-" + hash(jsonBytes(scope.change)));
+  const next = { ...spend, scope: { ...scope, attempt: "review-b", configurationSha256: "c".repeat(64) } };
+  const again = await failoverLedger(next, caps, head);
+  await assert.rejects(again.reserve(1), { code: "USD_CAP" });
+  await assert.rejects(ledger.settle(1, { state: "present", usdMicros: 1 }), /Conflicting/);
+  const anchor = path.join(root, ".failover-anchor-" + hash(jsonBytes(scope.change)) + ".json");
+  const saved = await readFile(anchor);
+  await writeFile(anchor, "{}");
+  await assert.rejects(again.verify());
+  await writeFile(anchor, saved);
+  const larger = await failoverLedger(next, { ...caps, maxChangeUsd: 2 }, head);
+  await larger.reserve(1);
+  const latest = await larger.settle(1, { state: "present", usdMicros: 125000 });
+  assert.equal(latest.committedSpendMicros, 1125000);
+  await assert.rejects(again.verify());
+  const files = (await readdir(folder)).sort();
+  await rm(path.join(folder, files.pop()));
+  await assert.rejects(larger.verify());
+  await rm(path.join(folder, files.pop()));
+  await writeFile(anchor, saved);
+  await assert.rejects(failoverLedger(next, caps, latest));
+  for (const file of files) await rm(path.join(folder, file));
+  await assert.rejects(failoverLedger(spend, caps, head));
+});

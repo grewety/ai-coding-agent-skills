@@ -201,7 +201,7 @@ async function withSyntheticGrokDiscovery(t, root, run) {
   }
 }
 
-export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, fallback = false, standalone = false, compactReceipt = mode === "approach", tempParent } = {}) {
+export async function directFixture(t, behavior = "ok", { mode = "candidate", count = 1, concurrency = 1, client = "claude", proofLevel, hostProofLevel = proofLevel, authMode, incremental = false, fallback = false, failoverBudget, standalone = false, compactReceipt = mode === "approach", tempParent } = {}) {
   const createRoot = () => makePrivateTempDir("direct-fixture-", t);
   const root = tempParent ? await withFixtureTempDir(t, tempParent, createRoot) : createRoot();
   await Promise.all(["home", "bin", "ledger"].map((name) => mkdir(path.join(root, name), { mode: 0o700 })));
@@ -243,11 +243,17 @@ export async function directFixture(t, behavior = "ok", { mode = "candidate", co
     [prefix + "tasks.md"]: "## 1. Work\n\n- [ ] 1.1 Implement\n",
   };
   const changedFiles = Array.from({ length: count }, (_item, index) => `file-${index + 1}.txt`);
-  const { parent, plan, target, diff } = await copyGitTemplate(JSON.stringify(["review-full", incremental, proofLevel ?? null, mode, count, fallback, standalone]), workspace, async (template) => {
+  const { parent, plan, target, diff } = await copyGitTemplate(JSON.stringify(["review-full", incremental, proofLevel ?? null, mode, count, fallback, standalone, failoverBudget]), workspace, async (template) => {
     gitAt(template, "init", "-q");
-    await writeFile(path.join(template, standalone ? "README.md" : "AGENTS.md"), standalone ? "Plain Git fixture\n" : "<!-- openspec-low-touch: {} -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n" +
-      (incremental ? "<!-- openspec-review-protocol: incremental-v1 -->\n" : "") + (fallback ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" : "") +
+    await writeFile(path.join(template, standalone ? "README.md" : "AGENTS.md"), standalone ? "Plain Git fixture\n" : "<!-- openspec-low-touch: " +
+      JSON.stringify(failoverBudget ? { budget: failoverBudget } : {}) + " -->\n<!-- openspec-reviewer: direct-cli-v1 -->\n" +
+      (incremental ? "<!-- openspec-review-protocol: incremental-v1 -->\n" : "") + (fallback || failoverBudget ? "<!-- openspec-proposal: propose-to-finish-ready -->\n" : "") +
       (proofLevel ? `<!-- openspec-review-proof: ${proofLevel} -->\n` : ""));
+    if (failoverBudget) {
+      await mkdir(path.join(template, "openspec"), { recursive: true });
+      await writeFile(path.join(template, "openspec/config.yaml"), sources["openspec/config.yaml"]);
+      for (const name of changedFiles) await writeFile(path.join(template, name), "old " + name.repeat(12) + "\n");
+    }
     gitAt(template, "add", ".");
     gitAt(template, "commit", "-qm", "adopt direct review");
     const parent = gitAt(template, "rev-parse", "HEAD").trim();
@@ -410,7 +416,12 @@ if (behavior === "limitation") {
   rows[3] = JSON.stringify(data);
   frame = rows.join("\\n");
 }
-if (["claude", "codex", "pi"].includes(client)) {
+const paid = behavior === "quota-chain" && model === "claude-paid";
+if (paid) {
+  if (process.env.ANTHROPIC_API_KEY !== "synthetic-only" || process.env.ANTHROPIC_AUTH_TOKEN ||
+      process.env.ANTHROPIC_BASE_URL || arg("--max-budget-usd") !== "1" ||
+      process.env.HOME !== path.join(path.dirname(cwd), "home")) process.exit(38);
+} else if (["claude", "codex", "pi"].includes(client)) {
   if (fs.readFileSync(path.join(process.env.HOME, "review-login"), "utf8") !== "fixture-host-login") process.exit(32);
   if (authMode === "native-home" && (process.env.HOME !== ${JSON.stringify(file("approved-login"))} ||
       Object.hasOwn(process.env, "ANTHROPIC_API_KEY") || Object.hasOwn(process.env, "ANTHROPIC_AUTH_TOKEN"))) process.exit(34);
@@ -448,6 +459,10 @@ if (client === "agy") {
   const conversation_id = behavior === "invalid-conversation" ? "unproven-session" : require("node:crypto").randomUUID();
   const emit = (event) => fs.writeSync(1, JSON.stringify(event) + "\\n");
   emit({ event: "init", conversation_id, init: { cwd, model, permission_mode: "strict", tools: ["run_command"] } });
+  if (behavior === "quota-chain") {
+    emit({ event: "error", conversation_id, error: { code: 429 } });
+    process.exit(23);
+  }
   emit({ event: "step_update", step_update: { conversation_id, step_type: "agent_response", state: "DONE", text_delta: frame } });
   emit({ event: "result", result: { conversation_id, status: "SUCCESS", num_turns: 1, response: frame } });
   process.exit(0);
@@ -467,20 +482,33 @@ if (behavior === "descendant" && process.platform !== "win32") {
   if (process.platform === "darwin") child.once("error", (error) => process.exit(error.code === "EAGAIN" ? 31 : 32));
   child.unref();
 }
+if (behavior === "overload") {
+  fs.writeSync(2, "upstream 529 overloaded\\n");
+  process.exit(23);
+}
 const emit = (event) => console.log(JSON.stringify({ session_id: sid, ...event }));
 emit({ type: "system", subtype: "init", model, cwd, permissionMode: "dontAsk", claude_code_version: claudeVersion,
   tools: ["Read"], mcp_servers: [], skills: [], slash_commands: [], plugins: [] });
-for (const [n, file] of (proofLevel === "receipt-only" ? [] : files).entries()) {
-  const file_path = path.join(cwd, file);
-  const content = behavior === "partial" && n === 0 ? "Incomplete fixture bytes" : fs.readFileSync(file_path, "utf8").replace(proofLevel === "whole-file-read" && behavior !== "missing-byte" ? /(?!) / : /\\n$/, "");
-  const id = "call-" + n;
-  emit({ type: "assistant", message: { id, content: [{ type: "tool_use", id, name: "Read", input: { file_path } }] } });
-  emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content }] },
-    tool_use_result: { type: "text", file: { filePath: file_path, content, startLine: 1, numLines: content.split("\\n").length } } });
+if (behavior === "quota-chain" && !paid) {
+  if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) process.exit(39);
+  emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected" } });
+  emit({ type: "result", subtype: "error", is_error: true });
+  process.exitCode = 23;
+} else {
+  for (const [n, file] of (proofLevel === "receipt-only" ? [] : files).entries()) {
+    const file_path = path.join(cwd, file);
+    const content = behavior === "partial" && n === 0 ? "Incomplete fixture bytes" : fs.readFileSync(file_path, "utf8").replace(proofLevel === "whole-file-read" && behavior !== "missing-byte" ? /(?!) / : /\\n$/, "");
+    const id = "call-" + n;
+    emit({ type: "assistant", message: { id, content: [{ type: "tool_use", id, name: "Read", input: { file_path } }] } });
+    emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content }] },
+      tool_use_result: { type: "text", file: { filePath: file_path, content, startLine: 1, numLines: content.split("\\n").length } } });
+  }
+  const answer = behavior === "duplicate" ? frame + "\\n" + frame : frame;
+  emit({ type: "assistant", message: { id: "answer", content: [{ type: "text", text: answer }] } });
+  const finalResult = { type: "result", subtype: "success", is_error: false, permission_denials: [], num_turns: 1, total_cost_usd: 0, result: answer };
+  if (paid) finalResult.total_cost_usd = 0.125;
+  emit(finalResult);
 }
-const answer = behavior === "duplicate" ? frame + "\\n" + frame : frame;
-emit({ type: "assistant", message: { id: "answer", content: [{ type: "text", text: answer }] } });
-emit({ type: "result", subtype: "success", is_error: false, permission_denials: [], num_turns: 1, total_cost_usd: 0, result: answer });
 `);
   const pythonScript = file("fixture.py");
   const originalScript = file("fixture.original.cjs");
@@ -538,7 +566,10 @@ if behavior in ('retry-framing', 'retry-binding') and 'Packet: 2 of' in prompt a
 if behavior == 'limitation':
     rows = frame.split('\\n'); data = json.loads(rows[3]); data['coverageLimitations'] = ['An assigned file was unavailable']
     rows[3] = json.dumps(data, ensure_ascii=False, separators=(',', ':')); frame = '\\n'.join(rows)
-if client in ('claude', 'codex', 'pi'):
+paid = behavior == 'quota-chain' and model == 'claude-paid'
+if paid:
+    if os.environ.get('ANTHROPIC_API_KEY') != 'synthetic-only' or 'ANTHROPIC_AUTH_TOKEN' in os.environ or 'ANTHROPIC_BASE_URL' in os.environ or arg('--max-budget-usd') != '1' or os.environ['HOME'] != os.path.join(os.path.dirname(cwd), 'home'): sys.exit(38)
+elif client in ('claude', 'codex', 'pi'):
     if pathlib.Path(os.environ['HOME'], 'review-login').read_text() != 'fixture-host-login': sys.exit(32)
     if c['authMode'] == 'native-home' and (os.environ['HOME'] != c['approvedLogin'] or 'ANTHROPIC_API_KEY' in os.environ or 'ANTHROPIC_AUTH_TOKEN' in os.environ): sys.exit(34)
 if client == 'grok':
@@ -561,6 +592,9 @@ if client == 'agy':
         sys.stderr.write('upstream 429 rate limited\\n' if behavior in ('fallback-rate', 'fallback-second') else 'Invalid rate limit configuration\\n' if behavior == 'fallback-local-rate' else 'upstream 523 overloaded\\n' if behavior == 'fallback-origin-down' else 'upstream model claude-opus-5-5-medium unavailable\\n' if behavior == 'fallback-model' else 'upstream model unrelated unavailable\\n' if behavior == 'fallback-wrong-model' else '429 model unavailable\\n' if behavior == 'fallback-conflict' else '403: model unavailable for this account\\n' if behavior == 'fallback-mixed' else '401 authentication failed\\n'); sys.exit(23)
     conversation = 'unproven-session' if behavior == 'invalid-conversation' else str(uuid.uuid4())
     emit(dict(event='init', conversation_id=conversation, init=dict(cwd=cwd, model=model, permission_mode='strict', tools=['run_command'])))
+    if behavior == 'quota-chain':
+        emit(dict(event='error', conversation_id=conversation, error=dict(code=429)))
+        sys.exit(23)
     emit(dict(event='step_update', step_update=dict(conversation_id=conversation, step_type='agent_response', state='DONE', text_delta=frame)))
     emit(dict(event='result', result=dict(conversation_id=conversation, status='SUCCESS', num_turns=1, response=frame)))
     sys.exit(0)
@@ -577,8 +611,16 @@ if behavior == 'descendant':
     except OSError as error:
         if sys.platform != 'darwin' or error.errno != errno.EAGAIN: raise
         sys.exit(31)
+if behavior == 'overload':
+    sys.stderr.write('upstream 529 overloaded\\n')
+    sys.exit(23)
 def event(value): emit(dict(session_id=sid, **value))
 event(dict(type='system', subtype='init', model=model, cwd=cwd, permissionMode='dontAsk', claude_code_version='2.1.332', tools=['Read'], mcp_servers=[], skills=[], slash_commands=[], plugins=[]))
+if behavior == 'quota-chain' and not paid:
+    if 'ANTHROPIC_API_KEY' in os.environ or 'ANTHROPIC_AUTH_TOKEN' in os.environ: sys.exit(39)
+    event(dict(type='rate_limit_event', rate_limit_info=dict(status='rejected')))
+    event(dict(type='result', subtype='error', is_error=True))
+    sys.exit(23)
 for n, file in enumerate([] if proof == 'receipt-only' else files):
     file_path = os.path.join(cwd, file)
     content = 'Incomplete fixture bytes' if behavior == 'partial' and n == 0 else pathlib.Path(file_path).read_bytes().decode('utf-8')
@@ -588,7 +630,7 @@ for n, file in enumerate([] if proof == 'receipt-only' else files):
     event(dict(type='user', message=dict(content=[dict(type='tool_result', tool_use_id=call, content=content)]), tool_use_result=dict(type='text', file=dict(filePath=file_path, content=content, startLine=1, numLines=len(content.split('\\n'))))))
 answer = frame + '\\n' + frame if behavior == 'duplicate' else frame
 event(dict(type='assistant', message=dict(id='answer', content=[dict(type='text', text=answer)])))
-event(dict(type='result', subtype='success', is_error=False, permission_denials=[], num_turns=1, total_cost_usd=0, result=answer))
+event(dict(type='result', subtype='success', is_error=False, permission_denials=[], num_turns=1, total_cost_usd=.125 if paid else 0, result=answer))
 `, { mode: 0o600 });
   }
   if (windows) {

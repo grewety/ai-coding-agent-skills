@@ -45,12 +45,13 @@ export async function safePath(p, leafMayBeAbsent = false) {
 }
 export const requestBytes = (request) => Buffer.from(`# Worker request\n\n\`\`\`json\n${canonical(request)}\n\`\`\`\n`);
 const jsonBytes = (value) => Buffer.from(canonical(value) + "\n");
-export async function readClosed(p, maxBytes = 64 * 1024 * 1024, sealed = false) {
+export async function readClosed(p, maxBytes = 64 * 1024 * 1024, sealed = false, verifyFile) {
   await safePath(p);
   const handle = await open(p, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
   try {
     const before = await handle.stat();
     need(before.isFile() && before.size <= maxBytes, "Unsafe or oversized artifact");
+    if (verifyFile) await verifyFile(before);
     if (sealed) need((before.mode & 0o222) === 0 && before.nlink === 1, "Result is not sealed or still has a publication alias");
     const bounded = Buffer.alloc(before.size + 1);
     let length = 0;
@@ -62,6 +63,7 @@ export async function readClosed(p, maxBytes = 64 * 1024 * 1024, sealed = false)
     const bytes = bounded.subarray(0, length);
     const after = await handle.stat();
     need(bytes.length === before.size && after.size === before.size && after.mtimeMs === before.mtimeMs && after.ctimeMs === before.ctimeMs, "Artifact changed during read");
+    if (verifyFile) await verifyFile(after);
     return bytes;
   } finally { await handle.close(); }
 }
@@ -475,3 +477,27 @@ export function checkExportHostPaths(prepared, protectedRoots) {
 
 const ownerPrivate = (name, info) => process.platform === "win32" ? privatePath(name, info) :
   info.uid === process.getuid() && (info.mode & 0o077) === 0;
+
+export async function readFailoverKey(file, excluded) {
+  let bytes;
+  try {
+    need(reviewAbsolute(file) && excluded.every(root => separate(root, file)) &&
+      (process.platform === "win32" || Number.isInteger(constants.O_NOFOLLOW)), "Unsafe credential location");
+    const verify = async stat => {
+      await safePath(file);
+      const current = await lstat(file);
+      need(current.dev === stat.dev && current.ino === stat.ino && current.isFile() &&
+        current.nlink === 1 && stat.nlink === 1 && privatePath(file, stat) &&
+        (process.platform === "win32" || (stat.mode & 0o7777) === 0o600) &&
+        path.relative(file, await realpath(file)) === "", "Unsafe credential file");
+    };
+    bytes = await readClosed(file, 16384, false, verify);
+    const match = /^ANTHROPIC_API_KEY=([A-Za-z0-9._-]+)(?:\r?\n)?$/.exec(utf8(bytes));
+    need(match && match[0].length === bytes.length, "Invalid assignment");
+    return match[1];
+  } catch {
+    throw new Error("Claude failover credential unavailable or invalid");
+  } finally {
+    bytes?.fill(0);
+  }
+}

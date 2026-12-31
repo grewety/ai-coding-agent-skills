@@ -387,7 +387,16 @@ export function validateSettlement(entry, record) {
       ...(record.tokenInvocations ? ["launches"] : [])] : [])]
     : ["reservedUsdMicros", "settledUsdMicros", "telemetry"];
   const label = versioned ? "versioned review settlement" : "review settlement";
-  fields(entry, [...settlementIdentity, ...evidence], label);
+  fields(entry, [...settlementIdentity, ...evidence], label, versioned ? ["failoverCommitment"] : []);
+  if (entry.failoverCommitment !== undefined) {
+    const head = entry.failoverCommitment;
+    fields(head, ["identity", "anchorIdentity", "failoverLedgerDigest", "sequence", "committedSpendMicros", "payload"], "USD commitment");
+    const { identity, anchorIdentity, failoverLedgerDigest, sequence, committedSpendMicros, payload } = head;
+    need([identity, anchorIdentity, failoverLedgerDigest].every(digest) && positive(sequence) &&
+      Number.isSafeInteger(committedSpendMicros) && committedSpendMicros >= 0 && committedSpendMicros <= 25000000 &&
+      equal(payload, { change: record.change, identity, failoverLedgerDigest, sequence, committedSpendMicros }),
+    "Invalid USD failover commitment");
+  }
   const { schemaVersion, attempt, requestSha256, statusSha256, settledAt, telemetry } = entry;
   const invalid = "Invalid retained " + label;
   need(record && schemaVersion === (versioned ? 2 : 1) && attempt === record.attempt &&
@@ -504,6 +513,8 @@ export function directReviewBoundary(request, expect, policy, command, options) 
     "Runtime accounting differs from the selected review policy");
   need(expect.proofLevel === proofLevel || command === "--prepare" && expect.proofLevel === undefined,
     "Retained review proof level differs from the integrated parent");
+  if (expect.apiKeyFailover || expect.fallbackRuntime && expect.runtime?.client === "claude")
+    need(policy.fallbackAllowed === true && versioned, "Integrated policy has not adopted reviewer fallback");
   const localFix = request.snapshot?.localFix;
   const citation = request.snapshot?.citationPrior;
   need(!citation || versioned, "Citation disposition requires versioned review authority");
@@ -535,7 +546,7 @@ export function checkedHostConfig(request, expect, policy, versioned, hostConfig
     "Second opinion runtime differs from independent expectation");
     checkReviewFamilies(config.reviewer, reviewer, request.implementerFamily);
   }
-  need(!config.fallbackReviewer || policy.fallbackAllowed, "Integrated policy has not adopted reviewer fallback");
+  need((!config.fallbackReviewer && !config.apiKeyFailover) || policy.fallbackAllowed === true, "Integrated policy has not adopted reviewer fallback");
   need(proofLevel === "receipt-only" || config.client === "claude",
     "Selected reviewer cannot provide structured whole-file reads");
   need(config.model === expect.model && (!expect.runtime || equal(settingsFromRuntime(expect.runtime, proofLevel), config.reviewer) &&
@@ -569,6 +580,14 @@ export async function replayDirectPackets({ request, expect, prepared, launches,
     "Reused Direct-CLI reviewer session");
     sessions.push(launch.session);
     collectFallbackSession(launch, sessions, priorSessions, nativeSessions, request);
+    const conversation = launch.fallback?.failureFrames?.[0]?.conversation_id;
+    if (conversation) {
+      need(!sessions.includes(conversation) && !priorSessions.includes(conversation) &&
+        !reservedSessions.includes(conversation) && !nativeSessions.has(conversation), "Reused AgY failure session");
+      nativeSessions.add(conversation);
+      sessions.push(conversation);
+    }
+    if (launch.paid) collectFallbackSession({ fallback: launch.paid }, sessions, priorSessions, nativeSessions, request);
     const { secondOpinion, ...primary } = launch;
     need(expect.secondOpinionRuntime || secondOpinion === undefined, "Unexpected second review");
     let reviewed = directPacket(retry?.prior ?? request, expect, prepared, index, primary, stdout);

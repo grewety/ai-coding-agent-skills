@@ -905,6 +905,21 @@ test('local feasibility measures package and script bounds and refuses bad evide
   input.feasibility.maxPackets = 2; input.feasibility.maxUsd = 5;
   assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').estimatedUsd, 5);
   input.feasibility.maxPackets = 1; input.feasibility.maxUsd = 2.5;
+  const legacy = input.feasibility;
+  const paidHost = { schemaVersion: 4, proofLevel: 'receipt-only', reviewer: pairedHost.reviewer,
+    apiKeyFailover: { client: 'claude', model: 'claude-paid', maxBudgetUsd: 1, maxRunUsd: 1.5, maxChangeUsd: 2,
+      authentication: { mode: 'api-key', envFile: path.join(root, 'absent') } } };
+  input.feasibility = { manifest: ref('two.json', { schemaVersion: 1, packets: [{ paths: ['a'] }, { paths: ['b'] }] }),
+    host: ref('paid.json', paidHost), budget: { schemaVersion: 2, mode: 'tokens',
+      maxInvocationTokens: 10, maxRunTokens: 40, maxChangeTokens: 50 } };
+  assert.equal(estimate().invocations, 4);
+  assert.equal(estimate().reservedTokens, 20);
+  input.feasibility.host = ref('chain.json', { ...paidHost, fallbackReviewer: { client: 'agy', model: 'gemini-example',
+    authentication: { mode: 'native-home', home: path.join(root, 'login') } } });
+  assert.equal(estimate().invocations, 6);
+  assert.equal(estimate().reservedTokens, 40);
+  assert.equal(estimate().estimatedFailoverUsd, 1.5);
+  input.feasibility = legacy;
   input.feasibility.host = host;
   const script = path.join(root, 'skills/software-development/openspec-delivery/scripts/x.mjs');
   const fixture = path.join(root, 'fixture.js');

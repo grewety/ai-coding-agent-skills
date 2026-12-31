@@ -21,7 +21,8 @@ import { prRemediationAdmission, resolveDeliveryPolicy } from "../skills/softwar
 import { buildExport, changedEntries, git as reviewGit, jsonBytes, tree } from
   "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 
-import { claimReviewRun, ledgerIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
+import { verifyReviewHostHarness } from "../skills/software-development/openspec-delivery/scripts/protected-finish.mjs";
+import { claimReviewRun, ledgerIdentity, withDirectReviewSettlement } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { reviewCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs";
 const change = "sample-low-touch";
 const dir = `openspec/changes/${change}`;
@@ -226,9 +227,15 @@ test("sealed brief continues only a reviewed exact freeze within its scope and b
   const tokenScope = { change, phase: "planning", purpose: "approach", attempt: "charter-review", target: plan,
     requestSha256: "a".repeat(64), exportSha256: "b".repeat(64), configurationSha256: "c".repeat(64), scopeSha256: "d".repeat(64),
     citationPriorStatus: null, budget: held.budget };
-  await claimReviewRun({ root: ledger, excluded: [], policy: held,
+  const planning = { root: ledger, excluded: [], policy: held, identityPin: await ledgerIdentity(ledger, []),
+    paid: { maxBudgetUsd: 1, maxRunUsd: 1, maxChangeUsd: 2 }, prior: null,
     scope: { ...tokenScope, invocations: 9, upperTokens: 900,
-      tokenInvocations: { packets: [1, 2, 3, 4, 5, 6, 7, 8, 9], fallback: false } } });
+      tokenInvocations: { packets: [1, 2, 3, 4, 5, 6, 7, 8, 9], fallback: false } } };
+  await withDirectReviewSettlement(planning, async payments => {
+    await payments.reserve(1, "e".repeat(64));
+    await payments.settle(1, { state: "present", usdMicros: 125000 });
+    return { settled: true, statusSha256: "f".repeat(64) };
+  });
   const pin = await ledgerIdentity(path.join(ledger, change), []);
   const tokenArgs = { ...args, brief: { ...briefFields, reviewBudget }, policy: { ...policy, lowTouch },
     spend: { ...spendFields, ledger, ledgerIdentity: pin, tokensUsed: 900 } };
@@ -614,13 +621,23 @@ test("local harness admits only the legacy schema 1 and validated Direct-CLI sch
     const file = path.join(f.root, name + ".json");
     const bytes = jsonBytes(settings);
     writeFileSync(file, bytes, { mode: 0o600 });
-    return harnessConfiguration({ file, sha256: sha256(bytes) }, [f.repo]);
+    const hostConfiguration = { file, sha256: sha256(bytes) };
+    const binding = harnessConfiguration(hostConfiguration, [f.repo]);
+    if (settings.apiKeyFailover) {
+      assert.equal(verifyReviewHostHarness({ directReviewer: true, proofLevel: settings.proofLevel },
+        { hostConfiguration, excluded: [f.repo] }), binding);
+    }
+    return binding;
   };
   assert.equal(readHost("legacy", { schemaVersion: 1 }), null);
   assert.equal(readHost("direct", { schemaVersion: 3, reviewer, maxBudgetUsd: 0.25 }), null);
   assert.throws(() => readHost("invalid-direct", { schemaVersion: 3, reviewer, maxBudgetUsd: 0 }), /per-session reviewer cost/);
   assert.throws(() => readHost("retired-pilot", { schemaVersion: 2 }), /Invalid Direct-CLI host configuration fields/);
   assert.equal(readHost("versioned-direct", { schemaVersion: 4, reviewer }), null);
+  const apiKeyFailover = { client: "claude", model: "claude-paid", maxBudgetUsd: 1, maxRunUsd: 2, maxChangeUsd: 3,
+    authentication: { mode: "api-key", envFile: path.join(f.root, "absent") } };
+  assert.equal(readHost("paid", { schemaVersion: 4, proofLevel: "receipt-only", reviewer, apiKeyFailover }), null);
+  assert.throws(() => readHost("invalid-paid", { schemaVersion: 4, reviewer, apiKeyFailover: { ...apiKeyFailover, maxRunUsd: 0 } }));
   assert.throws(() => readHost("mixed-accounting", { schemaVersion: 4, reviewer, maxBudgetUsd: 0.25 }), /Direct-CLI host configuration/);
 });
 

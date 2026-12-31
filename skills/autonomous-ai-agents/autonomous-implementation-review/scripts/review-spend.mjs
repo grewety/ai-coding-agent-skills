@@ -1,5 +1,5 @@
 import { checkReviewGrants } from "./worker-runtime-policy.mjs";
-import { privatePath } from "./agent-configuration.mjs";
+import { privatePath, renameRecordsFile } from "./agent-configuration.mjs";
 // Trusted host ledger. A successfully claimed entry is never released or reused.
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -200,8 +200,14 @@ export async function withProbeSettlement(spend, run) {
 export async function withDirectReviewSettlement(spend, run) {
   const { root, scope, excluded } = spend;
   return withActiveMarker(root, excluded, () => runMarker(root, scope.change),
-    unsettledReview, () => claimReviewRun({ ...spend, [ownedMarker]: true }),
-    run, (result) => settleReviewRun(spend, result));
+    unsettledReview, async () => {
+      if (spend.paid) {
+        const prior = await previousCommitment(root, scope.change, excluded);
+        need(equal(prior, spend.prior), "Stale USD failover admission");
+        spend.failover = await failoverLedger(spend, spend.paid, prior);
+      }
+      await claimReviewRun({ ...spend, [ownedMarker]: true });
+    }, () => run(spend.failover), (result) => settleReviewRun(spend, result));
 }
 
 async function withActiveMarker(root, excluded, markerPath, duplicate, claim, run, settle) {
@@ -351,6 +357,8 @@ export async function settleReviewRun(context, result) {
     schemaVersion: 2, openCitations: openCitations === true, citationResolved: citationResolved === true,
     ...(scope.budget.mode === "tokens" ? { chargedTokens: chargedTokens(scope, telemetry, launches), telemetry, launches } : {}),
   } : legacySettlement(scope, costTelemetry);
+  const commitment = await context.failover?.verify();
+  if (commitment) value.failoverCommitment = commitment;
   return publishSettlement(context, statusSha256, value);
 }
 
@@ -397,17 +405,24 @@ export function verifyNativeQualifications(config, expect, admission) {
   need(paired ? nativeQualification === undefined && Array.isArray(nativeQualifications) &&
     nativeQualifications.length === 2 && expect.secondOpinionRuntime : nativeQualifications === undefined,
   "Invalid ordered native qualifications");
-  const stages = paired ? [config, secondConfig(config)] : [config];
+  const cross = config.client === "claude" && config.fallbackReviewer;
+  const paid = config.apiKeyFailover;
+  need(Boolean(cross) === Boolean(admission.fallbackQualification) &&
+    Boolean(paid) === Boolean(admission.apiKeyQualification), "Missing or unexpected failover qualification");
+  const stages = paired ? [config, secondConfig(config)] : [config, cross, paid].filter(Boolean);
   for (const [index, stage] of stages.entries()) {
-    const runtime = index ? expect.secondOpinionRuntime : expect.runtime;
-    const qualification = paired ? nativeQualifications[index] : nativeQualification;
-    const staticAgy = (paired || stage.schemaVersion === 4) && stage.client === "agy";
+    const terminal = stage === paid;
+    const runtime = terminal ? expect.apiKeyFailover.runtime : stage === cross ? expect.fallbackRuntime :
+      index ? expect.secondOpinionRuntime : expect.runtime;
+    const qualification = paired ? nativeQualifications[index] : terminal ? admission.apiKeyQualification :
+      index ? admission.fallbackQualification : nativeQualification;
+    const staticAgy = (paired || config.schemaVersion === 4) && stage.client === "agy";
     const requiresQualification = expect.schemaVersion === 2 && (staticAgy || stage.authentication ||
       stage.client === "grok" && stage.proofLevel === "receipt-only" && stage.packetConcurrency > 1);
     if (paired && !requiresQualification) need(qualification === null, "Unexpected native qualification");
     if (requiresQualification || (paired ? qualification !== null : qualification !== undefined)) {
       fields(qualification, ["schemaVersion", "kind", "reference", "accountReference", "verified",
-        "runtimeSha256", "configurationSha256", "proofLevel", ...(paired ? ["authenticationSha256"] : []), ...(staticAgy ? ["commandDenial"] : [])],
+        "runtimeSha256", "configurationSha256", "proofLevel", ...(paired ? ["authenticationSha256"] : []), ...(staticAgy ? ["commandDenial"] : []), ...(terminal ? ["maxBudgetUsd", "authenticationMode"] : [])],
       "private native reviewer qualification");
       const { schemaVersion, kind, verified, reference, accountReference,
         runtimeSha256, configurationSha256, proofLevel } = qualification;
@@ -418,6 +433,10 @@ export function verifyNativeQualifications(config, expect, admission) {
         (!paired || qualification.authenticationSha256 === jsonHash(stage.authentication ?? null)) &&
         proofLevel === (expect.proofLevel ?? "whole-file-read"),
       "Native reviewer qualification differs from the exact host, runtime, account or proof level");
+      if (terminal) need(qualification.authenticationMode === "api-key" &&
+        qualification.maxBudgetUsd === paid.maxBudgetUsd && runtime.authenticationMode === "api-key" &&
+        qualification.reference !== nativeQualification?.reference &&
+        qualification.reference !== admission.fallbackQualification?.reference, "Invalid paid qualification");
       if (staticAgy) verifyAgyCommandDenial(stage, qualification.commandDenial);
     }
   }
@@ -425,8 +444,12 @@ export function verifyNativeQualifications(config, expect, admission) {
 
 async function verifyReviewSpend(admission, { file, policy, request, expect, prepared, config, excluded, extensionFiles, transport }) {
   const standalone = request.standalone === true;
+  const paid = config.apiKeyFailover;
+  if (paid || config.fallbackReviewer) need(policy?.fallbackAllowed === true, "Reviewer fallback not adopted");
+  need(paid || admission.failoverCommitment === undefined, "Unexpected failover commitment");
   fields(admission, ["schemaVersion", "configurationSha256", "ledger", "phase", ...(standalone ? [] : ["phaseGrant"])],
-    "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "recovery", "nativeQualification", "nativeQualifications", "concurrencyQualification", "budget", "tokenQualification"]);
+    "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "recovery", "nativeQualification", "nativeQualifications", "concurrencyQualification", "budget", "tokenQualification",
+      "fallbackQualification", "apiKeyQualification", "failoverCommitment"]);
   const { phase, ledger, phaseGrant: grant, explicitGrant, retryGrant, recovery,
     configurationSha256: hostPin } = admission;
   const { mode, worker: { identity: { plan, planDigest }, authority: workerAuthority } } = request;
@@ -454,6 +477,12 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   }
   const identityPin = budget ? await ledgerIdentity(ledger, excluded) : undefined;
   const scope = reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin);
+  if (paid) {
+    need(separate(ledger, paid.authentication.envFile), "Credential overlaps review ledger");
+    const prior = await previousCommitment(ledger, scope.change, excluded);
+    need(equal(prior, admission.failoverCommitment ?? null), "Stale USD failover admission");
+    await failoverLedger({ root: ledger, scope, excluded, identityPin }, paid, prior, false);
+  }
   const isExecution = checkReviewGrants({ expect, authority, standalone, grant, identityPin, scope, request, mode, phase,
     executionReference, explicitGrant, retryGrant, extensionFiles });
   const extension = isExecution ? { integrated: policy, plan: {
@@ -491,7 +520,8 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   }
   need(withinPacketAllowance(packetPolicy, packetCount), "Review packet cap exceeded");
   return { root: ledger, excluded, scope, policy: authority, explicitGrant, retryGrant, recovery,
-    ...(config.secondOpinionReviewer && { pairedReservation: { scopeSha256: scope.scopeSha256,
+    ...(paid && { paid, prior: admission.failoverCommitment ?? null }),
+    ...((config.secondOpinionReviewer || paid || admission.fallbackQualification) && { pairedReservation: { scopeSha256: scope.scopeSha256,
       qualifications: qualificationDigests(admission), ...(identityPin && { identityPin, budget }) } }),
     correctionCleared: mode === "approach" && request.snapshot?.correction === null,
     extension, tokenLimits, identityPin, briefLedger, ledgerIdentity: identity ?? identityPin };
@@ -541,6 +571,15 @@ export async function writeReviewAdmission({ template, costControl, ...context }
     } else admission.concurrencyQualification = bindRuntime(concurrency, runtime);
   }
   const ledgerExcluded = [...excluded, file, template, ...(costControl ? [costControl] : [])];
+  for (const [field, stage] of [["fallbackQualification", fallbackRuntime], ["apiKeyQualification", expect.apiKeyFailover?.runtime]]) {
+    if (value[field]) admission[field] = bind(bindRuntime(value[field], stage), "configurationSha256", expect.configurationSha256);
+  }
+  if (context.config.apiKeyFailover) {
+    await protectedLedger(admission.ledger, ledgerExcluded);
+    const prior = await previousCommitment(admission.ledger, context.request.worker.identity.change, ledgerExcluded);
+    need(value.failoverCommitment === undefined || equal(prior, value.failoverCommitment), "Stale USD failover template");
+    if (prior) admission.failoverCommitment = prior;
+  }
   const spend = await verifyReviewSpend(admission, { ...context, excluded: ledgerExcluded });
   await checkEnvironment(spend);
 
@@ -581,4 +620,146 @@ export async function writeReviewAdmission({ template, costControl, ...context }
   await syncDirectory(parent);
   if (control && path.dirname(costControl) !== parent) await syncDirectory(path.dirname(costControl));
   return control;
+}
+
+// Primary settlements are the immutable cross-run witness. The active marker
+// serializes runs, while the queue below serializes concurrent packet updates.
+async function previousCommitment(root, change, excluded) {
+  const directory = path.join(root, change);
+  try { await lstat(directory); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  }
+  await changeLedger(root, change, excluded);
+  const names = await readdir(directory);
+  validLedgerNames(names);
+  const records = await retainedReservations(directory, names, change);
+  const settlements = await retainedSettlements(directory, names, records);
+  need(records.length === settlements.size, unsettledReview);
+  return [...settlements.values()].map(item => item.failoverCommitment).filter(Boolean)
+    .sort((left, right) => right.sequence - left.sequence)[0] ?? null;
+}
+
+export async function failoverLedger(spend, caps, prior, active = true) {
+  const { root, excluded, identityPin, scope } = spend;
+  const { change, attempt, requestSha256, configurationSha256 } = scope;
+  const { maxBudgetUsd, maxRunUsd, maxChangeUsd } = caps;
+  const amount = usdMicros(maxBudgetUsd);
+  const runId = jsonHash([change, attempt, requestSha256]);
+  const binding = { change, attempt, requestSha256, configurationSha256, runId, maxBudgetUsd, maxRunUsd, maxChangeUsd };
+  const id = jsonHash(change);
+  const directory = path.join(root, ".failover-" + id);
+  const anchor = path.join(root, ".failover-anchor-" + id + ".json");
+  const marker = runMarker(root, change);
+  const markerPin = active && await ledgerIdentity(marker, excluded);
+  const invalid = "Unverified USD failover history";
+  let head = prior;
+  const absent = async file => {
+    try { await lstat(file); return false; }
+    catch (error) { if (error.code === "ENOENT") return true; throw error; }
+  };
+  const verify = async () => {
+    await checkLedgerPin(root, excluded, identityPin);
+    if (active) need(await ledgerIdentity(marker, excluded) === markerPin, unsettledReview);
+    if (!head) {
+      need(await absent(directory) && await absent(anchor), invalid);
+      return null;
+    }
+    const identity = await ledgerIdentity(directory, excluded);
+    const anchorInfo = await lstat(anchor, { bigint: true });
+    need(head.identity === identity && reviewLedgerIdentity(anchor, anchorInfo) === head.anchorIdentity &&
+      anchorInfo.nlink === 1n && privatePath(anchor) &&
+      (await readClosed(anchor, 4096)).equals(jsonBytes(head.payload)), invalid);
+    const names = (await readdir(directory)).sort();
+    need(names.length === head.sequence && names.length <= maximumEntries * maximumInvocations(), invalid);
+    let previous = null;
+    let committed = 0;
+    const pending = new Map();
+    const runTotals = new Map();
+    for (const [index, name] of names.entries()) {
+      need(name === String(index + 1).padStart(9, "0") + ".json", invalid);
+      const file = path.join(directory, name);
+      const bytes = await readClosed(file, 4096, true);
+      const entry = parseStrictJson(bytes);
+      need(privatePath(file) && entry.change === change && entry.previous === previous &&
+        bytes.equals(jsonBytes(entry)), invalid);
+      const { reservationId, runId, packet, deltaMicros } = entry;
+      need(entry.sequence === index + 1 && reservationId === jsonHash([runId, packet]) &&
+        runId === jsonHash([change, entry.attempt, entry.requestSha256]) && Number.isSafeInteger(deltaMicros), invalid);
+      if (entry.kind === "reservation") {
+        need(!pending.has(reservationId) && deltaMicros === usdMicros(entry.maxBudgetUsd), invalid);
+        pending.set(reservationId, deltaMicros);
+      } else {
+        need(entry.kind === "settlement" && positive(pending.get(reservationId)) &&
+          pending.get(reservationId) >= -deltaMicros && deltaMicros <= 0, invalid);
+        pending.set(reservationId, null);
+      }
+      const total = (runTotals.get(runId) ?? 0) + deltaMicros;
+      need(total >= 0 && total <= usdMicros(entry.maxRunUsd), invalid);
+      runTotals.set(runId, total);
+      committed += deltaMicros;
+      need(committed <= usdMicros(entry.maxChangeUsd), invalid);
+      previous = jsonHash([hash(bytes), reviewLedgerIdentity(file, await lstat(file, { bigint: true }))]);
+    }
+    need(committed === head.committedSpendMicros && previous === head.failoverLedgerDigest && head.payload.failoverLedgerDigest === previous &&
+      head.payload.committedSpendMicros === head.committedSpendMicros, invalid);
+    return head;
+  };
+  await verify();
+  let queue = Promise.resolve();
+  let runMicros = 0;
+  const packets = new Map();
+  const update = (packet, telemetry, freeAttemptsSha256) => {
+    const operation = queue.then(async () => {
+      need(active && positive(packet), invalid);
+      await verify();
+      need(!spend.paid || telemetry !== undefined || digest(freeAttemptsSha256), "Missing free-stage evidence");
+      const reservationId = jsonHash([runId, packet]);
+      let delta = amount;
+      const settlement = telemetry !== undefined;
+      if (settlement) {
+        need(packets.has(packet), invalid);
+        const actual = telemetry?.state === "present" ? telemetry.usdMicros : amount;
+        need(Number.isSafeInteger(actual) && actual >= 0 && actual <= amount, invalid);
+        if (packets.get(packet) !== null) {
+          need(packets.get(packet) === actual, "Conflicting USD settlement");
+          return head;
+        }
+        delta = actual - amount;
+      } else {
+        need(!packets.has(packet), "Duplicate USD reservation");
+        if (runMicros + amount > usdMicros(maxRunUsd) ||
+            (head?.committedSpendMicros ?? 0) + amount > usdMicros(maxChangeUsd)) {
+          throw Object.assign(new Error("USD failover budget exhausted"), { code: "USD_CAP" });
+        }
+      }
+      if (!head) await privateDirectory(directory);
+      const identity = await ledgerIdentity(directory, excluded);
+      const sequence = (head?.sequence ?? 0) + 1;
+      const record = { ...binding, packet, reservationId, sequence,
+        ...(!settlement && { freeAttemptsSha256 }), kind: settlement ? "settlement" : "reservation",
+        previous: head?.failoverLedgerDigest ?? null, deltaMicros: delta };
+      const bytes = jsonBytes(record);
+      const file = path.join(directory, String(sequence).padStart(9, "0") + ".json");
+      await writeClosed(file, bytes, true);
+      await syncDirectory(directory);
+      const failoverLedgerDigest = jsonHash([hash(bytes), reviewLedgerIdentity(file, await lstat(file, { bigint: true }))]);
+      const committedSpendMicros = (head?.committedSpendMicros ?? 0) + delta;
+      const payload = { change, sequence, identity, failoverLedgerDigest, committedSpendMicros };
+      const temporary = path.join(marker, "next-anchor.json");
+      // A Windows read-only destination cannot be atomically replaced.
+      await writeClosed(temporary, jsonBytes(payload));
+      await renameRecordsFile(temporary, anchor);
+      await syncDirectory(root);
+      const anchorIdentity = reviewLedgerIdentity(anchor, await lstat(anchor, { bigint: true }));
+      head = { sequence, identity, anchorIdentity, committedSpendMicros, failoverLedgerDigest, payload };
+      runMicros += delta;
+      packets.set(packet, settlement ? amount + delta : null);
+      return verify();
+    });
+    queue = operation.catch(() => {});
+    return operation;
+  };
+  return { verify, reserve: (packet, proof) => update(packet, undefined, proof), settle: (packet, telemetry) => update(packet, telemetry) };
 }

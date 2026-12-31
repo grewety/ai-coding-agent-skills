@@ -1,5 +1,5 @@
 import { validateHarnessBinding } from "./harness-result.mjs";
-import { fields, need, roleConfig } from "./role-config.mjs";
+import { absolute, fields, need, roleConfig } from "./role-config.mjs";
 
 const values = {
   codex: ["none", "minimal", "low", "medium", "high", "xhigh"],
@@ -104,4 +104,33 @@ export function validateDirectHost(value) {
   }
   if (value.localHarness !== undefined) validateHarnessBinding(value.localHarness);
   return { ...value, reviewer };
+}
+
+export function failoverSettings(host, primary) {
+  const { apiKeyFailover: paid, fallbackReviewer: free, proofLevel, authentication } = host;
+  if (paid === undefined && free === undefined) return;
+  need(host.secondOpinionReviewer === undefined, "Second opinion requires independent receipt-only reviewers without fallback");
+  const oauth = primary.client === "claude" && host.schemaVersion === 4;
+  if (paid !== undefined) {
+    fields(paid, ["client", "model", "authentication", "maxBudgetUsd", "maxRunUsd", "maxChangeUsd"],
+      ["reasoningEffort"], "Claude API failover");
+    const { authentication: auth, maxBudgetUsd, maxRunUsd, maxChangeUsd, ...settings } = paid;
+    fields(auth, ["mode", "envFile"], [], "Claude API authentication");
+    need(oauth && settings.client === "claude" && auth.mode === "api-key" && absolute(auth.envFile) &&
+      [maxBudgetUsd, maxRunUsd, maxChangeUsd].every(amount => Number.isFinite(amount) && amount > 0 &&
+        /^\d+(?:\.\d{1,6})?$/.test(String(amount))) &&
+      maxBudgetUsd <= 10 && maxBudgetUsd <= maxRunUsd && maxRunUsd <= maxChangeUsd && maxChangeUsd <= 25,
+    "Invalid Claude API failover or USD bounds");
+    directReviewSettings(settings);
+  }
+  if (free === undefined) return;
+  fields(free, ["client", "model", ...(oauth ? ["authentication"] : [])], ["reasoningEffort"], "pinned reviewer fallback");
+  const { authentication: auth, ...settings } = free;
+  if (oauth) fields(auth, ["mode", "home"], [], "AgY fallback authentication");
+  need(free.client === "agy" && proofLevel === "receipt-only" && (oauth ?
+    auth.mode === "native-home" && absolute(auth.home) && auth.home !== authentication?.home :
+    primary.client === "agy" && primary.model === "claude-opus-5-5-medium" &&
+    free.model === "gemini-4-carbon-medium" && authentication?.mode === "native-home"),
+  "Unsupported pinned reviewer fallback");
+  directReviewSettings(settings);
 }

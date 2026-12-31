@@ -350,7 +350,8 @@ export function validateExportHostPaths(prepared, protectedRoots, tempDirectory,
 
 // Retain only digests of the private qualification records in packet evidence.
 export function qualificationDigests(admission) {
-  return Object.fromEntries(["tokenQualification", "nativeQualification", "nativeQualifications", "concurrencyQualification"]
+  return Object.fromEntries(["tokenQualification", "nativeQualification", "nativeQualifications", "concurrencyQualification",
+    "apiKeyQualification", "fallbackQualification", "failoverCommitment"]
     .filter(key => admission[key]).map(key => [key + "Sha256", jsonHash(admission[key])]));
 }
 
@@ -359,6 +360,8 @@ export function reviewScopeDigest(request, expect, qualifications, identityPin, 
   const { schemaVersion, explicit, generator, runtime, proofLevel, secondOpinionRuntime } = expect;
   return jsonHash({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
     ...(identityPin ? { ledgerIdentity: identityPin, budget } : {}),
+    ...(expect.apiKeyFailover && { apiKeyFailover: expect.apiKeyFailover }),
+    ...(runtime?.client === "claude" && expect.fallbackRuntime && { fallbackRuntime: expect.fallbackRuntime }),
     ...qualifications, ...(secondOpinionRuntime && { secondOpinion: true, implementerFamily: request.implementerFamily,
       secondOpinionRuntime, staticAgyQualifications: expect.staticAgyQualifications ?? null }),
     ...(explicit ? { explicit, generator } : {}),

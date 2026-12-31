@@ -481,7 +481,7 @@ async function prepareContext(options, dependencies, mode) {
     const { value, configurationSha256 } = await trustedJson(input.hostConfig, excluded);
     need(configurationSha256 === expect.configurationSha256, "Round-1 host pin differs");
     const config = checkedHostConfig(item.request, expect, policy, versioned, directReviewHost(value), dependencies.settingsFromRuntime);
-    need(!config.fallbackReviewer && !config.secondOpinionReviewer && config.reviewer?.client !== "agy",
+    need(!config.apiKeyFailover && !config.fallbackReviewer && !config.secondOpinionReviewer && config.reviewer?.client !== "agy",
       "Critique requires independently qualified non-static reviewers");
     reviewExportPreflight({ prepared: item.prepared, command: "--check", request: item.request, config,
       expect, options, excluded, hostFile: input.hostConfig, directory: item.directory, configurationSha256 });
