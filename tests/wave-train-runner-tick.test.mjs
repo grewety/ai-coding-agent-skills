@@ -43,15 +43,160 @@ const head = "b".repeat(40);
 const wave = { wave_id: "demo-wave-1", grant_id: "demo" };
 const mkdir = folder => fs.mkdirSync(folder, { mode: 0o700 });
 const initial = key => newSlot(wave, { change_id: key, initial_head: head, stage: "brief" });
+test("scratch removal retries only temporary Windows locks and surfaces terminal errors", async () => {
+  const busy = Object.assign(new Error("locked"), { code: "EBUSY" });
+  const denied = Object.assign(new Error("denied"), { code: "EACCES" });
+  const delays = [];
+  const pause = async ms => { delays.push(ms); };
+  for (const code of ["EBUSY", "EPERM", "ENOTEMPTY"]) {
+    let calls = 0;
+    await removeScratch("fixture", true, () => {
+      if (++calls < 3) throw Object.assign(new Error(code), { code });
+    }, pause);
+    assert.equal(calls, 3);
+    assert.ok(delays[0] > 0 && delays[1] > delays[0]);
+    delays.length = 0;
+  }
+  for (const [windows, error] of [[false, busy], [true, denied], [true, busy]]) {
+    let calls = 0;
+    await assert.rejects(removeScratch("fixture", windows, () => {
+      assert.ok(++calls <= 5);
+      throw error;
+    }, pause), cause => cause === error);
+    assert.equal(calls, windows && error === busy ? 4 : 1);
+  }
+});
+
+function removeTree(root) {
+  fs.rmSync(root, { force: true, recursive: true, maxRetries: 5 });
+}
+
+async function removeScratch(root, windows = process.platform === "win32", remove = removeTree, pause = wait) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return remove(root);
+    } catch (error) {
+      if (!windows || attempt === 3 || !["EBUSY", "EPERM", "ENOTEMPTY"].includes(error.code)) throw error;
+      await pause(100 * (attempt + 1));
+    }
+  }
+}
+
 function scratch(t, beforeRemove) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "tick-"));
   t.after(async () => {
     try { await beforeRemove?.(root); }
-    finally { fs.rmSync(root, { force: true, recursive: true, maxRetries: 5 }); }
+    finally { await removeScratch(root); }
   });
   if (process.platform === "win32") execFileSync("icacls", [root, "/inheritance:r", "/grant:r", process.env.USERNAME + ":(OI)(CI)F"]);
   return root;
 }
+
+isolated("guard publication races and a missing first read require fresh validation", async t => {
+  const link = fs.linkSync;
+  const stat = fs.lstatSync;
+  for (const failure of ["Expected a confined regular file. If publication was interrupted",
+    "Redirected or missing directory", "EEXIST", "missing read"]) {
+    const root = scratch(t);
+    const guard = path.join(root, "portfolio.guard");
+    let injected = false;
+    const competing = t.mock.method(fs, "linkSync", (stage, file) => {
+      if (file !== guard || injected || failure === "missing read") return link(stage, file);
+      injected = true;
+      save(guard, { version: 1 });
+      throw Object.assign(new Error(failure), { code: failure === "EEXIST" ? failure : undefined });
+    });
+    syncBuiltinESMExports();
+    // Only the wrapper's first read misses the newly published file.
+    const read = t.mock.method(fs, "lstatSync", (file, options) => {
+      const info = stat(file, options);
+      if (file === guard && info && !injected && failure === "missing read") {
+        injected = true;
+        return undefined;
+      }
+      return info;
+    });
+    try {
+      const lease = await acquireTick(root, "portfolio");
+      assert.ok(injected && lease, failure);
+      await lease.release();
+    } finally {
+      read.mock.restore();
+      competing.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
+});
+
+isolated("unsafe tick guards never admit a lock or alter the guard", async t => {
+  for (const kind of ["corrupt", "version", "null", "redirect", "linked"]) {
+    const root = scratch(t);
+    const guard = path.join(root, "tick.guard");
+    const other = path.join(root, "other");
+    if (kind === "redirect") {
+      mkdir(other);
+      fs.symlinkSync(other, guard, "junction");
+    } else {
+      save(guard, kind === "null" ? null : { version: kind === "version" ? "1" : 1 });
+      if (kind === "corrupt") fs.writeFileSync(guard, "{");
+      if (kind === "linked") fs.linkSync(guard, other);
+    }
+    const before = fs.lstatSync(guard, { bigint: true });
+    const contents = kind === "redirect" ? fs.readlinkSync(guard) : fs.readFileSync(guard);
+    await assert.rejects(acquireTick(root), undefined, kind);
+    assert.ok(!fs.existsSync(path.join(root, "tick.lock")));
+    const after = fs.lstatSync(guard, { bigint: true });
+    assert.equal(after.ino, before.ino);
+    assert.equal(after.nlink, before.nlink);
+    assert.deepEqual(kind === "redirect" ? fs.readlinkSync(guard) : fs.readFileSync(guard), contents);
+  }
+});
+
+isolated("one process holds a cold tick guard until every peer reports busy", async t => {
+  const root = scratch(t);
+  const code = `
+    import { once } from "node:events";
+    import { acquireTick } from ${JSON.stringify(new URL("runner-tick.mjs", scripts).href)};
+    process.send("ready");
+    await once(process, "message");
+    const lease = await acquireTick(process.argv[1]);
+    process.send(lease === null ? "busy" : "owner");
+    await once(process, "message");
+    if (lease) await lease.release();
+    process.disconnect();
+  `;
+  const children = [];
+  const exits = [];
+  try {
+    for (let i = 0; i < 6; i++) {
+      const child = spawn(process.execPath, ["--input-type=module", "-e", code, root],
+        { stdio: ["ignore", "ignore", "inherit", "ipc"], timeout: 60000 });
+      children.push(child);
+      exits.push(new Promise((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", status => status === 0 ? resolve() : reject(new Error("Contender exit " + status)));
+      }));
+    }
+    const reports = () => Promise.all(children.map((child, i) => Promise.race([
+      new Promise(resolve => child.once("message", resolve)),
+      exits[i].then(() => assert.fail("Contender exited before reporting"))
+    ])));
+    assert.deepEqual(await reports(), children.map(() => "ready"));
+    assert.ok(!fs.existsSync(path.join(root, "tick.guard")));
+    const results = reports();
+    for (const child of children) child.send("start");
+    assert.deepEqual((await results).sort(), ["busy", "busy", "busy", "busy", "busy", "owner"]);
+    assert.ok(fs.existsSync(path.join(root, "tick.lock")));
+    for (const child of children) child.send("release");
+    await Promise.all(exits);
+  } finally {
+    for (const child of children) if (child.exitCode === null && !child.signalCode) child.kill();
+    await Promise.allSettled(exits);
+  }
+  const next = await acquireTick(root);
+  assert.ok(next);
+  await next.release();
+});
 
 function abandoned(root) {
   const code = 'import { acquireTick } from ' + JSON.stringify(new URL("runner-tick.mjs", scripts).href) +

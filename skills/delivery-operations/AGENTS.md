@@ -21,7 +21,7 @@ Supervisor and wiki are independent in `delivery-operations`. The adopter contro
 
 ## Supervisor dispatch and closeout
 
-- Supervisor owns [tick custody, Refinery, signed closeout, pinned hosts and patrol](release-train-supervisor/references/wave-train.md#private-patrol). Preserve verified custody, stop precedence and exclusive publication.
+- Supervisor owns [tick custody, Refinery, signed closeout, pinned hosts and patrol](release-train-supervisor/references/wave-train.md#private-patrol). Preserve verified custody, stop precedence and exclusive publication. Validate guards before locking.
 
 Supervisor owns [portable dispatch](release-train-supervisor/references/dispatch.md), verified direct interactive Driver launch, Core space inheritance, one-shot monitoring and the private handover CLI with offline schemas and templates.
 

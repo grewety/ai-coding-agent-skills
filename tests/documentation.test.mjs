@@ -823,8 +823,8 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.64\.0/);
-      assert.match(source, /Supervisor is 1\.36\.0/);
+      assert.match(source, /1\.64\.1/);
+      assert.match(source, /Supervisor is 1\.36\.1/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,
