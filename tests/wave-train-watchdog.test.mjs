@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync,
-  symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+  symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,8 +13,9 @@ import { createDecisionCard, inspectDecisionCard }
 import { grantDigest, validatedGrant } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-lifecycle.mjs";
 import { hash } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-recap-proof.mjs";
 import { patrol, templates, watchdog } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
-import { migratedPilot, repository } from "./wave-train-runner-tick-helpers.mjs";
+import { migratedPilot, repository, tickCases } from "./wave-train-runner-tick-helpers.mjs";
 
+const { test: watchdogTest, isolated, runIsolated } = tickCases(test, import.meta.url);
 const scripts = fileURLToPath(new URL("../skills/delivery-operations/release-train-supervisor/scripts/", import.meta.url));
 function fixture(t) {
   const root = mkdtempSync(path.join(realpathSync(tmpdir()), "private & runner's "));
@@ -33,7 +34,7 @@ function scaffold(root, ...args) {
   return JSON.parse(result.stdout);
 }
 
-test("scaffold previews an inert pipeline and exclusively applies reviewed bytes", async t => {
+watchdogTest("scaffold previews an inert pipeline and exclusively applies reviewed bytes", async t => {
   const root = fixture(t);
   const preview = scaffold(root);
   assert.deepEqual(scaffold(root, "--dry-run"), preview);
@@ -80,7 +81,7 @@ test("scaffold previews an inert pipeline and exclusively applies reviewed bytes
   assert.throws(() => scaffold(root, "--apply", digest), /exists/);
 });
 
-test("scaffold refuses collisions and unsafe custody without loading host code", t => {
+watchdogTest("scaffold refuses collisions and unsafe custody without loading host code", t => {
   const root = fixture(t);
   const host = path.join(root, "runner-host.mjs");
   const apply = ["--apply", scaffold(root).preview_sha256];
@@ -99,7 +100,7 @@ test("scaffold refuses collisions and unsafe custody without loading host code",
   }
 });
 
-test("interrupted scaffold rolls back only its own files and reports foreign entries", t => {
+watchdogTest("interrupted scaffold rolls back only its own files and reports foreign entries", t => {
   const root = fixture(t);
   const { files, preview_sha256 } = scaffold(root);
   writeFileSync(path.join(root, "existing"), "keep");
@@ -134,7 +135,7 @@ test("interrupted scaffold rolls back only its own files and reports foreign ent
   assert.equal(read("pipeline.json.original"), files["pipeline.json"]);
 });
 
-test("watchdog previews escaped single-pass timer arguments and preserves detached workers", async () => {
+watchdogTest("watchdog previews escaped single-pass timer arguments and preserves detached workers", async () => {
   const registry = "/srv/Test & Co/100% $cash/registry.json";
   const result = templates(registry, "/opt/node $bin 100%/node", "/opt/a'b/watchdog.mjs");
   const { plist, bootstrap, bootout } = result.launchd;
@@ -163,7 +164,7 @@ test("watchdog previews escaped single-pass timer arguments and preserves detach
   await assert.rejects(watchdog(["--install-service", "--registry", "relative"]));
 });
 
-test("runner guide is linked and covers setup through recovery", () => {
+watchdogTest("runner guide is linked and covers setup through recovery", () => {
   const guide = "wave-train-runner-setup.md";
   const read = file => readFileSync(new URL("../" + file, import.meta.url), "utf8");
   for (const file of ["README.md", "docs/delivery-operations.md", "docs-lab/README.md",
@@ -224,7 +225,7 @@ function interactive(t, adapter = "herdr") {
 }
 
 for (const adapter of ["herdr", "orca"]) {
-  test(adapter + " confirms independent observations and transfers only after contained analysis", async t => {
+  watchdogTest(adapter + " confirms independent observations and transfers only after contained analysis", async t => {
     const f = interactive(t, adapter);
     assert.equal(await f.poll(), "observed");
     f.advance(359999);
@@ -242,7 +243,7 @@ for (const adapter of ["herdr", "orca"]) {
   });
 }
 
-test("waits, identity uncertainty and restart exhaustion never launch analysis", async t => {
+watchdogTest("waits, identity uncertainty and restart exhaustion never launch analysis", async t => {
   for (const change of [{ driverActive: true }, { monitorUntil: Number.MAX_SAFE_INTEGER },
     { waitsVerified: false }, { status: "working" }, { verified: false }, { boot: null }]) {
     const f = interactive(t);
@@ -260,7 +261,7 @@ test("waits, identity uncertainty and restart exhaustion never launch analysis",
   assert.deepEqual(f.events, []);
 });
 
-test("a fenced live tree, failed termination and resumed predecessor prevent authority", async t => {
+watchdogTest("a fenced live tree, failed termination and resumed predecessor prevent authority", async t => {
   for (const change of [{ custody: "fenced", exited: false }, { treeEmpty: false },
     { terminationFailed: true }, { gitVerified: false }, { githubVerified: false }]) {
     const f = interactive(t);
@@ -279,7 +280,7 @@ test("a fenced live tree, failed termination and resumed predecessor prevent aut
   assert.deepEqual(f.events, ["analyzer", "successor", "acquire"]);
 });
 
-test("duplicate patrol, changed authority and uncertain launch retain one reservation", async t => {
+watchdogTest("duplicate patrol, changed authority and uncertain launch retain one reservation", async t => {
   const f = interactive(t);
   await f.poll();
   f.advance();
@@ -304,7 +305,7 @@ test("duplicate patrol, changed authority and uncertain launch retain one reserv
   assert.deepEqual(g.events, ["analyzer"]);
 });
 
-test("both analyzer adapters reject untrusted hooks and missing enforcement", async t => {
+watchdogTest("both analyzer adapters reject untrusted hooks and missing enforcement", async t => {
   for (const adapter of ["herdr", "orca"]) {
     for (const key of ["enforced", "noCredentials", "preToolUse", "noShell", "readOnly", "hook"]) {
       const f = interactive(t, adapter);
@@ -318,7 +319,7 @@ test("both analyzer adapters reject untrusted hooks and missing enforcement", as
   }
 });
 
-test("recovery holds on contradictory ownership, escaped containment or unproven startup", async t => {
+watchdogTest("recovery holds on contradictory ownership, escaped containment or unproven startup", async t => {
   for (const change of [{ violations: 1 }, { contained: false }, { owned: false }, { outliveParent: false },
     { placement: "unrelated" }, { activeTurn: false }]) {
     const f = interactive(t);
@@ -336,7 +337,7 @@ test("recovery holds on contradictory ownership, escaped containment or unproven
   assert.deepEqual(f.events, []);
 });
 
-test("a long sampling gap restarts observation before a two-patrol diagnosis", async t => {
+watchdogTest("a long sampling gap restarts observation before a two-patrol diagnosis", async t => {
   const f = interactive(t);
   await f.poll();
   f.advance(420001);
@@ -352,7 +353,7 @@ test("a long sampling gap restarts observation before a two-patrol diagnosis", a
   assert.deepEqual(f.events, ["analyzer", "successor", "acquire", "enable", "retire"]);
 });
 
-test("a new alert failure resets confirmation without indefinitely blocking verified peers", async t => {
+watchdogTest("a new alert failure resets confirmation without indefinitely blocking verified peers", async t => {
   const f = interactive(t);
   await f.poll();
   f.advance();
@@ -362,7 +363,7 @@ test("a new alert failure resets confirmation without indefinitely blocking veri
   assert.equal(await f.poll(undefined, "local-alert-failed"), "recovered");
 });
 
-test("alert failures preserve pending holds and eligible peers in tick and patrol", async t => {
+async function alertFailureCase(t, mode) {
   const { root, tick, host, registry } = await migratedPilot(t);
   host.members.push(repository(root, "first"), repository(root, "second"));
   await tick();
@@ -376,34 +377,35 @@ test("alert failures preserve pending holds and eligible peers in tick and patro
   };
 
   const context = { recordsRoot: root, project: "demo" };
-  for (const mode of ["missing", "failed", "expired"]) {
-    host.localAlert = mode === "missing" ? undefined : {
-      adapter: "herdr", qualified: true,
-      deliver() {
-        if (mode === "failed") throw Error("offline");
-        return { delivered: true };
-      },
-    };
-    host.challenges.length = 0;
-    const now = Date.now();
-    const card = createDecisionCard({ ...context, clock: () => now - 2000 }, {
-      scope: "slot", changeId: "first", gateType: "governance-stop",
-      dangerTag: "Door: two-way · Blast radius: one frozen slot", summary: "Check custody",
-      options: [{ code: "A1", label: "Stop", recommended: true, outcome: "halt" },
-        { code: "A2", label: "Continue", recommended: false, outcome: "proceed" }],
-      ...(mode === "expired" && { expiresAt: new Date(now - 1000).toISOString() }),
-    });
-    const localAlertError = mode === "expired" ? "card-expired" : "local-alert-failed";
-    assert.deepEqual(await patrol(registry), [{ project: "demo", status: "observed", localAlertError }]);
-    assert.equal(host.challenges.at(-1).members_sha256, hash(JSON.stringify(["second"])));
-    host.moves.length = 0;
-    const result = await tick();
-    assert.equal(result.localAlertError, localAlertError);
-    assert.equal(result.slots.length, 2);
-    assert.deepEqual(host.moves, ["second"]);
-    assert.equal(inspectDecisionCard(context, card.cardId).status, "pending");
-    // The pilot stops before moving briefs. Reset the card and patrol observation for the next mode.
-    unlinkSync(path.join(root, card.stateFile));
-    unlinkSync(path.join(root, "stall-guard", "guard.json"));
-  }
-});
+  host.localAlert = mode === "missing" ? undefined : {
+    adapter: "herdr", qualified: true,
+    deliver() {
+      if (mode === "failed") throw Error("offline");
+      return { delivered: true };
+    },
+  };
+  host.challenges.length = 0;
+  const now = Date.now();
+  const card = createDecisionCard({ ...context, clock: () => now - 2000 }, {
+    scope: "slot", changeId: "first", gateType: "governance-stop",
+    dangerTag: "Door: two-way · Blast radius: one frozen slot", summary: "Check custody",
+    options: [{ code: "A1", label: "Stop", recommended: true, outcome: "halt" },
+      { code: "A2", label: "Continue", recommended: false, outcome: "proceed" }],
+    ...(mode === "expired" && { expiresAt: new Date(now - 1000).toISOString() }),
+  });
+  const localAlertError = mode === "expired" ? "card-expired" : "local-alert-failed";
+  assert.deepEqual(await patrol(registry), [{ project: "demo", status: "observed", localAlertError }]);
+  assert.equal(host.challenges.at(-1).members_sha256, hash(JSON.stringify(["second"])));
+  host.moves.length = 0;
+  const result = await tick();
+  assert.equal(result.localAlertError, localAlertError);
+  assert.equal(result.slots.length, 2);
+  assert.deepEqual(host.moves, ["second"]);
+  assert.equal(inspectDecisionCard(context, card.cardId).status, "pending");
+}
+
+isolated("missing alert adapter preserves pending holds and eligible peers in tick and patrol", t => alertFailureCase(t, "missing"));
+isolated("failed alert delivery preserves pending holds and eligible peers in tick and patrol", t => alertFailureCase(t, "failed"));
+isolated("expired alert card preserves pending holds and eligible peers in tick and patrol", t => alertFailureCase(t, "expired"));
+
+runIsolated();
