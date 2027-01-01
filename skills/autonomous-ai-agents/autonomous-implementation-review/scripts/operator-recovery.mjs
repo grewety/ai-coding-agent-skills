@@ -207,6 +207,11 @@ function settle(state, held, entry) {
   state.report = assessment;
 }
 
+function changedRun(held, state) {
+  return state.phase && state.phase !== held.phase ||
+    state.candidate !== undefined && state.candidate !== held.candidate;
+}
+
 // Assessment charges are separate from the ordinary reservation ledger.
 // Replace only its original component and preserve every additional charge.
 export function reconcileRecoverySpend(held, state, spend) {
@@ -217,7 +222,7 @@ export function reconcileRecoverySpend(held, state, spend) {
   const usage = new Map(Object.entries(state.usage));
   const reserved = new Map(Object.entries(state.held));
   const newPhase = state.phase && state.phase !== held.phase;
-  const newRun = newPhase || state.candidate !== undefined && state.candidate !== held.candidate;
+  const newRun = changedRun(held, state);
   for (const key of ledgerFields) {
     if (!Object.hasOwn(spend.usage, key)) continue;
     const actual = spend.usage[key];
@@ -629,13 +634,24 @@ export function conditionalReview(request, review) {
   return { ...review, action: "conditional-local", conditions };
 }
 
+function liveRecoveryCard(held, state) {
+  const current = { ...held, ...state };
+  if (changedRun(held, state)) {
+    // Drop only the previous ordinary run. Journal assessment charges and
+    // cumulative balances remain in force across phases and candidates.
+    current.usage = { ...state.usage, runTokens: difference(state.usage.runTokens, held.usage.runTokens) };
+    current.held = { ...state.held, runTokens: difference(state.held.runTokens ?? 0, held.held.runTokens ?? 0) };
+  }
+  return recoveryCard(current);
+}
+
 function allowance(request, change, phase, inputs, action, completed = false) {
   const state = inspectRecovery(request);
   requireEvidence(!request.offline && change === request.held.change && phase === state.phase,
     "Recovery phase or change mismatch");
   requireEvidence(!state.pending && same(inputs, state.inputs), "Missing current phase allowance");
   const live = !state.integration && state.active.some(item => item.kind === "cycles" && item.actions.includes(action)) &&
-    !recoveryCard({ ...request.held, ...state }).blockers.length;
+    !liveRecoveryCard(request.held, state).blockers.length;
   // Result verification needs no new capacity. Cap the correction path
   // at usage so even a failed result cannot dispatch without live authority.
   if (completed && phase !== "planning" && (phase === "finish" || !live || state.limits.corrections < state.usage.corrections)) {
@@ -696,7 +712,7 @@ export function reviewRecovery(request, scope, effective, inputs, anchored = fal
   if (!samePhase || !state.active.some(grant => grant.kind === "cycles" && grant.actions.includes("review"))) {
     return { ...effective, assessmentCharges };
   }
-  const card = recoveryCard({ ...held, ...state });
+  const card = liveRecoveryCard(held, state);
   // Legacy USD parents have a review count but no versioned round ceiling.
   requireEvidence(!card.blockers.length && !card.stillBinding.includes("reviews") &&
     effective.maxReviews === held.limits.reviews && (!effective.budget ||
@@ -735,7 +751,7 @@ export function sharedCorrectionLimit(request, change, phase, inputs, used, cand
   const ordinary = 8;
   if (!request) return ordinary;
   const state = allowance(request, change, phase, inputs, "correct");
-  const card = recoveryCard({ ...request.held, ...state });
+  const card = liveRecoveryCard(request.held, state);
   requireEvidence((phase === "planning" || state.candidate === candidate) &&
     state.usage.corrections < state.limits.corrections &&
     (phase !== "planning" || !card.stillBinding.some(key => ["reviews", "rounds"].includes(key))) &&

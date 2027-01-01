@@ -955,7 +955,7 @@ function sourceGoal(corrections) {
 }
 
 async function recoveryAdmission(t, phase, versioned = false, goal = false,
-  { shared = false, priorReviews = shared, tokens = false, usdMicros = 5000000, corrections = 3, correctionLimit = 3 } = {}) {
+  { shared = false, priorReviews = shared, tokens = false, maxRunTokens = 10000, usdMicros = 5000000, corrections = 3, correctionLimit = 3 } = {}) {
   const { checkReviewSpend, claimReviewRun, settleReviewRun, reviewSpendScope } =
     await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs');
   const { reviewLedgerAnchor } = await import('../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs');
@@ -980,7 +980,7 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
     writeFileSync(path.join(folder, 'specs', 'demo', 'spec.md'), '## ADDED Requirements\n');
   }
   const budget = versioned ? { schemaVersion: 2, maxRounds: shared ? 4 : 1, maxPackets: 20,
-    ...(tokens ? { mode: 'tokens', maxInvocationTokens: 4000, maxRunTokens: 10000, maxChangeTokens: 20000 } :
+    ...(tokens ? { mode: 'tokens', maxInvocationTokens: 4000, maxRunTokens, maxChangeTokens: 20000 } :
       { mode: 'unlimited' }) } : undefined;
   writeFileSync(path.join(repo, 'AGENTS.md'), '<!-- openspec-operator-recovery: v1 -->\n' +
     '<!-- openspec-delivery-mode: goal-first -->\n' +
@@ -1023,7 +1023,10 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
       ...(phase !== 'planning' && { implementerFamily: 'family-c', implementerSession: 'writer' }),
       limits: { ...held.limits, corrections: correctionLimit, cumulative: 8, rounds: shared ? 4 : 1, reviews: shared ? 12 : 2, usdMicros },
       usage: { ...held.usage, corrections, cumulative: shared ? 6 : 8, reviews: priorReviews ? 12 : 0, rounds: priorReviews ? 4 : 0, packets: priorReviews ? 12 : 0, usdMicros: 0 } });
-    if (tokens) Object.assign(held.usage, { changeTokens: 4000, reviews: 1, rounds: 1, packets: 1 });
+    if (tokens) {
+      held.limits.runTokens = maxRunTokens;
+      Object.assign(held.usage, { changeTokens: 4000, reviews: 1, rounds: 1, packets: 1 });
+    }
   });
   const policy = f.request.trust.policy;
   async function admit(target, attempt, { maxTotalUsd = 5, stage = 'execution', base = initial, omit = false,
@@ -1279,9 +1282,9 @@ async function recoveryDelivery(t, phase, reviewOnly = false, existing, localLim
     grant: { ...binding, kind: 'local-execution-grant', reference: 'execution', approvalReference: 'approval',
       localOnly: true, budgets: { ...budgets, corrections: Math.min(localLimit, budgets.corrections) }, commits: false, stop: 'local' },
     restrictions: { inspect: false, noCommits: true, group: null }, ...evidence });
-  const dispatch = candidate => correctionDecision({ change, candidate, operatorRecovery: f.request,
+  const dispatch = (candidate, cumulativeCycles) => correctionDecision({ change, candidate, operatorRecovery: f.request,
     goal: 'Fix source', actor: 'owner', orchestrator: 'owner', kind: 'source', frozen: true,
-    currentInputs: f.frozen, authorizedPaths: ['source.mjs'], cumulativeCycles: f.request.held.usage.cumulative + history.length - f.request.held.usage.corrections,
+    currentInputs: f.frozen, authorizedPaths: ['source.mjs'], cumulativeCycles: cumulativeCycles ?? f.request.held.usage.cumulative + history.length - f.request.held.usage.corrections,
     finding: { id: 'F4', classification: 'routine', inputs: f.frozen, paths: ['source.mjs'], evidence: 'gate', remedy: 'fix' },
     repeated: false, contradictory: false, groupBudgetRemaining: 2, authorityBudgetRemaining: 2,
     nativeInput: false, identityVerified: true, qualifiedImplementer: 'worker',
@@ -1528,8 +1531,56 @@ test('recovery rejects unused implementation review increments', async t => {
   assert.throws(() => f.commit(f.cycle('unused', { rounds: 1, reviews: 1 })), /cycle/);
 });
 
+async function liveTokenRecovery(t, fromPlanning) {
+  const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
+  const maxRunTokens = 7000;
+  const f = fromPlanning ? await planningAdvance(t, true, maxRunTokens) :
+    await recoveryAdmission(t, 'review', true, true, { shared: true, priorReviews: false,
+      tokens: true, maxRunTokens, corrections: 2, correctionLimit: 2 });
+  const { request, initial, recordsRoot, repo } = f;
+  const input = { repo, target: initial, change, recordsRoot, operatorRecovery: request };
+  const card = () => recoveryBoundary('recovery', input);
+  const record = event => {
+    request.previous = recoveryBoundary('record-recovery', { ...input, event }).head;
+  };
+  const delivery = await recoveryDelivery(t, 'review', false, f);
+  let candidate = initial;
+  if (fromPlanning) f.advance();
+  else {
+    f.commit(f.cycle('first-fix', { corrections: 1, cumulative: 1 }));
+    candidate = f.save('corrected candidate B');
+    const edge = f.edge(initial, candidate, 'fix').grant;
+    record(f.decision('source', 'fix', { ...edge, spend: card().spend }));
+    delivery.history.push({ group: 'goal', rejectedSha: initial, successorSha: candidate, reference: edge.reference });
+  }
+  const phase = 'review';
+  record(f.decision('assess', 'fresh', { phase, spend: card().spend, route: { ...f.route, session: 'fresh-assessor' } }));
+  const settled = f.commit({ kind: 'settle', reservation: 'fresh', previous: request.previous, verified: true,
+    assessment: { ...f.assessment, evidence: f.digest('fresh review') },
+    actual: { ...request.held.projection, runTokens: 1500, changeTokens: 1500 } });
+  record(f.decision('cycles', 'next', { phase, spend: card().spend, assessment: settled.assessment,
+    actions: ['correct', 'review'], additions: { corrections: 1, cumulative: 1, rounds: 1, reviews: 1 } }));
+  const state = f.inspectRecovery(request);
+  assert.ok(state.usage.runTokens + state.held.runTokens + request.held.projection.runTokens > maxRunTokens);
+  const current = card();
+  assert.equal(current.counters.runTokens.used, 1600);
+  assert.equal(current.counters.runTokens.held, 0);
+  assert.equal(current.counters.changeTokens.used, 5600);
+  assert.deepEqual(current.blockers, []);
+  await t.test('live delivery and orchestration admit the funded correction', () => {
+    assert.equal(delivery.decide('correction', candidate).action, 'correct');
+    assert.equal(delivery.dispatch(candidate, state.usage.cumulative).action, 'dispatch-implementer');
+  });
+  const spend = await f.admit(candidate, 'funded-review');
+  assert.equal(spend.assessmentCharges.runTokens, 1600);
+  await f.reserve(spend);
+  assert.equal(card().counters.runTokens.used, 5600);
+}
+
 test('recovery shared 12/12 planning to execution to finish uses fresh signed authority and the same ledger', async t => {
   const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
+  await t.test('live token admission after planning advances to review', t => liveTokenRecovery(t, true));
+  await t.test('live token admission after candidate A changes to B', t => liveTokenRecovery(t, false));
   await t.test('token recovery reconciles planning through review and finish', async t => {
     const journal = await planningAdvance(t, true);
     const { request, initial, frozen, recordsRoot, repo } = journal;
@@ -1749,9 +1800,9 @@ test('retained charter survives sequential one-cycle grants and freezes after ex
   }
 });
 
-async function planningAdvance(t, tokens = false) {
+async function planningAdvance(t, tokens = false, maxRunTokens) {
   const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
-  const f = await recoveryAdmission(t, 'planning', true, true, { shared: true, priorReviews: false, tokens });
+  const f = await recoveryAdmission(t, 'planning', true, true, { shared: true, priorReviews: false, tokens, maxRunTokens });
   const input = { repo: f.repo, target: f.initial, change, recordsRoot: f.recordsRoot, operatorRecovery: f.request };
   const advance = (fields = {}) => {
     const event = f.decision('advance', 'to-review', { nextPhase: 'review', mode: 'goal-first', inputs: f.frozen,
