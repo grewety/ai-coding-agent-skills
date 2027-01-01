@@ -499,9 +499,11 @@ export async function runDeliveryCli(deliveryCommand, argv) {
         "Conflicting external store selection");
       input[key] = selection[0];
     }
-    if (input.operatorRecovery) {
-      const key = input.operatorRecovery.trust.key;
-      need(key?.file && values["operator-key"] === key.file && values["operator-key-sha256"] === key.sha256,
+    for (const recovery of [input.operatorRecovery, input.directEdit?.operatorRecovery]) {
+      if (!recovery) continue;
+      const key = recovery.trust?.key;
+      need(key?.file && values["operator-key"] === key.file && /^[a-f0-9]{64}$/.test(key.sha256) &&
+        values["operator-key-sha256"] === key.sha256,
         "Supply the independent operator key and digest separately");
     }
     if (watchCommand && values.repo) {

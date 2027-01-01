@@ -102,6 +102,19 @@ test("second opinion reservations retain unreconciled stage charges and reject d
   assert.throws(reserve, /run token cap/);
 });
 
+test("legacy automatic USD reservations count settled assessments once", () => {
+  const effective = { maxReviews: 2, limitMicros: 10, assessmentCharges: { usdMicros: 2 } };
+  const input = { scope: { invocations: 1, upperUsdMicros: 5 }, policy: { mode: "auto-approved" }, effective,
+    settlements: new Map([["prior", { settledUsdMicros: 3 }]]),
+    records: [{ attempt: "prior", mode: "auto-approved", upperUsdMicros: 4 }] };
+  assert.doesNotThrow(() => schemas.checkReservationCaps(input));
+  effective.assessmentCharges.usdMicros++;
+  assert.throws(() => schemas.checkReservationCaps(input), /Automatic review count or cost cap exceeded/);
+  input.records = [];
+  effective.assessmentCharges.usdMicros = Number.MAX_SAFE_INTEGER;
+  assert.throws(() => schemas.checkReservationCaps(input), /overflow/);
+});
+
 test("reservation caps retain the worst case until verified settlement", () => {
   const input = { scope: { invocations: 1, upperUsdMicros: 6 }, policy: { mode: "auto-approved" },
     effective: { maxReviews: 2, limitMicros: 10 }, settlements: new Map(),

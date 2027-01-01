@@ -462,7 +462,9 @@ export function checkReservationCaps({ scope, policy, effective, records, settle
     need(unused(records, explicitGrant.reference), "Single-run authority was already consumed");
   } else if (!budget) {
     const automatic = records.filter(({ mode }) => mode === "auto-approved");
-    let total = scope.upperUsdMicros;
+    const assessment = effective.assessmentCharges?.usdMicros ?? 0;
+    let total = scope.upperUsdMicros + assessment;
+    need(Number.isSafeInteger(assessment) && assessment >= 0 && Number.isSafeInteger(total), "Review ledger cost overflow");
     for (const entry of automatic) {
       total += settlements.get(entry.attempt)?.settledUsdMicros ?? entry.upperUsdMicros;
       need(Number.isSafeInteger(total), "Review ledger cost overflow");

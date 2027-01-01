@@ -85,11 +85,14 @@ export async function charterObservation(input, context, proposal, workspace) {
     review = { ...review, identity: { ...retained.packet.identity } };
   }
   const accepted = core.acceptConvergenceReview({ ...retained, review, currentInputs: context.inputs });
-  if (input.proposal.phase !== "correct" && input.operatorRecovery && accepted.action === "freeze-ready" &&
-      accepted.record.ledger.some(item => item.scope === "in-scope" && item.status === "open")) {
-    const proof = reviewProof ?? { zeroWaiver: false, reviewedPlan: review.identity,
-      statusSha256: sha256(stableJson(retained.review) + "\n") };
-    return conditionalReview(input.operatorRecovery, { ...accepted, planningModes: context.modes, reviewProof: proof });
+  if (input.proposal.phase !== "correct" && input.operatorRecovery && accepted.action === "freeze-ready") {
+    const open = accepted.record.ledger.some(item => item.scope === "in-scope" && item.status === "open");
+    if (!context.proofLevel) {
+      reviewProof = { zeroWaiver: false, reviewedPlan: review.identity,
+        statusSha256: sha256(stableJson(retained.review) + "\n") };
+    }
+    const result = { ...accepted, ...(context.lowTouch && { planningModes: context.modes }), reviewProof };
+    return open ? conditionalReview(input.operatorRecovery, result) : result;
   }
   if (input.proposal.phase !== "correct") return context.lowTouch ?
     { ...accepted, planningModes: context.modes, ...(reviewProof ? { reviewProof } : {}) } : accepted;

@@ -298,7 +298,7 @@ export function recoveryRevision(control, identity, head, request) {
   const state = inspectRecovery(request);
   const repair = state.amendment;
   // Replay already verifies each before/after edge. Bind the entire suffix
-  // since the approved predecessor, including the preserved implementation.
+  // since the conditional predecessor, including the preserved implementation.
   const start = state.amendments.findIndex(entry =>
     entry.priorPlan === identity.planDigest && same(entry.before, identity.inputs));
   need(!request.offline && !state.pending && repair && identity.conditions?.open?.length &&
@@ -306,8 +306,9 @@ export function recoveryRevision(control, identity, head, request) {
     identity.policyRevision === request.trust.policy.parent && identity.planDigest === repair.priorPlan &&
     start >= 0 && state.amendments.slice(start).every(entry =>
       entry.priorPlan === identity.planDigest && entry.implementation === repair.implementation) &&
-    same(repair.inputs, state.inputs) && reply?.approval?.approved && reply.sha256 === control.replySha256,
+    same(repair.inputs, state.inputs) && reply && reply.sha256 === control.replySha256,
   "Missing exact conditional predecessor or validated amendment");
+  if (reply.feedback) return { ...readPlanningFeedback(control, identity, head), inputs: identity.inputs };
   readShortAuthority(control, identity, head, "history", false);
   return { plan: head, inputs: identity.inputs, restrictions: current.restrictions,
     feedback: repair.amendment, reference: reply.file };
@@ -326,16 +327,17 @@ export function recordCard(control, identity, summary, head, predecessor, recove
   const held = card.summary.restrictions;
   const previous = log.byChange.get(stableJson([identity.repo, identity.change]));
   if (previous) {
-    let repaired = false;
-    if (recovery && previous.identity.conditions && log.reply?.approval) {
+    let eligible = log.reply?.feedback;
+    if (previous.identity.conditions) {
+      need(recovery && log.reply, "Conditional predecessor requires retained recovery and reply");
       recoveryRevision({ ...control, replySha256: log.reply.sha256 }, previous.identity, predecessor, recovery);
       const state = inspectRecovery(recovery);
-      repaired = state.closure && !state.obligations.length && same(identity.inputs, state.inputs) &&
+      eligible = state.closure && !state.obligations.length && same(identity.inputs, state.inputs) &&
         identity.workspace === previous.identity.workspace && identity.policyRevision === previous.identity.policyRevision &&
         !identity.conditions && identity.planDigest !== previous.identity.planDigest;
     }
     need(previous.identity.plan === predecessor && previous === log.current &&
-      (log.reply?.feedback || repaired) && instant(displayedAt) > instant(log.reply.evidence.at), "Successor card lacks current retained feedback and refreeze provenance");
+      eligible && instant(displayedAt) > instant(log.reply.evidence.at), "Successor card lacks current retained feedback and refreeze provenance");
     need(same(narrowRestrictions(previous.restrictions, held), held), "Successor card drops retained restrictions");
   }
   return append(log, control, { kind: "approval-card", card: control.card, identity, summary: card.summary, restrictions: held,

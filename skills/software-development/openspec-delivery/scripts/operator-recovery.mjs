@@ -425,16 +425,20 @@ function repair(state, current, entry) {
 
 function closeFinding(state, current, entry) {
   const item = state.obligations.find(obligation => obligation.finding.id === entry.id);
+  const prior = state.closureReceipts.find(review => review.receipt === entry.proof?.receipt);
+  const independent = prior ? prior.session === entry.session && same(prior.inputs, entry.inputs)
+    : !state.sessions.includes(entry.session);
   requireEvidence(item && state.repair && same(entry.inputs, state.inputs) && entry.verified === true &&
-    entry.independent === true && text(entry.session) && !state.sessions.includes(entry.session) &&
+    entry.independent === true && text(entry.session) && independent &&
     entry.gate === item.gate && digest(entry.gateEvidence) && entry.proof.complete === true &&
     entry.proof.selected === current.proof.selected && digest(entry.proof.receipt) &&
     entry.proof.receipt !== current.proof.receipt &&
-    !state.closureReceipts.some(prior => prior.receipt === entry.proof.receipt && !same(prior.inputs, entry.inputs)) &&
     entry.proof.verdict === "Verdict: No findings",
   "Missing independent exact closure proof");
-  state.sessions.push(entry.session);
-  state.closureReceipts.push({ receipt: entry.proof.receipt, inputs: entry.inputs });
+  if (!prior) {
+    state.sessions.push(entry.session);
+    state.closureReceipts.push({ receipt: entry.proof.receipt, session: entry.session, inputs: entry.inputs });
+  }
   state.obligations = state.obligations.filter(other => other !== item);
   if (!state.obligations.length) {
     state.closure = { ...entry.proof, inputs: entry.inputs };

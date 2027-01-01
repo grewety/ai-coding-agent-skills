@@ -4,9 +4,9 @@ import { startConvergenceReview, convergencePacket, acceptConvergenceReview } fr
 import { applyRecovery } from '../skills/software-development/openspec-delivery/scripts/operator-records.mjs';
 import { generateKeyPairSync, sign, createHash as hashRecovery } from 'node:crypto';
 import { reviewLedgerIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
-import { lstatSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { makePrivateTempDir } from './helpers/private-temp.mjs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 
 const change = 'example-change';
@@ -234,8 +234,8 @@ async function assessed(t, setup = () => {}) {
   const state = assess('first');
   const cycle = (id, additions) => decision('cycles', id, { additions, assessment: state.assessment,
     actions: ['correct', 'review'] });
-  const disposition = () => decision('disposition', 'defer', { assessment: state.assessment,
-    actions: ['freeze', 'dispatch'], disposition: { finding: fixture.finding, owner: 'driver',
+  const disposition = (finding = fixture.finding, id = 'defer') => decision('disposition', id, { assessment: state.assessment,
+    actions: ['freeze', 'dispatch'], disposition: { finding, owner: 'driver',
       remedy: 'Name the version source', gate: 'version parity', evidence: 'packaging contract' } });
   return { ...fixture, commit, cycle, assess, disposition, ...api };
 }
@@ -619,7 +619,11 @@ test('one exhausted counter still blocks an uncovered correction or review', asy
     { maxReviews: 12, budget: { maxRounds: 4 } }, inputs));
 });
 
-test('conditional approval survives as predecessor evidence only and successor requires a new reply', async t => {
+for (const reply of ['approve', 'changes: fix F4']) {
+  test('conditional predecessor requires a new reply after ' + reply, t => conditionalSuccessor(t, reply));
+}
+
+async function conditionalSuccessor(t, reply) {
   const { cardDisplay, readShortAuthority, recordCard, recordReply, recoveryRevision } =
     await import('../skills/software-development/openspec-delivery/scripts/operator-records.mjs');
   const f = await assessed(t);
@@ -643,10 +647,12 @@ test('conditional approval survives as predecessor evidence only and successor r
     const card = recordCard({ ...display, turn: { ...turn, id: 'display-' + id, kind: 'display', card: id,
       at: display.displayedAt, displaySha256: preview.displaySha256 } }, subject, summary, subject.plan, predecessor, recovery);
     return recordReply({ ...display, cardSha256: card.sha256, turn: { ...turn, id: 'reply-' + id, kind: 'reply',
-      immediate: true, inReplyTo: 'display-' + id, at: new Date(time + 100).toISOString(), text: 'approve' } }, subject, subject.plan);
+      immediate: true, inReplyTo: 'display-' + id, at: new Date(time + 100).toISOString(),
+      scope: 'routine-in-scope', text: id === 'first' ? reply : 'approve' } }, subject, subject.plan);
   }
   const first = approve(identity, 'first', at);
-  assert.deepEqual(first.entry.approval.conditions, conditions);
+  if (reply === 'approve') assert.deepEqual(first.entry.approval.conditions, conditions);
+  else assert.equal(first.entry.approval, null);
   const amended = { ...inputs, ['openspec/changes/' + change + '/proposal.md']: 'e'.repeat(64) };
   f.commit({ kind: 'repair', previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
@@ -658,7 +664,9 @@ test('conditional approval survives as predecessor evidence only and successor r
     priorPlan: identity.planDigest, implementation: f.digest('preserved') };
   f.commit(secondRepair);
   const original = { ...control, replySha256: first.sha256 };
+  assert.throws(() => recoveryRevision({ ...original, replySha256: f.digest('other') }, identity, plan, f.request));
   const revision = recoveryRevision(original, identity, plan, f.request);
+  if (reply !== 'approve') assert.equal(revision.feedback, 'fix F4');
   assert.equal(revision.plan, plan);
   const successor = { ...identity, plan: '7'.repeat(40), inputs: amended, planDigest: f.digest('new plan') };
   delete successor.conditions;
@@ -666,10 +674,12 @@ test('conditional approval survives as predecessor evidence only and successor r
   f.commit({ kind: 'close', previous: f.request.previous, id: 'F4', inputs: amended, verified: true,
     proof: { complete: true, selected: 'receipt-only', receipt: f.digest('repair review'), verdict: 'Verdict: No findings' },
     independent: true, session: 'fresh-6', gate: 'version parity', gateEvidence: f.digest('pass') });
+  assert.throws(() => approve(successor, 'second', at + 200, plan));
   const second = approve(successor, 'second', at + 200, plan, f.request);
-  assert.notEqual(first.entry.approval.reference, second.entry.approval.reference);
+  assert.ok(second.entry.approval.approved);
+  assert.notEqual(first.entry.approval?.reference, second.entry.approval.reference);
   assert.throws(() => readShortAuthority(original, identity, plan, 'dispatch', false));
-});
+}
 
 test('recovery reconciles actual reservations under the normal review lock', async t => {
   const { recoverySpend } = await import('../skills/software-development/openspec-delivery/scripts/policy-context.mjs');
@@ -769,4 +779,96 @@ test('signed expiry removes local eligibility while revocation and deadline stay
   assert.throws(() => f.recoveryGate(f.request, 'dispatch', inputs,
     { approval: conditions.digest, grant: conditions.digest }), /disposition/);
   assert.throws(() => f.recoveryGate(f.request, 'publish', inputs), /publication/);
+});
+
+test('one clean session closes two deferred findings only on identical receipt and inputs', async t => {
+  const f = await assessed(t, ({ request, finding, assessment }) => {
+    request.held.findings.push({ ...finding, id: 'F5', line: 5 });
+    assessment.safe.push('F5');
+  });
+  f.commit(f.cycle('one', { corrections: 1, rounds: 1, reviews: 1 }));
+  f.commit(f.disposition());
+  f.commit(f.disposition(f.request.held.findings[1], 'second'));
+  const amended = { ...inputs, [`openspec/changes/${change}/proposal.md`]: f.digest('repair') };
+  f.commit({ kind: 'repair', previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
+    strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
+    priorPlan: f.digest('plan'), implementation: f.digest('local') });
+  const close = { kind: 'close', previous: f.request.previous, id: 'F4', inputs: amended, verified: true,
+    proof: { complete: true, selected: 'receipt-only', receipt: f.digest('clean'), verdict: 'Verdict: No findings' },
+    independent: true, session: 'fresh-6', gate: 'version parity', gateEvidence: f.digest('pass') };
+  f.commit(close);
+  assert.throws(() => f.recoveryGate(f.request, 'publish', amended), /publication/);
+  const next = { ...close, previous: f.request.previous, id: 'F5' };
+  for (const patch of [{ inputs }, { session: 'r4' }, { session: 'session-first' },
+    { proof: { ...close.proof, receipt: f.digest('different') } }]) {
+    assert.throws(() => f.commit({ ...next, ...patch }), /closure/);
+  }
+  assert.throws(() => f.commit({ ...next, session: 'invented' }), /closure/);
+  const state = f.commit(next);
+  assert.equal(state.sessions.filter(session => session === close.session).length, 1);
+  assert.equal(state.obligations.length, 0);
+  assert.equal(f.recoveryGate(f.request, 'publish', amended).authorized, false);
+});
+
+test('nested direct-edit recovery requires an independent key and digest at the CLI', t => {
+  const f = recoveryFixture(t);
+  const { file, sha256 } = f.request.trust.key;
+  const cli = path.resolve('skills/software-development/openspec-delivery/scripts/delivery-cli.mjs');
+  const run = (input, ...args) => {
+    const result = spawnSync(process.execPath, [cli, 'finish-readiness', '--input', f.pin('input', input).file,
+      ...args], { encoding: 'utf8' });
+    assert.equal(result.status, 1, result.stderr);
+    return JSON.parse(result.stdout).error;
+  };
+  const nested = { directEdit: { operatorRecovery: f.request } };
+  const flags = (key, pin) => ['--operator-key', key, '--operator-key-sha256', pin];
+  for (const args of [[], flags(file + '.other', sha256), flags(file, f.digest('other'))]) {
+    assert.match(run(nested, ...args), /independent operator key/);
+  }
+  assert.match(run(nested, ...flags(file, sha256)), /Missing recovery change or repository/);
+  const other = { trust: { key: { file, sha256: f.digest('other') } } };
+  assert.match(run({ operatorRecovery: f.request, directEdit: { operatorRecovery: other } },
+    ...flags(file, sha256)), /independent operator key/);
+});
+
+test('legacy clean charter binds the closure receipt through successor freeze and execution', async t => {
+  const { charterObservation } = await import('../skills/software-development/openspec-delivery/scripts/operator-planning.mjs');
+  const { resolveDeliveryPolicy } = await import('../skills/software-development/openspec-delivery/scripts/delivery-policy.mjs');
+  const f = await assessed(t, ({ request }) => { request.held.proof.selected = 'legacy'; });
+  f.commit(f.cycle('one', { corrections: 1, rounds: 1, reviews: 1 }));
+  f.commit(f.disposition());
+  const amended = { ...inputs, [`openspec/changes/${change}/proposal.md`]: f.digest('legacy repair') };
+  f.commit({ kind: 'repair', previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
+    strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
+    priorPlan: f.digest('plan'), implementation: f.digest('local') });
+  const record = start();
+  const packet = convergencePacket({ record, inputs: amended, packetHashes, authorSession: 'author', reviewerSession: 'fresh-6' });
+  const review = receipt(packet);
+  f.commit({ kind: 'close', previous: f.request.previous, id: 'F4', inputs: amended, verified: true,
+    proof: { complete: true, selected: 'legacy', receipt: f.digest(review), verdict: 'Verdict: No findings' },
+    independent: true, session: 'fresh-6', gate: 'version parity', gateEvidence: f.digest('pass') });
+  const verifier = path.resolve('skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs');
+  const verifierSha256 = hashRecovery('sha256').update(readFileSync(verifier)).digest('hex');
+  const parent = f.request.trust.policy.parent;
+  const workspace = path.join(f.root, 'checkout');
+  mkdirSync(workspace);
+  const grant = { verified: true, reference: 'planning', change, policyRevision: parent, workspace,
+    write: true, validate: true, minutes: 30, minutesUsed: 1, corrections: 3, stop: 'limit',
+    stopReached: false, review: true, reviewBinding: binding };
+  const input = { repo: workspace, workspace, planningGrant: grant, proposal: { phase: 'freeze' },
+    operatorRecovery: f.request, charter: { verifier, verifierSha256,
+      inventory: { verified: true, reference: 'checked', match: true, verifierSha256 },
+      observation: f.pin('charter', { record, packet, review, currentPacketHashes: packetHashes, recordIntegrityVerified: true }) } };
+  const context = { change, inputs: amended, ok: true, parent, target: parent,
+    plan: '7'.repeat(40), planDigest: f.digest('successor') };
+  const reviewAcceptance = await charterObservation(input, context, { goal: 'goal' }, { workspace });
+  const selection = { revision: parent, reference: 'policy', preExecutionReview: true, continuousGoal: false, approachConvergence: true };
+  for (const phase of ['freeze', 'execute']) {
+    const request = { phase, context, selection, contractPaths: [], orchestrationAvailable: true,
+      operatorRecovery: f.request, reviewAcceptance };
+    assert.equal(resolveDeliveryPolicy(request).planApproved, false);
+    assert.throws(() => resolveDeliveryPolicy({ ...request, reviewAcceptance: { ...reviewAcceptance,
+      reviewProof: { statusSha256: f.digest('different') } } }), /retained history/);
+  }
+  assert.equal(reviewAcceptance.reviewProof.statusSha256, f.digest(review));
 });

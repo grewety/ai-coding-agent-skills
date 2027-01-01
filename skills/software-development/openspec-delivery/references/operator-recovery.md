@@ -104,12 +104,15 @@ later review admission, including other phases. Carry operatorRecovery in
 private admission through closure. Charges persist across phases. An
 unsettled reservation, missing anchor or changed custody stops admission.
 
-For an approved conditional predecessor, retain its full conditionalIdentity
-and operator journal reply pin in revision. Use the original planDigest as
+For a conditional predecessor, retain its full conditionalIdentity and
+operator journal reply pin in revision. An exact in-scope `changes:` reply
+permits revision only. Use the original planDigest as
 priorPlan. Retain the implementation digest and preserve the original branch
 state before returning to the frozen plan. Record a validated repair and
-obtain exact independent review. Bind the clean receipt to closure and
-obtain separate successor freeze authority and a new reply. For dispatch
+obtain exact independent review. Record each closure separately. Reuse a
+session only for the same clean receipt and identical repaired inputs.
+For legacy proof, hash the canonical retained review with its trailing
+newline. Obtain separate successor freeze authority and a new reply. For dispatch
 supply an alignment observation (file and sha256) with verified true, change,
 new plan, inputs, preserved implementation digest and status isolated or
 reconciled. Never resume from the old approval.
