@@ -4,7 +4,7 @@
 
 ### Features
 
-- Allow one separately authorized fourth charter correction with retained history, private custody and offline replay in `autonomous-implementation-review` 0.44.3 and `openspec-delivery` 1.34.2. Use `autonomous-orchestration` 1.34.2 with `openspec-development` 1.34.2 and verify the integrated package pin before use (#1301).
+- Allow one separately authorized fourth charter correction with retained history, private custody and offline replay in `autonomous-implementation-review` 0.44.3 and `openspec-delivery` 1.34.2. Use `autonomous-orchestration` 1.34.3 with `openspec-development` 1.34.2 and verify the integrated package pin before use (#1301).
 
 - Diagnose exhausted delivery limits and retain signed recovery decisions and Low findings through local approval and publication checks in `openspec-delivery` 1.34.0 and `autonomous-implementation-review` 0.44.0. `push-triggers` now requires `repo` and `change` even without recovery. Both `openspec-development` and `autonomous-orchestration` move to 1.34.0 (#1302).
 

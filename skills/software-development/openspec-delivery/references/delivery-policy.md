@@ -952,6 +952,9 @@ old approval with its own inputs and policy. Never update frozen bytes in place.
    `verifierSha256`, `reviewerSha256`, usage (reviews, limit and spendSha256)
    and reservation. Bind the reservation to change, predecessorSha256,
    decisionSha256, session, state `reserved` and zero failures.
+   The Supervisor maintains `<change>.current.json` exclusively in that
+   private directory, and local verifiers authenticate against the retained
+   file rather than an external KMS ledger.
 3. Maintain the authoritative `<change>.current.json` atomically in that
    directory. Keep it equal to the admission for proposal correction and
    preparation. Supply the sealed pre-review record and planningModes as the
