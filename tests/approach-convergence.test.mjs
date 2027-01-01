@@ -2235,6 +2235,7 @@ test('post-advance dispatch at the plan skips the ignored dependency link', asyn
   writeFileSync(path.join(f.repo, '.git/info/exclude'), '/node_modules\n');
   const link = path.join(f.repo, 'node_modules');
   symlinkSync(makePrivateTempDir('dependencies-', t), link, 'junction');
+  assert.equal(f.decide('dispatch', f.plan, { candidate: { head: null } }).reason, 'RECOVERY_UNVERIFIED');
   const result = await f.command('dispatch');
   assert.equal(result.action, 'dispatch', JSON.stringify(result));
   assert.equal(f.inspect().usage.corrections, 0);
@@ -2423,7 +2424,7 @@ test('post-advance deferred closure excludes every initial writer', async t => {
   const f = await postAdvance(t);
   f.advance('review', f.save('C1'), initialWriters);
   const phase = 'review';
-  f.commit(f.decision('assess', 'check', { phase, route: { ...f.route, session: 'fresh' } }));
+  f.commit(f.decision('assess', 'check', { phase, route: { ...f.route, session: 'assessor' } }));
   const { assessment } = f.commit({ kind: 'settle', reservation: 'check', previous: f.request.previous,
     assessment: { ...f.assessment, evidence: f.digest('fresh') }, verified: true, actual: f.request.held.projection });
   f.commit(f.decision('disposition', 'defer', { ...f.disposition().grant, phase, assessment }));
@@ -2432,8 +2433,12 @@ test('post-advance deferred closure excludes every initial writer', async t => {
     candidate, inputs: f.frozen, session: 'closer', gate: 'version parity', gateEvidence: sources[0].gateEvidence,
     proof: { selected: 'receipt-only', candidate, receipt: f.digest('clean'), complete: true, verdict: 'Verdict: No findings' },
     ...fields });
+  assert.throws(() => close({ session: 'fresh' }), /independent/);
+  for (const family of ['', null]) {
+    assert.throws(() => close({ family, session: 'fresh' }), /independent/);
+  }
   for (const { family, session } of initialWriters.implementers) {
-    assert.throws(() => close({ session }), /independent/);
+    assert.throws(() => close({ family: 'independent', session }), /independent/);
     assert.throws(() => close({ family }), /independent/);
   }
   assert.equal(close({ family: 'independent' }).obligations.length, 0);

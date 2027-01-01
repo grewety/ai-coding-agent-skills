@@ -190,8 +190,9 @@ function effective(held, state, time, snapshot) {
       if (Object.hasOwn(grant.additions, name)) limits.set(name, sum(limits.get(name), grant.additions[name]));
     }
   }
-  const liveHandoff = planningHandoff(state) && state.transitions.every(({ grant }) =>
-    grant.expires > time && !snapshot.revoked.includes(grant.id));
+  const liveHandoff = planningHandoff(state) && state.transitions
+    .filter(({ grant }) => grant.kind === "advance")
+    .every(({ grant }) => grant.expires > time && !snapshot.revoked.includes(grant.id));
   return { ...held, liveHandoff, phase: state.phase, candidate: state.candidate, reviewFloor: state.reviewFloor,
     inputs: state.inputs, limits: Object.fromEntries(limits), usage: state.usage, held: state.held, active };
 }
@@ -284,6 +285,7 @@ function advancePhase(state, balances, grant) {
   if (phase === "planning" || initialBinding) {
     bindImplementers(state, grant);
     state.candidate = candidate;
+    if (initialBinding) state.initialCandidateBound = true;
   }
   if (phase === "planning") {
     state.planningClosure = state.closure;
@@ -624,7 +626,8 @@ function closeFinding(state, current, entry) {
   requireEvidence(item && state.repair && same(entry.inputs, state.inputs) && entry.verified === true &&
     (!state.candidate || entry.candidate === state.candidate && entry.proof?.candidate === state.candidate &&
       entry.gateEvidence === state.sources.at(-1)?.gateEvidence) &&
-    entry.independent === true && !state.implementerFamilies.has(entry.family) &&
+    entry.independent === true && (!state.initialCandidateBound || text(entry.family)) &&
+    !state.implementerFamilies.has(entry.family) &&
     text(entry.session) && !state.implementerSessions.has(entry.session) && independent &&
     entry.gate === item.gate && digest(entry.gateEvidence) && entry.proof.complete === true &&
     entry.proof.selected === current.proof.selected && digest(entry.proof.receipt) &&

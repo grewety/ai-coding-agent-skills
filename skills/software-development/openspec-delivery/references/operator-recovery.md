@@ -92,7 +92,7 @@ Use one format per repair. Each writer must differ in both family and
 session from the assessor of every grant funding that repair. Charge
 the repair once regardless of writer count.
 
-For close retain previous, finding id, exact inputs, independent session,
+For close retain previous, finding id, exact inputs, independent session and family,
 gate, gateEvidence and clean selected proof. The orchestrator authenticates these
 verified observations from retained artifacts before recording them. Supply a
 separate observation file and sha256 pair matching each of these three events. Never
