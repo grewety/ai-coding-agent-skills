@@ -168,10 +168,12 @@ export function recoveryBoundary(command, input) {
   if (command === "recovery") {
     const observed = !request.offline && spend ? spend(false) : state.spend;
     const balances = observed ? reconcileRecoverySpend(request.held, state, observed) : state;
+    const unknown = request.offline && state.openingUnknown ?
+      (observed.usage.runTokens ? ["rounds", "runTokens"] : ["rounds"]) : [];
     const card = recoveryCard({ ...request.held, ...balances }, input.additions,
-      request.offline ? request.observedAt : Date.now());
+      request.offline ? request.observedAt : Date.now(), unknown);
     const open = state.obligations.map(item => item.finding.id);
-    return { ...card, spend: observed, head: state.head, candidate: state.candidate, pending: state.pending, open, assessment: state.assessment,
+    return { ...card, spend: unknown.length ? null : observed, head: state.head, candidate: state.candidate, pending: state.pending, open, assessment: state.assessment,
       report: card.report + "\nOpen findings " + open.join(", ") + "\nPending " + (state.pending ?? "none") };
   }
   need(!request.offline && !state.pending, "Historical or unsettled recovery evidence cannot admit work");
@@ -194,6 +196,9 @@ export function recoveryBoundary(command, input) {
     recoveryGate(request, "publish", inputs, { candidate });
     need(!input.reviewAcceptance?.conditions && !input.approval?.conditions && !input.grant?.conditions, "Conditional plan cannot publish");
   }
+  const open = state.obligations.map(item => item.finding.id);
+  const observation = { open, publicationHold: Boolean(open.length || state.repair) };
+  if (command === "status" || command === "init") return observation;
   if (state.obligations.length) {
     need(command !== "brief-continue" && !input.delegation, "Conditional work requires explicit local approval");
     if (state.phase === "planning" && input.plan && command !== "proposal") {
@@ -201,8 +206,5 @@ export function recoveryBoundary(command, input) {
         same(input.reviewAcceptance.inputs, state.inputs), "Open findings require conditional proof");
     }
   }
-  if (["status", "init", "decision"].includes(command)) {
-    const open = state.obligations.map(item => item.finding.id);
-    return { open, publicationHold: Boolean(open.length || state.repair) };
-  }
+  if (command === "decision") return observation;
 }

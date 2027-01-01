@@ -979,7 +979,7 @@ function sourceGoal(corrections) {
 }
 
 async function recoveryAdmission(t, phase, versioned = false, goal = false,
-  { shared = false, priorReviews = shared, tokens = false, maxRunTokens = 10000, usdMicros = 5000000, corrections = 3, correctionLimit = 3 } = {}) {
+  { shared = false, priorReviews = shared, maxRounds = shared ? 4 : 1, tokens = false, maxRunTokens = 10000, usdMicros = 5000000, corrections = 3, correctionLimit = 3 } = {}) {
   const { checkReviewSpend, claimReviewRun, settleReviewRun, reviewSpendScope } =
     await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs');
   const { reviewLedgerAnchor } = await import('../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs');
@@ -1003,7 +1003,7 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
     mkdirSync(path.join(folder, 'specs', 'demo'), { recursive: true });
     writeFileSync(path.join(folder, 'specs', 'demo', 'spec.md'), '## ADDED Requirements\n');
   }
-  const budget = versioned ? { schemaVersion: 2, maxRounds: shared ? 4 : 1, maxPackets: 20,
+  const budget = versioned ? { schemaVersion: 2, maxRounds, maxPackets: 20,
     ...(tokens ? { mode: 'tokens', maxInvocationTokens: 4000, maxRunTokens, maxChangeTokens: 20000 } :
       { mode: 'unlimited' }) } : undefined;
   writeFileSync(path.join(repo, 'AGENTS.md'), '<!-- openspec-operator-recovery: v1 -->\n' +
@@ -1045,7 +1045,7 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
       hostSha256: digest('host') });
     Object.assign(held, { phase, mode: 'goal-first', deadline: Date.now() + 1800000, inputs: frozen, candidate: initial, rules: digest(request.trust.policy),
       ...(phase !== 'planning' && { implementerFamily: 'family-c', implementerSession: 'writer' }),
-      limits: { ...held.limits, corrections: correctionLimit, cumulative: 8, rounds: shared ? 4 : 1, reviews: shared ? 12 : 2, usdMicros },
+      limits: { ...held.limits, corrections: correctionLimit, cumulative: 8, rounds: maxRounds, reviews: shared ? 12 : 2, usdMicros },
       usage: { ...held.usage, corrections, cumulative: shared ? 6 : 8, reviews: priorReviews ? 12 : 0, rounds: priorReviews ? 4 : 0, packets: priorReviews ? 12 : 0, usdMicros: 0 } });
     if (tokens) {
       held.limits.runTokens = maxRunTokens;
@@ -1670,6 +1670,16 @@ test('recovery shared 12/12 planning to execution to finish uses fresh signed au
     assert.equal(current.assessment, null);
     phase = nextPhase;
     assert.throws(() => record(event));
+    if (phase === 'review') {
+      const live = recoveryBoundary('recovery', input);
+      const offline = recoveryBoundary('recovery', { ...input, operatorRecovery: {
+        ...request, offline: true, observedAt: current.updated } });
+      assert.equal(live.counters.rounds.used, 4);
+      assert.equal(offline.counters.rounds, null);
+      assert.match(offline.report, /rounds.*unknown/);
+      assert.equal(offline.next, 'resolve blockers');
+      assert.deepEqual(offline.counters.reviews, live.counters.reviews);
+    }
     const id = 'assessment-' + phase;
     record(f.decision('assess', id, { phase, spend: spend(), route: { ...f.route, session: id } }));
     const settled = f.commit({ kind: 'settle', reservation: id, previous: request.previous, verified: true,
@@ -1680,6 +1690,9 @@ test('recovery shared 12/12 planning to execution to finish uses fresh signed au
     return record(cycle({ rounds: 1, reviews: 1 }));
   };
   assert.equal(authorize('review').limits.reviews, 14);
+  const refreshed = recoveryBoundary('recovery', { ...input, operatorRecovery: {
+    ...request, offline: true, observedAt: f.inspectRecovery(request).updated } });
+  assert.deepEqual(refreshed.counters, recoveryBoundary('recovery', input).counters);
   await run('execution', 'execution-extra');
   await assert.rejects(run('execution', 'over'), /round cap|count cap/);
   await assert.rejects(run('finish', 'without-finish'), /round cap|count cap/);
@@ -1728,6 +1741,25 @@ test('recovery shared 12/12 planning to execution to finish uses fresh signed au
   assert.throws(() => record(advance('review')));
   request.trust.revocations = f.revoke(2, ['bonus-finish']);
   assert.equal(f.inspectRecovery(request).active.some(item => item.id === 'bonus-finish'), false);
+});
+
+test('implementation to review keeps the same execution round and run tokens offline', async t => {
+  const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
+  const f = await recoveryAdmission(t, 'implementation', true, true, { shared: true, priorReviews: false, maxRounds: 1, tokens: true });
+  const { request, initial, repo, recordsRoot } = f;
+  const input = { repo, target: initial, change, recordsRoot, operatorRecovery: request };
+  const before = recoveryBoundary('recovery', input);
+  const event = f.decision('advance', 'review', { nextPhase: 'review', candidate: initial, inputs: f.frozen,
+    mode: 'goal-first', correctionsUsed: 3, cumulativeUsed: 6, spend: before.spend });
+  request.previous = recoveryBoundary('record-recovery', { ...input, event }).head;
+  const live = recoveryBoundary('recovery', input);
+  const offline = recoveryBoundary('recovery', { ...input, operatorRecovery: {
+    ...request, offline: true, observedAt: f.inspectRecovery(request).updated } });
+  assert.equal(live.counters.rounds.used, 1);
+  assert.ok(live.binding.includes('rounds'));
+  assert.equal(live.counters.runTokens.used, 4100);
+  assert.deepEqual(offline.counters, live.counters);
+  assert.deepEqual(offline.binding, live.binding);
 });
 
 test('recovery phase succession retains open findings, revoked authority and cumulative usage', async t => {
@@ -1920,6 +1952,15 @@ test('planning advance refuses an open disposition before any repair', async t =
   const f = await planningAdvance(t);
   f.commit(f.disposition());
   assert.throws(() => f.advance(), /successor|obligation/);
+  const { deliveryCommand } = await import('../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs');
+  const input = { repo: f.repo, target: f.initial, recordsRoot: f.recordsRoot, change, plan: f.plan,
+    head: f.initial, operatorRecovery: f.request };
+  await assert.rejects(deliveryCommand('decision', input), /conditional proof/);
+  for (const command of ['status', 'init']) {
+    const status = await deliveryCommand(command, input);
+    assert.deepEqual(status.open, ['F4']);
+    assert.equal(status.publicationHold, true);
+  }
   assert.equal(f.inspectRecovery(f.request).phase, 'planning');
 });
 
@@ -2081,5 +2122,23 @@ test('source decision reports the publication hold without conditional planning 
     const result = await deliveryCommand(command, input);
     assert.deepEqual(result.open, ['F4']);
     assert.equal(result.publicationHold, true);
+  }
+});
+
+test('finish checkpoint status and init show a blocked source publication hold', async t => {
+  const { deliveryCommand } = await import('../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs');
+  const f = await recoveryAdmission(t, 'review', true, true, { shared: true, priorReviews: false });
+  f.commit(f.disposition());
+  const identity = { repo: f.repo, change, candidate: f.initial, plan: f.plan };
+  const input = { repo: f.repo, target: f.initial, recordsRoot: f.recordsRoot, change, head: f.initial,
+    operatorRecovery: f.request, finishCheckpoint: f.pin('checkpoint', { identity }) };
+  await assert.rejects(deliveryCommand('finish', input), /publication hold/);
+  for (const command of ['status', 'init']) {
+    const status = await deliveryCommand(command, input);
+    assert.deepEqual(status.open, ['F4']);
+    assert.equal(status.publicationHold, true);
+    assert.equal(status.state, 'blocked');
+    assert.equal(status.stopPredicate, 'RECOVERY_PUBLICATION_HOLD');
+    assert.equal(status.recommendedNextAction.code, 'RESOLVE_STOP');
   }
 });

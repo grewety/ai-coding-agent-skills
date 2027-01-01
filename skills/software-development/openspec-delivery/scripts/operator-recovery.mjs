@@ -32,7 +32,7 @@ const sum = (a, b) => {
   return a + b;
 };
 
-export function recoveryCard(held, additions = {}, now = Date.now()) {
+export function recoveryCard(held, additions = {}, now = Date.now(), unknown = []) {
   const { phase, change, stop, limits, usage, blockers, projection, deadline } = held;
   requireEvidence(phases.includes(phase) && text(change) && text(stop) && count(deadline) && count(now) &&
     Array.isArray(blockers) && blockers.every(text), "Incomplete recovery diagnosis");
@@ -46,6 +46,11 @@ export function recoveryCard(held, additions = {}, now = Date.now()) {
   if (now >= deadline || projection.minutes > (deadline - now) / 60000) other.push("deadline");
   for (const key of balances) {
     if (key === "cumulative" && limits[key] === undefined) continue;
+    if (unknown.includes(key)) {
+      counters.set(key, null);
+      other.push(key + " opening balance unknown");
+      continue;
+    }
     const limit = limits[key], used = usage[key], reserved = Object.hasOwn(held.held, key) ? held.held[key] : 0;
     const consumed = sum(used, reserved);
     const additional = additions[key] ?? 0;
@@ -64,7 +69,7 @@ export function recoveryCard(held, additions = {}, now = Date.now()) {
   const next = other.length ? "resolve blockers" : stillBinding.length ? "request missing allowances" :
     "verify assessment and operator decision";
   const report = [change + " / " + phase + " / " + stop, "Deadline " + deadline,
-    ...[...counters].map(([key, c]) =>
+    ...[...counters].map(([key, c]) => c === null ? key + " opening balance unknown" :
       `${key} used ${c.used}, held ${c.held}, remaining ${c.remaining}, need ${c.required}, ${c.limit} + ${c.additional} = ${c.proposed}`),
     "Binding " + binding.join(", "), "Other blockers " + other.join(", "), next].join("\n");
   return { schemaVersion: 1, authorized: false, change, phase, stop, deadline, counters: Object.fromEntries(counters), binding,
@@ -207,8 +212,11 @@ function settle(state, held, entry) {
   state.report = assessment;
 }
 
+// Implementation and review share the execution ledger in recoverySpend.
+const ledgerPhase = phase => ["implementation", "review"].includes(phase) ? "execution" : phase;
+
 function changedRun(held, state) {
-  return state.phase && state.phase !== held.phase ||
+  return state.phase && ledgerPhase(state.phase) !== ledgerPhase(held.phase) ||
     state.candidate !== undefined && state.candidate !== held.candidate;
 }
 
@@ -221,7 +229,7 @@ export function reconcileRecoverySpend(held, state, spend) {
   for (const record of [held.usage, held.held, state.usage, state.held]) accountingFields(record, balances);
   const usage = new Map(Object.entries(state.usage));
   const reserved = new Map(Object.entries(state.held));
-  const newPhase = state.phase && state.phase !== held.phase;
+  const newPhase = state.phase && ledgerPhase(state.phase) !== ledgerPhase(held.phase);
   const newRun = changedRun(held, state);
   for (const key of ledgerFields) {
     if (!Object.hasOwn(spend.usage, key)) continue;
@@ -273,10 +281,14 @@ function advancePhase(state, balances, grant) {
     if (cumulative !== undefined) state.usage.cumulative = cumulativeUsed;
     state.usage.corrections = correctionsUsed;
   }
-  // The next phase has its own round ledger. The signed predecessor keeps
-  // the outgoing count, while the ordinary ledger supplies current rounds.
-  state.usage.rounds = 0;
-  state.held.rounds = 0;
+  if (ledgerPhase(phase) !== ledgerPhase(nextPhase)) {
+    state.usage.rounds = 0;
+    state.held.rounds = 0;
+    // Reviews outside the outgoing phase may already occupy successor
+    // rounds. Only a fresh spend observation can resolve that split.
+    const { reviews, rounds } = spend.usage;
+    state.openingUnknown = sum(reviews.settled, reviews.held) > sum(rounds.settled, rounds.held);
+  }
 }
 
 function transition(state, held, policy, key, event) {
@@ -306,7 +318,10 @@ function transition(state, held, policy, key, event) {
       grant.snapshot === recoveryDigest(held) && !state.pending &&
       (grant.kind === "integration" || time < held.deadline),
     "Revoked, competing, replayed or stale recovery authority");
-    if (grant.spend) state.spend = grant.spend;
+    if (grant.spend) {
+      state.spend = grant.spend;
+      state.openingUnknown = false;
+    }
     const balances = grant.spend ? reconcileRecoverySpend(held, current, grant.spend) : current;
     if (grant.kind !== "integration") {
       requireEvidence(!recoveryCard(balances, {}, time).blockers.length, "Unresolved non-cycle blockers");
@@ -353,12 +368,13 @@ function transition(state, held, policy, key, event) {
     } else {
       authorize(state, current, grant, time, snapshot);
     }
-    if (state.spend && (grant.kind === "advance" || grant.kind === "source")) {
+    const newPhase = grant.kind === "advance" && ledgerPhase(grant.phase) !== ledgerPhase(state.phase);
+    if (state.spend && (newPhase || grant.kind === "source")) {
       // Project the retained observation into the next run without changing
       // the signed predecessor. Source corrections keep the phase's rounds.
       const usage = { ...state.spend.usage };
       if (usage.runTokens) usage.runTokens = { settled: 0, held: 0 };
-      if (grant.kind === "advance") usage.rounds = { settled: 0, held: 0 };
+      if (newPhase) usage.rounds = { settled: 0, held: 0 };
       state.spend = { ...state.spend, usage };
     }
     state.ids.push(grant.id);

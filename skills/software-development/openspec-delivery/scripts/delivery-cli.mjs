@@ -500,6 +500,10 @@ export async function deliveryCommand(command, input, options) {
     case "init":
     case "status": {
       const statusCommand = command === "status" || command === "init";
+      if (statusCommand && input.finishCheckpoint && recovery?.publicationHold) {
+        const blocked = deliveryStatus({ change: input.change, failure: true });
+        return decorateStatus({ ...blocked, ...recovery, stopPredicate: "RECOVERY_PUBLICATION_HOLD" }, input);
+      }
       if (statusCommand && (input.finishCheckpoint || !input.plan)) {
         const route = input.finishCheckpoint ? "finish" : input.proposal ? "proposal" : null;
         return recoveryStatus(route ? (await deliveryCommand(route, input, options)).status :
