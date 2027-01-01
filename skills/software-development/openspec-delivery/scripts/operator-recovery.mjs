@@ -226,8 +226,8 @@ function advancePhase(state, balances, grant) {
   // Only the planning handoff introduces source work outside the journal.
   const cumulative = balances.limits.cumulative;
   requireEvidence(cumulative === undefined ? cumulativeUsed === undefined :
-    cumulativeUsed === sum(state.usage.cumulative, phase === "planning" ? correctionsUsed : 0) &&
-      cumulativeUsed <= cumulative, "Unverified or exhausted cumulative correction count");
+    phase === "planning" ? cumulativeUsed === sum(state.usage.cumulative, correctionsUsed) && cumulativeUsed <= cumulative :
+      cumulativeUsed === state.usage.cumulative, "Unverified or exhausted cumulative correction count");
   const consumed = sum(balances.usage.reviews, balances.held.reviews ?? 0);
   requireEvidence(consumed >= (state.reviewFloor ?? 0), "Shared review usage rolled back");
   state.transitions.push({ grant, usage: { ...balances.usage }, held: { ...balances.held } });

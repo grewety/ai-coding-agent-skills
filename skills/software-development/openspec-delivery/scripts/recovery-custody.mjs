@@ -176,7 +176,7 @@ export function recoveryBoundary(command, input) {
   }
   if (state.obligations.length) {
     need(command !== "brief-continue" && !input.delegation, "Conditional work requires explicit local approval");
-    if (request.held.phase === "planning" && input.plan && command !== "proposal") {
+    if (state.phase === "planning" && input.plan && command !== "proposal") {
       need(input.reviewAcceptance?.action === "conditional-local" &&
         same(input.reviewAcceptance.inputs, state.inputs), "Open findings require conditional proof");
     }
