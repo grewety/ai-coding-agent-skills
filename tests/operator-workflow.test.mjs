@@ -428,6 +428,20 @@ test("content-bound short approval replays its original journal after a clean re
   const card = await displayCard(f);
   const reply = await f.run("approval-reply", shortReply(f, card));
   assert.match(reply.value.entry.approval.contentDigest, /^[a-f0-9]{64}$/);
+  await t.test("source recovery preserves an existing content-bound short approval", async () => {
+    const { createPlanningHelpers } = await import("../skills/software-development/openspec-delivery/scripts/delivery-preflight.mjs");
+    const { operatorIdentity } = createPlanningHelpers();
+    const approval = reply.value.entry.approval;
+    const identity = (phase, conditions) => operatorIdentity({ ...f.request, operatorRecovery: { held: { phase } } },
+      { ...f.evaluated, policy: { ...f.policy, conditions } }, { workspace: f.workspace, branch: "change/" + change });
+    for (const phase of ["implementation", "review"]) {
+      const replay = readShortAuthority({ ...f.operator, replySha256: reply.value.sha256, at: cardTime(4) },
+        identity(phase), f.plan, "dispatch", false);
+      assert.deepEqual(replay.approval, approval);
+    }
+    assert.equal(identity("planning").contentDigest, undefined);
+    assert.equal(identity("review", { open: ["F4"] }).contentDigest, undefined);
+  });
   f.git(f.repo, "commit", "--allow-empty", "-m", "New integrated parent");
   const parent = f.git(f.repo, "rev-parse", "HEAD");
   f.git(f.repo, "update-ref", "refs/remotes/origin/main", parent);

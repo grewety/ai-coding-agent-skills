@@ -892,7 +892,7 @@ function sourceGoal(corrections) {
 }
 
 async function recoveryAdmission(t, phase, versioned = false, goal = false,
-  { shared = false, priorReviews = shared, usdMicros = 5000000, corrections = 3 } = {}) {
+  { shared = false, priorReviews = shared, usdMicros = 5000000, corrections = 3, correctionLimit = 3 } = {}) {
   const { checkReviewSpend, claimReviewRun, settleReviewRun, reviewSpendScope } =
     await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs');
   const { reviewLedgerAnchor } = await import('../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs');
@@ -955,7 +955,7 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
     Object.assign(request.trust.policy, { ledgerRoot, changeIdentity, ledgerIdentity: identity(ledgerRoot),
       hostSha256: digest('host') });
     Object.assign(held, { phase, mode: 'goal-first', deadline: Date.now() + 1800000, inputs: frozen, candidate: initial, rules: digest(request.trust.policy),
-      limits: { ...held.limits, cumulative: 8, rounds: shared ? 4 : 1, reviews: shared ? 12 : 2, usdMicros },
+      limits: { ...held.limits, corrections: correctionLimit, cumulative: 8, rounds: shared ? 4 : 1, reviews: shared ? 12 : 2, usdMicros },
       usage: { ...held.usage, corrections, cumulative: shared ? 6 : 8, reviews: priorReviews ? 12 : 0, rounds: priorReviews ? 4 : 0, packets: priorReviews ? 12 : 0, usdMicros: 0 } });
   });
   const policy = f.request.trust.policy;
@@ -1132,15 +1132,15 @@ test('source lineage never extends the cumulative ceiling through a phase-only g
   assert.throws(() => f.append(f.edge(f.initial, f.save('uncovered'), 'exhausted')));
 });
 
-async function recoveryDelivery(t, phase, reviewOnly = false, existing) {
+async function recoveryDelivery(t, phase, reviewOnly = false, existing, localLimit = 3, increase = 2) {
   const { correctionDecision } = await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs');
   const { deliveryDecision, goalContractIdentity } = await import('../skills/software-development/openspec-delivery/scripts/delivery-control.mjs');
   const { createRepresentation, sha256, stableJson } = await import('../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs');
-  const f = existing ?? await recoveryAdmission(t, phase, true, true, { corrections: reviewOnly ? 2 : 3 });
+  const f = existing ?? await recoveryAdmission(t, phase, true, true, { corrections: reviewOnly ? 2 : localLimit, correctionLimit: localLimit });
   const until = f.now + 60000;
   if (!existing) f.commit(f.decision('cycles', 'bonus', { expires: until, assessment: f.inspectRecovery(f.request).assessment,
     actions: reviewOnly ? ['review'] : ['correct', 'review'],
-    additions: reviewOnly ? { rounds: 2, reviews: 2 } : { corrections: 2, cumulative: 2,
+    additions: reviewOnly ? { rounds: 2, reviews: 2 } : { corrections: increase, cumulative: increase,
       ...(phase === 'review' && { rounds: 2, reviews: 2 }) } }));
   const contract = existing ? await import('../skills/software-development/openspec-delivery/scripts/change-guard.mjs')
     .then(({ goalSnapshot }) => goalSnapshot(f.repo, f.plan, change, f.parent)) :
@@ -1162,11 +1162,11 @@ async function recoveryDelivery(t, phase, reviewOnly = false, existing) {
     identity, contract, policy, operatorRecovery: f.request, observed: { ...observed, correctionsUsed: history.length },
     approval: { ...binding, kind: 'exact-goal-approval', approved: true, reference: 'approval' },
     grant: { ...binding, kind: 'local-execution-grant', reference: 'execution', approvalReference: 'approval',
-      localOnly: true, budgets, commits: false, stop: 'local' },
+      localOnly: true, budgets: { ...budgets, corrections: Math.min(localLimit, budgets.corrections) }, commits: false, stop: 'local' },
     restrictions: { inspect: false, noCommits: true, group: null }, ...evidence });
   const dispatch = candidate => correctionDecision({ change, candidate, operatorRecovery: f.request,
     goal: 'Fix source', actor: 'owner', orchestrator: 'owner', kind: 'source', frozen: true,
-    currentInputs: f.frozen, authorizedPaths: ['source.mjs'], cumulativeCycles: history.length + 5,
+    currentInputs: f.frozen, authorizedPaths: ['source.mjs'], cumulativeCycles: f.request.held.usage.cumulative + history.length - f.request.held.usage.corrections,
     finding: { id: 'F4', classification: 'routine', inputs: f.frozen, paths: ['source.mjs'], evidence: 'gate', remedy: 'fix' },
     repeated: false, contradictory: false, groupBudgetRemaining: 2, authorityBudgetRemaining: 2,
     nativeInput: false, identityVerified: true, qualifiedImplementer: 'worker',
@@ -1660,4 +1660,38 @@ test('reopened source obligations allow a second correction with the retained pl
   assert.equal(delivery.decide('correction', head, { policy }).action, 'correct');
   const second = correct(head, 'second-fix');
   assert.throws(() => recoveryBoundary('finish-readiness', { ...input, head: second }), /publication hold/);
+});
+
+test('unequal Goal-First ceilings admit a signed fourth correction and its exact result', async t => {
+  const f = await recoveryDelivery(t, 'review', false, undefined, 1, 3);
+  let head = f.initial;
+  for (const id of ['second', 'third', 'fourth']) {
+    assert.equal(f.dispatch(head).action, 'dispatch-implementer');
+    assert.equal(f.decide('correction', head).action, 'correct');
+    const child = f.save(id);
+    const edge = f.edge(head, child, id);
+    f.append(edge);
+    f.history.push({ group: 'goal', rejectedSha: head, successorSha: child, reference: edge.grant.reference });
+    head = child;
+  }
+  assert.equal(f.decide('result', head, (await f.complete(false, head)).evidence).action, 'accept-result');
+  assert.equal(f.decide('correction', head).reason, 'BUDGET_EXHAUSTED');
+  assert.equal(f.dispatch(head).action, 'operator-disposition');
+});
+
+test('push-triggers stops when recovery custody cannot be located', async t => {
+  const { deliveryCommand } = await import('../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs');
+  const f = await recoveryAdmission(t, 'review');
+  f.commit(f.disposition());
+  const candidate = f.initial;
+  const input = { candidate, recordsRoot: f.recordsRoot, pushGrant: { verified: true, candidate, reference: 'push' },
+    observed: { verified: true, candidate, triggers: [] }, external: [] };
+  for (const identity of [{}, { change }, { repo: f.repo }]) {
+    const result = await deliveryCommand('push-triggers', { ...input, ...identity });
+    assert.equal(result.action, 'stop');
+    assert.equal(result.reason, 'RECOVERY_CUSTODY_UNVERIFIED');
+  }
+  await assert.rejects(deliveryCommand('push-triggers', { ...input, repo: f.repo, change }), /history required/);
+  await assert.rejects(deliveryCommand('push-triggers', { ...input, repo: f.repo, change,
+    target: candidate, operatorRecovery: f.request }), /publication hold/);
 });

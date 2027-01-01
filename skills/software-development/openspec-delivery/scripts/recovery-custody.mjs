@@ -5,7 +5,7 @@ import path from "node:path";
 import { git } from "./git-environment.mjs";
 import { ancestor, commit, integratedPolicyContext, planning } from "./change-guard.mjs";
 import { repositoryRecords } from "./records-maintenance.mjs";
-import { applyRecovery, directChange, need, same, sealedObservation } from "./operator-records.mjs";
+import { applyRecovery, directChange, need, same, sealedObservation, text } from "./operator-records.mjs";
 import { recoverySpend } from "./policy-context.mjs";
 import { inspectRecovery, recoveryCard, recoveryGate, reconcileRecoverySpend } from "./operator-recovery.mjs";
 
@@ -116,6 +116,9 @@ export function recoveryBoundary(command, input) {
   const request = input.operatorRecovery;
   if (command === "recovery" && !request) return recoveryCard(input.held, input.additions);
   if (!publication.has(command) && !local.has(command) && !["recovery", "record-recovery"].includes(command)) return;
+  if (command === "push-triggers" && (!text(input.repo) || !text(input.change))) {
+    return { action: "stop", reason: "RECOVERY_CUSTODY_UNVERIFIED" };
+  }
   const change = input.change ?? input.directEdit?.change;
   if (!request) {
     need(!input.reviewAcceptance?.conditions && !input.approval?.conditions && !input.grant?.conditions,

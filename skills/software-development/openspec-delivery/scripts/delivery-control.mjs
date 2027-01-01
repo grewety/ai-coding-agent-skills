@@ -213,8 +213,8 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
         const effective = correctionAllowance(operatorRecovery, identity.change, sourcePhase,
           contract.inputs, base, observed.correctionsUsed, candidate?.head, observed.correctionHistory,
           phase === "result");
-        if (totalCorrections === base) totalCorrections = effective;
-        if (groupCorrections === base) groupCorrections = effective;
+        totalCorrections = effective;
+        groupCorrections = effective;
       }
     } catch { return state("stop", "RECOVERY_UNVERIFIED"); }
   }

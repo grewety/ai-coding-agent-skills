@@ -259,8 +259,8 @@ function operatorIdentity(input, { context, policy, planDigest }, workspace) {
   need(workspace && observed(input.repositoryObservation) && input.repositoryObservation.repo === input.repo &&
     typeof input.repositoryObservation.repository === "string" && input.repositoryObservation.repository.trim(),
   "Missing verified repository identity or registered dedicated workspace");
-  const contentBound = !policy.conditions && !input.operatorRecovery && (input.contentApproval === true ||
-    input.contentApproval !== false && context.proposeToFinishReady === true);
+  const contentBound = !policy.conditions && input.operatorRecovery?.held.phase !== "planning" &&
+    (input.contentApproval === true || input.contentApproval !== false && context.proposeToFinishReady === true);
   const contentDigest = contentBound && policy.mode === "goal-first" && context.ok ?
     goalContractContentDigest(input.repo, context.plan, context.change, context.parent, context.target) : undefined;
   return { repo: input.repo, repository: input.repositoryObservation.repository, change: context.change,
