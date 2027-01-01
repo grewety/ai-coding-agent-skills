@@ -123,6 +123,12 @@ function revocations(envelope, key, time, previous) {
   return snapshot;
 }
 
+function bindImplementer(state, { implementerFamily, implementerSession }) {
+  requireEvidence(text(implementerFamily) && text(implementerSession), "Missing implementer identity");
+  state.implementerFamily = implementerFamily;
+  state.sessions.push(implementerSession);
+}
+
 function initial(held, policy) {
   recoveryCard(held, {}, 0);
   requireEvidence(held.phase === "planning" || held.phase !== "finish" && held.mode === "goal-first",
@@ -137,12 +143,16 @@ function initial(held, policy) {
     ["receipt-only", "whole-file-read", "legacy"].includes(held.proof.selected) &&
     Array.isArray(held.findings) && unique(held.findings.map(item => item.id)),
   "Independent integration, original replay or held proof missing");
-  return { phase: held.phase, transitions: [], sourceStart: held.usage.corrections,
+  const state = { phase: held.phase, transitions: [], sourceStart: held.usage.corrections,
     head: null, assessments: 0, reports: [], pending: null, assessment: null, ids: [], grants: [],
     usage: structuredClone(held.usage), held: structuredClone(held.held), obligations: [],
     deferred: [], amendments: [], closureReceipts: [], sources: [],
     ...(held.phase !== "planning" && { candidate: held.candidate }),
     sessions: [...held.priorSessions], inputs: held.inputs, updated: 0 };
+  if (held.phase !== "planning" && ("implementerFamily" in held || "implementerSession" in held)) {
+    bindImplementer(state, held);
+  }
+  return state;
 }
 
 function effective(held, state, time, snapshot) {
@@ -235,6 +245,7 @@ function advancePhase(state, balances, grant) {
   state.phase = nextPhase;
   state.assessment = null;
   if (phase === "planning") {
+    bindImplementer(state, grant);
     state.planningClosure = state.closure;
     state.candidate = candidate;
     state.sourceLimit = sourceLimit;
@@ -294,7 +305,8 @@ function transition(state, held, policy, key, event) {
     } else if (grant.kind === "assess") {
       const route = grant.route;
       requireEvidence(route.qualified === true && route.readOnly === true && text(route.family) &&
-        route.family !== held.authorFamily && text(route.session) && !state.sessions.includes(route.session) &&
+        route.family !== held.authorFamily && route.family !== state.implementerFamily &&
+        text(route.session) && !state.sessions.includes(route.session) &&
         text(route.disclosure) && text(route.route) && digest(route.runtime) && !grant.additions && !grant.disposition,
       "Missing independent qualified route or disclosure");
       state.sessions.push(route.session);

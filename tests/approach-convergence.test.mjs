@@ -1159,7 +1159,8 @@ async function recoveryDelivery(t, phase, reviewOnly = false, existing, localLim
     activeAttempt: { group: 'goal', implementerSession: 'writer' }, failure: 'routine-in-scope', failureReference: 'failure' };
   const decide = (step, head, evidence = {}) => deliveryDecision({
     phase: step, candidate: { ...identity, head, customPlanning: Boolean(existing), tree: f.git('rev-parse', head + '^{tree}'), taskIds: ['1.1'] },
-    identity, contract, policy, operatorRecovery: f.request, observed: { ...observed, correctionsUsed: history.length },
+    identity, contract, policy, operatorRecovery: f.request, observed: { ...observed, correctionsUsed: history.length,
+      ownership: evidence.delegated && step === 'dispatch' ? 'runtime-admission' : 'exclusive' },
     approval: { ...binding, kind: 'exact-goal-approval', approved: true, reference: 'approval' },
     grant: { ...binding, kind: 'local-execution-grant', reference: 'execution', approvalReference: 'approval',
       localOnly: true, budgets: { ...budgets, corrections: Math.min(localLimit, budgets.corrections) }, commits: false, stop: 'local' },
@@ -1396,7 +1397,8 @@ test('recovery shared 12/12 planning to execution to finish uses fresh signed au
   await assert.rejects(run('execution', 'no-transfer'), /round cap/);
   let phase = 'planning';
   const advance = nextPhase => f.decision('advance', 'to-' + nextPhase, { phase, nextPhase,
-    candidate: initial, inputs: frozen, mode: 'goal-first', correctionsUsed: 2, cumulativeUsed: 8, ...(phase === 'planning' && { sourceLimit: 2 }), spend: spend() });
+    candidate: initial, inputs: frozen, mode: 'goal-first', correctionsUsed: 2, cumulativeUsed: 8, spend: spend(),
+    ...(phase === 'planning' && { sourceLimit: 2, implementerFamily: 'family-c', implementerSession: 'writer' }) });
   const authorize = nextPhase => {
     const event = advance(nextPhase);
     assert.throws(() => record({ ...event, grant: { ...event.grant, candidate: 'a'.repeat(40) } }));
@@ -1426,6 +1428,14 @@ test('recovery shared 12/12 planning to execution to finish uses fresh signed au
   assert.equal(spend().usage.reviews.settled, 15);
   const { finishReadiness } = await import('../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs');
   const delivery = await recoveryDelivery(t, 'finish', false, f);
+  await t.test('delegated work stops after the journal advances to finish', () => {
+    const delegated = { grant: { limits: { totalMs: 600000, groupMs: 600000, corrections: 2 } } };
+    for (const step of ['dispatch', 'boundary', 'correction']) {
+      const decision = delivery.decide(step, initial, { delegated });
+      assert.equal(decision.action, 'stop');
+      assert.equal(decision.reason, 'RECOVERY_UNVERIFIED');
+    }
+  });
   for (const step of ['dispatch', 'boundary', 'correction']) assert.equal(delivery.decide(step, initial).action, 'stop');
   const { evidence } = await delivery.complete(false);
   const result = delivery.decide('result', initial, evidence);
@@ -1555,6 +1565,7 @@ async function planningAdvance(t) {
   const advance = (fields = {}) => {
     const event = f.decision('advance', 'to-review', { nextPhase: 'review', mode: 'goal-first', inputs: f.frozen,
       candidate: f.initial, sourceLimit: 2, correctionsUsed: 2, cumulativeUsed: 8,
+      implementerFamily: 'family-c', implementerSession: 'writer',
       spend: recoveryBoundary('recovery', input).spend, ...fields });
     f.request.previous = recoveryBoundary('record-recovery', { ...input, event }).head;
     return f.inspectRecovery(f.request);
@@ -1565,6 +1576,18 @@ async function planningAdvance(t) {
 test('planning advance charges every ordinary source correction to the cumulative count', async t => {
   const f = await planningAdvance(t);
   const state = f.advance();
+  await t.test('assessment excludes the implementer family and session after planning or a source hold', () => {
+    const source = recoveryFixture(t);
+    Object.assign(source.request.held, { phase: 'review', mode: 'goal-first', candidate: f.initial,
+      implementerFamily: 'family-c', implementerSession: 'writer' });
+    const conflict = (fixture, fields) => fixture.decision('assess', 'conflict', {
+      phase: 'review', route: { ...fixture.route, session: 'fresh-source', ...fields } });
+    for (const fixture of [f, source]) {
+      for (const fields of [{ family: 'family-c' }, { session: 'writer' }]) {
+        assert.throws(() => applyRecovery(fixture.request, conflict(fixture, fields)), /independent/);
+      }
+    }
+  });
   assert.equal(state.usage.cumulative, 8);
   assert.equal(state.usage.corrections, 2);
   const id = 'execution';
@@ -1587,6 +1610,9 @@ test('planning advance refuses missing, reduced or excessive cumulative counts',
 
 test('planning advance binds the source ceiling independently of the planning ceiling', async t => {
   const f = await planningAdvance(t);
+  for (const key of ['implementerFamily', 'implementerSession']) {
+    assert.throws(() => f.advance({ [key]: '' }), /implementer/);
+  }
   assert.throws(() => f.advance({ sourceLimit: 3 }));
   assert.throws(() => f.advance({ sourceLimit: 1 }));
   assert.throws(() => f.advance({ sourceLimit: undefined }));

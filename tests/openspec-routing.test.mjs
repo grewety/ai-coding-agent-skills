@@ -171,6 +171,11 @@ test("next routes UI and external gates without starting a check or consuming a 
   assert.equal(refused.exit, 1);
   assert.equal(refused.ok, false);
   const pushGrant = { verified: true, candidate, reference: "fixture:push", target: "fixture branch" };
-  assert.equal((await route("push-triggers", { candidate, pushGrant, observed: { candidate, verified: true, triggers: ["app"] } })).reason,
+  const workspace = await realpath(await mkdtemp(path.join(os.tmpdir(), "trigger-workspace-")));
+  t.after(() => rm(workspace, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }));
+  const repo = path.join(workspace, "repo");
+  assert.equal(spawnSync("git", ["init", "--quiet", repo]).status, 0);
+  assert.equal((await route("push-triggers", { repo, change: "preview-trigger", recordsRoot: path.join(workspace, "records"),
+    candidate, pushGrant, observed: { candidate, verified: true, triggers: ["app"] } })).reason,
     "PUSH_TRIGGER_AUTHORITY_PENDING");
 });

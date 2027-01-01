@@ -202,13 +202,13 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
   const groupMinutes = Math.min(limit.minutes, runtimeLimits ? runtimeLimits.groupMs / 60000 : Infinity);
   let totalCorrections = grant.budgets.corrections;
   let groupCorrections = Math.min(limit.corrections, runtimeLimits?.corrections ?? Infinity);
-  if (operatorRecovery && !delegated) {
+  if (operatorRecovery) {
     try {
       const sourcePhase = inspectRecovery(operatorRecovery).phase;
       if (sourcePhase === "finish" && phase !== "result" || sourcePhase !== "planning" && !goal) {
         return state("stop", "RECOVERY_UNVERIFIED");
       }
-      if (sourcePhase !== "planning") {
+      if (!delegated && sourcePhase !== "planning") {
         const base = Math.min(totalCorrections, groupCorrections);
         const effective = correctionAllowance(operatorRecovery, identity.change, sourcePhase,
           contract.inputs, base, observed.correctionsUsed, candidate?.head, observed.correctionHistory,
