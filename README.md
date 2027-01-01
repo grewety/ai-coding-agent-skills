@@ -45,7 +45,7 @@ Start with `openspec-development`. See the [host guide](docs/harnesses.md) for s
 
 ## Install with Claude Desktop
 
-Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and install **openspec-development**. Install `autonomous-orchestration` 1.33.0 (core 0.43.0) separately if needed. For optional [bounded Claude failover](docs/claude-reviewer.md#bounded-claude-failover), use a private host. For authorized brief or diff advice, see [read-only dispatch](docs/claude-reviewer.md#advisory-dispatch).
+Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and install **openspec-development**. Install `autonomous-orchestration` 1.34.0 (core 0.44.0) separately if needed. For optional [bounded Claude failover](docs/claude-reviewer.md#bounded-claude-failover), use a private host. For authorized brief or diff advice, see [read-only dispatch](docs/claude-reviewer.md#advisory-dispatch).
 
 Or upload a [plugin or skill ZIP](https://grewety.github.io/ai-coding-agent-skills/downloads/index.html). Check the new chat picker and verify shell access separately. See [Claude installation](docs/claude-installation.md) for plan limits, account sync and [Anthropic's plugin instructions](https://claude.com/docs/plugins/overview).
 
@@ -76,7 +76,9 @@ For [two-stage review](docs/openspec-review-configuration.md#optional-second-opi
 | `intent-driven-testing` | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Extract executable scenarios from specs. |
 | `intent-driven-testing` | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Build one tested behavior at a time. |
 
-For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), use a separate store and `--integration-mode external-upstream`. See [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions) for OpenSpec Delivery 1.33.0 in `openspec-development` 1.33.0.
+For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), use a separate store and `--integration-mode external-upstream`. See [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions) for OpenSpec Delivery 1.34.0 in `openspec-development` 1.34.0.
+
+For stalled planning, implementation or review, [inspect the remaining limits](docs/openspec-operator-runbook.md#operator-recovery). A signed cycle increase leaves findings open. Conditional local approval requires verified repair before publication.
 
 For [private snapshots](docs/delivery-operations.md#external-contribution-evidence), issues are previewed by default. Inbound PRs require opt-in.
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { externalRequest, recoveryBoundary } from "./recovery-custody.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
@@ -7,7 +8,6 @@ import { foreignMode } from "./delivery-evaluation.mjs";
 import { contribute, integratedGateSnapshot } from "./external-verification.mjs";
 import { externalSelection } from "./delivery-preflight.mjs";
 import { externalSnapshot, externalDraft } from "./change-guard.mjs";
-import { scopedPath } from "./evidence-retention.mjs";
 import { deliveryFeasibility, createPlanningHelpers, nativeGroups, checkedPreflight } from "./delivery-preflight.mjs";
 import { admissionDecision, deliveryDecision, deliveryObservations, deliveryPolicyFor, draftGoal, deliveryGrant } from "./delivery-control.mjs";
 import { closeoutStatus, deliveryStatus, proposalStatus } from "./delivery-status.mjs";
@@ -252,10 +252,10 @@ async function deliveryEvaluation(input, options) {
     try { gateRun = input.gateRun ? retainedJson(input.gateRun) : null; }
     catch (error) { if (!delegated) throw error; }
     const grant = deliveryGrant(input, delegation, groups);
-    const decisionInput = { phase: input.deliveryPhase, policy, identity, contract: goal,
+    const decisionInput = { phase: input.deliveryPhase, policy, identity, contract: goal, planningInputs: context.inputs,
       approval: delegation?.verifiedApproval ?? input.approval, grant,
       restrictions: input.restrictions, observed: observations, taskGroups: groups, candidate: snapshot,
-      gateRun, handoff, delegated: delegation };
+      gateRun, handoff, delegated: delegation, operatorRecovery: input.operatorRecovery };
     decision = deliveryDecision(decisionInput);
     if (decision.action === "dispatch" && delegation?.roles.attemptPolicy === true) {
       decision = { ...decision, timeoutMs: delegation.timeoutMs };
@@ -334,7 +334,7 @@ function failureStatus(input, detail) {
 
 function externalCommand(command, input) {
   need(input.storeTarget, "Explicit --store-target is required");
-  const request = { ...input, repo: input.repo ?? scopedPath(process.cwd()) };
+  const request = externalRequest(input);
   switch (command) {
     case "contribute":
     case "renew-contribution":
@@ -368,8 +368,26 @@ function externalCommand(command, input) {
   }
 }
 
+function recoveryStatus(status, recovery) {
+  if (!recovery) return status;
+  const result = { ...status, ...recovery };
+  if (recovery.publicationHold && status.state === "finish-ready") {
+    result.state = "blocked";
+    result.stopPredicate = "RECOVERY_PUBLICATION_HOLD";
+    result.recommendedNextAction = { code: "RESOLVE_STOP", subject: status.change };
+  }
+  return result;
+}
+
+export function decisionOutput({ identity, decision, policy }, status, recovery) {
+  return { schemaVersion: 1, identity, ...decision, ...(policy.conditions && { conditions: policy.conditions }),
+    ...recovery, ...(status && { status: recoveryStatus(status, recovery) }) };
+}
+
 export async function deliveryCommand(command, input, options) {
   foreignMode(input);
+  const recovery = recoveryBoundary(command, input);
+  if (recovery && !["decision", "status", "init"].includes(command)) return recovery;
   if (externalSelection(input)) return externalCommand(command, input);
   if (command === "finish-readiness" && input.directEdit) return directEditReadiness(input.directEdit, verifyHandover);
   switch (command) {
@@ -482,10 +500,14 @@ export async function deliveryCommand(command, input, options) {
     case "init":
     case "status": {
       const statusCommand = command === "status" || command === "init";
+      if (statusCommand && input.finishCheckpoint && recovery?.publicationHold) {
+        const blocked = deliveryStatus({ change: input.change, failure: true });
+        return decorateStatus({ ...blocked, ...recovery, stopPredicate: "RECOVERY_PUBLICATION_HOLD" }, input);
+      }
       if (statusCommand && (input.finishCheckpoint || !input.plan)) {
         const route = input.finishCheckpoint ? "finish" : input.proposal ? "proposal" : null;
-        return route ? (await deliveryCommand(route, input, options)).status :
-          decorateStatus(deliveryStatus({ change: input.change }), input);
+        return recoveryStatus(route ? (await deliveryCommand(route, input, options)).status :
+          decorateStatus(deliveryStatus({ change: input.change }), input), recovery);
       }
       const hasLineage = input.taskCompletion || input.prFixLineage;
       if (command === "finish-readiness" && hasLineage) {
@@ -503,11 +525,11 @@ export async function deliveryCommand(command, input, options) {
           { ...input, restrictions: { ...input.restrictions, inspect: false } } : input,
         { ...options, observationsOnly });
       } catch (error) {
-        if (statusCommand) return failureStatus(input, error.message);
+        if (statusCommand) return recoveryStatus(failureStatus(input, error.message), recovery);
         throw error;
       }
       const { identity, decision, implementation } = e;
-      if (command === "decision" && !e.policy.proposeToFreeze) return { schemaVersion: 1, identity, ...decision };
+      if (command === "decision" && !e.policy.proposeToFreeze) return decisionOutput(e, null, recovery);
       const finish = completionReadiness ?? (e.candidateRequest &&
         (command === "finish-readiness" || decision.action === "accept-result") ?
         finishReadiness(e.candidateRequest, decision) : null);
@@ -534,6 +556,8 @@ export async function deliveryCommand(command, input, options) {
       const attempt = input.attempt ?? (e.delegation?.id ? { id: e.delegation.id.attempt } : null);
       let base = deliveryStatus({ ...e, change: identity.change, candidate: snapshot, finish, closure, context,
         handoff: e.handoff ?? e.delegation, attempt: { ...attempt, invalid: e.invalidHandover } });
+      base = recoveryStatus(base, recovery);
+      if (e.policy.conditions) base.conditions = e.policy.conditions;
       let checkpoint;
       let shortCard;
       let detail = decision.detail;
@@ -559,7 +583,7 @@ export async function deliveryCommand(command, input, options) {
       }
       const status = decorateStatus(base, input, e, { checkpoint, shortCard, detail,
         evidence: e.authorityEvidence ?? shortCard?.file ?? input.checkpointFile?.file });
-      return command === "decision" ? { schemaVersion: 1, identity, ...decision, status } : status;
+      return command === "decision" ? decisionOutput(e, status, recovery) : status;
     }
     default: throw new Error("Unknown delivery command");
   }

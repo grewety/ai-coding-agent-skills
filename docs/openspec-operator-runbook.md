@@ -352,3 +352,40 @@ Verify consolidated and historical reviewer runtime inventories against their ow
 After two independent sealed Round-1 reviews of one snapshot, follow the [cross-critique procedure](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#optional-cross-critique). Opt in with `review-cross-critique.mjs --cross-critique` only under separate launch authority. Keep sequential second opinions separate. Check the two-call allowance and one-round cap together. Cross-critique consumes 1 candidate round, 1 review, and 1 packet (2 invocations) under versioned accounting, so two separately reserved Round-1 reviews require `maxRounds >= 3`. Legacy USD packet caps count both invocations.
 
 Verify `cross-critique.json` with `review-cross-critique.mjs --verify-cross-critique`. Agreement skips both calls. Escalation requires an operator decision on the side-by-side evidence. Stop on a missing artifact, unknown settlement or existing claim. Preserve the permanent claim, ledger and active marker if present, including after publication failure. Never retry by changing output or records roots.
+
+## Operator recovery
+
+Run the installed delivery CLI with `recovery --input QUERY` for text or append
+`--json`. This read-only preview grants nothing. Supply verified `held` observations
+and optional `additions`, for example `{"corrections":2,"rounds":2}`. At three
+corrections and four planning rounds this proposes five and six. If the shared
+review counter also binds, name its increase separately. Check held charges,
+remaining minutes, deadline and non-cycle stops before requesting a decision.
+
+1. Preserve the active identity, original verifier, full history, previous plan,
+   local draft and every reservation. Require independent acceptance of an
+   integrated recovery revision outside the subject change. Verify the original
+   replay and mapping before admitting older exhausted histories.
+2. Follow the [private recovery protocol](../skills/software-development/openspec-delivery/references/operator-recovery.md).
+   Obtain a separate signed single-use assessment and explicit disclosure. Charge
+   resources before launch, settle verified usage and retain uncertain charges.
+3. Request only the required cycle increments or a disposition for each eligible
+   Low. Show the open IDs on the conditional approval card. Local work needs
+   separate matching authority. Never report conditional acceptance as clean.
+4. On rotation, read back the same journal head and refresh independent pins.
+   Hold on stale evidence, a busy lock, conflicting authority or an uncertain
+   action. Do not retry automatically. On divergence suspend new admissions,
+   preserve the journal and reconcile under operator custody.
+5. For source corrections, record each signed direct successor with unchanged
+   planning inputs and fresh gate evidence. Close deferred IDs on the exact
+   corrected candidate. Reject Task-Guided source recovery before assessment.
+   For Goal-First, use signed phase advances in one journal and fresh grants
+   for additional reviews. Preserve the shared count through finish. Expiry
+   permits exact result verification and evidence-only closure or integration.
+   It stops new dispatches and boundary continuation. After protected integration,
+   record the signed link from the closed candidate to the verified merge
+   and integrated head before archive and separate closure review.
+   For planning changes, repair the authorized plan. Revalidate,
+   re-review, refreeze and obtain exact successor approval before reusing local
+   work. Check every open ID against the closure gate before each publication
+   event. Closure removes only that hold.

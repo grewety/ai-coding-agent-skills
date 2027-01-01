@@ -71,6 +71,7 @@ export function verifyRuntimeInventory(selected, scripts) {
     need(consolidated, "Mixed historical and split reviewer inventory");
     names.push(...reviewHelpers);
   }
+  if (existsSync(path.join(scripts, "operator-recovery.mjs"))) names.push("operator-recovery.mjs");
   const inventory = Object.fromEntries(names.map((name) => {
     const filename = path.join(scripts, name);
     return [name, sha256(readBounded(filename, 64 * 1024))];

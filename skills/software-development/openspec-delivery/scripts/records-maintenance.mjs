@@ -480,6 +480,7 @@ export async function runDeliveryCli(deliveryCommand, argv) {
       "integration-mode": { type: "string", multiple: true },
       "store-target": { type: "string", multiple: true },
       "settle-all": { type: "boolean" }, ...(watchCommand ? { repo: { type: "string", multiple: true }, help: { type: "boolean" } } : {}),
+      "operator-key": { type: "string" }, "operator-key-sha256": { type: "string" },
       ...(recordsCommand ? { "dry-run": { type: "boolean" },
         ...Object.fromEntries(pathOptions.map((key) => [key, { type: "string" }])) } : {}) } });
     if (watchCommand && values.help) {
@@ -497,6 +498,13 @@ export async function runDeliveryCli(deliveryCommand, argv) {
       need(selection.length === 1 && selection[0] && (input[key] === undefined || input[key] === selection[0]),
         "Conflicting external store selection");
       input[key] = selection[0];
+    }
+    for (const recovery of [input.operatorRecovery, input.directEdit?.operatorRecovery]) {
+      if (!recovery) continue;
+      const key = recovery.trust?.key;
+      need(key?.file && values["operator-key"] === key.file && /^[a-f0-9]{64}$/.test(key.sha256) &&
+        values["operator-key-sha256"] === key.sha256,
+        "Supply the independent operator key and digest separately");
     }
     if (watchCommand && values.repo) {
       const [repository] = values.repo;
@@ -518,7 +526,8 @@ export async function runDeliveryCli(deliveryCommand, argv) {
     need(!values["settle-all"] || input.settleAll !== false, "Conflicting settle-all selection");
     if (values["settle-all"]) input.settleAll = true;
     const result = await deliveryCommand(command, input);
-    writeFileSync(1, `${JSON.stringify(result)}\n`);
+    const output = command === "recovery" && !values.json ? result.report : JSON.stringify(result);
+    writeFileSync(1, `${output}\n`);
     if (result.ok === false || command === "pr-watch" &&
         (result.state === "timeout" || input.settleAll && result.state !== "complete")) process.exitCode = 1;
   } catch (error) {

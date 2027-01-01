@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { sharedCorrectionLimit } from "./operator-recovery.mjs";
 import { writeSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { hashBytes as hash, parseStrictJson } from "./agent-configuration.mjs";
@@ -388,12 +389,15 @@ export const count = (value) => Number.isSafeInteger(value) && value >= 0;
 export const list = (value) => Array.isArray(value) && value.length > 0 && value.every(text);
 export const sameInputs = (a, b) => a && b && JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
-export function planningCorrection({ goal, frozen, finding, currentInputs, authorizedPaths, cumulativeCycles, repeated, contradictory, cycleAuthorization }) {
+export function planningCorrection({ change, operatorRecovery, phase, candidate, goal, frozen, finding, currentInputs, authorizedPaths, cumulativeCycles, repeated, contradictory, cycleAuthorization }) {
   const result = { action: "operator-disposition", goal, cumulativeCycles, finding: { ...structuredClone(finding), blocking: true } };
   if (!text(goal) || frozen !== false || finding?.classification !== "routine" || !text(finding.id) ||
       !sameInputs(finding.inputs, currentInputs) || !text(finding.evidence)) return result;
+  let ceiling;
+  try { ceiling = sharedCorrectionLimit(operatorRecovery, change, phase, currentInputs, cumulativeCycles, candidate); }
+  catch { return result; }
   if (repeated !== false || contradictory !== false ||
-      (cumulativeCycles !== null && (!count(cumulativeCycles) || cumulativeCycles >= 8))) return result;
+      (cumulativeCycles !== null && (!count(cumulativeCycles) || cumulativeCycles >= ceiling))) return result;
   if (finding.disposition === "unfounded" && text(finding.reason)) {
     return { ...result, action: "retain-unfounded", finding: { ...result.finding, blocking: false } };
   }

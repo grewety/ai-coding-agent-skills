@@ -102,6 +102,19 @@ test("second opinion reservations retain unreconciled stage charges and reject d
   assert.throws(reserve, /run token cap/);
 });
 
+test("legacy automatic USD reservations count settled assessments once", () => {
+  const effective = { maxReviews: 2, limitMicros: 10, assessmentCharges: { usdMicros: 2 } };
+  const input = { scope: { invocations: 1, upperUsdMicros: 5 }, policy: { mode: "auto-approved" }, effective,
+    settlements: new Map([["prior", { settledUsdMicros: 3 }]]),
+    records: [{ attempt: "prior", mode: "auto-approved", upperUsdMicros: 4 }] };
+  assert.doesNotThrow(() => schemas.checkReservationCaps(input));
+  effective.assessmentCharges.usdMicros++;
+  assert.throws(() => schemas.checkReservationCaps(input), /Automatic review count or cost cap exceeded/);
+  input.records = [];
+  effective.assessmentCharges.usdMicros = Number.MAX_SAFE_INTEGER;
+  assert.throws(() => schemas.checkReservationCaps(input), /overflow/);
+});
+
 test("reservation caps retain the worst case until verified settlement", () => {
   const input = { scope: { invocations: 1, upperUsdMicros: 6 }, policy: { mode: "auto-approved" },
     effective: { maxReviews: 2, limitMicros: 10 }, settlements: new Map(),
@@ -778,7 +791,7 @@ test("verified policy defaults, phase ceilings and explicit override stay bounde
   assert.throws(() => optIn({ maxAutoRecoveries: 0 }), /ceiling/);
   assert.throws(() => reviewAuthority(policy, { phase: "execution", caps: { maxAutoRecoveries: 4 } }), /ceiling/);
   assert.equal(readLowTouchPolicy("```md\n<!-- openspec-low-touch: {} -->\n```"), null);
-  for (const file of ["planning-inventory.mjs", "low-touch-policy.mjs", "harness-result.mjs"]) {
+  for (const file of ["planning-inventory.mjs", "low-touch-policy.mjs", "harness-result.mjs", "operator-recovery.mjs"]) {
     const delivery = new URL(`../skills/software-development/openspec-delivery/scripts/${file}`, import.meta.url);
     const reviewer = new URL(`../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/${file}`, import.meta.url);
     assert.deepEqual(await readFile(delivery), await readFile(reviewer), file);
@@ -1222,9 +1235,36 @@ test("a token-mode signed packet extension preserves the change's token limit", 
   await save(grant);
   const expanded = await run("extension", 3, { ...extensionKey, record: grantFile });
   await claimReviewRun(expanded);
+  const { failoverLedger } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs");
+  const marker = path.join(root, ".direct-review-" + hash(jsonBytes(plan.change)));
+  await mkdir(marker, { mode: 0o700 });
+  expanded.failover = await failoverLedger(expanded, { maxBudgetUsd: 1, maxRunUsd: 1, maxChangeUsd: 2 }, null);
+  await expanded.failover.reserve(1, digest);
+  await expanded.failover.settle(1, { state: "present", usdMicros: 300000 });
   const settlement = { settled: true, statusSha256: digest, tokenLaunches: tokenLaunches(3) };
   assert.equal((await settleReviewRun(expanded, settlement)).chargedTokens, 30);
   assert.equal((await settleReviewRun(expanded, settlement)).chargedTokens, 30);
+  const { recoverySpend } = await import('../skills/software-development/openspec-delivery/scripts/policy-context.mjs');
+  const lookup = () => recoverySpend({ ledgerRoot: root, changeIdentity: identity, hostSha256: digest },
+    { change: plan.change, phase: "review", candidate: expanded.scope.target }, integrated, [], false, extensionKey.sha256);
+  await rm(marker, { recursive: true, maxRetries: 6 });
+  const tally = lookup();
+  assert.deepEqual(tally.usage.usdMicros, { settled: 300000, held: 0 });
+  const anchor = path.join(root, ".failover-anchor-" + hash(jsonBytes(plan.change)) + ".json");
+  await rename(anchor, anchor + ".held");
+  assert.throws(lookup, /USD|ENOENT/);
+  await rename(anchor + ".held", anchor);
+  assert.equal(tally.usage.packets.settled + tally.usage.packets.held, 4);
+  const entryFile = path.join(root, plan.change, "extension-" + hash(jsonBytes(grant.reference)) + ".json");
+  const valid = await readFile(entryFile);
+  const invalid = JSON.parse(valid);
+  invalid.envelope.grant.caps.maxPackets = 5;
+  await chmod(entryFile, 0o600);
+  await writeFile(entryFile, jsonBytes(invalid));
+  assert.throws(lookup, /signature/);
+  await writeFile(entryFile, valid);
+  await chmod(entryFile, 0o400);
+  assert.deepEqual(lookup(), tally);
   await assert.rejects(claimReviewRun(await run("over-extended-packet-cap", 1, extensionKey)), /packet cap exceeded/);
   const extra = { ...grant, reference: "token-packet-limit-second", caps: { maxPackets: 5 } };
   await save(extra);
@@ -1369,4 +1409,38 @@ test("paid USD reservations serialize and detect loss of a complete pair", async
   await assert.rejects(failoverLedger(next, caps, latest));
   for (const file of files) await rm(path.join(folder, file));
   await assert.rejects(failoverLedger(spend, caps, head));
+});
+
+test("assessment charges reduce packet and token headroom without consuming ordinary rounds", () => {
+  const budget = { maxRounds: 4, maxChangeTokens: 100, maxPackets: 10 };
+  const effective = { budget, maxReviews: 3, assessmentCharges: { packets: 9, changeTokens: 55 } };
+  const spend = { scope: { phase: "execution", purpose: "candidate", upperTokens: 45, invocations: 1 } };
+  const sample = { spend, effective, reservations: [], settlements: new Map(), plannedRounds: 1, expect: {} };
+  const result = plannedReviewCost(sample);
+  assert.equal(result.remainingTokens, 45);
+  assert.equal(result.remainingPackets, 1);
+  assert.equal(result.remainingRounds, 3);
+  assert.throws(() => plannedReviewCost({ ...sample, plannedRounds: 2 }), /packets/);
+  assert.throws(() => plannedReviewCost({ ...sample, effective: { ...effective,
+    assessmentCharges: { packets: 1, changeTokens: 56 } } }), /tokens/);
+});
+
+test("assessment charges and paid failover share the change USD ceiling", async t => {
+  const { failoverLedger } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs");
+  const root = makePrivateTempDir("combined-usd-", t);
+  const scope = { change: "synthetic", attempt: "review-a", requestSha256: digest, configurationSha256: digest };
+  const spend = { root, scope, identityPin: await ledgerIdentity(root, []), excluded: [],
+    assessmentCharges: { usdMicros: 200000 } };
+  const caps = { maxBudgetUsd: 0.4, maxRunUsd: 1, maxChangeUsd: 1 };
+  await mkdir(path.join(root, ".direct-review-" + hash(jsonBytes(scope.change))), { mode: 0o700 });
+  const operatorRecovery = { held: { limits: { usdMicros: 1000000 } } };
+  await assert.rejects(failoverLedger({ ...spend, operatorRecovery, assessmentCharges: undefined }, caps, null),
+    /Invalid assessment USD charge/);
+  const denied = await failoverLedger({ ...spend, assessmentCharges: { usdMicros: 600001 } }, caps, null);
+  await assert.rejects(denied.reserve(1, digest), { code: "USD_CAP" });
+  const exact = await failoverLedger(spend, caps, null);
+  await exact.reserve(1, digest);
+  await exact.reserve(2, digest);
+  await assert.rejects(exact.reserve(3, digest), { code: "USD_CAP" });
+  assert.equal((await exact.verify()).committedSpendMicros, 800000);
 });

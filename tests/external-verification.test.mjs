@@ -77,7 +77,10 @@ test("artifact-only tunnels and app triggers require their own bounded reservati
   const trigger = "preview-vendor";
   const triggerCard = makeCard({ kind: "app-trigger", trigger });
   const pushGrant = { verified: true, candidate, target: triggerCard.target, reference: "retained:push" };
-  const push = { candidate, pushGrant, observed: { verified: true, candidate, triggers: [trigger] } };
+  const repo = path.join(root, "repo");
+  assert.equal(spawnSync("git", ["init", "--quiet", repo]).status, 0);
+  const push = { repo, change: "preview-trigger", recordsRoot: path.join(root, "records"),
+    candidate, pushGrant, observed: { verified: true, candidate, triggers: [trigger] } };
   assert.equal((await run("push-triggers", push)).result.reason, "PUSH_TRIGGER_AUTHORITY_PENDING");
   assert.equal((await run("push-triggers", { ...push, observed: { ...push.observed, verified: false } })).result.reason,
     "TRIGGER_INVENTORY_UNVERIFIED");

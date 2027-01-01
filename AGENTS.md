@@ -1,6 +1,7 @@
 # AI Coding Agent Skills
 
 <!-- openspec-delivery-mode: goal-first -->
+<!-- openspec-operator-recovery: v1 -->
 <!-- openspec-proposal: propose-to-finish-ready -->
 <!-- openspec-low-touch: {"maxReviews":12,"budget":{"schemaVersion":2,"mode":"tokens","maxInvocationTokens":1000000,"maxRunTokens":10000000,"maxChangeTokens":20000000,"maxPackets":20,"maxRounds":4},"publicZeroCost":true} -->
 <!-- openspec-reviewer: direct-cli-v1 -->

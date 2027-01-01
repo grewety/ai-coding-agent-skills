@@ -250,7 +250,7 @@ export { deliveryFeasibility, pythonProbe, runPrePrHook } from "./delivery-statu
 import { approvalSummary, charterObservation, companionChanges, proposalFreeze, proposalInput,
   taskLines, verifyCompanionChanges } from "./operator-planning.mjs";
 export { approvalSummary, taskLines } from "./operator-planning.mjs";
-import { cardDisplay, narrowRestrictions, observed, privateRecords, readPlanningFeedback, recordCard, recordReply, same, sealBrief, sealedObservation, verifyShortRoles } from "./operator-records.mjs";
+import { cardDisplay, narrowRestrictions, observed, privateRecords, readPlanningFeedback, recoveryRevision, recordCard, recordReply, same, sealBrief, sealedObservation, verifyShortRoles } from "./operator-records.mjs";
 import { stableJson } from "./evidence-retention.mjs";
 import { checkUnattendedProposalRules, stagedDecisions, verifyAdrConfig } from "./adr-guard.mjs";
 
@@ -259,12 +259,14 @@ function operatorIdentity(input, { context, policy, planDigest }, workspace) {
   need(workspace && observed(input.repositoryObservation) && input.repositoryObservation.repo === input.repo &&
     typeof input.repositoryObservation.repository === "string" && input.repositoryObservation.repository.trim(),
   "Missing verified repository identity or registered dedicated workspace");
-  const contentBound = input.contentApproval === true || input.contentApproval !== false && context.proposeToFinishReady === true;
+  const contentBound = !policy.conditions && input.operatorRecovery?.held.phase !== "planning" &&
+    (input.contentApproval === true || input.contentApproval !== false && context.proposeToFinishReady === true);
   const contentDigest = contentBound && policy.mode === "goal-first" && context.ok ?
     goalContractContentDigest(input.repo, context.plan, context.change, context.parent, context.target) : undefined;
   return { repo: input.repo, repository: input.repositoryObservation.repository, change: context.change,
     mode: policy.mode, policyRevision: policy.policyRevision, workspace: workspace.workspace,
-    branch: workspace.branch, plan: context.plan, planDigest, inputs: context.inputs, ...(contentDigest ? { contentDigest } : {}) };
+    branch: workspace.branch, plan: context.plan, planDigest, inputs: context.inputs,
+    ...(policy.conditions ? { conditions: policy.conditions } : {}), ...(contentDigest ? { contentDigest } : {}) };
 }
 
 async function assessProposal(input) {
@@ -289,7 +291,13 @@ async function assessProposal(input) {
   need(workspace, "Prepare and verify the registered draft workspace before native scaffolding");
   validateSkillSpecialization(workspace.workspace, input.specialization);
   let revision;
-  if (input.revision) {
+  if (input.revision?.conditionalIdentity) {
+    const prior = input.revision.conditionalIdentity;
+    need(prior.repo === input.repo && prior.workspace === workspace.workspace && prior.change === input.change &&
+      prior.plan === input.revision.plan && prior.policyRevision === parent.parent,
+    "Recovery amendment crosses the original workspace or policy");
+    revision = recoveryRevision(input.revision.operator, prior, workspace.head, input.operatorRecovery);
+  } else if (input.revision) {
     const previous = inspectPolicy({ ...input, reviewAcceptance: input.revision.reviewAcceptance,
       plan: input.revision.plan, phase: "execute" });
     need(previous.context.parent === parent.parent && previous.policy.proposeToFreeze, "Revision crosses the inherited integrated policy");
@@ -343,7 +351,7 @@ function approvalCardCommand(command, input) {
   const summary = approvalSummary(input, evaluation, identity, workspace, freeze);
   if (summary.local) verifyShortRoles(summary.local.roles, input.roleBindings);
   return command === "approval-card" ? cardDisplay(input.operator, identity, summary) :
-    recordCard(input.operator, identity, summary, workspace.head, freeze.proposal?.revision?.plan);
+    recordCard(input.operator, identity, summary, workspace.head, freeze.proposal?.revision?.plan, input.operatorRecovery);
 }
 
 return { operatorIdentity, assessProposal, approvalCardCommand };

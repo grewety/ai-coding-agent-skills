@@ -142,7 +142,7 @@ export function createReviewValidation({ plain, digest, maxPackets, validateRequ
     } else {
       fields(s, ["record", "correction", "authority", "priorLaunches"], "approach snapshot");
       fields(s.record, ["schemaVersion", "change", "goal", "charter", "binding", "passRule", "budget",
-        "cumulativeCycles", "entries", "ledger"], "convergence record");
+        "cumulativeCycles", "entries", "ledger"], "convergence record", ["recoveryBinding"]);
       fields(s.record.charter, ["clauses", "boundaries", "tasks", "gates"], "review charter");
       if (s.correction !== null) fields(s.correction, ["verified", "reference", "strictExitCode", "metadataExitCode",
         "beforeInputs", "amendedInputs"], "planning correction");
@@ -428,7 +428,8 @@ export function checkReservationCaps({ scope, policy, effective, records, settle
   const { budget, purpose } = scope;
   const { mode } = policy;
   if (reviewPacketLimit(effective) !== undefined) {
-    const packets = records.reduce((sum, entry) => sum + reviewPacketCount(entry), reviewPacketCount(scope));
+    const packets = records.reduce((sum, entry) => sum + reviewPacketCount(entry),
+      reviewPacketCount(scope) + (effective.assessmentCharges?.packets ?? 0));
     need(Number.isSafeInteger(packets) && withinPacketAllowance(effective, packets), "Review packet cap exceeded");
   }
   if (budget) {
@@ -451,22 +452,26 @@ export function checkReservationCaps({ scope, policy, effective, records, settle
     need(recovery ? recoveries < effective.maxAutoRecoveries : records.length - recoveries < effective.maxReviews,
       "Review count cap exceeded");
     if (budget.mode === "tokens") {
-      const used = records.reduce((sum, entry) => sum + tokenCharge(entry, settlements), scope.upperTokens);
+      const used = records.reduce((sum, entry) => sum + tokenCharge(entry, settlements),
+        scope.upperTokens + (effective.assessmentCharges?.changeTokens ?? 0));
       need(positive(used) && used <= Math.min(effective.budget.maxChangeTokens, briefLedger?.maxChangeTokens ?? Infinity), "Review change token cap exceeded");
     }
   }
   if (mode === "explicit") {
     verifyGrant(explicitGrant, "contained-review-single-run", scope);
     need(unused(records, explicitGrant.reference), "Single-run authority was already consumed");
-  } else if (!budget) {
+  }
+  if (!budget && (mode !== "explicit" || effective.assessmentCharges)) {
     const automatic = records.filter(({ mode }) => mode === "auto-approved");
-    let total = scope.upperUsdMicros;
-    for (const entry of automatic) {
+    const assessment = effective.assessmentCharges?.usdMicros ?? 0;
+    let total = scope.upperUsdMicros + assessment;
+    need(Number.isSafeInteger(assessment) && assessment >= 0 && Number.isSafeInteger(total), "Review ledger cost overflow");
+    for (const entry of effective.assessmentCharges ? records : automatic) {
       total += settlements.get(entry.attempt)?.settledUsdMicros ?? entry.upperUsdMicros;
       need(Number.isSafeInteger(total), "Review ledger cost overflow");
     }
     const retries = automatic.filter((entry) => entry.recovery).length;
-    need((recovery ? retries < (effective.maxAutoRecoveries ?? 3) : automatic.length - retries < effective.maxReviews) &&
+    need((mode === "explicit" || (recovery ? retries < (effective.maxAutoRecoveries ?? 3) : automatic.length - retries < effective.maxReviews)) &&
       total <= effective.limitMicros,
     "Automatic review count or cost cap exceeded");
   }
@@ -514,28 +519,4 @@ export function canonicalProtectedPath(file) {
   }
 }
 
-export function verifyFailoverEntry(entry, sequence, pending) {
-  const keys = ["change", "attempt", "requestSha256", "configurationSha256", "runId", "packet",
-    "reservationId", "maxBudgetUsd", "maxRunUsd", "maxChangeUsd"];
-  const reservation = entry.kind === "reservation";
-  fields(entry, [...keys, "kind", "sequence", "previous", "deltaMicros", ...(reservation ? ["freeAttemptsSha256"] : [])],
-    "USD failover entry");
-  const { change, attempt, requestSha256, configurationSha256, runId, packet, reservationId, deltaMicros } = entry;
-  const amount = usdMicros(entry.maxBudgetUsd);
-  const run = usdMicros(entry.maxRunUsd);
-  const limit = usdMicros(entry.maxChangeUsd);
-  need(text(change) && text(attempt) && positive(packet) && digest(requestSha256) && digest(configurationSha256) &&
-    entry.sequence === sequence && runId === jsonHash([change, attempt, requestSha256]) &&
-    reservationId === jsonHash([runId, packet]) && Number.isSafeInteger(deltaMicros) &&
-    amount <= 10000000 && amount <= run && run <= limit && limit <= 25000000, "Invalid USD failover binding");
-  if (reservation) {
-    need(!pending.has(reservationId) && digest(entry.freeAttemptsSha256) && deltaMicros === amount,
-      "Invalid USD failover reservation");
-    pending.set(reservationId, entry);
-  } else {
-    const held = pending.get(reservationId);
-    need(entry.kind === "settlement" && held && keys.every(key => held[key] === entry[key]) &&
-      deltaMicros <= 0 && -deltaMicros <= amount, "Invalid USD failover settlement");
-    pending.set(reservationId, null);
-  }
-}
+export { verifyFailoverEntry } from "./low-touch-policy.mjs";

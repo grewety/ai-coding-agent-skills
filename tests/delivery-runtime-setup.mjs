@@ -47,14 +47,18 @@ export async function fixture(t, { integratedOptIn = true, staged = false, exclu
     await restore(root);
     await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   });
-  const profiles = { HOME: path.join(root, "home"), USERPROFILE: path.join(root, "profile"),
-    XDG_CONFIG_HOME: path.join(root, "config") };
+  const profile = path.join(root, "profile");
+  const profiles = { HOME: path.join(root, "home"), USERPROFILE: profile,
+    APPDATA: path.join(profile, "AppData", "Roaming"), LOCALAPPDATA: path.join(profile, "AppData", "Local"),
+    XDG_CONFIG_HOME: path.join(profile, "config"), XDG_STATE_HOME: path.join(profile, "state"),
+    XDG_CACHE_HOME: path.join(profile, "cache") };
   const profilePaths = Object.values(profiles);
-  await Promise.all(profilePaths.map((directory) => mkdir(directory)));
+  await Promise.all(profilePaths.map((directory) => mkdir(directory, { recursive: true })));
   const fixtureEnv = { ...env, ...profiles };
   const fixtureExec = (executable, args) => exec(executable, args, fixtureEnv);
   const profileProbe = fixtureExec(process.execPath, ["-p",
-    "JSON.stringify([process.env.HOME, process.env.USERPROFILE, process.env.XDG_CONFIG_HOME])"]);
+    "JSON.stringify([process.env.HOME, process.env.USERPROFILE, process.env.APPDATA, process.env.LOCALAPPDATA," +
+    "process.env.XDG_CONFIG_HOME, process.env.XDG_STATE_HOME, process.env.XDG_CACHE_HOME])"]);
   assert.equal(profileProbe.status, 0, profileProbe.stderr);
   assert.deepEqual(JSON.parse(profileProbe.stdout), profilePaths);
   const repo = path.join(root, "source");

@@ -4,7 +4,7 @@ import { disjoint, inspectPinnedFile, parseStrictJson, privatePath, recordsPath 
 import { draftPolicyContext, goalSnapshot, planning, policyContext, repository } from "./change-guard.mjs";
 import { readBounded, sha256, stableJson } from "./evidence-retention.mjs";
 import { git, offlineGit } from "./git-environment.mjs";
-import { chargedTokens, reviewAuthority, reviewLedgerAnchor, reviewLedgerIdentity, reviewPacketCount,
+import { verifyFailoverEntry, verifyRetainedExtension, chargedTokens, reviewAuthority, reviewLedgerAnchor, reviewLedgerIdentity, reviewPacketCount,
   reviewPacketLimit, reviewPhases, reviewTokenReservation, sha256Value, usdMicros } from "./low-touch-policy.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
 
@@ -77,7 +77,73 @@ function settlementCharge(record, settlement) {
   return charge;
 }
 
-function verifyLedger(spend, policy, excluded) {
+// A token-mode review can also settle a paid fallback. Its settlement
+// witnesses are cumulative, so replay the journal once rather than adding
+// snapshots from successive reviews.
+function paidBalances(root, change, witnesses) {
+  const id = sha256(stableJson(change) + "\n");
+  const directory = path.join(root, ".failover-" + id);
+  const anchor = path.join(root, ".failover-anchor-" + id + ".json");
+  const invalid = "Unverified USD failover history";
+  if (!witnesses.length) {
+    need(!present(directory) && !present(anchor), invalid);
+    return;
+  }
+  witnesses.sort((a, b) => a.sequence - b.sequence);
+  const last = witnesses.at(-1);
+  const identity = file => reviewLedgerIdentity(file, lstatSync(file, { bigint: true }));
+  need(recordsPath(directory, { privateDirectory: true }) && identity(directory) === last.identity &&
+    identity(anchor) === last.anchorIdentity, invalid);
+  const names = readdirSync(directory).sort();
+  need(names.length === last.sequence && names.length <= 1024 * 65, invalid);
+  const pending = new Map(), runs = new Map();
+  let previous = null, committed = 0, index = 0;
+  for (const [offset, name] of names.entries()) {
+    const sequence = offset + 1;
+    need(name === String(sequence).padStart(9, "0") + ".json", invalid);
+    const file = path.join(directory, name);
+    const entry = ledgerRecord(file, 4096);
+    need(entry.change === change && entry.previous === previous, invalid);
+    verifyFailoverEntry(entry, sequence, pending);
+    const amount = (runs.get(entry.runId) ?? 0) + entry.deltaMicros;
+    committed += entry.deltaMicros;
+    need(count(amount) && amount <= usdMicros(entry.maxRunUsd) &&
+      count(committed) && committed <= usdMicros(entry.maxChangeUsd), invalid);
+    runs.set(entry.runId, amount);
+    previous = sha256(stableJson([sha256(stableJson(entry) + "\n"), identity(file)]) + "\n");
+    while (witnesses[index]?.sequence === sequence) {
+      const witness = witnesses[index++];
+      const payload = { change, sequence, identity: last.identity, failoverLedgerDigest: previous,
+        committedSpendMicros: committed };
+      need(witness.identity === last.identity && witness.failoverLedgerDigest === previous &&
+        witness.committedSpendMicros === committed && stableJson(witness.payload) === stableJson(payload), invalid);
+    }
+  }
+  need(index === witnesses.length && stableJson(ledgerRecord(anchor, 4096)) === stableJson(last.payload) &&
+    identity(anchor) === last.anchorIdentity && identity(directory) === last.identity, invalid);
+  const held = [...pending.values()].reduce((total, entry) => total + (entry?.deltaMicros ?? 0), 0);
+  need(count(committed - held), invalid);
+  return { settled: committed - held, held };
+}
+
+function historicalBudget(record, policy, extensions) {
+  const { phase, budget, mode, reservedAt } = record;
+  const validated = reviewAuthority(policy, { phase, budget }).budget;
+  need(stableJson(validated) === stableJson(budget), "Invalid review reservation");
+  if (phase !== "execution" || mode !== "auto-approved" || budget.maxPackets === undefined) return validated;
+  let maxPackets = budget.maxPackets;
+  for (const { acceptedAt, envelope: { grant } } of extensions) {
+    if (!grant.caps.maxPackets || grant.baseCaps.maxPackets !== budget.maxPackets ||
+      grant.baseCaps.maxChangeTokens !== budget.maxChangeTokens ||
+      Date.parse(acceptedAt) > Date.parse(reservedAt) || Date.parse(reservedAt) >= Date.parse(grant.expiresAt)) continue;
+    need(grant.schemaVersion === 2 && grant.caps.maxPackets <= policy.budget.maxPackets,
+      "Packet extension exceeds integrated policy");
+    maxPackets = Math.max(maxPackets, grant.caps.maxPackets);
+  }
+  return { ...validated, maxPackets };
+}
+
+function verifyLedger(spend, policy, excluded, recovery) {
   const { ledgerRoot, ledgerIdentity, change, phase, hostSha256 } = spend;
   const privateDirectory = { privateDirectory: true };
   need(typeof ledgerRoot === "string" && recordsPath(ledgerRoot, privateDirectory) &&
@@ -94,7 +160,12 @@ function verifyLedger(spend, policy, excluded) {
       need(stableJson(ledgerRecord(anchor, 1024)) === stableJson({ change, identity }), "Review ledger anchor mismatch");
     }
     const names = readdirSync(directory).sort();
-    need(names.length < 1024 && names.every(name => /^(?:settlement-)?[a-f0-9]{64}\.json$/.test(name)),
+    if (recovery?.locked) {
+      need(names.includes("lock") && lstatSync(path.join(directory, "lock")).isDirectory(),
+        "Expected exclusive review ledger custody");
+      names.splice(names.indexOf("lock"), 1);
+    }
+    need(names.length < 1024 && names.every(name => /^(?:(?:extension|settlement)-)?[a-f0-9]{64}\.json$/.test(name)),
       "Review ledger busy or unsupported");
     return names;
   };
@@ -103,8 +174,20 @@ function verifyLedger(spend, policy, excluded) {
   const totals = new Map();
   const fingerprints = [];
   const attempts = new Map();
+  const witnesses = [];
+  const extensions = names.filter(file => file.startsWith("extension-")).map(name => {
+    const entry = ledgerRecord(path.join(directory, name), 65536);
+    const file = sha256(stableJson([change, entry.attempt]) + "\n") + ".json";
+    need(names.includes(file), "Missing extension reservation");
+    verifyRetainedExtension(entry, name, change, ledgerIdentity,
+      ledgerRecord(path.join(directory, file), 4096), recovery?.keyPin);
+    fingerprints.push(sha256(stableJson(entry)));
+    return entry;
+  });
+  need(new Set(extensions.map(entry => entry.attempt)).size === extensions.length,
+    "Competing extensions for one reservation");
   for (const name of names) {
-    if (name.startsWith("settlement-")) continue;
+    if (name.startsWith("settlement-") || name.startsWith("extension-")) continue;
     const record = ledgerRecord(path.join(directory, name), 4096);
     const { attempt, budget, invocations, upperUsdMicros } = record;
     need(record.change === change && typeof attempt === "string" && attempt.length > 0 &&
@@ -118,9 +201,8 @@ function verifyLedger(spend, policy, excluded) {
     "Invalid review reservation binding");
     const packets = reviewPacketCount(record);
     if (policy.budget) {
-      const validated = reviewAuthority(policy, { phase: record.phase, budget }).budget;
-      need(stableJson(validated) === stableJson(budget) &&
-        reviewTokenReservation(validated, invocations, packets) === record.upperTokens, "Invalid review reservation");
+      const validated = historicalBudget(record, policy, extensions);
+      need(reviewTokenReservation(validated, invocations, packets) === record.upperTokens, "Invalid review reservation");
     } else {
       need(!Object.hasOwn(record, "budget") && !Object.hasOwn(record, "tokenInvocations") &&
         count(upperUsdMicros) && upperUsdMicros > 0, "Invalid USD reservation");
@@ -128,8 +210,13 @@ function verifyLedger(spend, policy, excluded) {
     const filename = "settlement-" + name;
     const settlement = settlements.delete(filename) ? ledgerRecord(path.join(directory, filename), 4096 + 65 * 512) : null;
     const charge = settlementCharge(record, settlement);
+    if (settlement && Object.hasOwn(settlement, "failoverCommitment")) {
+      need(budget && settlement.failoverCommitment, "Invalid USD failover settlement");
+      witnesses.push(settlement.failoverCommitment);
+    }
     // Settled charges retain their original host pin across reviewer configuration changes.
     need(settlement || record.configurationSha256 === hostSha256, "Mismatched pending review host");
+    need(!attempts.has(attempt), "Repeated review attempt");
     attempts.set(attempt, { record, status: settlement?.statusSha256 });
     fingerprints.push(sha256(stableJson([record, settlement])));
     const add = (dimension, amount) => {
@@ -164,13 +251,32 @@ function verifyLedger(spend, policy, excluded) {
         recovery.kind === "cycle1-baseline-reset" && record.phase === "planning" && prior.record.target === record.target),
     "Invalid review recovery");
   }
+  if (recovery && policy.budget) {
+    const paid = paidBalances(ledgerRoot, change, witnesses);
+    if (paid) totals.set("usdMicros", paid);
+  }
   need(!settlements.size && stableJson(inventory()) === stableJson(names), "Incomplete or changing review ledger");
   for (const [dimension, value] of Object.entries(spend.usage ?? {})) {
     if (dimension === "minutes") continue;
     const expected = totals.get(dimension) ?? { settled: 0, held: 0 };
     need(stableJson(value) === stableJson(expected), "Review spend totals differ from ledger");
   }
+  if (recovery) recovery.totals = totals;
   return sha256(stableJson(fingerprints));
+}
+
+export function recoverySpend(policy, held, original, excluded, locked = false, keyPin) {
+  const { ledgerRoot, changeIdentity, hostSha256 } = policy;
+  const phase = ["planning", "finish"].includes(held.phase) ? held.phase : "execution";
+  const observation = { locked, keyPin };
+  const fingerprint = verifyLedger({ ledgerRoot, ledgerIdentity: changeIdentity, change: held.change,
+    hostSha256, phase, head: held.candidate }, original, excluded, observation);
+  const keys = ["reviews", "rounds", "packets"];
+  if (original.budget?.mode === "tokens") keys.push("runTokens", "changeTokens");
+  if (!original.budget || observation.totals.has("usdMicros")) keys.push("usdMicros");
+  const usage = Object.fromEntries(keys.map(key =>
+    [key, observation.totals.get(key) ?? { settled: 0, held: 0 }]));
+  return { fingerprint, usage };
 }
 
 function observations(layout, input, identity, policy, worktrees) {

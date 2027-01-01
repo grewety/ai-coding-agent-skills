@@ -56,3 +56,9 @@ test("historical successor acceptance binds exact identity, append-only chain an
   }
   for (const override of [{ receipt: { ...receipt, plan: "f".repeat(40) } }, { receipt: { ...receipt, reviewerSession: "author" } }, { receipt: { ...receipt, model: "" } }, { currentPackageHashes: { ...packageHashes, "report.md": "f".repeat(64) } }, { validation: { ...input.validation, exitCode: 1 } }, { chain: { ...input.chain, preservationVerified: false } }, { currentInputs: { ...inputs, "openspec/config.yaml": "d".repeat(64) } }]) assert.throws(() => core.acceptSuccessorReview({ ...input, ...override }));
 });
+
+test("a recovery request cannot use an unverified correction count or bypass custody below the normal ceiling", () => {
+  const unsafe = { ...request(), change: "fixture-change", operatorRecovery: { offline: true } };
+  assert.equal(core.correctionDecision(unsafe).action, "operator-disposition");
+  assert.equal(core.correctionDecision({ ...unsafe, cumulativeCycles: null }).action, "operator-disposition");
+});

@@ -124,13 +124,13 @@ which shipped records and quarantined scratch have aged past seven days.
 
 ### Package versions and support files
 
-Only opted-in [skill specialization](../skills/software-development/openspec-delivery/references/delivery-policy.md#skill-specialization) requires the delivery validator to resolve `yaml` 2.x. Keep all 50 delivery files together, including `scripts/policy-context.mjs`.
+Only opted-in [skill specialization](../skills/software-development/openspec-delivery/references/delivery-policy.md#skill-specialization) requires the delivery validator to resolve `yaml` 2.x. Keep all 53 delivery files together, including `scripts/policy-context.mjs`, `references/operator-recovery.md`, `scripts/operator-recovery.mjs` and `scripts/recovery-custody.mjs`.
 
 Keep global policy in a private non-roaming directory per host. Prepare a private external STATE_ROOT and qualify process identity and exit verification before [watchdog enrollment](delivery-operations.md#watchdog-and-pipeline-previews).
 
-Current source versions are delivery 1.33.0 and its affected
-`openspec-development` plugin 1.33.0; `openspec-next` is 0.11.6 and
-`autonomous-orchestration` is 1.33.0 (core skill 0.43.0). The `delivery-operations`
+Current source versions are delivery 1.34.0 and its affected
+`openspec-development` plugin 1.34.0; `openspec-next` is 0.11.6 and
+`autonomous-orchestration` is 1.34.0 (core skill 0.44.0). The `delivery-operations`
 bundle is 1.69.0, wiki sync is 1.50.0, and Supervisor is 1.37.0. For automatic Wave-Trains, qualify the [private runner host](delivery-operations.md#bounded-project-pipelines) separately. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's

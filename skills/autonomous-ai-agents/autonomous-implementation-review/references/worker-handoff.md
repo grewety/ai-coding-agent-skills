@@ -969,3 +969,37 @@ Send each fresh reviewer anonymized proposals and the immutable packet. Claude w
 Require one strict JSON object with nonempty string lists `pros` and `cons`, `revisedVerdict`, boolean `wouldRevise` indicating a verdict change, nonempty `rationale`, exact `evidenceAnchors` and a `dispositions` array. Include one entry such as `{"id":"F1","status":"supported","anchor":"[NEW:3]"}` per distinct blocking ID across both proposals. Use `refuted` for withdrawals. List the same tokens in `evidenceAnchors`. Return REQUEST_CHANGES if any blocking finding survives, otherwise APPROVE.
 
 Converge only on identical grounded dispositions. Count shared findings once. Legacy unindexed evidence requires one target file and matching NEW lines and cannot justify withdrawal. Preserve valid critiques with ambiguous or ungrounded anchors in the Decision Card. Use `--verify-cross-critique` with the same inputs to replay `cross-critique.json` and check custody and both ledger hashes offline, even at full budget. Preserve both originals and any hold on failure. No outcome grants writes or finish authority.
+
+### Operator recovery
+
+Retain signed phase decisions in private custody. Verify the exact recovery
+binding at reservation and again at replay. Send only the binding with the
+review packet. Keep the original charter and counts. An independent assessment
+uses separate disclosure and one assessment slot. Preserve ordinary charges
+and held resources. Never treat endorsement or a Low disposition as clean proof.
+
+Keep operatorRecovery in the private admission template after a recovery
+anchor exists, including for later phases. Under the change lock, compare the
+root and change identities, original snapshot, key and current history before
+reserving. Carry assessment packet and token charges into cost projections.
+Only the named phase may use added rounds and reviews. For planning, derive
+recoveryBinding after the validated correction. Verify it against the retained
+journal at freeze even when a later closure has advanced the predecessor.
+
+Follow signed phase advances in the same journal. Use fresh assessments
+and phase grants when extending execution or finish. Count settled and held
+reviews across phases and retain prior charges. Unused increments stay in
+their original phase. Task-Guided source recovery stops before assessment.
+For Goal-First implementation and review recovery, use the signed journal's latest
+candidate for execution review. A finish review has its own phase grant.
+It can target that candidate or use it as the verified base of the finish
+diff. It inherits charges without extra execution rounds or reviews.
+After signed integration, use the verified integrated head as the archive
+base and the bound finish reference. Preserve relocated plan bytes and modes.
+For unversioned explicit admission, retain the exact single-run grant and
+pin the host and both ledger identities even without low-touch policy.
+Charge prior explicit reservations and assessments against applicable limits.
+Legacy USD admission retains the original phase grant format. Pin the
+ledger root separately and count settled assessments with automatic
+reservations under the tighter USD and packet limits. Legacy USD has no
+versioned round ceiling.

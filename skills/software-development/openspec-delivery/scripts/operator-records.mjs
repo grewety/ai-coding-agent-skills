@@ -1,9 +1,11 @@
 // Local operator observations. Authentication stays with the hosting orchestrator.
+import { appendRecovery, inspectRecovery } from "./operator-recovery.mjs";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fsyncSync, linkSync, lstatSync, openSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readBounded, scopedPath, separate, sha256, stableJson } from "./evidence-retention.mjs";
-import { ancestor, goalContractContentDigest, goalSnapshot, integratedPolicyContext, policyContext } from "./change-guard.mjs";
+import { git } from "./git-environment.mjs";
+import { ancestor, changedFiles, commit, planning, goalContractContentDigest, goalSnapshot, integratedPolicyContext, policyContext } from "./change-guard.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 import { reviewAuthority, reviewBudget, usdMicros } from "./low-touch-policy.mjs";
 import { privatePath } from "./agent-configuration.mjs";
@@ -79,6 +81,75 @@ function createRecord(dir, name, content) {
       try { fsyncSync(parent); } finally { closeSync(parent); }
     }
   } finally { unlinkSync(pending); }
+}
+
+export function directChange(repo, before, after, paths) {
+  commit(repo, before);
+  commit(repo, after);
+  return git(repo, "rev-list", "--parents", "-n", "1", after).trim() === after + " " + before &&
+    same(changedFiles(repo, before, after), paths);
+}
+
+// The signed receipt pins the protected finish result and both of its
+// retained inputs. Recheck immutable Git facts before journaling the edge.
+function verifyIntegration(request, edge, { repo, custom, observation, finishCheckpoint, finishRemote }) {
+  const finish = sealedObservation(observation);
+  const checkpoint = sealedObservation(finishCheckpoint);
+  const remote = sealedObservation(finishRemote);
+  const { identity } = finish;
+  const { candidate, published, mergeCommit, integrated, finishReference } = edge;
+  const change = request.held.change;
+  need(edge.evidence === observation.sha256 && edge.checkpoint === finishCheckpoint.sha256 &&
+    edge.remote === finishRemote.sha256 && finish.checkpointSha256 === edge.checkpoint &&
+    finish.readback === finishRemote.file && finish.action === "prepare-closure" && finish.head === integrated &&
+    identity.repo === repo && identity.change === change && identity.policyRevision === request.trust.policy.parent &&
+    identity.candidate === published && checkpoint.verified === true && checkpoint.schemaVersion === 1 &&
+    checkpoint.kind === "protected-finish-checkpoint" && same(identity, checkpoint.identity) &&
+    finish.grantReference === finishReference && [remote, remote.implementation, remote.integrated].every(item =>
+      item.verified === true && same(identity, item.identity) && item.grantReference === finishReference) &&
+    remote.implementation.state === "MERGED" && remote.implementation.head === published &&
+    remote.implementation.mergeCommit === mergeCommit && digest(remote.integrated.gate?.sha256) &&
+    remote.integrated.mergeCommit === mergeCommit && remote.integrated.head === integrated,
+  "Integration differs from retained protected finish evidence");
+  for (const sha of [identity.plan, candidate, published, mergeCommit, integrated]) commit(repo, sha);
+  ancestor(repo, identity.plan, candidate);
+  ancestor(repo, published, mergeCommit);
+  ancestor(repo, mergeCommit, integrated);
+  const plan = planning(repo, identity.plan, change, custom);
+  const reviewed = planning(repo, candidate, change, custom);
+  const accepted = planning(repo, published, change, custom);
+  need(same(plan.inputs, edge.inputs) && reviewed.digest === plan.digest && accepted.complete &&
+    (candidate === published || directChange(repo, candidate, published, [`openspec/changes/${change}/tasks.md`])) &&
+    [published, mergeCommit, integrated].every(sha => planning(repo, sha, change, custom).digest === plan.digest),
+  "Integrated planning inputs differ from the approved correction");
+  const covered = new Set(changedFiles(repo, identity.plan, published));
+  for (const sha of [mergeCommit, integrated]) {
+    need(!changedFiles(repo, published, sha).some(file => covered.has(file)),
+      "Integration changed reviewed files");
+  }
+}
+
+export function applyRecovery(request, envelope, verifySpend, context = {}) {
+  const { repo, custom } = context;
+  const edge = envelope.grant;
+  if (edge?.kind === "advance") {
+    const { change } = request.held;
+    const plan = planning(repo, edge.candidate, change, custom);
+    need(same(plan.inputs, edge.inputs), "Phase successor differs from committed planning inputs");
+    if (edge.phase === "planning") {
+      const goal = goalSnapshot(repo, edge.candidate, change, request.trust.policy.parent, plan);
+      need(edge.sourceLimit <= goal.contract.budgets.corrections, "Source ceiling exceeds frozen Goal Contract");
+    }
+  }
+  if (edge?.kind === "integration") verifyIntegration(request, edge, context);
+  if (edge?.kind === "source") {
+    need(repo, "Missing source correction repository");
+    need(directChange(repo, edge.before, edge.candidate, edge.paths) && edge.paths.every(safePlanningPath) &&
+      same(planning(repo, edge.before, request.held.change, custom).inputs, edge.inputs) &&
+      same(planning(repo, edge.candidate, request.held.change, custom).inputs, edge.inputs),
+    "Source correction differs from committed lineage, paths or planning inputs");
+  }
+  return appendRecovery(request, envelope, createRecord, verifySpend);
 }
 
 export function sealBrief({ records, repo, workspace, change, policyRevision, proposal, brief }) {
@@ -288,7 +359,28 @@ function authority(card, turnId, action) {
   return { approval, grant };
 }
 
-export function recordCard(control, identity, summary, head, predecessor) {
+export function recoveryRevision(control, identity, head, request) {
+  const { current, reply } = journal(control, identity);
+  const state = inspectRecovery(request);
+  const repair = state.amendment;
+  // Replay already verifies each before/after edge. Bind the entire suffix
+  // since the conditional predecessor, including the preserved implementation.
+  const start = state.amendments.findIndex(entry =>
+    entry.priorPlan === identity.planDigest && same(entry.before, identity.inputs));
+  need(!request.offline && !state.pending && repair && identity.conditions?.open?.length &&
+    same(current.identity, identity) && head === identity.plan && identity.change === request.held.change &&
+    identity.policyRevision === request.trust.policy.parent && identity.planDigest === repair.priorPlan &&
+    start >= 0 && state.amendments.slice(start).every(entry =>
+      entry.priorPlan === identity.planDigest && entry.implementation === repair.implementation) &&
+    same(repair.inputs, state.inputs) && reply && reply.sha256 === control.replySha256,
+  "Missing exact conditional predecessor or validated amendment");
+  if (reply.feedback) return { ...readPlanningFeedback(control, identity, head), inputs: identity.inputs };
+  readShortAuthority(control, identity, head, "history", false);
+  return { plan: head, inputs: identity.inputs, restrictions: current.restrictions,
+    feedback: repair.amendment, reference: reply.file };
+}
+
+export function recordCard(control, identity, summary, head, predecessor, recovery) {
   const log = journal(control, identity);
   const display = turn(control, log);
   const { displayedAt, expiresAt } = control;
@@ -301,8 +393,17 @@ export function recordCard(control, identity, summary, head, predecessor) {
   const held = card.summary.restrictions;
   const previous = log.byChange.get(stableJson([identity.repo, identity.change]));
   if (previous) {
+    let eligible = log.reply?.feedback;
+    if (previous.identity.conditions) {
+      need(recovery && log.reply, "Conditional predecessor requires retained recovery and reply");
+      recoveryRevision({ ...control, replySha256: log.reply.sha256 }, previous.identity, predecessor, recovery);
+      const state = inspectRecovery(recovery);
+      eligible = state.closure && !state.obligations.length && same(identity.inputs, state.inputs) &&
+        identity.workspace === previous.identity.workspace && identity.policyRevision === previous.identity.policyRevision &&
+        !identity.conditions && identity.planDigest !== previous.identity.planDigest;
+    }
     need(previous.identity.plan === predecessor && previous === log.current &&
-      log.reply?.feedback && instant(displayedAt) > instant(log.reply.evidence.at), "Successor card lacks current retained feedback and refreeze provenance");
+      eligible && instant(displayedAt) > instant(log.reply.evidence.at), "Successor card lacks current retained feedback and refreeze provenance");
     need(same(narrowRestrictions(previous.restrictions, held), held), "Successor card drops retained restrictions");
   }
   return append(log, control, { kind: "approval-card", card: control.card, identity, summary: card.summary, restrictions: held,
@@ -329,6 +430,8 @@ function renderCard(control, identity, summary, retained) {
     `Policy ${identity.policyRevision} · ${identity.branch} · ${identity.workspace}`,
     `Frozen SHA ${identity.plan} · digest ${identity.planDigest}`,
     ...(identity.contentDigest ? [`Rebase content digest ${identity.contentDigest}`] : []),
+    ...(identity.conditions ? [`Conditional local work only. Open findings ${identity.conditions.open.join(", ")}`,
+      `Disposition digest ${identity.conditions.digest}. Publication blocked.`] : []),
     `Outcome ${summary.outcome}`,
     `Gates ${stableJson(summary.gates)} · exclusions ${stableJson(summary.exclusions)}`,
     `Restrictions ${stableJson(held)}`,
@@ -394,6 +497,7 @@ export function readSeparateGrant(entry, authority, identity) {
   const keys = ["change", "mode", "policyRevision", "workspace", "plan", "planDigest"];
   need(observed(raw) && raw.kind === "local-execution-grant" && raw.localOnly === true &&
     raw.approvalReference === approval.reference && raw.reference !== approval.reference &&
+    (!identity.conditions || same(raw.conditions, identity.conditions)) &&
     !raw.reference.startsWith("operator:") && keys.every((key) => raw[key] === identity[key]),
   "Separate execution grant does not bind the retained exact approval");
   const terms = executionTerms(raw, identity, held);

@@ -282,6 +282,7 @@ export function closeoutStatus(change, closeout) {
 
 export function proposalStatus(change, result) {
   const base = deliveryStatus({ change });
+  if (result.conditions) base.conditions = result.conditions;
   if (result.policy) base.mode = result.policy.mode;
   if (result.policy?.proofLevel) {
     base.proofLevel = result.policy.proofLevel;

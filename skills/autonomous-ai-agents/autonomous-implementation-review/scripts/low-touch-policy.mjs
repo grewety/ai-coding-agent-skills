@@ -1,5 +1,5 @@
 // This contract is also shipped with the independently installable reviewer.
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import path from "node:path";
 
 const pinHash = (value) => createHash("sha256").update(JSON.stringify(value) + "\n").digest("hex");
@@ -278,4 +278,100 @@ export function reviewAuthority(policy, { mode, phase, caps = {}, budget }) {
       Number.isSafeInteger(maxPackets) && maxPackets > 0 && maxPackets <= policy.maxPackets), "Automatic review caps exceed the integrated ceilings");
   return { mode: "auto-approved", maxReviews, maxAutoRecoveries, maxTotalUsd, limitMicros,
     ...(maxPackets === undefined ? {} : { maxPackets }) };
+}
+
+// Both packages authenticate retained ledger records with the same schemas.
+// Canonical review bytes include a final newline, including for signatures.
+const jsonBytes = value => Buffer.from(JSON.stringify(value, (_, item) => object(item)
+  ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item) + "\n");
+const jsonHash = value => createHash("sha256").update(jsonBytes(value)).digest("hex");
+const text = value => typeof value === "string" && value.trim().length > 0 && value.length <= 8192;
+const sha = value => typeof value === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+function fields(value, required, label, optional = []) {
+  need(keys(value, [...required, ...optional]) && required.every(key => Object.hasOwn(value, key)),
+    `Invalid ${label} schema`);
+}
+
+export const timestamp = (value) => {
+  const milliseconds = typeof value === "string" ? Date.parse(value) : NaN;
+  need(Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value, "Invalid review extension timestamp");
+  return milliseconds;
+};
+
+export const planFields = ["change", "plan", "planDigest", "policyRevision", "approvalReference", "executionReference"];
+
+export function verifyExtension(envelope, publicKey) {
+  fields(envelope, ["grant", "signature"], "signed review extension");
+  const { grant, signature } = envelope;
+  fields(grant, ["schemaVersion", "kind", "reference", ...planFields, "ledgerIdentity", "baseCaps", "caps",
+    "validFrom", "expiresAt"], "review extension grant");
+  const { schemaVersion, kind, reference, change, plan, planDigest, policyRevision,
+    approvalReference, executionReference, ledgerIdentity, baseCaps, caps, validFrom, expiresAt } = grant;
+  need([1, 2].includes(schemaVersion) && kind === "review-budget-extension" &&
+    typeof reference === "string" && /^[!-~]{1,256}$/.test(reference) &&
+    text(change) && sha(plan) && sha256Value(planDigest) && sha(policyRevision) &&
+    text(approvalReference) && text(executionReference) && sha256Value(ledgerIdentity),
+  "Invalid review extension identity");
+  need(timestamp(validFrom) < timestamp(expiresAt), "Invalid review extension validity window");
+  const capFields = ["maxReviews", ...(schemaVersion === 1 ? ["maxTotalUsd"] :
+    Object.hasOwn(baseCaps ?? {}, "maxChangeTokens") ? ["maxChangeTokens"] : []),
+    ...(Object.hasOwn(baseCaps ?? {}, "maxPackets") ? ["maxPackets"] : [])];
+  fields(baseCaps, capFields, "review extension base caps");
+  fields(caps, [], "review extension caps", capFields);
+  need(Object.keys(caps).length > 0, "Invalid review extension caps");
+  for (const field of capFields) {
+    const valid = field === "maxTotalUsd" ? usdMicros : count;
+    need(valid(baseCaps[field]), "Invalid review extension base cap");
+    if (Object.hasOwn(caps, field)) need(valid(caps[field]) && caps[field] > baseCaps[field],
+      "Review extension must raise the signed lower cap");
+  }
+  need(typeof publicKey === "string" && /^[A-Za-z0-9+/]{59}=$/.test(publicKey), "Invalid operator verification key");
+  const key = createPublicKey({ key: Buffer.from(publicKey, "base64"), format: "der", type: "spki" });
+  need(key.asymmetricKeyType === "ed25519" && key.export({ type: "spki", format: "der" }).toString("base64") === publicKey,
+    "Expected canonical Ed25519 operator verification key");
+  const validSignature = "Invalid review extension signature";
+  need(typeof signature === "string" && /^[A-Za-z0-9+/]{86}==$/.test(signature), validSignature);
+  const bytes = Buffer.from(signature, "base64");
+  need(bytes.toString("base64") === signature && verify(null, jsonBytes(grant), key, bytes), validSignature);
+  return grant;
+}
+
+export function verifyRetainedExtension(entry, name, change, identity, reservation, keyPin) {
+  fields(entry, ["envelope", "publicKey", "keySha256", "acceptedAt", "attempt"], "retained review extension");
+  const grant = verifyExtension(entry.envelope, entry.publicKey);
+  const acceptedAt = timestamp(entry.acceptedAt);
+  need(name === "extension-" + jsonHash(grant.reference) + ".json" &&
+    grant.change === change && grant.ledgerIdentity === identity &&
+    entry.keySha256 === jsonHash({ publicKey: entry.publicKey }) &&
+    (keyPin === undefined || entry.keySha256 === keyPin) &&
+    acceptedAt >= timestamp(grant.validFrom) && acceptedAt < timestamp(grant.expiresAt) &&
+    reservation?.attempt === entry.attempt && reservation.reservedAt === entry.acceptedAt &&
+    reservation.mode === "auto-approved" && reservation.phase === "execution",
+  "Invalid retained review extension or missing reservation");
+}
+
+export function verifyFailoverEntry(entry, sequence, pending) {
+  const keys = ["change", "attempt", "requestSha256", "configurationSha256", "runId", "packet",
+    "reservationId", "maxBudgetUsd", "maxRunUsd", "maxChangeUsd"];
+  const reservation = entry.kind === "reservation";
+  fields(entry, [...keys, "kind", "sequence", "previous", "deltaMicros", ...(reservation ? ["freeAttemptsSha256"] : [])],
+    "USD failover entry");
+  const { change, attempt, requestSha256, configurationSha256, runId, packet, reservationId, deltaMicros } = entry;
+  const amount = usdMicros(entry.maxBudgetUsd);
+  const run = usdMicros(entry.maxRunUsd);
+  const limit = usdMicros(entry.maxChangeUsd);
+  need(text(change) && text(attempt) && count(packet) && sha256Value(requestSha256) && sha256Value(configurationSha256) &&
+    entry.sequence === sequence && runId === jsonHash([change, attempt, requestSha256]) &&
+    reservationId === jsonHash([runId, packet]) && Number.isSafeInteger(deltaMicros) &&
+    amount <= 10000000 && amount <= run && run <= limit && limit <= 25000000, "Invalid USD failover binding");
+  if (reservation) {
+    need(!pending.has(reservationId) && sha256Value(entry.freeAttemptsSha256) && deltaMicros === amount,
+      "Invalid USD failover reservation");
+    pending.set(reservationId, entry);
+  } else {
+    const held = pending.get(reservationId);
+    need(entry.kind === "settlement" && held && keys.every(key => held[key] === entry[key]) &&
+      deltaMicros <= 0 && -deltaMicros <= amount, "Invalid USD failover settlement");
+    pending.set(reservationId, null);
+  }
 }
