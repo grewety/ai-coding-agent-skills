@@ -27,9 +27,12 @@ predecessor hash through every rotation. Never replace or truncate a ledger.
 - `operatorRecovery.held` adds exact inputs, history and rules digests, authorFamily,
   priorSessions, findings and proof (complete, selected, receipt digest and
   verdict). For implementation and review, bind the exact candidate SHA and
-  the verified delivery mode as `mode: "goal-first"`. Include both
-  `implementerFamily` and `implementerSession` on every source hold and
-  on planning holds with a preserved draft. Assessors must be independent
+  the verified delivery mode as `mode: "goal-first"`. Identify every writer
+  on source holds, planning holds with a preserved draft and advances out
+  of planning. Supply a nonempty `implementers` list of objects with
+  `family` and `session`. For one writer, the `implementerFamily` and
+  `implementerSession` pair also works. Use one format per record.
+  Assessors must be independent
   of the author family, every implementer family and all prior sessions.
   No implementer session may close a finding.
   Task-Guided source recovery stops before assessment. Keep the existing task-group limits. Cite grounded IDs,
@@ -67,7 +70,7 @@ of held. Example payload fields for independent decisions follow.
 | --- | --- |
 | assess | route with qualified, readOnly, family, session, runtime digest, disclosure and route name |
 | cycles | settled assessment digest, actions such as correct and review, additions such as `{"corrections":1,"rounds":1}` |
-| advance | nextPhase, candidate, inputs, mode, correctionsUsed, spend, cumulativeUsed when tracked and sourceLimit, implementerFamily and implementerSession on leaving planning |
+| advance | nextPhase, candidate, inputs, mode, correctionsUsed, spend, cumulativeUsed when tracked and sourceLimit and writer identities on leaving planning |
 | source | implementerFamily, implementerSession, before and candidate SHAs, unchanged inputs, sorted paths, rejected evidence reference digest and gateEvidence digest |
 | integration | candidate, inputs, published, mergeCommit, integrated, finishReference, evidence, checkpoint and remote |
 | disposition | assessment digest, actions freeze and dispatch, disposition containing exact finding, owner, remedy, gate and evidence |
@@ -81,7 +84,8 @@ requires fresh evidence. Keep costs and counts across retries.
 
 For a validated planning repair retain previous, unique id, before and successor inputs,
 both strictExitCode and metadataExitCode, amendment, priorPlan and implementation
-digests. For close retain previous, finding id, exact inputs, independent session,
+digests. Bind the preserved draft's `implementerFamily` and
+`implementerSession` even if work began after the hold. For close retain previous, finding id, exact inputs, independent session,
 gate, gateEvidence and clean selected proof. The orchestrator authenticates these
 verified observations from retained artifacts before recording them. Supply a
 separate observation file and sha256 pair matching each of these three events. Never
@@ -120,7 +124,11 @@ completed result. Spare correction capacity does not reopen work.
 
 Use a signed `source` event after each authorized implementation or review
 correction. It consumes one phase correction and one cumulative correction
-when tracked. It grants no additional capacity. Include the current spend
+when tracked. It grants no additional capacity. Each cycle retains the
+assessor family and session. The source writer must differ from both for
+each grant funding the correction. Active increments apply in journal
+order for each counter. Within the original limits the first active
+correction grant applies. Include the current spend
 observation for the pinned ledger. Sign the current candidate as `before`,
 the single direct child as `candidate`, the exact changed file list and the
 digest of fresh gate evidence for that child. Keep planning inputs unchanged.
@@ -148,8 +156,9 @@ archive and spec stamping may use the integrated publication base. Obtain
 separate finish review authority for the archive diff against that base.
 Every `push-triggers` call requires `repo` and `change` to locate recovery
 holds, even without recovery. Use the same `recordsRoot` as the change.
-For `contribute` and `renew-contribution`, omitting `repo` selects the current
-working directory for both the custody check and the contribution.
+All external-store commands, including `archive-change`, `finish`,
+`contribute` and `renew-contribution`, use the current working directory
+for both custody checks and command execution when `repo` is omitted.
 Archived closure candidates cannot use `push-triggers`. Use the protected
 `finish` route with the retained finishCheckpoint and implementation head.
 Close and integration only record evidence. They remain available past the

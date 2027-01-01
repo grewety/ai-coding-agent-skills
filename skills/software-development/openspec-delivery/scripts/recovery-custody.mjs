@@ -4,6 +4,7 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { git } from "./git-environment.mjs";
 import { ancestor, commit, integratedPolicyContext, planning } from "./change-guard.mjs";
+import { externalSelection } from "./delivery-preflight.mjs";
 import { scopedPath } from "./evidence-retention.mjs";
 import { repositoryRecords } from "./records-maintenance.mjs";
 import { applyRecovery, directChange, need, same, sealedObservation, text } from "./operator-records.mjs";
@@ -108,10 +109,11 @@ function publicationCandidate(command, input, custom, reviewed) {
   return reviewed;
 }
 
+export function externalRequest(input) {
+  return { ...input, repo: input.repo ?? scopedPath(process.cwd()) };
+}
+
 export function recoveryBoundary(command, input) {
-  if (command === "contribute" || command === "renew-contribution") {
-    input = { ...input, repo: input.repo ?? scopedPath(process.cwd()) };
-  }
   if (command === "finish-readiness" && input.directEdit) {
     const nested = input.directEdit;
     need(!input.change || input.change === nested.change, "Conflicting direct-edit change");
@@ -122,6 +124,9 @@ export function recoveryBoundary(command, input) {
   if (!publication.has(command) && !local.has(command) && !["recovery", "record-recovery"].includes(command)) return;
   if (command === "push-triggers" && (!text(input.repo) || !text(input.change))) {
     return { action: "stop", reason: "RECOVERY_CUSTODY_UNVERIFIED" };
+  }
+  if (externalSelection(input) || command === "contribute" || command === "renew-contribution") {
+    input = externalRequest(input);
   }
   const change = input.change ?? input.directEdit?.change;
   if (!request) {

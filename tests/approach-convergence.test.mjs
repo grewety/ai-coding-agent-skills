@@ -117,6 +117,7 @@ test('synthetic routine corrections reach readiness without an operator relay', 
 });
 
 const recoveryModule = '../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/operator-recovery.mjs';
+const draftWriter = { implementerFamily: 'family-c', implementerSession: 'draft-writer' };
 const recoveryTerms = {
   phase: 'planning', change, inputs, stop: 'planning exhausted', blockers: [],
   limits: { corrections: 3, rounds: 4, reviews: 12, packets: 20, minutes: 120,
@@ -277,7 +278,7 @@ test('Wave 64 independent decisions survive restart and retain F4 until verified
   const amended = { ...inputs, ['openspec/changes/' + change + '/proposal.md']:
     digest('Set all five mirrors to the version of the Claude marketplace’s `openspec-development` entry in `.claude-plugin/marketplace.json`.') };
   assert.throws(() => recoveryGate(request, 'dispatch', amended, local), /inputs/);
-  const repair = { kind: 'repair', previous: request.previous, id: 'repair1', before: inputs, inputs: amended,
+  const repair = { kind: 'repair', ...draftWriter, previous: request.previous, id: 'repair1', before: inputs, inputs: amended,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: digest('amendment'), priorPlan: digest('saved'),
     implementation: digest('preserved draft') };
   commit(repair);
@@ -285,6 +286,11 @@ test('Wave 64 independent decisions survive restart and retain F4 until verified
   const close = { kind: 'close', previous: request.previous, id: 'F4', inputs: amended, verified: true,
     proof: { complete: true, selected: 'receipt-only', receipt: digest('repair review'), verdict: 'Verdict: No findings' },
     independent: true, session: 'fresh-6', gate: 'version parity', gateEvidence: digest('pass') };
+  await t.test('a draft preserved by repair excludes its writer from assessment and closure', () => {
+    const route = { ...f.route, family: draftWriter.implementerFamily };
+    assert.throws(() => commit(f.decision('assess', 'self', { route })), /independent/);
+    assert.throws(() => commit({ ...close, session: draftWriter.implementerSession }), /independent/);
+  });
   assert.throws(() => commit({ ...close, independent: false }));
   commit(close);
   assert.throws(() => recoveryGate(request, 'dispatch', amended, local), /approval/);
@@ -439,7 +445,7 @@ test('only a verified repair permits the next charter packet above its original 
   const args = { inputs: amended, packetHashes, authorSession: 'author', reviewerSession: 'r5', correction };
   assert.throws(() => convergencePacket({ ...args, record: first }));
   f.commit(f.cycle('one', { corrections: 1, rounds: 1, reviews: 1 }));
-  f.commit({ kind: 'repair', previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
+  f.commit({ kind: 'repair', ...draftWriter, previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
     priorPlan: f.digest('previous'), implementation: f.digest('local') });
   const record = { ...first, recoveryBinding: f.charterBinding(f.request, first, amended) };
@@ -483,10 +489,11 @@ test('a failed amendment does not consume, bypass or reset the remaining allowan
   const f = await assessed(t);
   f.commit(f.cycle('one', { corrections: 1 }));
   const amended = { ...inputs, ['openspec/changes/' + change + '/proposal.md']: 'd'.repeat(64) };
-  const entry = { kind: 'repair', previous: f.request.previous, id: 'c1', before: inputs, inputs: amended,
+  const entry = { kind: 'repair', ...draftWriter, previous: f.request.previous, id: 'c1', before: inputs, inputs: amended,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
     priorPlan: f.digest('previous'), implementation: f.digest('local') };
   assert.throws(() => f.commit({ ...entry, metadataExitCode: 1 }));
+  assert.throws(() => f.commit({ ...entry, implementerSession: '' }), /implementer/);
   assert.equal(f.commit(entry).usage.corrections, 4);
   assert.throws(() => f.commit({ ...entry, id: 'c2', previous: f.request.previous, before: amended, inputs }));
   assert.equal(f.inspectRecovery(f.request).usage.corrections, 4);
@@ -573,7 +580,7 @@ test('delivery CLI replays integrated recovery across linked worktrees and block
     additions: { corrections: 1, rounds: 1, reviews: 1 } }));
   await record(f.decision('disposition', 'defer', { spend, assessment: settled.assessment, actions: ['freeze', 'dispatch'],
     disposition: { finding: f.finding, owner: 'driver', remedy: 'name source', gate: 'version', evidence: 'contract' } }));
-  await record({ kind: 'repair', previous: f.request.previous, id: 'repair', before: held.inputs, inputs: repaired,
+  await record({ kind: 'repair', ...draftWriter, previous: f.request.previous, id: 'repair', before: held.inputs, inputs: repaired,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
     priorPlan: f.digest('original'), implementation: f.digest('draft') });
   assert.throws(() => recoveryBoundary('archive-change', { ...input, base: successor }), /publication/);
@@ -615,7 +622,7 @@ test('a closure cannot invalidate the packet that proved the repair', async t =>
   f.commit(f.disposition());
   const record = { ...start(), cumulativeCycles: 3, entries: [{ inputs }] };
   const amended = { ...inputs, ['openspec/changes/' + change + '/proposal.md']: 'e'.repeat(64) };
-  f.commit({ kind: 'repair', previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
+  f.commit({ kind: 'repair', ...draftWriter, previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
     priorPlan: f.digest('old plan'), implementation: f.digest('preserved') });
   record.recoveryBinding = f.charterBinding(f.request, record, amended);
@@ -681,12 +688,12 @@ async function conditionalSuccessor(t, reply) {
   if (reply === 'approve') assert.deepEqual(first.entry.approval.conditions, conditions);
   else assert.equal(first.entry.approval, null);
   const amended = { ...inputs, ['openspec/changes/' + change + '/proposal.md']: 'e'.repeat(64) };
-  f.commit({ kind: 'repair', previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
+  f.commit({ kind: 'repair', ...draftWriter, previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
     priorPlan: identity.planDigest, implementation: f.digest('preserved') });
   const intermediate = { ...amended };
   amended['openspec/changes/' + change + '/proposal.md'] = 'f'.repeat(64);
-  const secondRepair = { kind: 'repair', previous: f.request.previous, id: 'repair2', before: intermediate,
+  const secondRepair = { kind: 'repair', ...draftWriter, previous: f.request.previous, id: 'repair2', before: intermediate,
     inputs: amended, strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit2'),
     priorPlan: identity.planDigest, implementation: f.digest('preserved') };
   f.commit(secondRepair);
@@ -817,7 +824,7 @@ test('one clean session closes two deferred findings only on identical receipt a
   f.commit(f.disposition());
   f.commit(f.disposition(f.request.held.findings[1], 'second'));
   const amended = { ...inputs, [`openspec/changes/${change}/proposal.md`]: f.digest('repair') };
-  f.commit({ kind: 'repair', previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
+  f.commit({ kind: 'repair', ...draftWriter, previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
     priorPlan: f.digest('plan'), implementation: f.digest('local') });
   const close = { kind: 'close', previous: f.request.previous, id: 'F4', inputs: amended, verified: true,
@@ -865,7 +872,7 @@ test('legacy clean charter binds the closure receipt through successor freeze an
   f.commit(f.cycle('one', { corrections: 1, rounds: 1, reviews: 1 }));
   f.commit(f.disposition());
   const amended = { ...inputs, [`openspec/changes/${change}/proposal.md`]: f.digest('legacy repair') };
-  f.commit({ kind: 'repair', previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
+  f.commit({ kind: 'repair', ...draftWriter, previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
     priorPlan: f.digest('plan'), implementation: f.digest('local') });
   const record = start();
@@ -1077,6 +1084,25 @@ test('two implementation corrections charge both counters and invalidate source 
   const one = f.save('first');
   const two = f.save('second');
   assert.throws(() => f.append(f.edge(one, two, 'wrong-before')));
+  await t.test('a source correction excludes the authorizing cycle assessor family and session', async t => {
+    const other = await recoveryAdmission(t, 'implementation');
+    other.commit(other.cycle('extra', { corrections: 1, cumulative: 1 }));
+    const edge = other.edge(other.initial, other.save('fixed'), 'fix').grant;
+    for (const fields of [{ implementerFamily: other.route.family }, { implementerSession: 'session-first' }]) {
+      assert.throws(() => other.append(other.decision('source', 'fix', { ...edge, ...fields })), /assessor/);
+    }
+    assert.equal(other.append(other.decision('source', 'fix', edge)).usage.corrections, 4);
+    const route = { ...other.route, family: 'family-d', session: 'second-assessor' };
+    other.commit(other.decision('assess', 'second', { route }));
+    const settled = other.commit({ kind: 'settle', reservation: 'second', previous: other.request.previous,
+      assessment: { ...other.assessment, evidence: other.digest('second') }, verified: true, actual: other.request.held.projection });
+    other.commit(other.decision('cycles', 'next', { assessment: settled.assessment, actions: ['correct'],
+      additions: { corrections: 1, cumulative: 1 } }));
+    const next = other.edge(edge.candidate, other.save('second fix'), 'fix-2').grant;
+    assert.throws(() => other.append(other.decision('source', 'fix-2',
+      { ...next, implementerFamily: route.family })), /assessor/);
+    assert.equal(other.append(other.decision('source', 'fix-2', next)).usage.corrections, 5);
+  });
   const first = f.append(f.edge(f.initial, one, 'fix-one'));
   assert.equal(first.usage.corrections, 4);
   assert.equal(first.usage.cumulative, 9);
@@ -1571,7 +1597,7 @@ test('retained charter survives sequential one-cycle grants and freezes after ex
   for (const n of [4, 5]) {
     const before = record.entries.at(-1).inputs;
     const amended = { ...inputs, [file]: f.digest(n) };
-    f.commit({ kind: 'repair', previous: f.request.previous, id: 'repair-' + n, before, inputs: amended,
+    f.commit({ kind: 'repair', ...draftWriter, previous: f.request.previous, id: 'repair-' + n, before, inputs: amended,
       strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest(n),
       priorPlan: f.digest('plan'), implementation: f.digest('local') });
     record.recoveryBinding = f.charterBinding(f.request, record, amended);
@@ -1620,7 +1646,7 @@ async function planningAdvance(t) {
   const advance = (fields = {}) => {
     const event = f.decision('advance', 'to-review', { nextPhase: 'review', mode: 'goal-first', inputs: f.frozen,
       candidate: f.initial, sourceLimit: 2, correctionsUsed: 2, cumulativeUsed: 8,
-      implementerFamily: 'family-c', implementerSession: 'writer',
+      ...('implementers' in fields ? {} : { implementerFamily: 'family-c', implementerSession: 'writer' }),
       spend: recoveryBoundary('recovery', input).spend, ...fields });
     f.request.previous = recoveryBoundary('record-recovery', { ...input, event }).head;
     return f.inspectRecovery(f.request);
@@ -1630,6 +1656,25 @@ async function planningAdvance(t) {
 
 test('planning advance charges every ordinary source correction to the cumulative count', async t => {
   const f = await planningAdvance(t);
+  await t.test('multiple writers before a source hold or planning advance remain excluded', async t => {
+    const prior = await planningAdvance(t);
+    const implementers = [{ family: 'family-c', session: 'writer' }, { family: 'family-d', session: 'writer-2' }];
+    for (const invalid of [[], [implementers[0], { family: 'family-d' }]]) {
+      assert.throws(() => prior.advance({ implementers: invalid }), /implementer/);
+    }
+    prior.advance({ implementers });
+    const source = recoveryFixture(t);
+    Object.assign(source.request.held, { phase: 'review', mode: 'goal-first', candidate: f.initial, implementers });
+    for (const fixture of [prior, source]) {
+      for (const { family, session } of implementers) {
+        for (const fields of [{ family }, { session }]) {
+          const route = { ...fixture.route, session: 'fresh-source', ...fields };
+          const event = fixture.decision('assess', 'conflict', { phase: 'review', route });
+          assert.throws(() => applyRecovery(fixture.request, event), /independent/);
+        }
+      }
+    }
+  });
   const state = f.advance();
   await t.test('assessment excludes the implementer family and session after planning or a source hold', () => {
     const source = recoveryFixture(t);
@@ -1696,7 +1741,7 @@ test('reopened source obligations allow a second correction with the retained pl
   const file = 'openspec/changes/' + change + '/proposal.md';
   const plan = f.save('Repaired F4\n' + readFileSync(path.join(repo, file), 'utf8'), file);
   const { inputs, modes } = planning(repo, plan, change, true);
-  f.commit({ kind: 'repair', previous: request.previous, id: 'repair', before: f.frozen, inputs, verified: true,
+  f.commit({ kind: 'repair', ...draftWriter, previous: request.previous, id: 'repair', before: f.frozen, inputs, verified: true,
     strictExitCode: 0, metadataExitCode: 0, amendment: f.digest('permit'), priorPlan: f.digest('plan'), implementation: f.digest('local') });
   const receipt = f.digest('closed planning review');
   f.commit({ kind: 'close', previous: request.previous, id: 'F4', verified: true, independent: true,
@@ -1765,6 +1810,19 @@ test('push-triggers stops when recovery custody cannot be located', async t => {
   const f = await recoveryAdmission(t, 'review');
   f.commit(f.disposition());
   const candidate = f.initial;
+  await t.test('external archive-change and finish without repo enforce the cwd hold', async t => {
+    const code = makePrivateTempDir('external-code-', t);
+    execFileSync('git', ['init', '-q', code]);
+    const cwd = process.cwd();
+    try {
+      process.chdir(code);
+      const request = { change, recordsRoot: f.recordsRoot, openspecStore: f.repo, storeTarget: f.initial };
+      for (const command of ['archive-change', 'finish']) {
+        await assert.rejects(deliveryCommand(command, { ...request, repo: code }), /history required/);
+        await assert.rejects(deliveryCommand(command, request), /history required/);
+      }
+    } finally { process.chdir(cwd); }
+  });
   await t.test('contributions without repo enforce recovery custody in cwd', async () => {
     const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
     const cwd = process.cwd();

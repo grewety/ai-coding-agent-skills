@@ -129,6 +129,15 @@ function bindImplementer(state, { implementerFamily, implementerSession }) {
   state.implementerSessions.add(implementerSession);
 }
 
+function bindImplementers(state, record) {
+  if (!("implementers" in record)) return bindImplementer(state, record);
+  requireEvidence(!("implementerFamily" in record || "implementerSession" in record) &&
+    Array.isArray(record.implementers) && record.implementers.length, "Invalid implementer list");
+  for (const writer of record.implementers) {
+    bindImplementer(state, { implementerFamily: writer?.family, implementerSession: writer?.session });
+  }
+}
+
 function initial(held, policy) {
   recoveryCard(held, {}, 0);
   requireEvidence(held.phase === "planning" || held.phase !== "finish" && held.mode === "goal-first",
@@ -150,8 +159,8 @@ function initial(held, policy) {
     ...(held.phase !== "planning" && { candidate: held.candidate }),
     implementerFamilies: new Set(), implementerSessions: new Set(),
     sessions: [...held.priorSessions], inputs: held.inputs, updated: 0 };
-  if (held.phase !== "planning" || "implementerFamily" in held || "implementerSession" in held) {
-    bindImplementer(state, held);
+  if (held.phase !== "planning" || "implementers" in held || "implementerFamily" in held || "implementerSession" in held) {
+    bindImplementers(state, held);
   }
   return state;
 }
@@ -246,7 +255,7 @@ function advancePhase(state, balances, grant) {
   state.phase = nextPhase;
   state.assessment = null;
   if (phase === "planning") {
-    bindImplementer(state, grant);
+    bindImplementers(state, grant);
     state.planningClosure = state.closure;
     state.candidate = candidate;
     state.sourceLimit = sourceLimit;
@@ -328,7 +337,7 @@ function transition(state, held, policy, key, event) {
         !state.sources.some(edge => edge.before === grant.candidate || edge.reference === grant.reference ||
           edge.gateEvidence === grant.gateEvidence), "Invalid source correction lineage");
       bindImplementer(state, grant);
-      chargeCorrection(state, current, grant.id);
+      chargeCorrection(state, current, grant.id, grant);
       state.candidate = grant.candidate;
       state.sources.push(grant);
     } else {
@@ -498,7 +507,8 @@ function authorize(state, current, grant, time, snapshot) {
     state.deferred.push(obligation);
     state.obligations.push(obligation);
   }
-  state.grants.push({ ...grant, assessor: assessor.id });
+  state.grants.push({ ...grant, assessor: assessor.id,
+    ...(grant.kind === "cycles" && { assessorFamily: assessor.route.family, assessorSession: assessor.route.session }) });
 }
 
 function repair(state, current, entry) {
@@ -507,15 +517,40 @@ function repair(state, current, entry) {
     same(Object.keys(entry.inputs).sort(), Object.keys(entry.before).sort()) &&
     Object.values(entry.inputs).every(digest) && entry.strictExitCode === 0 && entry.metadataExitCode === 0 &&
     [entry.amendment, entry.priorPlan, entry.implementation].every(digest), "Unverified planning correction");
+  bindImplementer(state, entry);
   chargeCorrection(state, current, entry.id);
   state.ids.push(entry.id);
   state.inputs = entry.inputs;
 }
 
-function chargeCorrection(state, current, id) {
-  requireEvidence(current.active.some(grant => grant.kind === "cycles" && grant.actions.includes("correct")) &&
+// Active increments stack in journal order. Locate the grant covering the
+// next unit of each counter without attributing earlier work to later grants.
+function fundingGrant(grants, remaining, counter) {
+  for (let i = grants.length - 1; i >= 0; i--) {
+    remaining -= grants[i].additions[counter] ?? 0;
+    if (remaining <= 0) return grants[i];
+  }
+}
+
+function chargeCorrection(state, current, id, source) {
+  const grants = current.active.filter(grant => grant.kind === "cycles" && grant.actions.includes("correct"));
+  requireEvidence(grants.length &&
     state.usage.corrections < current.limits.corrections &&
     (current.limits.cumulative === undefined || state.usage.cumulative < current.limits.cumulative), "Unverified or exhausted successor correction");
+  if (source) {
+    const funding = new Set();
+    for (const counter of ["corrections", "cumulative"]) {
+      if (current.limits[counter] === undefined) continue;
+      const grant = fundingGrant(grants, current.limits[counter] - state.usage[counter], counter);
+      if (grant) funding.add(grant);
+    }
+    // Even within the original limits the correction needs an active grant.
+    if (!funding.size) funding.add(grants[0]);
+    for (const grant of funding) {
+      requireEvidence(source.implementerFamily !== grant.assessorFamily &&
+        source.implementerSession !== grant.assessorSession, "Correction conflicts with its assessor");
+    }
+  }
   state.usage.corrections++;
   if (current.limits.cumulative !== undefined) state.usage.cumulative++;
   // Closure applies only to the reviewed revision, including partial closure.

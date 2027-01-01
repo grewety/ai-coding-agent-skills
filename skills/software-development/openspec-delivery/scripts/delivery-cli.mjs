@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { recoveryBoundary } from "./recovery-custody.mjs";
+import { externalRequest, recoveryBoundary } from "./recovery-custody.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
@@ -8,7 +8,6 @@ import { foreignMode } from "./delivery-evaluation.mjs";
 import { contribute, integratedGateSnapshot } from "./external-verification.mjs";
 import { externalSelection } from "./delivery-preflight.mjs";
 import { externalSnapshot, externalDraft } from "./change-guard.mjs";
-import { scopedPath } from "./evidence-retention.mjs";
 import { deliveryFeasibility, createPlanningHelpers, nativeGroups, checkedPreflight } from "./delivery-preflight.mjs";
 import { admissionDecision, deliveryDecision, deliveryObservations, deliveryPolicyFor, draftGoal, deliveryGrant } from "./delivery-control.mjs";
 import { closeoutStatus, deliveryStatus, proposalStatus } from "./delivery-status.mjs";
@@ -335,7 +334,7 @@ function failureStatus(input, detail) {
 
 function externalCommand(command, input) {
   need(input.storeTarget, "Explicit --store-target is required");
-  const request = { ...input, repo: input.repo ?? scopedPath(process.cwd()) };
+  const request = externalRequest(input);
   switch (command) {
     case "contribute":
     case "renew-contribution":
