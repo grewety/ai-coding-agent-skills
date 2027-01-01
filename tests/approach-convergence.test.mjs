@@ -4,7 +4,7 @@ import { startConvergenceReview, convergencePacket, acceptConvergenceReview } fr
 import { applyRecovery } from '../skills/software-development/openspec-delivery/scripts/operator-records.mjs';
 import { generateKeyPairSync, sign, createHash as hashRecovery } from 'node:crypto';
 import { reviewLedgerIdentity } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
-import { lstatSync, readFileSync, renameSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { symlinkSync, lstatSync, readFileSync, renameSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { makePrivateTempDir } from './helpers/private-temp.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -979,7 +979,7 @@ function sourceGoal(corrections) {
 }
 
 async function recoveryAdmission(t, phase, versioned = false, goal = false,
-  { shared = false, priorReviews = shared, maxRounds = shared ? 4 : 1, tokens = false, maxRunTokens = 10000, usdMicros = 5000000, corrections = 3, correctionLimit = 3 } = {}) {
+  { shared = false, priorReviews = shared, maxRounds = shared ? 4 : 1, tokens = false, maxRunTokens = 10000, usdMicros = 5000000, corrections = 3, correctionLimit = 3, handoff = false, cumulative = 4 } = {}) {
   const { checkReviewSpend, claimReviewRun, settleReviewRun, reviewSpendScope } =
     await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs');
   const { reviewLedgerAnchor } = await import('../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs');
@@ -1008,11 +1008,11 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
       { mode: 'unlimited' }) } : undefined;
   writeFileSync(path.join(repo, 'AGENTS.md'), '<!-- openspec-operator-recovery: v1 -->\n' +
     '<!-- openspec-delivery-mode: goal-first -->\n' +
-    (shared ? '<!-- openspec-low-touch: ' + JSON.stringify({ budget, maxReviews: 12 }) + ' -->\n' : ''));
+    (shared && !handoff ? '<!-- openspec-low-touch: ' + JSON.stringify({ budget, maxReviews: 12 }) + ' -->\n' : ''));
   if (shared) {
     git('add', 'AGENTS.md');
     git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'policy');
-    writeFileSync(path.join(folder, 'proposal.md'), ['```openspec-goal-contract', JSON.stringify(sourceGoal(2)), '```', ''].join('\n'));
+    writeFileSync(path.join(folder, 'proposal.md'), ['```openspec-goal-contract', JSON.stringify(sourceGoal(handoff ? 3 : 2)), '```', ''].join('\n'));
     const requirement = '### Requirement: Demo\nThe implementation SHALL work.\n';
     writeFileSync(path.join(folder, 'specs', 'demo', 'spec.md'), '## ADDED Requirements\n' + requirement);
     mkdirSync(path.join(repo, 'openspec/specs/demo'), { recursive: true });
@@ -1021,17 +1021,18 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
   }
   const plan = save('original');
   const parent = shared ? git('rev-parse', 'HEAD^') : plan;
-  const initial = shared ? save('corrected') : plan;
-  const frozen = planning(repo, initial, change, shared).inputs;
+  const initial = shared && !handoff ? save('corrected') : plan;
+  const frozen = planning(repo, initial, change, shared && !handoff).inputs;
   const recordsRoot = makePrivateTempDir('source-records-', t);
   const f = await assessed(t, ({ request, root, digest, pin }) => {
     const { trust, held } = request;
     trust.ledger = path.join(recordsRoot, 'changes', change, 'recovery', change);
     mkdirSync(trust.ledger, { recursive: true, mode: 0o700 });
     held.custody = reviewLedgerIdentity(trust.ledger, lstatSync(trust.ledger, { bigint: true }));
-    Object.assign(trust.policy, { parent, revision: initial, integration: initial });
+    const integration = handoff ? parent : initial;
+    Object.assign(trust.policy, { parent, revision: integration, integration });
     request.integrationEvidence = pin('acceptance', { verified: true, independent: true, accepted: true,
-      change: trust.policy.sourceChange, revision: initial, integration: initial,
+      change: trust.policy.sourceChange, revision: integration, integration,
       originalReplay: trust.policy.originalReplay, mapping: trust.policy.mapping });
     trust.policy.independentAcceptance = request.integrationEvidence.sha256;
     const ledgerRoot = path.join(root, 'ordinary');
@@ -1047,6 +1048,12 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
       ...(phase !== 'planning' && { implementerFamily: 'family-c', implementerSession: 'writer' }),
       limits: { ...held.limits, corrections: correctionLimit, cumulative: 8, rounds: maxRounds, reviews: shared ? 12 : 2, usdMicros },
       usage: { ...held.usage, corrections, cumulative: shared ? 6 : 8, reviews: priorReviews ? 12 : 0, rounds: priorReviews ? 4 : 0, packets: priorReviews ? 12 : 0, usdMicros: 0 } });
+    if (handoff) {
+      if (cumulative === null) {
+        delete held.limits.cumulative;
+        delete held.usage.cumulative;
+      } else held.usage.cumulative = cumulative;
+    }
     if (tokens) {
       held.limits.runTokens = maxRunTokens;
       Object.assign(held.usage, { changeTokens: 4000, reviews: 1, rounds: 1, packets: 1 });
@@ -1298,7 +1305,7 @@ async function recoveryDelivery(t, phase, reviewOnly = false, existing, localLim
     correctionAncestryVerified: true, correctionHistory: history, adaptations: [],
     alignment: { scope: 'aligned', invariants: 'aligned', nonGoals: 'aligned', acceptance: 'aligned', localAuthority: 'aligned' },
     activeAttempt: { group: 'goal', implementerSession: 'writer' }, failure: 'routine-in-scope', failureReference: 'failure' };
-  const decide = (step, head, evidence = {}) => deliveryDecision({
+  const decisionInput = (step, head, evidence = {}) => ({
     phase: step, candidate: { ...identity, head, customPlanning: Boolean(existing), tree: f.git('rev-parse', head + '^{tree}'), taskIds: ['1.1'] },
     identity, contract, policy, operatorRecovery: f.request, observed: { ...observed, correctionsUsed: history.length,
       ownership: evidence.delegated && step === 'dispatch' ? 'runtime-admission' : 'exclusive' },
@@ -1306,6 +1313,7 @@ async function recoveryDelivery(t, phase, reviewOnly = false, existing, localLim
     grant: { ...binding, kind: 'local-execution-grant', reference: 'execution', approvalReference: 'approval',
       localOnly: true, budgets: { ...budgets, corrections: Math.min(localLimit, budgets.corrections) }, commits: false, stop: 'local' },
     restrictions: { inspect: false, noCommits: true, group: null }, ...evidence });
+  const decide = (...args) => deliveryDecision(decisionInput(...args));
   const dispatch = (candidate, cumulativeCycles) => correctionDecision({ change, candidate, operatorRecovery: f.request,
     goal: 'Fix source', actor: 'owner', orchestrator: 'owner', kind: 'source', frozen: true,
     currentInputs: f.frozen, authorizedPaths: ['source.mjs'], cumulativeCycles: cumulativeCycles ?? f.request.held.usage.cumulative + history.length - f.request.held.usage.corrections,
@@ -1340,7 +1348,7 @@ async function recoveryDelivery(t, phase, reviewOnly = false, existing, localLim
       verdict: 'no_findings', nativeVerdict: 'Verdict: No findings', findings: [] } };
     return { head, evidence: { gateRun: { ...payload, wrapperSha256 }, handoff } };
   };
-  return { ...f, decide, dispatch, complete, history, until, planDigest };
+  return { ...f, decisionInput, decide, dispatch, complete, history, until, planDigest };
 }
 
 test('review-phase recovery dispatches through orchestration and delivery then accepts exact result', async t => {
@@ -1424,33 +1432,7 @@ async function integrationLifecycle(t, condition) {
       actual: { ...f.request.held.projection, runTokens: 50, changeTokens: 50 } });
   } else f.append(f.edge(f.initial, fixed, 'fix'));
   await f.reserve(await f.admit(fixed, 'review'));
-  const published = f.save('- [x] 1.1 Test\n', `openspec/changes/${change}/tasks.md`);
-  f.git('checkout', '-q', '--detach', f.initial);
-  const unrelated = f.save('other work', 'other.mjs');
-  f.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'merge', '--no-ff', '-qm', 'integrate', published);
-  const merged = f.git('rev-parse', 'HEAD');
-  const changed = f.save('drift', `openspec/changes/${change}/proposal.md`);
-  f.git('checkout', '-q', '--detach', merged);
-  const changedSource = f.save('drift');
-  f.git('checkout', '-q', '--detach', merged);
-  const input = { repo: f.repo, target: f.initial, change, recordsRoot: f.recordsRoot, operatorRecovery: f.request,
-    plan: f.initial, base: merged };
-  const integrate = (head, overrides = {}) => {
-    const identity = { repo: f.repo, change, candidate: published, plan: f.initial, policyRevision: f.parent };
-    const finishCheckpoint = f.pin('checkpoint', { identity, schemaVersion: 1, verified: true,
-      kind: 'protected-finish-checkpoint' });
-    const bound = { verified: true, identity, grantReference: 'finish' };
-    const finishRemote = f.pin('remote', { verified: true, identity, grantReference: 'finish',
-      implementation: { ...bound, state: 'MERGED', head: published, mergeCommit: merged },
-      integrated: { ...bound, mergeCommit: merged, head, gate: f.pin('integrated-gate', { head }) } });
-    const observation = f.pin('finish', { action: 'prepare-closure', head, identity, grantReference: 'finish',
-      checkpointSha256: finishCheckpoint.sha256, readback: finishRemote.file });
-    const event = f.decision('integration', 'merged', { candidate: fixed, published, mergeCommit: merged,
-      integrated: head, inputs: f.frozen, finishReference: 'finish', evidence: observation.sha256,
-      checkpoint: finishCheckpoint.sha256, remote: finishRemote.sha256,
-      spend: recoveryBoundary('recovery', input).spend, ...overrides });
-    f.request.previous = recoveryBoundary('record-recovery', { ...input, event, observation, finishCheckpoint, finishRemote }).head;
-  };
+  const { input, integrate, merged, unrelated, changed, changedSource } = simulatedMerge(f, fixed, recoveryBoundary);
   if (condition === 'deadline') t.mock.method(Date, 'now', () => f.request.held.deadline);
   if (condition === 'expired') t.mock.method(Date, 'now', () => expiry);
   if (condition === 'deadline' || condition === 'capacity') {
@@ -1503,20 +1485,7 @@ async function integrationLifecycle(t, condition) {
     assert.throws(() => recoveryBoundary(command, { ...input, base: unrelated }));
     assert.throws(() => recoveryBoundary(command, { ...input, base: changed }));
   }
-  const archived = 'openspec/changes/archive/2027-01-01-' + change;
-  const result = await archiveChange(input, async ({ cwd, argv, revision }) => {
-    if (argv[1] === 'context') return { exitStatus: 0, stdout: createRepresentation({
-      original: Buffer.from(JSON.stringify({ root: { path: cwd, source: 'nearest', role: 'openspec_root' } })),
-      provenance: { source: 'stdout', command: argv, environmentScope: 'local', exitStatus: 0, observedAt: new Date().toISOString(),
-        revision, scope: 'archive', pagination: 'complete', readbackType: 'lossless-representation' },
-      labels: { representation: 'lossless-representation', completeness: 'complete', confidentiality: 'restricted' } }) };
-    if (argv[1] === 'archive') {
-      mkdirSync(path.dirname(path.join(cwd, archived)), { recursive: true });
-      renameSync(path.join(cwd, 'openspec/changes', change), path.join(cwd, archived));
-    }
-    return { exitStatus: 0 };
-  });
-  assert.equal(result.archive, archived);
+  const archived = await simulateArchive(input, archiveChange, createRepresentation);
   const closure = f.save('fixed');
   assert.throws(() => recoveryBoundary('push-triggers', { ...input, candidate: closure }), /archived.*checkpoint/i);
   const options = { stage: 'finish', base: merged };
@@ -2183,4 +2152,294 @@ test('finish checkpoint status and init show a blocked source publication hold',
     assert.equal(status.stopPredicate, 'RECOVERY_PUBLICATION_HOLD');
     assert.equal(status.recommendedNextAction.code, 'RESOLVE_STOP');
   }
+});
+
+async function postAdvance(t, cumulative = 4, fields = {}) {
+  const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
+  const f = await recoveryAdmission(t, 'planning', true, true, { shared: true, priorReviews: false, handoff: true, cumulative });
+  const input = { repo: f.repo, target: f.parent, change, recordsRoot: f.recordsRoot, operatorRecovery: f.request };
+  const inspect = () => f.inspectRecovery(f.request);
+  const advance = (nextPhase, candidate, extra = {}) => {
+    const { phase, usage } = inspect();
+    const event = f.decision('advance', 'to-' + nextPhase, { phase, nextPhase, candidate, mode: 'goal-first',
+      inputs: f.frozen, correctionsUsed: usage.corrections, cumulativeUsed: usage.cumulative,
+      spend: recoveryBoundary('recovery', input).spend, ...extra });
+    f.request.previous = recoveryBoundary('record-recovery', { ...input, event }).head;
+    return inspect();
+  };
+  advance('implementation', f.plan, { sourceLimit: 3, correctionsUsed: 0,
+    implementerFamily: 'original', implementerSession: 'original-writer', ...fields });
+  const history = [];
+  const allowance = (head = inspect().candidate) => f.correctionAllowance(f.request, change, inspect().phase,
+    f.frozen, 3, history.length, head, history);
+  const correct = (id, fields = {}) => {
+    const { candidate: before, phase } = inspect();
+    const candidate = f.save(id);
+    const event = f.decision('source', id, { ...f.edge(before, candidate, id).grant, phase,
+      spend: recoveryBoundary('recovery', input).spend, ...fields });
+    f.request.previous = recoveryBoundary('record-recovery', { ...input, event }).head;
+    history.push({ group: 'goal', rejectedSha: before, successorSha: candidate, reference: event.grant.reference });
+    return inspect();
+  };
+  return { ...f, input, inspect, advance, allowance, correct };
+}
+
+test('post-advance ordinary corrections charge both ceilings once', async t => {
+  const f = await postAdvance(t);
+  assert.throws(() => f.allowance(f.parent), /history/);
+  for (let n = 1; n <= 3; n++) {
+    assert.equal(f.allowance(), 3);
+    const state = f.correct('fix-' + n);
+    assert.equal(state.sources.length, n);
+    assert.equal(state.usage.corrections, n);
+    assert.equal(state.usage.cumulative, 4 + n);
+  }
+  assert.throws(() => f.allowance(), /allowance/);
+  assert.throws(() => f.correct('fourth'), /exhausted/);
+});
+
+async function postAdvanceDelivery(t) {
+  const { deliveryCommand } = await import('../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs');
+  const f = await postAdvance(t);
+  const repo = path.join(f.root, 'main');
+  f.git('branch', '-M', 'change/' + change);
+  f.git('worktree', 'add', '-q', '-b', 'main', repo, f.parent);
+  f.git('update-ref', 'refs/remotes/origin/main', f.parent);
+  f.git('remote', 'add', 'origin', 'git@github.com:Example/Fixture.git');
+  const delivery = await recoveryDelivery(t, 'implementation', false, f);
+  delivery.history.length = 0;
+  const { observed, approval, grant, restrictions } = delivery.decisionInput('dispatch', f.plan);
+  observed.activeAttempt.group = '1';
+  const retained = { verified: true, reference: 'checked' };
+  const reviewer = f.digest('reviewer');
+  const runtime = { node: process.version, openspec: '2.4.2' };
+  const preflight = {
+    live: { ...retained, head: f.parent, branch: 'main', remote: 'origin', repository: 'example/fixture' },
+    auth: { ...retained, authenticated: true, requiredScopesPresent: true, repository: 'example/fixture' },
+    local: { ...retained, activeChangeInventoryVerified: true },
+    reviewer: { ...retained, outcome: 'pass', configurationSha256: reviewer, expectedConfigurationSha256: reviewer, packageSha256: reviewer },
+    relay: { ...retained, ready: true, materialRetained: false, configurationSha256: reviewer },
+    runtime: { ...retained, ...runtime, expected: runtime },
+    checkpoint: { ...retained, head: f.parent, policyRevision: f.parent, prerequisitesVerified: true },
+    companions: { ...retained, actual: { reviewer }, expected: { reviewer } },
+  };
+  const command = (deliveryPhase, extra = {}) => deliveryCommand('decision', {
+    ...f.input, repo, workspace: f.repo, plan: f.plan, deliveryPhase, observed, approval, grant, restrictions, preflight,
+    deliveryBoundary: { reversibleLocal: true, prescribedMethod: false, orderedDependencies: false, stagedAuthority: false },
+    selection: { revision: f.parent, reference: 'policy', preExecutionReview: false, continuousGoal: false }, ...extra });
+  return { ...delivery, command };
+}
+
+test('post-advance dispatch at the plan skips the ignored dependency link', async t => {
+  const f = await postAdvanceDelivery(t);
+  writeFileSync(path.join(f.repo, '.git/info/exclude'), '/node_modules\n');
+  const link = path.join(f.repo, 'node_modules');
+  symlinkSync(makePrivateTempDir('dependencies-', t), link, 'junction');
+  assert.equal(f.decide('dispatch', f.plan, { candidate: { head: null } }).reason, 'RECOVERY_UNVERIFIED');
+  const result = await f.command('dispatch');
+  assert.equal(result.action, 'dispatch', JSON.stringify(result));
+  assert.equal(f.inspect().usage.corrections, 0);
+  assert.equal((await f.command('dispatch', { head: f.plan })).action, 'stop');
+  rmSync(link);
+  assert.equal((await f.command('dispatch', { head: f.save('other') })).reason, 'RECOVERY_UNVERIFIED');
+});
+
+const initialWriters = { implementers: [{ family: 'one', session: 'writer' }, { family: 'two', session: 'second' }] };
+
+test('post-advance first candidate binds writers and freezes the exact review head', async t => {
+  const f = await postAdvance(t);
+  const head = f.save('first candidate');
+  const state = f.advance('review', head, initialWriters);
+  assert.equal(state.candidate, head);
+  const replay = f.inspectRecovery({ ...f.request, offline: true, observedAt: state.updated });
+  assert.equal(replay.candidate, head);
+  assert.deepEqual(replay.implementerSessions, state.implementerSessions);
+  assert.equal(state.sources.length, 0);
+  assert.equal(state.usage.corrections, 0);
+  for (const { family, session } of initialWriters.implementers) {
+    assert.ok(state.implementerFamilies.includes(family));
+    assert.ok(state.implementerSessions.includes(session));
+    for (const conflict of [{ family }, { session }]) {
+      const route = { ...f.route, session: 'independent', ...conflict };
+      assert.throws(() => f.commit(f.decision('assess', 'conflict', { phase: 'review', route })), /independent/);
+    }
+  }
+  assert.throws(() => f.advance('finish', f.save('replacement'), initialWriters), /successor/);
+  f.git('checkout', '-q', '--detach', head);
+  assert.equal(f.allowance(), 3);
+  assert.equal(f.correct('review-fix').usage.cumulative, 5);
+});
+
+test('post-advance direct finish requires unchanged committed inputs, descent and writer identity', async t => {
+  const f = await postAdvance(t);
+  const finish = head => f.advance('finish', head, initialWriters);
+  const sibling = f.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    'commit-tree', f.plan + '^{tree}', '-p', f.parent, '-m', 'sibling with identical planning inputs');
+  assert.throws(() => finish(sibling), /ancestry/);
+  const head = f.save('C1');
+  assert.throws(() => finish(f.save('drift', 'openspec/changes/' + change + '/proposal.md')), /inputs/);
+  assert.throws(() => f.advance('finish', head), /implementer/);
+  assert.throws(() => f.advance('finish', head, { ...initialWriters, correctionsUsed: 1 }), /successor/);
+  assert.equal(finish(head).candidate, head);
+});
+
+test('post-advance cumulative capacity, prior assessors and source history remain binding', async t => {
+  const f = await postAdvance(t, 7);
+  assert.equal(f.allowance(), 1);
+  for (const fields of [{ implementerFamily: f.route.family }, { implementerSession: 'session-first' }]) {
+    f.git('checkout', '-q', '--detach', f.plan);
+    assert.throws(() => f.correct('conflict', fields), /assessor/);
+  }
+  f.git('checkout', '-q', '--detach', f.plan);
+  f.correct('only');
+  assert.throws(() => f.allowance(), /allowance/);
+  assert.throws(() => f.correct('excess'), /exhausted/);
+  assert.throws(() => f.advance('review', f.save('replacement'), initialWriters), /successor/);
+  const optional = await postAdvance(t, null);
+  assert.equal(optional.allowance(), 3);
+  assert.equal(optional.correct('ordinary').usage.cumulative, undefined);
+});
+
+for (const reason of ['expiry', 'revocation', 'deadline']) {
+  test('post-advance denies new work after ' + reason, async t => {
+    const expires = Date.now() + 60000;
+    const f = await postAdvance(t, 4, reason === 'expiry' ? { expires } : {});
+    if (reason === 'revocation') f.request.trust.revocations = f.revoke(2, ['to-implementation']);
+    else t.mock.method(Date, 'now', () => reason === 'expiry' ? expires : f.request.held.deadline - 1000);
+    assert.throws(() => f.allowance(), /allowance/);
+    assert.throws(() => f.correct('blocked'), /exhausted|blockers/);
+    assert.equal(f.inspect().usage.corrections, 0);
+  });
+}
+
+test('post-advance exception excludes a hold originating in implementation', async t => {
+  const f = await recoveryAdmission(t, 'implementation', true, true, { shared: true, priorReviews: false, corrections: 0 });
+  assert.throws(() => f.correctionAllowance(f.request, change, 'implementation', f.frozen, 3, 0, f.initial, []), /allowance/);
+  assert.throws(() => f.append(f.edge(f.initial, f.save('unfunded'), 'denied')), /exhausted/);
+});
+
+function simulatedMerge(f, fixed, recoveryBoundary) {
+  const published = f.save('- [x] 1.1 Test\n', `openspec/changes/${change}/tasks.md`);
+  f.git('checkout', '-q', '--detach', f.initial);
+  const unrelated = f.save('other work', 'other.mjs');
+  f.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'merge', '--no-ff', '-qm', 'integrate', published);
+  const merged = f.git('rev-parse', 'HEAD');
+  const changed = f.save('drift', `openspec/changes/${change}/proposal.md`);
+  f.git('checkout', '-q', '--detach', merged);
+  const changedSource = f.save('drift');
+  f.git('checkout', '-q', '--detach', merged);
+  const input = { repo: f.repo, target: f.initial, change, recordsRoot: f.recordsRoot, operatorRecovery: f.request,
+    plan: f.initial, base: merged };
+  const integrate = (head, overrides = {}) => {
+    const identity = { repo: f.repo, change, candidate: published, plan: f.initial, policyRevision: f.parent };
+    const finishCheckpoint = f.pin('checkpoint', { identity, schemaVersion: 1, verified: true,
+      kind: 'protected-finish-checkpoint' });
+    const bound = { verified: true, identity, grantReference: 'finish' };
+    const finishRemote = f.pin('remote', { verified: true, identity, grantReference: 'finish',
+      implementation: { ...bound, state: 'MERGED', head: published, mergeCommit: merged },
+      integrated: { ...bound, mergeCommit: merged, head, gate: f.pin('integrated-gate', { head }) } });
+    const observation = f.pin('finish', { action: 'prepare-closure', head, identity, grantReference: 'finish',
+      checkpointSha256: finishCheckpoint.sha256, readback: finishRemote.file });
+    const event = f.decision('integration', 'merged', { phase: f.inspectRecovery(f.request).phase, candidate: fixed, published, mergeCommit: merged,
+      integrated: head, inputs: f.frozen, finishReference: 'finish', evidence: observation.sha256,
+      checkpoint: finishCheckpoint.sha256, remote: finishRemote.sha256,
+      spend: recoveryBoundary('recovery', input).spend, ...overrides });
+    f.request.previous = recoveryBoundary('record-recovery', { ...input, event, observation, finishCheckpoint, finishRemote }).head;
+  };
+  return { input, integrate, merged, unrelated, changed, changedSource };
+}
+
+async function candidateHandover(f, head, gateReference) {
+  const { workerRequest } = await import('./delivery-runtime-fixtures.mjs');
+  const verifier = path.resolve('skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs');
+  const { createAttempt, publishResult } = await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs');
+  const sha256 = bytes => hashRecovery('sha256').update(bytes).digest('hex');
+  const attempt = 'review-c1';
+  const directory = path.join(f.root, attempt);
+  const { approval, grant } = f.decisionInput('result', head);
+  const request = workerRequest({ workspace: f.repo, plan: f.plan, planDigest: f.planDigest,
+    evaluated: { context: { inputs: f.frozen } }, request: { approval, grant } }, head, gateReference, attempt, directory);
+  Object.assign(request.identity, { change, implementerSession: 'writer' });
+  request.outcome = 'Review the initial implementation';
+  request.scope = ['source.mjs'];
+  const runtime = { adapter: 'synthetic', client: 'synthetic', version: '1', session: 'independent',
+    provider: 'synthetic', model: 'fixture', configurationSource: 'test', configurationScope: attempt, readOnly: true };
+  const expected = await createAttempt({ directory, request, excludedRoots: [f.repo] });
+  const verifierSha256 = sha256(readFileSync(verifier));
+  const completion = { kind: "exit", code: 0, signal: null };
+  const report = Buffer.from("Verdict: No findings\n");
+  const lifecycle = Buffer.from(JSON.stringify({ schemaVersion: 1, attempt, session: runtime.session,
+    event: "terminal", status: "completed", completion }) + "\n");
+  const files = { "report.md": report, "native.txt": report, "lifecycle.jsonl": lifecycle };
+  const descriptor = (name) => ({ path: path.join(directory, name), sha256: sha256(files[name]), bytes: files[name].length });
+  const result = { schemaVersion: 1, identity: request.identity, requestSha256: expected.requestSha256, runtime, status: "completed",
+    verdict: "no_findings", nativeVerdict: "Verdict: No findings", findings: [], coverageLimitations: [], report: descriptor("report.md"),
+    reportKind: "native", evidence: [descriptor("native.txt"), descriptor("lifecycle.jsonl")], outputs: {}, completion, nativeReport: descriptor("native.txt") };
+  await publishResult({ expected, runtime, result, files });
+  return { kind: "portable-role", verifier, verifierSha256, expected, runtime };
+}
+
+test('post-advance C1 passes exact review, result, finish, integration and archive custody', async t => {
+  const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
+  const f = await postAdvanceDelivery(t);
+  const head = f.save('implementation');
+  f.advance('review', head, initialWriters);
+  const scope = { change, phase: 'execution', target: head };
+  assert.throws(() => f.reviewRecovery(f.request, { ...scope, target: f.plan }, {}, f.frozen), /target/);
+  assert.ok(f.reviewRecovery(f.request, scope, {}, f.frozen).assessmentCharges);
+  const { evidence } = await f.complete(false, head);
+  const handover = await candidateHandover(f, head, evidence.gateRun.wrapperSha256);
+  const result = await f.command('result', { head, handover, attempt: { id: 'review-c1' },
+    gateRun: f.pin('gates', evidence.gateRun) });
+  assert.equal(result.action, 'accept-result', JSON.stringify(result));
+  assert.equal(f.advance('finish', head).usage.corrections, 0);
+  const { input, integrate, merged } = simulatedMerge(f, head, recoveryBoundary);
+  integrate(merged);
+  assert.equal(f.inspect().integration.candidate, head);
+  assert.equal(recoveryBoundary('archive-change', input), undefined);
+  const { archiveChange } = await import('../skills/software-development/openspec-delivery/scripts/records-maintenance.mjs');
+  const { createRepresentation } = await import('../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs');
+  await simulateArchive(input, archiveChange, createRepresentation);
+});
+
+async function simulateArchive(input, archiveChange, createRepresentation) {
+  const archived = 'openspec/changes/archive/2027-01-01-' + change;
+  const result = await archiveChange(input, async ({ cwd, argv, revision }) => {
+    if (argv[1] === 'context') return { exitStatus: 0, stdout: createRepresentation({
+      original: Buffer.from(JSON.stringify({ root: { path: cwd, source: 'nearest', role: 'openspec_root' } })),
+      provenance: { source: 'stdout', command: argv, environmentScope: 'local', exitStatus: 0, observedAt: new Date().toISOString(),
+        revision, scope: 'archive', pagination: 'complete', readbackType: 'lossless-representation' },
+      labels: { representation: 'lossless-representation', completeness: 'complete', confidentiality: 'restricted' } }) };
+    if (argv[1] === 'archive') {
+      mkdirSync(path.dirname(path.join(cwd, archived)), { recursive: true });
+      renameSync(path.join(cwd, 'openspec/changes', change), path.join(cwd, archived));
+    }
+    return { exitStatus: 0 };
+  });
+  assert.equal(result.archive, archived);
+  return archived;
+}
+
+test('post-advance deferred closure excludes every initial writer', async t => {
+  const f = await postAdvance(t);
+  f.advance('review', f.save('C1'), initialWriters);
+  const phase = 'review';
+  f.commit(f.decision('assess', 'check', { phase, route: { ...f.route, session: 'assessor' } }));
+  const { assessment } = f.commit({ kind: 'settle', reservation: 'check', previous: f.request.previous,
+    assessment: { ...f.assessment, evidence: f.digest('fresh') }, verified: true, actual: f.request.held.projection });
+  f.commit(f.decision('disposition', 'defer', { ...f.disposition().grant, phase, assessment }));
+  const { candidate, sources } = f.correct('resolve');
+  const close = fields => f.commit({ kind: 'close', previous: f.request.previous, id: 'F4', verified: true, independent: true,
+    candidate, inputs: f.frozen, session: 'closer', gate: 'version parity', gateEvidence: sources[0].gateEvidence,
+    proof: { selected: 'receipt-only', candidate, receipt: f.digest('clean'), complete: true, verdict: 'Verdict: No findings' },
+    ...fields });
+  assert.throws(() => close({ session: 'fresh' }), /independent/);
+  for (const family of ['', null]) {
+    assert.throws(() => close({ family, session: 'fresh' }), /independent/);
+  }
+  for (const { family, session } of initialWriters.implementers) {
+    assert.throws(() => close({ family: 'independent', session }), /independent/);
+    assert.throws(() => close({ family }), /independent/);
+  }
+  assert.equal(close({ family: 'independent' }).obligations.length, 0);
 });

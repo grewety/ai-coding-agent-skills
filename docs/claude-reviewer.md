@@ -62,7 +62,7 @@ Inspect `verdict` and ordered `reviews` even on exit zero. A veto or critical, h
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.44.1 from the optional `autonomous-orchestration` 1.34.1 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.44.2 from the optional `autonomous-orchestration` 1.34.2 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Windows native help probes recheck incomplete Job membership snapshots within
 the existing deadline. Help requires a zero exit and confirmed settlement.
