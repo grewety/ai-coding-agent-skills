@@ -125,8 +125,8 @@ function revocations(envelope, key, time, previous) {
 
 function bindImplementer(state, { implementerFamily, implementerSession }) {
   requireEvidence(text(implementerFamily) && text(implementerSession), "Missing implementer identity");
-  state.implementerFamily = implementerFamily;
-  state.sessions.push(implementerSession);
+  state.implementerFamilies.add(implementerFamily);
+  state.implementerSessions.add(implementerSession);
 }
 
 function initial(held, policy) {
@@ -148,8 +148,9 @@ function initial(held, policy) {
     usage: structuredClone(held.usage), held: structuredClone(held.held), obligations: [],
     deferred: [], amendments: [], closureReceipts: [], sources: [],
     ...(held.phase !== "planning" && { candidate: held.candidate }),
+    implementerFamilies: new Set(), implementerSessions: new Set(),
     sessions: [...held.priorSessions], inputs: held.inputs, updated: 0 };
-  if (held.phase !== "planning" && ("implementerFamily" in held || "implementerSession" in held)) {
+  if (held.phase !== "planning" || "implementerFamily" in held || "implementerSession" in held) {
     bindImplementer(state, held);
   }
   return state;
@@ -305,8 +306,8 @@ function transition(state, held, policy, key, event) {
     } else if (grant.kind === "assess") {
       const route = grant.route;
       requireEvidence(route.qualified === true && route.readOnly === true && text(route.family) &&
-        route.family !== held.authorFamily && route.family !== state.implementerFamily &&
-        text(route.session) && !state.sessions.includes(route.session) &&
+        route.family !== held.authorFamily && !state.implementerFamilies.has(route.family) &&
+        text(route.session) && !state.implementerSessions.has(route.session) && !state.sessions.includes(route.session) &&
         text(route.disclosure) && text(route.route) && digest(route.runtime) && !grant.additions && !grant.disposition,
       "Missing independent qualified route or disclosure");
       state.sessions.push(route.session);
@@ -326,6 +327,7 @@ function transition(state, held, policy, key, event) {
         digest(grant.reference) && digest(grant.gateEvidence) &&
         !state.sources.some(edge => edge.before === grant.candidate || edge.reference === grant.reference ||
           edge.gateEvidence === grant.gateEvidence), "Invalid source correction lineage");
+      bindImplementer(state, grant);
       chargeCorrection(state, current, grant.id);
       state.candidate = grant.candidate;
       state.sources.push(grant);
@@ -380,7 +382,9 @@ function inspectJournal(request, envelope, createRecord) {
   requireEvidence(identity === reviewLedgerIdentity(ledger, lstatSync(ledger, { bigint: true })),
     "Recovery custody changed");
   const { limits, active } = effective(held, state, now, snapshot);
-  return { ...state, limits, active, authorized: false };
+  return { ...state, limits, active, authorized: false,
+    implementerFamilies: [...state.implementerFamilies], implementerSessions: [...state.implementerSessions],
+    sessions: [...new Set([...state.sessions, ...state.implementerSessions])] };
 }
 
 function custody(request) {
@@ -529,7 +533,7 @@ function closeFinding(state, current, entry) {
   requireEvidence(item && state.repair && same(entry.inputs, state.inputs) && entry.verified === true &&
     (!state.candidate || entry.candidate === state.candidate && entry.proof?.candidate === state.candidate &&
       entry.gateEvidence === state.sources.at(-1)?.gateEvidence) &&
-    entry.independent === true && text(entry.session) && independent &&
+    entry.independent === true && text(entry.session) && !state.implementerSessions.has(entry.session) && independent &&
     entry.gate === item.gate && digest(entry.gateEvidence) && entry.proof.complete === true &&
     entry.proof.selected === current.proof.selected && digest(entry.proof.receipt) &&
     entry.proof.receipt !== current.proof.receipt &&

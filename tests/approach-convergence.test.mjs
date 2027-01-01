@@ -195,6 +195,21 @@ function recoveryFixture(t) {
 }
 
 test('recovery assessment is independent, charged once and cannot authorize ordinary work', async t => {
+  await t.test('a preserved planning draft excludes its writer from assessment', () => {
+    const f = recoveryFixture(t);
+    Object.assign(f.request.held, { implementerFamily: 'family-c', implementerSession: 'draft-writer' });
+    for (const fields of [{ family: 'family-c' }, { session: 'draft-writer' }]) {
+      const event = f.decision('assess', 'conflict', { route: { ...f.route, ...fields } });
+      assert.throws(() => applyRecovery(f.request, event), /independent/);
+    }
+  });
+  await t.test('source holds require both implementer fields', () => {
+    for (const phase of ['implementation', 'review']) {
+      const f = recoveryFixture(t);
+      Object.assign(f.request.held, { phase, candidate: '1'.repeat(40), mode: 'goal-first' });
+      assert.throws(() => applyRecovery(f.request, f.decision('assess', 'missing', { route: f.route })), /implementer/);
+    }
+  });
   const { inspectRecovery } = await import(recoveryModule);
   const { request, decision, route, assessment, digest } = recoveryFixture(t);
   const permit = decision('assess', 'one', { route });
@@ -955,6 +970,7 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
     Object.assign(request.trust.policy, { ledgerRoot, changeIdentity, ledgerIdentity: identity(ledgerRoot),
       hostSha256: digest('host') });
     Object.assign(held, { phase, mode: 'goal-first', deadline: Date.now() + 1800000, inputs: frozen, candidate: initial, rules: digest(request.trust.policy),
+      ...(phase !== 'planning' && { implementerFamily: 'family-c', implementerSession: 'writer' }),
       limits: { ...held.limits, corrections: correctionLimit, cumulative: 8, rounds: shared ? 4 : 1, reviews: shared ? 12 : 2, usdMicros },
       usage: { ...held.usage, corrections, cumulative: shared ? 6 : 8, reviews: priorReviews ? 12 : 0, rounds: priorReviews ? 4 : 0, packets: priorReviews ? 12 : 0, usdMicros: 0 } });
   });
@@ -990,6 +1006,7 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
     return checkReviewSpend({ ...context, file: f.pin('admission', admission).file });
   }
   const edge = (before, candidate, id) => f.decision('source', id, { before, candidate, inputs: frozen,
+    implementerFamily: 'family-c', implementerSession: 'writer',
     paths: ['source.mjs'], reference: f.digest(['failure', id]), gateEvidence: f.digest(['gates', candidate]) });
   const append = event => {
     const state = applyRecovery(f.request, event, undefined, { repo });
@@ -1078,12 +1095,31 @@ test('two implementation corrections charge both counters and invalidate source 
   f.commit(close(one));
   assert.equal(decide(f.initial, 9).action, 'operator-disposition');
   assert.equal(decide(one, 9).action, 'dispatch-implementer');
-  const second = f.append(f.edge(one, two, 'fix-two'));
+  const correction = f.edge(one, two, 'fix-two').grant;
+  const signed = fields => f.decision('source', 'fix-two', { ...correction, ...fields });
+  await t.test('source corrections require an identified implementer', async t => {
+    const other = await recoveryAdmission(t, 'implementation');
+    other.commit(other.cycle('extra', { corrections: 1, cumulative: 1 }));
+    const edge = other.edge(other.initial, other.save('fixed'), 'fix').grant;
+    for (const key of ['implementerFamily', 'implementerSession']) {
+      assert.throws(() => other.append(other.decision('source', 'fix', { ...edge, [key]: '' })), /implementer/);
+    }
+  });
+  const second = f.append(signed({ implementerFamily: 'family-d', implementerSession: 'writer-2' }));
   assert.equal(second.usage.corrections, 5);
   assert.equal(second.usage.cumulative, 10);
   assert.equal(decide(two, 10).action, 'operator-disposition');
   const publish = candidate => f.recoveryGate(f.request, 'publish', f.frozen, { candidate });
   assert.throws(() => publish(two));
+  await t.test('changed correction implementers cannot assess or close their work', () => {
+    for (const session of ['writer-2', 'writer']) {
+      assert.throws(() => f.commit({ ...close(two), session }), /independent/);
+    }
+    for (const fields of [{ family: 'family-d' }, { family: 'family-c' }, { session: 'writer-2' }, { session: 'writer' }]) {
+      const route = { ...f.route, ...fields };
+      assert.throws(() => f.commit(f.decision('assess', 'conflict', { route })), /independent/);
+    }
+  });
   const stale = close(two);
   stale.proof.receipt = f.digest(one);
   assert.throws(() => f.commit(stale));
@@ -1142,7 +1178,7 @@ async function recoveryDelivery(t, phase, reviewOnly = false, existing, localLim
     actions: reviewOnly ? ['review'] : ['correct', 'review'],
     additions: reviewOnly ? { rounds: 2, reviews: 2 } : { corrections: increase, cumulative: increase,
       ...(phase === 'review' && { rounds: 2, reviews: 2 }) } }));
-  const contract = existing ? await import('../skills/software-development/openspec-delivery/scripts/change-guard.mjs')
+  const contract = existing && f.plan !== f.parent ? await import('../skills/software-development/openspec-delivery/scripts/change-guard.mjs')
     .then(({ goalSnapshot }) => goalSnapshot(f.repo, f.plan, change, f.parent)) :
     { inputs: f.frozen, taskCount: 1, contract: sourceGoal(3) };
   const { budgets, gates: [argv] } = contract.contract;
@@ -1251,7 +1287,7 @@ async function integrationLifecycle(t, condition) {
   const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
   const { archiveChange } = await import('../skills/software-development/openspec-delivery/scripts/records-maintenance.mjs');
   const { createRepresentation } = await import('../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs');
-  const f = await recoveryAdmission(t, 'review', false, false,
+  const f = await recoveryAdmission(t, 'review', false, condition === 'delegated',
     { usdMicros: condition === 'capacity' ? 2200000 : 5000000 });
   const extra = f.cycle('extra', { corrections: 1, cumulative: 1, reviews: 1 });
   const expiry = f.now + 60000;
@@ -1302,6 +1338,14 @@ async function integrationLifecycle(t, condition) {
   assert.throws(() => integrate(merged, { remote: f.digest('altered') }));
   assert.throws(() => integrate(merged, { finishReference: 'other' }));
   integrate(merged);
+  if (condition === 'delegated') {
+    const delivery = await recoveryDelivery(t, 'review', false, f);
+    const delegated = { grant: { limits: { totalMs: 600000, groupMs: 600000, corrections: 3 } } };
+    const decision = delivery.decide('dispatch', fixed, { delegated });
+    assert.equal(decision.action, 'stop');
+    assert.equal(decision.reason, 'RECOVERY_UNVERIFIED');
+    return;
+  }
   const event = f.decision('advance', 'finish', { candidate: fixed, inputs: f.frozen, mode: 'goal-first',
     correctionsUsed: 4, cumulativeUsed: 9, nextPhase: 'finish', spend: recoveryBoundary('recovery', input).spend });
   const advance = () => recoveryBoundary('record-recovery', { ...input, event });
@@ -1397,7 +1441,7 @@ test('recovery shared 12/12 planning to execution to finish uses fresh signed au
   await assert.rejects(run('execution', 'no-transfer'), /round cap/);
   let phase = 'planning';
   const advance = nextPhase => f.decision('advance', 'to-' + nextPhase, { phase, nextPhase,
-    candidate: initial, inputs: frozen, mode: 'goal-first', correctionsUsed: 2, cumulativeUsed: 8, spend: spend(),
+    candidate: initial, inputs: frozen, mode: 'goal-first', correctionsUsed: 1, cumulativeUsed: 7, spend: spend(),
     ...(phase === 'planning' && { sourceLimit: 2, implementerFamily: 'family-c', implementerSession: 'writer' }) });
   const authorize = nextPhase => {
     const event = advance(nextPhase);
@@ -1427,7 +1471,9 @@ test('recovery shared 12/12 planning to execution to finish uses fresh signed au
   await run('finish', 'finish-extra');
   assert.equal(spend().usage.reviews.settled, 15);
   const { finishReadiness } = await import('../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs');
+  await t.test('integration blocks delegated dispatch before the finish advance', t => integrationLifecycle(t, 'delegated'));
   const delivery = await recoveryDelivery(t, 'finish', false, f);
+  delivery.history.length = 1;
   await t.test('delegated work stops after the journal advances to finish', () => {
     const delegated = { grant: { limits: { totalMs: 600000, groupMs: 600000, corrections: 2 } } };
     for (const step of ['dispatch', 'boundary', 'correction']) {
@@ -1443,6 +1489,15 @@ test('recovery shared 12/12 planning to execution to finish uses fresh signed au
   const failed = structuredClone(evidence);
   Object.assign(failed.handoff.result, { verdict: 'findings', report: { sha256: 'failure' } });
   assert.equal(delivery.decide('result', initial, failed).action, 'stop');
+  await t.test('delegated finish results cannot spend spare correction budget', () => {
+    const delegated = { id: { task: '1.1' }, request: { mutablePaths: ['source.mjs'] },
+      grant: { limits: { totalMs: 600000, groupMs: 600000, corrections: 2 } } };
+    assert.equal(delivery.decide('result', initial, { ...evidence, delegated }).action, 'accept-result');
+    failed.handoff.result.findings = [{ path: 'source.mjs' }];
+    const decision = delivery.decide('result', initial, { ...failed, delegated });
+    assert.equal(decision.action, 'stop');
+    assert.equal(decision.reason, 'BUDGET_EXHAUSTED');
+  });
   const head = f.save('- [x] 1.1 Test\n', 'openspec/changes/' + change + '/tasks.md');
   const gates = f.pin('child-gates', (await delivery.complete(false, head)).evidence.gateRun);
   const ready = { ...input, base: f.parent, plan: f.plan, head, mode: 'goal-first', 'expect-plan': delivery.planDigest,
@@ -1710,6 +1765,16 @@ test('push-triggers stops when recovery custody cannot be located', async t => {
   const f = await recoveryAdmission(t, 'review');
   f.commit(f.disposition());
   const candidate = f.initial;
+  await t.test('contributions without repo enforce recovery custody in cwd', async () => {
+    const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
+    const cwd = process.cwd();
+    try {
+      process.chdir(f.repo);
+      for (const command of ['contribute', 'renew-contribution']) {
+        assert.throws(() => recoveryBoundary(command, { change, recordsRoot: f.recordsRoot }), /history required/);
+      }
+    } finally { process.chdir(cwd); }
+  });
   const input = { candidate, recordsRoot: f.recordsRoot, pushGrant: { verified: true, candidate, reference: 'push' },
     observed: { verified: true, candidate, triggers: [] }, external: [] };
   for (const identity of [{}, { change }, { repo: f.repo }]) {

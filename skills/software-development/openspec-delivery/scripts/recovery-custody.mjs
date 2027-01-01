@@ -4,6 +4,7 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { git } from "./git-environment.mjs";
 import { ancestor, commit, integratedPolicyContext, planning } from "./change-guard.mjs";
+import { scopedPath } from "./evidence-retention.mjs";
 import { repositoryRecords } from "./records-maintenance.mjs";
 import { applyRecovery, directChange, need, same, sealedObservation, text } from "./operator-records.mjs";
 import { recoverySpend } from "./policy-context.mjs";
@@ -108,6 +109,9 @@ function publicationCandidate(command, input, custom, reviewed) {
 }
 
 export function recoveryBoundary(command, input) {
+  if (command === "contribute" || command === "renew-contribution") {
+    input = { ...input, repo: input.repo ?? scopedPath(process.cwd()) };
+  }
   if (command === "finish-readiness" && input.directEdit) {
     const nested = input.directEdit;
     need(!input.change || input.change === nested.change, "Conflicting direct-edit change");

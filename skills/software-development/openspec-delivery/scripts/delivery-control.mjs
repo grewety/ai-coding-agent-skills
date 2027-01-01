@@ -202,13 +202,21 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
   const groupMinutes = Math.min(limit.minutes, runtimeLimits ? runtimeLimits.groupMs / 60000 : Infinity);
   let totalCorrections = grant.budgets.corrections;
   let groupCorrections = Math.min(limit.corrections, runtimeLimits?.corrections ?? Infinity);
+  let delegatedResultOnly = false;
   if (operatorRecovery) {
     try {
-      const sourcePhase = inspectRecovery(operatorRecovery).phase;
-      if (sourcePhase === "finish" && phase !== "result" || sourcePhase !== "planning" && !goal) {
+      const journal = inspectRecovery(operatorRecovery);
+      const sourcePhase = journal.phase;
+      delegatedResultOnly = Boolean(delegated && (sourcePhase === "finish" || journal.integration));
+      if ((sourcePhase === "finish" || delegatedResultOnly) && phase !== "result" || sourcePhase !== "planning" && !goal) {
         return state("stop", "RECOVERY_UNVERIFIED");
       }
-      if (!delegated && sourcePhase !== "planning") {
+      if (delegatedResultOnly) {
+        requireThat(!operatorRecovery.offline && !journal.pending && operatorRecovery.held.change === identity.change &&
+          journal.candidate === candidate?.head && same(journal.inputs, contract.inputs), "Recovery result differs");
+        totalCorrections = Math.min(totalCorrections, observed.correctionsUsed);
+        groupCorrections = Math.min(groupCorrections, observed.correctionsUsed);
+      } else if (!delegated && sourcePhase !== "planning") {
         const base = Math.min(totalCorrections, groupCorrections);
         const effective = correctionAllowance(operatorRecovery, identity.change, sourcePhase,
           contract.inputs, base, observed.correctionsUsed, candidate?.head, observed.correctionHistory,
@@ -258,7 +266,7 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
     return correct();
   }
   if (!exactReview || review.verdict !== "no_findings" || review.nativeVerdict !== "Verdict: No findings" || review.findings?.length !== 0) {
-    return state("queue", "EXACT_REVIEW_PENDING");
+    return state(delegatedResultOnly ? "stop" : "queue", "EXACT_REVIEW_PENDING");
   }
   if (phase === "correction") return state("stop", "CORRECTION_UNVERIFIED");
   return state("accept-result", null, { group: group?.id ?? null, head: candidate.head, commits, eligibleForTaskUpdate: true,

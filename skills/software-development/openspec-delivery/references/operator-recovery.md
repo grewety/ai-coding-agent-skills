@@ -27,9 +27,11 @@ predecessor hash through every rotation. Never replace or truncate a ledger.
 - `operatorRecovery.held` adds exact inputs, history and rules digests, authorFamily,
   priorSessions, findings and proof (complete, selected, receipt digest and
   verdict). For implementation and review, bind the exact candidate SHA and
-  the verified delivery mode as `mode: "goal-first"`. If the implementer differs
-  from the author, include both `implementerFamily` and `implementerSession`.
-  Assessors must be independent of both families and all prior sessions.
+  the verified delivery mode as `mode: "goal-first"`. Include both
+  `implementerFamily` and `implementerSession` on every source hold and
+  on planning holds with a preserved draft. Assessors must be independent
+  of the author family, every implementer family and all prior sessions.
+  No implementer session may close a finding.
   Task-Guided source recovery stops before assessment. Keep the existing task-group limits. Cite grounded IDs,
   scope, severity, path, line, impact and evidence. Set ambiguous and security explicitly.
 - `trust.policy` binds original parent, recovery revision and integration SHAs,
@@ -66,7 +68,7 @@ of held. Example payload fields for independent decisions follow.
 | assess | route with qualified, readOnly, family, session, runtime digest, disclosure and route name |
 | cycles | settled assessment digest, actions such as correct and review, additions such as `{"corrections":1,"rounds":1}` |
 | advance | nextPhase, candidate, inputs, mode, correctionsUsed, spend, cumulativeUsed when tracked and sourceLimit, implementerFamily and implementerSession on leaving planning |
-| source | before and candidate SHAs, unchanged inputs, sorted paths, rejected evidence reference digest and gateEvidence digest |
+| source | implementerFamily, implementerSession, before and candidate SHAs, unchanged inputs, sorted paths, rejected evidence reference digest and gateEvidence digest |
 | integration | candidate, inputs, published, mergeCommit, integrated, finishReference, evidence, checkpoint and remote |
 | disposition | assessment digest, actions freeze and dispatch, disposition containing exact finding, owner, remedy, gate and evidence |
 
@@ -110,7 +112,9 @@ a fresh review increment of one permits 14 in total. Check the phase round
 limit separately. Implementation accepts only correction increments.
 Finish accepts only review and round increments. Finish readiness can
 verify the exact completed result. Dispatch, boundary continuation and
-additional corrections remain blocked in finish.
+additional corrections remain blocked in finish. Once integration is
+recorded or finish begins, delegated delivery can only accept an exact
+completed result. Spare correction capacity does not reopen work.
 
 ## Source corrections
 
@@ -144,6 +148,8 @@ archive and spec stamping may use the integrated publication base. Obtain
 separate finish review authority for the archive diff against that base.
 Every `push-triggers` call requires `repo` and `change` to locate recovery
 holds, even without recovery. Use the same `recordsRoot` as the change.
+For `contribute` and `renew-contribution`, omitting `repo` selects the current
+working directory for both the custody check and the contribution.
 Archived closure candidates cannot use `push-triggers`. Use the protected
 `finish` route with the retained finishCheckpoint and implementation head.
 Close and integration only record evidence. They remain available past the
