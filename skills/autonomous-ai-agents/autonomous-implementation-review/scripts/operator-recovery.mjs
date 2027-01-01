@@ -353,6 +353,14 @@ function transition(state, held, policy, key, event) {
     } else {
       authorize(state, current, grant, time, snapshot);
     }
+    if (state.spend && (grant.kind === "advance" || grant.kind === "source")) {
+      // Project the retained observation into the next run without changing
+      // the signed predecessor. Source corrections keep the phase's rounds.
+      const usage = { ...state.spend.usage };
+      if (usage.runTokens) usage.runTokens = { settled: 0, held: 0 };
+      if (grant.kind === "advance") usage.rounds = { settled: 0, held: 0 };
+      state.spend = { ...state.spend, usage };
+    }
     state.ids.push(grant.id);
   }
   state.snapshot = snapshot;
@@ -747,16 +755,22 @@ export function checkCharterBinding(request, record, inputs, retained = false) {
   }
 }
 
-export function sharedCorrectionLimit(request, change, phase, inputs, used, candidate) {
+export function sharedCorrectionLimit(request, change, route, inputs, used, candidate) {
   const ordinary = 8;
   if (!request) return ordinary;
+  // The charter counts planning repairs. Orchestration supplies the shared
+  // count even when the requested correction itself is a planning repair.
+  const charter = route === "charter";
+  const phase = charter ? "planning" : route;
   const state = allowance(request, change, phase, inputs, "correct");
   const card = liveRecoveryCard(request.held, state);
+  const cumulative = request.held.limits.cumulative;
+  const phaseCount = charter || cumulative === undefined;
   requireEvidence((phase === "planning" || state.candidate === candidate) &&
     state.usage.corrections < state.limits.corrections &&
     (phase !== "planning" || !card.stillBinding.some(key => ["reviews", "rounds"].includes(key))) &&
-    count(used) && (request.held.limits.cumulative === undefined ? used === state.usage.corrections :
-    request.held.limits.cumulative === ordinary && state.usage.cumulative === used),
+    (cumulative === undefined || cumulative === ordinary && state.usage.cumulative < state.limits.cumulative) &&
+    count(used) && used === (phaseCount ? state.usage.corrections : state.usage.cumulative),
   "Cumulative correction authority differs");
-  return state.limits.cumulative ?? ordinary;
+  return charter && cumulative !== undefined ? state.limits.corrections : state.limits.cumulative ?? ordinary;
 }

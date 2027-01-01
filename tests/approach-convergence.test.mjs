@@ -392,6 +392,30 @@ test('ordinary correction and review caps advance only within the signed phase',
   assert.equal(result.cumulativeCycles, 4);
   assert.equal(convergenceDecision({ ...request, operatorRecovery: f.request,
     record: { ...record, cumulativeCycles: 4 } }).action, 'stop');
+  await t.test('charter uses three planning corrections independently of six cumulative corrections', async t => {
+    const { correctionDecision } = await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs');
+    const journal = await assessed(t, ({ request: { held } }) => {
+      held.limits = { ...held.limits, cumulative: 8 };
+      held.usage = { ...held.usage, cumulative: 6 };
+    });
+    journal.commit(journal.cycle('shared', { corrections: 1, cumulative: 1, rounds: 1, reviews: 1 }));
+    const funded = { ...request, operatorRecovery: journal.request };
+    const decide = cumulativeCycles => correctionDecision({ ...funded, change, goal: record.goal, kind: 'planning',
+      actor: 'owner', orchestrator: 'owner', frozen: false, grant: request.authority, cumulativeCycles,
+      groupBudgetRemaining: 1, authorityBudgetRemaining: 1, nativeInput: false, identityVerified: true });
+    assert.equal(decide(6).action, 'apply-validate-review');
+    assert.equal(decide(3).action, 'operator-disposition');
+    const charterLimit = (f, used) => f.sharedCorrectionLimit(f.request, change, 'charter', inputs, used);
+    assert.equal(charterLimit(journal, 3), 4);
+    assert.throws(() => charterLimit(journal, 6));
+    const exhausted = await assessed(t, ({ request: { held } }) => {
+      held.limits = { ...held.limits, cumulative: 8 };
+      held.usage = { ...held.usage, cumulative: 8 };
+    });
+    exhausted.commit(exhausted.cycle('phase-only', { corrections: 1, rounds: 1, reviews: 1 }));
+    assert.throws(() => charterLimit(exhausted, 3));
+    assert.equal(convergenceDecision(funded).cumulativeCycles, 4);
+  });
   const cap = f.reviewRecovery(f.request, { change, phase: 'planning', purpose: 'approach' },
     { maxReviews: 12, budget: { maxRounds: 4, maxPackets: 20 } }, inputs);
   assert.equal(cap.maxReviews, 13);
@@ -1553,6 +1577,14 @@ async function liveTokenRecovery(t, fromPlanning) {
     record(f.decision('source', 'fix', { ...edge, spend: card().spend }));
     delivery.history.push({ group: 'goal', rejectedSha: initial, successorSha: candidate, reference: edge.reference });
   }
+  await t.test('offline card matches live after ' + (fromPlanning ? 'advance' : 'source'), () => {
+    const live = card();
+    const offline = recoveryBoundary('recovery', { ...input, operatorRecovery: {
+      ...request, offline: true, observedAt: f.inspectRecovery(request).updated } });
+    assert.deepEqual(offline.counters, live.counters);
+    assert.deepEqual(offline.stillBinding, live.stillBinding);
+    assert.deepEqual(offline.blockers, live.blockers);
+  });
   const phase = 'review';
   record(f.decision('assess', 'fresh', { phase, spend: card().spend, route: { ...f.route, session: 'fresh-assessor' } }));
   const settled = f.commit({ kind: 'settle', reservation: 'fresh', previous: request.previous, verified: true,
@@ -1942,6 +1974,24 @@ test('reopened source obligations allow a second correction with the retained pl
   recoveryBoundary('decision', input);
   const policy = resolveDeliveryPolicy({ ...policyInput, phase: 'execute' });
   const { evidence } = await delivery.complete(false, head);
+  await t.test('source status and decision expose deferred F4 and hold publication after a clean review', async () => {
+    const { deliveryCommand, decisionOutput } = await import('../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs');
+    const { deliveryStatus } = await import('../skills/software-development/openspec-delivery/scripts/delivery-status.mjs');
+    const decision = delivery.decide('result', head, { ...evidence, policy });
+    assert.equal(decision.action, 'accept-result');
+    const identity = { change, planDigest: delivery.planDigest };
+    const ready = deliveryStatus({ change, policy, identity, decision, candidate: { change, head, tasksComplete: true },
+      finish: { ready: true, head } });
+    assert.equal(ready.state, 'finish-ready');
+    const output = decisionOutput({ identity, policy, decision }, ready, recoveryBoundary('decision', input));
+    const status = await deliveryCommand('status', input);
+    for (const result of [status, output, output.status]) {
+      assert.deepEqual(result.open, ['F4']);
+      assert.equal(result.publicationHold, true);
+      assert.notEqual(result.state, 'finish-ready');
+      assert.notEqual(result.recommendedNextAction?.code, 'REQUEST_FINISH_AUTHORITY');
+    }
+  });
   Object.assign(evidence.handoff.result, { verdict: 'findings', report: { sha256: 'failure' } });
   assert.equal(delivery.decide('result', head, { ...evidence, policy }).action, 'correct');
   assert.equal(delivery.decide('correction', head, { policy }).action, 'correct');
@@ -2014,4 +2064,22 @@ test('push-triggers stops when recovery custody cannot be located', async t => {
   await assert.rejects(deliveryCommand('push-triggers', { ...input, repo: f.repo, change }), /history required/);
   await assert.rejects(deliveryCommand('push-triggers', { ...input, repo: f.repo, change,
     target: candidate, operatorRecovery: f.request }), /publication hold/);
+});
+
+test('source decision reports the publication hold without conditional planning approval', async t => {
+  const { deliveryCommand } = await import('../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs');
+  const f = await recoveryAdmission(t, 'review', true, true, { shared: true, priorReviews: false });
+  f.commit(f.cycle('extra', { corrections: 1, cumulative: 1 }));
+  f.commit(f.disposition());
+  const head = f.save('fix');
+  f.append(f.edge(f.initial, head, 'fix'));
+  const input = { repo: f.repo, target: f.initial, recordsRoot: f.recordsRoot, change, plan: f.plan, head,
+    operatorRecovery: f.request, deliveryPhase: 'correction',
+    deliveryBoundary: { reversibleLocal: true, prescribedMethod: false, orderedDependencies: false, stagedAuthority: false },
+    selection: { revision: f.parent, reference: 'policy', preExecutionReview: false, continuousGoal: false } };
+  for (const command of ['decision', 'status']) {
+    const result = await deliveryCommand(command, input);
+    assert.deepEqual(result.open, ['F4']);
+    assert.equal(result.publicationHold, true);
+  }
 });

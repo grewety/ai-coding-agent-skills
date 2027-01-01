@@ -201,4 +201,8 @@ export function recoveryBoundary(command, input) {
         same(input.reviewAcceptance.inputs, state.inputs), "Open findings require conditional proof");
     }
   }
+  if (["status", "init", "decision"].includes(command)) {
+    const open = state.obligations.map(item => item.finding.id);
+    return { open, publicationHold: Boolean(open.length || state.repair) };
+  }
 }

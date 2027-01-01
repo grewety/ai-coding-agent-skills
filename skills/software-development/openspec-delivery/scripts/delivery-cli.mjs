@@ -368,15 +368,26 @@ function externalCommand(command, input) {
   }
 }
 
-export function decisionOutput({ identity, decision, policy }, status) {
+function recoveryStatus(status, recovery) {
+  if (!recovery) return status;
+  const result = { ...status, ...recovery };
+  if (recovery.publicationHold && status.state === "finish-ready") {
+    result.state = "blocked";
+    result.stopPredicate = "RECOVERY_PUBLICATION_HOLD";
+    result.recommendedNextAction = { code: "RESOLVE_STOP", subject: status.change };
+  }
+  return result;
+}
+
+export function decisionOutput({ identity, decision, policy }, status, recovery) {
   return { schemaVersion: 1, identity, ...decision, ...(policy.conditions && { conditions: policy.conditions }),
-    ...(status && { status }) };
+    ...recovery, ...(status && { status: recoveryStatus(status, recovery) }) };
 }
 
 export async function deliveryCommand(command, input, options) {
   foreignMode(input);
-  const recoveryResult = recoveryBoundary(command, input);
-  if (recoveryResult) return recoveryResult;
+  const recovery = recoveryBoundary(command, input);
+  if (recovery && !["decision", "status", "init"].includes(command)) return recovery;
   if (externalSelection(input)) return externalCommand(command, input);
   if (command === "finish-readiness" && input.directEdit) return directEditReadiness(input.directEdit, verifyHandover);
   switch (command) {
@@ -491,8 +502,8 @@ export async function deliveryCommand(command, input, options) {
       const statusCommand = command === "status" || command === "init";
       if (statusCommand && (input.finishCheckpoint || !input.plan)) {
         const route = input.finishCheckpoint ? "finish" : input.proposal ? "proposal" : null;
-        return route ? (await deliveryCommand(route, input, options)).status :
-          decorateStatus(deliveryStatus({ change: input.change }), input);
+        return recoveryStatus(route ? (await deliveryCommand(route, input, options)).status :
+          decorateStatus(deliveryStatus({ change: input.change }), input), recovery);
       }
       const hasLineage = input.taskCompletion || input.prFixLineage;
       if (command === "finish-readiness" && hasLineage) {
@@ -510,11 +521,11 @@ export async function deliveryCommand(command, input, options) {
           { ...input, restrictions: { ...input.restrictions, inspect: false } } : input,
         { ...options, observationsOnly });
       } catch (error) {
-        if (statusCommand) return failureStatus(input, error.message);
+        if (statusCommand) return recoveryStatus(failureStatus(input, error.message), recovery);
         throw error;
       }
       const { identity, decision, implementation } = e;
-      if (command === "decision" && !e.policy.proposeToFreeze) return decisionOutput(e);
+      if (command === "decision" && !e.policy.proposeToFreeze) return decisionOutput(e, null, recovery);
       const finish = completionReadiness ?? (e.candidateRequest &&
         (command === "finish-readiness" || decision.action === "accept-result") ?
         finishReadiness(e.candidateRequest, decision) : null);
@@ -541,6 +552,7 @@ export async function deliveryCommand(command, input, options) {
       const attempt = input.attempt ?? (e.delegation?.id ? { id: e.delegation.id.attempt } : null);
       let base = deliveryStatus({ ...e, change: identity.change, candidate: snapshot, finish, closure, context,
         handoff: e.handoff ?? e.delegation, attempt: { ...attempt, invalid: e.invalidHandover } });
+      base = recoveryStatus(base, recovery);
       if (e.policy.conditions) base.conditions = e.policy.conditions;
       let checkpoint;
       let shortCard;
@@ -567,7 +579,7 @@ export async function deliveryCommand(command, input, options) {
       }
       const status = decorateStatus(base, input, e, { checkpoint, shortCard, detail,
         evidence: e.authorityEvidence ?? shortCard?.file ?? input.checkpointFile?.file });
-      return command === "decision" ? decisionOutput(e, status) : status;
+      return command === "decision" ? decisionOutput(e, status, recovery) : status;
     }
     default: throw new Error("Unknown delivery command");
   }

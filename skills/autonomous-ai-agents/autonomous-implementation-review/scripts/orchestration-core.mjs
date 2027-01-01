@@ -301,7 +301,7 @@ export function convergenceDecision({ record, operatorRecovery, authority, prefl
     ceiling = correctionAllowance(operatorRecovery, record.change, "planning", currentInputs, record.budget, record.cumulativeCycles);
   } catch (error) { return stop(error.message); }
   if (record.cumulativeCycles >= ceiling) return stop('Correction budget exhausted');
-  const decision = planningCorrection({ operatorRecovery, change: record.change, phase: "planning", goal: record.goal, frozen: false, finding, currentInputs, authorizedPaths, cumulativeCycles: record.cumulativeCycles, repeated, contradictory });
+  const decision = planningCorrection({ operatorRecovery, change: record.change, phase: "charter", goal: record.goal, frozen: false, finding, currentInputs, authorizedPaths, cumulativeCycles: record.cumulativeCycles, repeated, contradictory });
   if (decision.action !== 'apply-validate-review') return stop('Correction is not authorized and routine');
   return { action: decision.action, cumulativeCycles: decision.cumulativeCycles, authority: authorityResult };
 }
