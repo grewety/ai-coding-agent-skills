@@ -659,6 +659,8 @@ export function conditionalReview(request, review) {
 }
 
 function liveRecoveryCard(held, state) {
+  // Reconciliation already replaces the ordinary run and retains assessment charges.
+  if (state.spend) return recoveryCard({ ...held, ...reconcileRecoverySpend(held, state, state.spend) });
   const current = { ...held, ...state };
   if (changedRun(held, state)) {
     // Drop only the previous ordinary run. Journal assessment charges and

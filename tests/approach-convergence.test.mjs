@@ -1054,7 +1054,7 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
   });
   const policy = f.request.trust.policy;
   async function admit(target, attempt, { maxTotalUsd = 5, stage = 'execution', base = initial, omit = false,
-    explicit, grant = true, finishReference = 'finish', maxPackets } = {}) {
+    explicit, grant = true, finishReference = 'finish', maxPackets, reviewInputs = frozen } = {}) {
     const requestSha256 = f.digest([target, attempt, stage, base]);
     const phaseGrant = { kind: 'contained-review-phase', verified: true, reference: 'phase', change,
       phase: stage, policyRevision: policy.parent, requestSha256, authorityReference: stage === 'finish' ? finishReference : stage,
@@ -1062,7 +1062,7 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
     const admission = { schemaVersion: budget ? 2 : 1, configurationSha256: policy.hostSha256,
       ledger: policy.ledgerRoot, phase: stage, phaseGrant, budget, operatorRecovery: omit ? undefined : f.request };
     const request = { mode: stage === 'planning' ? 'approach' : 'candidate', policy: { parent: policy.parent, finishReference },
-      snapshot: { target, base, authority: { reference: stage } }, worker: { identity: { change, attempt, workspace: repo, inputs: frozen, candidate: target },
+      snapshot: { target, base, authority: { reference: stage } }, worker: { identity: { change, attempt, workspace: repo, inputs: reviewInputs, candidate: target },
         authority: { executionReference: 'execution' } } };
     const context = { request, excluded: [],
       policy: { mode: explicit ? 'explicit' : 'auto-approved', phases: ['planning', 'execution', 'finish'], maxReviews: shared ? 12 : 2, maxAutoRecoveries: 3,
@@ -1608,6 +1608,48 @@ async function liveTokenRecovery(t, fromPlanning) {
   await f.reserve(spend);
   assert.equal(card().counters.runTokens.used, 5600);
 }
+
+test('a corrections-only grant cannot reuse the settled planning review allowance', async t => {
+  const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
+  const { convergenceDecision } = await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs');
+  const f = await recoveryAdmission(t, 'planning', true, true, { shared: true });
+  const { request, initial, frozen, repo, recordsRoot } = f;
+  const input = { repo, target: initial, change, recordsRoot, operatorRecovery: request };
+  const card = () => recoveryBoundary('recovery', input);
+  const record = (kind, id, fields) => {
+    const event = f.decision(kind, id, { ...fields, spend: card().spend });
+    request.previous = recoveryBoundary('record-recovery', { ...input, event }).head;
+  };
+  for (const stage of ['planning', 'execution', 'finish']) {
+    for (let i = 0; i < 4; i++) await f.reserve(await f.admit(initial, stage + i, { stage }));
+  }
+  record('cycles', 'first-bonus', { assessment: f.digest(f.assessment), actions: ['correct', 'review'],
+    additions: { corrections: 1, rounds: 1, reviews: 1 } });
+  const file = 'openspec/changes/' + change + '/proposal.md';
+  const amended = { ...frozen, [file]: f.digest('repair') };
+  f.commit({ kind: 'repair', ...draftWriter, previous: request.previous, id: 'repair', before: frozen, inputs: amended,
+    strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
+    priorPlan: f.digest('plan'), implementation: f.digest('local') });
+  const charter = { ...start(), cumulativeCycles: 4, entries: [{ inputs: amended }] };
+  charter.recoveryBinding = f.charterBinding(request, charter, amended);
+  await f.reserve(await f.admit(initial, 'repair-review', { stage: 'planning', reviewInputs: amended }));
+  record('assess', 'second', { route: { ...f.route, session: 'second-assessor' } });
+  const settled = f.commit({ kind: 'settle', reservation: 'second', previous: request.previous, verified: true,
+    assessment: { ...f.assessment, evidence: f.digest('second report') }, actual: request.held.projection });
+  record('cycles', 'correction-only', { assessment: settled.assessment, actions: ['correct'], additions: { corrections: 1 } });
+  const { counters } = card();
+  assert.equal(counters.corrections.remaining, 1);
+  assert.equal(counters.rounds.used, 5);
+  assert.equal(counters.reviews.used, 13);
+  assert.equal(counters.rounds.remaining, 0);
+  assert.equal(counters.reviews.remaining, 0);
+  const result = convergenceDecision({ record: charter, operatorRecovery: request,
+    authority: { reference: 'local', write: true, validate: true, review: true },
+    preflight: true, launchFailures: 0, repeated: false, contradictory: false, drift: false, validation: 'pass',
+    finding: { id: 'F5', classification: 'routine', inputs: amended, paths: [file], evidence: 'review', remedy: 'fix' },
+    currentInputs: amended, authorizedPaths: [file] });
+  assert.equal(result.action, 'stop');
+});
 
 test('recovery shared 12/12 planning to execution to finish uses fresh signed authority and the same ledger', async t => {
   const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
