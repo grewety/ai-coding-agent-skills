@@ -1263,7 +1263,7 @@ test("a token-mode signed packet extension preserves the change's token limit", 
   await writeFile(entryFile, jsonBytes(invalid));
   assert.throws(lookup, /signature/);
   await writeFile(entryFile, valid);
-  if (process.platform !== "win32") await chmod(entryFile, 0o400);
+  await chmod(entryFile, 0o400);
   assert.deepEqual(lookup(), tally);
   await assert.rejects(claimReviewRun(await run("over-extended-packet-cap", 1, extensionKey)), /packet cap exceeded/);
   const extra = { ...grant, reference: "token-packet-limit-second", caps: { maxPackets: 5 } };
