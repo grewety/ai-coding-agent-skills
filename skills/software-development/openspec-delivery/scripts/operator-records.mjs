@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fsyncSync, linkSync, lstatSync, openSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readBounded, scopedPath, separate, sha256, stableJson } from "./evidence-retention.mjs";
-import { ancestor, goalContractContentDigest, goalSnapshot, integratedPolicyContext, policyContext } from "./change-guard.mjs";
+import { git } from "./git-environment.mjs";
+import { ancestor, changedFiles, commit, planning, goalContractContentDigest, goalSnapshot, integratedPolicyContext, policyContext } from "./change-guard.mjs";
 import { safePlanningPath } from "./planning-inventory.mjs";
 import { reviewAuthority, reviewBudget, usdMicros } from "./low-touch-policy.mjs";
 import { privatePath } from "./agent-configuration.mjs";
@@ -82,7 +83,22 @@ function createRecord(dir, name, content) {
   } finally { unlinkSync(pending); }
 }
 
-export function applyRecovery(request, envelope, verifySpend) {
+export function directChange(repo, before, after, paths) {
+  commit(repo, before);
+  commit(repo, after);
+  return git(repo, "rev-list", "--parents", "-n", "1", after).trim() === after + " " + before &&
+    same(changedFiles(repo, before, after), paths);
+}
+
+export function applyRecovery(request, envelope, verifySpend, { repo, custom } = {}) {
+  const edge = envelope.grant;
+  if (edge?.kind === "source") {
+    need(repo, "Missing source correction repository");
+    need(directChange(repo, edge.before, edge.candidate, edge.paths) && edge.paths.every(safePlanningPath) &&
+      same(planning(repo, edge.before, request.held.change, custom).inputs, edge.inputs) &&
+      same(planning(repo, edge.candidate, request.held.change, custom).inputs, edge.inputs),
+    "Source correction differs from committed lineage, paths or planning inputs");
+  }
   return appendRecovery(request, envelope, createRecord, verifySpend);
 }
 

@@ -26,7 +26,7 @@ predecessor hash through every rotation. Never replace or truncate a ledger.
 
 - `operatorRecovery.held` adds exact inputs, history and rules digests, authorFamily,
   priorSessions, findings and proof (complete, selected, receipt digest and
-  verdict). Bind the exact candidate for candidate review. Cite grounded IDs,
+  verdict). Bind the exact candidate SHA for implementation and review. Cite grounded IDs,
   scope, severity, path, line, impact and evidence. Set ambiguous and security explicitly.
 - `trust.policy` binds original parent, recovery revision and integration SHAs,
   sourceChange, ancestryVerified, independentAcceptance, originalReplay and
@@ -59,6 +59,7 @@ of held. Example payload fields for independent decisions follow.
 | --- | --- |
 | assess | route with qualified, readOnly, family, session, runtime digest, disclosure and route name |
 | cycles | settled assessment digest, actions such as correct and review, additions such as `{"corrections":1,"rounds":1}` |
+| source | before and candidate SHAs, unchanged inputs, sorted paths, rejected evidence reference digest and gateEvidence digest |
 | disposition | assessment digest, actions freeze and dispatch, disposition containing exact finding, owner, remedy, gate and evidence |
 
 The assessment slot permits one qualified read-only inspection after explicit
@@ -68,13 +69,30 @@ usage and assessment (sound, feasible, agreement, coverage, safe ID list,
 rationale and evidence digest). Disagreement stops admission. A new increase
 requires fresh evidence. Keep costs and counts across retries.
 
-For a validated repair retain previous, unique id, before and successor inputs,
+For a validated planning repair retain previous, unique id, before and successor inputs,
 both strictExitCode and metadataExitCode, amendment, priorPlan and implementation
 digests. For close retain previous, finding id, exact inputs, independent session,
 gate, gateEvidence and clean selected proof. The orchestrator authenticates these
 verified observations from retained artifacts before recording them. Supply a
 separate observation file and sha256 pair matching each of these three events. Never
 accept observations from the subject or rely on a status string alone.
+
+## Source corrections
+
+Use a signed `source` event after each authorized implementation or review
+correction. It consumes one phase correction and one cumulative correction
+when tracked. It grants no additional capacity. Include the current spend
+observation for low-touch parents. Sign the current candidate as `before`,
+the single direct child as `candidate`, the exact changed file list and the
+digest of fresh gate evidence for that child. Keep planning inputs unchanged.
+Use the same rejection reference in the corresponding delivery history
+entry. Pass the current candidate SHA to the orchestration correction decision.
+
+Each new source commit reopens all deferred IDs. For each close, supply the
+current candidate in both the event and the independent proof. Bind the
+signed gateEvidence and a fresh receipt. Publication requires that candidate
+or its direct native task-only child with unchanged normalized planning files.
+A different source revision requires a new signed correction and fresh proof.
 
 ## Resume
 

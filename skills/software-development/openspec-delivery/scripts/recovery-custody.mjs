@@ -4,7 +4,7 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { ancestor, commit, integratedPolicyContext, planning } from "./change-guard.mjs";
 import { repositoryRecords } from "./records-maintenance.mjs";
-import { applyRecovery, need, same, sealedObservation } from "./operator-records.mjs";
+import { applyRecovery, directChange, need, same, sealedObservation } from "./operator-records.mjs";
 import { recoverySpend } from "./policy-context.mjs";
 import { inspectRecovery, recoveryCard, recoveryGate, reconcileRecoverySpend } from "./operator-recovery.mjs";
 
@@ -48,6 +48,11 @@ function verifyRule(input, request, ledger) {
 
 // The revision selected by the operation is authoritative. A submitted
 // acceptance is an additional assertion, never a substitute for reading Git.
+function publicationRevision(command, input) {
+  return ["archive-change", "stamp-promoted-specs"].includes(command) ? input.base :
+    command === "push-triggers" ? input.candidate : input.head;
+}
+
 export function publicationInputs(command, input, custom) {
   const { repo, change } = input;
   let plan = input.plan;
@@ -57,8 +62,7 @@ export function publicationInputs(command, input, custom) {
       identity.plan && (!plan || plan === identity.plan), "Recovery finish checkpoint differs from publication");
     plan = identity.plan;
   }
-  const revision = ["archive-change", "stamp-promoted-specs"].includes(command) ? input.base :
-    command === "push-triggers" ? input.candidate : input.head;
+  const revision = publicationRevision(command, input);
   need(!input.openspecStore && typeof revision === "string", "Missing native recovery publication revision");
   const head = commit(repo, revision);
   const actual = planning(repo, head, change, custom);
@@ -74,6 +78,19 @@ export function publicationInputs(command, input, custom) {
   if (input.reviewAcceptance) need(same(input.reviewAcceptance.inputs, inputs),
     "Publication acceptance differs from committed planning inputs");
   return inputs;
+}
+
+function publicationCandidate(command, input, custom, reviewed) {
+  const head = publicationRevision(command, input);
+  if (!reviewed || head === reviewed) return head;
+  const { repo, change } = input;
+  const tasks = `openspec/changes/${change}/tasks.md`;
+  if (!directChange(repo, reviewed, head, [tasks])) return head;
+  const prior = planning(repo, reviewed, change, custom);
+  const next = planning(repo, head, change, custom);
+  need(prior.digest === next.digest && prior.taskStates.every(({ checked }, i) =>
+    !checked || next.taskStates[i].checked), "Publication child changed more than native task progress");
+  return reviewed;
 }
 
 export function recoveryBoundary(command, input) {
@@ -107,7 +124,7 @@ export function recoveryBoundary(command, input) {
       need(input.observation && same(sealedObservation(input.observation), input.event),
         "Missing or mismatched retained recovery observation");
     }
-    const result = applyRecovery(request, input.event, spend && (() => spend(true)));
+    const result = applyRecovery(request, input.event, spend && (() => spend(true)), { repo: input.repo, custom });
     return { head: result.head, pending: result.pending, assessment: result.assessment,
       open: result.obligations.map(item => item.finding.id), authorized: false };
   }
@@ -118,7 +135,7 @@ export function recoveryBoundary(command, input) {
     const card = recoveryCard({ ...request.held, ...balances }, input.additions,
       request.offline ? request.observedAt : Date.now());
     const open = state.obligations.map(item => item.finding.id);
-    return { ...card, spend: observed, head: state.head, pending: state.pending, open, assessment: state.assessment,
+    return { ...card, spend: observed, head: state.head, candidate: state.candidate, pending: state.pending, open, assessment: state.assessment,
       report: card.report + "\nOpen findings " + open.join(", ") + "\nPending " + (state.pending ?? "none") };
   }
   need(!request.offline && !state.pending, "Historical or unsettled recovery evidence cannot admit work");
@@ -133,12 +150,12 @@ export function recoveryBoundary(command, input) {
   }
   if (publication.has(command)) {
     const inputs = publicationInputs(command, input, custom);
-    recoveryGate(request, "publish", inputs);
+    recoveryGate(request, "publish", inputs, { candidate: publicationCandidate(command, input, custom, state.candidate) });
     need(!input.reviewAcceptance?.conditions && !input.approval?.conditions && !input.grant?.conditions, "Conditional plan cannot publish");
   }
   if (state.obligations.length) {
     need(command !== "brief-continue" && !input.delegation, "Conditional work requires explicit local approval");
-    if (input.plan && command !== "proposal") {
+    if (request.held.phase === "planning" && input.plan && command !== "proposal") {
       need(input.reviewAcceptance?.action === "conditional-local" &&
         same(input.reviewAcceptance.inputs, state.inputs), "Open findings require conditional proof");
     }

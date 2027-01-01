@@ -206,7 +206,7 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
     try {
       const base = Math.min(totalCorrections, groupCorrections);
       const effective = correctionAllowance(operatorRecovery, identity.change, "implementation",
-        contract.inputs, base, observed.correctionsUsed);
+        contract.inputs, base, observed.correctionsUsed, candidate?.head, observed.correctionHistory);
       if (totalCorrections === base) totalCorrections = effective;
       if (groupCorrections === base) groupCorrections = effective;
     } catch { return state("stop", "RECOVERY_UNVERIFIED"); }

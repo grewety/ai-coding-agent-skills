@@ -985,3 +985,12 @@ reserving. Carry assessment packet and token charges into cost projections.
 Only the named phase may use added rounds and reviews. For planning, derive
 recoveryBinding after the validated correction. Verify it against the retained
 journal at freeze even when a later closure has advanced the predecessor.
+
+For implementation and review recovery, use the signed journal's latest
+candidate for execution review. A finish review has its own phase grant.
+It can target that candidate or use it as the verified base of the finish
+diff. It inherits charges without extra execution rounds or reviews.
+Legacy USD admission retains the original phase grant format. Pin the
+ledger root separately and count settled assessments with automatic
+reservations under the tighter USD and packet limits. Legacy USD has no
+versioned round ceiling.

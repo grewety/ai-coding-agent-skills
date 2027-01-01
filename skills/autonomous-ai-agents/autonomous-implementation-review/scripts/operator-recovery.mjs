@@ -129,6 +129,7 @@ function initial(held, policy) {
     text(policy.sourceChange) && policy.sourceChange !== held.change && policy.ancestryVerified === true &&
     digest(policy.independentAcceptance) && digest(policy.originalReplay) && digest(policy.mapping) &&
     Object.keys(held.inputs).length && Object.values(held.inputs).every(digest) &&
+    (held.phase === "planning" || revision(held.candidate)) &&
     digest(held.history) && digest(held.rules) && text(held.authorFamily) && unique(held.priorSessions) &&
     digest(held.proof.receipt) && held.proof.complete === true &&
     ["receipt-only", "whole-file-read", "legacy"].includes(held.proof.selected) &&
@@ -136,7 +137,8 @@ function initial(held, policy) {
   "Independent integration, original replay or held proof missing");
   return { head: null, assessments: 0, reports: [], pending: null, assessment: null, ids: [], grants: [],
     usage: structuredClone(held.usage), held: structuredClone(held.held), obligations: [],
-    deferred: [], amendments: [], closureReceipts: [],
+    deferred: [], amendments: [], closureReceipts: [], sources: [],
+    ...(held.phase !== "planning" && { candidate: held.candidate }),
     sessions: [...held.priorSessions], inputs: held.inputs, updated: 0 };
 }
 
@@ -240,6 +242,18 @@ function transition(state, held, policy, key, event) {
       const reservation = Object.fromEntries(resources.map(name =>
         [name, sum(state.held[name] ?? 0, held.projection[name])]));
       state.held = { ...state.held, ...reservation };
+    } else if (grant.kind === "source") {
+      requireEvidence(!grant.additions && !grant.disposition && !grant.actions &&
+        held.phase !== "planning" && grant.before === state.candidate &&
+        revision(grant.candidate) && grant.candidate !== grant.before && same(grant.inputs, state.inputs) &&
+        unique(grant.paths) && grant.paths.length && grant.paths.every(file =>
+          !Object.hasOwn(state.inputs, file) && !file.startsWith("openspec/changes/")) &&
+        digest(grant.reference) && digest(grant.gateEvidence) &&
+        !state.sources.some(edge => edge.before === grant.candidate || edge.reference === grant.reference ||
+          edge.gateEvidence === grant.gateEvidence), "Invalid source correction lineage");
+      chargeCorrection(state, current, grant.id);
+      state.candidate = grant.candidate;
+      state.sources.push(grant);
     } else {
       authorize(state, current, grant, time, snapshot);
     }
@@ -404,21 +418,25 @@ function authorize(state, current, grant, time, snapshot) {
 }
 
 function repair(state, current, entry) {
-  requireEvidence(!state.pending && entry.verified === true && text(entry.id) &&
+  requireEvidence(current.phase === "planning" && !state.pending && entry.verified === true && text(entry.id) &&
     !state.ids.includes(entry.id) && same(entry.before, state.inputs) && !same(entry.inputs, entry.before) &&
     same(Object.keys(entry.inputs).sort(), Object.keys(entry.before).sort()) &&
     Object.values(entry.inputs).every(digest) && entry.strictExitCode === 0 && entry.metadataExitCode === 0 &&
-    [entry.amendment, entry.priorPlan, entry.implementation].every(digest) &&
-    current.active.some(grant => grant.actions.includes("correct")) &&
+    [entry.amendment, entry.priorPlan, entry.implementation].every(digest), "Unverified planning correction");
+  chargeCorrection(state, current, entry.id);
+  state.ids.push(entry.id);
+  state.inputs = entry.inputs;
+}
+
+function chargeCorrection(state, current, id) {
+  requireEvidence(current.active.some(grant => grant.kind === "cycles" && grant.actions.includes("correct")) &&
     state.usage.corrections < current.limits.corrections &&
     (current.limits.cumulative === undefined || state.usage.cumulative < current.limits.cumulative), "Unverified or exhausted successor correction");
-  state.ids.push(entry.id);
   state.usage.corrections++;
   if (current.limits.cumulative !== undefined) state.usage.cumulative++;
-  state.inputs = entry.inputs;
   // Closure applies only to the reviewed revision, including partial closure.
   state.obligations = [...state.deferred];
-  state.repair = state.obligations.length ? entry.id : null;
+  state.repair = state.obligations.length ? id : null;
   state.closure = null;
   state.assessment = null;
 }
@@ -426,9 +444,11 @@ function repair(state, current, entry) {
 function closeFinding(state, current, entry) {
   const item = state.obligations.find(obligation => obligation.finding.id === entry.id);
   const prior = state.closureReceipts.find(review => review.receipt === entry.proof?.receipt);
-  const independent = prior ? prior.session === entry.session && same(prior.inputs, entry.inputs)
+  const independent = prior ? prior.session === entry.session && prior.candidate === state.candidate && same(prior.inputs, entry.inputs)
     : !state.sessions.includes(entry.session);
   requireEvidence(item && state.repair && same(entry.inputs, state.inputs) && entry.verified === true &&
+    (!state.candidate || entry.candidate === state.candidate && entry.proof?.candidate === state.candidate &&
+      entry.gateEvidence === state.sources.at(-1)?.gateEvidence) &&
     entry.independent === true && text(entry.session) && independent &&
     entry.gate === item.gate && digest(entry.gateEvidence) && entry.proof.complete === true &&
     entry.proof.selected === current.proof.selected && digest(entry.proof.receipt) &&
@@ -437,7 +457,8 @@ function closeFinding(state, current, entry) {
   "Missing independent exact closure proof");
   if (!prior) {
     state.sessions.push(entry.session);
-    state.closureReceipts.push({ receipt: entry.proof.receipt, session: entry.session, inputs: entry.inputs });
+    state.closureReceipts.push({ receipt: entry.proof.receipt, session: entry.session, inputs: entry.inputs,
+      ...(state.candidate && { candidate: state.candidate }) });
   }
   state.obligations = state.obligations.filter(other => other !== item);
   if (!state.obligations.length) {
@@ -455,6 +476,7 @@ export function recoveryGate(request, action, inputs, binding = {}) {
   requireEvidence(same(state.inputs, inputs), "Recovery inputs changed");
   const open = state.obligations.map(item => item.finding.id);
   if (action === "publish") requireEvidence(!open.length && !state.repair &&
+    (!state.candidate || state.candidate === binding.candidate) &&
     (!state.deferred.length || same(state.closure?.inputs, inputs)), "Unresolved recovery publication hold");
   const conditions = recoveryDigest({ inputs, obligations: state.obligations, closure: state.closure ?? null,
     policy: request.trust.policy, history: held.history });
@@ -495,16 +517,24 @@ function allowance(request, change, phase, inputs, action) {
   return state;
 }
 
-export function correctionAllowance(request, change, phase, inputs, base, used) {
+export function correctionAllowance(request, change, phase, inputs, base, used, head, history) {
   if (!request) return base;
   const state = allowance(request, change, phase, inputs, "correct");
   requireEvidence(request.held.limits.corrections === base && used >= request.held.usage.corrections &&
-    used >= state.usage.corrections &&
-    (phase !== "planning" || used < state.limits.corrections), "Correction history or original ceiling differs");
+    (phase === "planning" ? used >= state.usage.corrections && used < state.limits.corrections :
+      used === state.usage.corrections && head === state.candidate && state.sources.every((edge, index) => {
+        const entry = history?.[request.held.usage.corrections + index];
+        return entry?.rejectedSha === edge.before && entry.successorSha === edge.candidate &&
+          entry.reference === edge.reference && entry.group === "goal";
+      })), "Correction history or original ceiling differs");
+  if (phase !== "planning" && state.limits.cumulative !== undefined) {
+    const remaining = Math.max(0, state.limits.cumulative - state.usage.cumulative);
+    return Math.min(state.limits.corrections, used + remaining);
+  }
   return state.limits.corrections;
 }
 
-export function reviewRecovery(request, scope, effective, inputs, anchored = false) {
+export function reviewRecovery(request, scope, effective, inputs, anchored = false, finishBase) {
   if (!request) return effective;
   const phase = scope.phase === "planning" ? "planning" : scope.phase === "execution" ? "review" : null;
   const held = request.held;
@@ -512,14 +542,27 @@ export function reviewRecovery(request, scope, effective, inputs, anchored = fal
   const state = inspectRecovery(request);
   requireEvidence(!request.offline && !state.pending && scope.change === held.change &&
     same(inputs, state.inputs) && (samePhase || anchored), "Review phase, inputs or history differ");
+  if (state.candidate) {
+    requireEvidence(scope.phase === "execution" && scope.target === state.candidate ||
+      scope.phase === "finish" && revision(scope.target) &&
+        (scope.target === state.candidate || finishBase === state.candidate),
+    "Review target differs from the current correction lineage");
+  }
   const assessmentCharges = Object.fromEntries(resources.map(key => [key, state.usage[key] - held.usage[key]]));
+  if (!effective.budget && effective.mode === "auto-approved") {
+    effective = { ...effective, limitMicros: Math.min(effective.limitMicros, held.limits.usdMicros),
+      maxPackets: Math.min(effective.maxPackets ?? Infinity, held.limits.packets) };
+  }
   if (!samePhase || !state.active.some(grant => grant.kind === "cycles" && grant.actions.includes("review"))) {
     return { ...effective, assessmentCharges };
   }
   const card = recoveryCard({ ...held, ...state });
-  requireEvidence(!card.blockers.length && !card.stillBinding.some(key => ["reviews", "rounds"].includes(key)) &&
-    effective.maxReviews === held.limits.reviews && effective.budget?.maxRounds === held.limits.rounds,
+  // Legacy USD parents have a review count but no versioned round ceiling.
+  requireEvidence(!card.blockers.length && !card.stillBinding.includes("reviews") &&
+    effective.maxReviews === held.limits.reviews && (!effective.budget ||
+      !card.stillBinding.includes("rounds") && effective.budget.maxRounds === held.limits.rounds),
   "Exhausted or competing review ceilings");
+  if (!effective.budget) return { ...effective, maxReviews: state.limits.reviews, assessmentCharges };
   return { ...effective, maxReviews: state.limits.reviews, assessmentCharges,
     budget: { ...effective.budget, maxRounds: state.limits.rounds } };
 }
@@ -541,12 +584,13 @@ export function checkCharterBinding(request, record, inputs) {
   }
 }
 
-export function sharedCorrectionLimit(request, change, phase, inputs, used) {
+export function sharedCorrectionLimit(request, change, phase, inputs, used, candidate) {
   const ordinary = 8;
   if (!request) return ordinary;
   const state = allowance(request, change, phase, inputs, "correct");
   const card = recoveryCard({ ...request.held, ...state });
-  requireEvidence(state.usage.corrections < state.limits.corrections &&
+  requireEvidence((phase === "planning" || state.candidate === candidate) &&
+    state.usage.corrections < state.limits.corrections &&
     (phase !== "planning" || !card.stillBinding.some(key => ["reviews", "rounds"].includes(key))) &&
     count(used) && (request.held.limits.cumulative === undefined ? used === state.usage.corrections :
     request.held.limits.cumulative === ordinary && state.usage.cumulative === used),

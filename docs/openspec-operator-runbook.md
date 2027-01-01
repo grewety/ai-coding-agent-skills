@@ -376,7 +376,9 @@ remaining minutes, deadline and non-cycle stops before requesting a decision.
    Hold on stale evidence, a busy lock, conflicting authority or an uncertain
    action. Do not retry automatically. On divergence suspend new admissions,
    preserve the journal and reconcile under operator custody.
-5. Repair the wording or other verified defect in the authorized plan. Revalidate,
+5. For source corrections, record each signed direct successor with unchanged
+   planning inputs and fresh gate evidence. Close deferred IDs on the exact
+   corrected candidate. For planning changes, repair the authorized plan. Revalidate,
    re-review, refreeze and obtain exact successor approval before reusing local
    work. Check every open ID against the closure gate before each publication
    event. Closure removes only that hold.
