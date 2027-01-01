@@ -77,7 +77,7 @@ function settlementCharge(record, settlement) {
   return charge;
 }
 
-function verifyLedger(spend, policy, excluded) {
+function verifyLedger(spend, policy, excluded, recovery) {
   const { ledgerRoot, ledgerIdentity, change, phase, hostSha256 } = spend;
   const privateDirectory = { privateDirectory: true };
   need(typeof ledgerRoot === "string" && recordsPath(ledgerRoot, privateDirectory) &&
@@ -94,6 +94,11 @@ function verifyLedger(spend, policy, excluded) {
       need(stableJson(ledgerRecord(anchor, 1024)) === stableJson({ change, identity }), "Review ledger anchor mismatch");
     }
     const names = readdirSync(directory).sort();
+    if (recovery?.locked) {
+      need(names.includes("lock") && lstatSync(path.join(directory, "lock")).isDirectory(),
+        "Expected exclusive review ledger custody");
+      names.splice(names.indexOf("lock"), 1);
+    }
     need(names.length < 1024 && names.every(name => /^(?:settlement-)?[a-f0-9]{64}\.json$/.test(name)),
       "Review ledger busy or unsupported");
     return names;
@@ -170,7 +175,22 @@ function verifyLedger(spend, policy, excluded) {
     const expected = totals.get(dimension) ?? { settled: 0, held: 0 };
     need(stableJson(value) === stableJson(expected), "Review spend totals differ from ledger");
   }
+  if (recovery) recovery.totals = totals;
   return sha256(stableJson(fingerprints));
+}
+
+export function recoverySpend(policy, held, original, excluded, locked = false) {
+  const { ledgerRoot, changeIdentity, hostSha256 } = policy;
+  const phase = held.phase === "planning" ? "planning" : "execution";
+  const observation = { locked };
+  const fingerprint = verifyLedger({ ledgerRoot, ledgerIdentity: changeIdentity, change: held.change,
+    hostSha256, phase, head: held.candidate }, original, excluded, observation);
+  const keys = ["reviews", "rounds", "packets"];
+  if (original.budget?.mode === "tokens") keys.push("runTokens", "changeTokens");
+  if (!original.budget) keys.push("usdMicros");
+  const usage = Object.fromEntries(keys.map(key =>
+    [key, observation.totals.get(key) ?? { settled: 0, held: 0 }]));
+  return { fingerprint, usage };
 }
 
 function observations(layout, input, identity, policy, worktrees) {

@@ -473,3 +473,14 @@ Use [bounded Claude failover](claude-reviewer.md#bounded-claude-failover) only w
 Supply `apiKeyQualification` using the native qualification fields with its own account and reference, exact runtime and host digests, proof level, `authenticationMode: "api-key"` and `maxBudgetUsd`. For Claude-to-AgY add `fallbackQualification` using the native AgY qualification with `commandDenial` and a separate native home. Pin each free runtime in order for token accounting. The paid runtime must support `--max-budget-usd`.
 
 Use positive USD decimals with at most six fractional digits, `maxBudgetUsd <= 10` and `maxBudgetUsd <= maxRunUsd <= maxChangeUsd <= 25`. For N packets, reserve N free invocations or 2N with AgY. The estimate includes up to N extra paid launches and caps `estimatedFailoverUsd` at the smallest of N times the packet cap, the run cap and the change cap. Explicit and automatic reviews share one change balance. Unlimited token policy retains all three USD limits.
+
+## Recovery trust
+
+[Operator recovery](openspec-operator-runbook.md#operator-recovery) reuses the independent
+Ed25519 file and SHA-256 pin described under signed execution cap extension. Supply
+a separately pinned current operator-signed revocation snapshot. Refresh both
+before use and on resume. Retained pins establish a historical result only.
+A cycle decision may increase named phase counters under the independently
+integrated rule. The existing execution extension still stops at the original
+integrated ceilings. Reject competing authorities. Neither route increases
+disclosure rights or renews elapsed time.

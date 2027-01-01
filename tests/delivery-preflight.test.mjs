@@ -303,7 +303,7 @@ test('core scripts, current specs and package inventories retain declared headro
     for (const file of files(path.join(root, skill, 'scripts'))) assert.ok(statSync(file).size <= limits.scriptMaxBytes, file);
   }
   assert.ok(statSync(path.join(root, delivery, 'scripts/change-guard.mjs')).size <= limits.scriptMaxBytes);
-  for (const file of ['low-touch-policy.mjs', 'planning-inventory.mjs']) {
+  for (const file of ['low-touch-policy.mjs', 'planning-inventory.mjs', 'operator-recovery.mjs']) {
     assert.deepEqual(readFileSync(path.join(root, delivery, 'scripts', file)),
       readFileSync(path.join(root, review, 'scripts', file)));
   }
@@ -1027,4 +1027,23 @@ test("foreign integration is explicit and bound to a separate store", async () =
   }
   assert.throws(() => preflight.parseExternalGuardArguments(["planning", "--integration-mode", "external-upstream",
     "--integration-mode", "operator"]), /duplicate/i);
+});
+
+test('recovery CLI prints the same read-only projection in text and JSON', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'recovery-report-'));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 6 }));
+  const cli = 'skills/software-development/openspec-delivery/scripts/delivery-cli.mjs';
+  const file = path.join(root, 'query.json');
+  const limits = { corrections: 3, rounds: 4, reviews: 12, packets: 20, minutes: 120,
+    invocationTokens: 10, runTokens: 100, changeTokens: 200, usdMicros: 300 };
+  const usage = Object.fromEntries(Object.keys(limits).map(key => [key, 0]));
+  const held = { phase: 'planning', change: 'example', stop: 'rounds', blockers: [], deadline: Date.now() + 600000,
+    limits, usage: { ...usage, rounds: 4 }, held: {}, projection: { ...usage, packets: 1, minutes: 1 } };
+  writeFileSync(file, JSON.stringify({ held, additions: { rounds: 2 } }));
+  const run = (...args) => execFileSync(process.execPath, [cli, 'recovery', '--input', file, ...args], { encoding: 'utf8' });
+  const result = JSON.parse(run('--json'));
+  assert.equal(result.authorized, false);
+  assert.equal(run().trim(), result.report);
+  assert.match(result.report, /4 \+ 2 = 6/);
+  assert.deepEqual(readdirSync(root), ['query.json']);
 });

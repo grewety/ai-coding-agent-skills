@@ -1,3 +1,4 @@
+import { correctionAllowance, recoveryDigest } from "./operator-recovery.mjs";
 import { count, list, planningCorrection, sameInputs } from "./run-implementer.mjs";
 export { planningCorrection };
 import { hashBytes as hash, parseStrictJson } from "./agent-configuration.mjs";
@@ -141,7 +142,8 @@ export function correctionDecision(request) {
       !["write", "validate", "review"].every((p) => grant?.[p] === true)) return stop;
   if (kind === "planning" && frozen && (grant.planningAmendment !== true || grant.successorFreeze !== true)) return stop;
   if (kind !== "planning" && (!text(qualifiedImplementer) || qualifiedImplementer === orchestrator || grant.launch !== true)) return stop;
-  const decision = planningCorrection({ ...request, frozen: false });
+  const decision = planningCorrection({ ...request, frozen: false,
+    phase: kind === "planning" ? "planning" : "implementation" });
   if (decision.action === "operator-disposition") return stop;
   return { ...decision, writer: kind === "planning" ? orchestrator : qualifiedImplementer,
     action: decision.action === "retain-unfounded" ? decision.action : kind === "planning" ?
@@ -199,7 +201,10 @@ function validateFixed(r) {
     (b.route === 'direct-cli' && directReviewClients.includes(b.client) ||
       b.route === 'terminal-adapter' && isRecordQualified(CANDIDATE_RECORDS[b.client], b.client) &&
       CANDIDATE_RECORDS[b.client].roles.includes('approach-reviewer')) && text(b.model) && equal(b.permissions, ['read']), 'Unqualified review binding');
-  need(count(r.cumulativeCycles) && r.cumulativeCycles <= r.budget && Array.isArray(r.entries) && Array.isArray(r.ledger), 'Invalid continuity record');
+  const extension = r.recoveryBinding;
+  if (extension !== undefined) need(digest(extension.head) && digest(extension.inputs) &&
+    count(extension.limit) && extension.limit > r.budget, 'Invalid charter recovery binding');
+  need(count(r.cumulativeCycles) && r.cumulativeCycles <= (extension?.limit ?? r.budget) && Array.isArray(r.entries) && Array.isArray(r.ledger), 'Invalid continuity record');
 }
 export function startConvergenceReview({ change, goal, charter, binding, passRule, budget }) {
   const record = { schemaVersion: 1, change, goal, charter: structuredClone(charter), binding, passRule, budget,
@@ -211,14 +216,17 @@ export function startConvergenceReview({ change, goal, charter, binding, passRul
 }
 export function convergencePacket({ record, inputs, packetHashes, authorSession, reviewerSession, correction }) {
   validateFixed(record); inventory(record.change, inputs);
+  if (record.recoveryBinding) need(record.recoveryBinding.inputs === recoveryDigest(inputs),
+    "Changed recovery packet inputs");
   need(packetHashes && typeof packetHashes === 'object' && !Array.isArray(packetHashes) && Object.keys(packetHashes).length > 0 && Object.entries(packetHashes).every(([k, v]) => text(k) && /^[a-f0-9]{64}$/.test(v)), 'Missing packet hashes');
   need(distinctSessions(authorSession, reviewerSession) && !record.entries.some((e) => e.reviewerSession === reviewerSession), 'Reviewer session must be fresh and independent');
   need(record.entries.filter((e) => equal(e.inputs, inputs) && e.coverageLimitations.some((l) => l.class === 'packet-gap')).length < 2, 'Packet-gap retry exhausted for planning snapshot');
   const latest = record.entries.at(-1);
   if (latest && !equal(latest.inputs, inputs)) {
-    need(correction?.verified === true && text(correction.reference) && correction.strictExitCode === 0 && correction.metadataExitCode === 0 && equal(correction.beforeInputs, latest.inputs) && equal(correction.amendedInputs, inputs) && record.cumulativeCycles < record.budget, 'Missing validated plan correction');
+    need(correction?.verified === true && text(correction.reference) && correction.strictExitCode === 0 && correction.metadataExitCode === 0 && equal(correction.beforeInputs, latest.inputs) && equal(correction.amendedInputs, inputs) && record.cumulativeCycles < (record.recoveryBinding?.limit ?? record.budget), 'Missing validated plan correction');
   } else need(correction === undefined, 'Unexpected plan correction');
   const identity = { change: record.change, goal: record.goal, charter: record.charter, binding: record.binding, passRule: record.passRule, budget: record.budget, cumulativeCycles: record.cumulativeCycles, inputs, packetHashes, authorSession, reviewerSession, model: record.binding.model, ledger: record.ledger, correction: correction ?? null };
+  if (record.recoveryBinding) identity.recoveryBinding = record.recoveryBinding;
   return structuredClone({ identity });
 }
 function validFinding(f, charter, outside) {
@@ -271,7 +279,7 @@ export function acceptConvergenceReview({ record, packet, review, currentInputs,
 }
 
 // Decision only: the caller retains observations and performs any authorized work.
-export function convergenceDecision({ record, authority, preflight, launchFailures, priorAttempt, repeated, contradictory, drift, validation, finding, currentInputs, authorizedPaths }) {
+export function convergenceDecision({ record, operatorRecovery, authority, preflight, launchFailures, priorAttempt, repeated, contradictory, drift, validation, finding, currentInputs, authorizedPaths }) {
   const authorityResult = { freeze: false, approval: false, execution: false, remote: false };
   const stop = (reason) => ({ action: 'stop', reason, options: ['inspect evidence', 'request disposition'], recommendation: 'inspect evidence', authority: authorityResult });
   try { validateFixed(record); } catch { return stop('Invalid retained record'); }
@@ -282,8 +290,12 @@ export function convergenceDecision({ record, authority, preflight, launchFailur
     if (priorAttempt?.verified !== true || !text(priorAttempt.reference) || !equal(priorAttempt.binding, record.binding) || !equal(priorAttempt.inputs, currentInputs)) return stop('Missing matching verified prior launch');
     return { action: 'retry-launch', authority: authorityResult };
   }
-  if (record.cumulativeCycles >= record.budget) return stop('Correction budget exhausted');
-  const decision = planningCorrection({ goal: record.goal, frozen: false, finding, currentInputs, authorizedPaths, cumulativeCycles: record.cumulativeCycles, repeated, contradictory });
+  let ceiling;
+  try {
+    ceiling = correctionAllowance(operatorRecovery, record.change, "planning", currentInputs, record.budget, record.cumulativeCycles);
+  } catch (error) { return stop(error.message); }
+  if (record.cumulativeCycles >= ceiling) return stop('Correction budget exhausted');
+  const decision = planningCorrection({ operatorRecovery, change: record.change, phase: "planning", goal: record.goal, frozen: false, finding, currentInputs, authorizedPaths, cumulativeCycles: record.cumulativeCycles, repeated, contradictory });
   if (decision.action !== 'apply-validate-review') return stop('Correction is not authorized and routine');
   return { action: decision.action, cumulativeCycles: decision.cumulativeCycles, authority: authorityResult };
 }

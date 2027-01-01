@@ -969,3 +969,19 @@ Send each fresh reviewer anonymized proposals and the immutable packet. Claude w
 Require one strict JSON object with nonempty string lists `pros` and `cons`, `revisedVerdict`, boolean `wouldRevise` indicating a verdict change, nonempty `rationale`, exact `evidenceAnchors` and a `dispositions` array. Include one entry such as `{"id":"F1","status":"supported","anchor":"[NEW:3]"}` per distinct blocking ID across both proposals. Use `refuted` for withdrawals. List the same tokens in `evidenceAnchors`. Return REQUEST_CHANGES if any blocking finding survives, otherwise APPROVE.
 
 Converge only on identical grounded dispositions. Count shared findings once. Legacy unindexed evidence requires one target file and matching NEW lines and cannot justify withdrawal. Preserve valid critiques with ambiguous or ungrounded anchors in the Decision Card. Use `--verify-cross-critique` with the same inputs to replay `cross-critique.json` and check custody and both ledger hashes offline, even at full budget. Preserve both originals and any hold on failure. No outcome grants writes or finish authority.
+
+### Operator recovery
+
+Retain signed phase decisions in private custody. Verify the exact recovery
+binding at reservation and again at replay. Send only the binding with the
+review packet. Keep the original charter and counts. An independent assessment
+uses separate disclosure and one assessment slot. Preserve ordinary charges
+and held resources. Never treat endorsement or a Low disposition as clean proof.
+
+Keep operatorRecovery in the private admission template after a recovery
+anchor exists, including for later phases. Under the change lock, compare the
+root and change identities, original snapshot, key and current history before
+reserving. Carry assessment packet and token charges into cost projections.
+Only the named phase may use added rounds and reviews. For planning, derive
+recoveryBinding after the validated correction. Verify it against the retained
+journal at freeze even when a later closure has advanced the predecessor.

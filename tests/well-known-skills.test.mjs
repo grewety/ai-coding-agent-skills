@@ -50,7 +50,7 @@ test("well-known build publishes every skill and all advertised files", async ()
         assert.ok(skill.files.includes("scripts/waived-receipt.mjs"));
         assert.ok(skill.files.length <= limits.packageFileMax);
       }
-      if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 46);
+      if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 47);
       if (skill.name === "wiki-delivery-sync") assert.ok(skill.files.length <= limits.packageFileMax);
       for (const file of skill.files) {
         const info = await stat(path.join(endpoint, skill.name, file));
@@ -63,9 +63,9 @@ test("well-known build publishes every skill and all advertised files", async ()
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
-      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.33.0");
+      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.34.0");
       if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.6");
-      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.43.0");
+      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.44.0");
       if (skill.name === "autonomous-implementation-review") assert.ok(source.length <= limits.reviewerDistributionMaxChars, `SKILL.md is ${source.length} characters`);
       const category = categoryBySkillName[skill.name] ?? "software-development";
       for (const file of skill.files) {
@@ -210,6 +210,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       "scripts/review-direct-supervisor.py",
       "scripts/review-direct-worktree.mjs",
       "scripts/review-dispatch.mjs",
+      "scripts/operator-recovery.mjs",
       "scripts/review-schemas.mjs",
       "scripts/review-stream-audit.mjs",
       "scripts/review-inputs.mjs",
@@ -259,6 +260,9 @@ test("well-known build publishes every skill and all advertised files", async ()
       "references/guard.md",
       "references/integration.md",
       "references/operator-workflow.md",
+      "references/operator-recovery.md",
+      "scripts/recovery-custody.mjs",
+      "scripts/operator-recovery.mjs",
       "references/planning.md",
       "references/procedure.md",
       "references/workspace.md",

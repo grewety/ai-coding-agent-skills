@@ -62,7 +62,7 @@ Inspect `verdict` and ordered `reviews` even on exit zero. A veto or critical, h
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.43.0 from the optional `autonomous-orchestration` 1.33.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.44.0 from the optional `autonomous-orchestration` 1.34.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Windows native help probes recheck incomplete Job membership snapshots within
 the existing deadline. Help requires a zero exit and confirmed settlement.
@@ -312,3 +312,9 @@ An integrated parent bearing the reviewer marker selects Direct-CLI independent 
 - The review spend ledger retains immutable worst-case holds and append-only reported-cost settlements. Verified eligible automatic recoveries use their own finite count while retaining the shared spend cap and process-settlement boundary.
 - Assigned generated export attachments may be cited as findings against the current review. Git-backed carryover requires repository postimages and excludes those attachments. Windows review probes and packet copies use disposable owner-private directories and enforce ACL custody on long paths.
 - Use the same Windows launch path rules for the native supervisor and worktree launcher. Keep working directories plain through 258 characters, convert longer drive and UNC paths, and preserve plain batch names with mixed case or trailing dots or whitespace.
+
+For [operator recovery](openspec-operator-runbook.md#operator-recovery), require a
+fresh qualified read-only session from a different model family, explicit
+disclosure of the exact snapshot and a separate assessment slot. Preserve
+ordinary counts even when both shared and phase limits are exhausted. Record
+independent conclusions on soundness, feasibility and each proposed delay.

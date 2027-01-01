@@ -1,4 +1,5 @@
 // Local delivery admission over verified observations. No worker, Git or task mutation.
+import { correctionAllowance, recoveryGate } from "./operator-recovery.mjs";
 import { sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
 import { intentAdrAdopted, planningLayout, safePlanningPath, validatePlanningInputs } from "./planning-inventory.mjs";
@@ -114,7 +115,7 @@ function correctionHistory(history, correctionCount) {
 }
 
 export function deliveryDecision({ phase, policy, identity, contract, approval, grant, restrictions, observed, taskGroups,
-  candidate, gateRun, handoff, delegated }) {
+  candidate, gateRun, handoff, delegated, operatorRecovery, planningInputs }) {
   const state = (action, reason, detail = {}) => ({ action, reason, remoteWrites: false, tasksComplete: false, ...detail });
   if (restrictions?.inspect === true) return state("inspect", null);
   if (!["dispatch", "boundary", "correction", "result"].includes(phase) ||
@@ -128,6 +129,14 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
   if (grant?.kind !== "local-execution-grant" || !matchesAuthority(grant, binding) || grant.reference === approval.reference ||
       grant.approvalReference !== approval.reference || grant.localOnly !== true || !finiteBudget(grant.budgets, Boolean(delegated)) ||
       typeof grant.commits !== "boolean" || !text(grant.stop)) return state("queue", "LOCAL_AUTHORITY_PENDING");
+  if (policy.conditions) {
+    try {
+      requireThat(!operatorRecovery.offline && !delegated &&
+        recoveryGate(operatorRecovery, "dispatch", contract?.inputs ?? planningInputs, {
+          approval: approval.conditions?.digest, grant: grant.conditions?.digest,
+        }).digest === policy.conditions.digest, "Conditional identity drift");
+    } catch { return state("stop", "CONDITIONAL_APPROVAL_PENDING"); }
+  }
   if (restrictions?.inspect !== false || typeof restrictions.noCommits !== "boolean" ||
       !(restrictions.group === null || text(restrictions.group))) return state("stop", "RESTRICTIONS_UNVERIFIED");
   if (phase === "dispatch" && observed?.preflightReady !== true) return state("stop", "PREFLIGHT_PENDING");
@@ -191,8 +200,17 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
   const runtimeLimits = delegated?.grant.limits;
   const totalMinutes = Math.min(grant.budgets.minutes, runtimeLimits ? runtimeLimits.totalMs / 60000 : Infinity);
   const groupMinutes = Math.min(limit.minutes, runtimeLimits ? runtimeLimits.groupMs / 60000 : Infinity);
-  const totalCorrections = grant.budgets.corrections;
-  const groupCorrections = Math.min(limit.corrections, runtimeLimits?.corrections ?? Infinity);
+  let totalCorrections = grant.budgets.corrections;
+  let groupCorrections = Math.min(limit.corrections, runtimeLimits?.corrections ?? Infinity);
+  if (operatorRecovery?.held.phase === "implementation" && goal && !delegated) {
+    try {
+      const base = Math.min(totalCorrections, groupCorrections);
+      const effective = correctionAllowance(operatorRecovery, identity.change, "implementation",
+        contract.inputs, base, observed.correctionsUsed);
+      if (totalCorrections === base) totalCorrections = effective;
+      if (groupCorrections === base) groupCorrections = effective;
+    } catch { return state("stop", "RECOVERY_UNVERIFIED"); }
+  }
   if (observed.minutesUsed >= totalMinutes || observed.groupMinutesUsed >= groupMinutes ||
       observed.correctionsUsed > totalCorrections || inGroup > groupCorrections) return state("stop", "BUDGET_EXHAUSTED");
   const commits = !restrictions.noCommits && !delegated?.noCommits && grant.commits && (!goal || contract.contract.localAuthority.commits);
@@ -336,7 +354,8 @@ export function deliveryPolicyFor(input, context) {
     phase = "execute", legacy, recovery, orchestrationAvailable, reviewAcceptance } = input;
   return resolveDeliveryPolicy({ phase, context, selection: { ...selection, goalFirst: context.goalFirstOptIn },
     contractPaths: contractChangePaths({ declared: [], changed: context.changedPaths, designations: contractDesignations }),
-    declaredContractPaths, deliveryBoundary, legacy, recovery, orchestrationAvailable, reviewAcceptance });
+    declaredContractPaths, deliveryBoundary, legacy, recovery, orchestrationAvailable, reviewAcceptance,
+    operatorRecovery: input.operatorRecovery });
 }
 
 export function draftGoal(change, relative, proposal, context, policy) {

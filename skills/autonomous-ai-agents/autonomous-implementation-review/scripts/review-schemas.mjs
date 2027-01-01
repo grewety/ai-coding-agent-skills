@@ -142,7 +142,7 @@ export function createReviewValidation({ plain, digest, maxPackets, validateRequ
     } else {
       fields(s, ["record", "correction", "authority", "priorLaunches"], "approach snapshot");
       fields(s.record, ["schemaVersion", "change", "goal", "charter", "binding", "passRule", "budget",
-        "cumulativeCycles", "entries", "ledger"], "convergence record");
+        "cumulativeCycles", "entries", "ledger"], "convergence record", ["recoveryBinding"]);
       fields(s.record.charter, ["clauses", "boundaries", "tasks", "gates"], "review charter");
       if (s.correction !== null) fields(s.correction, ["verified", "reference", "strictExitCode", "metadataExitCode",
         "beforeInputs", "amendedInputs"], "planning correction");
@@ -428,7 +428,8 @@ export function checkReservationCaps({ scope, policy, effective, records, settle
   const { budget, purpose } = scope;
   const { mode } = policy;
   if (reviewPacketLimit(effective) !== undefined) {
-    const packets = records.reduce((sum, entry) => sum + reviewPacketCount(entry), reviewPacketCount(scope));
+    const packets = records.reduce((sum, entry) => sum + reviewPacketCount(entry),
+      reviewPacketCount(scope) + (effective.assessmentCharges?.packets ?? 0));
     need(Number.isSafeInteger(packets) && withinPacketAllowance(effective, packets), "Review packet cap exceeded");
   }
   if (budget) {
@@ -451,7 +452,8 @@ export function checkReservationCaps({ scope, policy, effective, records, settle
     need(recovery ? recoveries < effective.maxAutoRecoveries : records.length - recoveries < effective.maxReviews,
       "Review count cap exceeded");
     if (budget.mode === "tokens") {
-      const used = records.reduce((sum, entry) => sum + tokenCharge(entry, settlements), scope.upperTokens);
+      const used = records.reduce((sum, entry) => sum + tokenCharge(entry, settlements),
+        scope.upperTokens + (effective.assessmentCharges?.changeTokens ?? 0));
       need(positive(used) && used <= Math.min(effective.budget.maxChangeTokens, briefLedger?.maxChangeTokens ?? Infinity), "Review change token cap exceeded");
     }
   }

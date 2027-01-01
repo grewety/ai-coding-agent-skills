@@ -1,3 +1,4 @@
+import { conditionalReview, checkCharterBinding } from "./operator-recovery.mjs";
 import { lstatSync, readdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -42,6 +43,7 @@ export async function charterObservation(input, context, proposal, workspace) {
     grantMatches(input.planningGrant, context, workspace.workspace) && input.planningGrant.review === true &&
     same(retained.record.binding, input.planningGrant.reviewBinding) &&
     (!context.lowTouch || same(retained.planningModes, context.modes)), "Charter differs from the fixed grant, goal or qualified reviewer");
+  checkCharterBinding(input.operatorRecovery, retained.record, context.inputs);
   let reviewProof;
   if (context.directReviewer) {
     const proof = selected.reviewEvidence;
@@ -83,9 +85,16 @@ export async function charterObservation(input, context, proposal, workspace) {
     review = { ...review, identity: { ...retained.packet.identity } };
   }
   const accepted = core.acceptConvergenceReview({ ...retained, review, currentInputs: context.inputs });
+  if (input.proposal.phase !== "correct" && input.operatorRecovery && accepted.action === "freeze-ready" &&
+      accepted.record.ledger.some(item => item.scope === "in-scope" && item.status === "open")) {
+    const proof = reviewProof ?? { zeroWaiver: false, reviewedPlan: review.identity,
+      statusSha256: sha256(stableJson(retained.review) + "\n") };
+    return conditionalReview(input.operatorRecovery, { ...accepted, planningModes: context.modes, reviewProof: proof });
+  }
   if (input.proposal.phase !== "correct") return context.lowTouch ?
     { ...accepted, planningModes: context.modes, ...(reviewProof ? { reviewProof } : {}) } : accepted;
-  need(accepted.action !== "freeze-ready", "Accepted charter requires no correction");
+  need(accepted.action !== "freeze-ready" || input.operatorRecovery && accepted.record.ledger.some(
+    item => item.scope === "in-scope" && item.status === "open" && item.severity === "Low"), "Accepted charter requires no correction");
   const correction = input.correction;
   const layout = planningLayout(context.change, Boolean(context.lowTouch));
   const paths = input.planningGrant.paths;
@@ -93,8 +102,8 @@ export async function charterObservation(input, context, proposal, workspace) {
     paths.every((file) => layout.includes(file) && (!context.intentDriven || file.startsWith(`${layout.directory}/`))) &&
     (correction?.launchFailures === 1 || accepted.record.ledger.some((finding) =>
       finding.id === correction?.finding?.id && finding.scope === "in-scope" && finding.status === "open" &&
-      finding.severity !== "Low")), "Missing validated authorized draft paths or grounded open finding");
-  return core.convergenceDecision({ ...correction, authority: input.planningGrant, record: accepted.record,
+      (finding.severity !== "Low" || input.operatorRecovery))), "Missing validated authorized draft paths or grounded open finding");
+  return core.convergenceDecision({ ...correction, operatorRecovery: input.operatorRecovery, authority: input.planningGrant, record: accepted.record,
     currentInputs: context.inputs, authorizedPaths: paths });
 }
 
@@ -150,7 +159,8 @@ export function proposalFreeze({ input, context, policy, proposal, workspace, ch
   if (!validation) return stop("NATIVE_VALIDATION_PENDING");
   const review = charter ?? input.reviewAcceptance;
   const proof = review?.reviewProof;
-  const matchingProof = context.proofLevel && proof?.zeroWaiver === true &&
+  const conditional = charter?.action === "conditional-local" && charter.conditions?.open?.length > 0;
+  const matchingProof = context.proofLevel && proof?.zeroWaiver === !conditional &&
     reviewProofMatches(context, { ...proof, transport: "direct-cli", proofComplete: true }) &&
     typeof proof.statusSha256 === "string" && /^[a-f0-9]{64}$/.test(proof.statusSha256) &&
     proof.reference === review.reference && text(proof.session) &&
@@ -158,7 +168,7 @@ export function proposalFreeze({ input, context, policy, proposal, workspace, ch
   const matchingPolicy = policy.approachPolicy === "charter-v1" ? review?.policy === "charter-v1" :
     review?.policy === undefined || review.policy === "strict";
   if ((proposal.reviewRequested || policy.requireApproachReview) &&
-      (!matchingPolicy || review?.action !== "freeze-ready" || !same(review.inputs, context.inputs) || !text(review.reference) ||
+      (!matchingPolicy || (!conditional && review?.action !== "freeze-ready") || !same(review.inputs, context.inputs) || !text(review.reference) ||
         context.lowTouch && !same(review.planningModes, context.modes) ||
         context.proofLevel && !matchingProof)) {
     return stop("APPROACH_REVIEW_PENDING");
@@ -180,7 +190,8 @@ export function proposalFreeze({ input, context, policy, proposal, workspace, ch
   if (!context.changedPaths.length || !context.changedPaths.every((file) => Object.hasOwn(context.inputs, file))) {
     return stop("PLAN_ONLY_SCOPE_UNVERIFIED");
   }
-  return { ...stop(null), action: "freeze-ready", change: context.change, inputs: context.inputs,
+  return { ...stop(null), action: conditional ? "conditional-local" : "freeze-ready",
+    ...(conditional ? { conditions: charter.conditions } : {}), change: context.change, inputs: context.inputs,
     policyRevision: context.parent, ...(context.lowTouch ? { modes: context.modes } : {}), grantReference: grant.reference,
     validationReference: validation.reference, reviewReference: review?.reference ?? null,
     ...(matchingProof ? { reviewProof: proof } : {}) };
@@ -296,7 +307,8 @@ export function verifyBriefContinuation({ brief, briefSha256, freeze, freezeSha2
 }
 
 export function approvalSummary(input, { context, goal, policy }, identity, workspace, freeze) {
-  need(freeze.action === "freeze-ready" && freeze.change === context.change && freeze.policyRevision === context.parent &&
+  need((policy.conditions ? freeze.action === "conditional-local" && same(freeze.conditions, policy.conditions) :
+    freeze.action === "freeze-ready") && freeze.change === context.change && freeze.policyRevision === context.parent &&
     freeze.policy?.mode === policy.mode && freeze.workspace?.workspace === workspace.workspace &&
     freeze.workspace?.branch === workspace.branch && freeze.workspace?.head === (freeze.proposal?.revision?.plan ?? context.parent) &&
     freeze.proposal?.draftOnly === false && same(freeze.inputs, context.inputs) && (!context.lowTouch || same(freeze.modes, context.modes)) &&

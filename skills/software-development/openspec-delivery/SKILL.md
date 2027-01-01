@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.33.0
+version: 1.34.0
 overridable_categories: [planning-conventions, testing, comments, logging, verification-commands, domain-style]
 author: Raphael (forgegod), Hermes Agent
 license: MIT
@@ -236,6 +236,9 @@ or unperformed remote steps remain explicitly pending. Stop at the operator's
 authorized boundary.
 
 Parent-selected charter-v1 convergence uses the bounded operator procedure in `autonomous-implementation-review/references/worker-handoff.md`; strict review remains the fallback and readiness grants no freeze, approval, execution or remote writes.
+
+For stalled phases, inspect the [operator recovery procedure](references/operator-recovery.md).
+Keep assessment, cycle increases, Low dispositions and publication authority separate.
 
 ## Next-step hints
 

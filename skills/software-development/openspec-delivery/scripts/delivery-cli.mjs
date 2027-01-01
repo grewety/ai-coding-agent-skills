@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { recoveryBoundary } from "./recovery-custody.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ancestor, candidate, checkoutObservation, commit, draftPolicyContext, goalContractContentDigest, goalSnapshot, planning, planningWorktree, policyContext, prFixRange, committedPostimages, committedDocument } from "./change-guard.mjs";
@@ -252,10 +253,10 @@ async function deliveryEvaluation(input, options) {
     try { gateRun = input.gateRun ? retainedJson(input.gateRun) : null; }
     catch (error) { if (!delegated) throw error; }
     const grant = deliveryGrant(input, delegation, groups);
-    const decisionInput = { phase: input.deliveryPhase, policy, identity, contract: goal,
+    const decisionInput = { phase: input.deliveryPhase, policy, identity, contract: goal, planningInputs: context.inputs,
       approval: delegation?.verifiedApproval ?? input.approval, grant,
       restrictions: input.restrictions, observed: observations, taskGroups: groups, candidate: snapshot,
-      gateRun, handoff, delegated: delegation };
+      gateRun, handoff, delegated: delegation, operatorRecovery: input.operatorRecovery };
     decision = deliveryDecision(decisionInput);
     if (decision.action === "dispatch" && delegation?.roles.attemptPolicy === true) {
       decision = { ...decision, timeoutMs: delegation.timeoutMs };
@@ -370,6 +371,8 @@ function externalCommand(command, input) {
 
 export async function deliveryCommand(command, input, options) {
   foreignMode(input);
+  const recoveryResult = recoveryBoundary(command, input);
+  if (recoveryResult) return recoveryResult;
   if (externalSelection(input)) return externalCommand(command, input);
   if (command === "finish-readiness" && input.directEdit) return directEditReadiness(input.directEdit, verifyHandover);
   switch (command) {
@@ -534,6 +537,7 @@ export async function deliveryCommand(command, input, options) {
       const attempt = input.attempt ?? (e.delegation?.id ? { id: e.delegation.id.attempt } : null);
       let base = deliveryStatus({ ...e, change: identity.change, candidate: snapshot, finish, closure, context,
         handoff: e.handoff ?? e.delegation, attempt: { ...attempt, invalid: e.invalidHandover } });
+      if (e.policy.conditions) base.conditions = e.policy.conditions;
       let checkpoint;
       let shortCard;
       let detail = decision.detail;
@@ -559,7 +563,7 @@ export async function deliveryCommand(command, input, options) {
       }
       const status = decorateStatus(base, input, e, { checkpoint, shortCard, detail,
         evidence: e.authorityEvidence ?? shortCard?.file ?? input.checkpointFile?.file });
-      return command === "decision" ? { schemaVersion: 1, identity, ...decision, status } : status;
+      return command === "decision" ? { schemaVersion: 1, identity, ...decision, ...(e.policy.conditions && { conditions: e.policy.conditions }), status } : status;
     }
     default: throw new Error("Unknown delivery command");
   }

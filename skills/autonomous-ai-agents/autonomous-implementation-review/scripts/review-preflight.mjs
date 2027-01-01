@@ -237,14 +237,14 @@ export function plannedReviewCost({ spend, effective, reservations, settlements,
   need(positive(rounds) && rounds <= remainingRounds,
     `Review needs ${rounds} rounds with ${remainingRounds} rounds available`);
   const packets = reviewPacketCount(scope);
-  const usedPackets = reservations.reduce((count, entry) => count + reviewPacketCount(entry), 0);
+  const usedPackets = reservations.reduce((count, entry) => count + reviewPacketCount(entry), effective.assessmentCharges?.packets ?? 0);
   const limit = reviewPacketLimit(effective);
   const remainingPackets = limit === undefined ? null : limit - usedPackets;
   const minimumPackets = packets * rounds;
   need(remainingPackets === null || minimumPackets <= remainingPackets,
     `Review needs ${minimumPackets} packets across ${rounds} retained rounds, with ${remainingPackets} packets available`);
   const spent = reservations.reduce((total, entry) =>
-    total + ((entry.tokenInvocations ? settlements.get(entry.attempt)?.chargedTokens : undefined) ?? entry.upperTokens), 0);
+    total + ((entry.tokenInvocations ? settlements.get(entry.attempt)?.chargedTokens : undefined) ?? entry.upperTokens), effective.assessmentCharges?.changeTokens ?? 0);
   const remainingTokens = Math.min(budget.maxChangeTokens, spend.briefLedger?.maxChangeTokens ?? Infinity) - spent;
   const minimumTokens = scope.upperTokens * rounds;
   need(Number.isSafeInteger(spent) && Number.isSafeInteger(minimumTokens) && minimumTokens <= remainingTokens,

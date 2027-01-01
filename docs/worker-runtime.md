@@ -63,9 +63,9 @@ claim and does not deliver the implementation request.
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.33.0 and next 0.11.6 packages from the
-   `openspec-development` 1.33.0 bundle and the separately selected
-   orchestration 0.43.0 package from `autonomous-orchestration` 1.33.0.
+   complete delivery 1.34.0 and next 0.11.6 packages from the
+   `openspec-development` 1.34.0 bundle and the separately selected
+   orchestration 0.44.0 package from `autonomous-orchestration` 1.34.0.
    The delivery verifier recognizes the consolidated inventory and continues to
    verify historical packages against their original pins.
    Windows shell shim discovery uses trusted native Python and a Windows Job Object.
@@ -264,3 +264,8 @@ native phase receiver and Driver checkpoint.
 - The two independently installable delivery and orchestration packages ship matching portable planning inventory, low-touch policy, and harness result contracts. Delivery owns planning and protected finish admission. Orchestration owns contained review preflight, durable spend and private runtime diagnostics.
 - Orchestration derives token admission and packet feasibility from retained phase authority and the verified integrated parent. Preparation leaves ledger reservations to the admitted review launch.
 - Orchestration owns original process settlement, scoped timeout-progress evidence, packet scheduling and signed spend extensions within integrated ceilings. Delivery owns successor admission, chapter-level finish credit custody and PR-fix lineage through receipt replay, including the verified checkbox-child edge. Keep the two packages' runtime inventories synchronized for exact pin verification.
+
+The shared `operator-recovery.mjs` evaluates private evidence and phase counters.
+Delivery's `recovery-custody.mjs` checks integrated policy and publication holds.
+Keep the helper in both runtime inventories. A conditional approval binds direct
+local work only. See [operator recovery](openspec-operator-runbook.md#operator-recovery).

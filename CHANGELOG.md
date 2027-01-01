@@ -4,6 +4,8 @@
 
 ### Features
 
+- Diagnose exhausted delivery limits and retain signed recovery decisions and Low findings through local approval and publication checks in `openspec-delivery` 1.34.0 and `autonomous-implementation-review` 0.44.0. Both `openspec-development` and `autonomous-orchestration` move to 1.34.0 (#1302).
+
 - Apply candidate headroom policy in heartbeat, replay verified wave measurements, and filter active pitfalls without narrowing runbook audits in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.50.0 (`delivery-operations` 1.69.0) (#1296).
 
 - Detect stalled Herdr Core and Orca Supervisors, isolate concurrent slot holds and send local Decision Card alerts in `release-train-supervisor` 1.37.0 (`delivery-operations` 1.68.0). Upgrade ledger readers together and qualify host containment before enabling recovery (#1288).

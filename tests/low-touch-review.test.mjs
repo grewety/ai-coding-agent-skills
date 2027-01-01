@@ -778,7 +778,7 @@ test("verified policy defaults, phase ceilings and explicit override stay bounde
   assert.throws(() => optIn({ maxAutoRecoveries: 0 }), /ceiling/);
   assert.throws(() => reviewAuthority(policy, { phase: "execution", caps: { maxAutoRecoveries: 4 } }), /ceiling/);
   assert.equal(readLowTouchPolicy("```md\n<!-- openspec-low-touch: {} -->\n```"), null);
-  for (const file of ["planning-inventory.mjs", "low-touch-policy.mjs", "harness-result.mjs"]) {
+  for (const file of ["planning-inventory.mjs", "low-touch-policy.mjs", "harness-result.mjs", "operator-recovery.mjs"]) {
     const delivery = new URL(`../skills/software-development/openspec-delivery/scripts/${file}`, import.meta.url);
     const reviewer = new URL(`../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/${file}`, import.meta.url);
     assert.deepEqual(await readFile(delivery), await readFile(reviewer), file);
@@ -1369,4 +1369,18 @@ test("paid USD reservations serialize and detect loss of a complete pair", async
   await assert.rejects(failoverLedger(next, caps, latest));
   for (const file of files) await rm(path.join(folder, file));
   await assert.rejects(failoverLedger(spend, caps, head));
+});
+
+test("assessment charges reduce packet and token headroom without consuming ordinary rounds", () => {
+  const budget = { maxRounds: 4, maxChangeTokens: 100, maxPackets: 10 };
+  const effective = { budget, maxReviews: 3, assessmentCharges: { packets: 9, changeTokens: 55 } };
+  const spend = { scope: { phase: "execution", purpose: "candidate", upperTokens: 45, invocations: 1 } };
+  const sample = { spend, effective, reservations: [], settlements: new Map(), plannedRounds: 1, expect: {} };
+  const result = plannedReviewCost(sample);
+  assert.equal(result.remainingTokens, 45);
+  assert.equal(result.remainingPackets, 1);
+  assert.equal(result.remainingRounds, 3);
+  assert.throws(() => plannedReviewCost({ ...sample, plannedRounds: 2 }), /packets/);
+  assert.throws(() => plannedReviewCost({ ...sample, effective: { ...effective,
+    assessmentCharges: { packets: 1, changeTokens: 56 } } }), /tokens/);
 });

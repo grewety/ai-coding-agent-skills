@@ -26,6 +26,7 @@ const runtimeSources = [
   "review-candidate.mjs", "review-inputs.mjs",
   "review-runtime.mjs",
   "harness-result.mjs", "low-touch-policy.mjs", "planning-inventory.mjs", "review-preflight.mjs",
+  "operator-recovery.mjs",
   "review-spend.mjs", "review-schemas.mjs", "review-stream-audit.mjs",
   "review-direct-adapters.mjs", "review-direct-receipt.mjs", "review-direct-supervisor.mjs",
   "review-direct-supervisor.py", "review-direct-worktree.mjs",

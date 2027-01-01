@@ -1,3 +1,4 @@
+import { checkRecoveryLedger, checkCharterBinding, reviewRecovery } from "./operator-recovery.mjs";
 import { checkReviewGrants } from "./worker-runtime-policy.mjs";
 import { privatePath, renameRecordsFile } from "./agent-configuration.mjs";
 // Trusted host ledger. A successfully claimed entry is never released or reused.
@@ -239,7 +240,7 @@ async function withActiveMarker(root, excluded, markerPath, duplicate, claim, ru
   }
 }
 
-export async function claimReviewRun({ root, excluded, scope, policy, explicitGrant, retryGrant, extension, recovery, identityPin, correctionCleared = false, briefLedger, [ownedMarker]: markerHeld = false }) {
+export async function claimReviewRun({ root, excluded, scope, policy, explicitGrant, retryGrant, extension, recovery, operatorRecovery, recoveryInputs, identityPin, correctionCleared = false, briefLedger, [ownedMarker]: markerHeld = false }) {
   await checkLedgerPin(root, excluded, identityPin);
   const { change, budget, purpose, phase, target, attempt, invocations } = scope;
   const { mode } = policy;
@@ -321,7 +322,9 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
     }
     const reservedAt = new Date().toISOString();
     need(Boolean(policy.budget) === Boolean(budget), "Reservation accounting differs from authority");
-    const effective = extensionCaps(policy, extension, retained, identity, reservedAt);
+    checkRecoveryLedger(root, change, operatorRecovery);
+    const effective = reviewRecovery(operatorRecovery, scope,
+      extensionCaps(policy, extension, retained, identity, reservedAt), recoveryInputs, true);
     checkReservationCaps({ scope, policy, effective, records, settlements, recovery, briefLedger, explicitGrant, schemaVersion });
     const record = { schemaVersion, mode, ...scope, reservedAt,
       grantReference: explicitGrant?.reference ?? null, retryReference: retryGrant?.reference ?? null,
@@ -452,7 +455,7 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   need(paid || admission.failoverCommitment === undefined, "Unexpected failover commitment");
   fields(admission, ["schemaVersion", "configurationSha256", "ledger", "phase", ...(standalone ? [] : ["phaseGrant"])],
     "trusted review admission", ["mode", "caps", "explicitGrant", "retryGrant", "recovery", "nativeQualification", "nativeQualifications", "concurrencyQualification", "budget", "tokenQualification",
-      "fallbackQualification", "apiKeyQualification", "failoverCommitment"]);
+      "fallbackQualification", "apiKeyQualification", "failoverCommitment", "operatorRecovery"]);
   const { phase, ledger, phaseGrant: grant, explicitGrant, retryGrant, recovery,
     configurationSha256: hostPin } = admission;
   const { mode, worker: { identity: { plan, planDigest }, authority: workerAuthority } } = request;
@@ -480,6 +483,18 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   }
   const identityPin = budget ? await ledgerIdentity(ledger, excluded) : undefined;
   const scope = reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin);
+  const { operatorRecovery } = admission;
+  const recoveryInputs = request.worker.identity.inputs;
+  checkRecoveryLedger(ledger, scope.change, operatorRecovery);
+  if (operatorRecovery) {
+    need(!standalone && !extensionFiles && !recovery && budget &&
+      operatorRecovery.trust.policy.parent === request.policy.parent &&
+      operatorRecovery.trust.policy.ledgerIdentity === identityPin &&
+      (operatorRecovery.held.phase !== "review" || operatorRecovery.held.candidate === scope.target),
+    "Wrong recovery ledger, candidate, parent or competing authority");
+    reviewRecovery(operatorRecovery, scope, authority, recoveryInputs, true);
+  }
+  checkCharterBinding(operatorRecovery, request.snapshot.record, recoveryInputs);
   if (paid) {
     need(separate(ledger, paid.authentication.envFile), "Credential overlaps review ledger");
     const commitments = await retainedCommitments(ledger, scope.change, excluded);
@@ -523,7 +538,7 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
     }
   }
   need(withinPacketAllowance(packetPolicy, packetCount), "Review packet cap exceeded");
-  return { root: ledger, excluded, scope, policy: authority, explicitGrant, retryGrant, recovery,
+  return { root: ledger, excluded, scope, ...(operatorRecovery && { operatorRecovery, recoveryInputs }), policy: authority, explicitGrant, retryGrant, recovery,
     ...(paid && { paid, prior: admission.failoverCommitment ?? null }),
     ...((config.secondOpinionReviewer || paid || admission.fallbackQualification) && { pairedReservation: { scopeSha256: scope.scopeSha256,
       qualifications: qualificationDigests(admission), ...(identityPin && { identityPin, budget }) } }),
@@ -611,6 +626,7 @@ export async function writeReviewAdmission({ template, costControl, ...context }
       const retained = await retainedExtensions(directory, names, reservations, spend.scope.change, identity);
       effective = extensionCaps(spend.policy, spend.extension, retained, identity, new Date().toISOString());
     }
+    effective = reviewRecovery(spend.operatorRecovery, spend.scope, effective, spend.recoveryInputs, true);
     control = plannedReviewCost({ spend, effective, reservations, settlements, plannedRounds, expect });
   }
   const temporary = path.join(parent, `.admission-${randomUUID()}.tmp`);

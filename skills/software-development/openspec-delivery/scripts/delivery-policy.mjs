@@ -1,3 +1,4 @@
+import { recoveryGate, inspectRecovery } from "./operator-recovery.mjs";
 export { validateSkillSpecialization } from "./skill-specialization.mjs";
 import { validatePlanningInputs } from "./planning-inventory.mjs";
 import path from "node:path";
@@ -124,7 +125,7 @@ export function verifyContractGrant(request) {
   return true;
 }
 
-export function resolveDeliveryPolicy({ phase, context, selection, contractPaths, declaredContractPaths, legacy, recovery, orchestrationAvailable, reviewAcceptance, deliveryBoundary }) {
+export function resolveDeliveryPolicy({ phase, context, selection, contractPaths, declaredContractPaths, legacy, recovery, orchestrationAvailable, reviewAcceptance, operatorRecovery, deliveryBoundary }) {
   requireThat(["draft", "freeze", "execute"].includes(phase), "Unknown delivery policy phase");
   requireThat(context && sha(context.parent) && sha(context.target), "Missing integrated parent identity");
   validatePlanningInputs(context.change, context.inputs, context.inventory, Boolean(context.lowTouch));
@@ -160,11 +161,35 @@ export function resolveDeliveryPolicy({ phase, context, selection, contractPaths
   requireThat(selection.approachConvergence === undefined || typeof selection.approachConvergence === "boolean", "Invalid convergence selection");
   requireThat(selection.approachConvergence !== true || selection.preExecutionReview === true, "Convergence requires approach review");
   if (selection.preExecutionReview || selection.continuousGoal) requireThat(orchestrationAvailable === true, "Selected policy requires the orchestration package");
-  if (selection.preExecutionReview && phase !== "draft") requireThat(reviewAcceptance?.action === "freeze-ready" && text(reviewAcceptance.reference) &&
+  if (operatorRecovery) requireThat(operatorRecovery.trust.policy.parent === context.parent &&
+    operatorRecovery.held.change === context.change && !legacy && !recovery,
+  "Different recovery policy parent or subject");
+  requireThat(!reviewAcceptance?.conditions || reviewAcceptance.action === "conditional-local",
+    "Conditional review cannot be claimed as clean");
+  const manual = operatorRecovery?.held.phase === "planning";
+  if (manual && phase !== "draft") {
+    const state = inspectRecovery(operatorRecovery);
+    requireThat(!operatorRecovery.offline && !state.pending && same(state.inputs, context.inputs) &&
+      (!state.obligations.length || reviewAcceptance?.action === "conditional-local") &&
+      (!state.closure || state.closure.receipt === reviewAcceptance?.reviewProof?.statusSha256),
+    "Successor or conditional proof differs from retained history");
+  }
+  let conditions;
+  if (phase !== "draft" && reviewAcceptance?.action === "conditional-local") {
+    requireThat(operatorRecovery && !operatorRecovery.offline && !legacy && !recovery &&
+      selection.approachConvergence && operatorRecovery.held.change === context.change &&
+      operatorRecovery.trust.policy.parent === context.parent &&
+      operatorRecovery.held.proof.receipt === reviewAcceptance.reviewProof?.statusSha256,
+    "Missing exact conditional review evidence");
+    conditions = recoveryGate(operatorRecovery, "freeze", context.inputs);
+    requireThat(conditions.open.length && same(conditions, reviewAcceptance.conditions) &&
+      reviewAcceptance.reviewProof.zeroWaiver === false, "Conditional review identity changed");
+  }
+  if (selection.preExecutionReview && phase !== "draft") requireThat((conditions || reviewAcceptance?.action === "freeze-ready") && text(reviewAcceptance.reference) &&
     sameInputs(reviewAcceptance.inputs, context.inputs) &&
     (!context.lowTouch || sameInputs(reviewAcceptance.planningModes, context.modes)) &&
     (!context.proofLevel || reviewProofMatches(context, { ...reviewAcceptance.reviewProof,
-      transport: "direct-cli", proofComplete: true }) && reviewAcceptance.reviewProof.zeroWaiver === true &&
+      transport: "direct-cli", proofComplete: true }) && (conditions || reviewAcceptance.reviewProof.zeroWaiver === true) &&
       digest(reviewAcceptance.reviewProof.statusSha256) && sameInputs(reviewAcceptance.reviewProof.reviewedPlan?.inputs, context.inputs)) &&
     (selection.approachConvergence === true ? reviewAcceptance.policy === "charter-v1" : reviewAcceptance.policy === undefined || reviewAcceptance.policy === "strict"), "Missing matching complete approach-review acceptance");
   requireThat(selection.goalFirst === undefined || typeof selection.goalFirst === "boolean", "Invalid Goal-First selection");
@@ -177,8 +202,9 @@ export function resolveDeliveryPolicy({ phase, context, selection, contractPaths
     selection.goalFirst === true && eligible ? "goal-first" : "task-guided";
   return { mode, continuation: selection.continuousGoal ? "continuous-goal" : "single-group", requireApproachReview: selection.preExecutionReview,
     approachPolicy: selection.approachConvergence === true ? "charter-v1" : "strict",
-    proposeToFreeze: !exempt && recovery === undefined && context.proposeToFreeze === true && !context.proposeToFinishReady,
-    ...(context.proposeToFinishReady && !exempt && recovery === undefined ? { proposeToFinishReady: true } : {}),
+    proposeToFreeze: !exempt && recovery === undefined && context.proposeToFreeze === true && (!context.proposeToFinishReady || manual),
+    ...(conditions ? { conditions } : {}),
+    ...(context.proposeToFinishReady && !manual && !exempt && recovery === undefined ? { proposeToFinishReady: true } : {}),
     integrityGuards: !exempt, policyRevision, ...(!exempt && recovery === undefined && context.lowTouch ? { lowTouch: context.lowTouch } : {}),
     ...(context.directReviewer ? { directReviewer: true } : {}),
     ...(context.proofLevel ? { proofLevel: context.proofLevel } : {}), planApproved: false, executionAuthorized: false };

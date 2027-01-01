@@ -1,0 +1,506 @@
+import { reviewLedgerIdentity } from "./low-touch-policy.mjs";
+import { inspectPinnedFile, privatePath, recordsPath } from "./agent-configuration.mjs";
+import { createHash, createPublicKey, verify } from "node:crypto";
+import { lstatSync, mkdirSync, realpathSync, readdirSync, rmdirSync } from "node:fs";
+import path from "node:path";
+
+function requireEvidence(ok, message) {
+  if (!ok) throw new Error(message);
+}
+
+const count = n => Number.isSafeInteger(n) && n >= 0;
+const text = s => typeof s === "string" && s.trim().length > 0;
+const phases = ["planning", "implementation", "review"];
+const cycles = ["corrections", "rounds", "reviews", "cumulative"];
+const resources = ["minutes", "packets", "invocationTokens", "runTokens", "changeTokens", "usdMicros"];
+const sum = (a, b) => {
+  requireEvidence(count(a) && count(b) && count(a + b), "Unknown or overflowing recovery balance");
+  return a + b;
+};
+
+export function recoveryCard(held, additions = {}, now = Date.now()) {
+  const { phase, change, stop, limits, usage, blockers, projection, deadline } = held;
+  requireEvidence(phases.includes(phase) && text(change) && text(stop) && count(deadline) && count(now) &&
+    Array.isArray(blockers) && blockers.every(text), "Incomplete recovery diagnosis");
+  for (const [key, value] of Object.entries(additions)) {
+    requireEvidence(cycles.includes(key) && count(limits[key]) && count(value) && value > 0, "Invalid phase increment");
+  }
+  const counters = {};
+  const binding = [], stillBinding = [], other = [...blockers];
+  if (now >= deadline || projection.minutes > (deadline - now) / 60000) other.push("deadline");
+  for (const key of [...cycles, ...resources]) {
+    if (key === "cumulative" && limits[key] === undefined) continue;
+    const limit = limits[key], used = usage[key], reserved = Object.hasOwn(held.held, key) ? held.held[key] : 0;
+    const consumed = sum(used, reserved);
+    const additional = additions[key] ?? 0;
+    const proposed = sum(limit, additional);
+    const required = cycles.includes(key) ? 1 : projection[key];
+    const projected = sum(consumed, required);
+    counters[key] = { limit, used, held: reserved, remaining: Math.max(0, limit - consumed),
+      required, additional, proposed };
+    if (projected > limit) binding.push(key);
+    if (projected > proposed) {
+      stillBinding.push(key);
+      if (!cycles.includes(key)) other.push(key);
+    }
+  }
+  if (held.pending) other.push("assessment settlement pending");
+  const next = other.length ? "resolve blockers" : stillBinding.length ? "request missing allowances" :
+    "verify assessment and operator decision";
+  const report = [change + " / " + phase + " / " + stop, "Deadline " + deadline,
+    ...Object.entries(counters).map(([key, c]) =>
+      `${key} used ${c.used}, held ${c.held}, remaining ${c.remaining}, need ${c.required}, ${c.limit} + ${c.additional} = ${c.proposed}`),
+    "Binding " + binding.join(", "), "Other blockers " + other.join(", "), next].join("\n");
+  return { schemaVersion: 1, authorized: false, change, phase, stop, deadline, counters, binding,
+    stillBinding, blockers: other, next, report };
+}
+
+
+const canonical = value => JSON.stringify(value, (_, item) =>
+  item && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item) + "\n";
+const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+export const recoveryDigest = value => hash(canonical(value));
+const digest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const revision = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+const same = (left, right) => canonical(left) === canonical(right);
+const unique = items => Array.isArray(items) && items.every(text) && new Set(items).size === items.length;
+
+function checkPath(file, directory = false) {
+  const stat = lstatSync(file);
+  requireEvidence(realpathSync.native(file) === file && privatePath(file, stat) &&
+    (directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1 && stat.size <= 64 * 1024),
+  "Unverified private recovery custody");
+  return stat;
+}
+
+function readRecord(file, pin) {
+  checkPath(file);
+  const expected = pin === undefined ? inspectPinnedFile({ path: file }, { discover: true }) :
+    { path: file, sha256: pin };
+  const bytes = inspectPinnedFile(expected, { read: true });
+  const record = JSON.parse(bytes.toString("utf8"));
+  requireEvidence(bytes.equals(Buffer.from(canonical(record))) && (pin === undefined || hash(bytes) === pin),
+    "Noncanonical or stale recovery evidence");
+  return record;
+}
+
+function pinned(ref) {
+  requireEvidence(digest(ref?.sha256), "Missing independent recovery pin");
+  return readRecord(ref.file, ref.sha256);
+}
+
+function authenticate(envelope, key, time) {
+  const { grant, signature } = envelope;
+  requireEvidence(text(signature) && verify(null, Buffer.from(canonical(grant)), key, Buffer.from(signature, "base64")),
+    "Invalid operator signature");
+  requireEvidence(count(grant.issued) && count(grant.expires) && grant.issued <= time && time < grant.expires,
+    "Expired or stale operator evidence");
+  return grant;
+}
+
+function revocations(envelope, key, time, previous) {
+  const snapshot = authenticate(envelope, key, time);
+  requireEvidence(snapshot.kind === "revocations" && unique(snapshot.revoked) && count(snapshot.sequence) &&
+    (!previous || snapshot.sequence > previous.sequence || same(snapshot, previous)) &&
+    (!previous || previous.revoked.every(id => snapshot.revoked.includes(id))), "Revocation rollback");
+  return snapshot;
+}
+
+function initial(held, policy) {
+  recoveryCard(held, {}, 0);
+  requireEvidence(revision(policy.revision) && revision(policy.parent) && revision(policy.integration) &&
+    text(policy.sourceChange) && policy.sourceChange !== held.change && policy.ancestryVerified === true &&
+    digest(policy.independentAcceptance) && digest(policy.originalReplay) && digest(policy.mapping) &&
+    Object.keys(held.inputs).length && Object.values(held.inputs).every(digest) &&
+    digest(held.history) && digest(held.rules) && text(held.authorFamily) && unique(held.priorSessions) &&
+    digest(held.proof.receipt) && held.proof.complete === true &&
+    ["receipt-only", "whole-file-read", "legacy"].includes(held.proof.selected) &&
+    Array.isArray(held.findings) && unique(held.findings.map(item => item.id)),
+  "Independent integration, original replay or held proof missing");
+  return { head: null, assessments: 0, reports: [], pending: null, assessment: null, ids: [], grants: [],
+    usage: structuredClone(held.usage), held: structuredClone(held.held), obligations: [],
+    sessions: [...held.priorSessions], inputs: held.inputs, updated: 0 };
+}
+
+function effective(held, state, time, snapshot) {
+  const limits = { ...held.limits };
+  const active = state.grants.filter(g => g.expires > time && time < held.deadline && !snapshot.revoked.includes(g.id) &&
+    !snapshot.revoked.includes(g.assessor));
+  for (const grant of active) {
+    for (const [name, n] of Object.entries(grant.additions ?? {})) limits[name] = sum(limits[name], n);
+  }
+  return { ...held, inputs: state.inputs, limits, usage: state.usage, held: state.held, active };
+}
+
+function settle(state, held, entry) {
+  requireEvidence(entry.verified === true && state.pending && entry.reservation === state.pending,
+    "Missing exact assessment reservation");
+  const { assessment, actual } = entry;
+  for (const name of resources) {
+    const reserved = held.projection[name];
+    requireEvidence(count(actual[name]) && actual[name] <= reserved, "Unverified assessment settlement");
+    state.held[name] -= reserved;
+    if (name !== "invocationTokens") state.usage[name] = sum(state.usage[name], actual[name]);
+  }
+  requireEvidence(assessment && digest(assessment.evidence) && !state.reports.includes(assessment.evidence) &&
+    actual.changeTokens >= actual.runTokens, "Missing or reused assessment evidence");
+  state.reports.push(assessment.evidence);
+  state.pending = null;
+  state.assessment = recoveryDigest(assessment);
+  state.report = assessment;
+}
+
+// Assessment charges are separate from the ordinary reservation ledger.
+// Replace only its original component and preserve every additional charge.
+export function reconcileRecoverySpend(held, state, spend) {
+  const usage = { ...state.usage };
+  const reserved = { ...state.held };
+  requireEvidence(digest(spend.fingerprint), "Missing ledger fingerprint");
+  for (const [key, actual] of Object.entries(spend.usage)) {
+    const original = sum(held.usage[key], held.held[key] ?? 0);
+    requireEvidence(sum(actual.settled, actual.held) >= original || actual.settled >= held.usage[key] &&
+      !["reviews", "rounds", "packets"].includes(key), "Review balances rolled back");
+    usage[key] = sum(actual.settled, state.usage[key] - held.usage[key]);
+    reserved[key] = sum(actual.held, (state.held[key] ?? 0) - (held.held[key] ?? 0));
+  }
+  return { ...state, usage, held: reserved };
+}
+
+function transition(state, held, policy, key, event) {
+  const { time, envelope } = event;
+  requireEvidence(count(time) && time >= state.updated && event.previous === state.head,
+    "Stale recovery history");
+  const snapshot = revocations(event.revocations, key, time, state.snapshot);
+  const current = effective(held, state, time, snapshot);
+  if (["repair", "close"].includes(envelope.kind)) {
+    requireEvidence(envelope.previous === state.head && !state.pending && time < held.deadline,
+      "Stale remediation history");
+    if (envelope.kind === "repair") repair(state, current, envelope);
+    else closeFinding(state, current, envelope);
+  } else if (envelope.kind === "settle") {
+    requireEvidence(envelope.previous === state.head, "Settlement history differs");
+    settle(state, held, envelope);
+  } else {
+    const grant = authenticate(envelope, key, time);
+    requireEvidence(grant.schemaVersion === 1 && text(grant.id) && !state.ids.includes(grant.id) &&
+      !snapshot.revoked.includes(grant.id) && grant.previous === state.head &&
+      grant.phase === held.phase && grant.change === held.change && grant.policy === recoveryDigest(policy) &&
+      grant.snapshot === recoveryDigest(held) && !state.pending && time < held.deadline,
+    "Revoked, competing, replayed or stale recovery authority");
+    if (grant.spend) state.spend = grant.spend;
+    const balances = grant.spend ? reconcileRecoverySpend(held, current, grant.spend) : current;
+    const card = recoveryCard(balances, {}, time);
+    requireEvidence(!card.blockers.length, "Unresolved non-cycle blockers");
+    if (grant.kind === "assess") {
+      const route = grant.route;
+      requireEvidence(route.qualified === true && route.readOnly === true && text(route.family) &&
+        route.family !== held.authorFamily && text(route.session) && !state.sessions.includes(route.session) &&
+        text(route.disclosure) && text(route.route) && digest(route.runtime) && !grant.additions && !grant.disposition,
+      "Missing independent qualified route or disclosure");
+      state.sessions.push(route.session);
+      state.pending = grant.id;
+      state.assessments++;
+      state.assessment = null;
+      state.assessor = grant;
+      for (const name of resources) state.held[name] = sum(state.held[name] ?? 0, held.projection[name]);
+    } else {
+      authorize(state, current, grant, time, snapshot);
+    }
+    state.ids.push(grant.id);
+  }
+  state.snapshot = snapshot;
+  state.updated = time;
+  state.head = recoveryDigest(event);
+  if (envelope.kind === "repair") {
+    state.repairHead = state.head;
+    state.amendment = envelope;
+  }
+}
+
+function inspectJournal(request, envelope, createRecord) {
+  const { trust, held, previous } = request;
+  const { ledger, policy } = trust;
+  const keyFile = pinned(trust.key);
+  const key = createPublicKey({ key: Buffer.from(keyFile.publicKey, "base64"), type: "spki", format: "der" });
+  requireEvidence(key.asymmetricKeyType === "ed25519" && Object.keys(keyFile).length === 1 &&
+    key.export({ type: "spki", format: "der" }).toString("base64") === keyFile.publicKey, "Expected operator Ed25519 key");
+  const state = initial(held, policy);
+  const identity = reviewLedgerIdentity(ledger, lstatSync(ledger, { bigint: true }));
+  requireEvidence(held.custody === identity, "Recovery custody changed");
+  const files = readdirSync(ledger).filter(name => name !== "lock").sort();
+  const filename = index => String(index).padStart(10, "0") + ".json";
+  for (const [index, name] of files.entries()) {
+    requireEvidence(name === filename(index), "Unexpected recovery ledger entry");
+    const event = readRecord(path.join(ledger, name));
+    transition(state, held, policy, key, event);
+  }
+  requireEvidence(state.head === previous, "Recovery history differs from retained predecessor");
+  const now = request.offline ? request.observedAt : Date.now();
+  requireEvidence(count(now) && now >= state.updated, "Invalid recovery observation time");
+  const source = pinned(trust.revocations);
+  const snapshot = revocations(source, key, now, state.snapshot);
+  if (envelope) {
+    const event = { previous, time: now, envelope, revocations: source };
+    transition(state, held, policy, key, event);
+    requireEvidence(pinned(trust.key).publicKey === keyFile.publicKey && same(source, pinned(trust.revocations)),
+      "Operator sources changed during claim");
+    const bytes = canonical(event);
+    requireEvidence(Buffer.byteLength(bytes) <= 64 * 1024, "Recovery event exceeds record limit");
+    createRecord(ledger, filename(files.length), bytes);
+  }
+  requireEvidence(identity === reviewLedgerIdentity(ledger, lstatSync(ledger, { bigint: true })),
+    "Recovery custody changed");
+  const { limits, active } = effective(held, state, now, snapshot);
+  return { ...state, limits, active, authorized: false };
+}
+
+function custody(request) {
+  const { ledger } = request.trust;
+  requireEvidence(path.basename(ledger) === request.held.change, "Wrong recovery ledger");
+  recordsPath(ledger);
+  checkPath(ledger, true);
+  return path.join(ledger, "lock");
+}
+
+export function inspectRecovery(request) {
+  const lock = custody(request);
+  const check = () => requireEvidence(!readdirSync(path.dirname(lock)).includes("lock"), "Recovery ledger busy");
+  check();
+  const state = inspectJournal(request);
+  check();
+  requireEvidence(same(state, inspectJournal(request)), "Concurrent recovery transition");
+  check();
+  return state;
+}
+
+// Keep the anchor beside the normal change anchor, outside its strictly
+// enumerated reservation directory. Both writers take the same change lock.
+export const recoveryAnchor = (root, change) => path.join(root, ".recovery-" + recoveryDigest(change) + ".json");
+
+function ledgerBinding(root, change, request) {
+  const { policy } = request.trust;
+  const directory = path.join(root, change);
+  const identity = file => reviewLedgerIdentity(file, lstatSync(file, { bigint: true }));
+  recordsPath(root);
+  checkPath(root, true);
+  checkPath(directory, true);
+  requireEvidence(root === policy.ledgerRoot && change === request.held.change &&
+    identity(root) === policy.ledgerIdentity && identity(directory) === policy.changeIdentity,
+  "Different recovery review ledger");
+  return { change, snapshot: recoveryDigest(request.held), policy: recoveryDigest(policy),
+    custody: request.held.custody, key: request.trust.key.sha256 };
+}
+
+export function checkRecoveryLedger(root, change, request) {
+  const anchor = recoveryAnchor(root, change);
+  if (!lstatSync(anchor, { throwIfNoEntry: false }) && !request) return;
+  requireEvidence(request && !request.offline && same(readRecord(anchor), ledgerBinding(root, change, request)),
+    "Missing or competing recovery history");
+  const state = inspectRecovery(request);
+  requireEvidence(!state.pending && state.head, "Assessment pending or uncommitted");
+}
+
+export function appendRecovery(request, envelope, createRecord, verifySpend) {
+  requireEvidence(!request.offline && envelope, "Offline replay grants no authority");
+  const lock = custody(request);
+  const { ledgerRoot: root } = request.trust.policy;
+  const { change } = request.held;
+  const claim = () => {
+    mkdirSync(lock, { mode: 0o700 });
+    try { return inspectJournal(request, envelope, createRecord); }
+    finally { rmdirSync(lock); }
+  };
+  if (!root) return claim();
+  const binding = ledgerBinding(root, change, request);
+  const spendLock = path.join(root, change, "lock");
+  mkdirSync(spendLock, { mode: 0o700 });
+  try {
+    if (verifySpend && envelope.grant) {
+      requireEvidence(same(envelope.grant.spend, verifySpend()), "Stale signed review balances");
+    }
+    const anchor = recoveryAnchor(root, change);
+    if (request.previous === null) {
+      // Publish only after validating the signed initial claim. An interrupted
+      // pair remains a hold, never an invitation to start another ledger.
+      const write = createRecord;
+      createRecord = (...args) => {
+        write(root, path.basename(anchor), canonical(binding));
+        write(...args);
+      };
+    } else requireEvidence(same(readRecord(anchor), binding), "Review recovery anchor differs");
+    return claim();
+  } finally { rmdirSync(spendLock); }
+}
+
+function authorize(state, current, grant, time, snapshot) {
+  const { assessment, report, assessor } = state;
+  requireEvidence(assessment && grant.assessment === assessment && assessor.expires > time &&
+    !snapshot.revoked.includes(assessor.id) && report.sound === true && report.feasible === true &&
+    report.agreement === true && report.coverage === true && digest(report.evidence) && text(report.rationale) &&
+    unique(grant.actions) && grant.actions.length, "Missing current independent assessment");
+  requireEvidence(!state.grants.some(item => item.kind === grant.kind &&
+    item.assessor === assessor.id && (grant.kind === "cycles" ||
+    item.disposition.finding.id === grant.disposition?.finding?.id)), "Require fresh assessment and decision");
+  if (grant.kind === "cycles") {
+    requireEvidence(!grant.disposition && Object.keys(grant.additions).length > 0 &&
+      grant.actions.every(action => ["correct", "review"].includes(action)) &&
+      (!(grant.additions.corrections || grant.additions.cumulative) || grant.actions.includes("correct")) &&
+      (!(grant.additions.rounds || grant.additions.reviews) || grant.actions.includes("review")),
+    "Invalid cycle authority");
+    recoveryCard(current, grant.additions, time);
+  } else {
+    requireEvidence(grant.kind === "disposition" && !grant.additions &&
+      grant.actions.every(action => ["freeze", "dispatch"].includes(action)), "Unknown recovery authority");
+    const { finding, owner, remedy, gate, evidence } = grant.disposition;
+    requireEvidence(!state.obligations.some(item => item.finding.id === finding.id) &&
+      current.findings.some(item => same(item, finding)) && finding.severity === "Low" &&
+      finding.scope === "in-scope" && finding.security === false && finding.ambiguous === false &&
+      [finding.path, finding.impact, finding.evidence, owner, remedy, gate, evidence].every(text) &&
+      count(finding.line) && finding.line > 0 && unique(report.safe) && report.safe.includes(finding.id) &&
+      current.proof.verdict === "Verdict: Findings", "Unsafe or ungrounded Low disposition");
+    state.obligations.push({ ...grant.disposition, grant: grant.id });
+  }
+  state.grants.push({ ...grant, assessor: assessor.id });
+}
+
+function repair(state, current, entry) {
+  requireEvidence(!state.pending && entry.verified === true && text(entry.id) &&
+    !state.ids.includes(entry.id) && same(entry.before, state.inputs) && !same(entry.inputs, entry.before) &&
+    same(Object.keys(entry.inputs).sort(), Object.keys(entry.before).sort()) &&
+    Object.values(entry.inputs).every(digest) && entry.strictExitCode === 0 && entry.metadataExitCode === 0 &&
+    [entry.amendment, entry.priorPlan, entry.implementation].every(digest) &&
+    current.active.some(grant => grant.actions.includes("correct")) &&
+    state.usage.corrections < current.limits.corrections &&
+    (current.limits.cumulative === undefined || state.usage.cumulative < current.limits.cumulative), "Unverified or exhausted successor correction");
+  state.ids.push(entry.id);
+  state.usage.corrections++;
+  if (current.limits.cumulative !== undefined) state.usage.cumulative++;
+  state.inputs = entry.inputs;
+  state.repair = state.obligations.length ? entry.id : null;
+  state.closure = null;
+  state.assessment = null;
+}
+
+function closeFinding(state, current, entry) {
+  const item = state.obligations.find(obligation => obligation.finding.id === entry.id);
+  requireEvidence(item && state.repair && same(entry.inputs, state.inputs) && entry.verified === true &&
+    entry.independent === true && text(entry.session) && !state.sessions.includes(entry.session) &&
+    entry.gate === item.gate && digest(entry.gateEvidence) && entry.proof.complete === true &&
+    entry.proof.selected === current.proof.selected && digest(entry.proof.receipt) &&
+    entry.proof.receipt !== current.proof.receipt && entry.proof.verdict === "Verdict: No findings",
+  "Missing independent exact closure proof");
+  state.sessions.push(entry.session);
+  state.obligations = state.obligations.filter(other => other !== item);
+  if (!state.obligations.length) {
+    state.closure = entry.proof;
+    state.repair = null;
+  }
+}
+
+// A passing check removes only the recovery hold. Existing approval, writer,
+// disclosure, gate and finish checks remain mandatory at their own boundaries.
+export function recoveryGate(request, action, inputs, binding = {}) {
+  const state = inspectRecovery(request);
+  const { held } = request;
+  requireEvidence(!request.offline && !state.pending, "Historical or pending evidence cannot authorize work");
+  requireEvidence(same(state.inputs, inputs), "Recovery inputs changed");
+  const open = state.obligations.map(item => item.finding.id);
+  if (action === "publish") requireEvidence(!open.length && !state.repair, "Unresolved recovery publication hold");
+  const conditions = recoveryDigest({ inputs, obligations: state.obligations, closure: state.closure ?? null,
+    policy: request.trust.policy, history: held.history });
+  if (action === "freeze" || action === "dispatch") {
+    requireEvidence(!state.pending && !state.repair && !held.blockers.length &&
+      (state.closure || held.findings.every(finding => open.includes(finding.id))) &&
+      state.obligations.every(item => state.active.some(g => g.id === item.grant && g.actions.includes(action))),
+    "Missing current finding disposition");
+    if (action === "dispatch") requireEvidence(binding.approval === conditions && binding.grant === conditions,
+      "Require exact conditional approval and bounded local grant");
+  } else requireEvidence(action === "publish", "Unsupported recovery action");
+  return { digest: conditions, open, clean: !open.length && Boolean(state.closure), authorized: false };
+}
+
+export function conditionalReview(request, review) {
+  const conditions = recoveryGate(request, "freeze", review.inputs);
+  const proof = review.reviewProof;
+  const open = review.record.ledger.filter(item => item.scope === "in-scope" && item.status === "open");
+  const expected = request.held.proof;
+  requireEvidence(review.action === "freeze-ready" && review.policy === "charter-v1" &&
+    text(review.reference) && conditions.open.length > 0 && open.length === conditions.open.length &&
+    open.every(item => conditions.open.includes(item.id) && item.severity === "Low" &&
+      request.held.findings.some(f => f.id === item.id && f.line === item.line &&
+        f.path === item.path && f.impact === item.impact)) &&
+    proof.zeroWaiver === false && proof.statusSha256 === expected.receipt &&
+    (proof.proofLevel ?? "legacy") === expected.selected && same(proof.reviewedPlan.inputs, review.inputs),
+  "Conditional proof differs from complete charter or selected receipt");
+  return { ...review, action: "conditional-local", conditions };
+}
+
+function allowance(request, change, phase, inputs, action) {
+  requireEvidence(!request.offline && change === request.held.change && phase === request.held.phase,
+    "Recovery phase or change mismatch");
+  const state = inspectRecovery(request);
+  requireEvidence(!state.pending && same(inputs, state.inputs) &&
+    state.active.some(item => item.kind === "cycles" && item.actions.includes(action)) &&
+    !recoveryCard({ ...request.held, ...state }).blockers.length, "Missing current phase allowance");
+  return state;
+}
+
+export function correctionAllowance(request, change, phase, inputs, base, used) {
+  if (!request) return base;
+  const state = allowance(request, change, phase, inputs, "correct");
+  requireEvidence(request.held.limits.corrections === base && used >= request.held.usage.corrections &&
+    used >= state.usage.corrections &&
+    (phase !== "planning" || used < state.limits.corrections), "Correction history or original ceiling differs");
+  return state.limits.corrections;
+}
+
+export function reviewRecovery(request, scope, effective, inputs, anchored = false) {
+  if (!request) return effective;
+  const phase = scope.phase === "planning" ? "planning" : scope.phase === "execution" ? "review" : null;
+  const held = request.held;
+  const samePhase = phase === held.phase;
+  const state = inspectRecovery(request);
+  requireEvidence(!request.offline && !state.pending && scope.change === held.change &&
+    same(inputs, state.inputs) && (samePhase || anchored), "Review phase, inputs or history differ");
+  const assessmentCharges = Object.fromEntries(resources.map(key => [key, state.usage[key] - held.usage[key]]));
+  if (!samePhase || !state.active.some(grant => grant.kind === "cycles" && grant.actions.includes("review"))) {
+    return { ...effective, assessmentCharges };
+  }
+  const card = recoveryCard({ ...held, ...state });
+  requireEvidence(!card.blockers.length && !card.stillBinding.some(key => ["reviews", "rounds"].includes(key)) &&
+    effective.maxReviews === held.limits.reviews && effective.budget?.maxRounds === held.limits.rounds,
+  "Exhausted or competing review ceilings");
+  return { ...effective, maxReviews: state.limits.reviews, assessmentCharges,
+    budget: { ...effective.budget, maxRounds: state.limits.rounds } };
+}
+
+// A packet carries only the binding. Admission and freeze must independently
+// reconstruct it from private custody. No trust files enter a reviewer export.
+export function charterBinding(request, record, inputs) {
+  const state = allowance(request, record.change, "planning", inputs, "correct");
+  requireEvidence(record.budget === request.held.limits.corrections &&
+    state.usage.corrections === record.cumulativeCycles + (same(record.entries.at(-1)?.inputs, inputs) ? 0 : 1) &&
+    state.usage.corrections <= state.limits.corrections, "Charter correction lineage differs");
+  return { head: state.repairHead ?? state.head, inputs: recoveryDigest(inputs), limit: state.limits.corrections };
+}
+
+export function checkCharterBinding(request, record, inputs) {
+  if (record?.recoveryBinding !== undefined) {
+    requireEvidence(request && same(record.recoveryBinding, charterBinding(request, record, inputs)),
+      "Unverified charter increment");
+  }
+}
+
+export function sharedCorrectionLimit(request, change, phase, inputs, used) {
+  const ordinary = 8;
+  if (!request) return ordinary;
+  const state = allowance(request, change, phase, inputs, "correct");
+  const card = recoveryCard({ ...request.held, ...state });
+  requireEvidence(state.usage.corrections < state.limits.corrections &&
+    (phase !== "planning" || !card.stillBinding.some(key => ["reviews", "rounds"].includes(key))) &&
+    count(used) && (request.held.limits.cumulative === undefined ? used === state.usage.corrections :
+    request.held.limits.cumulative === ordinary && state.usage.cumulative === used),
+  "Cumulative correction authority differs");
+  return state.limits.cumulative ?? ordinary;
+}

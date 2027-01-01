@@ -1,4 +1,5 @@
 // Local operator observations. Authentication stays with the hosting orchestrator.
+import { appendRecovery, inspectRecovery } from "./operator-recovery.mjs";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fsyncSync, linkSync, lstatSync, openSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -79,6 +80,10 @@ function createRecord(dir, name, content) {
       try { fsyncSync(parent); } finally { closeSync(parent); }
     }
   } finally { unlinkSync(pending); }
+}
+
+export function applyRecovery(request, envelope, verifySpend) {
+  return appendRecovery(request, envelope, createRecord, verifySpend);
 }
 
 export function sealBrief({ records, repo, workspace, change, policyRevision, proposal, brief }) {
@@ -288,7 +293,21 @@ function authority(card, turnId, action) {
   return { approval, grant };
 }
 
-export function recordCard(control, identity, summary, head, predecessor) {
+export function recoveryRevision(control, identity, head, request) {
+  const { current, reply } = journal(control, identity);
+  const state = inspectRecovery(request);
+  const repair = state.amendment;
+  need(!request.offline && !state.pending && repair && identity.conditions?.open?.length &&
+    same(current.identity, identity) && head === identity.plan && identity.change === request.held.change &&
+    identity.policyRevision === request.trust.policy.parent && identity.planDigest === repair.priorPlan &&
+    same(identity.inputs, repair.before) && reply?.approval?.approved && reply.sha256 === control.replySha256,
+  "Missing exact conditional predecessor or validated amendment");
+  readShortAuthority(control, identity, head, "history", false);
+  return { plan: head, inputs: identity.inputs, restrictions: current.restrictions,
+    feedback: repair.amendment, reference: reply.file };
+}
+
+export function recordCard(control, identity, summary, head, predecessor, recovery) {
   const log = journal(control, identity);
   const display = turn(control, log);
   const { displayedAt, expiresAt } = control;
@@ -301,8 +320,16 @@ export function recordCard(control, identity, summary, head, predecessor) {
   const held = card.summary.restrictions;
   const previous = log.byChange.get(stableJson([identity.repo, identity.change]));
   if (previous) {
+    let repaired = false;
+    if (recovery && previous.identity.conditions && log.reply?.approval) {
+      recoveryRevision({ ...control, replySha256: log.reply.sha256 }, previous.identity, predecessor, recovery);
+      const state = inspectRecovery(recovery);
+      repaired = state.closure && !state.obligations.length && same(identity.inputs, state.inputs) &&
+        identity.workspace === previous.identity.workspace && identity.policyRevision === previous.identity.policyRevision &&
+        !identity.conditions && identity.planDigest !== previous.identity.planDigest;
+    }
     need(previous.identity.plan === predecessor && previous === log.current &&
-      log.reply?.feedback && instant(displayedAt) > instant(log.reply.evidence.at), "Successor card lacks current retained feedback and refreeze provenance");
+      (log.reply?.feedback || repaired) && instant(displayedAt) > instant(log.reply.evidence.at), "Successor card lacks current retained feedback and refreeze provenance");
     need(same(narrowRestrictions(previous.restrictions, held), held), "Successor card drops retained restrictions");
   }
   return append(log, control, { kind: "approval-card", card: control.card, identity, summary: card.summary, restrictions: held,
@@ -329,6 +356,8 @@ function renderCard(control, identity, summary, retained) {
     `Policy ${identity.policyRevision} · ${identity.branch} · ${identity.workspace}`,
     `Frozen SHA ${identity.plan} · digest ${identity.planDigest}`,
     ...(identity.contentDigest ? [`Rebase content digest ${identity.contentDigest}`] : []),
+    ...(identity.conditions ? [`Conditional local work only. Open findings ${identity.conditions.open.join(", ")}`,
+      `Disposition digest ${identity.conditions.digest}. Publication blocked.`] : []),
     `Outcome ${summary.outcome}`,
     `Gates ${stableJson(summary.gates)} · exclusions ${stableJson(summary.exclusions)}`,
     `Restrictions ${stableJson(held)}`,
@@ -394,6 +423,7 @@ export function readSeparateGrant(entry, authority, identity) {
   const keys = ["change", "mode", "policyRevision", "workspace", "plan", "planDigest"];
   need(observed(raw) && raw.kind === "local-execution-grant" && raw.localOnly === true &&
     raw.approvalReference === approval.reference && raw.reference !== approval.reference &&
+    (!identity.conditions || same(raw.conditions, identity.conditions)) &&
     !raw.reference.startsWith("operator:") && keys.every((key) => raw[key] === identity[key]),
   "Separate execution grant does not bind the retained exact approval");
   const terms = executionTerms(raw, identity, held);
