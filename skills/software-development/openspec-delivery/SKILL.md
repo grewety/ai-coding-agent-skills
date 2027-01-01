@@ -1,7 +1,7 @@
 ---
 name: openspec-delivery
 description: Automate setup, execution and closeout of OpenSpec changes.
-version: 1.34.0
+version: 1.34.1
 overridable_categories: [planning-conventions, testing, comments, logging, verification-commands, domain-style]
 author: Raphael (forgegod), Hermes Agent
 license: MIT

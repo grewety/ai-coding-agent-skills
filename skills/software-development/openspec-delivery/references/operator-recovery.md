@@ -116,6 +116,22 @@ from review to finish. Execution reviews use the review phase. Close open
 obligations before finish. An advance grants no work. Obtain a fresh
 assessment and signed cycles for each increase in the new phase.
 
+For initial dispatch at the plan, omit the head to use the plan SHA. An
+explicit head must match the journal. After a signed planning advance to
+implementation, ordinary corrections may proceed without a `cycles` grant
+in implementation and its subsequent review while the advances remain live.
+Check blockers, remaining source capacity and any cumulative ceiling before
+each correction. Charge each applicable counter once. Without a funding
+grant, exclude every prior assessor family and session from writing.
+
+On advance from implementation to review or finish, bind the first implementation candidate
+(C1) once if it descends from the recorded plan, committed planning inputs
+are unchanged and no source correction has occurred since handoff. Require
+an empty source history and the original handoff count. Identify every writer
+using `implementers` or the single family and session pair. This binding
+consumes no correction. Keep all writers excluded from assessment and
+closure. Subsequent advances must match the current candidate exactly.
+
 The journal retains prior usage, revocations and obligations. Unused cycle
 allowances expire at transition. Count settled and reserved reviews across
 phases. For example, after consuming 13 reviews against an original 12,
@@ -134,8 +150,8 @@ correction. It consumes one phase correction and one cumulative correction
 when tracked. It grants no additional capacity. Each cycle retains the
 assessor family and session. The source writer must differ from both for
 each grant funding the correction. Active increments apply in journal
-order for each counter. Within the original limits the first active
-correction grant applies. Include the current spend
+order for each counter. Within the original limits use the first active
+correction grant when present. Include the current spend
 observation for the pinned ledger. Sign the current candidate as `before`,
 the single direct child as `candidate`, the exact changed file list and the
 digest of fresh gate evidence for that child. Keep planning inputs unchanged.

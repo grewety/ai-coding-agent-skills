@@ -379,6 +379,11 @@ remaining minutes, deadline and non-cycle stops before requesting a decision.
 5. For source corrections, record each signed direct successor with unchanged
    planning inputs and fresh gate evidence. Close deferred IDs on the exact
    corrected candidate. Reject Task-Guided source recovery before assessment.
+   After a signed planning advance to implementation, omit the head only
+   for initial dispatch at the plan. Ordinary corrections need room under both
+   the source limit and any cumulative limit. Before any correction, bind the
+   first descendant and every writer on advance to review or finish. Verify
+   unchanged planning inputs and retain the exact candidate thereafter.
    For Goal-First, use signed phase advances in one journal and fresh grants
    for additional reviews. Preserve the shared count through finish. Expiry
    permits exact result verification and evidence-only closure or integration.

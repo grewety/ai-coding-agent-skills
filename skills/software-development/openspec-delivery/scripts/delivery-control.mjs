@@ -219,7 +219,8 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
       } else if (!delegated && sourcePhase !== "planning") {
         const base = Math.min(totalCorrections, groupCorrections);
         const effective = correctionAllowance(operatorRecovery, identity.change, sourcePhase,
-          contract.inputs, base, observed.correctionsUsed, candidate?.head, observed.correctionHistory,
+          contract.inputs, base, observed.correctionsUsed,
+          phase === "dispatch" ? (candidate?.head ?? identity.plan) : candidate?.head, observed.correctionHistory,
           phase === "result");
         totalCorrections = effective;
         groupCorrections = effective;

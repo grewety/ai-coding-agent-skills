@@ -159,6 +159,15 @@ export function recoveryBoundary(command, input) {
         "Missing or mismatched retained recovery observation");
     }
     const { repo, observation, finishCheckpoint, finishRemote } = input;
+    const grant = input.event?.grant;
+    if (grant?.kind === "advance" && grant.phase === "implementation") {
+      const prior = inspectRecovery(request);
+      if (grant.candidate !== prior.candidate) {
+        ancestor(repo, prior.candidate, commit(repo, grant.candidate));
+        need(same(planning(repo, grant.candidate, change, custom).inputs, prior.inputs),
+          "Initial implementation candidate changed planning inputs");
+      }
+    }
     const result = applyRecovery(request, input.event, spend && (() => spend(true)),
       { repo, custom, observation, finishCheckpoint, finishRemote });
     return { head: result.head, pending: result.pending, assessment: result.assessment,

@@ -158,7 +158,7 @@ function initial(held, policy) {
     Array.isArray(held.findings) && unique(held.findings.map(item => item.id)),
   "Independent integration, original replay or held proof missing");
   const state = { phase: held.phase, transitions: [], sourceStart: held.usage.corrections,
-    head: null, assessments: 0, reports: [], pending: null, assessment: null, ids: [], grants: [],
+    head: null, assessments: 0, assessorRoutes: [], reports: [], pending: null, assessment: null, ids: [], grants: [],
     usage: structuredClone(held.usage), held: structuredClone(held.held), obligations: [],
     deferred: [], amendments: [], closureReceipts: [], sources: [],
     ...(held.phase !== "planning" && { candidate: held.candidate }),
@@ -168,6 +168,11 @@ function initial(held, policy) {
     bindImplementers(state, held);
   }
   return state;
+}
+
+function planningHandoff(state) {
+  const first = state.transitions[0]?.grant;
+  return first?.kind === "advance" && first.phase === "planning" && first.nextPhase === "implementation";
 }
 
 function effective(held, state, time, snapshot) {
@@ -185,7 +190,9 @@ function effective(held, state, time, snapshot) {
       if (Object.hasOwn(grant.additions, name)) limits.set(name, sum(limits.get(name), grant.additions[name]));
     }
   }
-  return { ...held, phase: state.phase, candidate: state.candidate, reviewFloor: state.reviewFloor,
+  const liveHandoff = planningHandoff(state) && state.transitions.every(({ grant }) =>
+    grant.expires > time && !snapshot.revoked.includes(grant.id));
+  return { ...held, liveHandoff, phase: state.phase, candidate: state.candidate, reviewFloor: state.reviewFloor,
     inputs: state.inputs, limits: Object.fromEntries(limits), usage: state.usage, held: state.held, active };
 }
 
@@ -252,13 +259,15 @@ export function reconcileRecoverySpend(held, state, spend) {
 
 function advancePhase(state, balances, grant) {
   const { phase, nextPhase, candidate, inputs, correctionsUsed, cumulativeUsed, sourceLimit, spend } = grant;
+  const initialBinding = phase === "implementation" && candidate !== state.candidate &&
+    planningHandoff(state) && !state.sources.length && state.usage.corrections === state.sourceStart;
   const forward = phase === "planning" ? ["implementation", "review"] :
     phase === "implementation" ? ["review", "finish"] : phase === "review" ? ["finish"] : [];
   requireEvidence(state.head && forward.includes(nextPhase) && !grant.actions && !grant.additions && !grant.disposition &&
     grant.mode === "goal-first" && revision(candidate) && same(inputs, state.inputs) &&
     spend?.usage.reviews && spend.usage.rounds && count(correctionsUsed) &&
     (phase === "planning" ? !state.repair && !state.obligations.length && count(sourceLimit) && correctionsUsed <= sourceLimit :
-      sourceLimit === undefined && candidate === state.candidate && correctionsUsed === state.usage.corrections) &&
+      sourceLimit === undefined && (candidate === state.candidate || initialBinding) && correctionsUsed === state.usage.corrections) &&
     (nextPhase !== "finish" || !state.obligations.length && !state.repair),
   "Invalid recovery phase successor");
   // Only the planning handoff introduces source work outside the journal.
@@ -272,10 +281,12 @@ function advancePhase(state, balances, grant) {
   state.reviewFloor = consumed;
   state.phase = nextPhase;
   state.assessment = null;
-  if (phase === "planning") {
+  if (phase === "planning" || initialBinding) {
     bindImplementers(state, grant);
-    state.planningClosure = state.closure;
     state.candidate = candidate;
+  }
+  if (phase === "planning") {
+    state.planningClosure = state.closure;
     state.sourceLimit = sourceLimit;
     state.sourceStart = correctionsUsed;
     if (cumulative !== undefined) state.usage.cumulative = cumulativeUsed;
@@ -347,6 +358,7 @@ function transition(state, held, policy, key, event) {
       state.sessions.push(route.session);
       state.pending = grant.id;
       state.assessments++;
+      state.assessorRoutes.push({ family: route.family, session: route.session });
       state.assessment = null;
       state.assessor = grant;
       const reservation = Object.fromEntries(resources.map(name =>
@@ -424,8 +436,8 @@ function inspectJournal(request, envelope, createRecord) {
   }
   requireEvidence(identity === reviewLedgerIdentity(ledger, lstatSync(ledger, { bigint: true })),
     "Recovery custody changed");
-  const { limits, active } = effective(held, state, now, snapshot);
-  return { ...state, limits, active, authorized: false,
+  const { limits, active, liveHandoff } = effective(held, state, now, snapshot);
+  return { ...state, limits, active, liveHandoff, authorized: false,
     implementerFamilies: [...state.implementerFamilies], implementerSessions: [...state.implementerSessions],
     sessions: [...new Set([...state.sessions, ...state.implementerSessions])] };
 }
@@ -566,19 +578,31 @@ function fundingGrant(grants, remaining, counter) {
   }
 }
 
+function correctionRoom(state, current) {
+  return state.usage.corrections < current.limits.corrections &&
+    (current.limits.cumulative === undefined || state.usage.cumulative < current.limits.cumulative);
+}
+
+function ordinarySource(state, current) {
+  return current.liveHandoff && ["implementation", "review"].includes(state.phase) &&
+    correctionRoom(state, current);
+}
+
 function chargeCorrection(state, current, id, writers) {
   const grants = current.active.filter(grant => grant.kind === "cycles" && grant.actions.includes("correct"));
-  requireEvidence(grants.length &&
-    state.usage.corrections < current.limits.corrections &&
-    (current.limits.cumulative === undefined || state.usage.cumulative < current.limits.cumulative), "Unverified or exhausted successor correction");
+  requireEvidence(grants.length ? correctionRoom(state, current) : ordinarySource(state, current),
+    "Unverified or exhausted successor correction");
+  if (!grants.length) {
+    requireEvidence(writers.every(writer => state.assessorRoutes.every(route =>
+      writer.family !== route.family && writer.session !== route.session)), "Correction conflicts with a prior assessor");
+  }
   const funding = new Set();
   for (const counter of ["corrections", "cumulative"]) {
     if (current.limits[counter] === undefined) continue;
     const grant = fundingGrant(grants, current.limits[counter] - state.usage[counter], counter);
     if (grant) funding.add(grant);
   }
-  // Even within the original limits the correction needs an active grant.
-  if (!funding.size) funding.add(grants[0]);
+  if (grants.length && !funding.size) funding.add(grants[0]);
   for (const grant of funding) {
     requireEvidence(writers.every(writer => writer.family !== grant.assessorFamily &&
       writer.session !== grant.assessorSession), "Correction conflicts with its assessor");
@@ -600,7 +624,8 @@ function closeFinding(state, current, entry) {
   requireEvidence(item && state.repair && same(entry.inputs, state.inputs) && entry.verified === true &&
     (!state.candidate || entry.candidate === state.candidate && entry.proof?.candidate === state.candidate &&
       entry.gateEvidence === state.sources.at(-1)?.gateEvidence) &&
-    entry.independent === true && text(entry.session) && !state.implementerSessions.has(entry.session) && independent &&
+    entry.independent === true && !state.implementerFamilies.has(entry.family) &&
+    text(entry.session) && !state.implementerSessions.has(entry.session) && independent &&
     entry.gate === item.gate && digest(entry.gateEvidence) && entry.proof.complete === true &&
     entry.proof.selected === current.proof.selected && digest(entry.proof.receipt) &&
     entry.proof.receipt !== current.proof.receipt &&
@@ -676,7 +701,8 @@ function allowance(request, change, phase, inputs, action, completed = false) {
   requireEvidence(!request.offline && change === request.held.change && phase === state.phase,
     "Recovery phase or change mismatch");
   requireEvidence(!state.pending && same(inputs, state.inputs), "Missing current phase allowance");
-  const live = !state.integration && state.active.some(item => item.kind === "cycles" && item.actions.includes(action)) &&
+  const funded = state.active.some(item => item.kind === "cycles" && item.actions.includes(action));
+  const live = !state.integration && (funded || action === "correct" && ordinarySource(state, state)) &&
     !liveRecoveryCard(request.held, state).blockers.length;
   // Result verification needs no new capacity. Cap the correction path
   // at usage so even a failed result cannot dispatch without live authority.

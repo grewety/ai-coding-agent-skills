@@ -8,8 +8,7 @@ Use the [catalog](../../.claude-plugin/marketplace.json) for versions and [limit
 
 ## Purpose
 
-Own the portable implementation-and-independent-review workflow and its safe
-Herdr pane-selection helper.
+Own portable implementation, independent review and safe Herdr pane selection.
 
 Linux/WSL2 and macOS support explicit Core inspection with Unix socket and physical directory readback. Only separately qualified Linux Codex assignments may launch through POSIX Core. Keep lifecycle unqualified and bind private delivery and Linux settlement to the original terminal.
 
@@ -19,7 +18,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 - Limit Linux probe grace to successful help and version exits.
 
-- Review admission checks phase limits and packet bindings against the private recovery journal. Keep `operator-recovery.mjs` byte-identical with delivery.
+- At review, check phase limits, candidate and packet bindings against the private recovery journal. Keep `operator-recovery.mjs` byte-identical with delivery.
 
 - Report exact unsupported pilot predicates before dispatch or review export exposure. Preserve frozen bindings and sealed offline replay.
 

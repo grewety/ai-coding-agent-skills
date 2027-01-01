@@ -65,7 +65,7 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 - Bind one verified proposal-time `github_issue` before approval per [identity metadata](docs/openspec-metadata.md). Offline drafts stay pending. Keep full names, frozen plans and post-merge receipts.
 - Preserve optional annotated diff replay and legacy review evidence.
 - Follow [Direct-CLI review](docs/claude-reviewer.md). Test Linux mounts and key-free offline Claude failover replay. `review-dispatch.mjs` advises only. Supervisor owns `scripts/run-readonly-review.mjs --host-auth` for authorized read-only Claude host OAuth. `review-candidate.mjs` in `budget.mode: "tokens"` requires the exact `tokenQualification` runtime digest.
-- Follow [review policy](docs/openspec-review-configuration.md#repository-review-and-spend-policy), the [runbook](docs/openspec-operator-runbook.md#repository-custody-and-closeout) and [retention rules](docs/openspec-operator-runbook.md#records-and-scratch-retention). Read `policy-context` limits. Verify exact evidence before advancing. Hold unverified usage.
+- Follow [review policy](docs/openspec-review-configuration.md#repository-review-and-spend-policy), the [runbook](docs/openspec-operator-runbook.md#repository-custody-and-closeout) and [retention rules](docs/openspec-operator-runbook.md#records-and-scratch-retention). Read `policy-context` limits. Verify exact evidence before advancing, including recovery writers. Hold unverified usage.
 
 ## Work Guidance
 
