@@ -127,15 +127,15 @@ function bindImplementer(state, { implementerFamily, implementerSession }) {
   requireEvidence(text(implementerFamily) && text(implementerSession), "Missing implementer identity");
   state.implementerFamilies.add(implementerFamily);
   state.implementerSessions.add(implementerSession);
+  return { family: implementerFamily, session: implementerSession };
 }
 
 function bindImplementers(state, record) {
-  if (!("implementers" in record)) return bindImplementer(state, record);
+  if (!("implementers" in record)) return [bindImplementer(state, record)];
   requireEvidence(!("implementerFamily" in record || "implementerSession" in record) &&
     Array.isArray(record.implementers) && record.implementers.length, "Invalid implementer list");
-  for (const writer of record.implementers) {
-    bindImplementer(state, { implementerFamily: writer?.family, implementerSession: writer?.session });
-  }
+  return Array.from(record.implementers, writer =>
+    bindImplementer(state, { implementerFamily: writer?.family, implementerSession: writer?.session }));
 }
 
 function initial(held, policy) {
@@ -336,8 +336,8 @@ function transition(state, held, policy, key, event) {
         digest(grant.reference) && digest(grant.gateEvidence) &&
         !state.sources.some(edge => edge.before === grant.candidate || edge.reference === grant.reference ||
           edge.gateEvidence === grant.gateEvidence), "Invalid source correction lineage");
-      bindImplementer(state, grant);
-      chargeCorrection(state, current, grant.id, grant);
+      const writer = bindImplementer(state, grant);
+      chargeCorrection(state, current, grant.id, [writer]);
       state.candidate = grant.candidate;
       state.sources.push(grant);
     } else {
@@ -517,8 +517,8 @@ function repair(state, current, entry) {
     same(Object.keys(entry.inputs).sort(), Object.keys(entry.before).sort()) &&
     Object.values(entry.inputs).every(digest) && entry.strictExitCode === 0 && entry.metadataExitCode === 0 &&
     [entry.amendment, entry.priorPlan, entry.implementation].every(digest), "Unverified planning correction");
-  bindImplementer(state, entry);
-  chargeCorrection(state, current, entry.id);
+  const writers = bindImplementers(state, entry);
+  chargeCorrection(state, current, entry.id, writers);
   state.ids.push(entry.id);
   state.inputs = entry.inputs;
 }
@@ -532,24 +532,22 @@ function fundingGrant(grants, remaining, counter) {
   }
 }
 
-function chargeCorrection(state, current, id, source) {
+function chargeCorrection(state, current, id, writers) {
   const grants = current.active.filter(grant => grant.kind === "cycles" && grant.actions.includes("correct"));
   requireEvidence(grants.length &&
     state.usage.corrections < current.limits.corrections &&
     (current.limits.cumulative === undefined || state.usage.cumulative < current.limits.cumulative), "Unverified or exhausted successor correction");
-  if (source) {
-    const funding = new Set();
-    for (const counter of ["corrections", "cumulative"]) {
-      if (current.limits[counter] === undefined) continue;
-      const grant = fundingGrant(grants, current.limits[counter] - state.usage[counter], counter);
-      if (grant) funding.add(grant);
-    }
-    // Even within the original limits the correction needs an active grant.
-    if (!funding.size) funding.add(grants[0]);
-    for (const grant of funding) {
-      requireEvidence(source.implementerFamily !== grant.assessorFamily &&
-        source.implementerSession !== grant.assessorSession, "Correction conflicts with its assessor");
-    }
+  const funding = new Set();
+  for (const counter of ["corrections", "cumulative"]) {
+    if (current.limits[counter] === undefined) continue;
+    const grant = fundingGrant(grants, current.limits[counter] - state.usage[counter], counter);
+    if (grant) funding.add(grant);
+  }
+  // Even within the original limits the correction needs an active grant.
+  if (!funding.size) funding.add(grants[0]);
+  for (const grant of funding) {
+    requireEvidence(writers.every(writer => writer.family !== grant.assessorFamily &&
+      writer.session !== grant.assessorSession), "Correction conflicts with its assessor");
   }
   state.usage.corrections++;
   if (current.limits.cumulative !== undefined) state.usage.cumulative++;

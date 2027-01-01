@@ -278,9 +278,10 @@ test('Wave 64 independent decisions survive restart and retain F4 until verified
   const amended = { ...inputs, ['openspec/changes/' + change + '/proposal.md']:
     digest('Set all five mirrors to the version of the Claude marketplace’s `openspec-development` entry in `.claude-plugin/marketplace.json`.') };
   assert.throws(() => recoveryGate(request, 'dispatch', amended, local), /inputs/);
-  const repair = { kind: 'repair', ...draftWriter, previous: request.previous, id: 'repair1', before: inputs, inputs: amended,
+  const repairFields = { kind: 'repair', previous: request.previous, id: 'repair1', before: inputs, inputs: amended,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: digest('amendment'), priorPlan: digest('saved'),
     implementation: digest('preserved draft') };
+  const repair = { ...repairFields, ...draftWriter };
   commit(repair);
   assert.throws(() => recoveryGate(request, 'publish', amended), /publication/);
   const close = { kind: 'close', previous: request.previous, id: 'F4', inputs: amended, verified: true,
@@ -290,6 +291,31 @@ test('Wave 64 independent decisions survive restart and retain F4 until verified
     const route = { ...f.route, family: draftWriter.implementerFamily };
     assert.throws(() => commit(f.decision('assess', 'self', { route })), /independent/);
     assert.throws(() => commit({ ...close, session: draftWriter.implementerSession }), /independent/);
+  });
+  await t.test('one repair binds the planning author and every draft writer before assessment or closure', async t => {
+    const journal = await assessed(t, ({ request: { held } }) => {
+      held.limits = { ...held.limits, cumulative: 8 };
+      held.usage = { ...held.usage, cumulative: 8 };
+    });
+    journal.commit(journal.cycle('one', { corrections: 1, cumulative: 1 }));
+    journal.commit(journal.disposition());
+    const implementers = [{ family: 'family-a', session: 'plan-author' },
+      { family: 'family-c', session: 'writer' }, { family: 'family-d', session: 'writer-2' }];
+    const entry = { ...repairFields, previous: journal.request.previous, implementers };
+    assert.throws(() => journal.commit({ ...entry, implementers: [] }), /implementer/);
+    journal.commit(entry);
+    const state = journal.inspectRecovery(journal.request);
+    assert.equal(state.usage.corrections, 4);
+    assert.equal(state.usage.cumulative, 9);
+    const closure = { ...close, previous: state.head };
+    for (const { family, session } of implementers) {
+      for (const fields of [{ family }, { session }]) {
+        const route = { ...journal.route, ...fields };
+        assert.throws(() => journal.commit(journal.decision('assess', 'self', { route })), /independent/);
+      }
+      assert.throws(() => journal.commit({ ...closure, session }), /independent/);
+    }
+    assert.equal(journal.commit(closure).obligations.length, 0);
   });
   assert.throws(() => commit({ ...close, independent: false }));
   commit(close);
@@ -489,11 +515,26 @@ test('a failed amendment does not consume, bypass or reset the remaining allowan
   const f = await assessed(t);
   f.commit(f.cycle('one', { corrections: 1 }));
   const amended = { ...inputs, ['openspec/changes/' + change + '/proposal.md']: 'd'.repeat(64) };
-  const entry = { kind: 'repair', ...draftWriter, previous: f.request.previous, id: 'c1', before: inputs, inputs: amended,
+  const repairFields = { kind: 'repair', previous: f.request.previous, id: 'c1', before: inputs, inputs: amended,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
     priorPlan: f.digest('previous'), implementation: f.digest('local') };
+  const entry = { ...repairFields, ...draftWriter };
   assert.throws(() => f.commit({ ...entry, metadataExitCode: 1 }));
   assert.throws(() => f.commit({ ...entry, implementerSession: '' }), /implementer/);
+  await t.test('repair rejects the funding assessor family or session for any writer without charging', () => {
+    const author = { family: 'family-a', session: 'plan-author' };
+    const writer = { family: 'family-c', session: 'writer' };
+    for (const conflict of [{ family: f.route.family }, { session: 'session-first' }]) {
+      const conflicted = { ...writer, ...conflict };
+      assert.throws(() => f.commit({ ...entry, implementerFamily: conflicted.family,
+        implementerSession: conflicted.session }), /assessor/);
+      for (const implementers of [[{ ...author, ...conflict }, writer], [author, conflicted]]) {
+        assert.throws(() => f.commit({ ...repairFields, implementers }), /assessor/);
+      }
+    }
+    assert.throws(() => f.commit({ ...entry, implementers: [author, writer] }), /implementer/);
+    assert.equal(f.inspectRecovery(f.request).usage.corrections, 3);
+  });
   assert.equal(f.commit(entry).usage.corrections, 4);
   assert.throws(() => f.commit({ ...entry, id: 'c2', previous: f.request.previous, before: amended, inputs }));
   assert.equal(f.inspectRecovery(f.request).usage.corrections, 4);

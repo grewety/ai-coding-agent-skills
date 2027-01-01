@@ -84,8 +84,15 @@ requires fresh evidence. Keep costs and counts across retries.
 
 For a validated planning repair retain previous, unique id, before and successor inputs,
 both strictExitCode and metadataExitCode, amendment, priorPlan and implementation
-digests. Bind the preserved draft's `implementerFamily` and
-`implementerSession` even if work began after the hold. For close retain previous, finding id, exact inputs, independent session,
+digests. In each `repair`, list the planning repair author and every preserved
+draft writer in a nonempty `implementers` array of `family` and `session`
+objects, including anyone who began work after the hold. For a single
+writer, the `implementerFamily` and `implementerSession` pair also works.
+Use one format per repair. Each writer must differ in both family and
+session from the assessor of every grant funding that repair. Charge
+the repair once regardless of writer count.
+
+For close retain previous, finding id, exact inputs, independent session,
 gate, gateEvidence and clean selected proof. The orchestrator authenticates these
 verified observations from retained artifacts before recording them. Supply a
 separate observation file and sha256 pair matching each of these three events. Never
