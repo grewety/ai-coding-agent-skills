@@ -147,6 +147,7 @@ function initial(held, policy) {
 
 function effective(held, state, time, snapshot) {
   const limits = new Map(Object.entries(held.limits));
+  if (state.sourceLimit !== undefined) limits.set("corrections", state.sourceLimit);
   // Carry only the consumed part of an earlier shared extension.
   if (state.reviewFloor !== undefined) limits.set("reviews", Math.max(held.limits.reviews, state.reviewFloor));
   const active = state.grants.filter(g => (g.kind !== "cycles" || g.phase === state.phase) &&
@@ -212,16 +213,21 @@ export function reconcileRecoverySpend(held, state, spend) {
 }
 
 function advancePhase(state, balances, grant) {
-  const { phase, nextPhase, candidate, inputs, correctionsUsed, spend } = grant;
+  const { phase, nextPhase, candidate, inputs, correctionsUsed, cumulativeUsed, sourceLimit, spend } = grant;
   const forward = phase === "planning" ? ["implementation", "review"] :
     phase === "implementation" ? ["review", "finish"] : phase === "review" ? ["finish"] : [];
   requireEvidence(state.head && forward.includes(nextPhase) && !grant.actions && !grant.additions && !grant.disposition &&
     grant.mode === "goal-first" && revision(candidate) && same(inputs, state.inputs) &&
     spend?.usage.reviews && spend.usage.rounds && count(correctionsUsed) &&
-    (phase === "planning" ? !state.repair && correctionsUsed <= balances.limits.corrections :
-      candidate === state.candidate && correctionsUsed === state.usage.corrections) &&
+    (phase === "planning" ? !state.repair && !state.obligations.length && count(sourceLimit) && correctionsUsed <= sourceLimit :
+      sourceLimit === undefined && candidate === state.candidate && correctionsUsed === state.usage.corrections) &&
     (nextPhase !== "finish" || !state.obligations.length && !state.repair),
   "Invalid recovery phase successor");
+  // Only the planning handoff introduces source work outside the journal.
+  const cumulative = balances.limits.cumulative;
+  requireEvidence(cumulative === undefined ? cumulativeUsed === undefined :
+    cumulativeUsed === sum(state.usage.cumulative, phase === "planning" ? correctionsUsed : 0) &&
+      cumulativeUsed <= cumulative, "Unverified or exhausted cumulative correction count");
   const consumed = sum(balances.usage.reviews, balances.held.reviews ?? 0);
   requireEvidence(consumed >= (state.reviewFloor ?? 0), "Shared review usage rolled back");
   state.transitions.push({ grant, usage: { ...balances.usage }, held: { ...balances.held } });
@@ -231,7 +237,9 @@ function advancePhase(state, balances, grant) {
   if (phase === "planning") {
     state.planningClosure = state.closure;
     state.candidate = candidate;
+    state.sourceLimit = sourceLimit;
     state.sourceStart = correctionsUsed;
+    if (cumulative !== undefined) state.usage.cumulative = cumulativeUsed;
     state.usage.corrections = correctionsUsed;
   }
   // The next phase has its own round ledger. The signed predecessor keeps
@@ -319,6 +327,8 @@ function transition(state, held, policy, key, event) {
   state.head = recoveryDigest(event);
   if (envelope.kind === "repair") {
     state.repairHead = state.head;
+    state.repairLimit = current.limits.corrections;
+    state.repairCycles = state.usage.corrections;
     state.amendment = envelope;
     state.amendments.push(envelope);
   }
@@ -574,7 +584,7 @@ function allowance(request, change, phase, inputs, action, completed = false) {
     !recoveryCard({ ...request.held, ...state }).blockers.length;
   // Result verification needs no new capacity. Cap the correction path
   // at usage so even a failed result cannot dispatch without live authority.
-  if (completed && phase !== "planning" && (!live || state.limits.corrections < state.usage.corrections)) {
+  if (completed && phase !== "planning" && (phase === "finish" || !live || state.limits.corrections < state.usage.corrections)) {
     return { ...state, limits: { ...state.limits, corrections: state.usage.corrections } };
   }
   requireEvidence(live, "Missing current phase allowance");
@@ -584,7 +594,7 @@ function allowance(request, change, phase, inputs, action, completed = false) {
 export function correctionAllowance(request, change, phase, inputs, base, used, head, history, completed = false) {
   if (!request) return base;
   const state = allowance(request, change, phase, inputs, "correct", completed);
-  requireEvidence(request.held.limits.corrections === base && used >= state.sourceStart &&
+  requireEvidence((state.sourceLimit ?? request.held.limits.corrections) === base && used >= state.sourceStart &&
     (phase === "planning" ? used >= state.usage.corrections && used < state.limits.corrections :
       used === state.usage.corrections && head === state.candidate && state.sources.every((edge, index) => {
         const entry = history?.[state.sourceStart + index];
@@ -645,18 +655,25 @@ export function reviewRecovery(request, scope, effective, inputs, anchored = fal
 
 // A packet carries only the binding. Admission and freeze must independently
 // reconstruct it from private custody. No trust files enter a reviewer export.
-export function charterBinding(request, record, inputs) {
-  const state = allowance(request, record.change, "planning", inputs, "correct");
-  requireEvidence(record.budget === request.held.limits.corrections &&
-    state.usage.corrections === record.cumulativeCycles + (same(record.entries.at(-1)?.inputs, inputs) ? 0 : 1) &&
-    state.usage.corrections <= state.limits.corrections, "Charter correction lineage differs");
-  return { head: state.repairHead ?? state.head, inputs: recoveryDigest(inputs), limit: state.limits.corrections };
+function repairBinding(request, state, record, inputs) {
+  requireEvidence(!request.offline && !state.pending && record.change === request.held.change &&
+    record.budget === request.held.limits.corrections && same(state.inputs, inputs) && state.repairHead &&
+    state.repairCycles === record.cumulativeCycles + (same(record.entries.at(-1)?.inputs, inputs) ? 0 : 1) &&
+    state.repairCycles <= state.repairLimit, "Charter correction lineage differs");
+  return { head: state.repairHead, inputs: recoveryDigest(inputs), limit: state.repairLimit };
 }
 
-export function checkCharterBinding(request, record, inputs) {
+export function charterBinding(request, record, inputs) {
+  const state = allowance(request, record.change, "planning", inputs, "correct");
+  requireEvidence(state.usage.corrections <= state.limits.corrections, "Charter correction allowance exhausted");
+  return repairBinding(request, state, record, inputs);
+}
+
+export function checkCharterBinding(request, record, inputs, retained = false) {
   if (record?.recoveryBinding !== undefined) {
-    requireEvidence(request && same(record.recoveryBinding, charterBinding(request, record, inputs)),
-      "Unverified charter increment");
+    const expected = request && (retained ? repairBinding(request, inspectRecovery(request), record, inputs) :
+      charterBinding(request, record, inputs));
+    requireEvidence(expected && same(record.recoveryBinding, expected), "Unverified charter increment");
   }
 }
 

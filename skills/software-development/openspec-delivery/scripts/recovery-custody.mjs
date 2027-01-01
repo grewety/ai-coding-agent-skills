@@ -2,6 +2,7 @@
 // integration from a worktree file, or admit the change that installs the rule.
 import { lstatSync } from "node:fs";
 import path from "node:path";
+import { git } from "./git-environment.mjs";
 import { ancestor, commit, integratedPolicyContext, planning } from "./change-guard.mjs";
 import { repositoryRecords } from "./records-maintenance.mjs";
 import { applyRecovery, directChange, need, same, sealedObservation } from "./operator-records.mjs";
@@ -74,6 +75,10 @@ export function publicationInputs(command, input, custom) {
   const revision = publicationRevision(command, input);
   need(!input.openspecStore && typeof revision === "string", "Missing native recovery publication revision");
   const head = commit(repo, revision);
+  if (command === "push-triggers") {
+    need(git(repo, "ls-tree", "-d", "--name-only", head, "--", `openspec/changes/${change}`).trim(),
+      "Archived closure candidates require checkpoint-based finish on the implementation head");
+  }
   const actual = planning(repo, head, change, custom);
   let inputs = actual.inputs;
   if (plan && plan !== head) {

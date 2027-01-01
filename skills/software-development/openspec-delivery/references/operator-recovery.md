@@ -63,7 +63,7 @@ of held. Example payload fields for independent decisions follow.
 | --- | --- |
 | assess | route with qualified, readOnly, family, session, runtime digest, disclosure and route name |
 | cycles | settled assessment digest, actions such as correct and review, additions such as `{"corrections":1,"rounds":1}` |
-| advance | nextPhase, candidate, inputs, mode, correctionsUsed and spend |
+| advance | nextPhase, candidate, inputs, mode, correctionsUsed, spend, cumulativeUsed when tracked and sourceLimit on leaving planning |
 | source | before and candidate SHAs, unchanged inputs, sorted paths, rejected evidence reference digest and gateEvidence digest |
 | integration | candidate, inputs, published, mergeCommit, integrated, finishReference, evidence, checkpoint and remote |
 | disposition | assessment digest, actions freeze and dispatch, disposition containing exact finding, owner, remedy, gate and evidence |
@@ -87,7 +87,15 @@ accept observations from the subject or rely on a status string alone.
 
 Keep the original held snapshot and journal. Sign `advance` with the current
 phase and predecessor, verified Goal-First mode, committed candidate and
-inputs, source correctionsUsed and current ledger spend. Move from planning
+inputs, source correctionsUsed and current ledger spend. Resolve every open
+planning obligation before advancing. On leaving planning, sign sourceLimit
+as the tighter correction ceiling from the frozen Goal Contract and local
+execution grant. Verify it again at delivery. When tracking cumulative usage,
+sign cumulativeUsed as the journal total plus correctionsUsed on leaving
+planning. Later advances retain the journal total without adding those
+corrections again. Stay within the effective cumulative limit.
+
+Move from planning
 to implementation or review, from implementation to review or finish, or
 from review to finish. Execution reviews use the review phase. Close open
 obligations before finish. An advance grants no work. Obtain a fresh
@@ -98,7 +106,9 @@ allowances expire at transition. Count settled and reserved reviews across
 phases. For example, after consuming 13 reviews against an original 12,
 a fresh review increment of one permits 14 in total. Check the phase round
 limit separately. Implementation accepts only correction increments.
-Finish accepts only review and round increments.
+Finish accepts only review and round increments. Finish readiness can
+verify the exact completed result. Dispatch, boundary continuation and
+additional corrections remain blocked in finish.
 
 ## Source corrections
 
@@ -130,6 +140,8 @@ finishCheckpoint and finishRemote. Sign their hashes as evidence, checkpoint
 and remote respectively. Preserve reviewed files through the merge. Only
 archive and spec stamping may use the integrated publication base. Obtain
 separate finish review authority for the archive diff against that base.
+Archived closure candidates cannot use `push-triggers`. Use the protected
+`finish` route with the retained finishCheckpoint and implementation head.
 Close and integration only record evidence. They remain available past the
 work deadline or without spare assessment capacity. Current custody, fresh
 signatures where required, revocations and exact proof still apply. New
@@ -139,7 +151,9 @@ assessments and grants remain subject to the deadline and resource checks.
 
 Use the current journal binding in private review admission and delivery
 requests. For extended charter packets derive recoveryBinding with
-`charterBinding` from the exact post-correction inputs. Keep private trust files
+`charterBinding` from the exact post-correction inputs. Verify retained
+packets against the ceiling recorded at repair, even after a later grant
+or expiry. New packets and corrections require live authority. Keep trust files
 out of exports. Conditional local acceptance binds the open IDs and disposition
 digest to the frozen plan, approval and grant. Require fresh exact review,
 authorized freeze, reapproval and alignment after amendment. Hold publication

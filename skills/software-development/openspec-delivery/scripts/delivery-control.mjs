@@ -205,7 +205,9 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
   if (operatorRecovery && !delegated) {
     try {
       const sourcePhase = inspectRecovery(operatorRecovery).phase;
-      if (sourcePhase === "finish" || sourcePhase !== "planning" && !goal) return state("stop", "RECOVERY_UNVERIFIED");
+      if (sourcePhase === "finish" && phase !== "result" || sourcePhase !== "planning" && !goal) {
+        return state("stop", "RECOVERY_UNVERIFIED");
+      }
       if (sourcePhase !== "planning") {
         const base = Math.min(totalCorrections, groupCorrections);
         const effective = correctionAllowance(operatorRecovery, identity.change, sourcePhase,

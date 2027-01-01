@@ -133,8 +133,13 @@ export function applyRecovery(request, envelope, verifySpend, context = {}) {
   const { repo, custom } = context;
   const edge = envelope.grant;
   if (edge?.kind === "advance") {
-    need(repo && same(planning(repo, edge.candidate, request.held.change, custom).inputs, edge.inputs),
-      "Phase successor differs from committed planning inputs");
+    const { change } = request.held;
+    const plan = planning(repo, edge.candidate, change, custom);
+    need(same(plan.inputs, edge.inputs), "Phase successor differs from committed planning inputs");
+    if (edge.phase === "planning") {
+      const goal = goalSnapshot(repo, edge.candidate, change, request.trust.policy.parent, plan);
+      need(edge.sourceLimit <= goal.contract.budgets.corrections, "Source ceiling exceeds frozen Goal Contract");
+    }
   }
   if (edge?.kind === "integration") verifyIntegration(request, edge, context);
   if (edge?.kind === "source") {

@@ -885,8 +885,14 @@ test('legacy clean charter binds the closure receipt through successor freeze an
   assert.equal(reviewAcceptance.reviewProof.statusSha256, f.digest(review));
 });
 
+function sourceGoal(corrections) {
+  return { schemaVersion: 1, outcome: 'Fix source', scope: ['source.mjs'], invariants: ['Keep inputs'],
+    nonGoals: ['Publish'], adaptableAssumptions: [], acceptance: ['Pass gates'], gates: [['test']],
+    localAuthority: { commits: false, stop: 'local' }, budgets: { minutes: 20, corrections } };
+}
+
 async function recoveryAdmission(t, phase, versioned = false, goal = false,
-  { shared = false, usdMicros = 5000000, corrections = 3 } = {}) {
+  { shared = false, priorReviews = shared, usdMicros = 5000000, corrections = 3 } = {}) {
   const { checkReviewSpend, claimReviewRun, settleReviewRun, reviewSpendScope } =
     await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs');
   const { reviewLedgerAnchor } = await import('../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs');
@@ -914,7 +920,19 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
   writeFileSync(path.join(repo, 'AGENTS.md'), '<!-- openspec-operator-recovery: v1 -->\n' +
     '<!-- openspec-delivery-mode: goal-first -->\n' +
     (shared ? '<!-- openspec-low-touch: ' + JSON.stringify({ budget, maxReviews: 12 }) + ' -->\n' : ''));
-  const initial = save('original');
+  if (shared) {
+    git('add', 'AGENTS.md');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'policy');
+    writeFileSync(path.join(folder, 'proposal.md'), ['```openspec-goal-contract', JSON.stringify(sourceGoal(2)), '```', ''].join('\n'));
+    const requirement = '### Requirement: Demo\nThe implementation SHALL work.\n';
+    writeFileSync(path.join(folder, 'specs', 'demo', 'spec.md'), '## ADDED Requirements\n' + requirement);
+    mkdirSync(path.join(repo, 'openspec/specs/demo'), { recursive: true });
+    writeFileSync(path.join(repo, 'openspec/specs/demo/spec.md'),
+      '---\nmetadata_version: 1\nartifact: spec\ncapability: demo\n---\n## Requirements\n' + requirement);
+  }
+  const plan = save('original');
+  const parent = shared ? git('rev-parse', 'HEAD^') : plan;
+  const initial = shared ? save('corrected') : plan;
   const frozen = planning(repo, initial, change, shared).inputs;
   const recordsRoot = makePrivateTempDir('source-records-', t);
   const f = await assessed(t, ({ request, root, digest, pin }) => {
@@ -922,7 +940,7 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
     trust.ledger = path.join(recordsRoot, 'changes', change, 'recovery', change);
     mkdirSync(trust.ledger, { recursive: true, mode: 0o700 });
     held.custody = reviewLedgerIdentity(trust.ledger, lstatSync(trust.ledger, { bigint: true }));
-    Object.assign(trust.policy, { parent: initial, revision: initial, integration: initial });
+    Object.assign(trust.policy, { parent, revision: initial, integration: initial });
     request.integrationEvidence = pin('acceptance', { verified: true, independent: true, accepted: true,
       change: trust.policy.sourceChange, revision: initial, integration: initial,
       originalReplay: trust.policy.originalReplay, mapping: trust.policy.mapping });
@@ -938,7 +956,7 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
       hostSha256: digest('host') });
     Object.assign(held, { phase, mode: 'goal-first', deadline: Date.now() + 1800000, inputs: frozen, candidate: initial, rules: digest(request.trust.policy),
       limits: { ...held.limits, cumulative: 8, rounds: shared ? 4 : 1, reviews: shared ? 12 : 2, usdMicros },
-      usage: { ...held.usage, corrections, cumulative: 8, reviews: shared ? 12 : 0, rounds: shared ? 4 : 0, packets: shared ? 12 : 0, usdMicros: 0 } });
+      usage: { ...held.usage, corrections, cumulative: shared ? 6 : 8, reviews: priorReviews ? 12 : 0, rounds: priorReviews ? 4 : 0, packets: priorReviews ? 12 : 0, usdMicros: 0 } });
   });
   const policy = f.request.trust.policy;
   async function admit(target, attempt, { maxTotalUsd = 5, stage = 'execution', base = initial, omit = false,
@@ -982,7 +1000,7 @@ async function recoveryAdmission(t, phase, versioned = false, goal = false,
     await claimReviewRun(spend);
     await settleReviewRun(spend, { settled: true, statusSha256: f.digest(spend.scope.attempt) });
   };
-  return { ...f, budget, initial, frozen, save, git, recordsRoot, repo, admit, reserve, claimReviewRun, edge, append };
+  return { ...f, budget, initial, parent, plan, frozen, save, git, recordsRoot, repo, admit, reserve, claimReviewRun, edge, append };
 }
 
 test('legacy recovery admits and claims within the original USD grant after assessment', async t => {
@@ -1114,34 +1132,33 @@ test('source lineage never extends the cumulative ceiling through a phase-only g
   assert.throws(() => f.append(f.edge(f.initial, f.save('uncovered'), 'exhausted')));
 });
 
-async function recoveryDelivery(t, phase, reviewOnly = false) {
+async function recoveryDelivery(t, phase, reviewOnly = false, existing) {
   const { correctionDecision } = await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs');
   const { deliveryDecision, goalContractIdentity } = await import('../skills/software-development/openspec-delivery/scripts/delivery-control.mjs');
   const { createRepresentation, sha256, stableJson } = await import('../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs');
-  const f = await recoveryAdmission(t, phase, true, true, { corrections: reviewOnly ? 2 : 3 });
+  const f = existing ?? await recoveryAdmission(t, phase, true, true, { corrections: reviewOnly ? 2 : 3 });
   const until = f.now + 60000;
-  f.commit(f.decision('cycles', 'bonus', { expires: until, assessment: f.inspectRecovery(f.request).assessment,
+  if (!existing) f.commit(f.decision('cycles', 'bonus', { expires: until, assessment: f.inspectRecovery(f.request).assessment,
     actions: reviewOnly ? ['review'] : ['correct', 'review'],
     additions: reviewOnly ? { rounds: 2, reviews: 2 } : { corrections: 2, cumulative: 2,
       ...(phase === 'review' && { rounds: 2, reviews: 2 }) } }));
-  const budgets = { minutes: 20, corrections: 3 };
-  const argv = ['test'];
-  const contract = { inputs: f.frozen, taskCount: 1, contract: { schemaVersion: 1, outcome: 'Fix source',
-    scope: ['source.mjs'], invariants: ['Keep inputs'], nonGoals: ['Publish'], adaptableAssumptions: [],
-    acceptance: ['Pass gates'], gates: [argv], localAuthority: { commits: false, stop: 'local' }, budgets } };
-  const policy = { mode: 'goal-first', policyRevision: f.initial };
-  const planDigest = goalContractIdentity({ ...contract, change, policyRevision: f.initial });
-  const identity = { plan: f.initial, planDigest, change, workspace: f.repo };
+  const contract = existing ? await import('../skills/software-development/openspec-delivery/scripts/change-guard.mjs')
+    .then(({ goalSnapshot }) => goalSnapshot(f.repo, f.plan, change, f.parent)) :
+    { inputs: f.frozen, taskCount: 1, contract: sourceGoal(3) };
+  const { budgets, gates: [argv] } = contract.contract;
+  const policy = { mode: 'goal-first', policyRevision: f.parent };
+  const planDigest = goalContractIdentity({ ...contract, change, policyRevision: f.parent });
+  const identity = { plan: f.plan, planDigest, change, workspace: f.repo };
   const binding = { ...identity, ...policy, schemaVersion: 1, verified: true };
-  const history = [1, 2, 3].slice(0, f.request.held.usage.corrections).map(n => ({ rejectedSha: String(n).repeat(40), successorSha: f.initial,
+  const history = [1, 2, 3].slice(0, existing ? 2 : f.request.held.usage.corrections).map(n => ({ rejectedSha: String(n).repeat(40), successorSha: f.initial,
     reference: 'failure-' + n, group: 'goal' }));
   const observed = { preflightReady: true, stopReached: false, ownership: 'exclusive', host: 'ready',
-    humanInput: 'none', remoteRequired: false, plan: f.initial, planDigest, minutesUsed: 1, groupMinutesUsed: 1,
+    humanInput: 'none', remoteRequired: false, plan: f.plan, planDigest, minutesUsed: 1, groupMinutesUsed: 1,
     correctionAncestryVerified: true, correctionHistory: history, adaptations: [],
     alignment: { scope: 'aligned', invariants: 'aligned', nonGoals: 'aligned', acceptance: 'aligned', localAuthority: 'aligned' },
     activeAttempt: { group: 'goal', implementerSession: 'writer' }, failure: 'routine-in-scope', failureReference: 'failure' };
   const decide = (step, head, evidence = {}) => deliveryDecision({
-    phase: step, candidate: { ...identity, head, tree: f.git('rev-parse', head + '^{tree}'), taskIds: ['1.1'] },
+    phase: step, candidate: { ...identity, head, customPlanning: Boolean(existing), tree: f.git('rev-parse', head + '^{tree}'), taskIds: ['1.1'] },
     identity, contract, policy, operatorRecovery: f.request, observed: { ...observed, correctionsUsed: history.length },
     approval: { ...binding, kind: 'exact-goal-approval', approved: true, reference: 'approval' },
     grant: { ...binding, kind: 'local-execution-grant', reference: 'execution', approvalReference: 'approval',
@@ -1154,14 +1171,13 @@ async function recoveryDelivery(t, phase, reviewOnly = false) {
     repeated: false, contradictory: false, groupBudgetRemaining: 2, authorityBudgetRemaining: 2,
     nativeInput: false, identityVerified: true, qualifiedImplementer: 'worker',
     grant: { write: true, validate: true, review: true, launch: true } });
-  const complete = async (correct = true) => {
-    const head = correct ? f.save('fixed') : f.initial;
+  const complete = async (correct = true, head = correct ? f.save('fixed') : f.initial) => {
     if (correct) {
       const edge = f.edge(f.initial, head, 'correction');
       f.append(edge);
       history.push({ group: 'goal', rejectedSha: f.initial, successorSha: head, reference: edge.grant.reference });
     }
-    await f.reserve(await f.admit(head, 'corrected'));
+    if (!existing) await f.reserve(await f.admit(head, 'corrected'));
     const tree = f.git('rev-parse', head + '^{tree}');
     const checkout = path.join(f.root, 'checkout');
     const observedAt = new Date().toISOString();
@@ -1171,7 +1187,7 @@ async function recoveryDelivery(t, phase, reviewOnly = false) {
       labels: { representation: 'lossless-representation', completeness: 'complete', confidentiality: 'restricted' } });
     const observation = { head, tree, ignoredGenerated: [] };
     const payload = { schemaVersion: 1, kind: 'disposable-gate-run', implementation: f.repo, checkout,
-      head, tree, plan: f.initial, planDigest, mode: policy.mode, change, generated: [], initial: observation,
+      head, tree, plan: f.plan, planDigest, mode: policy.mode, change, generated: [], initial: observation,
       final: observation, bootstrapCount: 0, commands: [{ schemaVersion: 1, kind: 'command-capture',
         complete: true, interruption: null, cwd: checkout, argv, revision: head, exitStatus: 0, observedAt,
         stdout: stream('stdout'), stderr: stream('stderr') }] };
@@ -1182,7 +1198,7 @@ async function recoveryDelivery(t, phase, reviewOnly = false) {
       verdict: 'no_findings', nativeVerdict: 'Verdict: No findings', findings: [] } };
     return { head, evidence: { gateRun: { ...payload, wrapperSha256 }, handoff } };
   };
-  return { ...f, decide, dispatch, complete, history, until };
+  return { ...f, decide, dispatch, complete, history, until, planDigest };
 }
 
 test('review-phase recovery dispatches through orchestration and delivery then accepts exact result', async t => {
@@ -1283,7 +1299,7 @@ async function integrationLifecycle(t, condition) {
   assert.throws(() => integrate(merged, { finishReference: 'other' }));
   integrate(merged);
   const event = f.decision('advance', 'finish', { candidate: fixed, inputs: f.frozen, mode: 'goal-first',
-    correctionsUsed: 4, nextPhase: 'finish', spend: recoveryBoundary('recovery', input).spend });
+    correctionsUsed: 4, cumulativeUsed: 9, nextPhase: 'finish', spend: recoveryBoundary('recovery', input).spend });
   const advance = () => recoveryBoundary('record-recovery', { ...input, event });
   if (condition === 'finish') {
     f.request.previous = advance().head;
@@ -1309,6 +1325,7 @@ async function integrationLifecycle(t, condition) {
   });
   assert.equal(result.archive, archived);
   const closure = f.save('fixed');
+  assert.throws(() => recoveryBoundary('push-triggers', { ...input, candidate: closure }), /archived.*checkpoint/i);
   const options = { stage: 'finish', base: merged };
   await assert.rejects(f.admit(closure, 'wrong-grant', { ...options, finishReference: 'other' }));
   await assert.rejects(f.admit(closure, 'wrong-base', { ...options, base: unrelated }));
@@ -1366,7 +1383,7 @@ test('recovery shared 12/12 planning to execution to finish uses fresh signed au
   await assert.rejects(run('execution', 'no-transfer'), /round cap/);
   let phase = 'planning';
   const advance = nextPhase => f.decision('advance', 'to-' + nextPhase, { phase, nextPhase,
-    candidate: initial, inputs: frozen, mode: 'goal-first', correctionsUsed: 3, spend: spend() });
+    candidate: initial, inputs: frozen, mode: 'goal-first', correctionsUsed: 2, cumulativeUsed: 8, ...(phase === 'planning' && { sourceLimit: 2 }), spend: spend() });
   const authorize = nextPhase => {
     const event = advance(nextPhase);
     assert.throws(() => record({ ...event, grant: { ...event.grant, candidate: 'a'.repeat(40) } }));
@@ -1394,6 +1411,22 @@ test('recovery shared 12/12 planning to execution to finish uses fresh signed au
   assert.equal(last.usage.packets, 15);
   await run('finish', 'finish-extra');
   assert.equal(spend().usage.reviews.settled, 15);
+  const { finishReadiness } = await import('../skills/software-development/openspec-delivery/scripts/finish-readiness.mjs');
+  const delivery = await recoveryDelivery(t, 'finish', false, f);
+  for (const step of ['dispatch', 'boundary', 'correction']) assert.equal(delivery.decide(step, initial).action, 'stop');
+  const { evidence } = await delivery.complete(false);
+  const result = delivery.decide('result', initial, evidence);
+  assert.equal(result.action, 'accept-result');
+  const failed = structuredClone(evidence);
+  Object.assign(failed.handoff.result, { verdict: 'findings', report: { sha256: 'failure' } });
+  assert.equal(delivery.decide('result', initial, failed).action, 'stop');
+  const head = f.save('- [x] 1.1 Test\n', 'openspec/changes/' + change + '/tasks.md');
+  const gates = f.pin('child-gates', (await delivery.complete(false, head)).evidence.gateRun);
+  const ready = { ...input, base: f.parent, plan: f.plan, head, mode: 'goal-first', 'expect-plan': delivery.planDigest,
+    'gate-run': gates.file, 'gate-run-sha256': gates.sha256 };
+  recoveryBoundary('finish-readiness', ready);
+  const status = finishReadiness(ready, { ...result, independentZeroWaiver: true }, { reviewedParent: initial });
+  assert.equal(status.ready, true, JSON.stringify(status.issue));
   await assert.rejects(run('finish', 'over-finish'), /round cap|count cap/);
   assert.throws(() => record(advance('review')));
   request.trust.revocations = f.revoke(2, ['bonus-finish']);
@@ -1410,9 +1443,14 @@ test('recovery phase succession retains open findings, revoked authority and cum
   f.append(f.edge(f.initial, head, 'source'));
   f.request.trust.revocations = f.revoke(2, ['extra']);
   const advance = (nextPhase, overrides = {}) => f.decision('advance', 'to-' + nextPhase, {
-    phase: f.inspectRecovery(f.request).phase, nextPhase, candidate: head, mode: 'goal-first', correctionsUsed: 4,
+    phase: f.inspectRecovery(f.request).phase, nextPhase, candidate: head, mode: 'goal-first', correctionsUsed: 4, cumulativeUsed: 9,
     inputs: f.frozen, spend: recoveryBoundary('recovery', input).spend, ...overrides });
   const record = event => recoveryBoundary('record-recovery', { ...input, event });
+  assert.throws(() => record(advance('review')), /cumulative correction count/);
+  f.assessment.evidence = f.digest('fresh cumulative decision');
+  const fresh = f.assess('fresh-cumulative');
+  f.commit(f.decision('cycles', 'restore', { assessment: fresh.assessment,
+    actions: ['correct'], additions: { cumulative: 1, corrections: 1 } }));
   assert.throws(() => record(advance('review', { mode: 'task-guided' })));
   assert.throws(() => record(advance('review', { correctionsUsed: 3 })));
   assert.throws(() => record(advance('review', { candidate: f.initial })));
@@ -1436,4 +1474,123 @@ test('recovery revocation stops a boundary without invalidating the completed re
   f.request.trust.revocations = f.revoke(2, ['bonus']);
   assert.equal(f.decide('boundary', head).action, 'stop');
   assert.equal(f.decide('result', head, evidence).action, 'accept-result');
+});
+
+test('retained charter survives sequential one-cycle grants and freezes after expiry', async t => {
+  const { charterObservation, proposalFreeze } = await import('../skills/software-development/openspec-delivery/scripts/operator-planning.mjs');
+  const f = await assessed(t);
+  const verifier = path.resolve('skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs');
+  const verifierSha256 = hashRecovery('sha256').update(readFileSync(verifier)).digest('hex');
+  const parent = f.request.trust.policy.parent;
+  const workspace = path.join(f.root, 'checkout');
+  mkdirSync(workspace);
+  const file = 'openspec/changes/' + change + '/proposal.md';
+  const planningGrant = { verified: true, reference: 'planning', change, policyRevision: parent, workspace,
+    write: true, validate: true, minutes: 30, minutesUsed: 1, corrections: 3, stop: 'limit', paths: [file],
+    stopReached: false, commits: true, review: true, reviewBinding: binding };
+  const proposal = { goal: 'goal', proposeToFreeze: true, reviewRequested: true };
+  const until = f.now + 600000;
+  const cycles = (id, assessment) => f.commit(f.decision('cycles', id, { assessment, expires: until,
+    actions: ['correct', 'review'], additions: { corrections: 1, rounds: 1, reviews: 1 } }));
+  cycles('first-cycle', f.digest(f.assessment));
+  let record = { ...start(), cumulativeCycles: 3, entries: [{ inputs, reviewerSession: 'r4', coverageLimitations: [] }] };
+  for (const n of [4, 5]) {
+    const before = record.entries.at(-1).inputs;
+    const amended = { ...inputs, [file]: f.digest(n) };
+    f.commit({ kind: 'repair', previous: f.request.previous, id: 'repair-' + n, before, inputs: amended,
+      strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest(n),
+      priorPlan: f.digest('plan'), implementation: f.digest('local') });
+    record.recoveryBinding = f.charterBinding(f.request, record, amended);
+    assert.equal(record.recoveryBinding.limit, n);
+    const correction = { verified: true, reference: 'validation', beforeInputs: before, amendedInputs: amended,
+      strictExitCode: 0, metadataExitCode: 0 };
+    const packet = convergencePacket({ record, inputs: amended, packetHashes, authorSession: 'author',
+      reviewerSession: 'r' + (n + 1), correction });
+    const review = receipt(packet, n === 4 ? { verdict: 'Verdict: Findings', findings: [finding('F5')] } :
+      { ledgerChecks: [{ id: 'F5', status: 'resolved', disposition: 'applied', evidence: 'fixed', reReviewReference: 'receipt-r6' }] });
+    const context = { change, parent, inputs: amended, changedPaths: [file] };
+    const input = { repo: workspace, workspace, planningGrant, proposal: { phase: n === 4 ? 'correct' : 'freeze' },
+      issue: { verified: true, reference: 'issue', change, bound: true },
+      baseline: { verified: true, reference: 'baseline', upstreamVerified: true, head: parent },
+      validation: f.pin('validation', { ...context, verified: true, reference: 'validation', policyRevision: parent,
+        nativeReady: true, strictExitCode: 0, metadataExitCode: 0, issueReference: 'issue' }),
+      correction: { preflight: true, launchFailures: 0, repeated: false, contradictory: false, drift: false,
+        validation: 'pass', finding: { id: 'F5', classification: 'routine', evidence: 'review', inputs: amended,
+          remedy: 'fix', paths: [file] } },
+      operatorRecovery: f.request, charter: { verifier, verifierSha256,
+        inventory: { verified: true, reference: 'checked', match: true, verifierSha256 },
+        observation: f.pin('charter', { record, packet, review, currentPacketHashes: packetHashes, recordIntegrityVerified: true }) } };
+    if (n === 4) {
+      f.assessment.evidence = f.digest('second report');
+      cycles('second-cycle', f.assess('second').assessment);
+      const next = await charterObservation(input, context, proposal, { workspace });
+      assert.equal(next.action, 'apply-validate-review');
+      record = accept(record, packet, review, amended).record;
+    } else {
+      t.mock.method(Date, 'now', () => until);
+      assert.throws(() => f.charterBinding(f.request, record, amended));
+      assert.throws(() => f.checkCharterBinding(f.request, record, amended));
+      const charter = await charterObservation(input, context, proposal, { workspace });
+      assert.equal(proposalFreeze({ input, context, proposal, workspace: { workspace }, charter,
+        policy: { approachPolicy: 'charter-v1', proposeToFreeze: true } }).action, 'freeze-ready');
+      assert.throws(() => f.checkCharterBinding(f.request, { ...record,
+        recoveryBinding: { ...record.recoveryBinding, limit: 6 } }, amended, true));
+    }
+  }
+});
+
+async function planningAdvance(t) {
+  const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
+  const f = await recoveryAdmission(t, 'planning', true, true, { shared: true, priorReviews: false });
+  const input = { repo: f.repo, target: f.initial, change, recordsRoot: f.recordsRoot, operatorRecovery: f.request };
+  const advance = (fields = {}) => {
+    const event = f.decision('advance', 'to-review', { nextPhase: 'review', mode: 'goal-first', inputs: f.frozen,
+      candidate: f.initial, sourceLimit: 2, correctionsUsed: 2, cumulativeUsed: 8,
+      spend: recoveryBoundary('recovery', input).spend, ...fields });
+    f.request.previous = recoveryBoundary('record-recovery', { ...input, event }).head;
+    return f.inspectRecovery(f.request);
+  };
+  return { ...f, advance };
+}
+
+test('planning advance charges every ordinary source correction to the cumulative count', async t => {
+  const f = await planningAdvance(t);
+  const state = f.advance();
+  assert.equal(state.usage.cumulative, 8);
+  assert.equal(state.usage.corrections, 2);
+  const id = 'execution';
+  f.commit(f.decision('assess', id, { phase: 'review', route: { ...f.route, session: id } }));
+  const settled = f.commit({ kind: 'settle', reservation: id, previous: f.request.previous, verified: true,
+    assessment: { ...f.assessment, evidence: f.digest(id) }, actual: { ...f.request.held.projection, runTokens: 0, changeTokens: 0 } });
+  f.commit(f.decision('cycles', 'bonus', { phase: 'review', assessment: settled.assessment,
+    actions: ['correct'], additions: { corrections: 1 } }));
+  assert.equal(f.correctionAllowance(f.request, change, 'review', f.frozen, 2, 2, f.initial, []), 2);
+  const edge = f.edge(f.initial, f.save('excess'), 'excess');
+  assert.throws(() => f.append(f.decision('source', 'excess', { ...edge.grant, phase: 'review' })), /exhausted/);
+});
+
+test('planning advance refuses missing, reduced or excessive cumulative counts', async t => {
+  const f = await planningAdvance(t);
+  for (const cumulativeUsed of [undefined, 6, 9]) assert.throws(() => f.advance({ cumulativeUsed }));
+  assert.throws(() => f.advance({ correctionsUsed: 3, cumulativeUsed: 9 }));
+  assert.throws(() => f.advance({ correctionsUsed: 0, cumulativeUsed: 8 }));
+});
+
+test('planning advance binds the source ceiling independently of the planning ceiling', async t => {
+  const f = await planningAdvance(t);
+  assert.throws(() => f.advance({ sourceLimit: 3 }));
+  assert.throws(() => f.advance({ sourceLimit: 1 }));
+  assert.throws(() => f.advance({ sourceLimit: undefined }));
+  const state = f.advance();
+  assert.equal(f.request.held.limits.corrections, 3);
+  assert.equal(state.limits.corrections, 2);
+  const delivery = await recoveryDelivery(t, 'review', false, f);
+  assert.equal(delivery.decide('result', f.initial, (await delivery.complete(false)).evidence).action, 'accept-result');
+});
+
+test('planning advance refuses an open disposition before any repair', async t => {
+  const f = await planningAdvance(t);
+  f.commit(f.disposition());
+  assert.throws(() => f.advance(), /successor|obligation/);
+  assert.equal(f.inspectRecovery(f.request).phase, 'planning');
 });

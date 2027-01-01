@@ -43,7 +43,7 @@ export async function charterObservation(input, context, proposal, workspace) {
     grantMatches(input.planningGrant, context, workspace.workspace) && input.planningGrant.review === true &&
     same(retained.record.binding, input.planningGrant.reviewBinding) &&
     (!context.lowTouch || same(retained.planningModes, context.modes)), "Charter differs from the fixed grant, goal or qualified reviewer");
-  checkCharterBinding(input.operatorRecovery, retained.record, context.inputs);
+  checkCharterBinding(input.operatorRecovery, retained.record, context.inputs, true);
   let reviewProof;
   if (context.directReviewer) {
     const proof = selected.reviewEvidence;
