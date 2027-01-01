@@ -841,14 +841,17 @@ test("native supervisor captures success, settles timeout, and rejects descendan
   // EOF on the private pipe starts the detached helper's work at leader exit.
   const probe = (tail, options = {}, code = 0, flag = "--help") => superviseReview(python, {
     executable: python, env: f.env, input: "", args: ["-I", "-B", "-c", `
-import os, time
+import os, signal, time
 r, w = os.pipe()
+pr, pw = os.pipe()
 pid = os.fork()
 if pid:
     print(pid, flush=True)
     os._exit(${code})
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 os.setsid()
 os.close(w)
+os.close(pr)
 os.read(r, 1)
 time.sleep(0.05)
 ${tail}
@@ -858,8 +861,10 @@ ${tail}
     ["pass", {}, 0, "--version", "exit"],
     ["pass", {}, 0, "--help", "exit"],
     ["os.kill(os.getpid(), 13)", {}, 0, "--help", "exit"],
+    ["os.write(pw, b'x')", {}, 0, "--help", "exit"],
     ["pass", { metadata: false }, 0, "--help", "surviving-descendants"],
     ["os.kill(os.getpid(), 13)", { metadata: false }, 0, "--help", "surviving-descendants"],
+    ["os.write(pw, b'x')", { metadata: false }, 0, "--help", "surviving-descendants"],
     ["pass", {}, 1, "--help", "surviving-descendants"],
     ["time.sleep(10)", {}, 0, "--help", "surviving-descendants"],
     ["os.kill(os.getpid(), 9)", {}, 0, "--help", "surviving-descendants"],

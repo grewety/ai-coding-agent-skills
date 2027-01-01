@@ -13,7 +13,15 @@ import time
 
 def reap(worker):
     descendant_signaled = False
-    ignore_sigpipe = getattr(worker, "_allow_broken_pipe", False)
+    if worker.returncode is None:
+        try:
+            pid, status = os.waitpid(worker.pid, os.WNOHANG)
+            if pid == worker.pid:
+                worker.returncode = os.waitstatus_to_exitcode(status)
+        except ChildProcessError:
+            pass
+    allow_sigpipe = getattr(worker, "_allow_broken_pipe", False)
+    ignore_sigpipe = allow_sigpipe and worker.returncode == 0
     while True:
         try:
             pid, status = os.waitpid(-1, os.WNOHANG)
@@ -23,6 +31,7 @@ def reap(worker):
             return False, descendant_signaled
         if pid == worker.pid:
             worker.returncode = os.waitstatus_to_exitcode(status)
+            ignore_sigpipe = allow_sigpipe and worker.returncode == 0
         elif os.WIFSIGNALED(status) and not (ignore_sigpipe and os.WTERMSIG(status) == signal.SIGPIPE):
             descendant_signaled = True
 

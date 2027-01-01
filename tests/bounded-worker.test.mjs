@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { runBoundedWorker } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
+import { supervisorCommand } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-supervisor.mjs";
 
 const linuxOnly = { skip: process.platform !== "linux" && "bounded-worker requires Linux" };
 const run = (script, limits = {}) => runBoundedWorker(process.execPath, ["-e", script], {
@@ -75,7 +76,8 @@ test("opt-in teardown grace requires natural quiescence within the worker limits
     quiescent: result.quiescent, stdout: result.stdout.toString(),
   }, { outcome: "exit", code: 0, signal: null, quiescent: true, stdout: "teardown\n" });
   assert.equal((await run(detached('setTimeout(() => console.log("teardown"), 1000)'))).outcome, "surviving-descendants");
-  const detachedSigpipe = `const c = require("node:child_process").spawn("/usr/bin/python3", ["-c", "import os,signal,time;signal.signal(signal.SIGPIPE,signal.SIG_DFL);time.sleep(0.05);os.kill(os.getpid(),signal.SIGPIPE)"], {detached:true,stdio:"ignore"}); c.unref(); process.exit(0);`;
+  const python = supervisorCommand();
+  const detachedSigpipe = `const c = require("node:child_process").spawn(${JSON.stringify(python)}, ["-c", "import os,signal,time;signal.signal(signal.SIGPIPE,signal.SIG_DFL);time.sleep(0.05);os.kill(os.getpid(),signal.SIGPIPE)"], {detached:true,stdio:"ignore"}); c.unref(); process.exit(0);`;
   for (const [script, outcome, raw] of [
     ["setInterval(() => {}, 1000)", "surviving-descendants", false],
     ['setTimeout(() => process.kill(process.pid, "SIGKILL"), 50)', "surviving-descendants", false],
@@ -89,11 +91,12 @@ test("opt-in teardown grace requires natural quiescence within the worker limits
 });
 
 test("the worker deadline caps grace after successful leader exit with a live descendant", linuxOnly, async () => {
+  const python = supervisorCommand();
   const helper = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/bounded-worker.py", import.meta.url));
   const spec = { argv: [process.execPath, "-e", detached("setInterval(() => {}, 1000)")],
     cwd: process.cwd(), env: {}, input: "", timeoutMs: 150, postLeaderGraceMs: 250,
     stdoutLimit: 1024, stderrLimit: 1024 };
-  const { stdout } = await promisify(childProcess.execFile)("/usr/bin/python3", ["-I", "-B", "-c", `
+  const { stdout } = await promisify(childProcess.execFile)(python, ["-I", "-B", "-c", `
 import importlib.util
 import json
 import sys
@@ -125,6 +128,9 @@ pipe_spec = dict(spec, argv=[sys.executable, "-I", "-B", "-c", pipe_child], time
 assert worker.run(pipe_spec)["outcome"] == "surviving-descendants"
 pipe_ok = worker.run(dict(pipe_spec, allowBrokenPipeGrace=True))
 assert pipe_ok["outcome"] == "exit" and pipe_ok["code"] == 0 and pipe_ok["quiescent"] is True
+pre_exit_pipe = "import os,signal,time\\nsignal.signal(signal.SIGPIPE,signal.SIG_DFL)\\np=os.fork()\\nif p == 0:\\n if os.fork():\\n  os._exit(0)\\n os.setsid()\\n os.kill(os.getpid(),signal.SIGPIPE)\\nos.waitpid(p,0)\\ntime.sleep(0.08)\\n"
+pre_spec = dict(spec, argv=[sys.executable, "-I", "-B", "-c", pre_exit_pipe], timeoutMs=2000, postLeaderGraceMs=250, allowBrokenPipeGrace=True)
+assert worker.run(pre_spec)["outcome"] == "surviving-descendants"
 real_clock = worker.time.monotonic
 real_reap = worker.reap
 start = real_clock()
