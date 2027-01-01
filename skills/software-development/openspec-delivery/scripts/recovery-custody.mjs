@@ -17,7 +17,15 @@ const local = new Set(["proposal", "decision", "status", "approval-card", "recor
   "approval-reply", "brief-continue", "policy", "preflight", "init", "checkpoint-relay", "freeze"]);
 
 function location(input, change) {
-  const { records } = repositoryRecords({ ...input, change });
+  const layout = input.recordsLayout ?? {};
+  need(typeof layout === "object" && !Array.isArray(layout), "Invalid records layout");
+  const request = { ...input, change };
+  for (const key of ["repo", "change", "project", "configRoot", "recordsRoot", "cacheRoot", "hostConfig"]) {
+    if (layout[key] === undefined) continue;
+    need(request[key] === undefined || request[key] === layout[key], "Conflicting records layout: " + key);
+    request[key] = layout[key];
+  }
+  const { records } = repositoryRecords(request);
   return path.join(records, "recovery", change);
 }
 

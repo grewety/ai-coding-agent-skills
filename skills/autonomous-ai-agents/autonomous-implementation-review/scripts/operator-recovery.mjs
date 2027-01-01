@@ -180,7 +180,8 @@ function effective(held, state, time, snapshot) {
       if (Object.hasOwn(grant.additions, name)) limits.set(name, sum(limits.get(name), grant.additions[name]));
     }
   }
-  return { ...held, phase: state.phase, reviewFloor: state.reviewFloor, inputs: state.inputs, limits: Object.fromEntries(limits), usage: state.usage, held: state.held, active };
+  return { ...held, phase: state.phase, candidate: state.candidate, reviewFloor: state.reviewFloor,
+    inputs: state.inputs, limits: Object.fromEntries(limits), usage: state.usage, held: state.held, active };
 }
 
 function settle(state, held, entry) {
@@ -215,14 +216,18 @@ export function reconcileRecoverySpend(held, state, spend) {
   for (const record of [held.usage, held.held, state.usage, state.held]) accountingFields(record, balances);
   const usage = new Map(Object.entries(state.usage));
   const reserved = new Map(Object.entries(state.held));
+  const newPhase = state.phase && state.phase !== held.phase;
+  const newRun = newPhase || state.candidate !== undefined && state.candidate !== held.candidate;
   for (const key of ledgerFields) {
     if (!Object.hasOwn(spend.usage, key)) continue;
     const actual = spend.usage[key];
     accountingFields(actual, ["settled", "held"]);
-    const newRounds = key === "rounds" && state.phase && state.phase !== held.phase;
+    const newRounds = key === "rounds" && newPhase;
     const originalUsage = newRounds ? 0 : held.usage[key];
     const originalHold = newRounds ? 0 : held.held[key] ?? 0;
-    const original = sum(originalUsage, originalHold);
+    // Only the ordinary run baseline resets. The journal still includes
+    // the held snapshot, which we subtract to isolate assessment charges.
+    const original = key === "runTokens" && newRun ? 0 : sum(originalUsage, originalHold);
     const minimum = key === "reviews" ? Math.max(original, state.reviewFloor ?? 0) : original;
     requireEvidence(sum(actual.settled, actual.held) >= minimum || actual.settled >= originalUsage &&
       !["reviews", "rounds", "packets"].includes(key), "Review balances rolled back");
